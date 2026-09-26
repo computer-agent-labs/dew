@@ -450,7 +450,10 @@ final class UISuites: E2ESuiteProvider {
         if let mock = b as? MockBrowserHandle {
           mock.simulateHTMLFullscreen(true)
         } else {
-          _ = try? await b.evaluateJavaScript("document.documentElement.requestFullscreen().then(() => 1)", userGesture: true)
+          // Real click on the fixture's button (transient user activation, like a video's fullscreen control).
+          b.load(try ctx.fixture("/media/fullscreen.html"))
+          try await ctx.waitForJS(b, "window.__ready === true || !!document.querySelector('#enter')", timeout: 10)
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#enter", handle: b), in: w)
         }
         try await ctx.waitUntil("page reports fullscreen", timeout: 5) { b.state.isFullscreen }
         try await ctx.waitUntil("page fills the window", timeout: 5) {
