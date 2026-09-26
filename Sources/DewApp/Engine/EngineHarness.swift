@@ -119,9 +119,20 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+  private var terminating = false
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if terminating { return .terminateCancel }
+    terminating = true
+    Task { @MainActor in
+      await engine.shutdown()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     fixtures?.stop()
-    DewEngineBootstrap.shutdownNow(engine)
+    DewEngineBootstrap.shutdownNow(engine)  // no-op after the terminateLater path
   }
 
   private func installMenu() {
@@ -177,6 +188,10 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     tabStrip.orientation = .horizontal
     tabStrip.spacing = 4
     tabStrip.alignment = .centerY
+    // Many tabs must not widen the window (a 120-tab strip grew it past the GPU's max texture size).
+    tabStrip.setClippingResistancePriority(.defaultLow, for: .horizontal)
+    tabStrip.setHuggingPriority(.defaultLow, for: .horizontal)
+    tabStrip.detachesHiddenViews = true
     root.addSubview(tabStrip)
 
     statusLabel = NSTextField(labelWithString: "")

@@ -19,6 +19,7 @@ typedef NS_OPTIONS(NSUInteger, DewStateFields) {
   DewStateFieldMedia = 1 << 10,
   DewStateFieldFocus = 1 << 11,
   DewStateFieldCapture = 1 << 12,
+  DewStateFieldPreferredSize = 1 << 13,
 };
 
 typedef NS_ENUM(NSInteger, DewDisposition) {

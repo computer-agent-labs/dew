@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DewCore
 import DewEngine
 
@@ -35,7 +36,14 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media"]
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "cookies"]
+  /// Suites that need the network; run only when named explicitly.
+  static let networkSuites: [String] = ["webstore"]
+  /// M-E4 measurements (metrics only; run explicitly).
+  static let perfSuites: [String] = ["perf"]
+  /// Leaves everything open and quits through NSApp.terminate (must be the last suite); run-selftest.sh then checks
+  /// that no crash report was written for this pid.
+  static let quitSuites: [String] = ["quit"]
 
   func run() async {
     try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -45,12 +53,14 @@ final class SelfTestRunner {
     notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow)")
     let names = suite == "all" ? Self.suites : suite.split(separator: ",").map(String.init)
     try? FileManager.default.removeItem(at: output.appendingPathComponent("engine-selftest-progress.log"))
+    try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8)
     for name in names {
       progress("SUITE \(name)")
       currentSuite = name
       let t0 = Date()
       await runSuite(name)
       metrics["suite.\(name).seconds"] = Date().timeIntervalSince(t0)
+      if Self.quitSuites.contains(name) { continue }
       // Close everything between suites.
       for t in harness.tabs { t.handle.close(force: true) }
       _ = await waitUntil(5) { self.harness.tabs.isEmpty }
@@ -147,6 +157,12 @@ final class SelfTestRunner {
     case "prompts": await suitePrompts()
     case "media": await suiteMedia()
     case "audio": await suiteAudio()
+    case "extensions": await suiteExtensions()
+    case "webstore": await suiteWebStore()
+    case "quit": await suiteQuit()
+    case "cookies": await suiteCookies()
+    case "perf": await suitePerf()
+    case "stress": await suiteStress()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }
@@ -190,5 +206,86 @@ final class SelfTestRunner {
     } else {
       check("cdp-snapshot", false, "nil")
     }
+    try? ("harness host (working):\n" + DewEngineBootstrap.viewTreeDump(tab.handle)).write(to: output.appendingPathComponent("host-harness-tree.txt"), atomically: true, encoding: .utf8)
+    await layerBackedHostChecks()
+  }
+
+  /// The E2E runner and the Dew UI host browser views in layer-backed hierarchies (the harness window is not):
+  /// an E2E-style window (layer-backed content view, browser created without a URL, then hosted/shown/activated,
+  /// then loaded) and a SwiftUI NSHostingView.
+  func layerBackedHostChecks() async {
+    // "layer-backed" = the E2E runner's window (view added before the window is shown); the two extra modes split
+    // that into "added before show" vs "layer-backed" to locate the fault.
+    for mode in ["layer-backed", "swiftui", "plain-before-show", "layer-backed-after-show"] {
+      let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: 700, height: 460), styleMask: [.titled, .closable, .resizable],
+                       backing: .buffered, defer: false)
+      w.isReleasedWhenClosed = false
+      w.title = "Self-test \(mode) host"
+      let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
+      let probe = HarnessProbeDelegate()
+      handle.delegate = probe
+      var addAfterShow: (() -> Void)?
+      if mode == "swiftui" {
+        w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view))
+      } else {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 460))
+        if mode.hasPrefix("layer-backed") {
+          container.wantsLayer = true
+          container.layer?.backgroundColor = NSColor(white: 0.85, alpha: 1).cgColor
+        }
+        container.autoresizingMask = [.width, .height]
+        w.contentView = container
+        handle.view.frame = container.bounds
+        handle.view.autoresizingMask = [.width, .height]
+        if mode.hasSuffix("after-show") {
+          addAfterShow = { container.addSubview(handle.view) }
+        } else {
+          container.addSubview(handle.view)
+        }
+      }
+      w.makeKeyAndOrderFront(nil)
+      addAfterShow?()
+      handle.setVisible(true)
+      handle.activate()
+      handle.load(fixture("basic.html"))
+      let loaded = await waitLoaded(handle)
+      let paint = await waitPixel(handle, x: 40, y: 40, timeout: 6) { self.isBlue($0) }
+      let d = DewEngineBootstrap.diagnostics(handle)
+      _ = capture("host-\(mode)", window: w)
+      if paint == nil || mode.hasPrefix("layer-backed") {
+        let visibility = await eval(handle, "document.visibilityState + ' ' + innerWidth + 'x' + innerHeight") ?? "nil"
+        let dump = "host \(mode): page=\(visibility) diag=\(d.filter { ["ghostFrame", "hostScreenFrame", "wcvFrame", "wcvHidden", "ghostVisible", "reattachCount"].contains($0.key) })\n" + DewEngineBootstrap.viewTreeDump(handle)
+        let url = output.appendingPathComponent("host-\(mode)-tree.txt")
+        try? dump.write(to: url, atomically: true, encoding: .utf8)
+        artifacts.append(url.lastPathComponent)
+      }
+      check("host-\(mode)-renders", loaded && paint != nil,
+            "loaded=\(loaded) paint=\(paint.map { "\(Int($0)) ms" } ?? "none") reparented=\(d["reparented"] ?? "?") ghostVisible=\(d["ghostWindowVisible"] ?? "?") view=\(handle.view.frame) window=\(handle.view.window?.title ?? "nil")")
+      let w0 = Double(await eval(handle, "innerWidth") ?? "") ?? 0
+      w.setContentSize(NSSize(width: 520, height: 400))
+      let resized = await evalWait(handle, "innerWidth < \(Int(w0) - 100)", equals: "true", timeout: 4) == "true"
+      let w1 = await eval(handle, "innerWidth") ?? "nil"
+      check("host-\(mode)-resize", resized, "innerWidth before=\(Int(w0)) after=\(w1)")
+      handle.close(force: true)
+      w.orderOut(nil)
+      w.close()
+      _ = probe
+    }
+    harness.window.makeKeyAndOrderFront(nil)
   }
 }
+
+/// SwiftUI host for the layer-backed self-test (how the Dew UI embeds `BrowserHandle.view`).
+struct SelfTestHostedBrowser: NSViewRepresentable {
+  let view: NSView
+  func makeNSView(context: Context) -> NSView {
+    let box = NSView()
+    view.frame = box.bounds
+    view.autoresizingMask = [.width, .height]
+    box.addSubview(view)
+    return box
+  }
+  func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+@MainActor final class HarnessProbeDelegate: BrowserHandleDelegate {}

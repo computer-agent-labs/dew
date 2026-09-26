@@ -4,6 +4,10 @@
 
 #import "DewInternal.h"
 
+#include <map>
+#include <string>
+#include <vector>
+
 #include "include/cef_command_handler.h"
 #include "include/cef_context_menu_handler.h"
 #include "include/cef_dialog_handler.h"
@@ -247,6 +251,7 @@ class Client : public CefClient,
                     CefRefPtr<CefFileDialogCallback> callback) override;
 
   // CefFrameHandler
+  void OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) override;
   void OnFrameDetached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) override;
 
  private:
@@ -275,7 +280,9 @@ class BrowserViewDelegate : public CefBrowserViewDelegate {
                                  bool is_devtools) override;
   ChromeToolbarType GetChromeToolbarType(CefRefPtr<CefBrowserView> browser_view) override;
   bool UseFramelessWindowForPictureInPicture(CefRefPtr<CefBrowserView> browser_view) override { return false; }
-  cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
+  // Internal browsers (the chrome://extensions management page) use Alloy style: no Chrome `Browser`/tab, so they
+  // never show up in extensions' chrome.tabs / chrome.windows results.
+  cef_runtime_style_t GetBrowserRuntimeStyle() override;
 
  private:
   __weak DewBrowser* browser_;
@@ -308,5 +315,12 @@ class GhostWindowDelegate : public CefWindowDelegate {
 };
 
 DewDisposition DispositionFromCef(cef_window_open_disposition_t d);
+
+// Shutdown bookkeeping: every live CefBrowser (all clients) and every ghost CefWindow we created.
+size_t LiveBrowserCount();
+void CloseAllLiveBrowsers();
+std::string LiveBrowserSummary();
+size_t LiveGhostWindowCount();
+void CloseAllGhostWindows();
 
 }  // namespace dew

@@ -87,6 +87,42 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
   }
 
+  /// View/layer tree around a browser's host view and inside its ghost window (diagnostics).
+  @MainActor public static func viewTreeDump(_ handle: any BrowserHandle) -> String {
+    (handle as? CEFBrowserHandle)?.core.viewTreeDump() ?? ""
+  }
+
+  /// Quit-test helper: in every open page, runs `script` with a user gesture (results returned, 5 s cap per page);
+  /// opens DevTools for the first file:// page.
+  @MainActor public static func quitTestExercise(_ engine: any BrowserEngine, script: String) async -> [String] {
+    guard let e = engine as? CEFBrowserEngine else { return ["not CEF"] }
+    var devtools = false
+    var out: [String] = []
+    for b in e.core.allBrowsers() where !b.isInternal && !b.isClosed {
+      let r: String = await withCheckedContinuation { c in
+        var done = false
+        b.evaluateJavaScript(script, userGesture: true) { json, err in
+          if !done { done = true; c.resume(returning: json ?? "err:\(err ?? "?")") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if !done { done = true; c.resume(returning: "timeout") } }
+      }
+      out.append("\(b.url?.lastPathComponent ?? "?")=\(r.prefix(40))")
+      if !devtools, b.url?.scheme == "file" { b.showDevTools(); devtools = true }
+    }
+    return out
+  }
+
+  /// The engine's hidden ghost windows (tests: a ghost must never become key).
+  @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
+
+  /// Cookies Chromium would send to `url` in the shared profile (tests / diagnostics).
+  @MainActor public static func cookies(_ engine: any BrowserEngine, for url: URL) async -> [HTTPCookie] {
+    guard let e = engine as? CEFBrowserEngine else { return [] }
+    return await withCheckedContinuation { c in
+      e.core.cookies(for: url, profile: .shared, profileID: nil) { c.resume(returning: $0) }
+    }
+  }
+
   /// Raw DevTools protocol call on a page (tests).
   @MainActor public static func devTools(_ handle: any BrowserHandle, method: String, params: String?) async -> (String?, String?) {
     guard let h = handle as? CEFBrowserHandle else { return (nil, "not a CEF handle") }

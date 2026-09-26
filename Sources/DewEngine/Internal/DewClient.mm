@@ -232,8 +232,46 @@ void Client::OnBeforeDevToolsPopup(CefRefPtr<CefBrowser> browser,
   client = new Client(nil, Kind::kDevTools);
 }
 
+// Every CefBrowser alive in this process (ours, popups, adopted Chrome-created ones, DevTools, Document PiP), so
+// shutdown can close all of them and wait until Chromium has torn them down before CefShutdown.
+static std::map<int, CefRefPtr<CefBrowser>>& LiveBrowsers() {
+  static std::map<int, CefRefPtr<CefBrowser>> browsers;
+  return browsers;
+}
+
+size_t LiveBrowserCount() {
+  return LiveBrowsers().size();
+}
+
+void CloseAllLiveBrowsers() {
+  std::vector<CefRefPtr<CefBrowser>> all;
+  for (auto& it : LiveBrowsers()) {
+    all.push_back(it.second);
+  }
+  for (auto& b : all) {
+    b->GetHost()->CloseBrowser(true);
+  }
+}
+
+std::string LiveBrowserSummary() {
+  std::string out;
+  for (auto& it : LiveBrowsers()) {
+    CefRefPtr<CefFrame> f = it.second->GetMainFrame();
+    out += std::to_string(it.first) + ":" + (f ? f->GetURL().ToString().substr(0, 80) : std::string("?")) + " ";
+  }
+  return out;
+}
+
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
+  LiveBrowsers()[browser->GetIdentifier()] = browser;
+  if ([DewEngineCore current].isQuitting) {
+    // Created while quitting (e.g. by an extension): close right away so it can't outlive CefShutdown.
+    browser->GetHost()->CloseBrowser(true);
+    if (kind_ == Kind::kDefault) {
+      return;
+    }
+  }
   if (kind_ == Kind::kPictureInPicture) {
     if (DewBrowser* opener = pip_opener_) {
       [opener onProcessMessage:"dew.docpip" args:nullptr frame:nullptr];
@@ -260,6 +298,7 @@ bool Client::DoClose(CefRefPtr<CefBrowser> browser) {
 
 void Client::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   Log("OnBeforeClose id=%d", browser->GetIdentifier());
+  LiveBrowsers().erase(browser->GetIdentifier());
   if (kind_ == Kind::kPictureInPicture) {
     if (DewBrowser* opener = pip_opener_) {
       [opener onProcessMessage:"dew.docpip.closed" args:nullptr frame:nullptr];
@@ -934,6 +973,9 @@ void Client::OnFindResult(CefRefPtr<CefBrowser> browser,
                           const CefRect& selectionRect,
                           int activeMatchOrdinal,
                           bool finalUpdate) {
+  if (getenv("DEW_ENGINE_VERBOSE") || getenv("DEW_ENGINE_FIND_LOG")) {
+    Log("OnFindResult id=%d count=%d ordinal=%d final=%d", identifier, count, activeMatchOrdinal, finalUpdate);
+  }
   if (DewBrowser* b = Resolve(browser)) {
     [b onFindResult:count ordinal:activeMatchOrdinal final:finalUpdate];
   }
@@ -999,6 +1041,15 @@ bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
 
 // MARK: Frames
 
+// Renderers that did not get the scripts via extra_info (browsers created by Chrome, renderers spawned after a
+// setUserScripts update) receive the current list when the frame connects; the helper keeps the newest version.
+void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) {
+  DewEngineCore* engine = [DewEngineCore current];
+  if (engine && frame) {
+    [engine sendUserScriptsToFrame:frame];
+  }
+}
+
 void Client::OnFrameDetached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
   DewBrowser* b = Resolve(browser);
   if (b && frame) {
@@ -1053,12 +1104,39 @@ cef_chrome_toolbar_type_t BrowserViewDelegate::GetChromeToolbarType(CefRefPtr<Ce
   return engine.settings.chromeToolbar ? CEF_CTT_LOCATION : CEF_CTT_NONE;
 }
 
+cef_runtime_style_t BrowserViewDelegate::GetBrowserRuntimeStyle() {
+  DewBrowser* b = browser_;
+  if (b && b.isInternal && DewInternalBrowsersUseAlloy) {
+    return CEF_RUNTIME_STYLE_ALLOY;
+  }
+  return CEF_RUNTIME_STYLE_CHROME;
+}
+
 // MARK: - GhostWindowDelegate
 
 GhostWindowDelegate::GhostWindowDelegate(DewBrowser* browser, CefRefPtr<CefBrowserView> browser_view, CefRect initial_bounds)
     : browser_(browser), browser_view_(browser_view), initial_bounds_(initial_bounds) {}
 
+static std::vector<CefRefPtr<CefWindow>>& LiveGhostWindows() {
+  static std::vector<CefRefPtr<CefWindow>> windows;
+  return windows;
+}
+
+size_t LiveGhostWindowCount() {
+  return LiveGhostWindows().size();
+}
+
+void CloseAllGhostWindows() {
+  std::vector<CefRefPtr<CefWindow>> all = LiveGhostWindows();
+  for (auto& w : all) {
+    if (!w->IsClosed()) {
+      w->Close();
+    }
+  }
+}
+
 void GhostWindowDelegate::OnWindowCreated(CefRefPtr<CefWindow> window) {
+  LiveGhostWindows().push_back(window);
   if (browser_view_) {
     window->AddChildView(browser_view_);
   }
@@ -1068,6 +1146,13 @@ void GhostWindowDelegate::OnWindowCreated(CefRefPtr<CefWindow> window) {
 }
 
 void GhostWindowDelegate::OnWindowDestroyed(CefRefPtr<CefWindow> window) {
+  auto& live = LiveGhostWindows();
+  for (auto it = live.begin(); it != live.end(); ++it) {
+    if ((*it)->IsSame(window)) {
+      live.erase(it);
+      break;
+    }
+  }
   if (DewBrowser* b = browser_) {
     [b ghostWindowDestroyed];
   }

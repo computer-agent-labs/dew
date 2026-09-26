@@ -47,6 +47,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isCapturingMicrophone = core.isCapturingMicrophone
     s.isCapturingScreen = core.isCapturingScreen
     s.contentMIMEType = core.contentMIMEType
+    let auto = core.autoSize
+    s.preferredContentSize = auto.width > 0 && auto.height > 0 ? auto : nil
     return s
   }
 

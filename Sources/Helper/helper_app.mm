@@ -293,6 +293,65 @@ const char kColorObserver[] = R"JS((function (report) {
   window.addEventListener('load', later, { once: true });
 }))JS";
 
+// Hosted extension action popup: the popup lives in its own (hidden) Chrome window, so "current window" would
+// resolve to the popup itself. Resolve currentWindow / lastFocusedWindow queries to the Dew tab the popup
+// was opened for (Chrome returns undefined from tabs.getCurrent() in real popups).
+const char kPopupShim[] = R"JS((function (T) {
+  // Hosted extension popups are not attached to a tab: "current window" would be the popup's own window. The engine
+  // makes the target tab's window Chrome's last-focused normal window right before opening the popup, so the target is
+  // resolved once, eagerly, through the real APIs (real Chrome tab/window ids).
+  // Extension bindings (chrome.tabs) are installed after CEF's OnContextCreated: retry on the next tasks, which
+  // still run before the popup's own scripts (they are loaded from the extension package).
+  let tries = 0;
+  const install = () => {
+  if (typeof chrome === 'undefined' || !chrome.tabs) { if (++tries < 200) setTimeout(install, 0); return; }
+  if (chrome.tabs.__dewShim) return;
+  const tabs = chrome.tabs, wins = chrome.windows;
+  const query = tabs.query.bind(tabs);
+  const getLastFocused = wins && wins.getLastFocused ? wins.getLastFocused.bind(wins) : null;
+  const getWin = wins && wins.get ? wins.get.bind(wins) : null;
+  // CEF's toolbar-less Chrome-style windows are Chrome "popup" windows, so both types count; never the popup's own.
+  const getCurrent = wins && wins.getCurrent ? wins.getCurrent.bind(wins) : null;
+  const target = (async () => {
+    if (!getLastFocused) return null;
+    try {
+      const own = getCurrent ? await getCurrent().then(w => w.id, () => null) : null;
+      const w = await getLastFocused({ windowTypes: ['normal', 'popup'] });
+      return w && w.id !== own ? w.id : null;
+    } catch (e) { return null; }
+  })();
+  const wrap = fn => function (...args) {
+    const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+    const p = fn.apply(this, args);
+    if (cb) { p.then(r => cb(r), () => cb(undefined)); return undefined; }
+    return p;
+  };
+  const define = (obj, name, value) => {
+    try { Object.defineProperty(obj, name, { value, configurable: true, writable: true }); }
+    catch (e) { try { obj[name] = value; } catch (e2) {} }
+  };
+  define(tabs, 'query', wrap(async function (q) {
+    q = Object.assign({}, q || {});
+    if (q.currentWindow === true || q.lastFocusedWindow === true) {
+      const w = await target;
+      if (w !== null) { delete q.currentWindow; delete q.lastFocusedWindow; q.windowId = w; }
+    }
+    return query(q);
+  }));
+  define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
+  if (getWin) {
+    const current = wrap(async function (o) {
+      const w = await target;
+      return w !== null ? getWin(w, o || {}) : getLastFocused(o || {});
+    });
+    define(wins, 'getCurrent', current);
+    define(wins, 'getLastFocused', current);
+  }
+  define(tabs, '__dewShim', true);
+  };
+  install();
+}))JS";
+
 class HelperApp : public CefApp, public CefRenderProcessHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
@@ -338,6 +397,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     auto it = browsers_.find(browser->GetIdentifier());
     if (it == browsers_.end()) {
       return;
+    }
+    if (it->second.popup_target_tab > 0 && url.rfind("chrome-extension://", 0) == 0) {
+      RunWithFunction(context, kPopupShim, CefV8Value::CreateInt(it->second.popup_target_tab));
     }
     for (const auto& s : it->second.scripts) {
       if (!ScriptApplies(s, url, is_main)) {

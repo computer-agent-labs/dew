@@ -22,20 +22,25 @@
   [super sendEvent:event];
 }
 
-// -[NSApplication terminate:] runs applicationWillTerminate: (engine shutdown -> CefShutdown) and exits.
-// It must never happen inside a Chromium callback (e.g. a page message handler that quits), so defer it
-// to a clean run-loop turn.
+// -[NSApplication terminate:] runs applicationShouldTerminate: / applicationWillTerminate: (engine shutdown ->
+// CefShutdown) and exits. It must never run inside a Chromium callback (e.g. a page message handler that quits)
+// nor inside a main-dispatch-queue block: with NSTerminateLater AppKit spins a nested modal run loop until
+// replyToApplicationShouldTerminate:, and a nested loop cannot drain the main queue it was entered from — the
+// delegate's @MainActor shutdown Task (and Chromium's teardown) would never run (measured: quit hung forever).
+// So defer to a run-loop timer callout in the common modes.
 - (void)terminate:(id)sender {
   static BOOL deferred = NO;
   if (!deferred && _handlingSendEvent == NO && [NSThread isMainThread]) {
     deferred = YES;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [super terminate:sender];
-      deferred = NO;  // termination was cancelled (applicationShouldTerminate: returned NO)
-    });
+    [self performSelector:@selector(dew_terminateNow:) withObject:sender afterDelay:0 inModes:@[ NSRunLoopCommonModes ]];
     return;
   }
   [super terminate:sender];
+  deferred = NO;  // termination was cancelled (applicationShouldTerminate: said no)
+}
+
+- (void)dew_terminateNow:(id)sender {
+  [self terminate:sender];
 }
 
 @end

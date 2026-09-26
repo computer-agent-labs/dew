@@ -11,6 +11,11 @@ final class CEFExtensionsController: ExtensionsController {
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
+    // Warm up the management page off the launch path; publishes the installed list via onChange.
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 1_500_000_000)
+      self?.engine?.core.warmUpExtensions()
+    }
   }
 
   var webStoreURL: URL { URL(string: "https://chromewebstore.google.com/category/extensions")! }

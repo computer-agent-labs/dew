@@ -234,7 +234,21 @@ extension SelfTestRunner {
     f.handle.find("dewword", forward: true, matchCase: false, findNext: false)
     let found = await waitUntil(5) { (self.harness.findResults[f.handle.id]?.isFinal ?? false) && self.harness.findResults[f.handle.id]?.matchCount == 25 }
     check("find", found, "result=\(String(describing: harness.findResults[f.handle.id]))")
+    let first = harness.findResults[f.handle.id]?.activeMatchOrdinal
+    var ordinals: [Int] = []
+    for (fwd, expect) in [(true, 2), (true, 3), (false, 2)] {
+      harness.findResults[f.handle.id] = nil
+      f.handle.find("dewword", forward: fwd, matchCase: false, findNext: true)
+      _ = await waitUntil(3) { (self.harness.findResults[f.handle.id]?.isFinal ?? false) }
+      ordinals.append(harness.findResults[f.handle.id]?.activeMatchOrdinal ?? -1)
+      _ = expect
+    }
+    check("find-ordinals", first == 1 && ordinals == [2, 3, 2], "first=\(first ?? -1) next,next,prev=\(ordinals)")
     f.handle.stopFinding(clearSelection: true)
+    // Same-document navigations update state.url / title.
+    _ = await eval(f.handle, "history.pushState({n: 1}, '', '?pushed=1'); document.title = 'pushed title'; true")
+    let pushed = await waitUntil(3) { f.handle.state.url?.query == "pushed=1" && f.handle.state.title == "pushed title" }
+    check("pushstate-url-title", pushed, "url=\(f.handle.state.url?.absoluteString ?? "nil") title=\(f.handle.state.title)")
 
     // HTML fullscreen is presented by the app: ghost never goes fullscreen.
     f.handle.load(fixture("fullscreen.html"))
@@ -504,6 +518,17 @@ extension SelfTestRunner {
   func suiteAudio() async {
     let t = harness.newTab(url: fixture("permissions.html"))
     _ = await waitLoaded(t.handle)
+    if case .some = harness.options.passthroughSwitches["real-media"] {
+      // Real devices: only the output path (no microphone TCC prompt in unattended runs).
+      t.handle.load(fixture("media.html"))
+      _ = await waitLoaded(t.handle)
+      let o0 = Date()
+      let tone = await eval(t.handle, "startTone()", gesture: true)
+      let oms = Date().timeIntervalSince(o0) * 1000
+      metrics["audio.outputStartMsRealDevices"] = oms
+      check("audio-output-start-real-devices", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
+      return
+    }
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
     let a0 = Date()
     let audio = await eval(t.handle, "cam(false, true)", gesture: true)
@@ -571,5 +596,509 @@ extension SelfTestRunner {
     let parts = (hiddenFrames ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: ":")
     check("call-continues-hidden", parts.count == 2 && parts[0] == "hidden" && (Int(parts[1]) ?? 0) > 5, "hidden stats=\(hiddenFrames ?? "nil")")
     harness.mediaHandler = nil
+  }
+}
+
+// MARK: extensions (M-E3)
+
+extension SelfTestRunner {
+  var probeExtensionURL: URL {
+    EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/probe")
+  }
+
+  /// Asks the probe's service worker (via its content script) for tabs.query results, from inside `tab`.
+  func probeFromPage(_ h: any BrowserHandle) async -> [String: Any]? {
+    _ = await eval(h, "document.documentElement.removeAttribute('data-dewprobe-probe'); window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*'); true")
+    var raw: String?
+    let deadline = Date().addingTimeInterval(6)
+    while Date() < deadline {
+      raw = await eval(h, "document.documentElement.getAttribute('data-dewprobe-probe')")
+      if let r = raw, r != "null", r != "nil" { break }
+      await sleepSeconds(0.1)
+    }
+    guard let r = raw, let outer = try? JSONSerialization.jsonObject(with: Data(r.utf8), options: .fragmentsAllowed) as? String,
+          let obj = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] else { return nil }
+    return obj
+  }
+
+  /// URL of the extension API's `tabs.query({active, lastFocusedWindow})` result. Chrome's tab ids are SessionIDs,
+  /// not our BrowserIDs, so tabs are told apart by URL.
+  func lastFocusedTabURL(_ probe: [String: Any]?) -> String? {
+    ((probe?["lastFocused"] as? [[String: Any]])?.first?["url"] as? String)
+  }
+
+  func suiteExtensions() async {
+    let ext = engine.extensions
+    var changes = 0
+    ext.onChange = { changes += 1 }
+    // Install (load unpacked) the E2E probe extension through the engine.
+    let t0 = Date()
+    var probeID: String?
+    do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
+    metrics["ext.loadUnpackedMs"] = Date().timeIntervalSince(t0) * 1000
+    let info = ext.installed.first { $0.id == probeID }
+    check("load-unpacked-and-list", probeID != nil && info != nil && info?.name == "Dew E2E Probe" && info?.isEnabled == true && info?.isUnpacked == true,
+          "id=\(probeID ?? "nil") installed=\(ext.installed.map { "\($0.name)@\($0.version) en=\($0.isEnabled)" })")
+    check("extension-icon-and-popup", (info?.iconPNG?.count ?? 0) > 100 && info?.hasPopup == true, "icon=\(info?.iconPNG?.count ?? 0) bytes hasPopup=\(String(describing: info?.hasPopup))")
+    check("on-change-fired", changes >= 1, "changes=\(changes)")
+    guard let probeID else { return }
+
+    // Content script + SW round-trip.
+    let a = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(a.handle)
+    let cs = await evalWait(a.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 6)
+    check("content-script-runs", cs == "\"cs-ran\"", "attr=\(cs ?? "nil")")
+    let resp = await evalWait(a.handle, "!!document.documentElement.getAttribute('data-dewprobe-resp')", equals: "true", timeout: 6)
+    check("runtime-messaging", resp == "true", "resp=\(resp ?? "nil")")
+
+    // After activate(), the SW's tabs.query({active, lastFocusedWindow}) returns the shown tab.
+    let b = harness.newTab(url: fixture("basic2.html"))
+    _ = await waitLoaded(b.handle)
+    _ = await evalWait(b.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 6)
+    var r1: [String] = []
+    var r1ok = true
+    for (tab, other) in [(a, b), (b, a), (a, b)] {
+      harness.selectTab(tab)
+      await sleepSeconds(0.2)
+      var p = await probeFromPage(tab.handle)
+      if lastFocusedTabURL(p) == nil { await sleepSeconds(0.3); p = await probeFromPage(tab.handle) }
+      let got = lastFocusedTabURL(p)
+      r1.append("shown=\(tab.handle.state.url?.lastPathComponent ?? "?") lastFocused=\(got.map { URL(string: $0)?.lastPathComponent ?? $0 } ?? "nil") other=\(other.handle.state.url?.lastPathComponent ?? "?")")
+      if got == nil || got != tab.handle.state.url?.absoluteString { r1ok = false }
+    }
+    let ghostKeys = DewEngineBootstrap.diagnostics(engine)["unintendedGhostKeyCount"] as? Int ?? -1
+    check("R1-lastFocused-follows-activate", r1ok, r1.joined(separator: "; "))
+    check("R1-no-ghost-key", ghostKeys == 0, "unintendedGhostKeyCount=\(ghostKeys) keyWindow=\(NSApp.keyWindow?.className ?? "nil")")
+
+    // Hosted action popup: tabs.query({active, currentWindow}) resolves to the target tab; content sizes itself.
+    harness.selectTab(a)
+    var popupHandle: (any BrowserHandle)?
+    do { popupHandle = try await ext.openAction(probeID, for: a.handle, presentation: .hosted) } catch { notes.append("openAction error: \(error)") }
+    if let p = popupHandle {
+      let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+      pw.isReleasedWhenClosed = false
+      pw.title = "Extension popup"
+      p.view.frame = pw.contentView!.bounds
+      p.view.autoresizingMask = [.width, .height]
+      pw.contentView!.addSubview(p.view)
+      pw.orderFront(nil)
+      p.setVisible(true)
+      let popupAttr = await evalWait(a.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 8)
+      let popupJSON = await eval(a.handle, "document.documentElement.getAttribute('data-dewprobe-popup')")
+      var curURL: String?, winType: String?
+      if let s = popupJSON, let outer = try? JSONSerialization.jsonObject(with: Data(s.utf8), options: .fragmentsAllowed) as? String,
+         let obj = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] {
+        curURL = (obj["cur"] as? [[String: Any]])?.first?["url"] as? String
+        winType = (obj["currentWindow"] as? [String: Any])?["type"] as? String
+      }
+      let shimDiag = await eval(p, "(async () => { let lf; try { const w = await chrome.windows.getLastFocused({windowTypes: ['normal', 'popup']}); lf = w.id + ':' + w.type; } catch (e) { lf = 'ERR ' + e.message; } const all = await chrome.windows.getAll({populate: true, windowTypes: ['normal', 'popup']}); return JSON.stringify({shim: !!(chrome.tabs && chrome.tabs.__dewShim), lf, all: all.map(w => w.id + ':' + w.type + ':' + w.focused + ':' + (w.tabs || []).map(t => t.url.split('/').pop()).join('+'))}); })()")
+      check("hosted-popup-active-tab-shim", popupAttr == "true" && curURL == a.handle.state.url?.absoluteString && winType != nil,
+            "cur=\(curURL ?? "nil") window=\(winType ?? "nil") target=\(a.handle.state.url?.absoluteString ?? "nil") diag=\(shimDiag ?? "nil") raw=\(popupJSON ?? "nil")")
+      let sized = await waitUntil(4) { p.state.preferredContentSize != nil }
+      check("hosted-popup-preferred-size", sized, "size=\(String(describing: p.state.preferredContentSize))")
+      _ = capture("popup", window: pw)
+
+      // Browser created by the extension (chrome.tabs.create) → adopted as an unparented Dew browser.
+      let before = harness.unparented.count
+      _ = await eval(p, "chrome.tabs.create({url: '\(fixture("basic2.html").absoluteString)'}).then(t => t.id)")
+      let adopted = await waitUntil(8) { self.harness.unparented.count > before }
+      if adopted, let u = harness.unparented.last {
+        _ = await waitLoaded(u)
+        let ud = DewEngineBootstrap.diagnostics(u)
+        let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") && $0 !== pw }
+        check("tabs-create-adopted", u.state.url?.lastPathComponent == "basic2.html" && (ud["reparented"] as? Bool) == true && stray.isEmpty,
+              "url=\(u.state.url?.absoluteString ?? "nil") reparented=\(ud["reparented"] ?? "?") stray=\(stray.map { $0.className })")
+        let paint = await waitPixel(u, x: 600, y: 300, timeout: 4) { self.isGreen($0) }
+        check("tabs-create-renders", paint != nil, "paint=\(paint ?? -1)")
+      } else {
+        check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
+      }
+      p.close(force: true)
+      pw.orderOut(nil)
+    } else {
+      check("hosted-popup-active-tab-shim", false, "openAction returned nil")
+    }
+
+    // Action state (manifest defaults).
+    let state = ext.actionState(probeID, for: a.handle)
+    check("action-state", state?.title == "Dew E2E Probe" && state?.hasPopup == true && (state?.iconPNG?.count ?? 0) > 50, "\(String(describing: state))")
+
+    // .native is refused (triggerAction crashes without a toolbar extensions container).
+    var nativeRefused = false
+    do { _ = try await ext.openAction(probeID, for: a.handle, presentation: .native(anchorInScreen: .zero)) } catch { nativeRefused = true }
+    check("native-popup-refused", nativeRefused, "")
+
+    // Disable / enable / uninstall.
+    let c0 = changes
+    try? await ext.setEnabled(probeID, enabled: false)
+    let disabled = ext.installed.first { $0.id == probeID }?.isEnabled == false
+    try? await ext.setEnabled(probeID, enabled: true)
+    let enabled = ext.installed.first { $0.id == probeID }?.isEnabled == true
+    check("disable-enable", disabled && enabled && changes > c0, "disabled=\(disabled) enabled=\(enabled) changes=\(changes - c0)")
+    var uninstallError = ""
+    do { try await ext.uninstall(probeID) } catch { uninstallError = "\(error)" }
+    let gone = await waitUntil(4) { !ext.installed.contains { $0.id == probeID } }
+    check("uninstall", gone, "installed=\(ext.installed.map(\.id)) error=\(uninstallError)")
+    ext.onChange = nil
+  }
+  // MARK: Chrome Web Store install (network)
+
+  /// uBlock Origin Lite through the real Chrome Web Store: "Add to Chrome" → onInstallRequest (decline, then approve)
+  /// → Chrome's install flow (its dialog accepted by the engine) → listed in `installed`.
+  func suiteWebStore() async {
+    let ext = engine.extensions
+    let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+    var requests: [any ExtensionInstallRequest] = []
+    ext.onInstallRequest = { requests.append($0) }
+    defer { ext.onInstallRequest = nil }
+    let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!)
+    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    let hook = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                              equals: "true", timeout: 10)
+    check("webstore-hook-installed", loaded && hook == "true", "loaded=\(loaded) hook=\(hook ?? "nil") url=\(tab.handle.state.url?.absoluteString ?? "nil")")
+    let clickJS = """
+      (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''));
+               if (!b) return 'no-button:' + [...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 12).join('|');
+               b.click(); return 'clicked'; })()
+      """
+    let hasButton = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click1 = await eval(tab.handle, clickJS, gesture: true)
+    let got1 = await waitUntil(15) { !requests.isEmpty }
+    let r1 = requests.first
+    check("webstore-install-request", got1 && r1?.extensionID == uBOL && !(r1?.permissions.isEmpty ?? true) && (r1?.iconPNG?.count ?? 0) > 100,
+          "button=\(hasButton ?? "nil") click=\(click1 ?? "nil") id=\(r1?.extensionID ?? "nil") name=\(r1?.name ?? "nil") perms=\(r1?.permissions ?? []) icon=\(r1?.iconPNG?.count ?? 0)")
+    guard let r1 else { _ = capture("webstore-no-request"); return }
+    // Decline: nothing installs, the page's button comes back.
+    r1.respond(install: false)
+    await sleepSeconds(2)
+    let notInstalled = !ext.installed.contains { $0.id == uBOL }
+    let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
+    check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
+    // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
+    let t0 = Date()
+    let click2 = await eval(tab.handle, clickJS, gesture: true)
+    let got2 = await waitUntil(15) { requests.count >= 2 }
+    requests.last?.respond(install: true)
+    let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
+    metrics["webstore.installMs"] = Date().timeIntervalSince(t0) * 1000
+    let info = ext.installed.first { $0.id == uBOL }
+    let d = DewEngineBootstrap.diagnostics(tab.handle)
+    let strayDialogs = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
+    check("webstore-install", got2 && installed && info?.isEnabled == true && (info?.iconPNG?.count ?? 0) > 100,
+          "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") dialog=\(d["lastInstallDialogResult"] ?? "?") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    await sleepSeconds(1.5)
+    let alive = await eval(tab.handle, "document.readyState")
+    check("webstore-no-crash", alive != nil && !tab.handle.state.isCrashed, "readyState=\(alive ?? "nil") key=\(NSApp.keyWindow?.className ?? "nil")")
+    _ = capture("webstore-installed")
+    if installed {
+      try? await ext.uninstall(uBOL)
+      let gone = await waitUntil(6) { !ext.installed.contains { $0.id == uBOL } }
+      check("webstore-uninstall", gone, "")
+    }
+  }
+  // MARK: quit (no crash at quit)
+
+  /// Opens a busy session — tabs, a script popup, a mini-window, DevTools, Document PiP, an extension-created tab —
+  /// and leaves it all open; the runner then quits through NSApp.terminate and run-selftest.sh asserts that no crash
+  /// report was written for this process.
+  func suiteQuit() async {
+    var tabs: [HarnessTab] = []
+    for name in ["basic.html", "basic2.html", "colors.html", "find.html", "focus.html", "media.html"] {
+      tabs.append(harness.newTab(url: fixture(name)))
+    }
+    // Heavy session: 30+ tabs in total, most of them background tabs.
+    for i in 0..<26 {
+      tabs.append(harness.newTab(url: fixture(i % 2 == 0 ? "basic.html?q=\(i)" : "busy.html?q=\(i)"), select: false))
+    }
+    for t in tabs { _ = await waitLoaded(t.handle, timeout: 15) }
+    let opener = tabs[0]
+    harness.selectTab(opener)
+    let childrenBefore = harness.childOpens.count
+    _ = await eval(opener.handle, "window.open('\(fixture("basic2.html").absoluteString)', 'q', 'width=420,height=320') ? 'ok' : 'blocked'", gesture: true)
+    let popup = await waitUntil(6) { self.harness.childOpens.count > childrenBefore }
+    // Mini-window: a second app window hosting one of the pages.
+    let mini = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 480, height: 360), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    mini.isReleasedWhenClosed = false
+    mini.title = "Mini window"
+    let miniTab = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(miniTab.handle)
+    miniTab.handle.view.removeFromSuperview()
+    miniTab.handle.view.frame = mini.contentView!.bounds
+    miniTab.handle.view.autoresizingMask = [.width, .height]
+    mini.contentView!.addSubview(miniTab.handle.view)
+    mini.orderFront(nil)
+    miniTab.handle.setVisible(true)
+    harness.selectTab(tabs[1])
+    tabs[1].handle.showDevTools()
+    let media = tabs[5]
+    harness.selectTab(media)
+    let doc = await eval(media.handle, "openDocPiP()", gesture: true)
+    let docOn = await waitUntil(5) { media.handle.state.isInPictureInPicture }
+    // Extension-created tab (adopted Chrome browser) + its hosted popup left open.
+    var adopted = false
+    if let probeID = try? await engine.extensions.loadUnpacked(at: probeExtensionURL),
+       let p = try? await engine.extensions.openAction(probeID, for: media.handle, presentation: .hosted) {
+      let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+      pw.isReleasedWhenClosed = false
+      p.view.frame = pw.contentView!.bounds
+      pw.contentView!.addSubview(p.view)
+      pw.orderFront(nil)
+      p.setVisible(true)
+      _ = await waitLoaded(p)
+      let before = harness.unparented.count
+      _ = await eval(p, "chrome.tabs.create({url: '\(fixture("basic2.html").absoluteString)'}).then(t => t.id)")
+      adopted = await waitUntil(8) { self.harness.unparented.count > before }
+    }
+    await sleepSeconds(1)
+    let d = DewEngineBootstrap.diagnostics(engine)
+    check("quit-session-open", popup && docOn, "tabs=\(harness.tabs.count) popup=\(popup) docPiP=\(doc ?? "nil")/\(docOn) adopted=\(adopted) browsers=\(d["browsers"] ?? "?") ghosts=\(d["ghostWindows"] ?? "?") windows=\(NSApp.windows.count)")
+    notes.append("quit: leaving \(d["browsers"] ?? "?") browsers open; NSApp.terminate follows (crash-report check in run-selftest.sh)")
+  }
+  // MARK: cookies (import track: setCookies must keep host-only / SameSite / session semantics)
+
+  func suiteCookies() async {
+    let day = Date().addingTimeInterval(86_400)
+    func make(_ p: [HTTPCookiePropertyKey: Any]) -> HTTPCookie { HTTPCookie(properties: p)! }
+    let host = "dew-cookie.test"
+    let fixtureHost = fixture("basic.html").host ?? "127.0.0.1"
+    let cookies = [
+      make([.domain: host, .path: "/", .name: "__Host-h", .value: "1", .secure: "TRUE", .sameSitePolicy: "none"]),
+      make([.domain: "." + host, .path: "/", .name: "__Secure-s", .value: "2", .secure: "TRUE", .sameSitePolicy: "lax", .expires: day]),
+      make([.domain: host, .path: "/", .name: "strict", .value: "3", HTTPCookiePropertyKey("HttpOnly"): "TRUE", .sameSitePolicy: "strict", .expires: day]),
+      make([.domain: host, .path: "/", .name: "sess", .value: "4"]),
+      make([.domain: fixtureHost, .path: "/", .name: "vis", .value: "5", .sameSitePolicy: "lax"]),
+      make([.domain: fixtureHost, .path: "/", .name: "hidden", .value: "6", HTTPCookiePropertyKey("HttpOnly"): "TRUE"]),
+    ]
+    let n = await engine.setCookies(cookies, profile: .shared)
+    check("set-cookies-count", n == cookies.count, "set \(n)/\(cookies.count)")
+    let t = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    let (json, err) = await DewEngineBootstrap.devTools(t.handle, method: "Network.getCookies", params: "{\"urls\":[\"https://\(host)/\"]}")
+    var byName: [String: [String: Any]] = [:]
+    if let json, let d = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let list = d["cookies"] as? [[String: Any]] {
+      for c in list { if let name = c["name"] as? String { byName[name] = c } }
+    }
+    func desc(_ c: [String: Any]?) -> String {
+      guard let c else { return "missing" }
+      return "domain=\(c["domain"] ?? "?") secure=\(c["secure"] ?? "?") httpOnly=\(c["httpOnly"] ?? "?") sameSite=\(c["sameSite"] ?? "-") session=\(c["session"] ?? "?")"
+    }
+    let h = byName["__Host-h"], s = byName["__Secure-s"], st = byName["strict"], se = byName["sess"]
+    check("cookie-host-prefix-host-only", h?["domain"] as? String == host && h?["secure"] as? Bool == true && h?["sameSite"] as? String == "None" && h?["session"] as? Bool == true,
+          "\(desc(h)) err=\(err ?? "")")
+    check("cookie-secure-prefix-domain", s?["domain"] as? String == "." + host && s?["secure"] as? Bool == true && s?["sameSite"] as? String == "Lax" && s?["session"] as? Bool == false,
+          desc(s))
+    check("cookie-strict-httponly", st?["domain"] as? String == host && st?["httpOnly"] as? Bool == true && st?["sameSite"] as? String == "Strict", desc(st))
+    check("cookie-session-unspecified", se?["domain"] as? String == host && se?["session"] as? Bool == true && se?["sameSite"] == nil, desc(se))
+    let doc = await eval(t.handle, "document.cookie")
+    check("cookie-document-visible", (doc ?? "").contains("vis=5") && !(doc ?? "").contains("hidden=6"), "document.cookie=\(doc ?? "nil")")
+    // Read back through the engine API: attributes survive the round trip.
+    let back = await DewEngineBootstrap.cookies(engine, for: URL(string: "https://\(host)/")!)
+    let bh = back.first { $0.name == "__Host-h" }, bs = back.first { $0.name == "strict" }
+    check("cookie-readback", bh?.domain == host && bh?.isSecure == true && bh?.sameSitePolicy?.rawValue == "none" && bh?.isSessionOnly == true
+            && bs?.isHTTPOnly == true && bs?.sameSitePolicy == .sameSiteStrict && bs?.isSessionOnly == false,
+          back.map { "\($0.name)@\($0.domain) s=\($0.isSecure) h=\($0.isHTTPOnly) ss=\($0.sameSitePolicy?.rawValue ?? "-") sess=\($0.isSessionOnly)" }.joined(separator: "; "))
+  }
+  // MARK: perf (M-E4)
+
+  private func stats(_ xs: [Double]) -> [String: Double] {
+    guard !xs.isEmpty else { return [:] }
+    let s = xs.sorted()
+    func q(_ p: Double) -> Double { s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))] }
+    return ["n": Double(s.count), "p50": q(0.5), "p95": q(0.95), "max": s.last!, "mean": s.reduce(0, +) / Double(s.count)]
+  }
+
+  private func record(_ key: String, _ xs: [Double]) {
+    for (k, v) in stats(xs) { metrics["perf.\(key).\(k)"] = v }
+  }
+
+  private func mb(_ bytes: UInt64) -> Double { Double(bytes) / 1_048_576 }
+
+  /// Creation / first paint / switch latency / memory per tab / 100-browser create-close census / hidden-tab CPU.
+  func suitePerf() async {
+    let toolbar = (DewEngineBootstrap.diagnostics(engine)["chromeToolbar"] as? Bool) ?? false
+    notes.append("perf: chromeToolbar=\(toolbar) (CTT_\(toolbar ? "LOCATION" : "NONE"))")
+    // Warm-up (first browser pays process start-up).
+    let warm = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(warm.handle)
+    _ = await waitPixel(warm.handle, x: 200, y: 50, timeout: 5) { self.isBlue($0) }
+    await sleepSeconds(1)
+    let base = E2EProcess.snapshot()
+
+    // 1. Creation → loaded → first paint (visible tab), 12 tabs, alternating fixtures.
+    var created: [Double] = [], loaded: [Double] = [], painted: [Double] = [], reparent: [Double] = []
+    var tabs: [HarnessTab] = [warm]
+    for i in 0..<12 {
+      let blue = i % 2 == 0
+      let t0 = Date()
+      let t = harness.newTab(url: fixture(blue ? "basic.html" : "basic2.html"))
+      created.append(Date().timeIntervalSince(t0) * 1000)
+      _ = await waitLoaded(t.handle)
+      loaded.append(Date().timeIntervalSince(t0) * 1000)
+      if await waitPixel(t.handle, x: 200, y: 50, timeout: 5, { blue ? self.isBlue($0) : self.isGreen($0) }) != nil {
+        painted.append(Date().timeIntervalSince(t0) * 1000)
+      }
+      if let r = DewEngineBootstrap.diagnostics(t.handle)["reparentMs"] as? Double, r >= 0 { reparent.append(r) }
+      tabs.append(t)
+    }
+    record("createCallMs", created)
+    record("createToLoadedMs", loaded)
+    record("createToFirstPaintMs", painted)
+    record("createToReparentMs", reparent)
+    check("perf-first-paint", painted.count == 12, "painted \(painted.count)/12 p50=\(stats(painted)["p50"] ?? -1) ms")
+
+    // 2. Switch latency: selectTab → the right colour on screen.
+    var switches: [Double] = []
+    for i in 0..<20 {
+      let t = tabs[1 + (i % 2)]
+      let blue = (i % 2) == 0
+      let t0 = Date()
+      harness.selectTab(t)
+      if await waitPixel(t.handle, x: 200, y: 50, timeout: 3, { blue ? self.isBlue($0) : self.isGreen($0) }) != nil {
+        switches.append(Date().timeIntervalSince(t0) * 1000)
+      }
+    }
+    record("switchToPaintMs", switches)
+    check("perf-switch", switches.count == 20, "switched \(switches.count)/20 p50=\(stats(switches)["p50"] ?? -1) p95=\(stats(switches)["p95"] ?? -1) ms")
+
+    // 3. Memory per tab (13 loaded tabs, one visible).
+    await sleepSeconds(2)
+    let after = E2EProcess.snapshot()
+    let perTab = (Double(after.footprintBytes) - Double(base.footprintBytes)) / 12 / 1_048_576
+    metrics["perf.memory.baseFootprintMB"] = mb(base.footprintBytes)
+    metrics["perf.memory.13TabsFootprintMB"] = mb(after.footprintBytes)
+    metrics["perf.memory.perTabFootprintMB"] = perTab
+    metrics["perf.memory.helpers13Tabs"] = Double(after.helperCount)
+    metrics["perf.memory.browserProcessFootprintMB"] = mb(after.processes.first { $0.pid == getpid() }?.footprintBytes ?? 0)
+    notes.append("perf: memory base \(Int(mb(base.footprintBytes))) MB → 13 tabs \(Int(mb(after.footprintBytes))) MB (\(String(format: "%.1f", perTab)) MB/tab, \(after.helperCount) helpers)")
+
+    // 4. Hidden-tab CPU: a busy page visible vs hidden (all helpers + browser process).
+    let busy = harness.newTab(url: fixture("busy.html"))
+    _ = await waitLoaded(busy.handle)
+    await sleepSeconds(1)
+    func cpu(over s: TimeInterval) async -> Double {
+      let a = E2EProcess.snapshot()
+      await sleepSeconds(s)
+      let b = E2EProcess.snapshot()
+      return Double(b.cpuNs &- a.cpuNs) / 1e9 / s * 100  // % of one core
+    }
+    let visibleCPU = await cpu(over: 3)
+    harness.selectTab(tabs[1])
+    await sleepSeconds(1)
+    let hiddenCPU = await cpu(over: 3)
+    busy.handle.close(force: true)
+    await sleepSeconds(1)
+    let idleCPU = await cpu(over: 3)
+    metrics["perf.cpu.busyVisiblePct"] = visibleCPU
+    metrics["perf.cpu.busyHiddenPct"] = hiddenCPU
+    metrics["perf.cpu.idle13TabsPct"] = idleCPU
+    check("perf-hidden-tab-throttled", hiddenCPU < visibleCPU * 0.6, String(format: "visible %.1f%% hidden %.1f%% idle %.1f%% (one core)", visibleCPU, hiddenCPU, idleCPU))
+
+    // 5. 100 browsers created then closed: census and leak estimate.
+    for t in tabs.dropFirst() { t.handle.close(force: true) }
+    _ = await waitUntil(10) { self.harness.tabs.count <= 1 }
+    await sleepSeconds(2)
+    let before100 = E2EProcess.snapshot()
+    let d0 = DewEngineBootstrap.diagnostics(engine)
+    let windows0 = NSApp.windows.count
+    let t100 = Date()
+    var bulk: [any BrowserHandle] = []
+    for _ in 0..<100 {
+      bulk.append(engine.createBrowser(BrowserConfig(initialURL: fixture("basic2.html"), profile: .shared)))
+    }
+    let createAllMs = Date().timeIntervalSince(t100) * 1000
+    _ = await waitUntil(60) { bulk.allSatisfy { !$0.state.isLoading && $0.state.url != nil } }
+    let loadAllMs = Date().timeIntervalSince(t100) * 1000
+    let peak = E2EProcess.snapshot()
+    let dPeak = DewEngineBootstrap.diagnostics(engine)
+    let tClose = Date()
+    for b in bulk { b.close(force: true) }
+    let closed = await waitUntil(30) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= ((d0["liveCefBrowsers"] as? Int) ?? 0) }
+    let closeAllMs = Date().timeIntervalSince(tClose) * 1000
+    bulk.removeAll()
+    await sleepSeconds(3)
+    let after100 = E2EProcess.snapshot()
+    let d1 = DewEngineBootstrap.diagnostics(engine)
+    metrics["perf.bulk100.createCallsMs"] = createAllMs
+    metrics["perf.bulk100.allLoadedMs"] = loadAllMs
+    metrics["perf.bulk100.closeAllMs"] = closeAllMs
+    metrics["perf.bulk100.peakFootprintMB"] = mb(peak.footprintBytes)
+    metrics["perf.bulk100.peakHelpers"] = Double(peak.helperCount)
+    metrics["perf.bulk100.leakFootprintMB"] = mb(after100.footprintBytes) - mb(before100.footprintBytes)
+    let ghosts0 = d0["liveGhostCefWindows"] as? Int ?? -1, ghosts1 = d1["liveGhostCefWindows"] as? Int ?? -1
+    check("perf-100-create-close-census", closed && ghosts1 == ghosts0 && (d1["browsers"] as? Int) == (d0["browsers"] as? Int) && NSApp.windows.count <= windows0 + 1,
+          "live ghosts \(ghosts0)→peak \(dPeak["liveGhostCefWindows"] ?? "?")→\(ghosts1); browsers \(d0["browsers"] ?? "?")→\(d1["browsers"] ?? "?"); NSApp.windows \(windows0)→\(NSApp.windows.count); helpers \(before100.helperCount)→\(peak.helperCount)→\(after100.helperCount); footprint \(Int(mb(before100.footprintBytes)))→\(Int(mb(peak.footprintBytes)))→\(Int(mb(after100.footprintBytes))) MB")
+  }
+  // MARK: stress (pages stop loading after heavy stress)
+
+  /// Creates N background browsers one by one (each must load), then checks that a new visible tab still loads and
+  /// answers JavaScript; closes everything and checks again. N = SELFTEST_STRESS_N (default 120).
+  func suiteStress() async {
+    let n = Int(ProcessInfo.processInfo.environment["SELFTEST_STRESS_N"] ?? "") ?? 120
+    var handles: [HarnessTab] = []
+    var loadMs: [Double] = []
+    var stall: String?
+    let t0all = Date()
+    func diag() -> String {
+      let d = DewEngineBootstrap.diagnostics(engine)
+      let snap = E2EProcess.snapshot()
+      return "fds=\(d["openFds"] ?? "?")/\(d["fdLimit"] ?? "?") helpers=\(snap.helperCount) cef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") pump=\(d["pumpWorkCount"] ?? "?") footprint=\(Int(mb(snap.footprintBytes)))MB"
+    }
+    for i in 0..<n {
+      let t0 = Date()
+      let t = harness.newTab(url: fixture(i % 3 == 0 ? "busy.html?s=\(i)" : "basic2.html?s=\(i)"), select: false)
+      handles.append(t)
+      let ok = await waitLoaded(t.handle, timeout: 20)
+      loadMs.append(Date().timeIntervalSince(t0) * 1000)
+      if !ok {
+        stall = "tab \(i) never finished loading (url=\(t.handle.state.url?.absoluteString ?? "nil") loading=\(t.handle.state.isLoading)) \(diag())"
+        break
+      }
+      if i % 20 == 19 { progress("stress: \(i + 1) tabs, last load \(Int(loadMs.last ?? 0)) ms, \(diag())") }
+    }
+    record("stress.loadMs", loadMs)
+    metrics["stress.tabs"] = Double(handles.count)
+    metrics["stress.totalSeconds"] = Date().timeIntervalSince(t0all)
+    check("stress-\(n)-tabs-load", stall == nil, stall ?? "all \(n) loaded; p50 \(Int(stats(loadMs)["p50"] ?? -1)) ms p95 \(Int(stats(loadMs)["p95"] ?? -1)) ms max \(Int(stats(loadMs)["max"] ?? -1)) ms; \(diag())")
+    // Diagnostics: background visibility, main-thread latency, a 3 s sample of the app.
+    var vis: [String] = []
+    for t in handles.prefix(3) { vis.append(await eval(t.handle, "document.visibilityState") ?? "nil") }
+    let l0 = Date()
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { c.resume() } }
+    let mainLatency = Date().timeIntervalSince(l0) * 1000
+    notes.append("stress: background visibility \(vis), main-queue latency \(Int(mainLatency)) ms")
+    metrics["stress.mainQueueLatencyMs"] = mainLatency
+    let sampleURL = output.appendingPathComponent("stress-sample.txt")
+    let sampler = Process()
+    sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+    sampler.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "3", "-mayDie", "-file", sampleURL.path]
+    try? sampler.run()
+    await sleepSeconds(3.5)
+    artifacts.append(sampleURL.lastPathComponent)
+    check("stress-background-hidden", vis.allSatisfy { $0 == "\"hidden\"" }, "visibilityState of the first background tabs: \(vis)")
+    // A new visible tab after the stress: loads, paints, answers JS.
+    let fresh = harness.newTab(url: fixture("basic.html?fresh=1"))
+    let loaded = await waitLoaded(fresh.handle, timeout: 15)
+    let js = await eval(fresh.handle, "6 * 7")
+    let paint = await waitPixel(fresh.handle, x: 200, y: 50, timeout: 5) { self.isBlue($0) }
+    let snap = await fresh.handle.captureSnapshot()
+    let fd = DewEngineBootstrap.diagnostics(fresh.handle)
+    check("stress-new-tab-after", loaded && js == "42" && paint != nil, "loaded=\(loaded) js=\(js ?? "nil") paint=\(paint.map { "\(Int($0)) ms" } ?? "none") cdpSnapshot=\(snap.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "nil") ghostVisible=\(fd["ghostWindowVisible"] ?? "?") reparented=\(fd["reparented"] ?? "?") \(diag())")
+    _ = capture("stress-fresh")
+    // Close everything; a new tab still works and the census returns to baseline.
+    let tClose = Date()
+    for t in handles { t.handle.close(force: true) }
+    let closeSampleURL = output.appendingPathComponent("stress-close-sample.txt")
+    let closeSampler = Process()
+    closeSampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+    closeSampler.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "4", "-mayDie", "-file", closeSampleURL.path]
+    try? closeSampler.run()
+    let closed = await waitUntil(90) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= 3 }
+    metrics["stress.closeAllMs"] = Date().timeIntervalSince(tClose) * 1000
+    notes.append("stress: close-all \(Int(Date().timeIntervalSince(tClose) * 1000)) ms closed=\(closed) \(diag())")
+    await sleepSeconds(2)
+    let again = harness.newTab(url: fixture("basic2.html?again=1"))
+    let loaded2 = await waitLoaded(again.handle, timeout: 15)
+    let js2 = await eval(again.handle, "6 * 7")
+    check("stress-after-close-all", closed && loaded2 && js2 == "42", "closed=\(closed) loaded=\(loaded2) js=\(js2 ?? "nil") \(diag())")
   }
 }

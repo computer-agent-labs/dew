@@ -9,8 +9,11 @@ import AppKit
 // Contract v2 notes:
 // - `BrowserHandle.view` may be moved to ANY NSWindow/superview (mini-window, popup modal, split pane);
 //   the engine re-syncs Chromium (frame, Space, backing scale) itself. Visibility comes only from `setVisible`.
-// - `BrowserID.rawValue` equals the extension API tabId (CefBrowser::GetIdentifier()); it changes if a page is
-//   discarded and recreated, so the app maps its own BrowserTab UUIDs to BrowserIDs.
+// - `BrowserID.rawValue` is the engine's browser identifier (CefBrowser::GetIdentifier()). It is NOT the extension
+//   API tabId: Chrome identifies tabs by SessionID (e.g. 1850559455, measured on CEF 154). Extension actions reach
+//   the app as handles (didCreateUnparentedBrowser, requestsActivation, browserDidClose, openAction's target), so
+//   the app never needs raw extension tab ids. It changes if a page is discarded and recreated, so the app maps its
+//   own BrowserTab UUIDs to BrowserIDs.
 // - `didOpenChild` is delivered on the next main-actor turn after `willOpen` returned `.allow`.
 // - `state.url` is the committed (visible) URL.
 
@@ -93,6 +96,9 @@ public struct BrowserState: Equatable, Sendable {
   public var isCapturingScreen: Bool = false
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
+  /// Preferred content size reported by the page when auto-resize is on (extension action popups opened with
+  /// `openAction(.hosted)`); nil otherwise. Clamped by Chromium to 25×25…800×600.
+  public var preferredContentSize: CGSize?
   public init() {}
 
   public struct Fields: OptionSet, Sendable {
@@ -111,6 +117,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let media = Fields(rawValue: 1 << 10)     // hasVideo / isInPictureInPicture
     public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
+    public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
     public static let all = Fields(rawValue: ~0)
   }
 }

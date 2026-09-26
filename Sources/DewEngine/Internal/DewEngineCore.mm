@@ -3,6 +3,8 @@
 #import "DewClient.h"
 
 #include <CommonCrypto/CommonDigest.h>
+#include <libproc.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include "include/cef_parser.h"
@@ -235,6 +237,13 @@ static DewEngineCore* g_engine = nil;
   NSArray<DewUserScript*>* _userScripts;
   int _scriptsVersion;
   BOOL _shutDown;
+  BOOL _quitting;
+  double _quitStartedMs;
+  double _quiescentSinceMs;
+  BOOL _forcedWindowClose;
+  BOOL _forcedWidgetClose;
+  double _widgetsSeenSinceMs;
+  double _suppressPostInstallTabsUntilMs;
   NSArray<DewExtensionInfo*>* _extensions;
 }
 
@@ -309,6 +318,24 @@ static DewEngineCore* g_engine = nil;
   cs.background_color = CefColorSetARGB(255, 255, 255, 255);
   if (settings.remoteDebuggingPort > 0) {
     cs.remote_debugging_port = (int)settings.remoteDebuggingPort;
+  }
+
+  // launchd gives GUI apps a soft limit of 256 file descriptors. Every renderer/GPU/utility child, mojo channel,
+  // shared-memory region and socket costs descriptors in the browser process, so a few dozen tabs exhaust it and new
+  // tabs silently never load under stress. Raise it like Chrome does (children inherit the limit).
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+    const rlim_t before = rl.rlim_cur;
+    const rlim_t want = rl.rlim_max == RLIM_INFINITY ? 16384 : MIN(rl.rlim_max, (rlim_t)16384);
+    if (rl.rlim_cur < want) {
+      rl.rlim_cur = want;
+      if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
+        rl.rlim_cur = OPEN_MAX;  // older kernels cap the soft limit at OPEN_MAX
+        setrlimit(RLIMIT_NOFILE, &rl);
+      }
+    }
+    getrlimit(RLIMIT_NOFILE, &rl);
+    dew::Log("file descriptor limit %llu -> %llu", (unsigned long long)before, (unsigned long long)rl.rlim_cur);
   }
 
   dew::PumpInstall();
@@ -411,6 +438,10 @@ static DewEngineCore* g_engine = nil;
                                          backgroundColor:backgroundColor
                                                   active:!hidden
                                                 internal:NO];
+  if (_quitting || _shutDown) {
+    [browser close:YES];  // never created: finishes synchronously
+    return browser;
+  }
   [self registerBrowser:browser];
   [browser createWithURL:url extraInfo:[self makeExtraInfo]];
   return browser;
@@ -443,7 +474,8 @@ static DewEngineCore* g_engine = nil;
 }
 
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
-  if (_shutDown) {
+  if (_shutDown || _quitting) {
+    cefBrowser->GetHost()->CloseBrowser(true);
     return;
   }
   DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
@@ -456,11 +488,39 @@ static DewEngineCore* g_engine = nil;
   [self registerBrowser:browser];
   [browser adoptForeignBrowser:cefBrowser];
   dew::Log("adopted unparented browser %d -> handle %ld", cefBrowser->GetIdentifier(), (long)browser.handleIdentifier);
+  if (dew::NowMs() < _suppressPostInstallTabsUntilMs) {
+    // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
+    // bubble (our windows have no toolbar). Dew shows its own confirmation: drop that tab silently.
+    __weak DewEngineCore* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      DewEngineCore* s = weakSelf;
+      if (!s || browser.isClosed) {
+        return;
+      }
+      NSString* url = browser.url.absoluteString ?: @"";
+      CefRefPtr<CefBrowser> cb = browser.cefBrowser;
+      if (cb && cb->GetMainFrame()) {
+        url = dew::ToNS(cb->GetMainFrame()->GetURL()) ?: url;
+      }
+      if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
+          [url hasPrefix:@"chrome-search://"]) {
+        dew::Log("closing Chrome's post-install tab (%s)", url.UTF8String);
+        [browser close:YES];
+        return;
+      }
+      [s.delegate engine:s didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
+    });
+    return;
+  }
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!browser.isClosed) {
       [self.delegate engine:self didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
     }
   });
+}
+
+- (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds {
+  _suppressPostInstallTabsUntilMs = dew::NowMs() + seconds * 1000;
 }
 
 // MARK: User scripts
@@ -489,9 +549,52 @@ static DewEngineCore* g_engine = nil;
   }
 }
 
+// Engine-internal scripts, injected before the app's scripts.
+// Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
+// with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
+// install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
+static NSString* const kWebStoreInterceptScript =
+    @"(() => { const wp = window.chrome && chrome.webstorePrivate;"
+     "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function' || wp.beginInstallWithManifest3.__dew) return;"
+     "const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map();"
+     "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
+     "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
+     "  if (ok) { try { const r = orig.apply(wp, p.args); if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
+     "    catch (e) { p.reject(e); } }"
+     "  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }"
+     "  return true; } });"
+     "const wrapped = function (details, ...rest) { const n = ++seq; let perms = [];"
+     "  try { const m = JSON.parse(details.manifest || '{}'); const hp = m.host_permissions || [];"
+     "    const cs = (m.content_scripts || []).flatMap(c => c.matches || []);"
+     "    perms = [...(m.permissions || []), ...hp, ...cs].filter(x => typeof x === 'string'); perms = [...new Set(perms)]; } catch (e) {}"
+     "  return new Promise((resolve, reject) => { pending.set(n, { args: [details, ...rest], resolve, reject });"
+     "    window.dew.postMessage('__dew.install', JSON.stringify({ seq: n, id: details.id, name: details.localizedName || details.id,"
+     "      icon: details.iconUrl || '', permissions: perms })); }); };"
+     "wrapped.__dew = true; try { wp.beginInstallWithManifest3 = wrapped; } catch (e) {}"
+     "if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }"
+     "})();";
+
+- (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame {
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
+  msg->GetArgumentList()->SetInt(0, _scriptsVersion);
+  msg->GetArgumentList()->SetList(1, [self userScriptList]);
+  frame->SendProcessMessage(PID_RENDERER, msg);
+}
+
 - (CefRefPtr<CefListValue>)userScriptList {
   CefRefPtr<CefListValue> list = CefListValue::Create();
   size_t i = 0;
+  {
+    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
+    d->SetString("name", "dew-webstore");
+    d->SetString("source", dew::ToStd(kWebStoreInterceptScript));
+    d->SetBool("start", false);
+    d->SetBool("allFrames", false);
+    CefRefPtr<CefListValue> matches = CefListValue::Create();
+    matches->SetString(0, "https://chromewebstore.google.com/*");
+    d->SetList("matches", matches);
+    list->SetDictionary(i++, d);
+  }
   for (DewUserScript* s in _userScripts) {
     CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
     d->SetString("name", dew::ToStd(s.name));
@@ -556,25 +659,37 @@ static DewEngineCore* g_engine = nil;
   };
   for (NSHTTPCookie* c in cookies) {
     CefCookie cc;
+    // Host-only cookies (no Domain attribute: NSHTTPCookie domain without a leading dot) must be set with an empty
+    // domain against the exact host, or Chromium turns them into domain cookies (and rejects `__Host-` ones).
+    const BOOL domainCookie = [c.domain hasPrefix:@"."];
+    NSString* host = domainCookie ? [c.domain substringFromIndex:1] : c.domain;
+    NSString* path = c.path.length ? c.path : @"/";
     CefString(&cc.name) = dew::ToStd(c.name);
     CefString(&cc.value) = dew::ToStd(c.value);
-    CefString(&cc.domain) = dew::ToStd(c.domain);
-    CefString(&cc.path) = dew::ToStd(c.path ?: @"/");
+    if (domainCookie) {
+      CefString(&cc.domain) = dew::ToStd(c.domain);
+    }
+    CefString(&cc.path) = dew::ToStd(path);
     cc.secure = c.isSecure;
     cc.httponly = c.isHTTPOnly;
-    if (c.expiresDate) {
+    if (c.expiresDate && !c.isSessionOnly) {
       cc.has_expires = 1;
       CefBaseTime bt;
       bt.val = (int64_t)((c.expiresDate.timeIntervalSince1970 + 11644473600.0) * 1000000.0);
       cc.expires = bt;
     }
-    if ([c.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteLax]) {
+    NSString* sameSite = c.sameSitePolicy.lowercaseString;
+    if ([sameSite isEqualToString:@"lax"]) {
       cc.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
-    } else if ([c.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteStrict]) {
+    } else if ([sameSite isEqualToString:@"strict"]) {
       cc.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
+    } else if ([sameSite isEqualToString:@"none"]) {
+      cc.same_site = CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
+    } else {
+      cc.same_site = CEF_COOKIE_SAME_SITE_UNSPECIFIED;
     }
-    NSString* host = [c.domain hasPrefix:@"."] ? [c.domain substringFromIndex:1] : c.domain;
-    NSString* url = [NSString stringWithFormat:@"%@://%@%@", c.isSecure ? @"https" : @"http", host, c.path ?: @"/"];
+    // The URL decides the scheme/host checks: https for Secure cookies (and the __Secure-/__Host- prefixes).
+    NSString* url = [NSString stringWithFormat:@"%@://%@%@", c.isSecure ? @"https" : @"http", host, path];
     bool started = manager->SetCookie(dew::ToStd(url), cc, new SetCallback([done](bool s) { done(s); }));
     if (!started) {
       done(NO);
@@ -605,6 +720,27 @@ static DewEngineCore* g_engine = nil;
       props[NSHTTPCookiePath] = dew::ToNS(CefString(&cookie.path));
       if (cookie.secure) {
         props[NSHTTPCookieSecure] = @"TRUE";
+      }
+      if (cookie.httponly) {
+        props[@"HttpOnly"] = @"TRUE";
+      }
+      switch (cookie.same_site) {
+        case CEF_COOKIE_SAME_SITE_NO_RESTRICTION:
+          props[NSHTTPCookieSameSitePolicy] = @"none";
+          break;
+        case CEF_COOKIE_SAME_SITE_LAX_MODE:
+          props[NSHTTPCookieSameSitePolicy] = NSHTTPCookieSameSiteLax;
+          break;
+        case CEF_COOKIE_SAME_SITE_STRICT_MODE:
+          props[NSHTTPCookieSameSitePolicy] = NSHTTPCookieSameSiteStrict;
+          break;
+        default:
+          break;
+      }
+      if (cookie.has_expires) {
+        props[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSince1970:(double)cookie.expires.val / 1000000.0 - 11644473600.0];
+      } else {
+        props[NSHTTPCookieDiscard] = @"TRUE";
       }
       NSHTTPCookie* c = [NSHTTPCookie cookieWithProperties:props];
       if (c) {
@@ -699,35 +835,137 @@ static DewEngineCore* g_engine = nil;
 
 // MARK: Shutdown
 
-- (void)shutdown {
+static NSArray<NSWindow*>* DewChromiumWidgetWindows();
+
+- (BOOL)isQuitting {
+  return _quitting;
+}
+
+// Quit ordering (a crash at quit): every Chrome `Browser` must be destroyed before CefShutdown destroys the profile —
+// otherwise BrowserManagerService::Shutdown deletes the survivors and their window features (IPH controllers,
+// tab-drag service, …) touch already-freed views (SIGSEGV in ~MemorySaverOptInIPHController / ~TabDragServiceImpl).
+// A ghost's Browser lives until its CefWindow widget is destroyed, which happens after OnBeforeClose, so we wait
+// for: no DewBrowser, no live CefBrowser of any kind, no ghost CefWindow — then keep pumping a little longer so the
+// posted Browser deletions run.
+- (BOOL)shutdownStepQuiescent {
+  const double now = dew::NowMs();
+  if (!_quitting) {
+    _quitting = YES;
+    _quitStartedMs = now;
+    _quiescentSinceMs = 0;
+    dew::Log("shutdown: closing %lu browsers (%zu live CEF browsers, %zu ghost windows)", (unsigned long)_browsers.count,
+            dew::LiveBrowserCount(), dew::LiveGhostWindowCount());
+    for (DewBrowser* b in _browsers.allValues) {
+      [b close:YES];
+    }
+    dew::CloseAllLiveBrowsers();
+  }
+  const BOOL browsersGone = _browsers.count == 0 && dew::LiveBrowserCount() == 0;
+  if (browsersGone && dew::LiveGhostWindowCount() > 0 && !_forcedWindowClose && now - _quitStartedMs > 1500) {
+    // Ghost windows normally close with their browser; close stragglers explicitly.
+    _forcedWindowClose = YES;
+    dew::Log("shutdown: closing %zu leftover ghost windows", dew::LiveGhostWindowCount());
+    dew::CloseAllGhostWindows();
+  }
+  if (!browsersGone || dew::LiveGhostWindowCount() > 0) {
+    _quiescentSinceMs = 0;
+    return NO;
+  }
+  // Every other Chromium widget (Document PiP, DevTools, bubbles, adopted Chrome windows) owns a ui::Compositor
+  // whose root frame sink must be gone before viz tears down (FATAL root_sink_map_.empty() otherwise).
+  NSArray<NSWindow*>* widgets = DewChromiumWidgetWindows();
+  if (widgets.count) {
+    if (_widgetsSeenSinceMs == 0) {
+      _widgetsSeenSinceMs = now;
+    } else if (now - _widgetsSeenSinceMs > 500 && !_forcedWidgetClose) {
+      _forcedWidgetClose = YES;
+      dew::Log("shutdown: closing %lu leftover Chromium windows (%s)", (unsigned long)widgets.count,
+              [[widgets valueForKey:@"className"] componentsJoinedByString:@","].UTF8String);
+      for (NSWindow* w in widgets) {
+        [w close];
+      }
+    }
+    _quiescentSinceMs = 0;
+    return NO;
+  }
+  if (_quiescentSinceMs == 0) {
+    _quiescentSinceMs = now;
+  }
+  return now - _quiescentSinceMs >= 250;
+}
+
+// Chromium Views windows still alive (any visibility): ghosts, Chrome-created browser windows, PiP, bubbles.
+static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
+  Class cls = NSClassFromString(@"NativeWidgetMacNSWindow");
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSWindow* w in NSApp.windows) {
+    // A destroyed widget's NSWindow can linger (autoreleased) without content; only live ones count.
+    if (cls && [w isKindOfClass:cls] && (w.isVisible || w.contentView.subviews.count > 0)) {
+      [out addObject:w];
+    }
+  }
+  return out;
+}
+
+- (void)shutdownFinish {
   if (_shutDown || !g_engine) {
     return;
   }
   _shutDown = YES;
   const double t0 = dew::NowMs();
-  NSArray<DewBrowser*>* browsers = _browsers.allValues;
-  dew::Log("shutdown: closing %lu browsers", (unsigned long)browsers.count);
-  for (DewBrowser* b in browsers) {
-    [b close:YES];
-  }
-  // Let Chromium tear the browsers down (OnBeforeClose) before CefShutdown.
-  for (int i = 0; i < 400 && _browsers.count; ++i) {
-    dew::PumpDrain(0.01);
-  }
-  if (_browsers.count) {
-    dew::Log("shutdown: %lu browsers still open after %.0f ms", (unsigned long)_browsers.count, dew::NowMs() - t0);
-  }
+  const size_t liveBrowsers = dew::LiveBrowserCount();
+  const size_t liveGhosts = dew::LiveGhostWindowCount();
   dew::BrowserPipe::Get()->Shutdown();
   dew::PumpDrain(0.05);
+  const NSUInteger widgets = DewChromiumWidgetWindows().count;
+  if (liveBrowsers || liveGhosts || _browsers.count || widgets) {
+    // CefShutdown with live Chrome browsers crashes in profile teardown; exiting without it is the lesser evil
+    // (cookies are flushed first; everything else is written by Chromium as it goes).
+    dew::Log("shutdown: %zu CEF browsers / %zu ghost windows / %lu DewBrowsers / %lu Chromium windows still alive after "
+            "%.0f ms (%s) — flushing cookies, skipping CefShutdown",
+            liveBrowsers, liveGhosts, (unsigned long)_browsers.count, (unsigned long)widgets, t0 - _quitStartedMs,
+            dew::LiveBrowserSummary().c_str());
+    CefCookieManager::GetGlobalManager(nullptr)->FlushStore(nullptr);
+    dew::PumpDrain(0.2);
+    dew::PumpSetRunning(false);
+    return;
+  }
   dew::PumpSetRunning(false);
   _contexts.clear();
   _incognito = nullptr;
   [_browsers removeAllObjects];
   CefShutdown();
-  dew::Log("shutdown complete in %.0f ms", dew::NowMs() - t0);
+  dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown", t0 - _quitStartedMs, dew::NowMs() - t0);
+}
+
+/// Synchronous shutdown (applicationWillTerminate safety net): pumps Chromium directly until quiescent (≤ 6 s).
+- (void)shutdown {
+  if (_shutDown || !g_engine) {
+    return;
+  }
+  const double deadline = dew::NowMs() + 6000;
+  while (![self shutdownStepQuiescent] && dew::NowMs() < deadline) {
+    dew::PumpDrain(0.01);
+  }
+  [self shutdownFinish];
 }
 
 // MARK: Diagnostics
+
+static NSInteger DewOpenFileDescriptors() {
+  int bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nullptr, 0);
+  if (bytes <= 0) {
+    return -1;
+  }
+  std::vector<struct proc_fdinfo> fds((size_t)bytes / sizeof(struct proc_fdinfo) + 64);
+  bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds.data(), (int)(fds.size() * sizeof(struct proc_fdinfo)));
+  return bytes > 0 ? bytes / (int)sizeof(struct proc_fdinfo) : -1;
+}
+
+static NSInteger DewFileDescriptorLimit() {
+  struct rlimit rl;
+  return getrlimit(RLIMIT_NOFILE, &rl) == 0 ? (NSInteger)rl.rlim_cur : -1;
+}
 
 - (NSDictionary<NSString*, id>*)debugInfo {
   NSInteger ghosts = DewGhostWindowCount();
@@ -738,6 +976,11 @@ static DewEngineCore* g_engine = nil;
     @"pumpWorkCount" : @(dew::PumpWorkCount()),
     @"pumpScheduleCount" : @(dew::PumpScheduleCount()),
     @"browserPipe" : @(dew::BrowserPipe::Get()->IsReady()),
+    @"liveCefBrowsers" : @(dew::LiveBrowserCount()),
+    @"openFds" : @(DewOpenFileDescriptors()),
+    @"fdLimit" : @(DewFileDescriptorLimit()),
+    @"liveGhostCefWindows" : @(dew::LiveGhostWindowCount()),
+    @"chromeToolbar" : @(_settings.chromeToolbar),
     @"sandboxed" : @(_settings.sandboxed),
   };
 }

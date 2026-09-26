@@ -20,6 +20,10 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
 
 @implementation DewEngineCore (Extras)
 
++ (BOOL)isGhostWindow:(NSWindow*)window {
+  return DewIsGhostWindow(window);
+}
+
 + (NSInteger)unintendedGhostKeyCount {
   return DewUnintendedGhostKeyCount();
 }
@@ -196,25 +200,27 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
     completion();
     return;
   }
-  for (DewBrowser* b in [self allBrowsers]) {
-    [b close:YES];
-  }
-  const double deadline = NowMs() + 4000;
+  // Same steps as -shutdown, but Chromium is pumped by the normal run loop (terminateLater / async callers).
+  const double deadline = NowMs() + 6000;
   __weak DewEngineCore* weakSelf = self;
   __block void (^poll)(void);
   void (^pollBlock)(void) = ^{
     DewEngineCore* s = weakSelf;
-    if (!s) {
-      completion();
-      return;
-    }
-    if ([s allBrowsers].count == 0 || NowMs() > deadline) {
-      [s shutdown];
+    if (!s || s.isShutDown) {  // idempotent: a second caller (or the willTerminate safety net) already finished
       completion();
       poll = nil;
       return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), poll);
+    // Under NSTerminateLater AppKit runs NSModalPanelRunLoopMode; Chromium closes widgets with
+    // -performSelector:afterDelay: (default mode), so pump the default mode too or ghosts never close.
+    PumpDrain(0.015);
+    if ([s shutdownStepQuiescent] || NowMs() > deadline) {
+      [s shutdownFinish];
+      completion();
+      poll = nil;
+      return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), poll);
   };
   poll = pollBlock;
   dispatch_async(dispatch_get_main_queue(), poll);

@@ -47,6 +47,8 @@ NS_SWIFT_UI_ACTOR
 + (nullable DewEngineCore*)sharedIfStarted;
 /// Times a ghost window became key outside -[DewBrowser activate] (must stay 0).
 + (NSInteger)unintendedGhostKeyCount;
+/// YES for the engine's hidden ghost windows (never meant to be key or visible).
++ (BOOL)isGhostWindow:(NSWindow*)window;
 
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -99,6 +101,8 @@ NS_SWIFT_UI_ACTOR
 
 // MARK: Extensions
 @property(nonatomic, readonly, copy) NSArray<DewExtensionInfo*>* installedExtensions;
+/// Starts the (lazy) extension management page and publishes the installed list (engineExtensionsDidChange).
+- (void)warmUpExtensions;
 - (void)refreshExtensionsWithCompletion:(void (^)(void))completion;
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString* _Nullable error))completion;
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;

@@ -139,6 +139,8 @@ NS_SWIFT_UI_ACTOR
 
 /// Diagnostics for tests: number of subviews Chromium re-attached to the ghost window, ghost frame, etc.
 - (NSDictionary<NSString*, id>*)debugInfo;
+/// View + layer tree around the host view and inside the ghost window (diagnostics).
+- (NSString*)viewTreeDump;
 @end
 
 NS_ASSUME_NONNULL_END

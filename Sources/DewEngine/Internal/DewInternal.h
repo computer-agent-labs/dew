@@ -92,9 +92,19 @@ class BrowserPipe {
 
 @interface DewEngineCore ()
 + (nullable DewEngineCore*)current;
+/// Set when shutdown starts: new Chrome-created browsers are closed immediately.
+@property(nonatomic, readonly) BOOL isQuitting;
+/// Shutdown step 1: close every browser (ours + Chrome-created). Returns YES when Chromium has torn everything down
+/// (no live CefBrowser, no ghost CefWindow); call repeatedly while pumping.
+- (BOOL)shutdownStepQuiescent;
+/// Final shutdown step: CefShutdown (skipped with a log line if Chromium objects are still alive).
+- (void)shutdownFinish;
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
+- (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
+/// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
+- (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
 - (nullable DewBrowser*)browserForCefIdentifier:(int)identifier;
@@ -120,8 +130,12 @@ class BrowserPipe {
 /// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
 NSInteger DewUnintendedGhostKeyCount(void);
 NSInteger DewGhostWindowCount(void);
+BOOL DewIsGhostWindow(NSWindow* window);
 
 // MARK: - Browser internals
+
+/// Internal browsers are created Alloy-style unless that failed once (then Chrome style; see DewExtensions.mm).
+extern BOOL DewInternalBrowsersUseAlloy;
 
 @interface DewBrowser ()
 - (instancetype)initWithEngine:(DewEngineCore*)engine
@@ -144,6 +158,13 @@ NSInteger DewGhostWindowCount(void);
 @property(nonatomic, readonly, weak) DewEngineCore* engine;
 @property(nonatomic, readonly) NSColor* backgroundColor;
 @property(nonatomic) NSInteger extensionTargetTabId;  // hosted extension popup target
+/// Makes this browser's window Chrome's last-active one (extension "current window") without AppKit key changes.
+- (void)makeChromeLastActive;
+/// The next Chrome Views dialog (install / uninstall confirmation) that appears within `budget` seconds is kept
+/// invisible and accepted (Dew already asked the user); shown to the user if that fails.
+- (void)acceptChromeDialogWithin:(NSTimeInterval)budget;
+/// Orders the (invisible) ghost in so Chrome can show dialogs parented to it (internal browsers).
+- (void)setGhostOnScreenForDialogs:(BOOL)on;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
 
 // Called by dew::Client (UI thread).
@@ -201,6 +222,14 @@ NSInteger DewGhostWindowCount(void);
                               transition:(NSString*)transition;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
+/// Page DevTools events (after Runtime.enable etc.) for engine-internal consumers.
+- (void)setDevToolsEventHandler:(void (^_Nullable)(NSString* method, NSString* params))handler;
+/// Internal pages: the next file chooser is answered with `path` instead of prompting.
+- (void)setPendingFileChooserPath:(nullable NSString*)path;
+/// Chromium auto-resize (hosted extension popups): the page reports its preferred size.
+- (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;
+/// Per-extension action overrides reported for this tab (title/badge), keyed by extension id.
+- (NSDictionary<NSString*, NSDictionary*>*)extensionActionOverrides;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
 - (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
 @end
