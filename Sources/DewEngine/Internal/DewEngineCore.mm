@@ -208,7 +208,10 @@ NSString* SafeProfileDirName(NSString* identifier) {
     _unpackedExtensions = @[];
     _extraSwitches = @{};
     _sandboxed = YES;
-    _browserPipe = YES;
+    // Off by default: with the proprietary-codec (non-official) CEF build, --remote-debugging-pipe on
+    // fds 3/4 stops the network-service utility process from launching (pages never load). Opt in with
+    // DEW_ENGINE_PIPE=1 for diagnostics.
+    _browserPipe = getenv("DEW_ENGINE_PIPE") != nullptr;
     _chromeToolbar = NO;
   }
   return self;
@@ -284,7 +287,12 @@ static DewEngineCore* g_engine = nil;
   static char* argv[] = {arg0, nullptr};
   CefMainArgs main_args(1, argv);
 
-  NSString* root = settings.userDataDirectory.path;
+  // CEF compares cache_path against the resolved root (e.g. /tmp → /private/tmp); resolve symlinks first or
+  // Chromium silently falls back to in-memory storage.
+  char resolved[PATH_MAX];
+  NSString* root = realpath(settings.userDataDirectory.fileSystemRepresentation, resolved)
+                       ? [NSString stringWithUTF8String:resolved]
+                       : settings.userDataDirectory.path;
   CefSettings cs;
   cs.no_sandbox = settings.sandboxed ? 0 : 1;
   cs.external_message_pump = 1;
@@ -371,7 +379,11 @@ static DewEngineCore* g_engine = nil;
       if (it != _contexts.end()) {
         return it->second;
       }
-      NSString* dir = [_settings.userDataDirectory.path stringByAppendingPathComponent:dew::SafeProfileDirName(profileID ?: @"default")];
+      char resolved[PATH_MAX];
+      NSString* base = realpath(_settings.userDataDirectory.fileSystemRepresentation, resolved)
+                           ? [NSString stringWithUTF8String:resolved]
+                           : _settings.userDataDirectory.path;
+      NSString* dir = [base stringByAppendingPathComponent:dew::SafeProfileDirName(profileID ?: @"default")];
       CefRequestContextSettings rs;
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;

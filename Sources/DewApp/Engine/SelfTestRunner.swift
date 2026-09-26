@@ -35,7 +35,7 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke"]
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media"]
 
   func run() async {
     try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -44,7 +44,9 @@ final class SelfTestRunner {
     _ = await waitUntil(5) { NSApp.isActive && self.harness.window.isKeyWindow }
     notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow)")
     let names = suite == "all" ? Self.suites : suite.split(separator: ",").map(String.init)
+    try? FileManager.default.removeItem(at: output.appendingPathComponent("engine-selftest-progress.log"))
     for name in names {
+      progress("SUITE \(name)")
       currentSuite = name
       let t0 = Date()
       await runSuite(name)
@@ -80,10 +82,25 @@ final class SelfTestRunner {
   func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "", ms: Double = 0) {
     checks.append(Check(suite: currentSuite, name: name, status: ok ? "pass" : "fail", detail: detail(), ms: ms))
     harness.record("CHECK \(currentSuite)/\(name): \(ok ? "PASS" : "FAIL") \(detail())")
+    progress("\(ok ? "PASS" : "FAIL") \(currentSuite)/\(name) \(detail().prefix(300))")
   }
 
   func envBlocked(_ name: String, _ detail: String) {
     checks.append(Check(suite: currentSuite, name: name, status: "env-blocked", detail: detail, ms: 0))
+    progress("ENV-BLOCKED \(currentSuite)/\(name) \(detail)")
+  }
+
+  /// Incremental progress log (diagnoses hangs): <output>/engine-selftest-progress.log
+  func progress(_ line: String) {
+    let url = output.appendingPathComponent("engine-selftest-progress.log")
+    let text = String(format: "%.3f ", Date().timeIntervalSince1970) + line + "\n"
+    if let h = try? FileHandle(forWritingTo: url) {
+      h.seekToEndOfFile()
+      h.write(Data(text.utf8))
+      try? h.close()
+    } else {
+      try? Data(text.utf8).write(to: url)
+    }
   }
 
   /// Input-dependent checks need our window key and the app active; otherwise report ENV-BLOCKED.
@@ -125,6 +142,10 @@ final class SelfTestRunner {
   func runSuite(_ name: String) async {
     switch name {
     case "smoke": await suiteSmoke()
+    case "core": await suiteCore()
+    case "popups": await suitePopups()
+    case "prompts": await suitePrompts()
+    case "media": await suiteMedia()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }
@@ -133,8 +154,18 @@ final class SelfTestRunner {
   func suiteSmoke() async {
     let t0 = Date()
     let tab = harness.newTab(url: fixture("basic.html"))
-    let loaded = await waitLoaded(tab.handle)
+    var loaded = await waitLoaded(tab.handle)
     let loadMs = Date().timeIntervalSince(t0) * 1000
+    if !loaded {
+      progress("DIAG load not finished: state url=\(tab.handle.state.url?.absoluteString ?? "nil") loading=\(tab.handle.state.isLoading) progress=\(tab.handle.state.progress) err=\(String(describing: tab.handle.state.lastError))")
+      tab.handle.load(fixture("basic2.html"))
+      let second = await waitUntil(10) { tab.handle.state.title == "Basic fixture 2" }
+      progress("DIAG second load via load(): \(second) title=\(tab.handle.state.title) loading=\(tab.handle.state.isLoading)")
+      let blank = harness.newTab(url: URL(string: "data:text/html,<title>data ok</title>")!)
+      let dataOK = await waitUntil(8) { blank.handle.state.title == "data ok" }
+      progress("DIAG data: URL tab loads: \(dataOK) title=\(blank.handle.state.title)")
+      loaded = await waitLoaded(tab.handle)
+    }
     check("load-basic", loaded && tab.handle.state.title == "Basic fixture", "title=\(tab.handle.state.title) url=\(tab.handle.state.url?.absoluteString ?? "")", ms: loadMs)
     let d = DewEngineBootstrap.diagnostics(tab.handle)
     check("reparented", (d["reparented"] as? Bool) == true, "\(d)")
@@ -145,19 +176,10 @@ final class SelfTestRunner {
     let size = await eval(tab.handle, "innerWidth + 'x' + innerHeight")
     let v = tab.handle.view.bounds.size
     check("viewport-matches-view", size == "\"\(Int(v.width))x\(Int(v.height))\"", "page=\(size ?? "nil") view=\(v)")
-    await sleepSeconds(0.4)
-    if let img = capture("basic") {
-      // basic.html paints a solid #3366cc band at the top 100px.
-      let p = windowPoint(tab.handle, x: 40, y: 40)
-      let c = WindowCapture.pixel(img, in: harness.window, at: p)
-      let ok = c.map { abs($0.redComponent - 0.2) < 0.08 && abs($0.greenComponent - 0.4) < 0.08 && abs($0.blueComponent - 0.8) < 0.08 } ?? false
-      check("pixel-band", ok, "color=\(String(describing: c)) (needs --in-process-gpu)")
-    }
-    await sleepSeconds(1.5)
-    if let img = capture("basic-later") {
-      let c = WindowCapture.pixel(img, in: harness.window, at: windowPoint(tab.handle, x: 40, y: 40))
-      notes.append("pixel after 1.9s: \(String(describing: c))")
-    }
+    // basic.html paints a solid #3366cc band at the top 100px (captures need --in-process-gpu).
+    let paintMs = await waitPixel(tab.handle, x: 40, y: 40, timeout: 8) { self.isBlue($0) }
+    _ = capture("basic")
+    check("pixel-band", paintMs != nil, "first blue pixel after load: \(Int(paintMs ?? -1)) ms")
     if let snap = await tab.handle.captureSnapshot(), let tiff = snap.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
       let url = output.appendingPathComponent("engine-smoke-cdp-snapshot.png")
       try? rep.representation(using: .png, properties: [:])?.write(to: url)

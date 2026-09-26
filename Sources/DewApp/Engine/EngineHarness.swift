@@ -78,6 +78,8 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
   var requestedCloseIDs: [BrowserID] = []
   var childOpens: [(parent: BrowserID, child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)] = []
   var permissionLog: [String] = []
+  /// Download directory override (self-tests never write to ~/Downloads).
+  var downloadDirectory: URL?
   var stateEvents = 0
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
@@ -278,6 +280,7 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
   @objc func navigate() {
     var text = address.stringValue.trimmingCharacters(in: .whitespaces)
+    guard !text.isEmpty, NSApp.currentEvent?.type == .keyDown else { return }
     if !text.contains("://") && !text.hasPrefix("about:") { text = "https://" + text }
     if let url = URL(string: text) { current?.handle.load(url) }
   }
@@ -441,7 +444,9 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   // MARK: BrowserEngineDelegate
 
-  func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? { nil }
+  func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? {
+    downloadDirectory  // a directory URL: the engine picks a de-duplicated "name (n).ext" inside it
+  }
 
   func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) {
     downloads[item.id] = item

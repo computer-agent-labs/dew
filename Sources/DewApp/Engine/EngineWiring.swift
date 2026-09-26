@@ -16,6 +16,8 @@ enum EngineWiring {
     if options.engineHarness, options.passthroughSwitches["engine-selftest"] != nil {
       // Self-tests share the screen with other apps: an occluded window must not throttle the page under test.
       switches["disable-backgrounding-occluded-windows"] = .some(nil)
+      // Camera/mic tests use Chromium's fake capture devices (no TCC); the permission flow stays ours.
+      switches["use-fake-device-for-media-stream"] = .some(nil)
     }
     let engineOptions = EngineOptions(
       userDataDirectory: options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true),

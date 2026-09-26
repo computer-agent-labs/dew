@@ -31,10 +31,10 @@ NS_SWIFT_UI_ACTOR
 /// Run helpers in Chromium's seatbelt sandbox (default YES).
 @property(nonatomic) BOOL sandboxed;
 /// Browser-level DevTools over an in-process pipe (no TCP port). Needed for extension management
-/// (Extensions.* domain). Default YES.
+/// (Extensions.* domain). Default NO (breaks the network service with the codec CEF build).
 @property(nonatomic) BOOL browserPipe;
 /// Create a Chrome toolbar (location bar only) in every ghost window so native extension action
-/// popups can anchor. Default YES.
+/// popups can anchor. Default NO (no toolbar: native popups are disabled).
 @property(nonatomic) BOOL chromeToolbar;
 @end
 

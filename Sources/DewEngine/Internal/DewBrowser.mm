@@ -407,6 +407,7 @@ struct PendingPopup {
   std::map<int, PendingPopup> _pendingPopups;
   std::map<int, DevToolsCallback> _devToolsCallbacks;
   int _nextDevToolsId;
+  double _devToolsTimeout;
   std::set<std::string> _editableFrames;
   std::map<std::string, std::array<bool, 3>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP
   BOOL _docPiP;
@@ -469,6 +470,7 @@ struct PendingPopup {
     _container.hidden = !active;
     [_hostView addSubview:_container];
     _createdAtMs = NowMs();
+    _devToolsTimeout = 20.0;
   }
   return self;
 }
@@ -946,6 +948,9 @@ struct PendingPopup {
 // when a Browser window becomes key. Give the ghost key status for one synchronous round-trip and hand it
 // straight back to the host window (same run-loop turn: no visible flicker, first responder preserved).
 - (void)makeChromeLastActive {
+  if (getenv("DEW_ENGINE_NO_ACTIVATE")) {
+    return;
+  }
   NSWindow* ghost = _ghostNSWindow;
   if (!ghost || _closed) {
     return;
@@ -2032,7 +2037,22 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (sent == 0) {
       s->_devToolsCallbacks.erase(mid);
       done(nil, @"ExecuteDevToolsMethod failed");
+      return;
     }
+    // Never leave a caller waiting forever (renderer hung, JS dialog open, promise never settles).
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s->_devToolsTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DewBrowser* s2 = weakSelf;
+      if (!s2) {
+        return;
+      }
+      auto it = s2->_devToolsCallbacks.find(mid);
+      if (it != s2->_devToolsCallbacks.end()) {
+        DevToolsCallback cb = it->second;
+        s2->_devToolsCallbacks.erase(it);
+        Log("browser %ld: DevTools %s timed out", (long)s2->_handleIdentifier, method.UTF8String);
+        cb(false, "{\"message\":\"timeout\"}");
+      }
+    });
   }];
 }
 

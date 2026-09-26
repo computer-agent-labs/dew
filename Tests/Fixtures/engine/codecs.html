@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Codecs fixture</title></head>
+<body style="margin:0;font:13px -apple-system,sans-serif">
+<video id="mp4" src="h264-aac.mp4" muted playsinline width="320" height="180"></video>
+<video id="webm" src="vp9-opus.webm" muted playsinline width="320" height="180"></video>
+<script>
+  window.support = () => {
+    const v = document.createElement('video');
+    const t = {
+      h264: v.canPlayType('video/mp4; codecs="avc1.42E01E"'),
+      aac: v.canPlayType('audio/mp4; codecs="mp4a.40.2"'),
+      hevc: v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"'),
+      vp9: v.canPlayType('video/webm; codecs="vp9"'),
+      av1: v.canPlayType('video/mp4; codecs="av01.0.05M.08"'),
+      mseH264: !!(window.MediaSource && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"')),
+    };
+    return JSON.stringify(t);
+  };
+  window.playBoth = async () => {
+    const out = {};
+    for (const id of ['mp4', 'webm']) {
+      const v = document.getElementById(id);
+      try { await v.play(); await new Promise(r => setTimeout(r, 1200));
+        out[id] = { t: v.currentTime > 0.3, w: v.videoWidth, err: v.error ? v.error.code : 0 };
+      } catch (e) { out[id] = { err: e.name }; }
+    }
+    return JSON.stringify(out);
+  };
+</script>
+</body></html>

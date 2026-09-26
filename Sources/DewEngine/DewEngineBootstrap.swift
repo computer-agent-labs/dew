@@ -82,6 +82,11 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.debugInfo() ?? [:]
   }
 
+  /// Test hook: the next context menu of `handle` isn't shown; the item titled `title` is chosen (nil = dismiss).
+  @MainActor public static func testAutoSelectNextContextMenu(_ handle: any BrowserHandle, title: String?) {
+    (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
+  }
+
   /// Raw DevTools protocol call on a page (tests).
   @MainActor public static func devTools(_ handle: any BrowserHandle, method: String, params: String?) async -> (String?, String?) {
     guard let h = handle as? CEFBrowserHandle else { return (nil, "not a CEF handle") }
