@@ -92,14 +92,24 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.viewTreeDump() ?? ""
   }
 
-  /// Quit-test helper: in every open page, runs `script` with a user gesture; opens DevTools for the first page.
-  @MainActor public static func quitTestExercise(_ engine: any BrowserEngine, script: String) {
-    guard let e = engine as? CEFBrowserEngine else { return }
+  /// Quit-test helper: in every open page, runs `script` with a user gesture (results returned, 5 s cap per page);
+  /// opens DevTools for the first file:// page.
+  @MainActor public static func quitTestExercise(_ engine: any BrowserEngine, script: String) async -> [String] {
+    guard let e = engine as? CEFBrowserEngine else { return ["not CEF"] }
     var devtools = false
+    var out: [String] = []
     for b in e.core.allBrowsers() where !b.isInternal && !b.isClosed {
-      b.evaluateJavaScript(script, userGesture: true) { _, _ in }
+      let r: String = await withCheckedContinuation { c in
+        var done = false
+        b.evaluateJavaScript(script, userGesture: true) { json, err in
+          if !done { done = true; c.resume(returning: json ?? "err:\(err ?? "?")") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if !done { done = true; c.resume(returning: "timeout") } }
+      }
+      out.append("\(b.url?.lastPathComponent ?? "?")=\(r.prefix(40))")
       if !devtools, b.url?.scheme == "file" { b.showDevTools(); devtools = true }
     }
+    return out
   }
 
   /// The engine's hidden ghost windows (tests: a ghost must never become key).

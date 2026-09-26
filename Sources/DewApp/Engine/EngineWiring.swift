@@ -76,17 +76,18 @@ enum EngineWiring {
       if let output { try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8) }
       NSApp.delegate?.application?(NSApp, open: urls)
       try? await Task.sleep(nanoseconds: 8_000_000_000)
+      var exercised: [String] = []
       if let e = liveEngine {
-        DewEngineBootstrap.quitTestExercise(e, script: """
+        exercised = await DewEngineBootstrap.quitTestExercise(e, script: """
           (async () => { try { if (window.openDocPiP) await openDocPiP(); } catch (e) {}
             try { if (location.pathname.endsWith('popups.html')) window.open('basic2.html', 'q', 'width=400,height=300'); } catch (e) {}
-            return true; })()
+            return document.visibilityState + ':' + (window.docPipWin ? 'pip' : '-'); })()
           """)
       }
       try? await Task.sleep(nanoseconds: 3_000_000_000)
       if let output, let e = liveEngine {
         let d = DewEngineBootstrap.diagnostics(e)
-        try? "browsers=\(d["browsers"] ?? "?") liveCef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") windows=\(NSApp.windows.count) fds=\(d["openFds"] ?? "?")".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
+        try? "browsers=\(d["browsers"] ?? "?") liveCef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") windows=\(NSApp.windows.count) fds=\(d["openFds"] ?? "?")\n\(exercised.joined(separator: " "))".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
       }
       NSApp.terminate(nil)
     }
