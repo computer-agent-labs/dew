@@ -328,11 +328,14 @@ enum EmptyAreaCopy {
 @MainActor enum SidebarCellCounters {
   static var layouts = 0
   static var configures = 0
+  /// Distinct row views laid out since the last reset (perf harness only).
+  static var distinct: Set<ObjectIdentifier>?
 }
 
 private final class RowHostingView: NSHostingView<AnyView> {
   override func layout() {
     SidebarCellCounters.layouts += 1
+    SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
     super.layout()
   }
 }

@@ -45,6 +45,8 @@ enum UIPerf {
     let layouts0 = SidebarCellCounters.layouts, configures0 = SidebarCellCounters.configures
     var frames: [Double] = []
     var handles: [Double] = []
+    var distinctPerFrame: [Double] = []
+    var visibleRows: [Double] = []
     let targets = Array(ws.primaryTabs.filter { $0 !== dragged && !$0.isSubTab }.prefix(200))
     for (i, target) in targets.enumerated() {
       guard let rowIndex = tabList.rows.firstIndex(where: { $0.tab === target }) else { continue }
@@ -54,6 +56,7 @@ enum UIPerf {
       let inWindow = table.convert(local, to: nil)
       guard let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: inWindow, modifierFlags: [], timestamp: 0,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: i + 10, clickCount: 1, pressure: 1) else { continue }
+      SidebarCellCounters.distinct = []
       let t = CACurrentMediaTime()
       let h = CACurrentMediaTime()
       app.dragController.handleDragged(e)
@@ -62,8 +65,13 @@ enum UIPerf {
       window.contentView?.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       frames.append((CACurrentMediaTime() - t) * 1000)
+      distinctPerFrame.append(Double(SidebarCellCounters.distinct?.count ?? 0))
+      visibleRows.append(Double(table.rows(in: table.visibleRect).length))
       if i % 20 == 0 { try? await Task.sleep(for: .milliseconds(1)) }
     }
+    SidebarCellCounters.distinct = nil
+    report["dragDistinctCellsLaidOutPerFrame"] = stats(distinctPerFrame)
+    report["dragVisibleRows"] = stats(visibleRows)
     report["dragCellLayoutsPerFrame"] = Double(SidebarCellCounters.layouts - layouts0) / Double(max(1, frames.count))
     report["dragCellConfiguresPerFrame"] = Double(SidebarCellCounters.configures - configures0) / Double(max(1, frames.count))
     app.dragController.finish()

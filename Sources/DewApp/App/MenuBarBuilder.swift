@@ -40,8 +40,10 @@ final class MenuBarBuilder: NSObject {
       let submenu = NSMenu(title: menu.title)
       for entry in menu.items { add(entry, to: submenu) }
       if menu.title == "File" {
-        // One-time import of the SigmaOS library.
+        // Import from other browsers (ImportSystem) and the SigmaOS library.
         submenu.addItem(.separator())
+        let browserImport = submenu.addItem(withTitle: "Import from Browser…", action: #selector(AppDelegate.importFromBrowser(_:)), keyEquivalent: "")
+        browserImport.target = appTarget
         let importItem = submenu.addItem(withTitle: "Import from SigmaOS…", action: #selector(AppDelegate.importFromSigmaOS(_:)), keyEquivalent: "")
         importItem.target = appTarget
       }
