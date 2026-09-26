@@ -973,6 +973,9 @@ void Client::OnFindResult(CefRefPtr<CefBrowser> browser,
                           const CefRect& selectionRect,
                           int activeMatchOrdinal,
                           bool finalUpdate) {
+  if (getenv("DEW_ENGINE_VERBOSE") || getenv("DEW_ENGINE_FIND_LOG")) {
+    Log("OnFindResult id=%d count=%d ordinal=%d final=%d", identifier, count, activeMatchOrdinal, finalUpdate);
+  }
   if (DewBrowser* b = Resolve(browser)) {
     [b onFindResult:count ordinal:activeMatchOrdinal final:finalUpdate];
   }

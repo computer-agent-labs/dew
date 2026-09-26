@@ -1486,9 +1486,12 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (count >= 0) {
     _findCount = count;
   }
-  if (ordinal > 0) {
+  // The final count update repeats the last known ordinal; only interim updates carry this request's ordinal.
+  if (ordinal > 0 && (!isFinal || !_findOrdinalFresh)) {
     _findOrdinal = ordinal;
-    _findOrdinalFresh = YES;
+    if (!isFinal) {
+      _findOrdinalFresh = YES;
+    }
   }
   if (!isFinal && !_findFinalPending) {
     [self.delegate browser:self findResultCount:_findCount activeOrdinal:_findOrdinal final:NO];

@@ -22,11 +22,16 @@ uint64_t g_work_count = 0;
 std::atomic<uint64_t> g_schedule_count{0};
 double g_last_schedule = 0;
 
-// Upper bound between pump iterations while Chromium has not asked for anything. Chromium's
-// MessagePumpExternal reports all immediate/delayed work, so this is only a watchdog.
-constexpr int64_t kWatchdogMs = 1000;
+// Upper bound between pump iterations (cefclient's MainMessageLoopExternalPump uses the same 30 Hz bound).
+// It used to be 1 s, and the timer handler re-armed it unconditionally after each DoWork — cancelling delayed
+// work Chromium had just scheduled during that DoWork, so delayed tasks waited up to 1 s (slow closes/loads under
+// load, "pages stop loading after stress", ~1.3 s background-tab creation).
+constexpr int64_t kWatchdogMs = 1000 / 30;
+bool g_timer_pending = false;  // main thread only
 
 bool g_pending_before_running = false;
+
+void SetTimerOnMain(int64_t delay_ms);
 
 void DoWork() {
   if (!g_running.load()) {
@@ -49,13 +54,17 @@ void DoWork() {
     g_reentered = false;
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
+  } else if (!g_timer_pending) {
+    SetTimerOnMain(kWatchdogMs);
   }
 }
 
+// Replaces any pending delayed call (CEF: "any currently pending scheduled call should be cancelled").
 void SetTimerOnMain(int64_t delay_ms) {
   if (delay_ms > kWatchdogMs) {
     delay_ms = kWatchdogMs;
   }
+  g_timer_pending = true;
   CFRunLoopTimerSetNextFireDate(g_timer, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
 }
 
@@ -72,11 +81,9 @@ void PumpInstall() {
   CFRunLoopAddSource(g_main_loop, g_source, kCFRunLoopCommonModes);
   g_timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 3600, 3600, 0, 0,
                                             ^(CFRunLoopTimerRef) {
+                                              g_timer_pending = false;
+                                              // DoWork re-arms the bound unless Chromium scheduled a timer itself.
                                               DoWork();
-                                              // Re-arm the watchdog; Chromium reschedules real work itself.
-                                              if (g_running.load()) {
-                                                SetTimerOnMain(kWatchdogMs);
-                                              }
                                             });
   CFRunLoopAddTimer(g_main_loop, g_timer, kCFRunLoopCommonModes);
 }
