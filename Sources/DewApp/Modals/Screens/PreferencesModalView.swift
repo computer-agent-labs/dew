@@ -8,11 +8,13 @@ struct PreferencesModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
+  var sites: SitePreferencesHost?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
 
-  init(env: CommandEnvironment, selected: PreferencesCategory?) {
+  init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil) {
     self.env = env
+    self.sites = sites
     _selected = State(initialValue: selected ?? .general)
   }
 
@@ -71,7 +73,7 @@ struct PreferencesModalView: View {
     case .general: CustomizePreferencesView(env: env)
     case .shortcuts: ShortcutsRemappingView(env: env)
     case .advanced: AdvancedPreferencesView(env: env)
-    case .websiteSettings: WebsitePreferencesView(env: env, section: selected)
+    case .websiteSettings: WebsitePreferencesView(env: env, section: selected, sites: sites)
     case .pagesAndLinks: PreferencesPlaceholder(text: "External links settings need Dew to be your default browser and aren't available in this build yet.")
     case .dewAgent: PreferencesPlaceholder(text: "Dew Agent needs the Dew backend and isn't available in this build yet.")
     case .account: PreferencesPlaceholder(text: "Your account needs the Dew backend and isn't available in this build yet.")
@@ -302,11 +304,13 @@ struct WebsitePreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
+  let sites: SitePreferencesHost?
   @State private var section: PreferencesCategory.WebsiteSection
   @Namespace private var pill
 
-  init(env: CommandEnvironment, section: PreferencesCategory) {
+  init(env: CommandEnvironment, section: PreferencesCategory, sites: SitePreferencesHost?) {
     self.env = env
+    self.sites = sites
     if case .websiteSettings(let initial) = section { _section = State(initialValue: initial) } else { _section = State(initialValue: .settings) }
   }
 
@@ -336,7 +340,11 @@ struct WebsitePreferencesView: View {
       Group {
         switch section {
         case .settings:
-          PreferencesPlaceholder(text: "Per-website settings and permissions aren't available in this build yet.")
+          if let sites {
+            SitePreferencesListView(sites: sites, env: env)
+          } else {
+            PreferencesPlaceholder(text: "Per-website settings and permissions aren't available in this build yet.")
+          }
         case .manageWebsiteData:
           WebsiteDataManagerView(env: env)
         }

@@ -96,7 +96,14 @@ struct CommandModalContent: View {
                       style: operation.large ? .wide : .skinny)
 
     case .accountPreferences(let category):
-      PreferencesModalView(env: env, selected: category)
+      PreferencesModalView(env: env, selected: category, sites: system.sitePreferences)
+
+    case .preferencesList:
+      if let sites = system.sitePreferences {
+        SitePreferencesModalView(sites: sites, env: env)
+      } else {
+        ModalStubView(title: modal.screenName)
+      }
 
     case .archivedWorkspaces:
       ArchivedWorkspacesModalView(env: env)
