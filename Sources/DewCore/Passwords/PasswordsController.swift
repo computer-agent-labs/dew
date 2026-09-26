@@ -73,6 +73,8 @@ public final class PasswordsController {
   @ObservationIgnored private var recentUsernames: [UUID: (site: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedCredentials: [SavedCredential]?
+  /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
+  @ObservationIgnored private var declined: [UUID: Set<String>] = [:]
 
   // MARK: Hooks (app)
 
@@ -194,10 +196,11 @@ public final class PasswordsController {
          now().timeIntervalSince(recent.date) < 600 {
         username = recent.username
       }
-      guard !username.isEmpty else { return true }
+      guard !username.isEmpty, declined[tabID]?.contains(SavedCredential(host: frameHost, username: username).id) != true else { return true }
       let existing = try? store.password(host: frameHost, username: username)
       if existing == password { return true }
       let pending = PendingSave(host: frameHost, username: username, password: password, isUpdate: existing != nil)
+      if pendingSaves[tabID] == pending { return true }
       pendingSaves[tabID] = pending
       onPendingSave(tabID, pending)
     }
@@ -259,10 +262,11 @@ public final class PasswordsController {
   /// Fills `credential` into the field the tab last reported (after the app authenticated the user).
   public func fill(tabID: UUID, credential: SavedCredential) throws {
     guard let suggestion = suggestions[tabID] else { throw FillError.noLoginField }
-    guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)),
+    guard let pageURL = mainFrameURL(tabID), let pageOrigin = Self.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
+          let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)),
           SiteMatching.sameSite(pageHost, frameHost), SiteMatching.sameSite(credential.host, frameHost) else { throw FillError.notSameSite }
     guard let password = try? store.password(host: credential.host, username: credential.username) else { throw FillError.missingPassword }
-    runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, token: suggestion.token,
+    runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin, token: suggestion.token,
                                                               username: credential.username, password: password)))
   }
 
@@ -284,7 +288,11 @@ public final class PasswordsController {
     storeDidChange()
   }
 
+  /// "Not now" / Cancel: forget the prompt and don't offer this login again in the tab.
   public func dismissSave(tabID: UUID) {
+    if let pending = pendingSaves[tabID] {
+      declined[tabID, default: []].insert(SavedCredential(host: pending.host, username: pending.username).id)
+    }
     pendingSaves[tabID] = nil
   }
 
@@ -301,6 +309,7 @@ public final class PasswordsController {
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil
     recentUsernames[tabID] = nil
+    declined[tabID] = nil
   }
 
   static func originString(_ url: URL) -> String? {

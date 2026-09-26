@@ -36,14 +36,17 @@ public enum PasswordsPageScript {
     public enum Action: String, Encodable, Sendable { case fill, list }
     public var action: Action
     public var targetOrigin: String
+    /// Fills only: the main-frame origin the app validated; the page's dispatcher refuses a fill when the top document
+    /// has changed origin since (navigation during the Touch ID prompt).
+    public var pageOrigin: String?
     public var token: String
     public var username: String?
     public var password: String?
     public var showing: Bool?
     public var highlighted: Bool?
 
-    public static func fill(origin: String, token: String, username: String, password: String) -> Self {
-      Self(action: .fill, targetOrigin: origin, token: token, username: username, password: password)
+    public static func fill(origin: String, pageOrigin: String, token: String, username: String, password: String) -> Self {
+      Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password)
     }
 
     public static func list(origin: String, token: String, showing: Bool, highlighted: Bool) -> Self {
@@ -224,7 +227,11 @@ public enum PasswordsPageScript {
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object') return;
-    if (d.__dewPwDispatch && !isTop && e.source === window.top) { handle(d.__dewPwDispatch); return; }
+    if (d.__dewPwDispatch && !isTop && e.source === window.top) {
+      var q = d.__dewPwDispatch;
+      if (q.action !== 'fill' || q.pageOrigin === e.origin) handle(q);
+      return;
+    }
     var o = d.__dewPwOffset;
     if (!o || typeof o.token !== 'string' || !/^[a-z0-9]{8,32}$/.test(o.token) || !isFinite(o.x) || !isFinite(o.y)) return;
     var frames = document.querySelectorAll('iframe,frame');
@@ -257,6 +264,7 @@ public enum PasswordsPageScript {
     value: Object.freeze({
       dispatch: function (p) {
         if (!isTop || !p || typeof p.targetOrigin !== 'string') return;
+        if (p.action === 'fill' && p.pageOrigin !== location.origin) return;
         if (p.targetOrigin === location.origin && p.token === token) handle(p); else relay(p);
       }
     }),

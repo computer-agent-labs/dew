@@ -145,7 +145,7 @@ final class PasswordsPageScriptTests: XCTestCase {
   }
 
   func testDispatchScriptEncodesPayloadAsJSON() throws {
-    let script = PasswordsPageScript.dispatchScript(.fill(origin: "https://github.com", token: "abcdefgh12", username: "o\"cto", password: "p'\\w\n</script>"))
+    let script = PasswordsPageScript.dispatchScript(.fill(origin: "https://github.com", pageOrigin: "https://github.com", token: "abcdefgh12", username: "o\"cto", password: "p'\\w\n</script>"))
     XCTAssertTrue(script.hasPrefix("window.__dewPasswords && window.__dewPasswords.dispatch({"))
     let json = String(script.dropFirst("window.__dewPasswords && window.__dewPasswords.dispatch(".count).dropLast(2))
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
@@ -153,6 +153,7 @@ final class PasswordsPageScriptTests: XCTestCase {
     XCTAssertEqual(object["username"] as? String, "o\"cto")
     XCTAssertEqual(object["targetOrigin"] as? String, "https://github.com")
     XCTAssertEqual(object["action"] as? String, "fill")
+    XCTAssertEqual(object["pageOrigin"] as? String, "https://github.com")
   }
 
   func testMessagesAreValidated() {

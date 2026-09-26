@@ -187,8 +187,9 @@ final class PasswordsSystem {
 
   // MARK: Save prompts
 
+  /// Prompts right away for the visible page(s); background tabs keep theirs for the key button.
   private func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
-    guard !showsSavePromptInTitleBar, env.modals.modal == nil else { return }
+    guard !showsSavePromptInTitleBar, env.modals.modal == nil, tabID == context.primaryTabID || tabID == context.secondaryTabID else { return }
     presentSaveModal(pending)
   }
 

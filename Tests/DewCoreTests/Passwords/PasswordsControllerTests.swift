@@ -117,6 +117,7 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertTrue(script.contains(#""action":"fill""#))
     XCTAssertTrue(script.contains(#""password":"hunter2""#))
     XCTAssertTrue(script.contains(#""token":"\#(token)""#))
+    XCTAssertTrue(script.contains(#""pageOrigin":"https:\/\/github.com""#), "bound to the validated page origin")
 
     XCTAssertThrowsError(try controller.fill(tabID: tab, credential: SavedCredential(host: "gitlab.com", username: "x"))) {
       XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite)
@@ -150,6 +151,23 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(try controller.store.password(host: "gist.github.com", username: "amy2"), "pw2")
     XCTAssertNil(try controller.store.password(host: "gist.github.com", username: "amy"))
     XCTAssertGreaterThan(controller.revision, revision)
+  }
+
+  func testDeclinedLoginsArentOfferedAgainInTheTab() {
+    let controller = makeController([])
+    var prompts = 0
+    controller.onPendingSave = { _, _ in prompts += 1 }
+    let body = #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#
+    send(controller, body)
+    send(controller, body)
+    XCTAssertEqual(prompts, 1, "a pending prompt isn't repeated")
+    controller.dismissSave(tabID: tab)
+    send(controller, body)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"u","password":"other"}"#)
+    XCTAssertEqual(prompts, 1, "Not now sticks for the tab")
+    controller.tabDidClose(tab)
+    send(controller, body)
+    XCTAssertEqual(prompts, 2)
   }
 
   func testTwoStepLoginsUseTheRememberedUsername() {

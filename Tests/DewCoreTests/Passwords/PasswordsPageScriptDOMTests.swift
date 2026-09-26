@@ -112,18 +112,19 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
 
     try await js("window.__inputs = 0; document.getElementById('p').addEventListener('input', function () { window.__inputs++; }); 0")
-    try await dispatch(.fill(origin: "https://login.example.com", token: "wrongtoken123", username: "a", password: "b"))
-    try await dispatch(.fill(origin: "https://evil.example", token: token, username: "a", password: "b"))
+    try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: "wrongtoken123", username: "a", password: "b"))
+    try await dispatch(.fill(origin: "https://evil.example", pageOrigin: "https://login.example.com", token: token, username: "a", password: "b"))
+    try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://other.example", token: token, username: "a", password: "b"))
     do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "") }
 
-    try await dispatch(.fill(origin: "https://login.example.com", token: token, username: "octo", password: "hunter2"))
+    try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: token, username: "octo", password: "hunter2"))
     do { let v = try await js("document.getElementById('u').value") as? String; XCTAssertEqual(v, "octo") }
     do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "hunter2") }
     do { let v = try await js("window.__inputs") as? Int; XCTAssertEqual(v, 1, "frameworks see an input event") }
 
     // The page can't replace the dispatcher.
     try await js("try { window.__dewPasswords = { dispatch: function () { window.__stolen = true; } }; } catch (e) {} 0")
-    try await dispatch(.fill(origin: "https://login.example.com", token: token, username: "x", password: "y"))
+    try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: token, username: "x", password: "y"))
     do { let v = try await js("window.__stolen === true ? 1 : null") as? Int; XCTAssertNil(v) }
     do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "y") }
   }
@@ -168,7 +169,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual((offset.body["x"] as? NSNumber)?.doubleValue ?? 0, 300, accuracy: 1)
     XCTAssertEqual((offset.body["y"] as? NSNumber)?.doubleValue ?? 0, 150, accuracy: 1)
 
-    try await dispatch(.fill(origin: "https://login.example.com", token: token, username: "octo", password: "hunter2"))
+    try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: token, username: "octo", password: "hunter2"))
     do { let v = try await js("document.getElementById('fr').contentDocument.getElementById('p').value") as? String; XCTAssertEqual(v, "hunter2") }
     do { let v = try await js("document.getElementById('fr').contentDocument.getElementById('u').value") as? String; XCTAssertEqual(v, "octo") }
   }
