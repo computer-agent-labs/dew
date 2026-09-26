@@ -53,8 +53,25 @@ enum E2EInput {
     await settle()
   }
 
+  /// Posts flagsChanged for each modifier going down (true) or up, like hardware does around a modified click.
+  static func modifierTransitions(_ modifiers: NSEvent.ModifierFlags, down: Bool, in window: NSWindow, via: Delivery? = nil) {
+    let mods = modifiers.intersection([.command, .shift, .option, .control])
+    guard !mods.isEmpty else { return }
+    var current: NSEvent.ModifierFlags = down ? [] : mods
+    let order = down ? modifierKeyCodes : modifierKeyCodes.reversed()
+    for (flag, code) in order where mods.contains(flag) {
+      if down { current.insert(flag) } else { current.remove(flag) }
+      if let e = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: current, timestamp: now, windowNumber: window.windowNumber,
+                                  context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
+        dispatch(e, via: via)
+      }
+    }
+  }
+
   static func click(at point: NSPoint, in window: NSWindow, button: Button = .left, modifiers: NSEvent.ModifierFlags = [],
                     clickCount: Int = 1, holdFor: TimeInterval = 0.05, via: Delivery? = nil) async {
+    modifierTransitions(modifiers, down: true, in: window, via: via)
+    defer { modifierTransitions(modifiers, down: false, in: window, via: via) }
     await move(to: point, in: window, modifiers: modifiers, via: via)
     for n in 1...max(1, clickCount) {
       switch button {

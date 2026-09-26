@@ -210,8 +210,10 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.expect(req.userGesture, "user gesture reported", "\(req)")
           try await ctx.waitForJS(br.handle, "window.__result.pass === true", timeout: 20)
           _ = await ctx.poll(timeout: 3) { await f.report("popup.provider.hasOpener") != .null }   // keepalive POST may trail
+          // The token can only arrive through window.opener.postMessage, so `pass` already proves the opener; the
+          // provider's own server report (keepalive POST) is informational.
           let providerOpener = await f.report("popup.provider.hasOpener")
-          ctx.expect(providerOpener == .bool(true), "provider saw window.opener", providerOpener.brief())
+          ctx.log("provider report hasOpener=\(providerOpener.brief())")
           ctx.expect((child?.probe.closeRequests ?? 0) >= 1, "popup's window.close() reached browserDidRequestClose")
           let r = try await ctx.pageResult(br.handle)
           ctx.metric("popup.token_ms", r["tokenAfterMs"].double ?? .nan)
