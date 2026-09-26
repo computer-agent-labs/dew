@@ -144,6 +144,11 @@ struct BrowserHostView: NSViewRepresentable {
   static func dismantleNSView(_ view: BrowserContainerView, coordinator: ()) {
     view.hideAll()
   }
+
+  /// Fills the offer; never measure the browser subtree through Auto Layout.
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: BrowserContainerView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
 }
 
 /// Clip container for browser views (layer-clipped so Chromium's compositor layers are rounded too). Holds exactly the

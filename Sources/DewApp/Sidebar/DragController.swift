@@ -118,12 +118,15 @@ final class DragController {
 
     if let session = app.sidebar.tabDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      guard !outside else { session.hoveredTarget = nil; return }
+      guard !outside else {
+        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        return
+      }
       var haptic = false
       if let hit = tabListHit(point) {
         switch hit.row.kind {
         case .tab(let tab, _):
-          session.hoveredTarget = nil
+          if session.hoveredTarget != nil { session.hoveredTarget = nil }
           haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
           let labelFraction = tab.isSubTab && tab !== session.draggingTab
             ? max(0, (hit.localX - Metrics.subTabIndent) / max(1, hit.width - Metrics.subTabIndent))
@@ -136,18 +139,18 @@ final class DragController {
         case .emptyDropArea(let section):
           if session.hoveredTarget != .emptyArea(section) { session.hoveredTarget = .emptyArea(section); haptic = true }
         case .header(let section):
-          session.hoveredTarget = .sectionHeader(section)
+          if session.hoveredTarget != .sectionHeader(section) { session.hoveredTarget = .sectionHeader(section) }
         }
       } else if let target = registryHit(point) {
         if session.hoveredTarget != target {
           if case .splitScreen(let toSide) = target { session.enterSplitScreenTarget(toSide: toSide) } else { session.hoveredTarget = target }
         }
-      } else {
+      } else if session.hoveredTarget != nil {
         session.hoveredTarget = nil
       }
       if haptic { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     } else if let session = app.sidebar.workspaceDrag {
-      session.isOutsideWindow = outside
+      if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       for (id, frame) in app.sidebar.dropFrames.workspaces where frame.contains(point) {
         guard let ws = app.library.workspace(withID: id) else { continue }
         if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) {
