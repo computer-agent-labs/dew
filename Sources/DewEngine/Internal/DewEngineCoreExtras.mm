@@ -211,13 +211,16 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
       poll = nil;
       return;
     }
+    // Under NSTerminateLater AppKit runs NSModalPanelRunLoopMode; Chromium closes widgets with
+    // -performSelector:afterDelay: (default mode), so pump the default mode too or ghosts never close.
+    PumpDrain(0.015);
     if ([s shutdownStepQuiescent] || NowMs() > deadline) {
       [s shutdownFinish];
       completion();
       poll = nil;
       return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), poll);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), poll);
   };
   poll = pollBlock;
   dispatch_async(dispatch_get_main_queue(), poll);

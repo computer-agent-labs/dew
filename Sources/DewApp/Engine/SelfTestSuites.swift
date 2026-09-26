@@ -646,7 +646,8 @@ extension SelfTestRunner {
     for (tab, other) in [(a, b), (b, a), (a, b)] {
       harness.selectTab(tab)
       await sleepSeconds(0.2)
-      let p = await probeFromPage(tab.handle)
+      var p = await probeFromPage(tab.handle)
+      if lastFocusedTabURL(p) == nil { await sleepSeconds(0.3); p = await probeFromPage(tab.handle) }
       let got = lastFocusedTabURL(p)
       r1.append("shown=\(tab.handle.state.url?.lastPathComponent ?? "?") lastFocused=\(got.map { URL(string: $0)?.lastPathComponent ?? $0 } ?? "nil") other=\(other.handle.state.url?.lastPathComponent ?? "?")")
       if got == nil || got != tab.handle.state.url?.absoluteString { r1ok = false }
@@ -676,8 +677,9 @@ extension SelfTestRunner {
         curURL = (obj["cur"] as? [[String: Any]])?.first?["url"] as? String
         winType = (obj["currentWindow"] as? [String: Any])?["type"] as? String
       }
+      let shimDiag = await eval(p, "(async () => { let lf; try { const w = await chrome.windows.getLastFocused({windowTypes: ['normal']}); lf = w.id + ':' + w.type; } catch (e) { lf = 'ERR ' + e.message; } const all = await chrome.windows.getAll({populate: true, windowTypes: ['normal', 'popup']}); return JSON.stringify({shim: !!(chrome.tabs && chrome.tabs.__dewShim), lf, all: all.map(w => w.id + ':' + w.type + ':' + w.focused + ':' + (w.tabs || []).map(t => t.url.split('/').pop()).join('+'))}); })()")
       check("hosted-popup-active-tab-shim", popupAttr == "true" && curURL == a.handle.state.url?.absoluteString && winType == "normal",
-            "cur=\(curURL ?? "nil") window=\(winType ?? "nil") target=\(a.handle.state.url?.absoluteString ?? "nil") raw=\(popupJSON ?? "nil")")
+            "cur=\(curURL ?? "nil") window=\(winType ?? "nil") target=\(a.handle.state.url?.absoluteString ?? "nil") diag=\(shimDiag ?? "nil") raw=\(popupJSON ?? "nil")")
       let sized = await waitUntil(4) { p.state.preferredContentSize != nil }
       check("hosted-popup-preferred-size", sized, "size=\(String(describing: p.state.preferredContentSize))")
       _ = capture("popup", window: pw)
@@ -719,9 +721,10 @@ extension SelfTestRunner {
     try? await ext.setEnabled(probeID, enabled: true)
     let enabled = ext.installed.first { $0.id == probeID }?.isEnabled == true
     check("disable-enable", disabled && enabled && changes > c0, "disabled=\(disabled) enabled=\(enabled) changes=\(changes - c0)")
-    try? await ext.uninstall(probeID)
+    var uninstallError = ""
+    do { try await ext.uninstall(probeID) } catch { uninstallError = "\(error)" }
     let gone = await waitUntil(4) { !ext.installed.contains { $0.id == probeID } }
-    check("uninstall", gone, "installed=\(ext.installed.map(\.id))")
+    check("uninstall", gone, "installed=\(ext.installed.map(\.id)) error=\(uninstallError)")
     ext.onChange = nil
   }
   // MARK: Chrome Web Store install (network)

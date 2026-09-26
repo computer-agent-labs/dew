@@ -413,7 +413,8 @@ struct PendingPopup {
   NSSize _autoSize;
   BOOL _closed;
   NSString* _lastInstallDialogResult;
-  id _hostOcclusionObserver;
+  id _hostOcclusionObserver;  // NSArray of notification observers on the host window
+  BOOL _awaitingHostVisible;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -905,6 +906,23 @@ struct PendingPopup {
 
 // MARK: Geometry & visibility
 
+- (void)pollHostVisible:(int)attempt {
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (!s || s->_closed) {
+      return;
+    }
+    NSWindow* host = s->_hostView.window;
+    if (host.isVisible || !host || attempt > 190) {
+      s->_awaitingHostVisible = NO;
+      [s updateGhostVisibility];
+      return;
+    }
+    [s pollHostVisible:attempt + 1];
+  });
+}
+
 // The host window must be on screen: a ghost attached (addChildWindow:) to a window that has never been ordered in
 // is ordered in by AppKit without Chromium seeing a visibility change, and its widget stays "hidden" — no frames,
 // no resizes (E2E / UI embed views before showing the window). Host occlusion changes re-run this.
@@ -927,6 +945,12 @@ struct PendingPopup {
 - (void)updateGhostVisibility {
   BOOL show = [self shouldShowGhost];
   NSWindow* host = _hostView.window;
+  if (!show && host && !host.isVisible && _active && !_closed && !_awaitingHostVisible) {
+    // Embedded before its window is shown: AppKit doesn't always post an occlusion change we can rely on right
+    // away, so also re-check shortly (≤ 3 s).
+    _awaitingHostVisible = YES;
+    [self pollHostVisible:0];
+  }
   if (show) {
     [self syncGeometry];
     if (_parentWindow != host) {
@@ -1113,18 +1137,23 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [observed setObject:_hostView.window forKey:self];
   }
   // Host window ordered in / out, minimised, restored: occlusion changes with each (see -shouldShowGhost).
-  if (_hostOcclusionObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_hostOcclusionObserver];
-    _hostOcclusionObserver = nil;
+  for (id o in (NSArray*)_hostOcclusionObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:o];
   }
+  _hostOcclusionObserver = nil;
   if (NSWindow* w = _hostView.window) {
     __weak DewBrowser* weakSelf = self;
-    _hostOcclusionObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification
-                                                                             object:w
-                                                                              queue:nil
-                                                                         usingBlock:^(NSNotification*) {
-                                                                           [weakSelf updateGhostVisibility];
-                                                                         }];
+    NSMutableArray* observers = [NSMutableArray array];
+    for (NSNotificationName name in @[ NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification,
+                                       NSWindowDidBecomeMainNotification, NSWindowDidDeminiaturizeNotification ]) {
+      [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name
+                                                                           object:w
+                                                                            queue:nil
+                                                                       usingBlock:^(NSNotification*) {
+                                                                         [weakSelf updateGhostVisibility];
+                                                                       }]];
+    }
+    _hostOcclusionObserver = observers;
   }
 }
 
@@ -1221,10 +1250,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     } @catch (NSException*) {
     }
   }
-  if (_hostOcclusionObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_hostOcclusionObserver];
-    _hostOcclusionObserver = nil;
+  for (id o in (NSArray*)_hostOcclusionObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:o];
   }
+  _hostOcclusionObserver = nil;
   [self detachGhostFromParent];
   [_compositorView removeFromSuperview];
   [_webContentsView removeFromSuperview];

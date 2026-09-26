@@ -371,10 +371,15 @@ static NSString* JSString(NSString* s) {
 }
 
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
-  // From the WebUI, management.uninstall always shows Chrome's confirmation; Dew already confirmed, so the
-  // engine accepts that dialog.
-  [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => true)",
-                                                 JSString(identifier)]
+  // Dew already confirmed with the user: remove without Chrome's confirmation where Chrome allows it, and accept
+  // Chrome's dialog if one appears anyway.
+  NSString* idJS = JSString(identifier);
+  [self runManagement:[NSString stringWithFormat:
+                                    @"(async () => { const errs = []; "
+                                     "try { await chrome.developerPrivate.removeMultipleExtensions([%@]); return true; } catch (e) { errs.push('removeMultiple: ' + e.message); } "
+                                     "try { await chrome.management.uninstall(%@, {showConfirmDialog: false}); return true; } catch (e) { errs.push('uninstall: ' + e.message); } "
+                                     "throw new Error(errs.join('; ')); })()",
+                                    idJS, idJS]
          acceptDialog:YES
            completion:completion];
 }
