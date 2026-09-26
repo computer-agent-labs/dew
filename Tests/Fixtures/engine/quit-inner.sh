@@ -1,19 +1,20 @@
 #!/bin/zsh
-# Inner launcher for run-quit-test.sh (runs under the GUI lock).
+# Inner launcher for run-quit-test.sh (runs under the GUI lock): RUNS consecutive launch → busy session → quit.
 set -u
 ROOT="${0:A:h:h:h:h}"
-OUT="$1"; DATA="$2"; URLS="$3"
+OUT="$1"; RUNS="$2"; URLS="$3"
 APP="$ROOT/build/DerivedData/Build/Products/Debug/Dew.app"
-open -n -W "$APP" --args -ApplePersistenceIgnoreState YES --use-mock-keychain --in-process-gpu --user-data-dir="$DATA" --reset-state \
-  --e2e-output="$OUT" --skip-onboarding --engine-quit-test="$URLS" &
-pid=$!
-t=0
-while kill -0 $pid 2>/dev/null; do
-  sleep 1; t=$((t+1))
-  if (( t > 90 )); then
-    echo "TIMEOUT after ${t}s" >&2
-    "$ROOT/scripts/kill-dev-app.sh"
-    sleep 2
-    break
-  fi
+for i in $(seq 1 $RUNS); do
+  D="$OUT/run$i"; rm -rf "$D"; mkdir -p "$D"
+  DATA="/tmp/dew-engine-data-quit-$$-$i"
+  open -n -W "$APP" --args -ApplePersistenceIgnoreState YES --use-mock-keychain --in-process-gpu --user-data-dir="$DATA" \
+    --reset-state --e2e-output="$D" --skip-onboarding --engine-quit-test="$URLS" &
+  pid=$!
+  t=0
+  while kill -0 $pid 2>/dev/null; do
+    sleep 1; t=$((t+1))
+    if (( t > 90 )); then echo "run $i TIMEOUT after ${t}s" >&2; "$ROOT/scripts/kill-dev-app.sh"; sleep 2; break; fi
+  done
+  cp "$DATA/Chromium/dew-engine.log" "$D/dew-engine.log" 2>/dev/null
+  sleep 5  # ReportCrash
 done

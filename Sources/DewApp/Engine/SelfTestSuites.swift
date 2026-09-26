@@ -792,7 +792,11 @@ extension SelfTestRunner {
     for name in ["basic.html", "basic2.html", "colors.html", "find.html", "focus.html", "media.html"] {
       tabs.append(harness.newTab(url: fixture(name)))
     }
-    for t in tabs { _ = await waitLoaded(t.handle) }
+    // Heavy session: 30+ tabs in total, most of them background tabs.
+    for i in 0..<26 {
+      tabs.append(harness.newTab(url: fixture(i % 2 == 0 ? "basic.html?q=\(i)" : "busy.html?q=\(i)"), select: false))
+    }
+    for t in tabs { _ = await waitLoaded(t.handle, timeout: 15) }
     let opener = tabs[0]
     harness.selectTab(opener)
     let childrenBefore = harness.childOpens.count
@@ -1009,5 +1013,53 @@ extension SelfTestRunner {
     let ghosts0 = d0["liveGhostCefWindows"] as? Int ?? -1, ghosts1 = d1["liveGhostCefWindows"] as? Int ?? -1
     check("perf-100-create-close-census", closed && ghosts1 == ghosts0 && (d1["browsers"] as? Int) == (d0["browsers"] as? Int) && NSApp.windows.count <= windows0 + 1,
           "live ghosts \(ghosts0)→peak \(dPeak["liveGhostCefWindows"] ?? "?")→\(ghosts1); browsers \(d0["browsers"] ?? "?")→\(d1["browsers"] ?? "?"); NSApp.windows \(windows0)→\(NSApp.windows.count); helpers \(before100.helperCount)→\(peak.helperCount)→\(after100.helperCount); footprint \(Int(mb(before100.footprintBytes)))→\(Int(mb(peak.footprintBytes)))→\(Int(mb(after100.footprintBytes))) MB")
+  }
+  // MARK: stress (pages stop loading after heavy stress)
+
+  /// Creates N background browsers one by one (each must load), then checks that a new visible tab still loads and
+  /// answers JavaScript; closes everything and checks again. N = SELFTEST_STRESS_N (default 120).
+  func suiteStress() async {
+    let n = Int(ProcessInfo.processInfo.environment["SELFTEST_STRESS_N"] ?? "") ?? 120
+    var handles: [HarnessTab] = []
+    var loadMs: [Double] = []
+    var stall: String?
+    let t0all = Date()
+    func diag() -> String {
+      let d = DewEngineBootstrap.diagnostics(engine)
+      let snap = E2EProcess.snapshot()
+      return "fds=\(d["openFds"] ?? "?")/\(d["fdLimit"] ?? "?") helpers=\(snap.helperCount) cef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") pump=\(d["pumpWorkCount"] ?? "?") footprint=\(Int(mb(snap.footprintBytes)))MB"
+    }
+    for i in 0..<n {
+      let t0 = Date()
+      let t = harness.newTab(url: fixture(i % 3 == 0 ? "busy.html?s=\(i)" : "basic2.html?s=\(i)"), select: false)
+      handles.append(t)
+      let ok = await waitLoaded(t.handle, timeout: 20)
+      loadMs.append(Date().timeIntervalSince(t0) * 1000)
+      if !ok {
+        stall = "tab \(i) never finished loading (url=\(t.handle.state.url?.absoluteString ?? "nil") loading=\(t.handle.state.isLoading)) \(diag())"
+        break
+      }
+      if i % 20 == 19 { progress("stress: \(i + 1) tabs, last load \(Int(loadMs.last ?? 0)) ms, \(diag())") }
+    }
+    record("stress.loadMs", loadMs)
+    metrics["stress.tabs"] = Double(handles.count)
+    metrics["stress.totalSeconds"] = Date().timeIntervalSince(t0all)
+    check("stress-\(n)-tabs-load", stall == nil, stall ?? "all \(n) loaded; p50 \(Int(stats(loadMs)["p50"] ?? -1)) ms p95 \(Int(stats(loadMs)["p95"] ?? -1)) ms max \(Int(stats(loadMs)["max"] ?? -1)) ms; \(diag())")
+    // A new visible tab after the stress: loads, paints, answers JS.
+    let fresh = harness.newTab(url: fixture("basic.html?fresh=1"))
+    let loaded = await waitLoaded(fresh.handle, timeout: 15)
+    let js = await eval(fresh.handle, "6 * 7")
+    let paint = await waitPixel(fresh.handle, x: 200, y: 50, timeout: 5) { self.isBlue($0) }
+    check("stress-new-tab-after", loaded && js == "42" && paint != nil, "loaded=\(loaded) js=\(js ?? "nil") paint=\(paint.map { "\(Int($0)) ms" } ?? "none") \(diag())")
+    // Close everything; a new tab still works and the census returns to baseline.
+    let tClose = Date()
+    for t in handles { t.handle.close(force: true) }
+    let closed = await waitUntil(60) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= 3 }
+    metrics["stress.closeAllMs"] = Date().timeIntervalSince(tClose) * 1000
+    await sleepSeconds(2)
+    let again = harness.newTab(url: fixture("basic2.html?again=1"))
+    let loaded2 = await waitLoaded(again.handle, timeout: 15)
+    let js2 = await eval(again.handle, "6 * 7")
+    check("stress-after-close-all", closed && loaded2 && js2 == "42", "closed=\(closed) loaded=\(loaded2) js=\(js2 ?? "nil") \(diag())")
   }
 }

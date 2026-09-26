@@ -65,19 +65,28 @@ enum EngineWiring {
     exit(70)  // EX_SOFTWARE
   }
 
-  /// `--engine-quit-test=<url>|<url>…`: opens the URLs as app tabs (the app's own URL handling), waits, then quits
-  /// through `NSApp.terminate` — the real quit path (app delegate → engine.shutdown / willTerminate safety net).
-  /// Tests/Fixtures/engine/run-quit-test.sh checks that no crash report was written for this pid.
+  /// `--engine-quit-test=<url>|<url>…`: opens the URLs as app tabs (the app's own URL handling), then exercises them
+  /// (Document PiP, a script popup, DevTools — user-gesture JS), then quits through `NSApp.terminate` — the real quit
+  /// path (app delegate → engine.shutdown(); willTerminate safety net). Tests/Fixtures/engine/run-quit-test.sh checks
+  /// that no crash report was written for this pid.
   private static func scheduleQuitTest(_ spec: String, output: URL?) {
     let urls = spec.split(separator: "|").compactMap { URL(string: String($0)) }
     Task { @MainActor in
       try? await Task.sleep(nanoseconds: 4_000_000_000)
       if let output { try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8) }
       NSApp.delegate?.application?(NSApp, open: urls)
-      try? await Task.sleep(nanoseconds: 6_000_000_000)
+      try? await Task.sleep(nanoseconds: 8_000_000_000)
+      if let e = liveEngine {
+        DewEngineBootstrap.quitTestExercise(e, script: """
+          (async () => { try { if (window.openDocPiP) await openDocPiP(); } catch (e) {}
+            try { if (location.pathname.endsWith('popups.html')) window.open('basic2.html', 'q', 'width=400,height=300'); } catch (e) {}
+            return true; })()
+          """)
+      }
+      try? await Task.sleep(nanoseconds: 3_000_000_000)
       if let output, let e = liveEngine {
         let d = DewEngineBootstrap.diagnostics(e)
-        try? "browsers=\(d["browsers"] ?? "?") ghosts=\(d["ghostWindows"] ?? "?")".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
+        try? "browsers=\(d["browsers"] ?? "?") liveCef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") windows=\(NSApp.windows.count) fds=\(d["openFds"] ?? "?")".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
       }
       NSApp.terminate(nil)
     }

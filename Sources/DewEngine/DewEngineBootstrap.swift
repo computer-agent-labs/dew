@@ -92,6 +92,16 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.viewTreeDump() ?? ""
   }
 
+  /// Quit-test helper: in every open page, runs `script` with a user gesture; opens DevTools for the first page.
+  @MainActor public static func quitTestExercise(_ engine: any BrowserEngine, script: String) {
+    guard let e = engine as? CEFBrowserEngine else { return }
+    var devtools = false
+    for b in e.core.allBrowsers() where !b.isInternal && !b.isClosed {
+      b.evaluateJavaScript(script, userGesture: true) { _, _ in }
+      if !devtools, b.url?.scheme == "file" { b.showDevTools(); devtools = true }
+    }
+  }
+
   /// The engine's hidden ghost windows (tests: a ghost must never become key).
   @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
 

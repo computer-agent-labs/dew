@@ -162,6 +162,7 @@ final class SelfTestRunner {
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()
     case "perf": await suitePerf()
+    case "stress": await suiteStress()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }
