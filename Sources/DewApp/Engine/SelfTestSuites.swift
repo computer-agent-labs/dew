@@ -877,4 +877,134 @@ extension SelfTestRunner {
             && bs?.isHTTPOnly == true && bs?.sameSitePolicy == .sameSiteStrict && bs?.isSessionOnly == false,
           back.map { "\($0.name)@\($0.domain) s=\($0.isSecure) h=\($0.isHTTPOnly) ss=\($0.sameSitePolicy?.rawValue ?? "-") sess=\($0.isSessionOnly)" }.joined(separator: "; "))
   }
+  // MARK: perf (M-E4)
+
+  private func stats(_ xs: [Double]) -> [String: Double] {
+    guard !xs.isEmpty else { return [:] }
+    let s = xs.sorted()
+    func q(_ p: Double) -> Double { s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))] }
+    return ["n": Double(s.count), "p50": q(0.5), "p95": q(0.95), "max": s.last!, "mean": s.reduce(0, +) / Double(s.count)]
+  }
+
+  private func record(_ key: String, _ xs: [Double]) {
+    for (k, v) in stats(xs) { metrics["perf.\(key).\(k)"] = v }
+  }
+
+  private func mb(_ bytes: UInt64) -> Double { Double(bytes) / 1_048_576 }
+
+  /// Creation / first paint / switch latency / memory per tab / 100-browser create-close census / hidden-tab CPU.
+  func suitePerf() async {
+    let toolbar = (DewEngineBootstrap.diagnostics(engine)["chromeToolbar"] as? Bool) ?? false
+    notes.append("perf: chromeToolbar=\(toolbar) (CTT_\(toolbar ? "LOCATION" : "NONE"))")
+    // Warm-up (first browser pays process start-up).
+    let warm = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(warm.handle)
+    _ = await waitPixel(warm.handle, x: 200, y: 50, timeout: 5) { self.isBlue($0) }
+    await sleepSeconds(1)
+    let base = E2EProcess.snapshot()
+
+    // 1. Creation → loaded → first paint (visible tab), 12 tabs, alternating fixtures.
+    var created: [Double] = [], loaded: [Double] = [], painted: [Double] = [], reparent: [Double] = []
+    var tabs: [HarnessTab] = [warm]
+    for i in 0..<12 {
+      let blue = i % 2 == 0
+      let t0 = Date()
+      let t = harness.newTab(url: fixture(blue ? "basic.html" : "basic2.html"))
+      created.append(Date().timeIntervalSince(t0) * 1000)
+      _ = await waitLoaded(t.handle)
+      loaded.append(Date().timeIntervalSince(t0) * 1000)
+      if await waitPixel(t.handle, x: 200, y: 50, timeout: 5, { blue ? self.isBlue($0) : self.isGreen($0) }) != nil {
+        painted.append(Date().timeIntervalSince(t0) * 1000)
+      }
+      if let r = DewEngineBootstrap.diagnostics(t.handle)["reparentMs"] as? Double, r >= 0 { reparent.append(r) }
+      tabs.append(t)
+    }
+    record("createCallMs", created)
+    record("createToLoadedMs", loaded)
+    record("createToFirstPaintMs", painted)
+    record("createToReparentMs", reparent)
+    check("perf-first-paint", painted.count == 12, "painted \(painted.count)/12 p50=\(stats(painted)["p50"] ?? -1) ms")
+
+    // 2. Switch latency: selectTab → the right colour on screen.
+    var switches: [Double] = []
+    for i in 0..<20 {
+      let t = tabs[1 + (i % 2)]
+      let blue = (i % 2) == 0
+      let t0 = Date()
+      harness.selectTab(t)
+      if await waitPixel(t.handle, x: 200, y: 50, timeout: 3, { blue ? self.isBlue($0) : self.isGreen($0) }) != nil {
+        switches.append(Date().timeIntervalSince(t0) * 1000)
+      }
+    }
+    record("switchToPaintMs", switches)
+    check("perf-switch", switches.count == 20, "switched \(switches.count)/20 p50=\(stats(switches)["p50"] ?? -1) p95=\(stats(switches)["p95"] ?? -1) ms")
+
+    // 3. Memory per tab (13 loaded tabs, one visible).
+    await sleepSeconds(2)
+    let after = E2EProcess.snapshot()
+    let perTab = (Double(after.footprintBytes) - Double(base.footprintBytes)) / 12 / 1_048_576
+    metrics["perf.memory.baseFootprintMB"] = mb(base.footprintBytes)
+    metrics["perf.memory.13TabsFootprintMB"] = mb(after.footprintBytes)
+    metrics["perf.memory.perTabFootprintMB"] = perTab
+    metrics["perf.memory.helpers13Tabs"] = Double(after.helperCount)
+    metrics["perf.memory.browserProcessFootprintMB"] = mb(after.processes.first { $0.pid == getpid() }?.footprintBytes ?? 0)
+    notes.append("perf: memory base \(Int(mb(base.footprintBytes))) MB → 13 tabs \(Int(mb(after.footprintBytes))) MB (\(String(format: "%.1f", perTab)) MB/tab, \(after.helperCount) helpers)")
+
+    // 4. Hidden-tab CPU: a busy page visible vs hidden (all helpers + browser process).
+    let busy = harness.newTab(url: fixture("busy.html"))
+    _ = await waitLoaded(busy.handle)
+    await sleepSeconds(1)
+    func cpu(over s: TimeInterval) async -> Double {
+      let a = E2EProcess.snapshot()
+      await sleepSeconds(s)
+      let b = E2EProcess.snapshot()
+      return Double(b.cpuNs &- a.cpuNs) / 1e9 / s * 100  // % of one core
+    }
+    let visibleCPU = await cpu(over: 3)
+    harness.selectTab(tabs[1])
+    await sleepSeconds(1)
+    let hiddenCPU = await cpu(over: 3)
+    busy.handle.close(force: true)
+    await sleepSeconds(1)
+    let idleCPU = await cpu(over: 3)
+    metrics["perf.cpu.busyVisiblePct"] = visibleCPU
+    metrics["perf.cpu.busyHiddenPct"] = hiddenCPU
+    metrics["perf.cpu.idle13TabsPct"] = idleCPU
+    check("perf-hidden-tab-throttled", hiddenCPU < visibleCPU * 0.6, String(format: "visible %.1f%% hidden %.1f%% idle %.1f%% (one core)", visibleCPU, hiddenCPU, idleCPU))
+
+    // 5. 100 browsers created then closed: census and leak estimate.
+    for t in tabs.dropFirst() { t.handle.close(force: true) }
+    _ = await waitUntil(10) { self.harness.tabs.count <= 1 }
+    await sleepSeconds(2)
+    let before100 = E2EProcess.snapshot()
+    let d0 = DewEngineBootstrap.diagnostics(engine)
+    let windows0 = NSApp.windows.count
+    let t100 = Date()
+    var bulk: [any BrowserHandle] = []
+    for _ in 0..<100 {
+      bulk.append(engine.createBrowser(BrowserConfig(initialURL: fixture("basic2.html"), profile: .shared)))
+    }
+    let createAllMs = Date().timeIntervalSince(t100) * 1000
+    _ = await waitUntil(60) { bulk.allSatisfy { !$0.state.isLoading && $0.state.url != nil } }
+    let loadAllMs = Date().timeIntervalSince(t100) * 1000
+    let peak = E2EProcess.snapshot()
+    let dPeak = DewEngineBootstrap.diagnostics(engine)
+    let tClose = Date()
+    for b in bulk { b.close(force: true) }
+    let closed = await waitUntil(30) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= ((d0["liveCefBrowsers"] as? Int) ?? 0) }
+    let closeAllMs = Date().timeIntervalSince(tClose) * 1000
+    bulk.removeAll()
+    await sleepSeconds(3)
+    let after100 = E2EProcess.snapshot()
+    let d1 = DewEngineBootstrap.diagnostics(engine)
+    metrics["perf.bulk100.createCallsMs"] = createAllMs
+    metrics["perf.bulk100.allLoadedMs"] = loadAllMs
+    metrics["perf.bulk100.closeAllMs"] = closeAllMs
+    metrics["perf.bulk100.peakFootprintMB"] = mb(peak.footprintBytes)
+    metrics["perf.bulk100.peakHelpers"] = Double(peak.helperCount)
+    metrics["perf.bulk100.leakFootprintMB"] = mb(after100.footprintBytes) - mb(before100.footprintBytes)
+    let ghosts0 = d0["liveGhostCefWindows"] as? Int ?? -1, ghosts1 = d1["liveGhostCefWindows"] as? Int ?? -1
+    check("perf-100-create-close-census", closed && ghosts1 == ghosts0 && (d1["browsers"] as? Int) == (d0["browsers"] as? Int) && NSApp.windows.count <= windows0 + 1,
+          "live ghosts \(ghosts0)→peak \(dPeak["liveGhostCefWindows"] ?? "?")→\(ghosts1); browsers \(d0["browsers"] ?? "?")→\(d1["browsers"] ?? "?"); NSApp.windows \(windows0)→\(NSApp.windows.count); helpers \(before100.helperCount)→\(peak.helperCount)→\(after100.helperCount); footprint \(Int(mb(before100.footprintBytes)))→\(Int(mb(peak.footprintBytes)))→\(Int(mb(after100.footprintBytes))) MB")
+  }
 }

@@ -876,6 +876,9 @@ static NSString* const kWebStoreInterceptScript =
     @"pumpWorkCount" : @(dew::PumpWorkCount()),
     @"pumpScheduleCount" : @(dew::PumpScheduleCount()),
     @"browserPipe" : @(dew::BrowserPipe::Get()->IsReady()),
+    @"liveCefBrowsers" : @(dew::LiveBrowserCount()),
+    @"liveGhostCefWindows" : @(dew::LiveGhostWindowCount()),
+    @"chromeToolbar" : @(_settings.chromeToolbar),
     @"sandboxed" : @(_settings.sandboxed),
   };
 }

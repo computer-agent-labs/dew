@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Runs engine self-tests in the harness under the shared GUI lock.
 # Usage: Tests/Fixtures/engine/run-selftest.sh <suite|all> [out-dir] [extra app args...]
-# Env: SELFTEST_TIMEOUT (seconds, default 600), SELFTEST_NO_INPROC_GPU=1 (production GPU mode)
+# Env: SELFTEST_TIMEOUT (seconds, default 600), SELFTEST_NO_INPROC_GPU=1 (production GPU mode),
+#      SELFTEST_ENV="VAR=value ..." (app environment, e.g. DEW_ENGINE_TOOLBAR=1)
 set -u
 setopt nullglob
 ROOT="${0:A:h:h:h:h}"
