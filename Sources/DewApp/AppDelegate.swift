@@ -15,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var lastQuitRequest: Date?
   private(set) var commandSystem: CommandSystem?
   private var menuBar: MenuBarBuilder?
+  /// Import from other browsers (`CommandSystem.importer` is weak).
+  private(set) var importer: ImportSystem?
+  private var isTerminating = false
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
     self.engine = engine
@@ -82,6 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menu.install()
     menuBar = menu
     installExtensionsSystem(app: app, commands: commands)
+    let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
+    importer.onImportApplied = { [weak app] _ in
+      guard let app else { return }
+      Task { @MainActor in
+        await app.historyIndex.reload(from: app.history)
+        app.refreshDisplayedTabs(immediately: true)
+      }
+    }
+    importer.importLegacySigmaOS = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
+    self.importer = importer
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
@@ -131,11 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     // With the command system installed, ⌘Q hold / double-tap is the keyboard pipeline's (it calls terminate once
     // confirmed); this fallback guard only runs without it.
-    guard commandSystem == nil else { return .terminateNow }
-    guard let app = appState, app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? true else { return .terminateNow }
+    guard commandSystem == nil else { return shutDownThenTerminate() }
+    guard let app = appState, app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? true else { return shutDownThenTerminate() }
     // Hold or double-tap ⌘Q: the first request shows "Quitting Dew?", a second within 1 s quits.
-    if let last = lastQuitRequest, Date().timeIntervalSince(last) < 1.0 { return .terminateNow }
-    guard NSApp.currentEvent?.type == .keyDown else { return .terminateNow }
+    if let last = lastQuitRequest, Date().timeIntervalSince(last) < 1.0 { return shutDownThenTerminate() }
+    guard NSApp.currentEvent?.type == .keyDown else { return shutDownThenTerminate() }
     lastQuitRequest = Date()
     app.modals.present(.confirmation(ConfirmationRequest(title: "Quitting Dew?", message: "Hold or double tap ⌘Q to quit the app.",
                                                          icon: "👋", buttons: [])))
@@ -144,6 +157,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.modals.remove(id: "confirm.Quitting Dew?")
     }
     return .terminateCancel
+  }
+
+  /// Quit: flush the session synchronously, then let the engine close its browsers and tear Chromium down
+  /// (`BrowserEngine.shutdown()`) before replying — bounded so a stuck engine can't block quitting.
+  private func shutDownThenTerminate() -> NSApplication.TerminateReply {
+    guard !isTerminating else { return .terminateCancel }  // the pending reply terminates
+    isTerminating = true
+    appState?.shutdown()
+    let engine = self.engine
+    Task { @MainActor [weak self] in
+      await engine.shutdown()
+      self?.replyTerminate(timedOut: false)
+    }
+    Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .seconds(8)) } catch { return }
+      self?.replyTerminate(timedOut: true)
+    }
+    return .terminateLater
+  }
+
+  private var didReplyTerminate = false
+  private func replyTerminate(timedOut: Bool) {
+    guard !didReplyTerminate else { return }
+    didReplyTerminate = true
+    if timedOut { NSLog("Dew: engine shutdown timed out; terminating anyway") }
+    NSApp.reply(toApplicationShouldTerminate: true)
   }
 
   func applicationWillTerminate(_ notification: Notification) {
@@ -155,6 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     mainWindowController?.window?.makeKeyAndOrderFront(nil)
     return true
+  }
+
+  func applicationDidBecomeActive(_ notification: Notification) {
   }
 
   // MARK: Default browser / external URLs
@@ -228,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.rightPanel.sideViewType = .downloadManager
     app.rightPanel.showing = true
   }
+  @objc func importFromBrowser(_ sender: Any?) { importer?.presentImport() }
   @objc func importFromSigmaOS(_ sender: Any?) {
     guard let app = appState else { return }
     LegacyImportFlow.run(app: app)
