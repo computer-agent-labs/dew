@@ -137,7 +137,8 @@ enum UIPerf {
     }
     // Full path with posted NSEvents (SwiftUI gesture start → local monitor → drop): move the first top-level page
     // below the third one.
-    let tops4 = ws.primaryTabs.filter { !$0.isSubTab }
+    // Childless mover so the projection doesn't hide rows and shift the precomputed target point.
+    let tops4 = ws.primaryTabs.filter { !$0.isSubTab && $0.childTabs.isEmpty }
     if tops4.count > 3, let from = app.dragController.rowFrame(tabID: tops4[0].id), let to = app.dragController.rowFrame(tabID: tops4[2].id) {
       let mover = tops4[0], anchor = tops4[2]
       await app.dragController.postDrag(from: CGPoint(x: from.midX - 40, y: from.midY),
