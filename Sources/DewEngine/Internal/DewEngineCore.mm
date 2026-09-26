@@ -91,6 +91,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
     // Google-only UI we never host.
     std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic";
+    // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
+    // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
+    command_line->AppendSwitch("disable-field-trial-config");
     command_line->AppendSwitch("no-first-run");
     command_line->AppendSwitch("no-default-browser-check");
     if (settings_.unpackedExtensions.count) {
