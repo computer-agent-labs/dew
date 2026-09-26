@@ -213,7 +213,9 @@ final class SelfTestRunner {
   /// an E2E-style window (layer-backed content view, browser created without a URL, then hosted/shown/activated,
   /// then loaded) and a SwiftUI NSHostingView.
   func layerBackedHostChecks() async {
-    for mode in ["layer-backed", "swiftui"] {
+    // "layer-backed" = the E2E runner's window (view added before the window is shown); the two extra modes split
+    // that into "added before show" vs "layer-backed" to locate the fault.
+    for mode in ["layer-backed", "swiftui", "plain-before-show", "layer-backed-after-show"] {
       let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: 700, height: 460), styleMask: [.titled, .closable, .resizable],
                        backing: .buffered, defer: false)
       w.isReleasedWhenClosed = false
@@ -221,19 +223,27 @@ final class SelfTestRunner {
       let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
       let probe = HarnessProbeDelegate()
       handle.delegate = probe
-      if mode == "layer-backed" {
+      var addAfterShow: (() -> Void)?
+      if mode == "swiftui" {
+        w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view))
+      } else {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 460))
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor(white: 0.85, alpha: 1).cgColor
+        if mode.hasPrefix("layer-backed") {
+          container.wantsLayer = true
+          container.layer?.backgroundColor = NSColor(white: 0.85, alpha: 1).cgColor
+        }
         container.autoresizingMask = [.width, .height]
         w.contentView = container
         handle.view.frame = container.bounds
         handle.view.autoresizingMask = [.width, .height]
-        container.addSubview(handle.view)
-      } else {
-        w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view))
+        if mode.hasSuffix("after-show") {
+          addAfterShow = { container.addSubview(handle.view) }
+        } else {
+          container.addSubview(handle.view)
+        }
       }
       w.makeKeyAndOrderFront(nil)
+      addAfterShow?()
       handle.setVisible(true)
       handle.activate()
       handle.load(fixture("basic.html"))
@@ -241,7 +251,7 @@ final class SelfTestRunner {
       let paint = await waitPixel(handle, x: 40, y: 40, timeout: 6) { self.isBlue($0) }
       let d = DewEngineBootstrap.diagnostics(handle)
       _ = capture("host-\(mode)", window: w)
-      if paint == nil || mode == "layer-backed" {
+      if paint == nil || mode.hasPrefix("layer-backed") {
         let visibility = await eval(handle, "document.visibilityState + ' ' + innerWidth + 'x' + innerHeight") ?? "nil"
         let dump = "host \(mode): page=\(visibility) diag=\(d.filter { ["ghostFrame", "hostScreenFrame", "wcvFrame", "wcvHidden", "ghostVisible", "reattachCount"].contains($0.key) })\n" + DewEngineBootstrap.viewTreeDump(handle)
         let url = output.appendingPathComponent("host-\(mode)-tree.txt")
