@@ -63,9 +63,26 @@ enum UIScenarios {
     }
   }
 
+  /// Posts a key down/up pair through `NSApp` (seen by the local monitors like real input).
+  @MainActor
+  static func postKey(_ characters: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) {
+    let keyCodes: [String: UInt16] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+                                      "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38,
+                                      "k": 40, "n": 45, "m": 46, " ": 49]
+    let code = keyCodes[characters.lowercased()] ?? 0
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+      if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, characters: characters,
+                                      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+        NSApp.postEvent(event, atStart: false)
+      }
+    }
+  }
+
   enum Scenario: String, CaseIterable {
     case main, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
-      wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus
+      wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus,
+      commandbar, commandtyped, commandpalette, editurl
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -111,12 +128,25 @@ enum UIScenarios {
           app.runtime.browser(for: t)?.find("lorem", forward: true, matchCase: false, findNext: false)
         }
       case .newpage:
-        app.newPage()
+        app.newPage(inSide: false)
       case .dark:
         app.preferences.colorScheme = .dark
         app.updatePalette()
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
+      case .commandbar:
+        // Same path as the top bar's Lazy Search button.
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+      case .commandtyped:
+        // Posted key events: keyboard monitor → pipeline → Lazy Search field (real input path).
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+      case .commandpalette:
+        // ⌘K posted through NSApp: the pipeline consumes it (the menu's ⌘K must not toggle it closed again).
+        UIScenarios.postKey("k", modifiers: .command, window: window)
+      case .editurl:
+        if let t = app.focusedTab { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: t.id))) }
       case .downloads:
         (app.engine as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
         app.rightPanel.sideViewType = .downloadManager
@@ -165,6 +195,8 @@ enum UIScenarios {
         app.dragController.finish()
       case .popup, .confirm:
         while app.modals.current != nil { app.modals.dismiss() }
+      case .commandbar, .commandtyped, .commandpalette, .editurl:
+        app.commandSystem?.env.modals.dismiss()
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()

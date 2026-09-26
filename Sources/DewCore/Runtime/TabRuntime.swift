@@ -52,6 +52,8 @@ public final class TabRuntime {
   public let preferences: Preferences
   public let history: HistoryStore?
   public weak var host: (any TabRuntimeHost)?
+  /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
+  public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
@@ -271,9 +273,11 @@ public final class TabRuntime {
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
     let request = AddToHistoryUseCase.Request(url: url, title: state.title, favicon: state.faviconURL,
                                               workspaceId: tab.workspace?.id, tabId: tab.id)
-    Task { [weak tab] in
-      let result = try? await history.recordVisit(request)
-      if let title = result?.titleForTab, let tab { await MainActor.run { tab.overriddenTitle = title } }
+    let tabID = tab.id
+    Task { @MainActor [weak tab, weak self] in
+      guard let result = try? await history.recordVisit(request) else { return }
+      if let title = result.titleForTab, let tab { tab.overriddenTitle = title }
+      self?.onVisitRecorded?(result, tabID)
     }
   }
 

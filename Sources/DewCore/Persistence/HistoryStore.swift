@@ -67,7 +67,7 @@ public struct HistorySearchResult: Sendable, Equatable, Identifiable {
 
 /// History persistence + search (FTS5 over title/url, frecency ranking). Off-main.
 public actor HistoryStore {
-  private let database: AppDatabase
+  let database: AppDatabase
   private let useCase = AddToHistoryUseCase()
 
   public init(database: AppDatabase) { self.database = database }

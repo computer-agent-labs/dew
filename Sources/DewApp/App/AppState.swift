@@ -33,6 +33,11 @@ final class AppState {
   @ObservationIgnored private(set) var edgeReveal: EdgeRevealController!
   @ObservationIgnored private(set) var commandHold: CommandHoldMonitor!
   @ObservationIgnored let keyHandlerBox = KeyHandlerBox()
+  /// In-memory history for the command bar (loaded at `start()`, updated per visit).
+  @ObservationIgnored let historyIndex = HistoryIndex()
+  /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`).
+  @ObservationIgnored var commandSystem: CommandSystem?
+  @ObservationIgnored private var lastActiveTabID: UUID?
 
   // Window state
   var isFullScreen = false
@@ -78,6 +83,7 @@ final class AppState {
     commandHold = CommandHoldMonitor(app: self)
     actions.effects = effects
     runtime.host = effects
+    runtime.onVisitRecorded = { [weak self] result, tabID in self?.historyIndex.noteVisit(result, tabID: tabID) }
     engine.setUserScripts(PageScripts.all)
   }
 
@@ -91,6 +97,11 @@ final class AppState {
     session.startAutosave()
     refreshDisplayedTabs(immediately: true)
     startSuspensionTimer()
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.historyIndex.load(from: self.history)
+      self.commandSystem?.prewarmLazySearch()
+    }
   }
 
   func shutdown() {
@@ -140,10 +151,20 @@ final class AppState {
     for tab in visible { runtime.ensureBrowser(for: tab) }
     runtime.setVisibleTabs(visible)
     if let focused = focusedTab, runtime.browser(for: focused) != nil { runtime.activate(focused) }
+    if focusedTab?.id != lastActiveTabID {
+      lastActiveTabID = focusedTab?.id
+      commandSystem?.env.activeTabDidChange()
+    }
     updatePalette()
     updateMouseShield()
     focusDisplayedPage()
   }
+
+  /// A command modal closed: give the page its keyboard focus back.
+  func refocusDisplayedPage() { focusDisplayedPage() }
+
+  /// Any modal (UI-track prompt/popup or command-bar modal) is up.
+  var isAnyModalShowing: Bool { modals.current != nil || commandSystem?.env.modals.modal != nil }
 
   /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
   /// (rename field, command bar) or a modal is up (old InternalWebView behaviour).
@@ -151,7 +172,7 @@ final class AppState {
     focusTask?.cancel()
     focusTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-      guard let self, self.modals.current == nil, let tab = self.focusedTab, !tab.isNewPage,
+      guard let self, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
             let window = NSApp.mainWindow, window.isKeyWindow else { return }
       if window.firstResponder is NSTextView { return }
       self.runtime.browser(for: tab)?.focusContent()
@@ -189,10 +210,6 @@ final class AppState {
   // MARK: Convenience used by views
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
-
-  func newPage(inSide: Bool = false) {
-    actions.newPage(inSide: inSide)
-  }
 }
 
 struct CommandBarRequest: Sendable, Equatable {

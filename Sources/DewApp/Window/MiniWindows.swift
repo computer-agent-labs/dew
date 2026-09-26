@@ -33,6 +33,11 @@ final class MiniWindowRegistry {
   }
 
   func isOpen(_ tab: BrowserTab) -> Bool { controllers[tab.id] != nil }
+
+  /// Tab shown by `window` when it is a pop-out mini-window.
+  func tabID(for window: NSWindow) -> UUID? {
+    controllers.first { $0.value.window === window }?.key
+  }
 }
 
 @MainActor

@@ -13,6 +13,9 @@ public final class BrowserActions {
   @ObservationIgnored private let fallbackEffects = NoEffects()
   private var fx: any ActionEffects { effects ?? fallbackEffects }
 
+  /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
+  @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = []
+  public static let recentlyClosedLimit = 50
   /// The previous change was voluntary (user navigated) → successor after removal is next/previous;
   /// otherwise last-accessed. (Was the static `Workspace.voluntaryChange`.)
   @ObservationIgnored public var voluntaryChange = true
@@ -270,9 +273,9 @@ public final class BrowserActions {
     return newTab
   }
 
-  /// ⌘T: a fresh New Page (main or side) + the command bar.
+  /// ⌘T: a fresh New Page (main or side) + the command bar (`openCommandBar: false` when the caller presents it).
   @discardableResult
-  public func newPage(inSide: Bool = false, in workspace: Workspace? = nil) -> BrowserTab? {
+  public func newPage(inSide: Bool = false, in workspace: Workspace? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
     let existing = (inSide ? workspace.secondaryTabs : workspace.primaryTabs).first(where: \.isFreshNewPage)
     let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, createLastTab: true)
@@ -282,7 +285,7 @@ public final class BrowserActions {
       if inSide { setSecondary(tab, in: workspace); fx.setSplitScreen(open: true) } else { setPrimary(tab, in: workspace) }
       workspace.liveState.focusedOn = inSide ? .secondary : .primary
     }
-    fx.openCommandBarForNewPage(inSide: inSide)
+    if openCommandBar { fx.openCommandBarForNewPage(inSide: inSide) }
     return tab
   }
 
@@ -355,6 +358,7 @@ public final class BrowserActions {
     workspace.removeFromTabs(tab)
     for child in removedChildren { fx.unload(child) }
     fx.unload(tab)
+    noteClosed([tab] + removedChildren)
 
     checkToClosePrivateWorkspace(workspace)
 
@@ -366,12 +370,29 @@ public final class BrowserActions {
       }
       let newIndex = TabRemovalUseCase.undoRestoreIndex(for: tab, in: workspace, removedIndex: index, parentDeltaIndex: parentDeltaIndex)
       TabRemovalUseCase.restoreSubtree(children, and: tab, in: workspace, at: newIndex)
+      self.noteReopened([tab] + children)
       self.goToTab(tab)
     }
     fx.registerUndo(title: "Marked as done", stack: stackUndo, undo: undo, cleanup: nil)
     if userInitiated {
       fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary, showsUndo: true))
     }
+  }
+
+  private func noteClosed(_ tabs: [BrowserTab]) {
+    let ids = Set(tabs.map(\.id))
+    recentlyClosed.removeAll { ids.contains($0.id) }
+    recentlyClosed.insert(contentsOf: tabs, at: 0)
+    if recentlyClosed.count > Self.recentlyClosedLimit { recentlyClosed.removeLast(recentlyClosed.count - Self.recentlyClosedLimit) }
+  }
+
+  /// Puts "recently closed" back as it was (Undo of a shelf's Open: its pages weren't closed by the person, and a big
+  /// shelf would push out the ones that were).
+  func restoreRecentlyClosed(_ list: [BrowserTab]) { recentlyClosed = list }
+
+  private func noteReopened(_ tabs: [BrowserTab]) {
+    let ids = Set(tabs.map(\.id))
+    recentlyClosed.removeAll { ids.contains($0.id) }
   }
 
   // MARK: - Lock / rename / collapse
@@ -676,7 +697,7 @@ public final class BrowserActions {
   }
 
   /// Q: goes to Quick (the window showing it comes forward) and opens a New Page there, the one already waiting if
-  /// there is one, with the command bar. That page remembers where Q was pressed, so Esc on it goes back
+  /// there is one; the caller opens the command bar. That page remembers where Q was pressed, so Esc on it goes back
   /// there (`discardNewPage`); pressed in Quick, Esc stays in Quick on the page it showed.
   @discardableResult
   public func openQuick() -> BrowserTab? {
@@ -686,7 +707,7 @@ public final class BrowserActions {
     let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
     let waitingSource = waiting?.liveState.quickSource
     if source !== quick { goToWorkspace(quick) }
-    guard let page = newPage(inSide: false, in: quick) else { return nil }
+    guard let page = newPage(inSide: false, in: quick, openCommandBar: false) else { return nil }
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
       : source.map { TabLiveState.QuickSource(workspace: $0, applet: nil) }
     return page

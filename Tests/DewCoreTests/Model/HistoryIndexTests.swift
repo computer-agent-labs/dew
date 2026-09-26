@@ -1,0 +1,95 @@
+import XCTest
+import GRDB
+@testable import DewCore
+
+/// The command bar's in-memory history mirror (`HistoryIndex`) and the recently-closed list.
+@MainActor
+final class HistoryIndexTests: XCTestCase {
+  private func makeStore() throws -> (HistoryStore, AppDatabase) {
+    let db = try AppDatabase.inMemory()
+    return (HistoryStore(database: db), db)
+  }
+
+  func testSnapshotSortsByScoreAndLinksTabsAndWorkspaces() async throws {
+    let (store, _) = try makeStore()
+    let ws = UUID(), tab1 = UUID(), tab2 = UUID()
+    let a = URL(string: "https://a.com")!, b = URL(string: "https://b.com")!
+    try await store.recordVisit(.init(url: a, title: "A", visitTime: Date(timeIntervalSince1970: 10), workspaceId: ws, tabId: tab1))
+    try await store.recordVisit(.init(url: b, title: "B", visitTime: Date(timeIntervalSince1970: 20), workspaceId: ws, tabId: tab1))
+    try await store.recordVisit(.init(url: b, title: "", visitTime: Date(timeIntervalSince1970: 30), workspaceId: nil, tabId: tab2))
+
+    let index = HistoryIndex()
+    await index.load(from: store)
+    XCTAssertEqual(index.entries.map(\.url), [b, a], "sorted by visit score")
+    XCTAssertEqual(index.entries[0].visitScore, 200)
+    XCTAssertEqual(index.entries[0].lastVisitTitle, "B", "empty visit titles don't overwrite")
+    XCTAssertEqual(index.entries[0].linkedTabIDs, [tab1, tab2], "oldest → newest tab")
+    XCTAssertEqual(index.workspaceTopHits(ws).map(\.url).sorted { $0.absoluteString < $1.absoluteString }, [a, b])
+    XCTAssertEqual(index.workspaceTopHits(ws).map(\.visitScore), [100, 100], "per-workspace sums")
+    XCTAssertEqual(index.entryID(for: a), index.entries[1].id)
+    XCTAssertEqual(index.entries[1].id, HistoryIndex.uuid(forItemID: 1))
+  }
+
+  func testNoteVisitKeepsOrderIncrementally() async throws {
+    let (store, _) = try makeStore()
+    let a = URL(string: "https://a.com")!, b = URL(string: "https://b.com")!, c = URL(string: "https://c.com")!
+    try await store.recordVisit(.init(url: a, title: "A"))
+    try await store.recordVisit(.init(url: a, title: "A"))
+    try await store.recordVisit(.init(url: b, title: "B"))
+    let index = HistoryIndex()
+    await index.load(from: store)
+    XCTAssertEqual(index.entries.map(\.url), [a, b])
+
+    let ws = UUID(), tab = UUID()
+    for _ in 0..<2 {
+      let r = try await store.recordVisit(.init(url: b, title: "B2", workspaceId: ws, tabId: tab))!
+      index.noteVisit(r, tabID: tab)
+    }
+    XCTAssertEqual(index.entries.map(\.url), [b, a], "b (300) overtakes a (200)")
+    XCTAssertEqual(index.entries[0].lastVisitTitle, "B2")
+    XCTAssertEqual(index.entries[0].linkedTabIDs, [tab])
+    XCTAssertEqual(index.workspaceTopHits(ws).first?.visitScore, 200)
+
+    let rc = try await store.recordVisit(.init(url: c, title: "C"))!
+    index.noteVisit(rc, tabID: nil)
+    XCTAssertEqual(index.entries.map(\.url), [b, a, c], "new item inserted after equal/higher scores")
+    let fresh = try await store.indexSnapshot()
+    XCTAssertEqual(fresh.entries.map(\.url), index.entries.map(\.url), "incremental == reload")
+  }
+
+  func testVisitsBeforeLoadAreQueued() async throws {
+    let (store, _) = try makeStore()
+    let index = HistoryIndex()
+    let r = try await store.recordVisit(.init(url: URL(string: "https://q.com")!, title: "Q"))!
+    index.noteVisit(r, tabID: nil)
+    XCTAssertTrue(index.entries.isEmpty)
+    await index.load(from: store)
+    XCTAssertEqual(index.entries.count, 1, "queued visit folded into the loaded snapshot, not duplicated")
+  }
+
+  func testRecentVisitsNewestFirst() async throws {
+    let (store, db) = try makeStore()
+    try await store.recordVisit(.init(url: URL(string: "https://a.com")!, title: "A", visitTime: Date(timeIntervalSince1970: 1)))
+    try await store.recordVisit(.init(url: URL(string: "https://b.com")!, title: "", visitTime: Date(timeIntervalSince1970: 2)))
+    let visits = try HistoryStore.recentVisits(in: db)
+    XCTAssertEqual(visits.map(\.url.host), ["b.com", "a.com"])
+  }
+
+  func testRecentlyClosedTracksRemovalAndUndo() {
+    let library = Fixture.library()
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    let effects = RecordingEffects()
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "closed-\(UUID())")!), effects: effects)
+    let a = Fixture.tab("https://a.com", title: "a", in: ws)
+    let b = Fixture.tab("https://b.com", title: "b", in: ws)
+    let b1 = Fixture.tab("https://b1.com", title: "b1", in: ws, parent: b)
+    actions.removeTab(a)
+    actions.removeTab(b)
+    XCTAssertEqual(actions.recentlyClosed.map(\.title), ["b", "b1", "a"], "most recent first, children after their parent")
+    XCTAssertNotNil(b.liveState.timeDeleted)
+    effects.performUndo()
+    XCTAssertEqual(actions.recentlyClosed.map(\.title), ["a"], "undo reopens b and its child")
+    XCTAssertFalse(b1.liveState.pendingDeletion)
+  }
+}
