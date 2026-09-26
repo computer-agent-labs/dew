@@ -1,0 +1,274 @@
+// Internal (C++/ObjC++) declarations for the DewEngine core. Never imported by Swift.
+#pragma once
+
+#import <Cocoa/Cocoa.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "include/cef_app.h"
+#include "include/cef_browser.h"
+#include "include/cef_client.h"
+#include "include/cef_devtools_message_observer.h"
+#include "include/cef_request_context.h"
+#include "include/cef_request_handler.h"
+#include "include/cef_dialog_handler.h"
+#include "include/cef_permission_handler.h"
+#include "include/cef_jsdialog_handler.h"
+#include "include/cef_download_handler.h"
+#include "include/cef_x509_certificate.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_window.h"
+
+#import <DewEngine/DewBrowser.h>
+#import <DewEngine/DewEngineCore.h>
+#import <DewEngine/DewTypes.h>
+
+// Process-message names shared with the renderer (Sources/Helper/helper_app.mm).
+#define DEW_MSG_SCRIPT "dew.msg"            // [name, body]
+#define DEW_MSG_FOCUS "dew.focus"           // [editable(bool)]
+#define DEW_MSG_MEDIA "dew.media"           // [audible, hasVideo, inPiP]
+#define DEW_MSG_COLORS "dew.colors"         // [themeColor css or "", bgColor css or ""]
+#define DEW_MSG_SCRIPTS_UPDATE "dew.scripts" // [version, list]
+#define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]
+
+namespace dew {
+
+void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+std::string ToStd(NSString* s);
+NSString* ToNS(const CefString& s);
+NSURL* _Nullable ToURL(const CefString& s);
+double NowMs();
+
+// External message pump integrated with the main CFRunLoop (common modes).
+void PumpInstall();                   // before CefInitialize
+void PumpSetRunning(bool running);    // true after CefInitialize, false before CefShutdown
+void PumpScheduleWork(int64_t delay_ms);  // any thread
+void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutdown)
+uint64_t PumpWorkCount();
+
+class Client;
+class BrowserViewDelegate;
+class GhostWindowDelegate;
+
+using DevToolsCallback = std::function<void(bool success, const std::string& json)>;
+
+// Browser-level DevTools protocol client over an in-process pipe (--remote-debugging-pipe).
+class BrowserPipe {
+ public:
+  static BrowserPipe* Get();
+  // Must be called before CefInitialize. Returns false if fds 3/4 can't be used.
+  bool Prepare();
+  bool IsReady() const { return ready_; }
+  void Start();  // after CefInitialize
+  void Send(const std::string& method, const std::string& params_json, const std::string& session_id,
+            DevToolsCallback callback);
+  using EventHandler = std::function<void(const std::string& method, const std::string& params_json,
+                                          const std::string& session_id)>;
+  void AddEventHandler(EventHandler handler) { event_handlers_.push_back(std::move(handler)); }
+  void Shutdown();
+
+ private:
+  void OnMessage(const std::string& json);
+  bool ready_ = false;
+  int write_fd_ = -1;  // we write -> chromium reads (fd 3)
+  int read_fd_ = -1;   // chromium writes (fd 4) -> we read
+  int next_id_ = 1;
+  std::map<int, DevToolsCallback> pending_;
+  std::vector<EventHandler> event_handlers_;
+  NSThread* _Nullable reader_ = nil;
+};
+
+}  // namespace dew
+
+@class DewEngineCore;
+
+// MARK: - Engine internals
+
+@interface DewEngineCore ()
++ (nullable DewEngineCore*)current;
+@property(nonatomic, readonly) DewEngineSettings* settings;
+- (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+- (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
+- (void)registerBrowser:(DewBrowser*)browser;
+- (void)unregisterBrowser:(DewBrowser*)browser;
+- (nullable DewBrowser*)browserForCefIdentifier:(int)identifier;
+- (void)browserCreated:(DewBrowser*)browser;
+- (NSInteger)nextHandleIdentifier;
+- (void)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
+                        item:(CefRefPtr<CefDownloadItem>)item
+                   suggested:(const CefString&)suggestedName
+                    callback:(CefRefPtr<CefBeforeDownloadCallback>)callback;
+- (void)handleDownloadUpdated:(CefRefPtr<CefBrowser>)browser
+                         item:(CefRefPtr<CefDownloadItem>)item
+                     callback:(CefRefPtr<CefDownloadItemCallback>)callback;
+- (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)browser;
+- (void)browserActivated:(DewBrowser*)browser;
+- (void)clearBrowsingDataImpl:(DewProfileKind)kind
+                    profileID:(nullable NSString*)profileID
+                        since:(nullable NSDate*)since
+                   completion:(void (^)(void))completion;
+- (void)extensionsStarted;
+@property(nonatomic) BOOL allowChromeCommands;
+@end
+
+/// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
+NSInteger DewUnintendedGhostKeyCount(void);
+NSInteger DewGhostWindowCount(void);
+
+// MARK: - Browser internals
+
+@interface DewBrowser ()
+- (instancetype)initWithEngine:(DewEngineCore*)engine
+                   profileKind:(DewProfileKind)kind
+                     profileID:(nullable NSString*)profileID
+                requestContext:(CefRefPtr<CefRequestContext>)requestContext
+               backgroundColor:(NSColor*)backgroundColor
+                        active:(BOOL)active
+                      internal:(BOOL)internal;
+/// Creates the Chromium browser (BrowserView + ghost CefWindow) navigating to `url`.
+- (void)createWithURL:(nullable NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo;
+/// Adopts a popup BrowserView created by Chromium (keeps window.opener).
+- (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
+/// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
+- (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser;
+
+@property(nonatomic, readonly) CefRefPtr<dew::Client> client;
+@property(nonatomic, readonly) CefRefPtr<CefBrowser> cefBrowser;
+@property(nonatomic, readonly) CefRefPtr<dew::BrowserViewDelegate> browserViewDelegate;
+@property(nonatomic, readonly, weak) DewEngineCore* engine;
+@property(nonatomic, readonly) NSColor* backgroundColor;
+@property(nonatomic) NSInteger extensionTargetTabId;  // hosted extension popup target
+@property(nonatomic, weak, nullable) DewBrowser* opener;
+
+// Called by dew::Client (UI thread).
+- (void)onAfterCreated:(CefRefPtr<CefBrowser>)browser;
+- (BOOL)onDoClose;
+- (void)onBeforeClose;
+- (void)onAddressChange:(NSURL* _Nullable)url;
+- (void)onTitleChange:(NSString*)title;
+- (void)onFaviconURLs:(NSArray<NSURL*>*)urls;
+- (void)onFullscreen:(BOOL)fullscreen;
+- (void)onLoadingProgress:(double)progress;
+- (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward;
+- (void)onLoadStartMainFrame;
+- (void)onLoadEndMainFrame:(int)httpStatus;
+- (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
+- (void)onRenderProcessTerminated:(int)status;
+- (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
+- (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
+                       disposition:(DewDisposition)disposition
+                          features:(DewPopupFeatures*)features
+                       userGesture:(BOOL)gesture
+                           popupId:(int)popupId
+                            client:(CefRefPtr<CefClient>&)client
+                         extraInfo:(CefRefPtr<CefDictionaryValue>&)extraInfo;
+- (void)onBeforePopupAborted:(int)popupId;
+- (BOOL)onPopupBrowserViewCreated:(CefRefPtr<CefBrowserView>)popupView isDevTools:(BOOL)devtools;
+- (CefRefPtr<CefBrowserViewDelegate>)delegateForPopupWithClient:(CefRefPtr<CefClient>)client isDevTools:(BOOL)devtools;
+- (BOOL)onOpenURLFromTab:(NSURL* _Nullable)url disposition:(DewDisposition)disposition userGesture:(BOOL)gesture;
+- (void)onFindResult:(int)count ordinal:(int)ordinal final:(BOOL)isFinal;
+- (BOOL)onKeyEvent:(NSEvent*)event pre:(BOOL)pre;
+- (BOOL)onSetFocusFromSource:(int)source;
+- (void)onGotFocus;
+- (void)onTakeFocus:(BOOL)next;
+- (BOOL)onChromeCommand:(int)commandId;
+- (BOOL)onJSDialog:(DewJSDialogRequest*)request;
+- (void)onPermissionRequest:(DewPermissionRequest*)request;
+- (void)onDismissPermissionPrompt:(uint64_t)promptId;
+- (void)onDevToolsResult:(int)messageId success:(BOOL)success json:(const std::string&)json;
+- (void)onDevToolsEvent:(const std::string&)method params:(const std::string&)params;
+- (void)onMediaAccessVideo:(BOOL)video audio:(BOOL)audio;
+- (NSArray<DewContextMenuAction*>*)contextActionsFor:(DewContextMenuContext*)context;
+- (void)contextActionSelected:(NSString*)identifier context:(DewContextMenuContext*)context;
+- (void)ghostActivationRequested;
+- (void)ghostWindowCreated:(CefRefPtr<CefWindow>)window;
+- (void)ghostWindowDestroyed;
+- (void)popupChildReady:(DewBrowser*)child;
+@property(nonatomic, readonly) BOOL ignoresMouseMoves;
+- (void)resignCurrent;
+- (void)onStatusMessage:(NSString*)text;
+- (void)onPrompt:(DewPromptRequest*)request;
+- (DewNavigationPolicy)decidePolicyForURL:(NSURL*)url
+                             isMainFrame:(BOOL)main
+                             userGesture:(BOOL)gesture
+                              isRedirect:(BOOL)redirect
+                              transition:(NSString*)transition;
+- (void)noteMediaGranted:(DewMediaKinds)kinds;
+- (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
+/// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
+- (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
+@end
+
+@interface DewPromptRequest ()
++ (instancetype)httpAuthWithOrigin:(NSURL* _Nullable)origin
+                             realm:(NSString*)realm
+                           isProxy:(BOOL)isProxy
+                          callback:(CefRefPtr<CefAuthCallback>)callback;
++ (instancetype)certificateErrorWithURL:(NSURL* _Nullable)url
+                                   code:(NSInteger)code
+                            description:(NSString*)description
+                               callback:(CefRefPtr<CefCallback>)callback;
++ (instancetype)clientCertificateForHost:(NSString*)host
+                                 isProxy:(BOOL)isProxy
+                            certificates:(const std::vector<CefRefPtr<CefX509Certificate>>&)certs
+                                callback:(CefRefPtr<CefSelectClientCertificateCallback>)callback;
++ (instancetype)fileChooserWithMode:(DewFileChooserMode)mode
+                              title:(NSString*)title
+                        defaultPath:(NSString*)defaultPath
+                        acceptTypes:(NSArray<NSString*>*)types
+                           callback:(CefRefPtr<CefFileDialogCallback>)callback;
++ (instancetype)externalProtocolWithURL:(NSURL*)url
+                                 origin:(NSURL* _Nullable)origin
+                            userGesture:(BOOL)gesture
+                                handler:(void (^)(BOOL open, BOOL remember))handler;
++ (instancetype)mediaCaptureWithOrigin:(NSURL* _Nullable)origin
+                                 kinds:(DewMediaKinds)kinds
+                             requested:(uint32_t)requested
+                              callback:(CefRefPtr<CefMediaAccessCallback>)callback
+                               granted:(void (^)(DewMediaKinds))granted;
+@end
+
+@interface DewExtensionInstallRequest ()
+- (instancetype)initWithID:(NSString*)identifier
+                      name:(NSString*)name
+                      icon:(NSData* _Nullable)icon
+               permissions:(NSArray<NSString*>*)permissions
+                   handler:(void (^)(BOOL))handler;
+@end
+
+// MARK: - Request objects
+
+@interface DewPermissionRequest ()
+- (instancetype)initMediaWithOrigin:(NSURL* _Nullable)origin
+                              kinds:(DewPermissionKinds)kinds
+                          requested:(uint32_t)requested
+                           callback:(CefRefPtr<CefMediaAccessCallback>)callback;
+- (instancetype)initPromptWithOrigin:(NSURL* _Nullable)origin
+                               kinds:(DewPermissionKinds)kinds
+                            promptId:(uint64_t)promptId
+                            callback:(CefRefPtr<CefPermissionPromptCallback>)callback;
+@property(nonatomic, readonly) uint64_t promptId;
+- (void)dismissFromEngine;
+@end
+
+@interface DewJSDialogRequest ()
+- (instancetype)initWithKind:(DewJSDialogKind)kind
+                      origin:(NSURL* _Nullable)origin
+                     message:(NSString*)message
+               defaultPrompt:(NSString*)defaultPrompt
+                    callback:(CefRefPtr<CefJSDialogCallback>)callback;
+- (void)cancelFromEngine;
+@end
+
+@interface DewDownload ()
+- (instancetype)initWithIdentifier:(uint32_t)identifier;
+- (void)updateFromItem:(CefRefPtr<CefDownloadItem>)item;
+@property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
+@property(nonatomic, readwrite) NSInteger browserIdentifier;
+@property(nonatomic, readwrite, copy, nullable) NSURL* destination;
+@end

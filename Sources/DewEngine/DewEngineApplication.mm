@@ -22,4 +22,20 @@
   [super sendEvent:event];
 }
 
+// -[NSApplication terminate:] runs applicationWillTerminate: (engine shutdown -> CefShutdown) and exits.
+// It must never happen inside a Chromium callback (e.g. a page message handler that quits), so defer it
+// to a clean run-loop turn.
+- (void)terminate:(id)sender {
+  static BOOL deferred = NO;
+  if (!deferred && _handlingSendEvent == NO && [NSThread isMainThread]) {
+    deferred = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [super terminate:sender];
+      deferred = NO;  // termination was cancelled (applicationShouldTerminate: returned NO)
+    });
+    return;
+  }
+  [super terminate:sender];
+}
+
 @end

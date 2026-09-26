@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Colors fixture</title>
+<meta name="theme-color" content="#ff0066">
+<style>html,body{margin:0;background:#1e90ff} #top{height:140px;background:#10b060}</style></head>
+<body><div id="top"></div><p style="color:white">colors</p>
+<script>
+  window.setTheme = c => { document.querySelector('meta[name=theme-color]').setAttribute('content', c); return c; };
+</script>
+</body></html>

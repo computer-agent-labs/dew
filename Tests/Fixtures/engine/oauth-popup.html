@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>OAuth popup</title></head>
+<body style="font:15px -apple-system,sans-serif;margin:20px;background:#fffbe6">
+<h2>Fake identity provider</h2>
+<p id="state"></p>
+<script>
+  const target = new URLSearchParams(location.search).get('origin') || '*';
+  const hasOpener = !!window.opener;
+  document.getElementById('state').textContent = 'opener=' + hasOpener;
+  window.hadOpener = hasOpener;
+  // Simulate the provider redirect: post the token to the opener, then close ourselves.
+  setTimeout(() => {
+    if (window.opener) window.opener.postMessage({ type: 'oauth-done', token: 'tok-42' }, target);
+    setTimeout(() => window.close(), 150);
+  }, 400);
+</script>
+</body></html>

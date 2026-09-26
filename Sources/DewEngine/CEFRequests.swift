@@ -1,0 +1,173 @@
+import AppKit
+import DewCore
+
+// Swift wrappers conforming Dew* request objects to the engine contract protocols.
+
+@MainActor
+final class CEFPermissionRequest: PermissionRequest {
+  let core: DewPermissionRequest
+  init(core: DewPermissionRequest) { self.core = core }
+  var origin: URL? { core.origin }
+  var kinds: Set<PermissionKind> {
+    var s = Set<PermissionKind>()
+    let k = core.kinds
+    if k.contains(.camera) { s.insert(.camera) }
+    if k.contains(.microphone) { s.insert(.microphone) }
+    if k.contains(.screenCapture) { s.insert(.screenCapture) }
+    if k.contains(.geolocation) { s.insert(.geolocation) }
+    if k.contains(.notifications) { s.insert(.notifications) }
+    if k.contains(.clipboard) { s.insert(.clipboard) }
+    if k.contains(.midi) { s.insert(.midi) }
+    if k.contains(.idleDetection) { s.insert(.idleDetection) }
+    if k.contains(.multipleDownloads) { s.insert(.multipleDownloads) }
+    if k.contains(.storageAccess) { s.insert(.storageAccess) }
+    if k.contains(.localFonts) { s.insert(.localFonts) }
+    if k.contains(.windowManagement) { s.insert(.windowManagement) }
+    if k.contains(.protocolHandler) { s.insert(.protocolHandler) }
+    if k.contains(.other) { s.insert(.other) }
+    return s
+  }
+  func respond(_ decision: PermissionDecision, remember: Bool) {
+    switch decision {
+    case .allow: core.respond(with: .allow, remember: remember)
+    case .deny: core.respond(with: .deny, remember: remember)
+    case .dismiss: core.respond(with: .dismiss, remember: remember)
+    }
+  }
+}
+
+@MainActor
+final class CEFJSDialogRequest: JSDialogRequest {
+  let core: DewJSDialogRequest
+  init(core: DewJSDialogRequest) { self.core = core }
+  var kind: JSDialogKind {
+    switch core.kind {
+    case .confirm: return .confirm
+    case .prompt: return .prompt
+    case .beforeUnload: return .beforeUnload
+    default: return .alert
+    }
+  }
+  var origin: URL? { core.origin }
+  var message: String { core.message }
+  var defaultPrompt: String { core.defaultPrompt }
+  func respond(accept: Bool, text: String?) { core.respondAccept(accept, text: text) }
+}
+
+@MainActor
+final class CEFHTTPAuthRequest: HTTPAuthRequest {
+  let core: DewPromptRequest
+  init(core: DewPromptRequest) { self.core = core }
+  var origin: URL? { core.origin }
+  var realm: String { core.realm }
+  var isProxy: Bool { core.forProxy }
+  func respond(username: String?, password: String?) { core.respondUsername(username, password: password) }
+}
+
+@MainActor
+final class CEFCertificateErrorRequest: CertificateErrorRequest {
+  let core: DewPromptRequest
+  init(core: DewPromptRequest) { self.core = core }
+  var url: URL? { core.url }
+  var errorCode: Int { core.errorCode }
+  var errorDescription: String { core.errorDescription }
+  func respond(proceed: Bool) { core.respondProceed(proceed) }
+}
+
+@MainActor
+final class CEFClientCertificateRequest: ClientCertificateRequest {
+  let core: DewPromptRequest
+  init(core: DewPromptRequest) { self.core = core }
+  var host: String { core.host }
+  var certificateSubjects: [String] { core.certificateSubjects }
+  func respond(selectedIndex: Int?) { core.respondSelectedIndex(selectedIndex ?? -1) }
+}
+
+@MainActor
+final class CEFFileChooserRequest: FileChooserRequest {
+  let core: DewPromptRequest
+  init(core: DewPromptRequest) { self.core = core }
+  var mode: FileChooserMode {
+    switch core.fileMode {
+    case .openMultiple: return .openMultiple
+    case .openFolder: return .openFolder
+    case .save: return .save
+    default: return .open
+    }
+  }
+  var title: String { core.title }
+  var defaultPath: String { core.defaultPath }
+  var acceptTypes: [String] { core.acceptTypes }
+  func respond(urls: [URL]?) { core.respondFileURLs(urls) }
+}
+
+@MainActor
+final class CEFExternalProtocolRequest: ExternalProtocolRequest {
+  let core: DewPromptRequest
+  init(core: DewPromptRequest) { self.core = core }
+  var url: URL { core.url ?? URL(string: "about:blank")! }
+  var origin: URL? { core.origin }
+  var userGesture: Bool { core.userGesture }
+  func respond(open: Bool, remember: Bool) { core.respondOpen(open, remember: remember) }
+}
+
+@MainActor
+final class CEFMediaCaptureRequest: MediaCaptureRequest {
+  let core: DewPromptRequest
+  init(core: DewPromptRequest) { self.core = core }
+  var origin: URL? { core.origin }
+  var kinds: Set<MediaCaptureKind> { Self.kinds(core.mediaKinds) }
+  func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
+    var k: DewMediaKinds = []
+    if allowed.contains(.camera) { k.insert(.camera) }
+    if allowed.contains(.microphone) { k.insert(.microphone) }
+    if allowed.contains(.screenVideo) { k.insert(.screenVideo) }
+    if allowed.contains(.screenAudio) { k.insert(.screenAudio) }
+    core.respondMediaAllowed(k, remember: remember)
+  }
+  static func kinds(_ k: DewMediaKinds) -> Set<MediaCaptureKind> {
+    var s = Set<MediaCaptureKind>()
+    if k.contains(.camera) { s.insert(.camera) }
+    if k.contains(.microphone) { s.insert(.microphone) }
+    if k.contains(.screenVideo) { s.insert(.screenVideo) }
+    if k.contains(.screenAudio) { s.insert(.screenAudio) }
+    return s
+  }
+}
+
+@MainActor
+final class CEFDownloadItem: DownloadItem {
+  let core: DewDownload
+  init(core: DewDownload) { self.core = core }
+  var id: Int { core.identifier }
+  var url: URL? { core.url }
+  var suggestedFilename: String { core.suggestedFilename }
+  var destination: URL? { core.destination }
+  var receivedBytes: Int64 { core.receivedBytes }
+  var totalBytes: Int64 { core.totalBytes }
+  var state: DownloadState {
+    switch core.state {
+    case .inProgress: return .inProgress
+    case .paused: return .paused
+    case .completed: return .completed
+    case .cancelled: return .cancelled
+    default: return .failed(core.failureReason)
+    }
+  }
+  var mimeType: String { core.mimeType }
+  var originatingBrowser: BrowserID? { core.browserIdentifier != 0 ? BrowserID(core.browserIdentifier) : nil }
+  func cancel() { core.cancel() }
+  func pause() { core.pause() }
+  func resume() { core.resume() }
+}
+
+@MainActor
+final class CEFExtensionInstallRequest: ExtensionInstallRequest {
+  let core: DewExtensionInstallRequest
+  init(core: DewExtensionInstallRequest) { self.core = core }
+  var extensionID: String { core.extensionID }
+  var name: String { core.name }
+  var iconPNG: Data? { core.iconPNG }
+  var permissions: [String] { core.permissions }
+  func respond(install: Bool) { core.respondInstall(install) }
+}

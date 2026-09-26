@@ -9,27 +9,92 @@ public struct EngineOptions: Sendable {
   public var useMockKeychain: Bool
   /// Run the GPU thread in-process (E2E only: lets window captures include web content).
   public var inProcessGPU: Bool
-  /// Expose CDP on 127.0.0.1:port (tests only).
+  /// Expose CDP on 127.0.0.1:port (tests only). Normal runs never open a TCP debugging port.
   public var remoteDebuggingPort: Int?
   /// Unpacked extensions to load at startup (tests / bundled extensions).
   public var unpackedExtensions: [URL]
   /// Extra Chromium switches (name → optional value).
   public var extraSwitches: [String: String?]
-  public init(userDataDirectory: URL, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil, unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:]) {
+  /// Run helper processes in Chromium's seatbelt sandbox.
+  public var sandboxed: Bool
+  public init(userDataDirectory: URL, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
+              unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
     self.useMockKeychain = useMockKeychain
     self.inProcessGPU = inProcessGPU
     self.remoteDebuggingPort = remoteDebuggingPort
     self.unpackedExtensions = unpackedExtensions
     self.extraSwitches = extraSwitches
+    self.sandboxed = sandboxed
   }
 }
 
 public enum DewEngineBootstrap {
+  /// Why the last `start` returned nil.
+  @MainActor public private(set) static var lastStartFailure: String?
+  /// CefGetExitCode() of a failed start (e.g. another instance already owns the profile directory).
+  @MainActor public private(set) static var lastExitCode: Int32 = 0
+
   /// Initializes Chromium. Call from `main` after `DewApplication.shared` exists and before `NSApp.run()`.
   /// Returns nil if the engine could not start (the app should fall back / exit).
   @MainActor public static func start(options: EngineOptions) -> (any BrowserEngine)? {
-    // Implemented by the engine track.
-    return nil
+    let settings = DewEngineSettings()
+    settings.userDataDirectory = options.userDataDirectory
+    settings.useMockKeychain = options.useMockKeychain
+    settings.inProcessGPU = options.inProcessGPU
+    settings.remoteDebuggingPort = options.remoteDebuggingPort ?? 0
+    settings.unpackedExtensions = options.unpackedExtensions
+    settings.extraSwitches = options.extraSwitches.mapValues { $0 ?? "" }
+    settings.sandboxed = options.sandboxed
+    var exitCode: Int32 = 0
+    guard let core = DewEngineCore.start(with: settings, exitCode: &exitCode) else {
+      lastExitCode = exitCode
+      lastStartFailure = "CefInitialize failed (exit code \(exitCode))"
+      return nil
+    }
+    let failures = core.selfCheckFailures
+    if !failures.isEmpty {
+      // Loud failure: the ghost-window embedding depends on private Chromium classes.
+      let message = "DewEngine self-check failed: " + failures.joined(separator: "; ")
+      NSLog("%@", message)
+      lastStartFailure = message
+      core.shutdown()
+      return nil
+    }
+    return CEFBrowserEngine(core: core)
+  }
+
+  /// Synchronous engine teardown for `applicationWillTerminate` (closes browsers, CefShutdown).
+  @MainActor public static func shutdownNow(_ engine: any BrowserEngine) {
+    (engine as? CEFBrowserEngine)?.shutdownNow()
+  }
+
+  /// Engine diagnostics (browser/ghost window counts, pump, pipe) for tests and perf runs.
+  @MainActor public static func diagnostics(_ engine: any BrowserEngine) -> [String: Any] {
+    guard let e = engine as? CEFBrowserEngine else { return [:] }
+    var d = e.core.debugInfo()
+    d["unintendedGhostKeyCount"] = DewEngineCore.unintendedGhostKeyCount()
+    return d
+  }
+
+  /// Per-browser diagnostics (reparent state, ghost frame/visibility/key, reattach count).
+  @MainActor public static func diagnostics(_ handle: any BrowserHandle) -> [String: Any] {
+    (handle as? CEFBrowserHandle)?.core.debugInfo() ?? [:]
+  }
+
+  /// Raw DevTools protocol call on a page (tests).
+  @MainActor public static func devTools(_ handle: any BrowserHandle, method: String, params: String?) async -> (String?, String?) {
+    guard let h = handle as? CEFBrowserHandle else { return (nil, "not a CEF handle") }
+    return await withCheckedContinuation { c in
+      h.core.executeDevToolsMethod(method, paramsJSON: params) { r, e in c.resume(returning: (r, e)) }
+    }
+  }
+
+  /// Raw browser-level DevTools protocol call over the in-process pipe (tests).
+  @MainActor public static func browserDevTools(_ engine: any BrowserEngine, method: String, params: String?, session: String? = nil) async -> (String?, String?) {
+    guard let e = engine as? CEFBrowserEngine else { return (nil, "not a CEF engine") }
+    return await withCheckedContinuation { c in
+      e.core.browserDevToolsMethod(method, paramsJSON: params, sessionID: session) { r, err in c.resume(returning: (r, err)) }
+    }
   }
 }

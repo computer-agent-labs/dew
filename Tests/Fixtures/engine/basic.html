@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Basic fixture</title>
+<style>
+  html, body { margin: 0; font: 16px -apple-system, sans-serif; }
+  #band { height: 100px; background: #3366cc; color: white; display: flex; align-items: center; padding-left: 20px; }
+  input { margin: 20px; font-size: 18px; width: 300px; }
+</style>
+</head>
+<body>
+<div id="band">Dew engine fixture</div>
+<input id="field" placeholder="type here">
+<p id="log"></p>
+<p><a id="link" href="basic2.html">Next page</a></p>
+<script>
+  window.events = [];
+  document.addEventListener('visibilitychange', () => window.events.push('vis:' + document.visibilityState));
+  window.addEventListener('focus', () => window.events.push('focus'));
+  window.addEventListener('blur', () => window.events.push('blur'));
+  document.getElementById('field').addEventListener('input', e => document.getElementById('log').textContent = e.target.value);
+</script>
+</body>
+</html>

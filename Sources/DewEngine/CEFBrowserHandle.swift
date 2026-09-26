@@ -1,0 +1,257 @@
+import AppKit
+import DewCore
+
+/// `BrowserHandle` over one `DewBrowser` (Chrome-style CEF browser reparented into `view`).
+@MainActor
+final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
+  let core: DewBrowser
+  private weak var engine: CEFBrowserEngine?
+  weak var delegate: (any BrowserHandleDelegate)?
+
+  init(core: DewBrowser, engine: CEFBrowserEngine) {
+    self.core = core
+    self.engine = engine
+    super.init()
+    core.delegate = self
+  }
+
+  /// Equals the extension API tabId (CefBrowser::GetIdentifier()).
+  var id: BrowserID { BrowserID(core.cefIdentifier != 0 ? core.cefIdentifier : -core.handleIdentifier) }
+  var profile: ProfileKind { CEFBrowserEngine.profileKind(core.profileKind, core.profileIdentifier) }
+  var view: NSView { core.hostView }
+
+  var state: BrowserState {
+    var s = BrowserState()
+    s.url = core.url
+    s.title = core.title
+    s.isLoading = core.isLoading
+    s.progress = core.progress
+    s.canGoBack = core.canGoBack
+    s.canGoForward = core.canGoForward
+    s.faviconURL = core.faviconURL
+    s.isAudible = core.isAudible
+    s.isMuted = core.isMuted
+    s.isFullscreen = core.isFullscreen
+    s.themeColor = core.themeColor.flatMap(Self.rgba)
+    s.pageTopColor = core.pageTopColor.flatMap(Self.rgba)
+    s.zoomLevel = core.zoomLevel
+    s.isCrashed = core.isCrashed
+    if core.errorCode != 0 {
+      s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL)
+    }
+    s.hasVideo = core.hasVideo
+    s.isInPictureInPicture = core.isInPictureInPicture
+    s.isSecure = core.isSecure
+    s.isEditableFocused = core.isEditableFocused
+    s.isCapturingCamera = core.isCapturingCamera
+    s.isCapturingMicrophone = core.isCapturingMicrophone
+    s.isCapturingScreen = core.isCapturingScreen
+    s.contentMIMEType = core.contentMIMEType
+    return s
+  }
+
+  static func rgba(_ c: NSColor) -> RGBA? {
+    guard let s = c.usingColorSpace(.sRGB) else { return nil }
+    return RGBA(r: s.redComponent, g: s.greenComponent, b: s.blueComponent, a: s.alphaComponent)
+  }
+
+  // MARK: Navigation
+
+  func load(_ url: URL) { core.load(url) }
+  func goBack() { core.goBack() }
+  func goForward() { core.goForward() }
+  func goToHistoryOffset(_ offset: Int) { core.go(toHistoryOffset: offset) }
+  func navigationHistory() async -> [NavigationEntry] {
+    await withCheckedContinuation { c in
+      core.navigationHistory { entries in
+        c.resume(returning: entries.map { NavigationEntry(offset: $0.offset, url: $0.url, title: $0.title) })
+      }
+    }
+  }
+  func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
+  func stopLoading() { core.stopLoading() }
+
+  // MARK: Visibility / focus
+
+  func setVisible(_ visible: Bool) { core.setVisible(visible) }
+  func activate() { core.activate() }
+  func focusContent() { core.focusContent() }
+  func setIgnoresMouseMoves(_ ignore: Bool) { core.setIgnoresMouseMoves(ignore) }
+  func exitFullscreen() { core.exitFullscreen() }
+
+  // MARK: Page actions
+
+  func find(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool) {
+    core.find(text, forward: forward, matchCase: matchCase, findNext: findNext)
+  }
+  func stopFinding(clearSelection: Bool) { core.stopFindingClearSelection(clearSelection) }
+  func setZoomLevel(_ level: Double) { core.setZoomLevel(level) }
+  func setAudioMuted(_ muted: Bool) { core.setAudioMuted(muted) }
+
+  func evaluateJavaScript(_ script: String) async throws -> String? {
+    try await evaluateJavaScript(script, userGesture: false)
+  }
+
+  func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
+    let (json, error): (String?, String?) = await withCheckedContinuation { c in
+      core.evaluateJavaScript(script, userGesture: userGesture) { j, e in c.resume(returning: (j, e)) }
+    }
+    if let error { throw EngineError.javaScript(error) }
+    return json
+  }
+
+  func showDevTools() { core.showDevTools() }
+  func printPage() { core.printPage() }
+  func viewSource() { core.viewSource() }
+  func togglePictureInPicture() { core.togglePictureInPicture() }
+
+  func captureSnapshot() async -> NSImage? {
+    await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }
+  }
+
+  func close(force: Bool) { core.close(force) }
+
+  // MARK: DewBrowserDelegate
+
+  func browser(_ browser: DewBrowser, didChangeState fields: DewStateFields) {
+    delegate?.browserDidUpdateState(self, changed: BrowserState.Fields(rawValue: Int(fields.rawValue)))
+  }
+
+  func browser(_ browser: DewBrowser, didUpdateFavicon image: NSImage?) {
+    delegate?.browser(self, didUpdateFavicon: image)
+  }
+
+  static func disposition(_ d: DewDisposition) -> OpenDisposition {
+    switch d {
+    case .currentTab: return .currentTab
+    case .newForegroundTab: return .newForegroundTab
+    case .newBackgroundTab: return .newBackgroundTab
+    case .newPopup: return .newPopup
+    case .newWindow: return .newWindow
+    case .pictureInPicture: return .newPictureInPicture
+    case .saveToDisk: return .saveToDisk
+    case .offTheRecord: return .offTheRecord
+    default: return .other
+    }
+  }
+
+  static func features(_ f: DewPopupFeatures) -> PopupFeatures {
+    PopupFeatures(x: f.hasX ? f.x : nil, y: f.hasY ? f.y : nil, width: f.hasWidth ? f.width : nil,
+                  height: f.hasHeight ? f.height : nil, isPopup: f.isPopup)
+  }
+
+  func browser(_ browser: DewBrowser, willOpen url: URL?, disposition: DewDisposition, features: DewPopupFeatures,
+               userGesture: Bool) -> DewOpenDecision {
+    guard let delegate else { return .block }
+    switch delegate.browser(self, willOpen: url, disposition: Self.disposition(disposition), features: Self.features(features), userGesture: userGesture) {
+    case .allow: return .allow
+    case .handled: return .handled
+    case .block: return .block
+    }
+  }
+
+  func browser(_ browser: DewBrowser, didOpenChild child: DewBrowser, disposition: DewDisposition, features: DewPopupFeatures) {
+    guard let engine else { return }
+    let h = engine.handle(for: child)
+    delegate?.browser(self, didOpenChild: h, disposition: Self.disposition(disposition), features: Self.features(features))
+  }
+
+  func browser(_ browser: DewBrowser, decidePolicyFor url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool,
+               transition: String) -> DewNavigationPolicy {
+    guard let delegate else { return .allow }
+    let request = NavigationRequest(url: url, isMainFrame: isMainFrame, userGesture: userGesture, isRedirect: isRedirect, transition: transition)
+    switch delegate.browser(self, decidePolicyFor: request) {
+    case .allow: return .allow
+    case .cancel: return .cancel
+    case .handledByApp: return .handledByApp
+    }
+  }
+
+  func browserDidRequestClose(_ browser: DewBrowser) { delegate?.browserDidRequestClose(self) }
+
+  func browserDidClose(_ browser: DewBrowser) {
+    delegate?.browserDidClose(self)
+    engine?.handleClosed(self)
+  }
+
+  func browser(_ browser: DewBrowser, requestsPermission request: DewPermissionRequest) {
+    guard let delegate else { request.respond(with: .deny, remember: false); return }
+    delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request))
+  }
+
+  func browser(_ browser: DewBrowser, requestsPrompt request: DewPromptRequest) {
+    guard let delegate else { request.cancel(); return }
+    switch request.kind {
+    case .httpAuth: delegate.browser(self, requestsHTTPAuth: CEFHTTPAuthRequest(core: request))
+    case .certificateError: delegate.browser(self, requestsCertificateDecision: CEFCertificateErrorRequest(core: request))
+    case .clientCertificate: delegate.browser(self, requestsClientCertificate: CEFClientCertificateRequest(core: request))
+    case .fileChooser: delegate.browser(self, requestsFileChooser: CEFFileChooserRequest(core: request))
+    case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))
+    case .mediaCapture: delegate.browser(self, requestsMediaCapture: CEFMediaCaptureRequest(core: request))
+    @unknown default: request.cancel()
+    }
+  }
+
+  func browser(_ browser: DewBrowser, requestsActivation reason: DewActivationReason, detail: String) {
+    let r: ActivationReason
+    switch reason {
+    case .pageFocus: r = .pageFocus
+    case .pictureInPictureReturn: r = .pictureInPictureReturn
+    case .notificationClick: r = .notificationClick
+    case .extensionRequest: r = .extensionRequest
+    default: r = .other(detail)
+    }
+    delegate?.browser(self, requestsActivation: r)
+  }
+
+  func browser(_ browser: DewBrowser, didHoverLink url: URL?) { delegate?.browser(self, didHoverLink: url) }
+
+  func browser(_ browser: DewBrowser, renderProcessTerminated reason: String) {
+    delegate?.browser(self, renderProcessTerminated: reason)
+  }
+
+  func browser(_ browser: DewBrowser, requestsJSDialog request: DewJSDialogRequest) -> Bool {
+    guard let delegate else { return false }
+    return delegate.browser(self, requestsJSDialog: CEFJSDialogRequest(core: request))
+  }
+
+  func browser(_ browser: DewBrowser, findResultCount count: Int, activeOrdinal ordinal: Int, final isFinal: Bool) {
+    delegate?.browser(self, findResult: FindResult(matchCount: count, activeMatchOrdinal: ordinal, isFinal: isFinal))
+  }
+
+  func browser(_ browser: DewBrowser, handleKeyEvent event: NSEvent, preDispatch: Bool) -> Bool {
+    delegate?.browser(self, handleKeyEvent: event, isPreDispatch: preDispatch) ?? false
+  }
+
+  func browser(_ browser: DewBrowser, didChangeFocus focused: Bool) { delegate?.browser(self, didChangeFocus: focused) }
+
+  static func context(_ c: DewContextMenuContext) -> ContextMenuContext {
+    ContextMenuContext(linkURL: c.linkURL, imageURL: c.imageURL, selectionText: c.selectionText, isEditable: c.isEditable, pageURL: c.pageURL)
+  }
+
+  func browser(_ browser: DewBrowser, contextMenuActionsFor context: DewContextMenuContext) -> [DewContextMenuAction] {
+    guard let delegate else { return [] }
+    return delegate.browser(self, contextMenuActionsFor: Self.context(context)).map { DewContextMenuAction(identifier: $0.id, title: $0.title) }
+  }
+
+  func browser(_ browser: DewBrowser, didSelectContextMenuAction identifier: String, context: DewContextMenuContext) {
+    delegate?.browser(self, didSelectContextMenuAction: identifier, context: Self.context(context))
+  }
+
+  func browser(_ browser: DewBrowser, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {
+    delegate?.browser(self, didReceiveScriptMessage: name, body: body, origin: origin, isMainFrame: isMainFrame)
+  }
+}
+
+public enum EngineError: Error, CustomStringConvertible {
+  case javaScript(String)
+  case unsupported(String)
+  case failed(String)
+  public var description: String {
+    switch self {
+    case .javaScript(let m): return "JavaScript error: \(m)"
+    case .unsupported(let m): return "Unsupported: \(m)"
+    case .failed(let m): return m
+    }
+  }
+}
