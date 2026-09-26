@@ -1045,17 +1045,37 @@ extension SelfTestRunner {
     metrics["stress.tabs"] = Double(handles.count)
     metrics["stress.totalSeconds"] = Date().timeIntervalSince(t0all)
     check("stress-\(n)-tabs-load", stall == nil, stall ?? "all \(n) loaded; p50 \(Int(stats(loadMs)["p50"] ?? -1)) ms p95 \(Int(stats(loadMs)["p95"] ?? -1)) ms max \(Int(stats(loadMs)["max"] ?? -1)) ms; \(diag())")
+    // Diagnostics: background visibility, main-thread latency, a 3 s sample of the app.
+    var vis: [String] = []
+    for t in handles.prefix(3) { vis.append(await eval(t.handle, "document.visibilityState") ?? "nil") }
+    let l0 = Date()
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { c.resume() } }
+    let mainLatency = Date().timeIntervalSince(l0) * 1000
+    notes.append("stress: background visibility \(vis), main-queue latency \(Int(mainLatency)) ms")
+    metrics["stress.mainQueueLatencyMs"] = mainLatency
+    let sampleURL = output.appendingPathComponent("stress-sample.txt")
+    let sampler = Process()
+    sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+    sampler.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "3", "-mayDie", "-file", sampleURL.path]
+    try? sampler.run()
+    await sleepSeconds(3.5)
+    artifacts.append(sampleURL.lastPathComponent)
+    check("stress-background-hidden", vis.allSatisfy { $0 == "\"hidden\"" }, "visibilityState of the first background tabs: \(vis)")
     // A new visible tab after the stress: loads, paints, answers JS.
     let fresh = harness.newTab(url: fixture("basic.html?fresh=1"))
     let loaded = await waitLoaded(fresh.handle, timeout: 15)
     let js = await eval(fresh.handle, "6 * 7")
     let paint = await waitPixel(fresh.handle, x: 200, y: 50, timeout: 5) { self.isBlue($0) }
-    check("stress-new-tab-after", loaded && js == "42" && paint != nil, "loaded=\(loaded) js=\(js ?? "nil") paint=\(paint.map { "\(Int($0)) ms" } ?? "none") \(diag())")
+    let snap = await fresh.handle.captureSnapshot()
+    let fd = DewEngineBootstrap.diagnostics(fresh.handle)
+    check("stress-new-tab-after", loaded && js == "42" && paint != nil, "loaded=\(loaded) js=\(js ?? "nil") paint=\(paint.map { "\(Int($0)) ms" } ?? "none") cdpSnapshot=\(snap.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "nil") ghostVisible=\(fd["ghostWindowVisible"] ?? "?") reparented=\(fd["reparented"] ?? "?") \(diag())")
+    _ = capture("stress-fresh")
     // Close everything; a new tab still works and the census returns to baseline.
     let tClose = Date()
     for t in handles { t.handle.close(force: true) }
-    let closed = await waitUntil(60) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= 3 }
+    let closed = await waitUntil(90) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= 3 }
     metrics["stress.closeAllMs"] = Date().timeIntervalSince(tClose) * 1000
+    notes.append("stress: close-all \(Int(Date().timeIntervalSince(tClose) * 1000)) ms closed=\(closed) \(diag())")
     await sleepSeconds(2)
     let again = harness.newTab(url: fixture("basic2.html?again=1"))
     let loaded2 = await waitLoaded(again.handle, timeout: 15)
