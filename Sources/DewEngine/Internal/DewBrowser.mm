@@ -416,6 +416,9 @@ struct PendingPopup {
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
+  int _findCount, _findOrdinal;
+  BOOL _findOrdinalFresh, _findFinalPending;
+  NSUInteger _findDeliveryGeneration;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -1462,6 +1465,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self.delegate browser:self findResultCount:0 activeOrdinal:0 final:YES];
     return;
   }
+  _findOrdinalFresh = NO;
+  if (!findNext) {
+    _findCount = 0;
+    _findOrdinal = 0;
+  }
   _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, findNext);
 }
 
@@ -1471,8 +1479,35 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+// Chromium reports the active match ordinal separately from the match count, and the "final" count update can
+// arrive before the ordinal of the same request (E2E: find next reported the previous ordinal). Merge the two and
+// hold the final result briefly so it carries the request's own ordinal.
 - (void)onFindResult:(int)count ordinal:(int)ordinal final:(BOOL)isFinal {
-  [self.delegate browser:self findResultCount:count activeOrdinal:ordinal final:isFinal];
+  if (count >= 0) {
+    _findCount = count;
+  }
+  if (ordinal > 0) {
+    _findOrdinal = ordinal;
+    _findOrdinalFresh = YES;
+  }
+  if (!isFinal && !_findFinalPending) {
+    [self.delegate browser:self findResultCount:_findCount activeOrdinal:_findOrdinal final:NO];
+    return;
+  }
+  _findFinalPending = YES;
+  const NSUInteger generation = ++_findDeliveryGeneration;
+  const BOOL settled = _findOrdinalFresh || _findCount == 0;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((settled ? 0.03 : 0.15) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (!s || generation != s->_findDeliveryGeneration) {
+      return;
+    }
+    s->_findFinalPending = NO;
+    s->_findOrdinalFresh = NO;
+    int ord = s->_findCount == 0 ? 0 : MIN(MAX(s->_findOrdinal, 1), s->_findCount);
+    [s.delegate browser:s findResultCount:s->_findCount activeOrdinal:ord final:YES];
+  });
 }
 
 - (void)setZoomLevel:(double)level {

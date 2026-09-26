@@ -234,7 +234,21 @@ extension SelfTestRunner {
     f.handle.find("dewword", forward: true, matchCase: false, findNext: false)
     let found = await waitUntil(5) { (self.harness.findResults[f.handle.id]?.isFinal ?? false) && self.harness.findResults[f.handle.id]?.matchCount == 25 }
     check("find", found, "result=\(String(describing: harness.findResults[f.handle.id]))")
+    let first = harness.findResults[f.handle.id]?.activeMatchOrdinal
+    var ordinals: [Int] = []
+    for (fwd, expect) in [(true, 2), (true, 3), (false, 2)] {
+      harness.findResults[f.handle.id] = nil
+      f.handle.find("dewword", forward: fwd, matchCase: false, findNext: true)
+      _ = await waitUntil(3) { (self.harness.findResults[f.handle.id]?.isFinal ?? false) }
+      ordinals.append(harness.findResults[f.handle.id]?.activeMatchOrdinal ?? -1)
+      _ = expect
+    }
+    check("find-ordinals", first == 1 && ordinals == [2, 3, 2], "first=\(first ?? -1) next,next,prev=\(ordinals)")
     f.handle.stopFinding(clearSelection: true)
+    // Same-document navigations update state.url / title.
+    _ = await eval(f.handle, "history.pushState({n: 1}, '', '?pushed=1'); document.title = 'pushed title'; true")
+    let pushed = await waitUntil(3) { f.handle.state.url?.query == "pushed=1" && f.handle.state.title == "pushed title" }
+    check("pushstate-url-title", pushed, "url=\(f.handle.state.url?.absoluteString ?? "nil") title=\(f.handle.state.title)")
 
     // HTML fullscreen is presented by the app: ghost never goes fullscreen.
     f.handle.load(fixture("fullscreen.html"))
@@ -1073,6 +1087,11 @@ extension SelfTestRunner {
     // Close everything; a new tab still works and the census returns to baseline.
     let tClose = Date()
     for t in handles { t.handle.close(force: true) }
+    let closeSampleURL = output.appendingPathComponent("stress-close-sample.txt")
+    let closeSampler = Process()
+    closeSampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+    closeSampler.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "4", "-mayDie", "-file", closeSampleURL.path]
+    try? closeSampler.run()
     let closed = await waitUntil(90) { ((DewEngineBootstrap.diagnostics(self.engine)["liveCefBrowsers"] as? Int) ?? 999) <= 3 }
     metrics["stress.closeAllMs"] = Date().timeIntervalSince(tClose) * 1000
     notes.append("stress: close-all \(Int(Date().timeIntervalSince(tClose) * 1000)) ms closed=\(closed) \(diag())")
