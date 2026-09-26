@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import os
 import DewCore
 import SwiftUI
 
@@ -41,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       mainWindowController = controller
       app.dragController.window = controller.window
       if let window = controller.window { app.edgeReveal.install(on: window) }
+      (controller.window as? MainWindow)?.closeInterceptor = { [weak app] in
+        guard let app, app.htmlFullscreenTab != nil else { return false }
+        app.exitHTMLFullscreen()
+        return true
+      }
       app.commandHold.install()
       commands.install(mainWindow: controller.window)
       controller.showAndRestoreFullScreen()
@@ -69,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     commands.resolver.webArea = { [weak app] responder in app?.webArea(containing: responder) }
+    commands.resolver.htmlFullscreenTabID = { [weak app] window in window is MainWindow ? app?.htmlFullscreenTab?.id : nil }
     app.focus.shortcutModeProvider = { [weak env] in env?.currentShortcutMode ?? .preferDew }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in
       commands?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false
@@ -160,32 +167,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// Quit: flush the session synchronously, then let the engine close its browsers and tear Chromium down
-  /// (`BrowserEngine.shutdown()`) before replying — bounded so a stuck engine can't block quitting.
+  /// (`BrowserEngine.shutdown()`) on the NORMAL run loop — the first request is cancelled and terminate is sent again
+  /// once the engine is done (a `.terminateLater` modal loop can starve the engine's message pump). A background-thread
+  /// deadline exits the process if the teardown stalls (the session is already on disk).
   private func shutDownThenTerminate() -> NSApplication.TerminateReply {
-    guard !isTerminating else { return .terminateCancel }  // the pending reply terminates
+    if engineShutDown { return .terminateNow }
+    guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    Self.quitLog.notice("quit: flushing session, shutting the engine down")
     appState?.shutdown()
+    Thread.detachNewThread {
+      Thread.sleep(forTimeInterval: Self.quitDeadline)
+      _exit(0)
+    }
     let engine = self.engine
     Task { @MainActor [weak self] in
       await engine.shutdown()
-      self?.replyTerminate(timedOut: false)
+      Self.quitLog.notice("quit: engine shut down")
+      self?.engineShutDown = true
+      NSApp.terminate(nil)
     }
-    Task { @MainActor [weak self] in
-      do { try await Task.sleep(for: .seconds(8)) } catch { return }
-      self?.replyTerminate(timedOut: true)
-    }
-    return .terminateLater
+    return .terminateCancel
   }
 
-  private var didReplyTerminate = false
-  private func replyTerminate(timedOut: Bool) {
-    guard !didReplyTerminate else { return }
-    didReplyTerminate = true
-    if timedOut { NSLog("Dew: engine shutdown timed out; terminating anyway") }
-    NSApp.reply(toApplicationShouldTerminate: true)
-  }
+  static let quitDeadline: TimeInterval = 10
+  static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
+  private var engineShutDown = false
 
   func applicationWillTerminate(_ notification: Notification) {
+    Self.quitLog.notice("quit: will terminate")
     appState?.shutdown()
   }
 

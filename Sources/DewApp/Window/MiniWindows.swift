@@ -71,7 +71,11 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(kind)?.isHidden = true }
     super.init(window: window)
     window.delegate = self
-    let root = MiniWindowRootView(tab: tab, close: { [weak self] in self?.close() })
+    let root = MiniWindowRootView(tab: tab, close: { [weak self] in self?.close() },
+                                  setFullScreen: { [weak window] on in
+                                    guard let window, window.styleMask.contains(.fullScreen) != on else { return }
+                                    window.toggleFullScreen(nil)
+                                  })
       .environment(app)
       .environment(app.palette)
     let hosting = NSHostingView(rootView: root)
@@ -89,6 +93,12 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) { onClose() }
 
+  /// Leaving window full screen also takes the page out of HTML fullscreen.
+  func windowWillExitFullScreen(_ notification: Notification) {
+    guard let tab, tab.liveState.isFullscreen else { return }
+    app.runtime.browser(for: tab)?.exitFullscreen()
+  }
+
   func windowDidResize(_ notification: Notification) {
     guard let window else { return }
     app.defaults.set(NSStringFromSize(window.frame.size), forKey: MiniWindowRegistry.sizeKey)
@@ -102,25 +112,34 @@ final class MiniWindow: NSWindow {
 struct MiniWindowRootView: View {
   let tab: BrowserTab
   let close: () -> Void
+  /// HTML fullscreen in a pop-out: the mini-window goes full screen with the page edge to edge.
+  var setFullScreen: (Bool) -> Void = { _ in }
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
     GeometryReader { proxy in
-      let cardFrame = CGRect(x: 8, y: 35, width: proxy.size.width - 16, height: proxy.size.height - 35 - 8)
+      let fullscreen = tab.liveState.isFullscreen
+      let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
+        : CGRect(x: 8, y: 35, width: proxy.size.width - 16, height: proxy.size.height - 35 - 8)
       ZStack(alignment: .topLeading) {
-        VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
-        Color.staticBackground.opacity(0.6)
-        MiniWindowHeaderView(tab: tab, onClose: close)
-          .frame(width: proxy.size.width, height: 35)
-        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size), cornerRadius: 8,
-                        isMiniWindow: true)
+        if fullscreen {
+          Color.black
+        } else {
+          VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
+          Color.staticBackground.opacity(0.6)
+          MiniWindowHeaderView(tab: tab, onClose: close)
+            .frame(width: proxy.size.width, height: 35)
+        }
+        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size),
+                        cornerRadius: fullscreen ? 0 : 8, isMiniWindow: true)
           .frame(width: cardFrame.width, height: cardFrame.height)
-          .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
-          .withElevation(.low)
+          .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
+          .withElevation(fullscreen ? .base : .low)
           .offset(x: cardFrame.minX, y: cardFrame.minY)
       }
-      .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 10, style: .continuous))
+      .onChange(of: fullscreen) { _, on in setFullScreen(on) }
     }
     .ignoresSafeArea()
     .onAppear { app.refreshDisplayedTabs(immediately: true) }

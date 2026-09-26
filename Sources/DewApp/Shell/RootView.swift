@@ -13,57 +13,11 @@ struct RootView: View {
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        // Frame: solid palette background; in Magic + focus mode with the chrome hidden it fades (slowSmooth) to an
-        // accent-tinted behind-window glass.
-        if focusGlass {
-          VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
-          palette.accent.opacity(0.35).blendMode(.color)
-        }
-        palette.background.opacity(focusGlass ? 0 : 1)
-          .animationWrapper(.slowSmooth, value: focusGlass)
-
-        // Content layer
-        PaneCard(pane: .main, hole: geo.mainHole, content: geo.mainContent, cornerRadius: geo.cornerRadius)
-        if let sideHole = geo.sideHole, let sideContent = geo.sideContent {
-          SidePaneCard(hole: sideHole, content: sideContent, cornerRadius: geo.cornerRadius, isOverlay: app.rightPanel.showHover)
-        }
-        // Override key / Insert mode dim over each web area.
-        if let env = app.commandSystem?.env {
-          OverrideDimView(env: env, area: .main)
-            .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
-            .placed(in: geo.mainHole)
-          if let sideHole = geo.sideHole {
-            OverrideDimView(env: env, area: .side)
-              .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
-              .placed(in: sideHole)
-          }
-        }
-
-        // Chrome layer (drawn on the frame colour)
-        if geo.input.topBarDocked || geo.input.topBarVisible {
-          TopBarView(geometry: geo)
-            .frame(width: geo.topBar.width, height: geo.topBar.height)
-            .background(geo.input.topBarDocked ? Color.clear : palette.background)
-            .offset(y: geo.topBar.minY)
-        }
-        if geo.input.sidebarVisible {
-          SidebarView()
-            .frame(width: geo.sidebar.width, height: geo.sidebar.height)
-            .background(geo.input.sidebarDocked ? Color.clear : palette.background)
-            .offset(x: geo.sidebar.minX, y: geo.sidebar.minY)
-            .transition(.move(edge: .leading))
-        }
-        if geo.input.sidebarDocked && geo.input.sidebarVisible {
-          SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: proxy.size.height - geo.topBar.maxY)
-        }
-        SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
-
-        // Overlays
-        SidebarDragOverlay(geometry: geo)
-        if !geo.input.sidebarVisible {
-          WorkspaceSwitcherHUD()
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .allowsHitTesting(app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
+        if let fullscreenTab = app.htmlFullscreenTab {
+          // HTML fullscreen (element/video): the page fills the window, all chrome hidden.
+          HTMLFullscreenLayer(tab: fullscreenTab, size: proxy.size)
+        } else {
+          shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
         ModalLayer(geometry: geo)
         if let commands = app.commandSystem {
@@ -98,6 +52,64 @@ struct RootView: View {
     .onChange(of: app.displayedPrimaryTab?.liveState.themeColor) { _, _ in app.updatePalette() }
     .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
+    .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
+  }
+
+  /// Frame, content holes, chrome and sidebar overlays (everything hidden while a page is in HTML fullscreen).
+  @ViewBuilder
+  private func shell(geo: ShellGeometry, size: CGSize, focusGlass: Bool) -> some View {
+    // Frame: solid palette background; in Magic + focus mode with the chrome hidden it fades (slowSmooth) to an
+    // accent-tinted behind-window glass.
+    if focusGlass {
+      VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
+      palette.accent.opacity(0.35).blendMode(.color)
+    }
+    palette.background.opacity(focusGlass ? 0 : 1)
+      .animationWrapper(.slowSmooth, value: focusGlass)
+
+    // Content layer
+    PaneCard(pane: .main, hole: geo.mainHole, content: geo.mainContent, cornerRadius: geo.cornerRadius)
+    if let sideHole = geo.sideHole, let sideContent = geo.sideContent {
+      SidePaneCard(hole: sideHole, content: sideContent, cornerRadius: geo.cornerRadius, isOverlay: app.rightPanel.showHover)
+    }
+    // Override key / Insert mode dim over each web area.
+    if let env = app.commandSystem?.env {
+      OverrideDimView(env: env, area: .main)
+        .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
+        .placed(in: geo.mainHole)
+      if let sideHole = geo.sideHole {
+        OverrideDimView(env: env, area: .side)
+          .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
+          .placed(in: sideHole)
+      }
+    }
+
+    // Chrome layer (drawn on the frame colour)
+    if geo.input.topBarDocked || geo.input.topBarVisible {
+      TopBarView(geometry: geo)
+        .frame(width: geo.topBar.width, height: geo.topBar.height)
+        .background(geo.input.topBarDocked ? Color.clear : palette.background)
+        .offset(y: geo.topBar.minY)
+    }
+    if geo.input.sidebarVisible {
+      SidebarView()
+        .frame(width: geo.sidebar.width, height: geo.sidebar.height)
+        .background(geo.input.sidebarDocked ? Color.clear : palette.background)
+        .offset(x: geo.sidebar.minX, y: geo.sidebar.minY)
+        .transition(.move(edge: .leading))
+    }
+    if geo.input.sidebarDocked && geo.input.sidebarVisible {
+      SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
+    }
+    SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
+
+    // Overlays
+    SidebarDragOverlay(geometry: geo)
+    if !geo.input.sidebarVisible {
+      WorkspaceSwitcherHUD()
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
+    }
   }
 
   private func input(size: CGSize) -> ShellGeometry.Input {

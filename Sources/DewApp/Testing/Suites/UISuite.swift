@@ -436,6 +436,41 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("not loading", timeout: 5) { ctx.tab(d, ids[0])?.isLoading == false }
       }
 
+      // MARK: HTML fullscreen
+
+      s.test("html fullscreen: the page fills the window with the chrome hidden; Esc restores the layout", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Fullscreen", tree: [("A", []), ("B", [])])
+        let id = t.order[0]
+        try await ctx.clickRow(d, w, id)
+        try await ctx.waitUntil("A displayed", timeout: 3) { ctx.isDisplayed(d, w, id) }
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "browser for A")
+        let hole = b.view.convert(b.view.bounds, to: nil)
+        let wasFullScreen = w.styleMask.contains(.fullScreen)
+        if let mock = b as? MockBrowserHandle {
+          mock.simulateHTMLFullscreen(true)
+        } else {
+          _ = try? await b.evaluateJavaScript("document.documentElement.requestFullscreen().then(() => 1)", userGesture: true)
+        }
+        try await ctx.waitUntil("page reports fullscreen", timeout: 5) { b.state.isFullscreen }
+        try await ctx.waitUntil("page fills the window", timeout: 5) {
+          guard let content = w.contentView?.bounds, b.view.window === w else { return false }
+          let f = b.view.convert(b.view.bounds, to: nil)
+          return abs(f.width - content.width) < 1 && abs(f.height - content.height) < 1
+        }
+        try await ctx.waitUntil("window in full screen", timeout: 5) { w.styleMask.contains(.fullScreen) }
+        _ = ctx.capture(w, "html-fullscreen")
+        await ctx.sleep(0.8)  // let the full-screen transition settle before sending keys
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc leaves page fullscreen", timeout: 5) { !b.state.isFullscreen }
+        try await ctx.waitUntil("window back out of full screen", timeout: 6) { w.styleMask.contains(.fullScreen) == wasFullScreen }
+        try await ctx.waitUntil("page back in its content hole", timeout: 5) {
+          let f = b.view.convert(b.view.bounds, to: nil)
+          return b.view.window === w && abs(f.width - hole.width) < 1 && abs(f.height - hole.height) < 1
+        }
+        ctx.checkTree(d, "after html fullscreen")
+      }
+
       // MARK: Quit guard
 
       s.test("quit guard: a single ⌘Q shows \"Quitting Dew?\" and keeps running", requires: shell) { ctx in

@@ -78,6 +78,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var workspace: Workspace?
   private var generation = 0
   private var rebuildScheduled = false
+  private var builtDuringDrag = false
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "sidebar")
   /// Perf instrumentation: durations (ms) of row rebuild+apply passes.
   var recordTimings = false
@@ -146,7 +147,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     signposter.endInterval("buildRows", state)
-    apply(newRows, animated: animated)
+    // Drop: the projection already showed the final order, so the drag-only rows (section headers, empty drop areas)
+    // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
+    let dragging = app.sidebar.tabDrag != nil
+    let dragJustEnded = builtDuringDrag && !dragging
+    builtDuringDrag = dragging
+    apply(newRows, animated: animated && !dragJustEnded)
   }
 
   /// Runs a pending rebuild now (perf harness: measure a whole "frame" synchronously).
