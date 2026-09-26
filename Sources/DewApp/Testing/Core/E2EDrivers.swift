@@ -116,6 +116,12 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2ePageView(tabID: String) -> NSView?
   /// Optional: bulk setup (no per-tab settling). `parents[i]` is the index of tab i's parent in the same batch, or nil.
   func e2eCreateTabs(urls: [URL], parents: [Int?], workspaceID: String) async -> [String]
+  /// Optional: bulk "mark as done" (no per-tab settling).
+  func e2eCloseTabs(ids: [String]) async
+  /// Optional: delete a workspace created by a test (keeps profiles comparable across perf runs).
+  func e2eDeleteWorkspace(id: String) async
+  /// Optional: number of live engine browsers the shell currently keeps (suspension policy visibility).
+  func e2eLiveBrowserCount() -> Int?
 }
 
 extension E2EShellDriving {
@@ -126,6 +132,9 @@ extension E2EShellDriving {
   func e2eReloadPersistedWorkspaces() async -> [E2EWorkspaceSnapshot]? { nil }
   func e2ePresentedModalIDs() -> [String] { [] }
   func e2ePageView(tabID: String) -> NSView? { e2eBrowser(tabID: tabID)?.view }
+  func e2eCloseTabs(ids: [String]) async { for id in ids { await e2eCloseTab(id: id) } }
+  func e2eDeleteWorkspace(id: String) async {}
+  func e2eLiveBrowserCount() -> Int? { nil }
   func e2eCreateTabs(urls: [URL], parents: [Int?], workspaceID: String) async -> [String] {
     var ids: [String] = []
     for (i, url) in urls.enumerated() {

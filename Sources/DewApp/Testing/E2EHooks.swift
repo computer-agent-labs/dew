@@ -14,6 +14,27 @@ import DewCore
 @MainActor
 enum E2EHooks {
   private static var runner: E2ERunner?
+  private static var probeTimer: Timer?
+
+  /// Marks "appStateReady" and "firstPageDisplayed" (the active tab's page view is on screen in the main window) by
+  /// polling every 4 ms from launch (common run-loop modes; stops after 30 s). Cheap enough not to skew the launch.
+  private static func startLaunchProbe(appDelegate: AppDelegate, timeline: E2ELaunchTimeline) {
+    let started = Date()
+    let timer = Timer(timeInterval: 0.004, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        if Date().timeIntervalSince(started) > 30 { probeTimer?.invalidate(); return }
+        guard let app = appDelegate.appState else { return }
+        timeline.mark("appStateReady")
+        guard let window = appDelegate.mainWindowController?.window, window.isVisible,
+              let tab = app.library.currentWorkspace?.primaryTab, let view = app.runtime.browser(for: tab)?.view,
+              view.window === window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width > 0 else { return }
+        timeline.mark("firstPageDisplayed")
+        probeTimer?.invalidate()
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    probeTimer = timer
+  }
   private static var observers: [NSObjectProtocol] = []
 
   static func install(options: LaunchOptions, appDelegate: AppDelegate) {
@@ -31,6 +52,7 @@ enum E2EHooks {
         timeline.mark("firstWindowKey")
       }
     })
+    startLaunchProbe(appDelegate: appDelegate, timeline: timeline)
     observers.append(nc.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated {
         timeline.mark("didFinishLaunching")

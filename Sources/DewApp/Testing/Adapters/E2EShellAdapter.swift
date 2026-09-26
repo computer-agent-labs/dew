@@ -108,8 +108,23 @@ final class E2EShellAdapter: E2EShellDriving {
       let parent = i < parents.count ? parents[i].map { made[$0] } : nil
       if let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, createLastTab: parent == nil) { made.append(t) }
     }
-    await settle(0.1)
-    return made.map(\.id.uuidString)
+    return made.map(\.id.uuidString)   // no settling: callers wait for what they need (perf measures the actions alone)
+  }
+
+  func e2eCloseTabs(ids: [String]) async {
+    guard let app else { return }
+    for id in ids { if let t = tab(id) { app.actions.removeTab(t, userInitiated: false, canUndo: false) } }
+  }
+
+  func e2eDeleteWorkspace(id: String) async {
+    guard let app, let ws = workspace(id) else { return }
+    app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false)
+    await settle(0.05)
+  }
+
+  func e2eLiveBrowserCount() -> Int? {
+    guard let library else { return nil }
+    return library.allTabs.filter { app?.runtime.browser(for: $0) != nil }.count
   }
 
   func e2eSelectTab(id: String) async {
