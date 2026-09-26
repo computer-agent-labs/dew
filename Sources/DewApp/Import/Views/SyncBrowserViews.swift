@@ -38,13 +38,13 @@ struct MigrateBrowserView: View {
       switch flow.stage {
       case .chooseBrowser:
         chooser
-      case .confirm, .importing:
+      case .confirm, .importing, .finished:
         confirm
       case .extensions:
         ImportExtensionsOfferView(importer: importer, flow: flow)
       }
     }
-    .frame(maxWidth: flow.stage == .confirm || flow.stage == .importing ? 385 : nil)
+    .frame(maxWidth: flow.stage == .chooseBrowser || flow.stage == .extensions ? nil : 385)
     .animationWrapper(.easeInOut(duration: 0.2), value: flow.stage)
   }
 
@@ -147,6 +147,20 @@ struct MigrateBrowserView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .smoothCornerRadius(10)
+
+      if let error = flow.errorMessage, !importing {
+        VStack(spacing: 8) {
+          Text(error)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+          if flow.needsFullDiskAccess {
+            Button("Open System Settings") { importer.openFullDiskAccessSettings() }
+              .buttonStyle(.simple(theme.accent, slim: true))
+          }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 5)
+      }
 
       if importing {
         VStack(alignment: .leading, spacing: 5) {
