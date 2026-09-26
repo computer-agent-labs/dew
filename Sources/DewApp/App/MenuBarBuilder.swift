@@ -1,0 +1,189 @@
+import AppKit
+import DewCore
+
+/// Renders `MenuBarModel` into `NSApp.mainMenu`. Command items run through
+/// `CommandEnvironment.performMenuCommand`; `system` placeholders expand to the standard AppKit items (text editing,
+/// Services, Window). Rebuilt whenever the shortcut mapping changes (`ShortcutStore.revision`).
+@MainActor
+final class MenuBarBuilder: NSObject {
+  let env: CommandEnvironment
+  /// Target for the app's own items (Find…, Import).
+  weak var appTarget: AppDelegate?
+
+  init(env: CommandEnvironment, appTarget: AppDelegate) {
+    self.env = env
+    self.appTarget = appTarget
+  }
+
+  /// Installs the menu and keeps it in sync with remaps.
+  func install() {
+    NSApp.mainMenu = build()
+    observeRevision()
+  }
+
+  private func observeRevision() {
+    withObservationTracking { _ = env.shortcuts.revision } onChange: { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          NSApp.mainMenu = self.build()
+          self.observeRevision()
+        }
+      }
+    }
+  }
+
+  func build() -> NSMenu {
+    let main = NSMenu()
+    for menu in env.menuBarModel().menus {
+      let item = NSMenuItem()
+      let submenu = NSMenu(title: menu.title)
+      for entry in menu.items { add(entry, to: submenu) }
+      if menu.title == "File" {
+        // One-time import of the SigmaOS library.
+        submenu.addItem(.separator())
+        let importItem = submenu.addItem(withTitle: "Import from SigmaOS…", action: #selector(AppDelegate.importFromSigmaOS(_:)), keyEquivalent: "")
+        importItem.target = appTarget
+      }
+      item.submenu = submenu
+      main.addItem(item)
+      switch menu.title {
+      case "Window": NSApp.windowsMenu = submenu
+      case "Help": NSApp.helpMenu = submenu
+      default: break
+      }
+    }
+    return main
+  }
+
+  private func add(_ entry: MenuBarModel.Item, to menu: NSMenu) {
+    switch entry.kind {
+    case .separator:
+      menu.addItem(.separator())
+    case .command(let id):
+      let item = NSMenuItem(title: entry.title, action: #selector(runCommand(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = id.rawValue
+      apply(entry.shortcut, to: item, installKey: !entry.handledByPipeline)
+      menu.addItem(item)
+    case .standardAction(let selector):
+      let item = NSMenuItem(title: entry.title, action: NSSelectorFromString(selector), keyEquivalent: "")
+      apply(entry.shortcut, to: item, installKey: !entry.handledByPipeline)
+      menu.addItem(item)
+    case .system(let name):
+      addSystem(name, entry: entry, to: menu)
+    }
+  }
+
+  private func apply(_ shortcut: Shortcut?, to item: NSMenuItem, installKey: Bool) {
+    guard installKey, let shortcut, !shortcut.isFake else { return }
+    item.keyEquivalent = String(shortcut.key.character).lowercased()
+    var mask: NSEvent.ModifierFlags = []
+    if shortcut.modifiers.contains(.command) { mask.insert(.command) }
+    if shortcut.modifiers.contains(.shift) { mask.insert(.shift) }
+    if shortcut.modifiers.contains(.option) { mask.insert(.option) }
+    if shortcut.modifiers.contains(.control) { mask.insert(.control) }
+    if shortcut.modifiers.contains(.function) { mask.insert(.function) }
+    item.keyEquivalentModifierMask = mask
+  }
+
+  @objc private func runCommand(_ sender: NSMenuItem) {
+    guard let raw = sender.representedObject as? String else { return }
+    let id = CommandID(rawValue: raw)
+    let event = NSApp.currentEvent
+    env.performMenuCommand(id, keyEvent: event?.type == .keyDown ? event.map(KeyEvent.init) : nil)
+  }
+
+  // MARK: System groups
+
+  private func addSystem(_ name: String, entry: MenuBarModel.Item, to menu: NSMenu) {
+    func item(_ title: String, _ action: Selector?, _ key: String = "", _ mask: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) {
+      let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+      if !key.isEmpty { i.keyEquivalentModifierMask = mask }
+      i.target = target
+    }
+    func submenu(_ title: String, _ items: [(String, Selector, String, NSEvent.ModifierFlags)]) {
+      let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      let sub = NSMenu(title: title)
+      for (t, action, key, mask) in items {
+        let i = sub.addItem(withTitle: t, action: action, keyEquivalent: key)
+        if !key.isEmpty { i.keyEquivalentModifierMask = mask }
+      }
+      parent.submenu = sub
+      menu.addItem(parent)
+    }
+    switch name {
+    case "about":
+      item(entry.title, #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+    case "services":
+      let parent = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+      let services = NSMenu(title: entry.title)
+      parent.submenu = services
+      NSApp.servicesMenu = services
+      menu.addItem(parent)
+    case "hide":
+      item(entry.title, #selector(NSApplication.hide(_:)), "h")
+    case "hideOthers":
+      item(entry.title, #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+    case "showAll":
+      item(entry.title, #selector(NSApplication.unhideAllApplications(_:)))
+    case "quit":
+      // ⌘Q is the pipeline's (hold / double-tap); a real key equivalent would bypass it.
+      item(entry.title, #selector(NSApplication.terminate(_:)))
+    case "undoRedo":
+      item("Undo", Selector(("undo:")), "z")
+      item("Redo", Selector(("redo:")), "z", [.command, .shift])
+    case "pasteboard":
+      item("Cut", #selector(NSText.cut(_:)), "x")
+      item("Copy", #selector(NSText.copy(_:)), "c")
+      item("Paste", #selector(NSText.paste(_:)), "v")
+    case "find":
+      let parent = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+      let sub = NSMenu(title: "Find")
+      for (title, action, key, mask) in [("Find…", #selector(AppDelegate.findInPage(_:)), "f", NSEvent.ModifierFlags.command),
+                                         ("Find Next", #selector(AppDelegate.findNext(_:)), "g", .command),
+                                         ("Find Previous", #selector(AppDelegate.findPrevious(_:)), "g", [.command, .shift])] {
+        let i = sub.addItem(withTitle: title, action: action, keyEquivalent: key)
+        i.keyEquivalentModifierMask = mask
+        i.target = appTarget
+      }
+      parent.submenu = sub
+      menu.addItem(parent)
+    case "spelling":
+      submenu(entry.title, [
+        ("Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), ":", .command),
+        ("Check Document Now", #selector(NSText.checkSpelling(_:)), "", []),
+        ("Check Spelling While Typing", #selector(NSTextView.toggleContinuousSpellChecking(_:)), "", []),
+        ("Check Grammar With Spelling", #selector(NSTextView.toggleGrammarChecking(_:)), "", []),
+        ("Correct Spelling Automatically", #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)), "", []),
+      ])
+    case "substitutions":
+      submenu(entry.title, [
+        ("Show Substitutions", #selector(NSTextView.orderFrontSubstitutionsPanel(_:)), "", []),
+        ("Smart Copy/Paste", #selector(NSTextView.toggleSmartInsertDelete(_:)), "", []),
+        ("Smart Quotes", #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)), "", []),
+        ("Smart Dashes", #selector(NSTextView.toggleAutomaticDashSubstitution(_:)), "", []),
+        ("Smart Links", #selector(NSTextView.toggleAutomaticLinkDetection(_:)), "", []),
+        ("Text Replacement", #selector(NSTextView.toggleAutomaticTextReplacement(_:)), "", []),
+      ])
+    case "transformations":
+      submenu(entry.title, [
+        ("Make Upper Case", #selector(NSResponder.uppercaseWord(_:)), "", []),
+        ("Make Lower Case", #selector(NSResponder.lowercaseWord(_:)), "", []),
+        ("Capitalize", #selector(NSResponder.capitalizeWord(_:)), "", []),
+      ])
+    case "speech":
+      submenu(entry.title, [
+        ("Start Speaking", #selector(NSTextView.startSpeaking(_:)), "", []),
+        ("Stop Speaking", #selector(NSTextView.stopSpeaking(_:)), "", []),
+      ])
+    case "window":
+      item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
+      item("Zoom", #selector(NSWindow.performZoom(_:)))
+      menu.addItem(.separator())
+      item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+    default:
+      item(entry.title, nil)
+    }
+  }
+}

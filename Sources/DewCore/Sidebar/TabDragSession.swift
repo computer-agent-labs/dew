@@ -82,7 +82,7 @@ public final class TabDragSession {
     guard draggedPosition != new else { return false }
     let haptic = draggedPosition.map { $0.tab === tab || $0.above == above } ?? true
     draggedPosition = new
-    hoveredTarget = nil
+    if hoveredTarget != nil { hoveredTarget = nil }
     return haptic
   }
 

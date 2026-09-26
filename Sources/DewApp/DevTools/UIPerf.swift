@@ -21,7 +21,11 @@ enum UIPerf {
     report["tabCount"] = ws.tabs.count
     report["parents"] = ws.tabs.filter { !$0.childTabs.isEmpty }.count
     report["rows"] = tabList.rows.count
+    #if DEBUG
     report["build"] = "Debug"
+    #else
+    report["build"] = "Release"
+    #endif
 
     // 1. Row build
     var build: [Double] = []
@@ -38,6 +42,7 @@ enum UIPerf {
     tabList.recordTimings = true
     tabList.resetTimings()
     app.dragController.beginTabDrag(dragged)
+    let layouts0 = SidebarCellCounters.layouts, configures0 = SidebarCellCounters.configures
     var frames: [Double] = []
     var handles: [Double] = []
     let targets = Array(ws.primaryTabs.filter { $0 !== dragged && !$0.isSubTab }.prefix(200))
@@ -59,6 +64,8 @@ enum UIPerf {
       frames.append((CACurrentMediaTime() - t) * 1000)
       if i % 20 == 0 { try? await Task.sleep(for: .milliseconds(1)) }
     }
+    report["dragCellLayoutsPerFrame"] = Double(SidebarCellCounters.layouts - layouts0) / Double(max(1, frames.count))
+    report["dragCellConfiguresPerFrame"] = Double(SidebarCellCounters.configures - configures0) / Double(max(1, frames.count))
     app.dragController.finish()
     report["dragEventHandleMs"] = stats(handles)
     report["dragFrameMs"] = stats(frames)
@@ -68,6 +75,7 @@ enum UIPerf {
 
     // 3. Scroll steps
     var scroll: [Double] = []
+    let scrollLayouts0 = SidebarCellCounters.layouts
     if let clip = table.enclosingScrollView?.contentView {
       let maxY = max(0, table.bounds.height - clip.bounds.height)
       var y: CGFloat = 0
@@ -83,6 +91,7 @@ enum UIPerf {
       clip.scroll(to: .zero)
     }
     report["scrollStepMs"] = stats(scroll)
+    report["scrollCellLayoutsPerStep"] = Double(SidebarCellCounters.layouts - scrollLayouts0) / Double(max(1, scroll.count))
 
     // 4. Tab switch
     var switches: [Double] = []
@@ -137,7 +146,8 @@ enum UIPerf {
     }
     // Full path with posted NSEvents (SwiftUI gesture start → local monitor → drop): move the first top-level page
     // below the third one.
-    let tops4 = ws.primaryTabs.filter { !$0.isSubTab }
+    // Childless mover so the projection doesn't hide rows and shift the precomputed target point.
+    let tops4 = ws.primaryTabs.filter { !$0.isSubTab && $0.childTabs.isEmpty }
     if tops4.count > 3, let from = app.dragController.rowFrame(tabID: tops4[0].id), let to = app.dragController.rowFrame(tabID: tops4[2].id) {
       let mover = tops4[0], anchor = tops4[2]
       await app.dragController.postDrag(from: CGPoint(x: from.midX - 40, y: from.midY),

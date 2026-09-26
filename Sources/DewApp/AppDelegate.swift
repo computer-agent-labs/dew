@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import DewCore
 import SwiftUI
 
@@ -12,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private(set) var mainWindowController: MainWindowController?
   private var pendingURLs: [URL] = []
   private var lastQuitRequest: Date?
+  private(set) var commandSystem: CommandSystem?
+  private var menuBar: MenuBarBuilder?
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
     self.engine = engine
@@ -25,17 +28,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
-    NSApp.mainMenu = MainMenuBuilder.build(target: self)
     do {
-      let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: "com.dewbrowser.macos.profile.\(abs($0.path.hashValue))") } ?? .standard
+      let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
       let app = try AppState(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
       appState = app
+      let commands = installCommandSystem(app: app)
       app.start()
       let controller = MainWindowController(app: app)
       mainWindowController = controller
       app.dragController.window = controller.window
       if let window = controller.window { app.edgeReveal.install(on: window) }
       app.commandHold.install()
+      commands.install(mainWindow: controller.window)
       controller.showAndRestoreFullScreen()
       NSApp.activate()
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
@@ -53,7 +57,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  /// Command registry + keyboard pipeline + Lazy Search (command-bar track), wired to this app's state.
+  private func installCommandSystem(app: AppState) -> CommandSystem {
+    let commands = CommandSystem(context: app, userDataDirectory: options.resolvedUserDataDirectory,
+                                 networkSuggestions: !options.mockEngine)
+    commandSystem = commands
+    app.commandSystem = commands
+    let env = commands.env
+    commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
+    commands.resolver.webArea = { [weak app] responder in app?.webArea(containing: responder) }
+    app.focus.shortcutModeProvider = { [weak env] in env?.currentShortcutMode ?? .preferDew }
+    app.keyEventHandler = { [weak commands] event, isPreDispatch in
+      commands?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false
+    }
+    app.openCommandBar = { [weak env] request in
+      guard let env else { return }
+      switch request.mode {
+      case .search: env.presentLazySearch()
+      case .newPage(let inSide): env.presentLazySearch(inSide: inSide, createLastTab: true)
+      case .editURL(let tabID): env.editTabURL(tabID)
+      }
+    }
+    let menu = MenuBarBuilder(env: env, appTarget: self)
+    menu.install()
+    menuBar = menu
+    return commands
+  }
+
+  /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).
+  static func defaultsSuiteName(forProfile directory: URL) -> String {
+    let digest = SHA256.hash(data: Data(directory.standardizedFileURL.path.utf8))
+    return "com.dewbrowser.macos.profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+  }
+
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // With the command system installed, ⌘Q hold / double-tap is the keyboard pipeline's (it calls terminate once
+    // confirmed); this fallback guard only runs without it.
+    guard commandSystem == nil else { return .terminateNow }
     guard let app = appState, app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? true else { return .terminateNow }
     // Hold or double-tap ⌘Q: the first request shows "Quitting Dew?", a second within 1 s quits.
     if let last = lastQuitRequest, Date().timeIntervalSince(last) < 1.0 { return .terminateNow }
@@ -109,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   // MARK: Menu actions (first-responder chain fallbacks)
 
-  @objc func newPage(_ sender: Any?) { appState?.newPage() }
+  @objc func newPage(_ sender: Any?) { appState?.actions.newPage() }
   @objc func newWorkspace(_ sender: Any?) { appState?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
   @objc func closePage(_ sender: Any?) {
     guard let app = appState, let tab = app.focusedTab else { return }
@@ -158,104 +198,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let app = appState else { return }
     app.rightPanel.sideViewType = .extensions
     app.rightPanel.showing = true
-  }
-}
-
-/// Menu bar: App (About, Preferences, Hide, Quit), File (New Page ⌘T, New Workspace ⌘N,
-/// Close Page ⌘W), standard Edit (so copy/paste work in pages and fields) with Paste and Match Style and Find,
-/// View (sidebar, split screen, full screen), Window, Help.
-@MainActor
-enum MainMenuBuilder {
-  static func build(target: AppDelegate) -> NSMenu {
-    let main = NSMenu()
-
-    let appItem = NSMenuItem()
-    let appMenu = NSMenu(title: "Dew")
-    appMenu.addItem(withTitle: "About Dew", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-    appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "Preferences…", action: nil, keyEquivalent: ",")
-    appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "Hide Dew", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-    let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
-    hideOthers.keyEquivalentModifierMask = [.command, .option]
-    appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
-    appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "Quit Dew", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    appItem.submenu = appMenu
-    main.addItem(appItem)
-
-    let fileItem = NSMenuItem()
-    let file = NSMenu(title: "File")
-    item(file, "New Page", #selector(AppDelegate.newPage(_:)), "t", target: target)
-    item(file, "New Workspace", #selector(AppDelegate.newWorkspace(_:)), "n", target: target)
-    file.addItem(.separator())
-    item(file, "Close Page", #selector(AppDelegate.closePage(_:)), "w", target: target)
-    file.addItem(.separator())
-    item(file, "Import from SigmaOS…", #selector(AppDelegate.importFromSigmaOS(_:)), "", target: target)
-    fileItem.submenu = file
-    main.addItem(fileItem)
-
-    let editItem = NSMenuItem()
-    let edit = NSMenu(title: "Edit")
-    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-    let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
-    redo.keyEquivalentModifierMask = [.command, .shift]
-    edit.addItem(.separator())
-    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-    let pasteMatch = edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
-    pasteMatch.keyEquivalentModifierMask = [.command, .option, .shift]
-    let pastePlain = edit.addItem(withTitle: "Paste without formatting", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
-    pastePlain.keyEquivalentModifierMask = [.command, .shift]
-    edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
-    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    edit.addItem(.separator())
-    let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
-    let find = NSMenu(title: "Find")
-    item(find, "Find…", #selector(AppDelegate.findInPage(_:)), "f", target: target)
-    item(find, "Find Next", #selector(AppDelegate.findNext(_:)), "g", target: target)
-    let prev = item(find, "Find Previous", #selector(AppDelegate.findPrevious(_:)), "g", target: target)
-    prev.keyEquivalentModifierMask = [.command, .shift]
-    findItem.submenu = find
-    edit.addItem(findItem)
-    editItem.submenu = edit
-    main.addItem(editItem)
-
-    let viewItem = NSMenuItem()
-    let view = NSMenu(title: "View")
-    item(view, "Toggle Sidebar", #selector(AppDelegate.toggleSidebar(_:)), "", target: target)
-    item(view, "Toggle Split Screen", #selector(AppDelegate.toggleSplitScreen(_:)), "", target: target)
-    item(view, "Reload Page", #selector(AppDelegate.reloadPage(_:)), "r", target: target)
-    view.addItem(.separator())
-    item(view, "Downloads", #selector(AppDelegate.showDownloads(_:)), "", target: target)
-    item(view, "Extensions", #selector(AppDelegate.showExtensions(_:)), "", target: target)
-    view.addItem(.separator())
-    let fs = item(view, "Enter Full Screen", #selector(AppDelegate.toggleFullScreenWindow(_:)), "f", target: target)
-    fs.keyEquivalentModifierMask = [.command, .control]
-    viewItem.submenu = view
-    main.addItem(viewItem)
-
-    let windowItem = NSMenuItem()
-    let window = NSMenu(title: "Window")
-    window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-    window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-    windowItem.submenu = window
-    main.addItem(windowItem)
-    NSApp.windowsMenu = window
-
-    let helpItem = NSMenuItem()
-    let help = NSMenu(title: "Help")
-    helpItem.submenu = help
-    main.addItem(helpItem)
-    NSApp.helpMenu = help
-    return main
-  }
-
-  @discardableResult
-  private static func item(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, target: AnyObject) -> NSMenuItem {
-    let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
-    i.target = target
-    return i
   }
 }

@@ -161,7 +161,7 @@ final class EdgeRevealController {
 extension AppState {
   /// Pages covered by the revealed floating sidebar or a modal don't get hover events (old `_ignoresMouseMoveEvents`).
   func updateMouseShield() {
-    let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || modals.current != nil
+    let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
       runtime.browser(for: tab)?.setIgnoresMouseMoves(covered)
     }

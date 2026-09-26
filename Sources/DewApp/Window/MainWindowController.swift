@@ -110,6 +110,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 /// Main window subclass: Esc must not leave full screen (old `.onExitCommand {}` on MainView).
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
+
+  /// Edit ▸ Undo / ⌘Z: text views and web content earlier in the responder chain keep their own undo; past them the
+  /// action must reach `AppDelegate.undo(_:)` (Dew undo stack) instead of NSWindow's empty undo manager.
+  override func responds(to aSelector: Selector!) -> Bool {
+    if aSelector == Selector(("undo:")) || aSelector == Selector(("redo:")) { return false }
+    return super.responds(to: aSelector)
+  }
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
 

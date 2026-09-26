@@ -213,6 +213,9 @@ public struct TagRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var name: String
   public var color: String
   public var sortKey: Double
+  public init(id: String, name: String, color: String, sortKey: Double) {
+    self.id = id; self.name = name; self.color = color; self.sortKey = sortKey
+  }
 }
 
 public struct HistoryItemTagRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {

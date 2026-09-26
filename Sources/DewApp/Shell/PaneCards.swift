@@ -63,7 +63,9 @@ struct SidePaneCard: View {
       ZStack {
         switch app.rightPanel.sideViewType {
         case .downloadManager: DownloadsSideView()
-        case .extensions: ExtensionsSideView()
+        case .extensions: ExtensionsManagerSlot()
+        case .cheatSheet:
+          if let commands = app.commandSystem { commands.cheatSheetView() } else { SplitScreenHomeView() }
         default: SplitScreenHomeView()
         }
         if isOverlay { SplitScreenDropTargets(hole: hole) }
@@ -119,6 +121,8 @@ struct BrowserHostView: NSViewRepresentable {
   let runtime: TabRuntime
   let contentFrame: CGRect
   let cornerRadius: CGFloat
+  /// The mini-window's host: the only one that shows a popped-out page (the main pane never re-claims it).
+  var isMiniWindow = false
 
   func makeNSView(context: Context) -> BrowserContainerView {
     BrowserContainerView()
@@ -126,15 +130,20 @@ struct BrowserHostView: NSViewRepresentable {
 
   func updateNSView(_ view: BrowserContainerView, context: Context) {
     view.layer?.cornerRadius = cornerRadius
+    if tab.liveState.miniWindowID != nil && !isMiniWindow {
+      view.show(nil, frame: contentFrame)
+      return
+    }
     if let browser = runtime.browser(for: tab) {
       view.show(browser.view, frame: contentFrame)
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
       let runtime = self.runtime, tab = self.tab, frame = contentFrame
+      let isMiniWindow = self.isMiniWindow
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
-          guard let b = runtime.ensureBrowser(for: tab) else { return }
+          guard let b = runtime.ensureBrowser(for: tab), tab.liveState.miniWindowID == nil || isMiniWindow else { return }
           view.show(b.view, frame: frame)
         }
       }
@@ -144,13 +153,17 @@ struct BrowserHostView: NSViewRepresentable {
   static func dismantleNSView(_ view: BrowserContainerView, coordinator: ()) {
     view.hideAll()
   }
+
+  /// Fills the offer; never measure the browser subtree through Auto Layout.
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: BrowserContainerView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
 }
 
-/// Clip container for browser views (layer-clipped so Chromium's compositor layers are rounded too).
+/// Clip container for browser views (layer-clipped so Chromium's compositor layers are rounded too). Holds exactly the
+/// browser being shown: other pages are removed from the container (never hidden via `isHidden` — the engine owns
+/// visibility through `setVisible`, and a view outside any window lets Chromium throttle it).
 final class BrowserContainerView: NSView {
-  private var lru: [NSView] = []
-  private let keep = 6
-
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -164,7 +177,7 @@ final class BrowserContainerView: NSView {
   override var isFlipped: Bool { true }
 
   func show(_ browserView: NSView?, frame: CGRect) {
-    for sub in subviews where sub !== browserView { sub.isHidden = true }
+    for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else { return }
     if browserView.superview !== self {
       browserView.removeFromSuperview()
@@ -172,17 +185,9 @@ final class BrowserContainerView: NSView {
     }
     browserView.autoresizingMask = []
     if browserView.frame != frame { browserView.frame = frame }
-    browserView.isHidden = false
-    lru.removeAll { $0 === browserView }
-    lru.append(browserView)
-    while lru.count > keep {
-      let old = lru.removeFirst()
-      if old.superview === self && old.isHidden { old.removeFromSuperview() }
-    }
-    lru.removeAll { $0.superview !== self }
   }
 
   func hideAll() {
-    for sub in subviews { sub.isHidden = true }
+    for sub in subviews { sub.removeFromSuperview() }
   }
 }

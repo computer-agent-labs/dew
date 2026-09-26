@@ -1,0 +1,517 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// `CommandContext` conformance (command-bar track's protocol): value snapshots of the live model, actions routed to
+/// `BrowserActions` / `TabRuntime` / shell state. History comes from the in-memory `HistoryIndex` (O(1) reads).
+extension AppState: CommandContext {
+  // MARK: State: workspaces & tabs
+
+  var workspaces: [WorkspaceSummary] { library.workspaces.map(summary(of:)) }
+
+  var archivedWorkspaces: [WorkspaceSummary] {
+    library.archivedWorkspaces
+      .sorted { ($0.archivedTimestamp ?? .distantPast) > ($1.archivedTimestamp ?? .distantPast) }
+      .map(summary(of:))
+  }
+
+  var currentWorkspaceID: UUID? { library.currentWorkspace?.id }
+
+  /// Tabs of the open workspaces, then of archived ones (the Archived Workspaces modal reads them through
+  /// `tabs(inWorkspace:)`; Lazy Search only offers tabs of visible workspaces).
+  var tabs: [TabSummary] {
+    (library.allTabs + library.archivedWorkspaces.flatMap(\.tabs)).map(summary(of:))
+  }
+
+  var recentlyClosedTabs: [TabSummary] {
+    actions.recentlyClosed.filter { $0.liveState.pendingDeletion && $0.workspace?.tabs.contains($0) != true }.map(summary(of:))
+  }
+
+  func tab(_ id: UUID) -> TabSummary? { findTab(id).map(summary(of:)) }
+
+  var primaryTabID: UUID? { currentWorkspace?.primaryTab?.id }
+  var secondaryTabID: UUID? { currentWorkspace?.secondaryTab?.id }
+
+  var miniWindowTabID: UUID? {
+    guard let key = NSApp.keyWindow, !(key is MainWindow) else { return nil }
+    return effects.miniWindows.tabID(for: key)
+  }
+
+  var selectedTabIDs: [UUID] {
+    get { currentWorkspace?.liveState.selection.map(\.id) ?? [] }
+    set {
+      guard let ws = currentWorkspace else { return }
+      ws.liveState.selection = newValue.compactMap { id in ws.tabs.first { $0.id == id } }
+    }
+  }
+
+  var hoveredTabID: UUID? { currentWorkspace?.liveState.hoveringTab?.id }
+
+  // MARK: State: focus & chrome
+
+  var focusedArea: FocusArea {
+    switch currentWorkspace?.liveState.focusedOn ?? .primary {
+    case .primary: return .primary
+    case .secondary: return .secondary
+    case .app: return .app
+    }
+  }
+
+  var isEditableFocused: Bool { focusedTab?.liveState.isEditableFocused ?? false }
+  var focusedPageHost: String? { focusedTab?.url?.host() }
+
+  var chrome: ChromeState {
+    ChromeState(leftPanelShowing: layout.showLeftPanel, leftPanelFloating: layout.leftPanelFloatingEnabled,
+                rightPanelShowing: rightPanel.showing, sideView: sideViewKind, topBarShowing: layout.currentShowTopBar,
+                focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
+  }
+
+  private var sideViewKind: SideViewKind? {
+    guard rightPanel.showing else { return nil }
+    switch rightPanel.sideViewType {
+    case .cheatSheet: return .cheatSheet
+    case .extensions: return .extensions
+    case .downloadManager: return .downloadManager
+    case .assistant: return .assistant
+    default: return nil
+    }
+  }
+
+  // MARK: State: data
+
+  func historyEntries() -> [HistoryEntry] { historyIndex.entries }
+
+  func historyVisits() -> [HistoryVisitEntry] { (try? HistoryStore.recentVisits(in: database)) ?? [] }
+
+  func workspaceTopHits(_ workspaceID: UUID) -> [HistoryEntry] { historyIndex.workspaceTopHits(workspaceID) }
+
+  var activeExtensions: [ExtensionSummary] {
+    engine.extensions.installed.filter(\.isEnabled).map { ExtensionSummary(id: $0.id, name: $0.name, hasPopup: $0.hasPopup) }
+  }
+
+  // MARK: Actions: pages
+
+  @discardableResult
+  func createTab(url: URL, options: TabOpenOptions) -> UUID? {
+    let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
+    let parent = options.parentID.flatMap(findTab)
+    guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
+                                      parent: parent, createLastTab: options.createLast) else { return nil }
+    if options.switchToTab { refreshDisplayedTabs() }
+    return tab.id
+  }
+
+  func navigate(tabID: UUID, to url: URL) {
+    guard let tab = findTab(tabID) else { return }
+    runtime.navigate(tab, to: url)
+  }
+
+  @discardableResult
+  func newPage(inSide: Bool) -> UUID? {
+    let id = actions.newPage(inSide: inSide, openCommandBar: false)?.id
+    refreshDisplayedTabs(immediately: true)
+    return id
+  }
+
+  func goToTab(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    if let ws = tab.workspace, ws.archivedTimestamp != nil {
+      // A page of an archived workspace: open a copy here rather than jumping into the archive.
+      if let url = tab.url { actions.createTab(in: currentWorkspace, url: url, switchToTab: true, createLastTab: true) }
+      return
+    }
+    actions.goToTab(tab)
+  }
+
+  func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool) {
+    guard let tab = findTab(tabID), let url = tab.url else { return }
+    actions.createTab(in: tab.workspace, url: url, switchToTab: switchToTab, displayInSideView: inSide,
+                      overriddenTitle: tab.overriddenTitle, belowTab: inSide == tab.displayInSideView ? tab : nil, title: tab.title ?? "")
+  }
+
+  func toggleTabInSideView(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    actions.toggleTabInSideView(tab)
+  }
+
+  func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {
+    guard let tab = findTab(tabID) else { return }
+    actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+  }
+
+  func renameTab(_ tabID: UUID, title: String) {
+    guard let tab = findTab(tabID) else { return }
+    actions.renameTab(tab, as: title)
+  }
+
+  func setTabLocked(_ tabIDs: [UUID], locked: Bool) {
+    let tabs = tabIDs.compactMap(findTab)
+    if tabs.count == 1, let tab = tabs.first {
+      if tab.locked != locked { actions.toggleLock(tab) }
+    } else {
+      actions.lockTabs(tabs, locked: locked)
+    }
+  }
+
+  func editLockedURL(_ tabID: UUID, urlString: String) {
+    guard let tab = findTab(tabID), let url = URL(string: urlString) else { return }
+    tab.lockedURL = url
+  }
+
+  func goBackToLockedURL(_ tabIDs: [UUID]) {
+    for tab in tabIDs.compactMap(findTab) {
+      if let url = actions.resetToLockedURL(tab) { runtime.navigate(tab, to: url) }
+    }
+  }
+
+  func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
+    guard let tab = findTab(tabID), let ws = library.workspace(withID: workspaceID) else { return }
+    actions.moveTab(tab, to: ws, stackUndo: stackUndo)
+  }
+
+  func moveTabUp(_ tabID: UUID) { findTab(tabID).map { actions.moveTabUp($0) } }
+  func moveTabDown(_ tabID: UUID) { findTab(tabID).map { actions.moveTabDown($0) } }
+  func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
+  func removeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.removeSubtab($0) } }
+  func goToNextTab(primary: Bool) { actions.goToNextTab(primary: primary) }
+  func goToPreviousTab(primary: Bool) { actions.goToPreviousTab(primary: primary) }
+  func goToPreviousLastAccessedTab(from tabID: UUID) { findTab(tabID).map { actions.goToPreviousLastAccessedTab(from: $0) } }
+  func goToNextLastAccessedTab(from tabID: UUID) { findTab(tabID).map { actions.goToNextLastAccessedTab(from: $0) } }
+
+  func freeTabs(inWorkspaces workspaceIDs: [UUID]) {
+    for ws in workspaceIDs.compactMap({ library.workspace(withID: $0) }) {
+      for tab in ws.tabs where tab.liveState.miniWindowID == nil && !runtime.visibleTabIDs.contains(tab.id) {
+        effects.unload(tab)
+      }
+    }
+  }
+
+  // MARK: Actions: web content
+
+  func reload(_ tabID: UUID, ignoringCache: Bool) { findTab(tabID).map { runtime.reload($0, ignoringCache: ignoringCache) } }
+  func goBack(_ tabID: UUID) { findTab(tabID).map { runtime.goBack($0) } }
+  func goForward(_ tabID: UUID) { findTab(tabID).map { runtime.goForward($0) } }
+
+  func startFind(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    if tab.liveState.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { tab.liveState.findQuery = s }
+    tab.liveState.isFinding = true
+  }
+
+  func zoom(_ tabID: UUID, _ action: ZoomAction) {
+    guard let tab = findTab(tabID), let browser = runtime.browser(for: tab) else { return }
+    // Page zoom ±10 % within 50–300 % (Chromium level = log(factor) / log(1.2)); "text zoom" has no Chromium
+    // equivalent and maps to page zoom.
+    let factor = pow(1.2, browser.state.zoomLevel)
+    let newFactor: Double
+    switch action {
+    case .zoomIn, .textIn: newFactor = min(3, factor + 0.1)
+    case .zoomOut, .textOut: newFactor = max(0.5, factor - 0.1)
+    case .reset: newFactor = 1
+    }
+    browser.setZoomLevel(log(newFactor) / log(1.2))
+  }
+
+  func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
+  func togglePictureInPicture(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.togglePictureInPicture() }
+  func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevTools() }
+  func printPage(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.printPage() }
+
+  func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
+    guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) else { return }
+    Task { @MainActor in _ = try? await browser.evaluateJavaScript(script, userGesture: true) }
+  }
+
+  // MARK: Actions: workspaces
+
+  @discardableResult
+  func createWorkspace(title: String, icon: String, isPrivate: Bool, switchTo: Bool) -> UUID? {
+    let ws = actions.createWorkspace(title: title, icon: icon, isPrivate: isPrivate, closesWhenEmpty: isPrivate, goTo: switchTo, editTitle: title.isEmpty)
+    return ws.id
+  }
+
+  @discardableResult
+  func openQuick() -> UUID? {
+    let id = actions.openQuick()?.id
+    refreshDisplayedTabs(immediately: true)
+    return id
+  }
+
+  func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) {
+    guard let ws = library.workspace(withID: workspaceID) else { return }
+    if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }
+    if !layout.showLeftPanel { withAnimation(.fastSnap) { layout.showLeftPanel = true } }
+    ws.liveState.editingAttribute = WorkspaceLiveState.EditingAttribute(rawValue: attribute.rawValue)
+  }
+
+  func goToWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.goToWorkspace($0) } }
+  func goToNextWorkspace() { actions.goToNextWorkspace() }
+  func goToPreviousWorkspace() { actions.goToPreviousWorkspace() }
+  func goToLastAccessedWorkspace() { actions.goToLastAccessedWorkspace() }
+  func moveWorkspaceUp(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.moveWorkspaceUp($0) } }
+  func moveWorkspaceDown(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.moveWorkspaceDown($0) } }
+  func archiveWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.archiveWorkspace($0) } }
+
+  func unarchiveWorkspace(_ workspaceID: UUID) {
+    guard let ws = library.archivedWorkspaces.first(where: { $0.id == workspaceID }) else { return }
+    actions.unarchiveWorkspace(ws)
+  }
+
+  func deleteWorkspace(_ workspaceID: UUID, undoable: Bool) {
+    guard let ws = library.workspace(withID: workspaceID) ?? library.archivedWorkspaces.first(where: { $0.id == workspaceID }) else { return }
+    actions.deleteWorkspace(ws, undoable: undoable)
+  }
+
+  func clearWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.clearWorkspace($0) } }
+
+  // MARK: Actions: chrome
+
+  func setLeftPanel(showing: Bool, floating: Bool) {
+    withAnimation(.fastSnap) {
+      layout.leftPanelFloatingEnabled = floating
+      layout.showLeftPanel = showing
+    }
+    updateMouseShield()
+  }
+
+  func toggleSplitScreen() {
+    withAnimation(.fastSnap) {
+      if !rightPanel.showing, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
+      rightPanel.showing.toggle()
+    }
+    refreshDisplayedTabs()
+  }
+
+  func toggleSideView(_ kind: SideViewKind) {
+    let type: SideViewType
+    switch kind {
+    case .cheatSheet: type = .cheatSheet
+    case .extensions: type = .extensions
+    case .downloadManager: type = .downloadManager
+    case .assistant: type = .assistant
+    default: return
+    }
+    withAnimation(.fastSnap) {
+      if rightPanel.showing && rightPanel.sideViewType == type {
+        rightPanel.showing = false
+      } else {
+        rightPanel.sideViewType = type
+        rightPanel.showing = true
+      }
+    }
+    refreshDisplayedTabs()
+  }
+
+  func setFocusMode(_ on: Bool) {
+    withAnimation(.slowSmooth) { _ = focus.setFocusMode(on) }
+  }
+
+  func setTopBarShowing(_ showing: Bool) { withAnimation(.fastSnap) { layout.showTopBar = showing } }
+
+  @discardableResult
+  func setKeyboardFocus(_ area: FocusArea) -> Bool {
+    guard let ws = currentWorkspace else { return false }
+    switch area {
+    case .primary:
+      guard let tab = ws.primaryTab, let browser = runtime.browser(for: tab) else { return false }
+      ws.liveState.focusedOn = .primary
+      runtime.activate(tab)
+      browser.focusContent()
+    case .secondary:
+      guard let tab = ws.secondaryTab, splitScreenShowsSideTab, let browser = runtime.browser(for: tab) else { return false }
+      ws.liveState.focusedOn = .secondary
+      runtime.activate(tab)
+      browser.focusContent()
+    case .app:
+      ws.liveState.focusedOn = .app
+      mainWindow?.makeFirstResponder(nil)
+    }
+    return true
+  }
+
+  func toggleFullScreen() { mainWindow?.toggleFullScreen(nil) }
+
+  func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
+    guard let tab = findTab(tabID) else { return }
+    if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.miniWindows.close(tabID: tab.id) }
+  }
+
+  func showToast(_ toast: ToastRequest) {
+    let role: Toast.IconColorRole
+    switch toast.sentiment {
+    case .negative: role = .failure
+    case .positive: role = .success
+    case .default: role = toast.primary ? .accent : .accentAlt
+    }
+    toasts.post(Toast(id: toast.id ?? UUID().uuidString, title: toast.title, text: toast.subtitle ?? "",
+                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role, sticky: toast.importance == .critical,
+                      showsDismissButton: toast.showDismiss))
+  }
+
+  func terminateApp() { NSApp.terminate(nil) }
+
+  // MARK: Preferences
+
+  func boolPreference(_ key: AppPreference) -> Bool {
+    switch key {
+    case .showLinksOnHover: return preferences.showLinksOnHover
+    case .enableAutomaticPageSuspension: return preferences.enableAutomaticPageSuspension
+    case .enableAutoHideTopbar: return preferences.enableAutoHideTopBar
+    case .enableAnimations: return preferences.enableAnimations
+    case .reduceHints: return preferences.reduceHints
+    case .orderedLockedTabList: return preferences.orderedLockedTabList
+    case .showUrlInTitleBar: return preferences.showURLInTitleBar
+    default: return defaults.object(forKey: key.rawValue) as? Bool ?? Self.defaultBoolPreference(key)
+    }
+  }
+
+  func setBoolPreference(_ key: AppPreference, _ value: Bool) {
+    switch key {
+    case .showLinksOnHover: preferences.showLinksOnHover = value
+    case .enableAutomaticPageSuspension: preferences.enableAutomaticPageSuspension = value
+    case .enableAutoHideTopbar:
+      preferences.enableAutoHideTopBar = value
+      layout.autoHideTopBar = value
+    case .enableAnimations: preferences.enableAnimations = value
+    case .reduceHints: preferences.reduceHints = value
+    case .orderedLockedTabList: preferences.orderedLockedTabList = value
+    case .showUrlInTitleBar: preferences.showURLInTitleBar = value
+    default: defaults.set(value, forKey: key.rawValue)
+    }
+  }
+
+  private static func defaultBoolPreference(_ key: AppPreference) -> Bool {
+    switch key {
+    case .allowThirdPartyCookies, .enableNudges: return true
+    default: return false
+    }
+  }
+
+  var colorScheme: ColorSchemeSetting {
+    get { preferences.colorScheme }
+    set {
+      preferences.colorScheme = newValue
+      updatePalette()
+    }
+  }
+
+  var notificationSetting: WebNotificationSetting {
+    get { defaults.string(forKey: "notificationSetting").flatMap(WebNotificationSetting.init(rawValue:)) ?? .all }
+    set { defaults.set(newValue.rawValue, forKey: "notificationSetting") }
+  }
+
+  // MARK: Optional
+
+  func image(for url: URL) async -> NSImage? {
+    guard ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+    let data: Data?
+    if url.isFileURL {
+      data = try? Data(contentsOf: url)
+    } else {
+      var request = URLRequest(url: url)
+      request.timeoutInterval = 10
+      data = try? await URLSession.shared.data(for: request).0
+    }
+    return data.flatMap { NSImage(data: $0) }
+  }
+
+  /// While a command modal is up the window (not the page) is first responder and pages ignore mouse moves; afterwards
+  /// focus returns to the displayed page.
+  func modalPresentationDidChange(isPresented: Bool) {
+    updateMouseShield()
+    if isPresented {
+      if let window = mainWindow, !(window.firstResponder is NSTextView) { window.makeFirstResponder(nil) }
+    } else {
+      refocusDisplayedPage()
+    }
+  }
+
+  func clearHistory() {
+    Task { @MainActor in
+      try? await history.clear()
+      await historyIndex.reload(from: history)
+    }
+  }
+
+  func toggleExtensionPopup(_ extensionID: String) { extensionsUI?.toggleActionPopup(extensionID) }
+
+  func handlePopup(_ popupID: UUID, action: PopupAction) {
+    guard case .popup(let handle, let sourceID) = modals.current else { return }
+    switch action {
+    case .close:
+      runtime.closePopup(handle)
+      modals.dismissPopup(browserID: handle.id)
+    case .sendToSplitScreen:
+      modals.dismissPopup(browserID: handle.id)
+      runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
+      refreshDisplayedTabs(immediately: true)
+    case .sendToMiniWindow:
+      modals.dismissPopup(browserID: handle.id)
+      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID)) { effects.openMiniWindows(for: [tab]) }
+    }
+    updateMouseShield()
+  }
+
+  func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
+  func insertModeDidChange(_ on: Bool, area: FocusArea) { focus.inInsertMode = on }
+
+  var isShowingUIModal: Bool { modals.current != nil }
+
+  var popupModalTabID: UUID? {
+    if case .popup(let handle, _) = modals.current { return Self.popupModalID(handle.id) }
+    return nil
+  }
+
+  /// Stable pseudo tab id for a popup browser (popups have no model tab until adopted).
+  static func popupModalID(_ id: BrowserID) -> UUID {
+    UUID(uuid: (0x50, 0x4F, 0x50, 0x55, 0, 0, 0x40, 0, 0x80, 0, 0, 0,
+                UInt8(truncatingIfNeeded: id.rawValue >> 24), UInt8(truncatingIfNeeded: id.rawValue >> 16),
+                UInt8(truncatingIfNeeded: id.rawValue >> 8), UInt8(truncatingIfNeeded: id.rawValue)))
+  }
+
+  // MARK: Helpers
+
+  var mainWindow: NSWindow? { NSApp.windows.first { $0 is MainWindow } }
+
+  /// Web area whose browser view contains `responder` (keyboard focus snapshot).
+  func webArea(containing responder: NSResponder) -> FocusArea? {
+    guard var view = responder as? NSView else { return nil }
+    let primary = displayedPrimaryTab.flatMap { runtime.browser(for: $0)?.view }
+    let secondary = displayedSecondaryTab.flatMap { runtime.browser(for: $0)?.view }
+    while true {
+      if let primary, view === primary { return .primary }
+      if let secondary, view === secondary { return .secondary }
+      guard let parent = view.superview else { return nil }
+      view = parent
+    }
+  }
+
+  /// Open tab, or a recently closed one still in limbo.
+  func findTab(_ id: UUID) -> BrowserTab? {
+    library.tab(withID: id) ?? actions.recentlyClosed.first { $0.id == id }
+      ?? library.archivedWorkspaces.lazy.flatMap(\.tabs).first { $0.id == id }
+  }
+
+  private func summary(of ws: Workspace) -> WorkspaceSummary {
+    let iconName: String
+    switch ws.workspaceIcon {
+    case .symbolOrEmoji(let s): iconName = s
+    case .image(_, let fallback), .favicon(_, let fallback): iconName = fallback
+    }
+    return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
+                            isPrivate: ws.isPrivate, closesWhenEmpty: ws.closesWhenEmpty,
+                            archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed, isQuick: ws.isQuick)
+  }
+
+  private func summary(of tab: BrowserTab) -> TabSummary {
+    let entry = historyIndex.entryID(for: tab.url)
+    return TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
+                      overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
+                      parentID: tab.parent?.id, childIDs: tab.childTabs.map(\.id), isLocked: tab.locked, lockedURL: tab.lockedURL,
+                      canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
+                      isAudioMuted: tab.liveState.isMuted, lastAccessed: tab.lastAccessed, isFreshNewPage: tab.isFreshNewPage,
+                      isPendingDeletion: tab.liveState.pendingDeletion, timeDeleted: tab.liveState.timeDeleted,
+                      isPoppedOut: tab.liveState.miniWindowID != nil,
+                      historyEntryID: entry)
+  }
+}

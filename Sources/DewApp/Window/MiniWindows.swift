@@ -17,14 +17,17 @@ final class MiniWindowRegistry {
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
-    let controller = MiniWindowController(tab: tab, app: app, index: index) { [weak self, weak app] in
+    // Mark the tab popped out BEFORE the mini-window renders: the main pane then never re-claims its page view
+    // (BrowserHostView only takes a popped-out page when it is the mini-window's).
+    let id = UUID()
+    tab.liveState.miniWindowID = id
+    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index) { [weak self, weak app] in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
       app?.refreshDisplayedTabs(immediately: true)
     }
     controllers[tab.id] = controller
-    tab.liveState.miniWindowID = controller.id
     controller.showWindow(nil)
   }
 
@@ -33,16 +36,22 @@ final class MiniWindowRegistry {
   }
 
   func isOpen(_ tab: BrowserTab) -> Bool { controllers[tab.id] != nil }
+
+  /// Tab shown by `window` when it is a pop-out mini-window.
+  func tabID(for window: NSWindow) -> UUID? {
+    controllers.first { $0.value.window === window }?.key
+  }
 }
 
 @MainActor
 final class MiniWindowController: NSWindowController, NSWindowDelegate {
-  let id = UUID()
+  let id: UUID
   weak var tab: BrowserTab?
   private let onClose: () -> Void
   private unowned let app: AppState
 
-  init(tab: BrowserTab, app: AppState, index: Int, onClose: @escaping () -> Void) {
+  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, onClose: @escaping () -> Void) {
+    self.id = id
     self.tab = tab
     self.app = app
     self.onClose = onClose
@@ -104,7 +113,8 @@ struct MiniWindowRootView: View {
         Color.staticBackground.opacity(0.6)
         MiniWindowHeaderView(tab: tab, onClose: close)
           .frame(width: proxy.size.width, height: 35)
-        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size), cornerRadius: 8)
+        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size), cornerRadius: 8,
+                        isMiniWindow: true)
           .frame(width: cardFrame.width, height: cardFrame.height)
           .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
           .withElevation(.low)

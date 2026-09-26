@@ -65,7 +65,14 @@ final class E2EShellAdapter: E2EShellDriving {
     return disk.currentWorkspace?.id.uuidString
   }
 
-  func e2ePresentedModalIDs() -> [String] { app?.modals.stack.map(\.id) ?? [] }
+  /// UI-track modals (prompts, popups) then the command system's modal (Lazy Search, alerts, "Quitting Dew?").
+  func e2ePresentedModalIDs() -> [String] {
+    var ids = app?.modals.stack.map(\.id) ?? []
+    if let modal = app?.commandSystem?.env.modals.modal {
+      ids.append(modal == .quitting ? "cmd.Quitting Dew?" : "cmd.\(modal)")
+    }
+    return ids
+  }
 
   // MARK: Setup actions (same use cases as the commands)
 

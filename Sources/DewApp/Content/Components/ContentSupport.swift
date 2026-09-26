@@ -244,5 +244,4 @@ enum ContentAssociated {
 /// Stable addresses used as associated-object keys.
 enum ContentAssociationKeys {
   nonisolated(unsafe) static let wallpaper = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-  nonisolated(unsafe) static let extensions = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 }

@@ -3,8 +3,8 @@ import os
 import DewCore
 import SwiftUI
 
-/// The sidebar's custom drag engine (ported rules): a SwiftUI `DragGesture` (10 pt) only STARTS
-/// the drag; tracking then comes from a local `NSEvent` monitor (`leftMouseDragged` / `leftMouseUp` / Esc) so it
+/// The sidebar's custom drag engine: the row's own 10 pt drag only STARTS the drag;
+/// tracking then comes from a local `NSEvent` monitor (`leftMouseDragged` / `leftMouseUp`) so it
 /// survives row re-creation and continues outside the window. The model is not mutated until mouse-up; the list
 /// renders the projection. Hit-testing: `NSTableView.row(at:)` for rows (O(log n)) + a small frame registry
 /// (workspace tiles, "+", split-screen target). The preview is a borderless non-activating `NSPanel` at
@@ -61,7 +61,9 @@ final class DragController {
   private func installMonitor() {
     if !cursorPushed { NSCursor.closedHand.push(); cursorPushed = true }
     guard monitor == nil else { return }
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
+    // No Esc-cancel: while the button is held AppKit's mouse tracking loop only dequeues mouse
+    // events, so a key press can't reach any monitor until mouse-up anyway.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
       nonisolated(unsafe) let event = event
       let consumed = MainActor.assumeIsolated { self?.process(event) ?? false }
       return consumed ? nil : event
@@ -82,9 +84,6 @@ final class DragController {
       lastMouseUpNumber = event.eventNumber
       handleMouseUp(event)
       return false
-    case .keyDown where event.keyCode == 53: // Esc cancels (safe improvement)
-      finish()
-      return true
     default:
       return false
     }
@@ -118,12 +117,15 @@ final class DragController {
 
     if let session = app.sidebar.tabDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      guard !outside else { session.hoveredTarget = nil; return }
+      guard !outside else {
+        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        return
+      }
       var haptic = false
       if let hit = tabListHit(point) {
         switch hit.row.kind {
         case .tab(let tab, _):
-          session.hoveredTarget = nil
+          if session.hoveredTarget != nil { session.hoveredTarget = nil }
           haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
           let labelFraction = tab.isSubTab && tab !== session.draggingTab
             ? max(0, (hit.localX - Metrics.subTabIndent) / max(1, hit.width - Metrics.subTabIndent))
@@ -136,18 +138,18 @@ final class DragController {
         case .emptyDropArea(let section):
           if session.hoveredTarget != .emptyArea(section) { session.hoveredTarget = .emptyArea(section); haptic = true }
         case .header(let section):
-          session.hoveredTarget = .sectionHeader(section)
+          if session.hoveredTarget != .sectionHeader(section) { session.hoveredTarget = .sectionHeader(section) }
         }
       } else if let target = registryHit(point) {
         if session.hoveredTarget != target {
           if case .splitScreen(let toSide) = target { session.enterSplitScreenTarget(toSide: toSide) } else { session.hoveredTarget = target }
         }
-      } else {
+      } else if session.hoveredTarget != nil {
         session.hoveredTarget = nil
       }
       if haptic { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     } else if let session = app.sidebar.workspaceDrag {
-      session.isOutsideWindow = outside
+      if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       for (id, frame) in app.sidebar.dropFrames.workspaces where frame.contains(point) {
         guard let ws = app.library.workspace(withID: id) else { continue }
         if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) {

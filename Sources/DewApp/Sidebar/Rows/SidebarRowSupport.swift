@@ -248,6 +248,11 @@ struct MiddleClickView: NSViewRepresentable {
   func updateNSView(_ nsView: PassthroughView, context: Context) {
     context.coordinator.action = action
   }
+
+  /// Fills the offer without an Auto Layout measurement per row.
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: PassthroughView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
 }
 
 // MARK: - Text field (`TextFieldThatWorks` + `CustomNSTextField`)

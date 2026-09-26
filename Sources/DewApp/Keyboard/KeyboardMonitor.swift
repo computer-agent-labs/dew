@@ -78,11 +78,18 @@ final class KeyboardMonitor {
     // Monitors run on the main thread; events are boxed to cross the (nominal) isolation boundary.
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
       let box = EventBox(event)
-      return MainActor.assumeIsolated { EventBox(self?.keyDown(box.event!) ?? box.event) }.event
+      // `self?.keyDown(_:)` flattens to `NSEvent?`, so `?? event` would resurrect consumed events: unwrap self first.
+      return MainActor.assumeIsolated { () -> EventBox in
+        guard let self else { return box }
+        return EventBox(self.keyDown(box.event!))
+      }.event
     }) { monitors.append(monitor) }
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp, handler: { [weak self] event in
       let box = EventBox(event)
-      return MainActor.assumeIsolated { EventBox(self?.keyUp(box.event!) ?? box.event) }.event
+      return MainActor.assumeIsolated { () -> EventBox in
+        guard let self else { return box }
+        return EventBox(self.keyUp(box.event!))
+      }.event
     }) { monitors.append(monitor) }
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] event in
       let box = EventBox(event)

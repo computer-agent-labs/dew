@@ -53,6 +53,12 @@ struct TabListTable: NSViewRepresentable {
     context.coordinator.setWorkspace(workspace)
   }
 
+  /// Fills the offer. Without this SwiftUI measures the scroll view through Auto Layout (`fittingSize` over every
+  /// visible cell) on each root layout pass: ~20 ms per scroll step / drag frame at 500 tabs.
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+
   static func dismantleNSView(_ nsView: NSScrollView, coordinator: TabListController) {
     coordinator.stop()
   }
@@ -287,8 +293,10 @@ struct TabRowCell: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
+    // Only the dragged row observes the projection state (slot / indent); other rows depend on `tabDrag` identity only.
     let drag = app.sidebar.tabDrag
-    let isPlaceholder = drag?.draggingTab === tab && drag?.draggedPosition != nil
+    let isDragged = drag?.draggingTab === tab
+    let isPlaceholder = isDragged && drag?.draggedPosition != nil
     let isSub = isPlaceholder ? (drag?.draggedIsSubTab ?? tab.isSubTab) : tab.isSubTab
     TabRowView(tab: tab, section: section, isSubTab: isSub, isDragPlaceholder: isPlaceholder)
       .animation(app.preferences.enableAnimations ? .easeInOut(duration: 0.1) : nil, value: isSub)
@@ -316,9 +324,22 @@ enum EmptyAreaCopy {
   }
 }
 
+/// Perf counters (read by `UIPerf`): row layouts and row-view configurations.
+@MainActor enum SidebarCellCounters {
+  static var layouts = 0
+  static var configures = 0
+}
+
+private final class RowHostingView: NSHostingView<AnyView> {
+  override func layout() {
+    SidebarCellCounters.layouts += 1
+    super.layout()
+  }
+}
+
 /// Reusable table cell hosting a SwiftUI row.
 final class HostingCellView: NSTableCellView {
-  private let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+  private let hosting = RowHostingView(rootView: AnyView(EmptyView()))
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
@@ -333,6 +354,7 @@ final class HostingCellView: NSTableCellView {
   required init?(coder: NSCoder) { fatalError() }
 
   func set(_ view: AnyView) {
+    SidebarCellCounters.configures += 1
     hosting.rootView = view
     hosting.frame = bounds
   }

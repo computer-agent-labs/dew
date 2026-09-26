@@ -1,19 +1,94 @@
 import DewCore
 import SwiftUI
 
-/// Renders the modals (confirmations, page prompts). STUB.
+/// Renders the UI-track modals presented through `ModalPresenter` (confirmations, page prompts). `.popup` is
+/// rendered by the shell itself (it hosts a live `BrowserHandle`), so it is a no-op here.
 struct PromptModalView: View {
   let modal: ModalPresenter.Modal
   @Environment(AppState.self) private var app
+
   var body: some View {
-    VStack { Text("Modal") }.frame(width: 350, height: 150).background(Color.staticBackground)
+    switch modal {
+    case .confirmation(let request):
+      ConfirmationModalView(request: request)
+    case .jsDialog(let request, let tabTitle):
+      JSDialogModalView(request: request, tabTitle: tabTitle, onDismiss: dismiss)
+    case .permission(let request, _):
+      PermissionModalView(request: request, onDismiss: dismiss)
+    case .mediaCapture(let request, _):
+      MediaCaptureModalView(request: request, onDismiss: dismiss)
+    case .httpAuth(let request):
+      HTTPAuthModalView(request: request, onDismiss: dismiss)
+    case .externalProtocol(let request):
+      ExternalProtocolModalView(request: request, onDismiss: dismiss)
+    case .certificate(let request):
+      CertificateModalView(request: request, onDismiss: dismiss)
+    case .popup:
+      EmptyView()
+    }
   }
+
+  private func dismiss() { app.modals.remove(id: modal.id) }
 }
 
-/// Floating action bar above the popup modal (✓ done · pop-out · send to side). STUB.
+/// Floating action bar above the popup modal: done ·
+/// pop-out · send to side, sliding up 40 pt with a 0.5 s ease-in-out on appear.
 struct PopupActionBar: View {
   let onDone: () -> Void
   let onPopOut: () -> Void
   let onSendToSide: () -> Void
-  var body: some View { EmptyView() }
+
+  @Environment(Palette.self) private var palette
+  @State private var appeared = false
+
+  var body: some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.background)
+      HStack(spacing: 0) {
+        button(icon: "checkmark", help: "Mark pop-up as done", id: "popup.done", action: onDone)
+        divider
+        button(icon: "pip.exit", help: "Pop-out to mini-window", id: "popup.popOut", action: onPopOut)
+        divider
+        button(icon: "rectangle.righthalf.inset.fill.arrow.right", help: "Send to side", id: "popup.sendToSide", action: onSendToSide)
+      }
+      .frame(height: 30)
+      .layoutPriority(1)
+    }
+    .fixedSize()
+    .opacity(appeared ? 1 : 0)
+    .offset(y: appeared ? 0 : 40)
+    .animationWrapper(.easeInOut(duration: 0.5), value: appeared)
+    .onAppear { appeared = true }
+  }
+
+  private var divider: some View {
+    Divider().padding(.vertical, 5).opacity(0.5)
+  }
+
+  private func button(icon: String, help: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).frame(width: 25, height: 30)
+    }
+    .buttonStyle(TopBarButtonStyle())
+    .help(help)
+    .accessibilityIdentifier(id)
+  }
+}
+
+// MARK: - Key handling
+
+/// Confirmation/prompt cards trigger Return/Esc (and any other declared shortcut) through a window-level key
+/// monitor, as `ContentModalActionButton` expects of its presenting view.
+extension View {
+  func modalKeyHandling(_ buttons: [ContentModalButton]) -> some View {
+    background(ContentKeyMonitor { event in
+      for button in buttons where !button.triggerShortcuts.isEmpty {
+        if event.matches(keyCapTokens: button.triggerShortcuts) {
+          button.action()
+          return true
+        }
+      }
+      return false
+    })
+  }
 }

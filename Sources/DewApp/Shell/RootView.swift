@@ -10,13 +10,33 @@ struct RootView: View {
   var body: some View {
     GeometryReader { proxy in
       let geo = ShellGeometry(input(size: proxy.size))
+      let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic
+        && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        palette.background
+        // Frame: solid palette background; in Magic + focus mode with the chrome hidden it fades (slowSmooth) to an
+        // accent-tinted behind-window glass.
+        if focusGlass {
+          VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
+          palette.accent.opacity(0.35).blendMode(.color)
+        }
+        palette.background.opacity(focusGlass ? 0 : 1)
+          .animationWrapper(.slowSmooth, value: focusGlass)
 
         // Content layer
         PaneCard(pane: .main, hole: geo.mainHole, content: geo.mainContent, cornerRadius: geo.cornerRadius)
         if let sideHole = geo.sideHole, let sideContent = geo.sideContent {
           SidePaneCard(hole: sideHole, content: sideContent, cornerRadius: geo.cornerRadius, isOverlay: app.rightPanel.showHover)
+        }
+        // Override key / Insert mode dim over each web area.
+        if let env = app.commandSystem?.env {
+          OverrideDimView(env: env, area: .main)
+            .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
+            .placed(in: geo.mainHole)
+          if let sideHole = geo.sideHole {
+            OverrideDimView(env: env, area: .side)
+              .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
+              .placed(in: sideHole)
+          }
         }
 
         // Chrome layer (drawn on the frame colour)
@@ -46,6 +66,15 @@ struct RootView: View {
             .allowsHitTesting(app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
         }
         ModalLayer(geometry: geo)
+        if let commands = app.commandSystem {
+          if app.focus.inInsertMode, let hole = app.currentWorkspace?.liveState.focusedOn == .secondary ? geo.sideHole : geo.mainHole {
+            InsertModeToastView(primary: app.currentWorkspace?.liveState.focusedOn != .secondary) { commands.env.exitInsertMode() }
+              .padding(10)
+              .frame(width: hole.width, height: hole.height, alignment: .bottomTrailing)
+              .offset(x: hole.minX, y: hole.minY)
+          }
+          commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.input.topBarVisible ? geo.topBar.height : 0)
+        }
         ToastStackView()
           .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
           .opacity(app.isKeyWindow ? 1 : 0)
