@@ -6,7 +6,7 @@ import DewEngine
 @MainActor
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
-  static let harnessOnlySwitches: Set<String> = ["engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers"]
+  static let harnessOnlySwitches: Set<String> = ["engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media"]
 
   private static var liveEngine: (any BrowserEngine)?
 
@@ -17,7 +17,9 @@ enum EngineWiring {
       // Self-tests share the screen with other apps: an occluded window must not throttle the page under test.
       switches["disable-backgrounding-occluded-windows"] = .some(nil)
       // Camera/mic tests use Chromium's fake capture devices (no TCC); the permission flow stays ours.
-      switches["use-fake-device-for-media-stream"] = .some(nil)
+      if options.passthroughSwitches["real-media"] == nil {
+        switches["use-fake-device-for-media-stream"] = .some(nil)
+      }
     }
     let engineOptions = EngineOptions(
       userDataDirectory: options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true),

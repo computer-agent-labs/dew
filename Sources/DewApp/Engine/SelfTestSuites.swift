@@ -504,6 +504,17 @@ extension SelfTestRunner {
   func suiteAudio() async {
     let t = harness.newTab(url: fixture("permissions.html"))
     _ = await waitLoaded(t.handle)
+    if case .some = harness.options.passthroughSwitches["real-media"] {
+      // Real devices: only the output path (no microphone TCC prompt in unattended runs).
+      t.handle.load(fixture("media.html"))
+      _ = await waitLoaded(t.handle)
+      let o0 = Date()
+      let tone = await eval(t.handle, "startTone()", gesture: true)
+      let oms = Date().timeIntervalSince(o0) * 1000
+      metrics["audio.outputStartMsRealDevices"] = oms
+      check("audio-output-start-real-devices", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
+      return
+    }
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
     let a0 = Date()
     let audio = await eval(t.handle, "cam(false, true)", gesture: true)
