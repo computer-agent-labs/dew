@@ -93,6 +93,9 @@ public struct BrowserState: Equatable, Sendable {
   public var isCapturingScreen: Bool = false
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
+  /// Preferred content size reported by the page when auto-resize is on (extension action popups opened with
+  /// `openAction(.hosted)`); nil otherwise. Clamped by Chromium to 25×25…800×600.
+  public var preferredContentSize: CGSize?
   public init() {}
 
   public struct Fields: OptionSet, Sendable {
@@ -111,6 +114,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let media = Fields(rawValue: 1 << 10)     // hasVideo / isInPictureInPicture
     public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
+    public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
     public static let all = Fields(rawValue: ~0)
   }
 }
