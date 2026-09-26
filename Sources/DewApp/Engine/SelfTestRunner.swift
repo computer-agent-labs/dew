@@ -146,6 +146,7 @@ final class SelfTestRunner {
     case "popups": await suitePopups()
     case "prompts": await suitePrompts()
     case "media": await suiteMedia()
+    case "audio": await suiteAudio()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }

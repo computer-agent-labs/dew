@@ -269,6 +269,7 @@ NSInteger DewGhostWindowCount(void);
 @interface DewDownload ()
 - (instancetype)initWithIdentifier:(uint32_t)identifier;
 - (void)updateFromItem:(CefRefPtr<CefDownloadItem>)item;
+- (void)setSuggestedName:(NSString*)name;
 @property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
 @property(nonatomic, readwrite) NSInteger browserIdentifier;
 @property(nonatomic, readwrite, copy, nullable) NSURL* destination;

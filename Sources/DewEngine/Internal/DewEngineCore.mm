@@ -94,6 +94,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");
+    // HTTP auth goes to CefRequestHandler::GetAuthCredentials (→ app prompt) instead of Chrome's login dialog.
+    command_line->AppendSwitch("disable-chrome-login-prompt");
     command_line->AppendSwitch("no-first-run");
     command_line->AppendSwitch("no-default-browser-check");
     if (settings_.unpackedExtensions.count) {
@@ -650,6 +652,7 @@ static DewEngineCore* g_engine = nil;
   }
   d.destination = dest;
   [d updateFromItem:item];
+  [d setSuggestedName:name];
   _downloads[@(item->GetId())] = d;
   callback->Continue(dew::ToStd(dest.path), false);
   dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);

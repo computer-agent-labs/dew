@@ -470,6 +470,12 @@ using namespace dew;
   }
 }
 
+- (void)setSuggestedName:(NSString*)name {
+  if (name.length && !_suggestedFilename.length) {
+    _suggestedFilename = [name copy];
+  }
+}
+
 - (void)cancel {
   if (_itemCallback) {
     _itemCallback->Cancel();

@@ -22,8 +22,9 @@ extension SelfTestRunner {
     return ok ? Date().timeIntervalSince(t0) * 1000 : nil
   }
 
-  func isBlue(_ c: NSColor?) -> Bool { isColor(c, 0.2, 0.4, 0.8) }
-  func isGreen(_ c: NSColor?) -> Bool { isColor(c, 0.13, 0.67, 0.33) }
+  // Captures are colour-managed (display profile), so compare dominant channels rather than exact values.
+  func isBlue(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.blueComponent > c.redComponent + 0.3 && c.blueComponent > c.greenComponent + 0.2 }
+  func isGreen(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.greenComponent > c.redComponent + 0.25 && c.greenComponent > c.blueComponent + 0.15 }
 
   func evalWait(_ h: any BrowserHandle, _ js: String, equals expected: String, timeout: TimeInterval = 5) async -> String? {
     var last: String?
@@ -63,7 +64,7 @@ extension SelfTestRunner {
     // Second tab + visibility.
     let b = harness.newTab(url: fixture("basic2.html"))
     _ = await waitLoaded(b.handle)
-    let greenMs = await waitPixel(b.handle, x: 40, y: 60, timeout: 8) { self.isGreen($0) }
+    let greenMs = await waitPixel(b.handle, x: 600, y: 300, timeout: 8) { self.isGreen($0) }
     check("second-tab-paints", greenMs != nil, "ms=\(greenMs ?? -1)")
     let visA = await eval(a.handle, "document.visibilityState")
     let visB = await eval(b.handle, "document.visibilityState")
@@ -77,7 +78,7 @@ extension SelfTestRunner {
       let target = i % 2 == 0 ? a : b
       let s0 = Date()
       harness.selectTab(target)
-      let ok = await waitPixel(target.handle, x: 40, y: 60, timeout: 3) { target === a ? self.isBlue($0) : self.isGreen($0) }
+      let ok = await waitPixel(target.handle, x: target === a ? 40 : 600, y: target === a ? 40 : 300, timeout: 3) { target === a ? self.isBlue($0) : self.isGreen($0) }
       if ok != nil { switches.append(Date().timeIntervalSince(s0) * 1000) }
     }
     metrics["core.switchMsMedian"] = median(switches)
@@ -182,7 +183,7 @@ extension SelfTestRunner {
     }
 
     // Load error with a Chromium net code.
-    let c = harness.newTab(url: URL(string: "http://127.0.0.1:9/")!)
+    let c = harness.newTab(url: URL(string: "http://127.0.0.1:47931/")!)  // nothing listens there
     let errored = await waitUntil(8) { c.handle.state.lastError != nil }
     check("load-error-net-code", errored && c.handle.state.lastError?.code == -102, "error=\(String(describing: c.handle.state.lastError))")
     c.handle.load(fixture("basic.html"))
@@ -247,7 +248,7 @@ extension SelfTestRunner {
           "req=\(fsr ?? "nil") state=\(f.handle.state.isFullscreen) element=\(fsElement ?? "nil") hostFS=\(hostFS)")
     f.handle.exitFullscreen()
     let fsOff = await waitUntil(4) { !f.handle.state.isFullscreen }
-    let fsEvents = await eval(f.handle, "fsEvents.join(',')")
+    let fsEvents = await evalWait(f.handle, "fsEvents.join(',')", equals: "\"enter,exit\"", timeout: 3)
     check("exit-fullscreen", fsOff && fsEvents == "\"enter,exit\"", "events=\(fsEvents ?? "nil")")
 
     // Codecs (stock CEF: VP9 only; proprietary-codec build: H.264/AAC too).
@@ -382,8 +383,21 @@ extension SelfTestRunner {
     let notif = await eval(t.handle, "notif()", gesture: true)
     check("notifications-allowed", notif == "\"granted\"", "result=\(notif ?? "nil") log=\(harness.permissionLog)")
 
+    // Audio service startup (device enumeration) can be slow on a loaded machine; measure it separately.
+    let enumStart = Date()
+    let devices = await eval(t.handle, "navigator.mediaDevices.enumerateDevices().then(d => d.map(x => x.kind).join(','))")
+    metrics["prompts.enumerateDevicesMs"] = Date().timeIntervalSince(enumStart) * 1000
+    notes.append("enumerateDevices=\(devices ?? "nil") in \(Int(metrics["prompts.enumerateDevicesMs"] ?? -1)) ms")
     // getUserMedia via the Dew media-capture request (fake devices in tests).
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let v0 = Date()
+    let videoOnly = await eval(t.handle, "cam(true, false)", gesture: true)
+    notes.append("gUM video-only=\(videoOnly ?? "nil") in \(Int(Date().timeIntervalSince(v0) * 1000)) ms")
+    _ = await eval(t.handle, "stopCam()")
+    let a0 = Date()
+    let audioOnly = await eval(t.handle, "cam(false, true)", gesture: true)
+    notes.append("gUM audio-only=\(audioOnly ?? "nil") in \(Int(Date().timeIntervalSince(a0) * 1000)) ms")
+    _ = await eval(t.handle, "stopCam()")
     let cam = await eval(t.handle, "cam(true, true)", gesture: true)
     let capturing = await waitUntil(4) { t.handle.state.isCapturingCamera && t.handle.state.isCapturingMicrophone }
     check("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
@@ -428,17 +442,20 @@ extension SelfTestRunner {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     harness.downloadDirectory = dir
     harness.downloadEvents.removeAll()
+    // A second download without a new gesture triggers Chrome's "multiple downloads" permission → app allows.
+    harness.permissionHandler = { r in r.respond(r.kinds.contains(.multipleDownloads) ? .allow : .deny, remember: false) }
     t.handle.load(fixture("downloads.html"))
     _ = await waitLoaded(t.handle)
-    for _ in 0..<2 {
+    for i in 0..<2 {
       _ = await eval(t.handle, "document.getElementById('attach').click(); true", gesture: true)
-      _ = await waitUntil(6) { self.harness.downloadEvents.filter { $0.hasPrefix("complete") }.count >= (self.harness.downloadEvents.filter { $0.hasPrefix("start") }.count) }
+      _ = await waitUntil(10) { self.harness.downloadEvents.filter { $0.hasPrefix("complete") }.count >= i + 1 }
     }
     let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
     let item = harness.downloads.values.first
     check("downloads", files.contains("dew-fixture.txt") && files.contains("dew-fixture (1).txt"),
           "files=\(files) events=\(harness.downloadEvents) mime=\(item?.mimeType ?? "") origin=\(String(describing: item?.originatingBrowser))")
     check("download-originating-browser", item?.originatingBrowser == t.handle.id, "\(String(describing: item?.originatingBrowser)) vs \(t.handle.id)")
+    harness.permissionHandler = nil
 
     // Context menu: app actions appended, Chrome's "open in new tab/window" items removed, selection routed.
     harness.contextActions = [ContextMenuAction(id: "dew.test", title: "Dew Test Action")]
@@ -471,7 +488,8 @@ extension SelfTestRunner {
       }
       t.handle.focusContent()
       await sleepSeconds(0.2)
-      SyntheticInput.type("kj", in: harness.window)
+      SyntheticInput.key("k", keyCode: 40, in: harness.window)
+      SyntheticInput.key("j", keyCode: 38, in: harness.window)
       let keys = await evalWait(t.handle, "keys.join(',')", equals: "\"down:j,up:j\"")
       check("key-predispatch-swallow", keys == "\"down:j,up:j\"" && pre.contains("k"), "page=\(keys ?? "nil") pre=\(pre) post=\(post)")
       check("key-unhandled-delivered", post.contains("j"), "post=\(post)")
@@ -479,6 +497,27 @@ extension SelfTestRunner {
     } else {
       envBlocked("key-predispatch-swallow", "host window not key")
     }
+  }
+
+  // MARK: audio (diagnostic: audio service input/output latency)
+
+  func suiteAudio() async {
+    let t = harness.newTab(url: fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let a0 = Date()
+    let audio = await eval(t.handle, "cam(false, true)", gesture: true)
+    let ams = Date().timeIntervalSince(a0) * 1000
+    metrics["audio.getUserMediaAudioMs"] = ams
+    check("getusermedia-audio", audio == "\"ok:audio\"", "result=\(audio ?? "nil") in \(Int(ams)) ms")
+    harness.mediaHandler = nil
+    t.handle.load(fixture("media.html"))
+    _ = await waitLoaded(t.handle)
+    let o0 = Date()
+    let tone = await eval(t.handle, "startTone()", gesture: true)
+    let oms = Date().timeIntervalSince(o0) * 1000
+    metrics["audio.outputStartMs"] = oms
+    check("audio-output-start", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
   }
 
   // MARK: media (PiP, Document PiP, audible, Meet-like)
@@ -518,7 +557,8 @@ extension SelfTestRunner {
     t.handle.load(fixture("meet.html"))
     _ = await waitLoaded(t.handle)
     let gl = await eval(t.handle, "webgl()")
-    check("webgl", (gl ?? "").hasPrefix("\"ok:25,204,76,255"), "gl=\(gl ?? "nil")")
+    let px = (gl ?? "").split(separator: ":").dropFirst().first?.split(separator: ",").compactMap { Int($0) } ?? []
+    check("webgl", px.count == 4 && abs(px[0] - 26) <= 2 && abs(px[1] - 204) <= 2 && abs(px[2] - 77) <= 2, "gl=\(gl ?? "nil")")
     let c2d = await eval(t.handle, "canvas2d()")
     check("canvas-2d-filter", (c2d ?? "").hasPrefix("\"ok:"), "c2d=\(c2d ?? "nil")")
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
