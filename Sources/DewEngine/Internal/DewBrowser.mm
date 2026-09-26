@@ -417,8 +417,8 @@ struct PendingPopup {
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
   int _findCount, _findOrdinal;
-  BOOL _findOrdinalFresh, _findFinalPending;
-  NSUInteger _findDeliveryGeneration;
+  BOOL _findIsNext, _findForward, _findFinalDelivered;
+  NSString* _findText;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -1465,52 +1465,55 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self.delegate browser:self findResultCount:0 activeOrdinal:0 final:YES];
     return;
   }
-  _findOrdinalFresh = NO;
-  if (!findNext) {
+  _findFinalDelivered = NO;
+  _findIsNext = findNext && [text isEqualToString:_findText ?: @""] && _findOrdinal > 0;
+  _findForward = forward;
+  if (!_findIsNext) {
     _findCount = 0;
     _findOrdinal = 0;
   }
+  _findText = [text copy];
   _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, findNext);
 }
 
 - (void)stopFindingClearSelection:(BOOL)clearSelection {
+  _findText = nil;
+  _findOrdinal = 0;
+  _findCount = 0;
   if (_cefBrowser) {
     _cefBrowser->GetHost()->StopFinding(clearSelection);
   }
 }
 
-// Chromium reports the active match ordinal separately from the match count, and the "final" count update can
-// arrive before the ordinal of the same request (E2E: find next reported the previous ordinal). Merge the two and
-// hold the final result briefly so it carries the request's own ordinal.
+// CEF 154 (Chrome style) reports each find request's active match ordinal one request late (measured: first find
+// 0/0, then "next" reports 1, "next" 2, "previous" 1). The final result therefore carries an ordinal derived from
+// Chrome's own semantics: a new search activates the first match, next/previous step (wrapping) from the active one.
 - (void)onFindResult:(int)count ordinal:(int)ordinal final:(BOOL)isFinal {
   if (count >= 0) {
     _findCount = count;
   }
-  // The final count update repeats the last known ordinal; only interim updates carry this request's ordinal.
-  if (ordinal > 0 && (!isFinal || !_findOrdinalFresh)) {
-    _findOrdinal = ordinal;
-    if (!isFinal) {
-      _findOrdinalFresh = YES;
-    }
-  }
-  if (!isFinal && !_findFinalPending) {
-    [self.delegate browser:self findResultCount:_findCount activeOrdinal:_findOrdinal final:NO];
+  if (!isFinal) {
+    [self.delegate browser:self findResultCount:_findCount activeOrdinal:(_findCount > 0 ? MAX(_findOrdinal, 1) : 0) final:NO];
     return;
   }
-  _findFinalPending = YES;
-  const NSUInteger generation = ++_findDeliveryGeneration;
-  const BOOL settled = _findOrdinalFresh || _findCount == 0;
-  __weak DewBrowser* weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((settled ? 0.03 : 0.15) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    DewBrowser* s = weakSelf;
-    if (!s || generation != s->_findDeliveryGeneration) {
-      return;
+  int ord = 0;
+  if (_findCount > 0) {
+    if (_findIsNext && _findOrdinal > 0) {
+      ord = _findOrdinal + (_findForward ? 1 : -1);
+      if (ord > _findCount) {
+        ord = 1;
+      } else if (ord < 1) {
+        ord = _findCount;
+      }
+    } else {
+      ord = 1;
     }
-    s->_findFinalPending = NO;
-    s->_findOrdinalFresh = NO;
-    int ord = s->_findCount == 0 ? 0 : MIN(MAX(s->_findOrdinal, 1), s->_findCount);
-    [s.delegate browser:s findResultCount:s->_findCount activeOrdinal:ord final:YES];
-  });
+  }
+  if (!_findFinalDelivered) {
+    _findFinalDelivered = YES;
+    _findOrdinal = ord;
+  }
+  [self.delegate browser:self findResultCount:_findCount activeOrdinal:_findOrdinal final:YES];
 }
 
 - (void)setZoomLevel:(double)level {
