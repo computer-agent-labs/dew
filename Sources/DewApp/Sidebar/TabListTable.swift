@@ -333,6 +333,20 @@ enum EmptyAreaCopy {
 }
 
 private final class RowHostingView: NSHostingView<AnyView> {
+  /// Rows sit well inside the window and never use safe areas, but AppKit re-announces the safe-area keys to every
+  /// descendant whenever the table's frame changes or the clip view scrolls, and each NSHostingView answers with a full
+  /// SwiftUI update — ~100 row re-layouts per drag frame / scroll step at 500 tabs. Swallow those notifications.
+  private static func isSafeAreaKey(_ key: String) -> Bool {
+    key == "safeAreaInsets" || key == "_propagatedSafeAreaCornerInsets" || key == "safeAreaRect" || key == "safeAreaLayoutGuide"
+  }
+  override func willChangeValue(forKey key: String) {
+    guard !Self.isSafeAreaKey(key) else { return }
+    super.willChangeValue(forKey: key)
+  }
+  override func didChangeValue(forKey key: String) {
+    guard !Self.isSafeAreaKey(key) else { return }
+    super.didChangeValue(forKey: key)
+  }
   override func layout() {
     SidebarCellCounters.layouts += 1
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
