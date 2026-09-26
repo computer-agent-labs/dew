@@ -166,8 +166,29 @@ public enum ImportFileAccess {
     return true
   }
 
+  /// A file that looks missing may sit in a folder macOS won't let us list (privacy protection): report that as
+  /// `permissionDenied` so the app asks for access instead of saying "not found".
+  public static func missingFileError(_ url: URL) -> BrowserImportError {
+    let folder = url.deletingLastPathComponent()
+    do {
+      _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      return .notFound(url.path)
+    } catch {
+      if case .permissionDenied = classify(error, url: folder) { return .permissionDenied(url.path) }
+      return .notFound(url.path)
+    }
+  }
+
+  /// Needs the user to authorize access (exists or hidden behind an unlistable folder, and can't be read).
+  public static func needsAuthorization(_ url: URL) -> Bool {
+    guard !canRead(url) else { return false }
+    if FileManager.default.fileExists(atPath: url.path) { return true }
+    if case .permissionDenied = missingFileError(url) { return true }
+    return false
+  }
+
   public static func readData(_ url: URL) throws(BrowserImportError) -> Data {
-    guard FileManager.default.fileExists(atPath: url.path) else { throw .notFound(url.path) }
+    guard FileManager.default.fileExists(atPath: url.path) else { throw missingFileError(url) }
     do {
       return try Data(contentsOf: url)
     } catch {
@@ -178,7 +199,7 @@ public enum ImportFileAccess {
   /// Copies `url` (+ sidecars) to a temporary directory, opens the copy and runs `body` on it.
   public static func withDatabaseCopy<T>(of url: URL, _ body: (Database) throws -> T) throws -> T {
     let fm = FileManager.default
-    guard fm.fileExists(atPath: url.path) else { throw BrowserImportError.notFound(url.path) }
+    guard fm.fileExists(atPath: url.path) else { throw missingFileError(url) }
     let directory = fm.temporaryDirectory.appendingPathComponent("DewBrowserImport-\(UUID().uuidString)", isDirectory: true)
     defer { try? fm.removeItem(at: directory) }
     let copy = directory.appendingPathComponent("db.sqlite")

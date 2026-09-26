@@ -196,8 +196,12 @@ struct CommandModalContent: View {
     case .autoSyncPreferences:
       BackendStubModalView(title: "Auto-sync preferences", icon: .symbol("arrow.clockwise.icloud.fill"))
 
-    case .syncBrowserView:
-      BackendStubModalView(title: "Migrate browser", icon: .symbol("arrow.triangle.2.circlepath.circle.fill"))
+    case .syncBrowserView(let importTypes):
+      if let importer = system.importer {
+        SyncBrowserModalView(importer: importer, flow: importer.flow(modalID: modalID, importTypes: importTypes))
+      } else {
+        BackendStubModalView(title: "Migrate browser", icon: .symbol("arrow.triangle.2.circlepath.circle.fill"))
+      }
 
     case .importView(let kind):
       switch kind {

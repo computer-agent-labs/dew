@@ -24,6 +24,9 @@ final class CommandImageCache {
 
   func store(_ image: NSImage, for url: URL) { images[url] = image }
 
+  /// Already-loaded image, without starting a load.
+  func storedImage(for url: URL) -> NSImage? { images[url] }
+
   @ObservationIgnored private var accents: [URL: Color?] = [:]
 
   /// Accent key colour of a loaded image, used by the Magic colour scheme.

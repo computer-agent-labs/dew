@@ -28,8 +28,10 @@ public struct BrowserImporter: Sendable {
     let library = locator.dataDirectory(for: .safari)
     if types.contains(.history) { urls.append(library.appendingPathComponent("History.db")) }
     if types.contains(.bookmarks) { urls.append(library.appendingPathComponent("Bookmarks.plist")) }
-    if types.contains(.cookies), let file = locator.safariCookieFiles.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-      urls.append(file)
+    if types.contains(.cookies) {
+      // The sandboxed Safari's container, unless only the legacy location has cookies.
+      let files = locator.safariCookieFiles
+      urls.append(files.first(where: { FileManager.default.fileExists(atPath: $0.path) }) ?? files[0])
     }
     if types.contains(.session) { urls.append(locator.safariTabsDatabase) }
     return urls
