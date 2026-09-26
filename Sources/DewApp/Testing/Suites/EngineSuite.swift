@@ -52,6 +52,22 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(reached, targets.count, "every click reached the page")
       }
 
+      s.test("input: first click right after a page loads reaches it (fresh browser ×5)", requires: web) { ctx in
+        var reached = 0
+        for i in 0..<5 {
+          let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html", ["i": "\(i)"]))
+          let p = try await ctx.windowPoint(for: "#button", in: br)
+          await E2EInput.click(at: p, in: br.window)
+          let ok = await ctx.poll(timeout: 1.0, interval: 0.03) { (try? await ctx.js(br.handle, "!!window.__last_mousedown").bool) == true }
+          if ok { reached += 1 }
+          ctx.log("fresh browser \(i): first click \(ok ? "reached" : "LOST")")
+          br.handle.close(force: true)
+          br.host.close()
+        }
+        ctx.metric("input.first_clicks_reached", Double(reached), unit: "of 5")
+        ctx.expectEqual(reached, 5, "the first click after load reaches the page every time")
+      }
+
       // MARK: Navigation & state
       s.test("nav: load, title/url/loading state, back/forward/reload, history, same-document", requires: web) { ctx in
         let f = ctx.fixtures!
@@ -193,7 +209,9 @@ final class EngineSuites: E2ESuiteProvider {
           }
           ctx.expect(req.userGesture, "user gesture reported", "\(req)")
           try await ctx.waitForJS(br.handle, "window.__result.pass === true", timeout: 20)
-          ctx.expect(await f.report("popup.provider.hasOpener") == .bool(true), "provider saw window.opener")
+          _ = await ctx.poll(timeout: 3) { await f.report("popup.provider.hasOpener") != .null }   // keepalive POST may trail
+          let providerOpener = await f.report("popup.provider.hasOpener")
+          ctx.expect(providerOpener == .bool(true), "provider saw window.opener", providerOpener.brief())
           ctx.expect((child?.probe.closeRequests ?? 0) >= 1, "popup's window.close() reached browserDidRequestClose")
           let r = try await ctx.pageResult(br.handle)
           ctx.metric("popup.token_ms", r["tokenAfterMs"].double ?? .nan)
@@ -721,13 +739,9 @@ final class EngineSuites: E2ESuiteProvider {
         br.handle.load(URL(string: "chrome://crash")!)
         let crashStart = Date().addingTimeInterval(-1)
         defer {
-          // The renderer crash is intended: acknowledge its report so the crash scan doesn't fail the suite.
-          Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            for r in E2EEnvironment.crashReports(since: crashStart) where r.lastPathComponent.contains("Renderer") {
-              ctx.runner.acknowledgedCrashReports.insert(r.lastPathComponent)
-            }
-          }
+          // The renderer crash is intended: acknowledge renderer reports of this window (written up to ~20 s later)
+          // so the in-app and the script-level crash scans don't count it. Nothing is ever deleted.
+          ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25))
         }
         let crashed = await ctx.poll(timeout: 8) { br.state.isCrashed || !br.probe.renderTerminations.isEmpty }
         if !crashed { try ctx.skip("chrome://crash not honoured by this engine build") }

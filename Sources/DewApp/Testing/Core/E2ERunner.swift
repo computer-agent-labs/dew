@@ -24,6 +24,8 @@ final class E2ERunner {
   let timeline: E2ELaunchTimeline
   weak var appDelegate: AppDelegate?
   var browserCounter = 0
+  /// Clicks the page never saw (retried once by E2EContext.click).
+  var lostClicks = 0
   private(set) var fixturesHealthy = false
   private var retained: [ObjectIdentifier: AnyObject] = [:]
   /// Interim UI hook (see Adapters/E2EShellAdapter.swift) when the UI track has not registered one.
@@ -154,12 +156,14 @@ final class E2ERunner {
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
     let ghostBefore = environment.ghostKeyEvents.count
+    let lostBefore = lostClicks
     let focusBefore = environment.focusLosses.count
     let inactiveBefore = environment.ranInactive
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, { try await test.body(ctx) })
     e2eSignposter.endInterval("test", signpost)
     _ = await withTimeout(30, { await ctx.runCleanups() })
+    if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
     if ghostKeys > 0 {
       let classes = environment.ghostKeyEvents.suffix(ghostKeys).map(\.className)
@@ -221,6 +225,20 @@ final class E2ERunner {
                                    + environment.ghostKeyDetails, tags: ["ghost-key"]))
   }
 
+  /// Intentional renderer crashes: reports named "Dew Helper (Renderer)…" whose crash time falls in a window are
+  /// ignored by both scans (scripts/run-e2e.sh reads acknowledged-crash-windows.txt). Nothing is ever deleted.
+  private(set) var rendererCrashWindows: [(Date, Date)] = []
+  func acknowledgeRendererCrashes(from: Date, to: Date) {
+    rendererCrashWindows.append((from, to))
+    let lines = rendererCrashWindows.map { "\(Int($0.0.timeIntervalSince1970)) \(Int($0.1.timeIntervalSince1970))" }.joined(separator: "\n")
+    try? (lines + "\n").write(to: outputDirectory.appendingPathComponent("acknowledged-crash-windows.txt"), atomically: true, encoding: .utf8)
+  }
+  private func isAcknowledged(_ url: URL) -> Bool {
+    guard url.lastPathComponent.contains("Renderer"),
+          let m = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
+    return rendererCrashWindows.contains { m >= $0.0 && m <= $0.1 }
+  }
+
   // MARK: Crash reports
 
   private func scanCrashReports(suite: String, since: Date) {
@@ -229,7 +247,7 @@ final class E2ERunner {
     let dir = outputDirectory.appendingPathComponent("crash", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var copied: [String] = []
-    for r in reports where !crashReports.contains(r.lastPathComponent) && !acknowledgedCrashReports.contains(r.lastPathComponent) {
+    for r in reports where !crashReports.contains(r.lastPathComponent) && !acknowledgedCrashReports.contains(r.lastPathComponent) && !isAcknowledged(r) {
       try? FileManager.default.copyItem(at: r, to: dir.appendingPathComponent(r.lastPathComponent))
       copied.append("crash/" + r.lastPathComponent)
       crashReports.append(r.lastPathComponent)

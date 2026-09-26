@@ -105,6 +105,11 @@ run_app() {
   done
   for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
     [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)
+    if [[ "${f:t}" == *Renderer* && -f "$out/acknowledged-crash-windows.txt" ]]; then
+      local m=$(stat -f %m "$f") ack=0
+      while read -r a b; do (( m >= a && m <= b )) && ack=1; done < "$out/acknowledged-crash-windows.txt"
+      (( ack )) && continue
+    fi
     [[ "$f" -nt "$marker" ]] || continue
     # Only reports of this app instance or its helpers (other Dew builds write same-named reports).
     node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null \

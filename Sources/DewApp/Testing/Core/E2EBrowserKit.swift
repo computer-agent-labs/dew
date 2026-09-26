@@ -303,21 +303,32 @@ extension E2EContext {
   }
 
   /// Real synthetic click (posted NSEvents) on a page element: gives the page genuine user activation.
-  func click(_ selector: String, in b: E2EBrowser, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = []) async throws {
-    let p = try await windowPoint(for: selector, in: b)
-    if let w = guardWindow { try env.checkForeground(w, context: "before clicking \(selector)") }
-    let before = (try? await js(b.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1
-    await E2EInput.click(at: p, in: b.window, button: button, modifiers: modifiers)
-    // Diagnostics: did the page see a trusted mousedown on the intended element? (log only; pages may navigate away)
-    var seen: JSONValue = .null
-    _ = await poll(timeout: 0.6, interval: 0.03) {
-      seen = (try? await self.js(b.handle, "window.__last_mousedown || null")) ?? .null
-      return (seen["t"].double ?? -1) > before
-    }
-    if (seen["t"].double ?? -1) > before {
-      log("click \(selector) → page mousedown on \(seen["target"].string ?? "?") at (\(seen["x"].brief()),\(seen["y"].brief())) trusted=\(seen["trusted"].brief()) key=\(NSApp.keyWindow === b.window)")
-    } else {
-      log("click \(selector) → no mousedown observed by the page (key window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"), app active: \(NSApp.isActive))")
+  /// Real synthetic click (posted NSEvents) on a page element (scrolled into view first) — gives the page genuine
+  /// user activation. Delivery is verified through the page's last trusted mousedown; a click the page never saw is
+  /// retried once after 300 ms and counted (`input.lost_clicks`) so lost first clicks stay visible without masking
+  /// the behaviour under test. `engine/input: first click` asserts the no-retry case.
+  func click(_ selector: String, in b: E2EBrowser, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = [],
+             retryLost: Bool = true) async throws {
+    _ = try? await js(b.handle, "(function(){const e=document.querySelector(\(jsString(selector)));if(!e)return false;const r=e.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight||r.left<0||r.right>innerWidth)e.scrollIntoView({block:'center',inline:'center'});return true})()")
+    for attempt in 0..<(retryLost ? 2 : 1) {
+      let p = try await windowPoint(for: selector, in: b)
+      if let w = guardWindow { try env.checkForeground(w, context: "before clicking \(selector)") }
+      let before = (try? await js(b.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1
+      await E2EInput.click(at: p, in: b.window, button: button, modifiers: modifiers)
+      var seen: JSONValue = .null
+      let delivered = await poll(timeout: 0.6, interval: 0.03) {
+        seen = (try? await self.js(b.handle, "window.__last_mousedown || null")) ?? .null
+        return (seen["t"].double ?? -1) > before
+      }
+      if delivered {
+        log("click \(selector) → page mousedown on \(seen["target"].string ?? "?") trusted=\(seen["trusted"].brief())\(attempt > 0 ? " (after retry)" : "")")
+        return
+      }
+      // The page may have navigated away because of the click (links): then nothing to verify.
+      if (try? await js(b.handle, "!!document.querySelector(\(jsString(selector)))").bool) != true { return }
+      runner.lostClicks += 1
+      log("click \(selector) → NOT seen by the page (key window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"), app active: \(NSApp.isActive))\(attempt == 0 && retryLost ? " — retrying once" : "")")
+      await sleep(0.3)
     }
   }
 
