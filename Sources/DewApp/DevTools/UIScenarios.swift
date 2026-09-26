@@ -82,7 +82,7 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -145,6 +145,8 @@ enum UIScenarios {
       case .commandpalette:
         // ⌘K posted through NSApp: the pipeline consumes it (the menu's ⌘K must not toggle it closed again).
         UIScenarios.postKey("k", modifiers: .command, window: window)
+      case .cheatsheet:
+        app.toggleSideView(.cheatSheet)
       case .editurl:
         if let t = app.focusedTab { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: t.id))) }
       case .downloads:
@@ -186,7 +188,7 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
-      case .split, .downloads, .extensions:
+      case .split, .downloads, .extensions, .cheatsheet:
         app.rightPanel.showing = false
         app.rightPanel.sideViewType = .home
       case .floating:

@@ -17,7 +17,11 @@ extension AppState: CommandContext {
 
   var currentWorkspaceID: UUID? { library.currentWorkspace?.id }
 
-  var tabs: [TabSummary] { library.allTabs.map(summary(of:)) }
+  /// Tabs of the open workspaces, then of archived ones (the Archived Workspaces modal reads them through
+  /// `tabs(inWorkspace:)`; Lazy Search only offers tabs of visible workspaces).
+  var tabs: [TabSummary] {
+    (library.allTabs + library.archivedWorkspaces.flatMap(\.tabs)).map(summary(of:))
+  }
 
   var recentlyClosedTabs: [TabSummary] {
     actions.recentlyClosed.filter { $0.liveState.pendingDeletion && $0.workspace?.tabs.contains($0) != true }.map(summary(of:))
@@ -111,6 +115,11 @@ extension AppState: CommandContext {
 
   func goToTab(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
+    if let ws = tab.workspace, ws.archivedTimestamp != nil {
+      // A page of an archived workspace: open a copy here rather than jumping into the archive.
+      if let url = tab.url { actions.createTab(in: currentWorkspace, url: url, switchToTab: true, createLastTab: true) }
+      return
+    }
     actions.goToTab(tab)
   }
 
@@ -424,10 +433,7 @@ extension AppState: CommandContext {
     }
   }
 
-  func toggleExtensionPopup(_ extensionID: String) {
-    guard let info = engine.extensions.installed.first(where: { $0.id == extensionID }) else { return }
-    PinnedExtensionButton.open(info, app: self)
-  }
+  func toggleExtensionPopup(_ extensionID: String) { extensionsUI?.toggleActionPopup(extensionID) }
 
   func handlePopup(_ popupID: UUID, action: PopupAction) {
     guard case .popup(let handle, let sourceID) = modals.current else { return }
@@ -483,6 +489,7 @@ extension AppState: CommandContext {
   /// Open tab, or a recently closed one still in limbo.
   func findTab(_ id: UUID) -> BrowserTab? {
     library.tab(withID: id) ?? actions.recentlyClosed.first { $0.id == id }
+      ?? library.archivedWorkspaces.lazy.flatMap(\.tabs).first { $0.id == id }
   }
 
   private func summary(of ws: Workspace) -> WorkspaceSummary {

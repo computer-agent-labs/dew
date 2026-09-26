@@ -118,10 +118,14 @@ public final class HistoryIndex {
     }
   }
 
-  /// History was cleared: reload from the store.
+  private var reloadGeneration = 0
+
+  /// History changed in the store: re-read it (only the latest of overlapping reloads is applied).
   public func reload(from store: HistoryStore) async {
-    isLoaded = false
-    await load(from: store)
+    reloadGeneration += 1
+    let generation = reloadGeneration
+    guard let snapshot = try? await store.indexSnapshot(), generation == reloadGeneration else { return }
+    apply(snapshot)
   }
 }
 

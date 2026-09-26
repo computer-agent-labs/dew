@@ -37,6 +37,8 @@ final class AppState {
   @ObservationIgnored let historyIndex = HistoryIndex()
   /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`).
   @ObservationIgnored var commandSystem: CommandSystem?
+  /// Extensions UX provider (command-bar track's `ExtensionsSystem`); the shell only hosts its slots.
+  @ObservationIgnored var extensionsUI: (any ExtensionsUIProvider)?
   @ObservationIgnored private var lastActiveTabID: UUID?
 
   // Window state

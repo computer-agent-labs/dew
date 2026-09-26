@@ -110,8 +110,8 @@ struct WorkspaceCreateButtonView: View {
 }
 
 /// Workspace title header (`TabList/WorkspaceTitle/WorkspaceTitleView.swift`): title button → inline
-/// rename (Save / Cancel / Surprise me / Delete), icon button → icon editor popover, gear → settings popover, up to 3
-/// pinned extensions (overflow ⋯ menu when narrow or > 3).
+/// rename (Save / Cancel / Surprise me / Delete), icon button → icon editor popover, gear → settings popover, then the
+/// extensions slot (pinned extensions are the `ExtensionsSystem`'s: `ExtensionsTitleRowSlot`).
 struct WorkspaceTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -121,11 +121,7 @@ struct WorkspaceTitleView: View {
   @State private var width: CGFloat = 250
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
-  private var pinned: [ExtensionInfo] {
-    let installed = app.engine.extensions.installed
-    return workspace.pinnedExtensionIds.compactMap { id in installed.first { $0.id == id && $0.isEnabled } }
-  }
-  private var isSmall: Bool { width < 220 + CGFloat(max(0, pinned.count - 1)) * 29 }
+  private var isSmall: Bool { width < 220 }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -135,16 +131,8 @@ struct WorkspaceTitleView: View {
       }
       if editing != .title && editing != .icon {
         HStack(spacing: 0) {
-          if (isSmall && !pinned.isEmpty) || pinned.count > 3 {
-            overflowMenu
-          } else {
-            settingsButton
-          }
-          if !isSmall {
-            ForEach(Array(pinned.prefix(3).reversed()), id: \.id) { ext in
-              PinnedExtensionButton(info: ext)
-            }
-          }
+          settingsButton
+          ExtensionsTitleRowSlot(workspace: workspace, compact: isSmall)
         }
         .padding(.vertical, 3)
       }
@@ -283,75 +271,10 @@ struct WorkspaceTitleView: View {
     .help("Workspace Settings")
     .accessibilityIdentifier("workspaceTitle.settings")
   }
-
-  private var overflowMenu: some View {
-    Menu {
-      ForEach(Array(pinned.dropFirst(isSmall ? 0 : 3)), id: \.id) { ext in
-        Button(ext.name) { PinnedExtensionButton.open(ext, app: app) }
-      }
-      Divider()
-      Button("Workspace Settings") { workspace.liveState.editingAttribute = .settings }
-    } label: {
-      Image(systemName: "ellipsis")
-    }
-    .menuStyle(.button)
-    .buttonStyle(.plain)
-    .menuIndicator(.hidden)
-    .rotationEffect(.degrees(-90))
-    .padding(6)
-    .tabActionStyle(.icon)
-    .opacity(isSmall || hoveringArea || editing == .settings ? 1 : 0)
-  }
-}
-
-/// Pinned extension action (`ExtensionButton`: 17 pt icon, 6 pt padding, 29 wide) with the right-click menu of
-/// `PinnedExtensionContextMenu.swift` (name disabled / Unpin / Manage extensions).
-struct PinnedExtensionButton: View {
-  let info: ExtensionInfo
-  @Environment(AppState.self) private var app
-  @State private var anchor: NSView?
-
-  var body: some View {
-    Button { Self.open(info, app: app) } label: {
-      Group {
-        if let data = info.iconPNG, let image = NSImage(data: data) {
-          Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-        } else {
-          Image(systemName: "puzzlepiece.extension.fill").resizable().aspectRatio(contentMode: .fit)
-        }
-      }
-      .frame(width: 17, height: 17)
-      .padding(6)
-    }
-    .buttonStyle(.plain)
-    .tabActionStyle(.icon)
-    .frame(width: 29)
-    .help(info.name)
-    .contextMenu {
-      Text(info.name)
-      Button("Unpin") {
-        app.currentWorkspace?.pinnedExtensionIds.removeAll { $0 == info.id }
-      }
-      Button("Manage extensions") {
-        app.rightPanel.sideViewType = .extensions
-        app.rightPanel.showing = true
-      }
-    }
-    .accessibilityIdentifier("pinnedExtension.\(info.id)")
-  }
-
-  @MainActor
-  static func open(_ info: ExtensionInfo, app: AppState) {
-    guard let tab = app.focusedTab, let browser = app.runtime.browser(for: tab) else { return }
-    let mouse = NSEvent.mouseLocation
-    Task { @MainActor in
-      _ = try? await app.engine.extensions.openAction(info.id, for: browser, presentation: .native(anchorInScreen: mouse))
-    }
-  }
 }
 
 /// Workspace settings popover (`WorkspaceSettingsPopover.swift`, 310 wide): header, Separate Profiles / Incognito
-/// toggles (edits THIS workspace — fixes the old bug that edited `currentWorkspace`), pinned-extensions grid.
+/// toggles (edits THIS workspace — fixes the old bug that edited `currentWorkspace`), then the extensions slot.
 struct WorkspaceSettingsPopover: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -370,37 +293,7 @@ struct WorkspaceSettingsPopover: View {
         .disabled(workspace.isPrivate)
       toggle("Incognito", help: "Nothing from this workspace is saved on disk (history, cookies, storage).",
              isOn: Binding(get: { workspace.isPrivate }, set: { app.actions.editWorkspace(workspace, isPrivate: $0, userInitiated: false) }))
-      Text("Pinned Extensions").font(.subheadline.weight(.medium)).foregroundColor(.secondary)
-      let installed = app.engine.extensions.installed.filter(\.isEnabled)
-      if installed.isEmpty {
-        Text("No extensions installed").font(.callout).foregroundColor(.secondary)
-      } else {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 4), count: 8), spacing: 4) {
-          ForEach(installed, id: \.id) { ext in
-            let isPinned = workspace.pinnedExtensionIds.contains(ext.id)
-            Button {
-              if isPinned { workspace.pinnedExtensionIds.removeAll { $0 == ext.id } } else { workspace.pinnedExtensionIds.append(ext.id) }
-            } label: {
-              Group {
-                if let data = ext.iconPNG, let image = NSImage(data: data) { Image(nsImage: image).resizable() } else { Image(systemName: "puzzlepiece.extension.fill").resizable() }
-              }
-              .aspectRatio(contentMode: .fit)
-              .frame(width: 18, height: 18)
-              .padding(6)
-              .background(RoundedRectangle(cornerRadius: 5).fill(isPinned ? palette.accent.opacity(0.3) : Color.clear))
-            }
-            .buttonStyle(.plain)
-            .help(ext.name)
-          }
-        }
-        .frame(maxHeight: 100)
-      }
-      Button("Manage all extensions") {
-        workspace.liveState.editingAttribute = nil
-        app.rightPanel.sideViewType = .extensions
-        app.rightPanel.showing = true
-      }
-      .buttonStyle(.simple(palette.accent, slim: true))
+      ExtensionsSettingsSlot(workspace: workspace)
     }
     .padding(15)
     .frame(width: 310)

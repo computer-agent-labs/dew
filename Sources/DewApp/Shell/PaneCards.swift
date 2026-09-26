@@ -63,7 +63,9 @@ struct SidePaneCard: View {
       ZStack {
         switch app.rightPanel.sideViewType {
         case .downloadManager: DownloadsSideView()
-        case .extensions: ExtensionsSideView()
+        case .extensions: ExtensionsManagerSlot()
+        case .cheatSheet:
+          if let commands = app.commandSystem { commands.cheatSheetView() } else { SplitScreenHomeView() }
         default: SplitScreenHomeView()
         }
         if isOverlay { SplitScreenDropTargets(hole: hole) }
