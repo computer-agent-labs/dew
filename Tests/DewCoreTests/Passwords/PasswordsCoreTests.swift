@@ -1,0 +1,177 @@
+import JavaScriptCore
+import Security
+import XCTest
+@testable import DewCore
+
+final class PasswordCSVTests: XCTestCase {
+  func testParsesQuotedFieldsNewlinesAndBOM() {
+    let text = "\u{FEFF}a,\"b,c\",\"say \"\"hi\"\"\"\r\n1,\"multi\nline\",3\n\nlast,,"
+    XCTAssertEqual(PasswordCSV.parse(text), [["a", "b,c", "say \"hi\""], ["1", "multi\nline", "3"], [""], ["last", "", ""]])
+  }
+
+  func testImportsPasswordsAppChromeAndBitwardenExports() throws {
+    let apple = """
+      Title,URL,Username,Password,Notes,OTPAuth
+      github.com (octocat),https://github.com/login,octocat,"p,ss""1",,
+      Old item,https://www.example.co.uk/,me@example.co.uk,secret,,
+      App,android://com.example.app,user,pw,,
+      Missing,https://nopass.example.com,user,,,
+      """
+    let parsed = try PasswordCSV.credentials(fromCSV: apple)
+    XCTAssertEqual(parsed.rows, [
+      PasswordCSV.Row(host: "github.com", username: "octocat", password: "p,ss\"1"),
+      PasswordCSV.Row(host: "www.example.co.uk", username: "me@example.co.uk", password: "secret"),
+    ])
+    XCTAssertEqual(parsed.skipped, 2)
+
+    let chrome = "name,url,username,password,note\nlinear.app,https://linear.app/login,a@b.c,x,\nlinear.app,https://linear.app/,a@b.c,y,\n"
+    XCTAssertEqual(try PasswordCSV.credentials(fromCSV: chrome).rows, [PasswordCSV.Row(host: "linear.app", username: "a@b.c", password: "y")],
+                   "the last duplicate wins")
+
+    let bitwarden = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,Figma,,,0,figma.com,f@x.io,pw,\n"
+    XCTAssertEqual(try PasswordCSV.credentials(fromCSV: bitwarden).rows, [PasswordCSV.Row(host: "figma.com", username: "f@x.io", password: "pw")])
+
+    XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "a,b\n1,2")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .missingColumns) }
+    XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .empty) }
+  }
+
+  func testExportRoundTrips() throws {
+    let entries: [(credential: SavedCredential, password: String)] = [
+      (SavedCredential(host: "www.github.com", username: "octo", label: "work"), "a\"b,c"),
+      (SavedCredential(host: "example.com", username: "me"), " spaced "),
+    ]
+    let csv = PasswordCSV.export(entries)
+    XCTAssertTrue(csv.hasPrefix("name,url,username,password,note\n"))
+    XCTAssertEqual(try PasswordCSV.credentials(fromCSV: csv).rows, [
+      PasswordCSV.Row(host: "example.com", username: "me", password: " spaced "),
+      PasswordCSV.Row(host: "www.github.com", username: "octo", password: "a\"b,c"),
+    ])
+  }
+}
+
+final class PasswordGeneratorTests: XCTestCase {
+  struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+      state &+= 0x9E37_79B9_7F4A_7C15
+      var z = state
+      z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+      return z ^ (z >> 31)
+    }
+  }
+
+  func testRulesOfTheOldGenerator() {
+    var rng = SeededGenerator(state: 42)
+    for length in [2, 8, 20, 99] {
+      let generator = PasswordGenerator(length: length)
+      let password = generator.generate(using: &rng)
+      XCTAssertEqual(password.count, min(max(length, 8), 28))
+      XCTAssertTrue(password.contains(where: PasswordGenerator.uppercase.contains))
+      XCTAssertTrue(password.contains(where: PasswordGenerator.lowercase.contains))
+      XCTAssertTrue(password.contains(where: PasswordGenerator.numbers.contains))
+      XCTAssertTrue(password.contains(where: PasswordGenerator.special.contains))
+    }
+    let digits = PasswordGenerator(length: 12, uppercase: false, lowercase: false, numbers: true, special: false)
+    XCTAssertTrue(digits.generate(using: &rng).allSatisfy(\.isNumber))
+    XCTAssertFalse(digits.allowsToggle(to: false), "the last class stays on")
+    XCTAssertTrue(PasswordGenerator().allowsToggle(to: false))
+    XCTAssertNotEqual(PasswordGenerator(length: 20).generate(), PasswordGenerator(length: 20).generate())
+  }
+}
+
+final class SiteMatchingTests: XCTestCase {
+  func testHostsAndSites() {
+    XCTAssertEqual(SiteMatching.normalizedHost(" HTTPS://GitHub.com:443/login "), "github.com")
+    XCTAssertEqual(SiteMatching.normalizedHost("example.com."), "example.com")
+    XCTAssertNil(SiteMatching.normalizedHost("not a host"))
+    XCTAssertNil(SiteMatching.host(of: URL(string: "chrome://settings")))
+    XCTAssertEqual(SiteMatching.site(of: "accounts.google.com"), "google.com")
+    XCTAssertEqual(SiteMatching.site(of: "login.example.co.uk"), "example.co.uk")
+    XCTAssertEqual(SiteMatching.site(of: "alice.github.io"), "alice.github.io")
+    XCTAssertEqual(SiteMatching.site(of: "192.168.1.10"), "192.168.1.10")
+    XCTAssertTrue(SiteMatching.sameSite("www.github.com", "github.com"))
+    XCTAssertFalse(SiteMatching.sameSite("alice.github.io", "bob.github.io"))
+    XCTAssertFalse(SiteMatching.sameSite("github.com", "github.com.evil.io"))
+  }
+
+  func testRanking() {
+    let all = [SavedCredential(host: "github.com", username: "zed"), SavedCredential(host: "gist.github.com", username: "amy"),
+               SavedCredential(host: "github.com", username: "octo"), SavedCredential(host: "gitlab.com", username: "x")]
+    XCTAssertEqual(SiteMatching.credentials(all, forPageHost: "github.com").map(\.username), ["octo", "zed", "amy"])
+    XCTAssertEqual(SiteMatching.credentials(all, forPageHost: "github.com", typedUsername: "Ze").map(\.username), ["zed", "octo", "amy"])
+  }
+}
+
+final class KeychainPasswordStoreQueryTests: XCTestCase {
+  /// Query shape only — tests never touch the Keychain.
+  func testQueriesAreScopedToDewItems() {
+    let query = KeychainPasswordStore.baseQuery(host: "github.com", username: "octo", dataProtection: true, accessGroup: "TEAM.com.dewbrowser.shared")
+    XCTAssertEqual(query[kSecClass as String] as? String, kSecClassInternetPassword as String)
+    XCTAssertEqual(query[kSecAttrServer as String] as? String, "github.com")
+    XCTAssertEqual(query[kSecAttrAccount as String] as? String, "octo")
+    XCTAssertEqual(query[kSecAttrProtocol as String] as? String, kSecAttrProtocolHTTPS as String)
+    XCTAssertEqual(query[kSecAttrAuthenticationType as String] as? String, kSecAttrAuthenticationTypeHTMLForm as String)
+    XCTAssertEqual((query[kSecAttrCreator as String] as? NSNumber)?.uint32Value, 0x4465_7742)
+    XCTAssertEqual(query[kSecUseDataProtectionKeychain as String] as? Bool, true)
+    XCTAssertEqual(query[kSecAttrAccessGroup as String] as? String, "TEAM.com.dewbrowser.shared")
+
+    let legacy = KeychainPasswordStore.baseQuery(dataProtection: false, accessGroup: "ignored")
+    XCTAssertNil(legacy[kSecUseDataProtectionKeychain as String])
+    XCTAssertNil(legacy[kSecAttrAccessGroup as String])
+    XCTAssertNil(legacy[kSecAttrServer as String])
+    XCTAssertNotNil(legacy[kSecAttrCreator as String], "listing is always scoped to Dew items")
+
+    let attributes = KeychainPasswordStore.newItemAttributes(host: "github.com", username: "octo", password: "pw", label: "", synchronizable: true)
+    XCTAssertEqual(attributes[kSecAttrLabel as String] as? String, "github.com (octo)")
+    XCTAssertEqual(attributes[kSecAttrDescription as String] as? String, "Web form password")
+    XCTAssertEqual(attributes[kSecValueData as String] as? Data, Data("pw".utf8))
+    XCTAssertEqual(attributes[kSecAttrSynchronizable as String] as? Bool, true)
+    XCTAssertEqual(KeychainPasswordStore.newItemAttributes(host: "h", username: "u", password: "p", label: "work", synchronizable: false)[kSecAttrLabel as String] as? String,
+                   "h (work)")
+  }
+}
+
+final class PasswordsPageScriptTests: XCTestCase {
+  func testScriptParses() {
+    let context = JSContext()!
+    var error: String?
+    context.exceptionHandler = { _, exception in error = exception?.toString() }
+    context.setObject(PasswordsPageScript.source, forKeyedSubscript: "src" as NSString)
+    context.evaluateScript("new Function(src)")
+    XCTAssertNil(error)
+    XCTAssertEqual(PasswordsPageScript.userScript.injectionTime, .documentStart)
+    XCTAssertTrue(PasswordsPageScript.userScript.allFrames)
+  }
+
+  func testDispatchScriptEncodesPayloadAsJSON() throws {
+    let script = PasswordsPageScript.dispatchScript(.fill(origin: "https://github.com", token: "abcdefgh12", username: "o\"cto", password: "p'\\w\n</script>"))
+    XCTAssertTrue(script.hasPrefix("window.__dewPasswords && window.__dewPasswords.dispatch({"))
+    let json = String(script.dropFirst("window.__dewPasswords && window.__dewPasswords.dispatch(".count).dropLast(2))
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    XCTAssertEqual(object["password"] as? String, "p'\\w\n</script>")
+    XCTAssertEqual(object["username"] as? String, "o\"cto")
+    XCTAssertEqual(object["targetOrigin"] as? String, "https://github.com")
+    XCTAssertEqual(object["action"] as? String, "fill")
+  }
+
+  func testMessagesAreValidated() {
+    let token = "abcdef123456"
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"fields","token":"\#(token)","hasPassword":true}"#), .fields(token: token, hasPassword: true))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"typed":"oc"}"#),
+                   .focus(token: token, field: .password, rect: CGRect(x: 10, y: 20, width: 200, height: 30), devicePixelRatio: 2, empty: true, typedUsername: "oc"))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#), .submit(token: token, username: "u", password: "p"))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"key","token":"\#(token)","key":"down"}"#), .key(token: token, key: .down))
+    // Rejected
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"fields","token":"SHORT"}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"fields","token":"has spaces here"}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"nope","token":"\#(token)"}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"submit","token":"\#(token)","username":"u","password":""}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"submit","token":"\#(token)","username":"u","password":"\#(String(repeating: "x", count: 1025))"}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":1e9,"y":0,"width":1,"height":1},"dpr":2}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"focus","token":"\#(token)","field":"other","rect":{"x":0,"y":0,"width":1,"height":1},"dpr":2}"#))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"key","token":"\#(token)","key":"tab"}"#))
+    XCTAssertNil(PasswordsPageMessage.decode("not json"))
+    XCTAssertNil(PasswordsPageMessage.decode(String(repeating: " ", count: 9000)))
+  }
+}

@@ -1,0 +1,180 @@
+import XCTest
+@testable import DewCore
+
+@MainActor
+final class PasswordsControllerTests: XCTestCase {
+  private let tab = UUID()
+  private let token = "tok0123456789"
+  private var scripts: [String] = []
+  private var actions: [PasswordsController.RowAction] = []
+  private var pageURL = URL(string: "https://github.com/login")!
+
+  private func makeController(_ seed: [(SavedCredential, String)] = [(SavedCredential(host: "github.com", username: "octo"), "hunter2")],
+                              imported: Bool = true) -> PasswordsController {
+    let controller = PasswordsController(store: InMemoryPasswordStore(seed), importedPasswords: imported)
+    controller.runScript = { [unowned self] _, script in scripts.append(script) }
+    controller.mainFrameURL = { [unowned self] _ in pageURL }
+    controller.onRowAction = { [unowned self] _, action in actions.append(action) }
+    controller.blurDelay = .milliseconds(10)
+    return controller
+  }
+
+  private func send(_ controller: PasswordsController, _ json: String, origin: String = "https://github.com", main: Bool = true) {
+    controller.handle(name: PasswordsPageScript.messageName, body: json, origin: URL(string: origin), isMainFrame: main, tabID: tab)
+  }
+
+  private func focus(_ controller: PasswordsController, token: String? = nil, origin: String = "https://github.com", main: Bool = true, empty: Bool = true) {
+    send(controller, #"{"type":"focus","token":"\#(token ?? self.token)","field":"password","rect":{"x":100,"y":200,"width":240,"height":30},"dpr":2,"empty":\#(empty),"typed":""}"#,
+         origin: origin, main: main)
+  }
+
+  func testIgnoresOtherMessagesAndInactiveState() {
+    let controller = makeController()
+    XCTAssertFalse(controller.handle(name: "other", body: "{}", origin: nil, isMainFrame: true, tabID: tab))
+    controller.isActive = false
+    focus(controller)
+    XCTAssertNil(controller.suggestions[tab])
+    XCTAssertTrue(scripts.isEmpty)
+  }
+
+  func testSuggestionsForTheSiteAndKeyboard() throws {
+    let controller = makeController([(SavedCredential(host: "github.com", username: "octo"), "hunter2"),
+                                     (SavedCredential(host: "gist.github.com", username: "amy"), "pw"),
+                                     (SavedCredential(host: "gitlab.com", username: "x"), "pw")])
+    send(controller, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#)
+    XCTAssertTrue(controller.tabsWithLoginFields.contains(tab))
+    focus(controller)
+    let suggestion = try XCTUnwrap(controller.suggestions[tab])
+    XCTAssertTrue(suggestion.visible)
+    XCTAssertEqual(suggestion.credentials.map(\.username), ["octo", "amy"])
+    XCTAssertEqual(suggestion.rowCount, 3, "logins + More Passwords…")
+    XCTAssertEqual(suggestion.pageRect, CGRect(x: 100, y: 200, width: 240, height: 30))
+    XCTAssertTrue(scripts.last!.contains(#""showing":true"#))
+    XCTAssertTrue(scripts.last!.contains(#""targetOrigin":"https:\/\/github.com""#))
+
+    send(controller, #"{"type":"key","token":"\#(token)","key":"down"}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.selectedIndex, 1)
+    send(controller, #"{"type":"key","token":"other0000000","key":"down"}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.selectedIndex, 1, "other frames can't drive the list")
+    send(controller, #"{"type":"key","token":"\#(token)","key":"enter"}"#)
+    XCTAssertEqual(actions, [.fill(SavedCredential(host: "gist.github.com", username: "amy"))])
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+
+    focus(controller)
+    send(controller, #"{"type":"key","token":"\#(token)","key":"up"}"#)
+    send(controller, #"{"type":"key","token":"\#(token)","key":"up"}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.selectedIndex, -1)
+    XCTAssertTrue(scripts.last!.contains(#""highlighted":false"#))
+    send(controller, #"{"type":"key","token":"\#(token)","key":"escape"}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+
+    focus(controller)
+    controller.selectRow(tabID: tab, index: 2)
+    XCTAssertEqual(actions.last, .moreCredentials(host: "github.com", typedUsername: ""))
+  }
+
+  func testImportRowUntilPasswordsWereImported() throws {
+    let controller = makeController([], imported: false)
+    focus(controller)
+    let suggestion = try XCTUnwrap(controller.suggestions[tab])
+    XCTAssertTrue(suggestion.showsImportRow)
+    XCTAssertEqual(suggestion.rowCount, 2)
+    controller.selectRow(tabID: tab, index: 1)
+    XCTAssertEqual(actions, [.importPasswords])
+
+    let imported = makeController([], imported: true)
+    focus(imported)
+    XCTAssertNil(imported.suggestions[tab], "nothing to suggest")
+  }
+
+  func testCrossSiteFramesGetNothing() {
+    let controller = makeController()
+    focus(controller, origin: "https://evil.example", main: false)
+    XCTAssertNil(controller.suggestions[tab])
+    pageURL = URL(string: "https://evil.example/")!
+    focus(controller, origin: "https://github.com", main: false)
+    XCTAssertNil(controller.suggestions[tab], "a github.com frame inside another site isn't filled")
+    focus(controller, origin: "chrome://settings", main: true)
+    XCTAssertNil(controller.suggestions[tab])
+  }
+
+  func testSubFrameOffsetsComeFromTheMainFrameOnly() {
+    let controller = makeController()
+    focus(controller, token: "subframe0001", origin: "https://login.github.com", main: false)
+    XCTAssertNotNil(controller.suggestions[tab])
+    XCTAssertNil(controller.suggestions[tab]?.pageRect)
+    send(controller, #"{"type":"offset","token":"subframe0001","x":50,"y":60}"#, origin: "https://login.github.com", main: false)
+    XCTAssertNil(controller.suggestions[tab]?.pageRect)
+    send(controller, #"{"type":"offset","token":"subframe0001","x":50,"y":60}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.pageRect, CGRect(x: 150, y: 260, width: 240, height: 30))
+  }
+
+  func testFillTargetsTheReportingFrameAndChecksTheSite() throws {
+    let controller = makeController()
+    focus(controller)
+    try controller.fill(tabID: tab, credential: SavedCredential(host: "github.com", username: "octo"))
+    let script = try XCTUnwrap(scripts.last)
+    XCTAssertTrue(script.contains(#""action":"fill""#))
+    XCTAssertTrue(script.contains(#""password":"hunter2""#))
+    XCTAssertTrue(script.contains(#""token":"\#(token)""#))
+
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: SavedCredential(host: "gitlab.com", username: "x"))) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite)
+    }
+    pageURL = URL(string: "https://evil.example/")!
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: SavedCredential(host: "github.com", username: "octo"))) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite, "the page navigated to another site")
+    }
+    controller.tabDidNavigate(tab)
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: SavedCredential(host: "github.com", username: "octo"))) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField)
+    }
+  }
+
+  func testSavePrompt() throws {
+    let controller = makeController()
+    var prompts: [PasswordsController.PendingSave] = []
+    controller.onPendingSave = { _, pending in prompts.append(pending) }
+
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter2"}"#)
+    XCTAssertTrue(prompts.isEmpty, "already saved")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"new-pass"}"#)
+    XCTAssertEqual(prompts.last, .init(host: "github.com", username: "octo", password: "new-pass", isUpdate: true))
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"amy","password":"pw"}"#, origin: "https://gist.github.com", main: false)
+    XCTAssertEqual(prompts.last, .init(host: "gist.github.com", username: "amy", password: "pw", isUpdate: false),
+                   "saved for the submitting frame's host")
+
+    let revision = controller.revision
+    try controller.confirmSave(tabID: tab, username: "amy2", password: "pw2")
+    XCTAssertNil(controller.pendingSaves[tab])
+    XCTAssertEqual(try controller.store.password(host: "gist.github.com", username: "amy2"), "pw2")
+    XCTAssertNil(try controller.store.password(host: "gist.github.com", username: "amy"))
+    XCTAssertGreaterThan(controller.revision, revision)
+  }
+
+  func testTwoStepLoginsUseTheRememberedUsername() {
+    let controller = makeController([])
+    var now = Date(timeIntervalSince1970: 1000)
+    controller.now = { now }
+    send(controller, #"{"type":"username","token":"\#(token)","username":"me@x.io"}"#, origin: "https://accounts.github.com")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"","password":"pw"}"#)
+    XCTAssertEqual(controller.pendingSaves[tab]?.username, "me@x.io")
+
+    controller.dismissSave(tabID: tab)
+    now = now.addingTimeInterval(601)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"","password":"pw2"}"#)
+    XCTAssertNil(controller.pendingSaves[tab], "stale usernames aren't used")
+  }
+
+  func testBlurHidesUnlessThePointerIsOnTheList() async throws {
+    let controller = makeController()
+    focus(controller)
+    send(controller, #"{"type":"blur","token":"\#(token)"}"#)
+    controller.cancelHide(tab)
+    try await Task.sleep(for: .milliseconds(40))
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true)
+    send(controller, #"{"type":"blur","token":"\#(token)"}"#)
+    try await Task.sleep(for: .milliseconds(40))
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+  }
+}

@@ -1,0 +1,312 @@
+import CoreGraphics
+import Foundation
+import Observation
+
+/// Engine-agnostic core of the built-in password manager ("Dew Keychain"): turns the content
+/// script's messages into per-tab state (login fields found, the suggestions list next to a focused field, a pending
+/// "Save password?"), and fills through `PasswordsPageScript.dispatchScript`.
+///
+/// Security rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine):
+/// - nothing happens unless Dew is the default password manager (`isActive`);
+/// - logins are saved for the host of the frame that submitted them (never a host named by the page);
+/// - suggestions / fills only for http(s) frames of the same site as the tab's main frame, with logins of that site;
+///   a fill targets the exact frame origin and token that reported the field, and needs a user action (click / ⏎ on a
+///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password).
+@MainActor
+@Observable
+public final class PasswordsController {
+  public struct Suggestion: Equatable, Sendable {
+    public var token: String
+    public var frameOrigin: String
+    public var isMainFrame: Bool
+    public var pageHost: String
+    public var field: PasswordsPageMessage.Field
+    /// Field rect in CSS px of its frame's viewport.
+    public var rect: CGRect
+    public var devicePixelRatio: Double
+    /// Sub-frame position in the page (CSS px), from the top frame; `.zero` for the main frame.
+    public var frameOffset: CGPoint?
+    public var credentials: [SavedCredential]
+    public var showsImportRow: Bool
+    /// Highlighted row (credentials, then "More Passwords…", then the import row); old default 0.
+    public var selectedIndex: Int
+    public var visible: Bool
+
+    /// Rows: credentials + "More Passwords…" (+ "From Safari, Chrome…").
+    public var rowCount: Int { credentials.count + 1 + (showsImportRow ? 1 : 0) }
+
+    /// Field rect in the page's CSS px (frame offset applied); nil while a sub-frame's offset is unknown.
+    public var pageRect: CGRect? {
+      if isMainFrame { return rect }
+      guard let frameOffset else { return nil }
+      return rect.offsetBy(dx: frameOffset.x, dy: frameOffset.y)
+    }
+  }
+
+  public struct PendingSave: Equatable, Sendable {
+    public var host: String
+    public var username: String
+    public var password: String
+    /// A login for (host, username) exists with another password.
+    public var isUpdate: Bool
+  }
+
+  public enum RowAction: Equatable, Sendable {
+    case fill(SavedCredential)
+    case moreCredentials(host: String, typedUsername: String)
+    case importPasswords
+  }
+
+  // MARK: State
+
+  public private(set) var suggestions: [UUID: Suggestion] = [:]
+  public private(set) var pendingSaves: [UUID: PendingSave] = [:]
+  public private(set) var tabsWithLoginFields: Set<UUID> = []
+  /// Bumped whenever saved logins change (views reload lists).
+  public private(set) var revision = 0
+  public var isActive: Bool
+  /// Old `UserInformation.importedPasswords`: until true, suggestions offer "From Safari, Chrome…".
+  public var importedPasswords: Bool
+
+  @ObservationIgnored public let store: any PasswordStore
+  @ObservationIgnored private var offsets: [String: CGPoint] = [:]
+  @ObservationIgnored private var recentUsernames: [UUID: (site: String, username: String, date: Date)] = [:]
+  @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var cachedCredentials: [SavedCredential]?
+
+  // MARK: Hooks (app)
+
+  /// Evaluate JS in a tab's main frame.
+  @ObservationIgnored public var runScript: (UUID, String) -> Void = { _, _ in }
+  /// Current main-frame URL of a tab.
+  @ObservationIgnored public var mainFrameURL: (UUID) -> URL? = { _ in nil }
+  /// A row was chosen (click / ⏎): the app authenticates, then calls `fill(tabID:credential:)` — or opens the
+  /// credentials modal / the import view.
+  @ObservationIgnored public var onRowAction: (UUID, RowAction) -> Void = { _, _ in }
+  /// A save / update prompt is pending for a tab.
+  @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
+  /// Delay before a blur hides the list (lets a click on the popover land first).
+  @ObservationIgnored public var blurDelay: Duration = .milliseconds(250)
+  @ObservationIgnored public var now: () -> Date = Date.init
+
+  public init(store: any PasswordStore, isActive: Bool = true, importedPasswords: Bool = false) {
+    self.store = store
+    self.isActive = isActive
+    self.importedPasswords = importedPasswords
+  }
+
+  // MARK: Saved logins
+
+  public func allCredentials() -> [SavedCredential] {
+    if let cachedCredentials { return cachedCredentials }
+    let all = (try? store.credentials()) ?? []
+    cachedCredentials = all
+    return all
+  }
+
+  public func credentials(forPageHost host: String, typedUsername: String = "") -> [SavedCredential] {
+    SiteMatching.credentials(allCredentials(), forPageHost: host, typedUsername: typedUsername)
+  }
+
+  /// Call after any change to the store made elsewhere (manager, import).
+  public func storeDidChange() {
+    cachedCredentials = nil
+    revision += 1
+  }
+
+  // MARK: Messages
+
+  /// Handles a `didReceiveScriptMessage`; returns false for other message names.
+  @discardableResult
+  public func handle(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
+    guard name == PasswordsPageScript.messageName else { return false }
+    guard isActive, let message = PasswordsPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
+          let frameOrigin = Self.originString(origin) else { return true }
+    switch message {
+    case .fields:
+      tabsWithLoginFields.insert(tabID)
+
+    case let .focus(token, field, rect, dpr, empty, typed):
+      guard empty else { hide(tabID: tabID, token: token); return true }
+      guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.sameSite(pageHost, frameHost) else { return true }
+      cancelHide(tabID)
+      let credentials = credentials(forPageHost: frameHost, typedUsername: typed)
+      guard !credentials.isEmpty || !importedPasswords else {
+        hide(tabID: tabID, token: token)
+        return true
+      }
+      let previous = suggestions[tabID]
+      let suggestion = Suggestion(
+        token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, field: field, rect: rect,
+        devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[token], credentials: credentials,
+        showsImportRow: !importedPasswords, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
+        visible: true)
+      suggestions[tabID] = suggestion
+      tabsWithLoginFields.insert(tabID)
+      sendListState(tabID)
+
+    case let .hide(token):
+      hide(tabID: tabID, token: token)
+
+    case let .blur(token):
+      guard suggestions[tabID]?.token == token else { return true }
+      cancelHide(tabID)
+      let delay = blurDelay
+      hideTasks[tabID] = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: delay)
+        guard !Task.isCancelled else { return }
+        self?.hide(tabID: tabID, token: token)
+      }
+
+    case let .key(token, key):
+      guard var suggestion = suggestions[tabID], suggestion.token == token, suggestion.visible else { return true }
+      switch key {
+      case .up:
+        suggestion.selectedIndex = max(-1, suggestion.selectedIndex - 1)
+      case .down:
+        suggestion.selectedIndex = (suggestion.selectedIndex + 1) % suggestion.rowCount
+      case .escape:
+        hide(tabID: tabID, token: token)
+        return true
+      case .enter:
+        selectRow(tabID: tabID, index: suggestion.selectedIndex)
+        return true
+      }
+      suggestions[tabID] = suggestion
+      sendListState(tabID)
+
+    case let .offset(token, x, y):
+      // Only the main frame knows where its sub-frames are.
+      guard isMainFrame else { return true }
+      offsets[token] = CGPoint(x: x, y: y)
+      if offsets.count > 32 { offsets.removeAll() ; offsets[token] = CGPoint(x: x, y: y) }
+      if var suggestion = suggestions[tabID], suggestion.token == token, !suggestion.isMainFrame {
+        suggestion.frameOffset = CGPoint(x: x, y: y)
+        suggestions[tabID] = suggestion
+      }
+
+    case let .username(_, username):
+      recentUsernames[tabID] = (SiteMatching.site(of: frameHost), username, now())
+
+    case let .submit(_, rawUsername, password):
+      var username = rawUsername
+      if username.isEmpty, let recent = recentUsernames[tabID], recent.site == SiteMatching.site(of: frameHost),
+         now().timeIntervalSince(recent.date) < 600 {
+        username = recent.username
+      }
+      guard !username.isEmpty else { return true }
+      let existing = try? store.password(host: frameHost, username: username)
+      if existing == password { return true }
+      let pending = PendingSave(host: frameHost, username: username, password: password, isUpdate: existing != nil)
+      pendingSaves[tabID] = pending
+      onPendingSave(tabID, pending)
+    }
+    return true
+  }
+
+  // MARK: Suggestions
+
+  /// Click on a row, or ⏎ on the highlighted one.
+  public func selectRow(tabID: UUID, index: Int) {
+    guard let suggestion = suggestions[tabID], suggestion.visible else { return }
+    let action: RowAction
+    if let credential = suggestion.credentials[safe: index] {
+      action = .fill(credential)
+    } else if index == suggestion.credentials.count {
+      action = .moreCredentials(host: suggestion.pageHost, typedUsername: "")
+    } else if suggestion.showsImportRow, index == suggestion.credentials.count + 1 {
+      action = .importPasswords
+    } else {
+      return
+    }
+    hide(tabID: tabID, token: suggestion.token)
+    onRowAction(tabID, action)
+  }
+
+  public func highlight(tabID: UUID, index: Int) {
+    guard var suggestion = suggestions[tabID], suggestion.selectedIndex != index else { return }
+    suggestion.selectedIndex = index
+    suggestions[tabID] = suggestion
+    sendListState(tabID)
+  }
+
+  /// The pointer is over the popover: keep it through the field's blur.
+  public func cancelHide(_ tabID: UUID) {
+    hideTasks.removeValue(forKey: tabID)?.cancel()
+  }
+
+  public func hide(tabID: UUID, token: String? = nil) {
+    cancelHide(tabID)
+    guard var suggestion = suggestions[tabID], token == nil || suggestion.token == token, suggestion.visible else { return }
+    suggestion.visible = false
+    suggestions[tabID] = suggestion
+    sendListState(tabID)
+  }
+
+  private func sendListState(_ tabID: UUID) {
+    guard let suggestion = suggestions[tabID] else { return }
+    let payload = PasswordsPageScript.DispatchPayload.list(origin: suggestion.frameOrigin, token: suggestion.token, showing: suggestion.visible,
+                                                           highlighted: suggestion.visible && suggestion.selectedIndex >= 0)
+    runScript(tabID, PasswordsPageScript.dispatchScript(payload))
+  }
+
+  // MARK: Fill
+
+  public enum FillError: Error, Equatable, Sendable {
+    case noLoginField, notSameSite, missingPassword
+  }
+
+  /// Fills `credential` into the field the tab last reported (after the app authenticated the user).
+  public func fill(tabID: UUID, credential: SavedCredential) throws {
+    guard let suggestion = suggestions[tabID] else { throw FillError.noLoginField }
+    guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)),
+          SiteMatching.sameSite(pageHost, frameHost), SiteMatching.sameSite(credential.host, frameHost) else { throw FillError.notSameSite }
+    guard let password = try? store.password(host: credential.host, username: credential.username) else { throw FillError.missingPassword }
+    runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, token: suggestion.token,
+                                                              username: credential.username, password: password)))
+  }
+
+  /// Whether the tab has a login field that can take `credential` (the credentials modal's "Fill main page").
+  public func canFill(tabID: UUID, credential: SavedCredential) -> Bool {
+    guard let suggestion = suggestions[tabID], let pageHost = SiteMatching.host(of: mainFrameURL(tabID)),
+          let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)) else { return false }
+    return SiteMatching.sameSite(pageHost, frameHost) && SiteMatching.sameSite(credential.host, frameHost)
+  }
+
+  // MARK: Save prompt
+
+  /// "Save" / "Update" in the prompt (username / password may have been edited there).
+  public func confirmSave(tabID: UUID, username: String, password: String) throws {
+    guard let pending = pendingSaves[tabID] else { return }
+    try store.replace(SavedCredential(host: pending.host, username: pending.username), host: pending.host, username: username,
+                      password: password, label: "")
+    pendingSaves[tabID] = nil
+    storeDidChange()
+  }
+
+  public func dismissSave(tabID: UUID) {
+    pendingSaves[tabID] = nil
+  }
+
+  // MARK: Tab lifecycle
+
+  /// Main-frame navigation committed: fields and suggestions belong to the old document (pending saves stay).
+  public func tabDidNavigate(_ tabID: UUID) {
+    cancelHide(tabID)
+    suggestions[tabID] = nil
+    tabsWithLoginFields.remove(tabID)
+  }
+
+  public func tabDidClose(_ tabID: UUID) {
+    tabDidNavigate(tabID)
+    pendingSaves[tabID] = nil
+    recentUsernames[tabID] = nil
+  }
+
+  static func originString(_ url: URL) -> String? {
+    guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", let host = url.host?.lowercased() else { return nil }
+    let defaultPort = scheme == "https" ? 443 : 80
+    if let port = url.port, port != defaultPort { return "\(scheme)://\(host):\(port)" }
+    return "\(scheme)://\(host)"
+  }
+}
