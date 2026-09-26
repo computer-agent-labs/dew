@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Popups fixture</title>
+<style>body{font:15px -apple-system,sans-serif;margin:20px} button,a{display:block;margin:8px 0;font-size:15px}</style></head>
+<body>
+<h1>Popups</h1>
+<button id="oauth" onclick="openAuth()">Sign in (sized popup, cross-origin)</button>
+<button id="asyncopen" onclick="setTimeout(openAuth, 300)">Sign in after async delay</button>
+<button id="emptyopen" onclick="openEmpty()">window.open('') then navigate</button>
+<a id="blank" href="basic2.html" target="_blank">target=_blank link</a>
+<a id="plain" href="basic2.html">plain link (cmd/middle-click)</a>
+<p id="result">none</p>
+<script>
+  window.oauthResult = null;
+  window.popupRef = null;
+  function altOrigin() {
+    const u = new URL(location.href);
+    u.hostname = u.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
+    return u.origin;
+  }
+  function openAuth() {
+    window.popupRef = window.open(altOrigin() + '/oauth-popup.html?origin=' + encodeURIComponent(location.origin),
+                                  'dew-auth', 'width=480,height=560');
+    return !!window.popupRef;
+  }
+  function openEmpty() {
+    const w = window.open('', 'dew-empty', 'width=400,height=400');
+    if (w) setTimeout(() => { w.location = altOrigin() + '/oauth-popup.html?origin=' + encodeURIComponent(location.origin); }, 200);
+    window.popupRef = w;
+    return !!w;
+  }
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'oauth-done') {
+      window.oauthResult = { token: e.data.token, origin: e.origin, sourceIsPopup: e.source === window.popupRef };
+      document.getElementById('result').textContent = 'token=' + e.data.token + ' from ' + e.origin;
+    }
+  });
+</script>
+</body></html>

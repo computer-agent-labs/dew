@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Permissions fixture</title></head>
+<body style="font:14px -apple-system,sans-serif">
+<p>permissions</p>
+<script>
+  window.geo = () => new Promise(r => navigator.geolocation.getCurrentPosition(
+      p => r('ok'), e => r('err:' + e.code), { timeout: 8000 }));
+  window.notif = () => Notification.requestPermission();
+  window.cam = (video, audio) => navigator.mediaDevices.getUserMedia({ video, audio })
+      .then(s => { const t = s.getTracks().map(t => t.kind).sort().join(','); window.lastStream = s; return 'ok:' + t; },
+            e => 'err:' + e.name);
+  window.stopCam = () => { if (window.lastStream) window.lastStream.getTracks().forEach(t => t.stop()); return true; };
+  window.screen = () => navigator.mediaDevices.getDisplayMedia({ video: true })
+      .then(s => { window.screenStream = s; return 'ok:' + s.getVideoTracks().length; }, e => 'err:' + e.name);
+  window.clip = () => navigator.clipboard.readText().then(t => 'ok', e => 'err:' + e.name);
+</script>
+</body></html>

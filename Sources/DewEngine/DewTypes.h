@@ -1,0 +1,293 @@
+// Public value types shared between the ObjC++ engine core and its Swift adapter.
+// Must not include C++ or CEF headers (imported by Swift).
+#import <Cocoa/Cocoa.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Mirrors `BrowserState.Fields` in the engine contract (same bit values).
+typedef NS_OPTIONS(NSUInteger, DewStateFields) {
+  DewStateFieldURL = 1 << 0,
+  DewStateFieldTitle = 1 << 1,
+  DewStateFieldLoading = 1 << 2,
+  DewStateFieldNavigation = 1 << 3,
+  DewStateFieldFavicon = 1 << 4,
+  DewStateFieldAudio = 1 << 5,
+  DewStateFieldFullscreen = 1 << 6,
+  DewStateFieldColors = 1 << 7,
+  DewStateFieldZoom = 1 << 8,
+  DewStateFieldCrash = 1 << 9,
+  DewStateFieldMedia = 1 << 10,
+  DewStateFieldFocus = 1 << 11,
+  DewStateFieldCapture = 1 << 12,
+};
+
+typedef NS_ENUM(NSInteger, DewDisposition) {
+  DewDispositionCurrentTab = 0,
+  DewDispositionNewForegroundTab,
+  DewDispositionNewBackgroundTab,
+  DewDispositionNewPopup,
+  DewDispositionNewWindow,
+  DewDispositionPictureInPicture,
+  DewDispositionSaveToDisk,
+  DewDispositionOffTheRecord,
+  DewDispositionOther,
+};
+
+typedef NS_ENUM(NSInteger, DewNavigationPolicy) {
+  DewNavigationPolicyAllow = 0,
+  DewNavigationPolicyCancel,
+  DewNavigationPolicyHandledByApp,
+};
+
+typedef NS_ENUM(NSInteger, DewActivationReason) {
+  DewActivationReasonPageFocus = 0,
+  DewActivationReasonPictureInPictureReturn,
+  DewActivationReasonNotificationClick,
+  DewActivationReasonExtensionRequest,
+  DewActivationReasonOther,
+};
+
+/// Media capture kinds (mirrors `MediaCaptureKind`).
+typedef NS_OPTIONS(NSUInteger, DewMediaKinds) {
+  DewMediaCamera = 1 << 0,
+  DewMediaMicrophone = 1 << 1,
+  DewMediaScreenVideo = 1 << 2,
+  DewMediaScreenAudio = 1 << 3,
+};
+
+typedef NS_ENUM(NSInteger, DewPromptKind) {
+  DewPromptKindHTTPAuth = 0,
+  DewPromptKindCertificateError,
+  DewPromptKindClientCertificate,
+  DewPromptKindFileChooser,
+  DewPromptKindExternalProtocol,
+  DewPromptKindMediaCapture,
+};
+
+typedef NS_ENUM(NSInteger, DewFileChooserMode) {
+  DewFileChooserModeOpen = 0,
+  DewFileChooserModeOpenMultiple,
+  DewFileChooserModeOpenFolder,
+  DewFileChooserModeSave,
+};
+
+typedef NS_ENUM(NSInteger, DewContentSetting) {
+  DewContentSettingCamera = 0,
+  DewContentSettingMicrophone,
+  DewContentSettingGeolocation,
+  DewContentSettingNotifications,
+  DewContentSettingAutoplay,
+  DewContentSettingPopups,
+  DewContentSettingAds,
+  DewContentSettingJavaScript,
+  DewContentSettingClipboard,
+  DewContentSettingScreenCapture,
+};
+
+typedef NS_ENUM(NSInteger, DewContentSettingValue) {
+  DewContentSettingValueDefault = 0,
+  DewContentSettingValueAllow,
+  DewContentSettingValueBlock,
+  DewContentSettingValueAsk,
+};
+
+typedef NS_ENUM(NSInteger, DewOpenDecision) {
+  DewOpenDecisionAllow = 0,
+  DewOpenDecisionHandled,
+  DewOpenDecisionBlock,
+};
+
+typedef NS_ENUM(NSInteger, DewProfileKind) {
+  DewProfileKindShared = 0,
+  DewProfileKindIsolated,
+  DewProfileKindIncognito,
+};
+
+/// Bitmask of permission kinds (mirrors `PermissionKind`).
+typedef NS_OPTIONS(NSUInteger, DewPermissionKinds) {
+  DewPermissionCamera = 1 << 0,
+  DewPermissionMicrophone = 1 << 1,
+  DewPermissionScreenCapture = 1 << 2,
+  DewPermissionGeolocation = 1 << 3,
+  DewPermissionNotifications = 1 << 4,
+  DewPermissionClipboard = 1 << 5,
+  DewPermissionMidi = 1 << 6,
+  DewPermissionIdleDetection = 1 << 7,
+  DewPermissionMultipleDownloads = 1 << 8,
+  DewPermissionStorageAccess = 1 << 9,
+  DewPermissionLocalFonts = 1 << 10,
+  DewPermissionWindowManagement = 1 << 11,
+  DewPermissionProtocolHandler = 1 << 12,
+  DewPermissionOther = 1 << 13,
+};
+
+typedef NS_ENUM(NSInteger, DewPermissionDecision) {
+  DewPermissionDecisionAllow = 0,
+  DewPermissionDecisionDeny,
+  DewPermissionDecisionDismiss,
+};
+
+typedef NS_ENUM(NSInteger, DewJSDialogKind) {
+  DewJSDialogKindAlert = 0,
+  DewJSDialogKindConfirm,
+  DewJSDialogKindPrompt,
+  DewJSDialogKindBeforeUnload,
+};
+
+typedef NS_ENUM(NSInteger, DewDownloadState) {
+  DewDownloadStateInProgress = 0,
+  DewDownloadStatePaused,
+  DewDownloadStateCompleted,
+  DewDownloadStateCancelled,
+  DewDownloadStateFailed,
+};
+
+NS_SWIFT_UI_ACTOR
+@interface DewPopupFeatures : NSObject
+@property(nonatomic) BOOL hasX, hasY, hasWidth, hasHeight;
+@property(nonatomic) NSInteger x, y, width, height;
+@property(nonatomic) BOOL isPopup;
+@end
+
+/// A pending permission prompt. `respond` must be called exactly once; if the object is
+/// deallocated without a response the request is dismissed.
+NS_SWIFT_UI_ACTOR
+@interface DewPermissionRequest : NSObject
+@property(nonatomic, readonly, nullable) NSURL* origin;
+@property(nonatomic, readonly) DewPermissionKinds kinds;
+@property(nonatomic, readonly) BOOL isMediaRequest;
+@property(nonatomic, readonly) BOOL hasResponded;
+- (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewJSDialogRequest : NSObject
+@property(nonatomic, readonly) DewJSDialogKind kind;
+@property(nonatomic, readonly, nullable) NSURL* origin;
+@property(nonatomic, readonly, copy) NSString* message;
+@property(nonatomic, readonly, copy) NSString* defaultPrompt;
+@property(nonatomic, readonly) BOOL hasResponded;
+- (void)respondAccept:(BOOL)accept text:(nullable NSString*)text;
+@end
+
+/// HTTP auth, certificate error, client certificate, file chooser, external protocol and media capture
+/// prompts. Exactly one `respond…` call (matching `kind`) is expected; dropping the object cancels.
+NS_SWIFT_UI_ACTOR
+@interface DewPromptRequest : NSObject
+@property(nonatomic, readonly) DewPromptKind kind;
+@property(nonatomic, readonly, nullable) NSURL* url;
+@property(nonatomic, readonly, nullable) NSURL* origin;
+@property(nonatomic, readonly, copy) NSString* realm;
+@property(nonatomic, readonly) BOOL forProxy;
+@property(nonatomic, readonly) NSInteger errorCode;
+@property(nonatomic, readonly, copy) NSString* errorDescription;
+@property(nonatomic, readonly, copy) NSString* host;
+@property(nonatomic, readonly, copy) NSArray<NSString*>* certificateSubjects;
+@property(nonatomic, readonly) DewFileChooserMode fileMode;
+@property(nonatomic, readonly, copy) NSString* title;
+@property(nonatomic, readonly, copy) NSString* defaultPath;
+@property(nonatomic, readonly, copy) NSArray<NSString*>* acceptTypes;
+@property(nonatomic, readonly) BOOL userGesture;
+@property(nonatomic, readonly) DewMediaKinds mediaKinds;
+@property(nonatomic, readonly) BOOL hasResponded;
+- (void)respondUsername:(nullable NSString*)username password:(nullable NSString*)password;
+- (void)respondProceed:(BOOL)proceed;
+- (void)respondSelectedIndex:(NSInteger)index;  // -1 == continue without certificate
+- (void)respondFileURLs:(nullable NSArray<NSURL*>*)urls;
+- (void)respondOpen:(BOOL)open remember:(BOOL)remember;
+- (void)respondMediaAllowed:(DewMediaKinds)allowed remember:(BOOL)remember;
+- (void)cancel;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewDownload : NSObject
+@property(nonatomic, readonly) NSInteger identifier;
+@property(nonatomic, readonly, nullable) NSURL* url;
+@property(nonatomic, readonly, copy) NSString* suggestedFilename;
+@property(nonatomic, readonly, nullable) NSURL* destination;
+@property(nonatomic, readonly) int64_t receivedBytes;
+@property(nonatomic, readonly) int64_t totalBytes;
+@property(nonatomic, readonly) DewDownloadState state;
+@property(nonatomic, readonly, copy) NSString* failureReason;
+@property(nonatomic, readonly, copy) NSString* mimeType;
+/// CEF browser identifier of the page that started the download (0 if unknown).
+@property(nonatomic, readonly) NSInteger browserIdentifier;
+- (void)cancel;
+- (void)pause;
+- (void)resume;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewContextMenuContext : NSObject
+@property(nonatomic, copy, nullable) NSURL* linkURL;
+@property(nonatomic, copy, nullable) NSURL* imageURL;
+@property(nonatomic, copy, nullable) NSString* selectionText;
+@property(nonatomic) BOOL isEditable;
+@property(nonatomic, copy, nullable) NSURL* pageURL;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewContextMenuAction : NSObject
+@property(nonatomic, copy) NSString* identifier;
+@property(nonatomic, copy) NSString* title;
+- (instancetype)initWithIdentifier:(NSString*)identifier title:(NSString*)title;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewNavigationEntry : NSObject
+@property(nonatomic) NSInteger offset;
+@property(nonatomic, copy, nullable) NSURL* url;
+@property(nonatomic, copy) NSString* title;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewUserScript : NSObject
+@property(nonatomic, copy) NSString* name;
+@property(nonatomic, copy) NSString* source;
+@property(nonatomic) BOOL atDocumentStart;
+@property(nonatomic) BOOL allFrames;
+/// Chrome match patterns; empty == all http(s) pages.
+@property(nonatomic, copy) NSArray<NSString*>* matches;
+@end
+
+/// Installed extension as reported by Chromium's extension system.
+NS_SWIFT_UI_ACTOR
+@interface DewExtensionInfo : NSObject
+@property(nonatomic, copy) NSString* identifier;
+@property(nonatomic, copy) NSString* name;
+@property(nonatomic, copy) NSString* version;
+@property(nonatomic, copy) NSString* extensionDescription;
+@property(nonatomic) BOOL enabled;
+@property(nonatomic, copy, nullable) NSData* iconPNG;
+@property(nonatomic) BOOL hasPopup;
+@property(nonatomic, copy, nullable) NSString* popupPath;
+@property(nonatomic, copy, nullable) NSURL* optionsURL;
+@property(nonatomic, copy, nullable) NSURL* homepageURL;
+@property(nonatomic) BOOL unpacked;
+@property(nonatomic, copy) NSArray<NSString*>* permissions;
+@end
+
+/// Per-tab extension action state (chrome.action.*).
+NS_SWIFT_UI_ACTOR
+@interface DewExtensionActionState : NSObject
+@property(nonatomic, copy) NSString* title;
+@property(nonatomic, copy, nullable) NSData* iconPNG;
+@property(nonatomic, copy) NSString* badgeText;
+@property(nonatomic, strong, nullable) NSColor* badgeBackground;
+@property(nonatomic) BOOL hasPopup;
+@property(nonatomic, copy, nullable) NSString* popupURL;
+@property(nonatomic) BOOL enabled;
+@end
+
+/// A pending Chrome Web Store install (webstorePrivate) waiting for the Dew prompt.
+NS_SWIFT_UI_ACTOR
+@interface DewExtensionInstallRequest : NSObject
+@property(nonatomic, readonly, copy) NSString* extensionID;
+@property(nonatomic, readonly, copy) NSString* name;
+@property(nonatomic, readonly, copy, nullable) NSData* iconPNG;
+@property(nonatomic, readonly, copy) NSArray<NSString*>* permissions;
+@property(nonatomic, readonly) BOOL hasResponded;
+- (void)respondInstall:(BOOL)install;
+@end
+
+NS_ASSUME_NONNULL_END

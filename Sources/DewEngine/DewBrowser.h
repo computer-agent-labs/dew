@@ -1,0 +1,144 @@
+// One Chromium (Chrome-style) browser hosted in a Dew-owned NSView.
+// Must not include C++ or CEF headers (imported by Swift).
+#import <Cocoa/Cocoa.h>
+#import <DewEngine/DewTypes.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@class DewBrowser;
+
+NS_SWIFT_UI_ACTOR
+@protocol DewBrowserDelegate <NSObject>
+- (void)browser:(DewBrowser*)browser didChangeState:(DewStateFields)fields;
+- (void)browser:(DewBrowser*)browser didUpdateFavicon:(nullable NSImage*)image;
+- (DewOpenDecision)browser:(DewBrowser*)browser
+              willOpenURL:(nullable NSURL*)url
+              disposition:(DewDisposition)disposition
+                 features:(DewPopupFeatures*)features
+              userGesture:(BOOL)userGesture;
+- (void)browser:(DewBrowser*)browser
+    didOpenChild:(DewBrowser*)child
+     disposition:(DewDisposition)disposition
+        features:(DewPopupFeatures*)features;
+- (DewNavigationPolicy)browser:(DewBrowser*)browser
+      decidePolicyForURL:(NSURL*)url
+             isMainFrame:(BOOL)isMainFrame
+             userGesture:(BOOL)userGesture
+              isRedirect:(BOOL)isRedirect
+              transition:(NSString*)transition;
+- (void)browserDidRequestClose:(DewBrowser*)browser;
+- (void)browserDidClose:(DewBrowser*)browser;
+- (void)browser:(DewBrowser*)browser requestsPermission:(DewPermissionRequest*)request;
+- (void)browser:(DewBrowser*)browser requestsPrompt:(DewPromptRequest*)request;
+- (void)browser:(DewBrowser*)browser requestsActivation:(DewActivationReason)reason detail:(NSString*)detail;
+- (void)browser:(DewBrowser*)browser didHoverLink:(nullable NSURL*)url;
+- (void)browser:(DewBrowser*)browser renderProcessTerminated:(NSString*)reason;
+- (BOOL)browser:(DewBrowser*)browser requestsJSDialog:(DewJSDialogRequest*)request;
+- (void)browser:(DewBrowser*)browser findResultCount:(NSInteger)count activeOrdinal:(NSInteger)ordinal final:(BOOL)isFinal;
+- (BOOL)browser:(DewBrowser*)browser handleKeyEvent:(NSEvent*)event preDispatch:(BOOL)preDispatch;
+- (void)browser:(DewBrowser*)browser didChangeFocus:(BOOL)focused;
+- (NSArray<DewContextMenuAction*>*)browser:(DewBrowser*)browser contextMenuActionsForContext:(DewContextMenuContext*)context;
+- (void)browser:(DewBrowser*)browser didSelectContextMenuAction:(NSString*)identifier context:(DewContextMenuContext*)context;
+- (void)browser:(DewBrowser*)browser
+    didReceiveScriptMessage:(NSString*)name
+                       body:(NSString*)body
+                     origin:(nullable NSURL*)origin
+                isMainFrame:(BOOL)isMainFrame;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewBrowser : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+
+/// Stable identifier assigned by the engine at creation (never reused within a process).
+@property(nonatomic, readonly) NSInteger handleIdentifier;
+/// CEF browser identifier (== extension API tabId). 0 until Chromium created the browser.
+@property(nonatomic, readonly) NSInteger cefIdentifier;
+@property(nonatomic, readonly) DewProfileKind profileKind;
+@property(nonatomic, readonly, copy, nullable) NSString* profileIdentifier;
+/// The view to embed. Stable for the browser's lifetime.
+@property(nonatomic, readonly) NSView* hostView;
+@property(nonatomic, weak, nullable) id<DewBrowserDelegate> delegate;
+/// True for helper browsers the engine uses internally (never shown to the app).
+@property(nonatomic, readonly) BOOL isInternal;
+
+// State (see BrowserState in the engine contract).
+@property(nonatomic, readonly, copy, nullable) NSURL* url;
+@property(nonatomic, readonly, copy) NSString* title;
+@property(nonatomic, readonly) BOOL isLoading;
+@property(nonatomic, readonly) double progress;
+@property(nonatomic, readonly) BOOL canGoBack;
+@property(nonatomic, readonly) BOOL canGoForward;
+@property(nonatomic, readonly, copy, nullable) NSURL* faviconURL;
+@property(nonatomic, readonly) BOOL isAudible;
+@property(nonatomic, readonly) BOOL isMuted;
+@property(nonatomic, readonly) BOOL isFullscreen;
+@property(nonatomic, readonly, nullable) NSColor* themeColor;
+@property(nonatomic, readonly, nullable) NSColor* pageTopColor;
+@property(nonatomic, readonly) double zoomLevel;
+@property(nonatomic, readonly) BOOL isCrashed;
+@property(nonatomic, readonly) NSInteger errorCode;  // 0 == no error
+@property(nonatomic, readonly, copy, nullable) NSString* errorDescription;
+@property(nonatomic, readonly, copy, nullable) NSURL* failedURL;
+@property(nonatomic, readonly) BOOL hasVideo;
+@property(nonatomic, readonly) BOOL isInPictureInPicture;
+@property(nonatomic, readonly) BOOL isSecure;
+@property(nonatomic, readonly) BOOL isEditableFocused;
+@property(nonatomic, readonly) BOOL isCapturingCamera;
+@property(nonatomic, readonly) BOOL isCapturingMicrophone;
+@property(nonatomic, readonly) BOOL isCapturingScreen;
+@property(nonatomic, readonly, copy, nullable) NSString* contentMIMEType;
+/// Content size reported by auto-resize (hosted extension popups); zero when unknown.
+@property(nonatomic, readonly) NSSize autoSize;
+@property(nonatomic, readonly) BOOL isVisible;
+@property(nonatomic, readonly) BOOL isActive;
+@property(nonatomic, readonly) BOOL isClosed;
+
+- (void)loadURL:(NSURL*)url;
+- (void)goBack;
+- (void)goForward;
+- (void)goToHistoryOffset:(NSInteger)offset;
+- (void)navigationHistoryWithCompletion:(void (^)(NSArray<DewNavigationEntry*>* entries))completion;
+- (void)reloadIgnoringCache:(BOOL)ignoringCache;
+- (void)stopLoading;
+
+/// Visible pages render at full rate; hidden ones report document.hidden and are throttled.
+- (void)setVisible:(BOOL)visible;
+/// Makes this the profile's current browser (Chrome last-active browser; extension active tab).
+- (void)activate;
+- (void)focusContent;
+- (void)setIgnoresMouseMoves:(BOOL)ignore;
+
+- (void)find:(NSString*)text forward:(BOOL)forward matchCase:(BOOL)matchCase findNext:(BOOL)findNext;
+- (void)stopFindingClearSelection:(BOOL)clearSelection;
+- (void)setZoomLevel:(double)level;
+- (void)setAudioMuted:(BOOL)muted;
+
+/// Evaluates `script` in the main frame's main world via CDP Runtime.evaluate (awaits promises).
+/// Completion receives the JSON-encoded value (nil for undefined) or an error message.
+- (void)evaluateJavaScript:(NSString*)script
+               userGesture:(BOOL)userGesture
+                completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
+/// Raw DevTools protocol call on this page's target. `paramsJSON` may be nil.
+- (void)executeDevToolsMethod:(NSString*)method
+                   paramsJSON:(nullable NSString*)paramsJSON
+                   completion:(void (^)(NSString* _Nullable resultJSON, NSString* _Nullable error))completion;
+
+- (void)showDevTools;
+- (void)printPage;
+- (void)viewSource;
+- (void)togglePictureInPicture;
+- (void)exitFullscreen;
+- (void)captureSnapshotWithCompletion:(void (^)(NSImage* _Nullable image))completion;
+- (void)close:(BOOL)force;
+
+/// Test hook: the next context menu is not shown; the item titled `title` is chosen instead
+/// (nil title == dismiss). The menu's item titles are recorded in debugInfo[@"lastContextMenu"].
+- (void)setContextMenuTestAutoSelect:(nullable NSString*)title;
+
+/// Diagnostics for tests: number of subviews Chromium re-attached to the ghost window, ghost frame, etc.
+- (NSDictionary<NSString*, id>*)debugInfo;
+@end
+
+NS_ASSUME_NONNULL_END

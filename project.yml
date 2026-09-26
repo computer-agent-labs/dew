@@ -82,6 +82,11 @@ targets:
     platform: macOS
     sources:
       - path: Sources/DewEngine
+        excludes: ["Internal/**"]
+      # C++/CEF implementation headers: never part of the framework's public interface.
+      - path: Sources/DewEngine/Internal
+        headerVisibility: project
+        optional: true
     dependencies:
       - target: DewCore
     settings:

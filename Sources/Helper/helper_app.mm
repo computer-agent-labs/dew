@@ -1,15 +1,433 @@
+// Renderer-side CefApp for Dew helper processes.
+//
+// - window.dew.postMessage(name, body) → "dew.msg" process message → BrowserHandleDelegate.didReceiveScriptMessage
+// - Dew user scripts (document start / end, all frames, Chrome match patterns) from the browser process
+//   (extra_info at creation, "dew.scripts" updates later)
+// - editable-focus tracking via CefRenderProcessHandler::OnFocusedNodeChanged (unspoofable) → "dew.focus"
+// - media (audible / video / PiP) and page colours (theme-color, background, MIME type) → "dew.media" / "dew.colors".
+//   The reporting functions are captured in closures and never exposed on window.
 #include "helper_app.h"
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "include/cef_render_process_handler.h"
+#include "include/cef_v8.h"
 
 namespace dew {
 namespace {
+
+constexpr char kMsgScript[] = "dew.msg";
+constexpr char kMsgFocus[] = "dew.focus";
+constexpr char kMsgMedia[] = "dew.media";
+constexpr char kMsgColors[] = "dew.colors";
+constexpr char kMsgScripts[] = "dew.scripts";
+constexpr char kMsgPopupTarget[] = "dew.popuptarget";
+
+struct UserScript {
+  std::string name;
+  std::string source;
+  bool start = false;
+  bool all_frames = false;
+  std::vector<std::string> matches;
+};
+
+struct BrowserData {
+  int version = -1;
+  std::vector<UserScript> scripts;
+  int popup_target_tab = 0;  // hosted extension popup: chrome.tabs shims resolve to this tab
+  int popup_target_window = 0;
+};
+
+std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
+  std::vector<UserScript> out;
+  if (!list) {
+    return out;
+  }
+  for (size_t i = 0; i < list->GetSize(); ++i) {
+    CefRefPtr<CefDictionaryValue> d = list->GetDictionary(i);
+    if (!d) {
+      continue;
+    }
+    UserScript s;
+    s.name = d->GetString("name");
+    s.source = d->GetString("source");
+    s.start = d->GetBool("start");
+    s.all_frames = d->GetBool("allFrames");
+    if (CefRefPtr<CefListValue> m = d->GetList("matches")) {
+      for (size_t j = 0; j < m->GetSize(); ++j) {
+        s.matches.push_back(m->GetString(j));
+      }
+    }
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+bool GlobMatch(const std::string& pattern, const std::string& text) {
+  size_t p = 0, t = 0, star = std::string::npos, mark = 0;
+  while (t < text.size()) {
+    if (p < pattern.size() && pattern[p] == text[t]) {
+      ++p;
+      ++t;
+    } else if (p < pattern.size() && pattern[p] == '*') {
+      star = p++;
+      mark = t;
+    } else if (star != std::string::npos) {
+      p = star + 1;
+      t = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.size() && pattern[p] == '*') {
+    ++p;
+  }
+  return p == pattern.size();
+}
+
+// Chrome extension match patterns: "<all_urls>", "scheme://host/path" with '*' wildcards.
+bool MatchesPattern(const std::string& pattern, const std::string& url) {
+  size_t se = url.find("://");
+  if (se == std::string::npos) {
+    return false;
+  }
+  std::string scheme = url.substr(0, se);
+  std::string rest = url.substr(se + 3);
+  size_t slash = rest.find('/');
+  std::string host = rest.substr(0, slash);
+  std::string path = slash == std::string::npos ? "/" : rest.substr(slash);
+  size_t at = host.find('@');
+  if (at != std::string::npos) {
+    host = host.substr(at + 1);
+  }
+  size_t colon = host.find(':');
+  if (colon != std::string::npos) {
+    host = host.substr(0, colon);
+  }
+  if (pattern == "<all_urls>") {
+    return scheme == "http" || scheme == "https" || scheme == "file";
+  }
+  size_t pse = pattern.find("://");
+  if (pse == std::string::npos) {
+    return false;
+  }
+  std::string ps = pattern.substr(0, pse);
+  std::string prest = pattern.substr(pse + 3);
+  size_t pslash = prest.find('/');
+  std::string phost = prest.substr(0, pslash);
+  std::string ppath = pslash == std::string::npos ? "/*" : prest.substr(pslash);
+  if (ps == "*") {
+    if (scheme != "http" && scheme != "https") {
+      return false;
+    }
+  } else if (ps != scheme) {
+    return false;
+  }
+  if (phost != "*") {
+    if (phost.rfind("*.", 0) == 0) {
+      std::string base = phost.substr(2);
+      bool sub = host.size() > base.size() + 1 && host.compare(host.size() - base.size() - 1, base.size() + 1, "." + base) == 0;
+      if (host != base && !sub) {
+        return false;
+      }
+    } else if (phost != host) {
+      return false;
+    }
+  }
+  return GlobMatch(ppath, path);
+}
+
+bool ScriptApplies(const UserScript& s, const std::string& url, bool is_main) {
+  if (!is_main && !s.all_frames) {
+    return false;
+  }
+  if (s.matches.empty()) {
+    return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+  }
+  for (const auto& m : s.matches) {
+    if (MatchesPattern(m, url)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Native functions backing the page bridges.
+class Bridge : public CefV8Handler {
+ public:
+  bool Execute(const CefString& name,
+               CefRefPtr<CefV8Value> object,
+               const CefV8ValueList& arguments,
+               CefRefPtr<CefV8Value>& retval,
+               CefString& exception) override {
+    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
+    CefRefPtr<CefFrame> frame = ctx ? ctx->GetFrame() : nullptr;
+    retval = CefV8Value::CreateUndefined();
+    if (!frame) {
+      return true;
+    }
+    auto str = [&](size_t i) -> std::string {
+      if (arguments.size() <= i || !arguments[i]) {
+        return std::string();
+      }
+      CefRefPtr<CefV8Value> v = arguments[i];
+      if (v->IsString()) {
+        return v->GetStringValue();
+      }
+      if (v->IsUndefined() || v->IsNull()) {
+        return std::string();
+      }
+      if (v->IsBool()) {
+        return v->GetBoolValue() ? "true" : "false";
+      }
+      // Objects / numbers: JSON.stringify in the page context.
+      CefRefPtr<CefV8Value> json = ctx->GetGlobal()->GetValue("JSON");
+      CefRefPtr<CefV8Value> stringify = json ? json->GetValue("stringify") : nullptr;
+      if (stringify && stringify->IsFunction()) {
+        CefRefPtr<CefV8Value> r = stringify->ExecuteFunction(json, {v});
+        if (r && r->IsString()) {
+          return r->GetStringValue();
+        }
+      }
+      return std::string();
+    };
+    const std::string n = name.ToString();
+    if (n == "postMessage") {
+      CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgScript);
+      msg->GetArgumentList()->SetString(0, str(0));
+      msg->GetArgumentList()->SetString(1, str(1));
+      frame->SendProcessMessage(PID_BROWSER, msg);
+    } else if (n == "media") {
+      std::string bits = str(0);
+      CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgMedia);
+      msg->GetArgumentList()->SetBool(0, bits.size() > 0 && bits[0] == '1');
+      msg->GetArgumentList()->SetBool(1, bits.size() > 1 && bits[1] == '1');
+      msg->GetArgumentList()->SetBool(2, bits.size() > 2 && bits[2] == '1');
+      frame->SendProcessMessage(PID_BROWSER, msg);
+    } else if (n == "colors") {
+      CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgColors);
+      msg->GetArgumentList()->SetString(0, str(0));
+      msg->GetArgumentList()->SetString(1, str(1));
+      msg->GetArgumentList()->SetString(2, str(2));
+      frame->SendProcessMessage(PID_BROWSER, msg);
+    }
+    return true;
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(Bridge);
+};
+
+// Tracks media elements through capture-phase listeners (no prototype patching). Reports
+// "<audible><hasVideo><inPiP>" when it changes. WebAudio-only sound is not detected (documented gap).
+const char kMediaObserver[] = R"JS((function (report) {
+  let last = '', pending = false;
+  const known = new Set();
+  const compute = () => {
+    pending = false;
+    let audible = false, video = false;
+    const els = new Set(known);
+    document.querySelectorAll('video,audio').forEach(e => els.add(e));
+    for (const el of els) {
+      if (!el.isConnected) { known.delete(el); continue; }
+      const playing = !el.paused && !el.ended && el.readyState > 1;
+      if (playing && !el.muted && el.volume > 0) audible = true;
+      if (el.tagName === 'VIDEO' && el.readyState > 0 && playing && !el.disablePictureInPicture) video = true;
+    }
+    const pip = !!document.pictureInPictureElement;
+    const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0');
+    if (bits !== last) { last = bits; report(bits); }
+  };
+  const schedule = () => { if (!pending) { pending = true; setTimeout(compute, 50); } };
+  const onEvent = e => { if (e.target instanceof HTMLMediaElement) known.add(e.target); schedule(); };
+  for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata',
+                   'enterpictureinpicture', 'leavepictureinpicture']) {
+    document.addEventListener(t, onEvent, true);
+  }
+  window.addEventListener('pagehide', () => { if (last && last !== '000') { last = '000'; report('000'); } });
+}))JS";
+
+// theme-color (media-aware), computed page background and MIME type for the "Magic" theme.
+const char kColorObserver[] = R"JS((function (report) {
+  let ctx = null, last = null, timer = 0;
+  const norm = c => {
+    if (!c) return '';
+    ctx = ctx || document.createElement('canvas').getContext('2d');
+    if (!ctx) return '';
+    ctx.fillStyle = '#000000'; ctx.fillStyle = c; return String(ctx.fillStyle);
+  };
+  const theme = () => {
+    for (const m of document.querySelectorAll('meta[name="theme-color" i]')) {
+      const media = m.getAttribute('media');
+      if (!media || matchMedia(media).matches) return norm(m.getAttribute('content'));
+    }
+    return '';
+  };
+  const bg = () => {
+    for (const el of [document.body, document.documentElement]) {
+      if (!el) continue;
+      const c = getComputedStyle(el).backgroundColor;
+      if (c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return norm(c);
+    }
+    return '';
+  };
+  const send = () => {
+    timer = 0;
+    const v = [theme(), bg(), document.contentType || ''];
+    const k = v.join('|');
+    if (k !== last) { last = k; report(v[0], v[1], v[2]); }
+  };
+  const later = () => { if (!timer) timer = setTimeout(send, 100); };
+  const start = () => {
+    send();
+    try {
+      new MutationObserver(later).observe(document.documentElement,
+        { subtree: true, childList: true, attributes: true, attributeFilter: ['content', 'media', 'style', 'class'] });
+    } catch (e) {}
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', later);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+  window.addEventListener('load', later, { once: true });
+}))JS";
+
 class HelperApp : public CefApp, public CefRenderProcessHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
+  void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override {
+    BrowserData& d = browsers_[browser->GetIdentifier()];
+    if (extra_info) {
+      if (extra_info->HasKey("scriptsVersion")) {
+        d.version = extra_info->GetInt("scriptsVersion");
+      }
+      d.scripts = ParseScripts(extra_info->GetList("scripts"));
+      if (extra_info->HasKey("popupTargetTab")) {
+        d.popup_target_tab = extra_info->GetInt("popupTargetTab");
+        d.popup_target_window = extra_info->GetInt("popupTargetWindow");
+      }
+    }
+  }
+
+  void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override { browsers_.erase(browser->GetIdentifier()); }
+
+  void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
+    CefRefPtr<CefV8Value> global = context->GetGlobal();
+    const std::string url = frame->GetURL().ToString();
+    const bool is_main = frame->IsMain();
+    const bool is_web = url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0 || url.rfind("file://", 0) == 0;
+
+    CefRefPtr<Bridge> bridge = new Bridge();
+    // window.dew.postMessage(name, body)
+    CefRefPtr<CefV8Value> dew = CefV8Value::CreateObject(nullptr, nullptr);
+    dew->SetValue("postMessage", CefV8Value::CreateFunction("postMessage", bridge),
+                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+    global->SetValue("dew", dew,
+                     static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
+                                                             V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+
+    if (is_web) {
+      RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
+      if (is_main) {
+        RunWithFunction(context, kColorObserver, CefV8Value::CreateFunction("colors", bridge));
+      }
+    }
+
+    auto it = browsers_.find(browser->GetIdentifier());
+    if (it == browsers_.end()) {
+      return;
+    }
+    for (const auto& s : it->second.scripts) {
+      if (!ScriptApplies(s, url, is_main)) {
+        continue;
+      }
+      std::string code = s.start ? s.source
+                                 : "(function(){const run=function(){\n" + s.source +
+                                       "\n};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',run,{once:true});}else{run();}})();";
+      CefRefPtr<CefV8Value> ret;
+      CefRefPtr<CefV8Exception> exc;
+      context->Eval(code, "dew-user-script://" + s.name, 1, ret, exc);
+    }
+  }
+
+  void OnFocusedNodeChanged(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefDOMNode> node) override {
+    if (!frame) {
+      return;
+    }
+    bool editable = false;
+    if (node && node->IsElement()) {
+      const std::string id = node->GetElementAttribute("id").ToString();
+      if (id != "dew-focus-handler") {
+        if (node->IsEditable()) {
+          editable = true;
+        } else if (node->IsFormControlElement()) {
+          switch (node->GetFormControlElementType()) {
+            case DOM_FORM_CONTROL_TYPE_SELECT_ONE:
+            case DOM_FORM_CONTROL_TYPE_SELECT_MULTIPLE:
+            case DOM_FORM_CONTROL_TYPE_TEXT_AREA:
+              editable = true;
+              break;
+            default:
+              break;
+          }
+        }
+      }
+    }
+    const std::string key = frame->GetIdentifier().ToString();
+    auto it = focus_.find(key);
+    if (it != focus_.end() && it->second == editable) {
+      return;
+    }
+    focus_[key] = editable;
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgFocus);
+    msg->GetArgumentList()->SetBool(0, editable);
+    frame->SendProcessMessage(PID_BROWSER, msg);
+  }
+
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
+                                CefRefPtr<CefFrame> frame,
+                                CefProcessId source_process,
+                                CefRefPtr<CefProcessMessage> message) override {
+    const std::string name = message->GetName().ToString();
+    if (name == kMsgScripts) {
+      BrowserData& d = browsers_[browser->GetIdentifier()];
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int version = args->GetInt(0);
+      if (version > d.version) {
+        d.version = version;
+        d.scripts = ParseScripts(args->GetList(1));
+      }
+      return true;
+    }
+    if (name == kMsgPopupTarget) {
+      BrowserData& d = browsers_[browser->GetIdentifier()];
+      d.popup_target_tab = message->GetArgumentList()->GetInt(0);
+      d.popup_target_window = message->GetArgumentList()->GetInt(1);
+      return true;
+    }
+    return false;
+  }
+
  private:
+  static void RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {
+    CefRefPtr<CefV8Value> f;
+    CefRefPtr<CefV8Exception> exc;
+    if (context->Eval(factory, "dew-internal://observer", 1, f, exc) && f && f->IsFunction()) {
+      f->ExecuteFunction(nullptr, {fn});
+    }
+  }
+
+  std::map<int, BrowserData> browsers_;
+  std::map<std::string, bool> focus_;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
+
 }  // namespace
 
-CefRefPtr<CefApp> CreateHelperApp() { return new HelperApp(); }
+CefRefPtr<CefApp> CreateHelperApp() {
+  return new HelperApp();
+}
+
 }  // namespace dew

@@ -1,0 +1,496 @@
+// Value objects and one-shot request objects bridging CEF callbacks to the app.
+#import "DewInternal.h"
+
+#include "include/cef_x509_certificate.h"
+
+using namespace dew;
+
+@implementation DewPopupFeatures
+@end
+
+@implementation DewContextMenuContext
+@end
+
+@implementation DewContextMenuAction
+- (instancetype)initWithIdentifier:(NSString*)identifier title:(NSString*)title {
+  if ((self = [super init])) {
+    _identifier = [identifier copy];
+    _title = [title copy];
+  }
+  return self;
+}
+@end
+
+@implementation DewNavigationEntry
+@end
+
+@implementation DewUserScript
+- (instancetype)init {
+  if ((self = [super init])) {
+    _name = @"";
+    _source = @"";
+    _matches = @[];
+  }
+  return self;
+}
+@end
+
+@implementation DewExtensionInfo
+@end
+
+@implementation DewExtensionActionState
+@end
+
+// MARK: - Permission prompts (geolocation, notifications, clipboard, ...)
+
+@implementation DewPermissionRequest {
+  CefRefPtr<CefMediaAccessCallback> _media;
+  uint32_t _requested;
+  CefRefPtr<CefPermissionPromptCallback> _prompt;
+}
+
+- (instancetype)initMediaWithOrigin:(NSURL*)origin
+                              kinds:(DewPermissionKinds)kinds
+                          requested:(uint32_t)requested
+                           callback:(CefRefPtr<CefMediaAccessCallback>)callback {
+  if ((self = [super init])) {
+    _origin = origin;
+    _kinds = kinds;
+    _requested = requested;
+    _media = callback;
+    _isMediaRequest = YES;
+  }
+  return self;
+}
+
+- (instancetype)initPromptWithOrigin:(NSURL*)origin
+                               kinds:(DewPermissionKinds)kinds
+                            promptId:(uint64_t)promptId
+                            callback:(CefRefPtr<CefPermissionPromptCallback>)callback {
+  if ((self = [super init])) {
+    _origin = origin;
+    _kinds = kinds;
+    _promptId = promptId;
+    _prompt = callback;
+  }
+  return self;
+}
+
+- (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember {
+  if (_hasResponded) {
+    return;
+  }
+  _hasResponded = YES;
+  if (_media) {
+    _media->Continue(decision == DewPermissionDecisionAllow ? _requested : 0);
+    _media = nullptr;
+  }
+  if (_prompt) {
+    cef_permission_request_result_t r = decision == DewPermissionDecisionAllow  ? CEF_PERMISSION_RESULT_ACCEPT
+                                        : decision == DewPermissionDecisionDeny ? CEF_PERMISSION_RESULT_DENY
+                                                                               : CEF_PERMISSION_RESULT_DISMISS;
+    _prompt->Continue(r);
+    _prompt = nullptr;
+  }
+}
+
+- (void)dismissFromEngine {
+  if (_hasResponded) {
+    return;
+  }
+  _hasResponded = YES;
+  if (_media) {
+    _media->Cancel();
+    _media = nullptr;
+  }
+  if (_prompt) {
+    _prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+    _prompt = nullptr;
+  }
+}
+
+- (void)dealloc {
+  [self dismissFromEngine];
+}
+@end
+
+// MARK: - JS dialogs
+
+@implementation DewJSDialogRequest {
+  CefRefPtr<CefJSDialogCallback> _callback;
+}
+
+- (instancetype)initWithKind:(DewJSDialogKind)kind
+                      origin:(NSURL*)origin
+                     message:(NSString*)message
+               defaultPrompt:(NSString*)defaultPrompt
+                    callback:(CefRefPtr<CefJSDialogCallback>)callback {
+  if ((self = [super init])) {
+    _kind = kind;
+    _origin = origin;
+    _message = [message copy] ?: @"";
+    _defaultPrompt = [defaultPrompt copy] ?: @"";
+    _callback = callback;
+  }
+  return self;
+}
+
+- (void)respondAccept:(BOOL)accept text:(NSString*)text {
+  if (_hasResponded || !_callback) {
+    return;
+  }
+  _hasResponded = YES;
+  _callback->Continue(accept, ToStd(text ?: @""));
+  _callback = nullptr;
+}
+
+- (void)cancelFromEngine {
+  _hasResponded = YES;
+  _callback = nullptr;
+}
+
+- (void)dealloc {
+  if (!_hasResponded && _callback) {
+    // Dropped without an answer: behave like "Cancel" (beforeunload: stay on page).
+    _callback->Continue(false, CefString());
+  }
+}
+@end
+
+// MARK: - Prompts (auth, certificates, file chooser, external protocol, media capture)
+
+@implementation DewPromptRequest {
+  CefRefPtr<CefAuthCallback> _auth;
+  CefRefPtr<CefCallback> _certificate;
+  CefRefPtr<CefSelectClientCertificateCallback> _clientCert;
+  std::vector<CefRefPtr<CefX509Certificate>> _certs;
+  CefRefPtr<CefFileDialogCallback> _file;
+  CefRefPtr<CefMediaAccessCallback> _media;
+  uint32_t _mediaRequested;
+  void (^_externalOpen)(BOOL open, BOOL remember);
+  void (^_mediaGranted)(DewMediaKinds kinds);
+}
+
+- (instancetype)initWithKind:(DewPromptKind)kind {
+  if ((self = [super init])) {
+    _kind = kind;
+    _realm = @"";
+    _errorDescription = @"";
+    _host = @"";
+    _certificateSubjects = @[];
+    _title = @"";
+    _defaultPath = @"";
+    _acceptTypes = @[];
+  }
+  return self;
+}
+
++ (instancetype)httpAuthWithOrigin:(NSURL*)origin
+                             realm:(NSString*)realm
+                           isProxy:(BOOL)isProxy
+                          callback:(CefRefPtr<CefAuthCallback>)callback {
+  DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindHTTPAuth];
+  r->_origin = origin;
+  r->_url = origin;
+  r->_realm = [realm copy] ?: @"";
+  r->_forProxy = isProxy;
+  r->_auth = callback;
+  return r;
+}
+
++ (instancetype)certificateErrorWithURL:(NSURL*)url
+                                   code:(NSInteger)code
+                            description:(NSString*)description
+                               callback:(CefRefPtr<CefCallback>)callback {
+  DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindCertificateError];
+  r->_url = url;
+  r->_errorCode = code;
+  r->_errorDescription = [description copy] ?: @"";
+  r->_certificate = callback;
+  return r;
+}
+
++ (instancetype)clientCertificateForHost:(NSString*)host
+                                 isProxy:(BOOL)isProxy
+                            certificates:(const std::vector<CefRefPtr<CefX509Certificate>>&)certs
+                                callback:(CefRefPtr<CefSelectClientCertificateCallback>)callback {
+  DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindClientCertificate];
+  r->_host = [host copy] ?: @"";
+  r->_forProxy = isProxy;
+  NSMutableArray* subjects = [NSMutableArray array];
+  for (const auto& c : certs) {
+    CefRefPtr<CefX509CertPrincipal> subject = c->GetSubject();
+    [subjects addObject:subject ? ToNS(subject->GetDisplayName()) : @""];
+  }
+  r->_certificateSubjects = subjects;
+  r->_certs = certs;
+  r->_clientCert = callback;
+  return r;
+}
+
++ (instancetype)fileChooserWithMode:(DewFileChooserMode)mode
+                              title:(NSString*)title
+                        defaultPath:(NSString*)defaultPath
+                        acceptTypes:(NSArray<NSString*>*)types
+                           callback:(CefRefPtr<CefFileDialogCallback>)callback {
+  DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindFileChooser];
+  r->_fileMode = mode;
+  r->_title = [title copy] ?: @"";
+  r->_defaultPath = [defaultPath copy] ?: @"";
+  r->_acceptTypes = [types copy] ?: @[];
+  r->_file = callback;
+  return r;
+}
+
++ (instancetype)externalProtocolWithURL:(NSURL*)url
+                                 origin:(NSURL*)origin
+                            userGesture:(BOOL)gesture
+                                handler:(void (^)(BOOL open, BOOL remember))handler {
+  DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindExternalProtocol];
+  r->_url = url;
+  r->_origin = origin;
+  r->_userGesture = gesture;
+  r->_externalOpen = [handler copy];
+  return r;
+}
+
++ (instancetype)mediaCaptureWithOrigin:(NSURL*)origin
+                                 kinds:(DewMediaKinds)kinds
+                             requested:(uint32_t)requested
+                              callback:(CefRefPtr<CefMediaAccessCallback>)callback
+                               granted:(void (^)(DewMediaKinds))granted {
+  DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindMediaCapture];
+  r->_origin = origin;
+  r->_url = origin;
+  r->_mediaKinds = kinds;
+  r->_mediaRequested = requested;
+  r->_media = callback;
+  r->_mediaGranted = [granted copy];
+  return r;
+}
+
+- (BOOL)begin {
+  if (_hasResponded) {
+    return NO;
+  }
+  _hasResponded = YES;
+  return YES;
+}
+
+- (void)respondUsername:(NSString*)username password:(NSString*)password {
+  if (_kind != DewPromptKindHTTPAuth || ![self begin]) {
+    return;
+  }
+  if (username) {
+    _auth->Continue(ToStd(username), ToStd(password ?: @""));
+  } else {
+    _auth->Cancel();
+  }
+  _auth = nullptr;
+}
+
+- (void)respondProceed:(BOOL)proceed {
+  if (_kind != DewPromptKindCertificateError || ![self begin]) {
+    return;
+  }
+  if (proceed) {
+    _certificate->Continue();
+  } else {
+    _certificate->Cancel();
+  }
+  _certificate = nullptr;
+}
+
+- (void)respondSelectedIndex:(NSInteger)index {
+  if (_kind != DewPromptKindClientCertificate || ![self begin]) {
+    return;
+  }
+  if (index >= 0 && (size_t)index < _certs.size()) {
+    _clientCert->Select(_certs[(size_t)index]);
+  } else {
+    _clientCert->Select(nullptr);
+  }
+  _clientCert = nullptr;
+}
+
+- (void)respondFileURLs:(NSArray<NSURL*>*)urls {
+  if (_kind != DewPromptKindFileChooser || ![self begin]) {
+    return;
+  }
+  if (urls.count) {
+    std::vector<CefString> paths;
+    for (NSURL* u in urls) {
+      paths.push_back(ToStd(u.path));
+    }
+    _file->Continue(paths);
+  } else {
+    _file->Cancel();
+  }
+  _file = nullptr;
+}
+
+- (void)respondOpen:(BOOL)open remember:(BOOL)remember {
+  if (_kind != DewPromptKindExternalProtocol || ![self begin]) {
+    return;
+  }
+  if (_externalOpen) {
+    _externalOpen(open, remember);
+  }
+  _externalOpen = nil;
+}
+
+- (void)respondMediaAllowed:(DewMediaKinds)allowed remember:(BOOL)remember {
+  if (_kind != DewPromptKindMediaCapture || ![self begin]) {
+    return;
+  }
+  // CEF requires the grant to match the request exactly for getUserMedia; a partial grant is a denial.
+  BOOL all = (allowed & _mediaKinds) == _mediaKinds && _mediaKinds != 0;
+  _media->Continue(all ? _mediaRequested : 0);
+  _media = nullptr;
+  if (all && _mediaGranted) {
+    _mediaGranted(_mediaKinds);
+  }
+  _mediaGranted = nil;
+}
+
+- (void)cancel {
+  switch (_kind) {
+    case DewPromptKindHTTPAuth:
+      [self respondUsername:nil password:nil];
+      break;
+    case DewPromptKindCertificateError:
+      [self respondProceed:NO];
+      break;
+    case DewPromptKindClientCertificate:
+      [self respondSelectedIndex:-1];
+      break;
+    case DewPromptKindFileChooser:
+      [self respondFileURLs:nil];
+      break;
+    case DewPromptKindExternalProtocol:
+      [self respondOpen:NO remember:NO];
+      break;
+    case DewPromptKindMediaCapture:
+      [self respondMediaAllowed:0 remember:NO];
+      break;
+  }
+}
+
+- (void)dealloc {
+  if (!_hasResponded) {
+    [self cancel];
+  }
+}
+@end
+
+// MARK: - Extension install request
+
+@implementation DewExtensionInstallRequest {
+  void (^_handler)(BOOL);
+}
+
+- (instancetype)initWithID:(NSString*)identifier
+                      name:(NSString*)name
+                      icon:(NSData*)icon
+               permissions:(NSArray<NSString*>*)permissions
+                   handler:(void (^)(BOOL))handler {
+  if ((self = [super init])) {
+    _extensionID = [identifier copy];
+    _name = [name copy] ?: identifier;
+    _iconPNG = [icon copy];
+    _permissions = [permissions copy] ?: @[];
+    _handler = [handler copy];
+  }
+  return self;
+}
+
+- (void)respondInstall:(BOOL)install {
+  if (_hasResponded) {
+    return;
+  }
+  _hasResponded = YES;
+  if (_handler) {
+    _handler(install);
+  }
+  _handler = nil;
+}
+
+- (void)dealloc {
+  if (!_hasResponded && _handler) {
+    _handler(NO);
+  }
+}
+@end
+
+// MARK: - Downloads
+
+@implementation DewDownload {
+  uint32_t _cefId;
+}
+
+- (instancetype)initWithIdentifier:(uint32_t)identifier {
+  if ((self = [super init])) {
+    _cefId = identifier;
+    _identifier = identifier;
+    _suggestedFilename = @"";
+    _failureReason = @"";
+    _mimeType = @"";
+    _totalBytes = -1;
+  }
+  return self;
+}
+
+- (void)updateFromItem:(CefRefPtr<CefDownloadItem>)item {
+  _url = ToURL(item->GetURL());
+  NSString* name = ToNS(item->GetSuggestedFileName());
+  if (name.length) {
+    _suggestedFilename = name;
+  }
+  NSString* mime = ToNS(item->GetMimeType());
+  if (mime.length) {
+    _mimeType = mime;
+  }
+  NSString* path = ToNS(item->GetFullPath());
+  if (path.length) {
+    _destination = [NSURL fileURLWithPath:path];
+  }
+  _receivedBytes = item->GetReceivedBytes();
+  _totalBytes = item->GetTotalBytes() > 0 ? item->GetTotalBytes() : -1;
+  if (item->IsComplete()) {
+    _state = DewDownloadStateCompleted;
+  } else if (item->IsCanceled()) {
+    _state = DewDownloadStateCancelled;
+  } else if (item->IsInterrupted()) {
+    _state = DewDownloadStateFailed;
+    _failureReason = [NSString stringWithFormat:@"interrupted (%d)", (int)item->GetInterruptReason()];
+  } else if (item->IsPaused()) {
+    _state = DewDownloadStatePaused;
+  } else {
+    _state = DewDownloadStateInProgress;
+  }
+}
+
+- (void)setSuggestedName:(NSString*)name {
+  if (name.length && !_suggestedFilename.length) {
+    _suggestedFilename = [name copy];
+  }
+}
+
+- (void)cancel {
+  if (_itemCallback) {
+    _itemCallback->Cancel();
+  }
+}
+
+- (void)pause {
+  if (_itemCallback) {
+    _itemCallback->Pause();
+  }
+}
+
+- (void)resume {
+  if (_itemCallback) {
+    _itemCallback->Resume();
+  }
+}
+@end

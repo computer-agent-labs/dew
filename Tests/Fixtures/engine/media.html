@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Media fixture</title>
+<style>body{margin:0;font:14px -apple-system,sans-serif} video{width:640px;height:360px;background:#000;display:block}</style></head>
+<body>
+<video id="v" playsinline></video>
+<p id="state">idle</p>
+<script>
+  // A generated video stream (no codec/file needed): an animated canvas.
+  const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+  const g = c.getContext('2d'); let f = 0;
+  setInterval(() => { g.fillStyle = `hsl(${(f++ * 5) % 360},70%,50%)`; g.fillRect(0, 0, 320, 180); g.fillStyle = '#fff'; g.fillText('frame ' + f, 10, 20); }, 33);
+  const v = document.getElementById('v');
+  v.srcObject = c.captureStream(30);
+  v.muted = true;
+  window.pipEvents = [];
+  v.addEventListener('enterpictureinpicture', () => window.pipEvents.push('enter'));
+  v.addEventListener('leavepictureinpicture', () => window.pipEvents.push('leave'));
+  window.startVideo = () => v.play().then(() => 'playing', e => 'err:' + e.name);
+  // Audible element: WebAudio -> MediaStream -> <audio> (tone), for the audible indicator.
+  window.startTone = async () => {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator(); osc.frequency.value = 440;
+    const gain = ctx.createGain(); gain.gain.value = 0.05;
+    const dest = ctx.createMediaStreamDestination();
+    osc.connect(gain).connect(dest); osc.start();
+    const a = document.createElement('audio'); a.srcObject = dest.stream; document.body.appendChild(a);
+    window.toneEl = a;
+    return a.play().then(() => 'tone', e => 'err:' + e.name);
+  };
+  window.stopTone = () => { window.toneEl && window.toneEl.pause(); return true; };
+  window.openDocPiP = async () => {
+    if (!('documentPictureInPicture' in window)) return 'unsupported';
+    const w = await documentPictureInPicture.requestWindow({ width: 360, height: 240 });
+    w.document.body.innerHTML = '<p id=pipdoc style="font:20px sans-serif">Document PiP</p>';
+    window.docPipWin = w;
+    return 'opened:' + w.innerWidth + 'x' + w.innerHeight;
+  };
+</script>
+</body></html>

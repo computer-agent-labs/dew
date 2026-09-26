@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Frames fixture</title></head>
+<body style="font:14px -apple-system,sans-serif"><p>main</p>
+<iframe id="f" style="width:400px;height:150px"></iframe>
+<script>
+  const u = new URL(location.href); u.hostname = u.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1'; u.pathname = '/basic2.html';
+  document.getElementById('f').src = u.href;
+</script></body></html>

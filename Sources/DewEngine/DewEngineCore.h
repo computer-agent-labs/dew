@@ -1,0 +1,117 @@
+// Chromium engine lifecycle (CefInitialize / message pump / profiles / downloads / extensions).
+// Must not include C++ or CEF headers (imported by Swift).
+#import <Cocoa/Cocoa.h>
+#import <DewEngine/DewBrowser.h>
+#import <DewEngine/DewTypes.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@class DewEngineCore;
+
+NS_SWIFT_UI_ACTOR
+@protocol DewEngineDelegate <NSObject>
+- (nullable NSURL*)engine:(DewEngineCore*)engine destinationForSuggestedFilename:(NSString*)filename mimeType:(NSString*)mimeType;
+- (void)engine:(DewEngineCore*)engine didStartDownload:(DewDownload*)download;
+- (void)engine:(DewEngineCore*)engine downloadDidUpdate:(DewDownload*)download;
+- (void)engine:(DewEngineCore*)engine didCreateUnparentedBrowser:(DewBrowser*)browser disposition:(DewDisposition)disposition;
+- (void)engineExtensionsDidChange:(DewEngineCore*)engine;
+- (void)engine:(DewEngineCore*)engine extensionInstallRequest:(DewExtensionInstallRequest*)request;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewEngineSettings : NSObject
+@property(nonatomic, copy) NSURL* userDataDirectory;
+@property(nonatomic) BOOL useMockKeychain;
+@property(nonatomic) BOOL inProcessGPU;
+/// 0 = no TCP debugging port (default; tests only).
+@property(nonatomic) NSInteger remoteDebuggingPort;
+@property(nonatomic, copy) NSArray<NSURL*>* unpackedExtensions;
+/// Extra Chromium switches. Empty string value == switch without value.
+@property(nonatomic, copy) NSDictionary<NSString*, NSString*>* extraSwitches;
+/// Run helpers in Chromium's seatbelt sandbox (default YES).
+@property(nonatomic) BOOL sandboxed;
+/// Browser-level DevTools over an in-process pipe (no TCP port). Needed for extension management
+/// (Extensions.* domain). Default NO (breaks the network service with the codec CEF build).
+@property(nonatomic) BOOL browserPipe;
+/// Create a Chrome toolbar (location bar only) in every ghost window so native extension action
+/// popups can anchor. Default NO (no toolbar: native popups are disabled).
+@property(nonatomic) BOOL chromeToolbar;
+@end
+
+NS_SWIFT_UI_ACTOR
+@interface DewEngineCore : NSObject
+
+/// Initializes Chromium. Must be called on the main thread before `-[NSApplication run]`.
+/// Returns nil on failure; `*exitCode` receives CefGetExitCode() (e.g. another instance owns the profile).
++ (nullable DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode;
++ (nullable DewEngineCore*)sharedIfStarted;
+/// Times a ghost window became key outside -[DewBrowser activate] (must stay 0).
++ (NSInteger)unintendedGhostKeyCount;
+
+- (instancetype)init NS_UNAVAILABLE;
+
+@property(nonatomic, weak, nullable) id<DewEngineDelegate> delegate;
+@property(nonatomic, readonly, copy) NSString* versionDescription;
+@property(nonatomic, readonly) BOOL isShutDown;
+@property(nonatomic, readonly, copy) NSURL* userDataDirectory;
+
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                   backgroundColor:(NSColor*)backgroundColor
+                            hidden:(BOOL)hidden;
+
+- (void)setUserScripts:(NSArray<DewUserScript*>*)scripts;
+
+- (void)clearBrowsingDataForProfile:(DewProfileKind)kind
+                          profileID:(nullable NSString*)profileID
+                              since:(nullable NSDate*)since
+                         completion:(void (^)(void))completion;
+- (void)setCookies:(NSArray<NSHTTPCookie*>*)cookies
+           profile:(DewProfileKind)kind
+         profileID:(nullable NSString*)profileID
+        completion:(void (^)(NSInteger imported))completion;
+- (void)cookiesForURL:(NSURL*)url
+              profile:(DewProfileKind)kind
+            profileID:(nullable NSString*)profileID
+           completion:(void (^)(NSArray<NSHTTPCookie*>* cookies))completion;
+
+- (void)setContentSetting:(DewContentSetting)setting
+                   origin:(NSURL*)origin
+                    value:(DewContentSettingValue)value
+                  profile:(DewProfileKind)kind
+                profileID:(nullable NSString*)profileID;
+- (void)deleteProfileData:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
+
+/// Closes all browsers, flushes storage and calls CefShutdown (blocking, pumps CEF). Safe to call more than once.
+- (void)shutdown;
+/// Non-blocking shutdown: closes browsers while the run loop keeps pumping, then calls CefShutdown.
+- (void)shutdownWithCompletion:(void (^)(void))completion;
+/// Startup self-check of the private Chromium view classes it depends on (empty == OK).
+@property(nonatomic, readonly, copy) NSArray<NSString*>* selfCheckFailures;
+
+// MARK: Browser-level DevTools (in-process pipe)
+@property(nonatomic, readonly) BOOL hasBrowserPipe;
+- (void)browserDevToolsMethod:(NSString*)method
+                   paramsJSON:(nullable NSString*)paramsJSON
+                    sessionID:(nullable NSString*)sessionID
+                   completion:(void (^)(NSString* _Nullable resultJSON, NSString* _Nullable error))completion;
+
+// MARK: Extensions
+@property(nonatomic, readonly, copy) NSArray<DewExtensionInfo*>* installedExtensions;
+- (void)refreshExtensionsWithCompletion:(void (^)(void))completion;
+- (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString* _Nullable error))completion;
+- (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
+- (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
+- (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
+/// Opens the extension's popup page in a new browser handle whose chrome.tabs/windows APIs resolve to `tab`.
+- (void)openHostedExtensionPopup:(NSString*)identifier
+                          forTab:(DewBrowser*)tab
+                      completion:(void (^)(DewBrowser* _Nullable popup, NSString* _Nullable error))completion;
+
+// MARK: Diagnostics
+- (NSDictionary<NSString*, id>*)debugInfo;
+- (NSArray<DewBrowser*>*)allBrowsers;
+@end
+
+NS_ASSUME_NONNULL_END

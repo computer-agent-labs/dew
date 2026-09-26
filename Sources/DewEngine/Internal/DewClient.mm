@@ -1,0 +1,1077 @@
+#import "DewClient.h"
+
+#include "include/cef_command_ids.h"
+#include "include/cef_parser.h"
+#include "include/wrapper/cef_helpers.h"
+
+namespace dew {
+
+DewDisposition DispositionFromCef(cef_window_open_disposition_t d) {
+  switch (d) {
+    case CEF_WOD_CURRENT_TAB:
+    case CEF_WOD_SINGLETON_TAB:
+    case CEF_WOD_SWITCH_TO_TAB:
+      return DewDispositionCurrentTab;
+    case CEF_WOD_NEW_FOREGROUND_TAB:
+      return DewDispositionNewForegroundTab;
+    case CEF_WOD_NEW_BACKGROUND_TAB:
+      return DewDispositionNewBackgroundTab;
+    case CEF_WOD_NEW_POPUP:
+      return DewDispositionNewPopup;
+    case CEF_WOD_NEW_WINDOW:
+    case CEF_WOD_OFF_THE_RECORD:
+    case CEF_WOD_NEW_SPLIT_VIEW:
+      return DewDispositionNewWindow;
+    case CEF_WOD_NEW_PICTURE_IN_PICTURE:
+      return DewDispositionPictureInPicture;
+    default:
+      return DewDispositionOther;
+  }
+}
+
+namespace {
+
+DewPermissionKinds KindsFromPromptTypes(uint32_t t) {
+  DewPermissionKinds k = 0;
+  if (t & CEF_PERMISSION_TYPE_CAMERA_STREAM) k |= DewPermissionCamera;
+  if (t & CEF_PERMISSION_TYPE_CAMERA_PAN_TILT_ZOOM) k |= DewPermissionCamera;
+  if (t & CEF_PERMISSION_TYPE_MIC_STREAM) k |= DewPermissionMicrophone;
+  if (t & CEF_PERMISSION_TYPE_GEOLOCATION) k |= DewPermissionGeolocation;
+  if (t & CEF_PERMISSION_TYPE_NOTIFICATIONS) k |= DewPermissionNotifications;
+  if (t & CEF_PERMISSION_TYPE_CLIPBOARD) k |= DewPermissionClipboard;
+  if (t & CEF_PERMISSION_TYPE_MIDI_SYSEX) k |= DewPermissionMidi;
+  if (t & CEF_PERMISSION_TYPE_IDLE_DETECTION) k |= DewPermissionIdleDetection;
+  if (t & CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS) k |= DewPermissionMultipleDownloads;
+  if (t & (CEF_PERMISSION_TYPE_STORAGE_ACCESS | CEF_PERMISSION_TYPE_TOP_LEVEL_STORAGE_ACCESS)) k |= DewPermissionStorageAccess;
+  if (t & CEF_PERMISSION_TYPE_LOCAL_FONTS) k |= DewPermissionLocalFonts;
+  if (t & CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT) k |= DewPermissionWindowManagement;
+  if (t & CEF_PERMISSION_TYPE_REGISTER_PROTOCOL_HANDLER) k |= DewPermissionProtocolHandler;
+  if (t & CEF_PERMISSION_TYPE_CAPTURED_SURFACE_CONTROL) k |= DewPermissionScreenCapture;
+  if (!k && t) k |= DewPermissionOther;
+  return k;
+}
+
+DewPermissionKinds KindsFromMedia(uint32_t t) {
+  DewPermissionKinds k = 0;
+  if (t & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) k |= DewPermissionMicrophone;
+  if (t & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) k |= DewPermissionCamera;
+  if (t & (CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE | CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE)) k |= DewPermissionScreenCapture;
+  return k;
+}
+
+// Chrome context-menu items that would open Chrome UI / new Chrome tabs or windows, or need Chrome UI we
+// don't host. Dew adds its own equivalents via BrowserHandleDelegate.contextMenuActionsFor.
+const int kRemovedMenuIds[] = {
+    IDC_CONTENT_CONTEXT_OPENLINKNEWTAB,
+    IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
+    IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD,
+    IDC_CONTENT_CONTEXT_OPENLINKINPROFILE,
+    IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP,
+    IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW,
+    IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED,
+    IDC_CONTENT_CONTEXT_OPENIMAGENEWTAB,
+    IDC_CONTENT_CONTEXT_OPEN_ORIGINAL_IMAGE_NEW_TAB,
+    IDC_CONTENT_CONTEXT_OPENAVNEWTAB,
+    IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE,
+    IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE,
+    IDC_CONTENT_CONTEXT_SEARCHLENSFORVIDEOFRAME,
+    IDC_CONTENT_CONTEXT_SEARCHWEBFORVIDEOFRAME,
+    IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH,
+    IDC_CONTENT_CONTEXT_LENS_OVERLAY,
+    IDC_CONTENT_CONTEXT_GOTOURL,
+    IDC_CONTENT_CONTEXT_SEARCHWEBFOR,
+    IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB,
+    IDC_CONTENT_CONTEXT_TRANSLATE,
+    IDC_CONTENT_CONTEXT_GENERATE_QR_CODE,
+    IDC_CONTENT_CONTEXT_SHARING_SUBMENU,
+    IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE,
+    IDC_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS,
+    IDC_CONTENT_CONTEXT_RELOAD_GLIC,
+    IDC_ROUTE_MEDIA,
+    IDC_SEND_TAB_TO_SELF,
+    IDC_CONTENT_CONTEXT_OPENLINKWITH,
+};
+
+void RemoveUnsupportedItems(CefRefPtr<CefMenuModel> model) {
+  for (int id : kRemovedMenuIds) {
+    while (model->Remove(id)) {
+    }
+  }
+  // "Open with" app submenu range.
+  for (int id = IDC_CONTENT_CONTEXT_OPEN_WITH1; id < IDC_CONTENT_CONTEXT_OPEN_WITH1 + 20; ++id) {
+    model->Remove(id);
+  }
+  // Collapse leading/trailing/duplicate separators.
+  bool last_sep = true;
+  for (size_t i = 0; i < model->GetCount();) {
+    bool sep = model->GetTypeAt(i) == MENUITEMTYPE_SEPARATOR;
+    if (sep && last_sep) {
+      model->RemoveAt(i);
+      continue;
+    }
+    last_sep = sep;
+    ++i;
+  }
+  while (model->GetCount() && model->GetTypeAt(model->GetCount() - 1) == MENUITEMTYPE_SEPARATOR) {
+    model->RemoveAt(model->GetCount() - 1);
+  }
+}
+
+DewContextMenuContext* ContextFromParams(CefRefPtr<CefContextMenuParams> params) {
+  DewContextMenuContext* ctx = [[DewContextMenuContext alloc] init];
+  ctx.linkURL = ToURL(params->GetLinkUrl());
+  if (params->GetMediaType() == CM_MEDIATYPE_IMAGE) {
+    ctx.imageURL = ToURL(params->GetSourceUrl());
+  }
+  NSString* sel = ToNS(params->GetSelectionText());
+  ctx.selectionText = sel.length ? sel : nil;
+  ctx.isEditable = params->IsEditable();
+  ctx.pageURL = ToURL(params->GetPageUrl());
+  return ctx;
+}
+
+constexpr int kUserMenuBase = MENU_ID_USER_FIRST + 100;
+
+}  // namespace
+
+CefRefPtr<Client> Client::DefaultClient() {
+  static CefRefPtr<Client> client = new Client(nil, Kind::kDefault);
+  return client;
+}
+
+Client::Client(DewBrowser* browser, Kind kind) : browser_(browser), kind_(kind) {}
+
+DewBrowser* Client::Resolve(CefRefPtr<CefBrowser> browser) const {
+  if (kind_ == Kind::kDevTools || kind_ == Kind::kPictureInPicture) {
+    return nil;
+  }
+  DewBrowser* b = browser_;
+  if (b && (b.cefIdentifier == 0 || b.cefIdentifier == browser->GetIdentifier())) {
+    return b;
+  }
+  return [[DewEngineCore current] browserForCefIdentifier:browser->GetIdentifier()];
+}
+
+bool Client::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
+                                      CefRefPtr<CefFrame> frame,
+                                      CefProcessId source_process,
+                                      CefRefPtr<CefProcessMessage> message) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return false;
+  }
+  [b onProcessMessage:message->GetName().ToString() args:message->GetArgumentList() frame:frame];
+  return true;
+}
+
+// MARK: LifeSpan
+
+bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefFrame> frame,
+                           int popup_id,
+                           const CefString& target_url,
+                           const CefString& target_frame_name,
+                           WindowOpenDisposition target_disposition,
+                           bool user_gesture,
+                           const CefPopupFeatures& f,
+                           CefWindowInfo& windowInfo,
+                           CefRefPtr<CefClient>& client,
+                           CefBrowserSettings& settings,
+                           CefRefPtr<CefDictionaryValue>& extra_info,
+                           bool* no_javascript_access) {
+  DewBrowser* b = Resolve(browser);
+  Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", target_url.ToString().c_str(), target_disposition,
+      user_gesture, popup_id);
+  if (!b) {
+    return true;  // Never let Chrome create stray windows for unknown openers.
+  }
+  if (target_disposition == CEF_WOD_NEW_PICTURE_IN_PICTURE) {
+    // Document Picture-in-Picture: Chrome hosts it in its own always-on-top PiP window.
+    CefRefPtr<Client> pip = new Client(nil, Kind::kPictureInPicture);
+    pip->SetPiPOpener(b);
+    client = pip;
+    return false;
+  }
+  DewPopupFeatures* features = [[DewPopupFeatures alloc] init];
+  features.hasX = f.xSet;
+  features.x = f.x;
+  features.hasY = f.ySet;
+  features.y = f.y;
+  features.hasWidth = f.widthSet;
+  features.width = f.width;
+  features.hasHeight = f.heightSet;
+  features.height = f.height;
+  features.isPopup = f.isPopup;
+  DewOpenDecision decision = [b onBeforePopupURL:ToURL(target_url)
+                                    disposition:DispositionFromCef(target_disposition)
+                                       features:features
+                                    userGesture:user_gesture
+                                        popupId:popup_id
+                                         client:client
+                                      extraInfo:extra_info];
+  if (decision == DewOpenDecisionAllow) {
+    *no_javascript_access = false;
+    return false;
+  }
+  return true;
+}
+
+void Client::OnBeforePopupAborted(CefRefPtr<CefBrowser> browser, int popup_id) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onBeforePopupAborted:popup_id];
+  }
+}
+
+void Client::OnBeforeDevToolsPopup(CefRefPtr<CefBrowser> browser,
+                                   CefWindowInfo& windowInfo,
+                                   CefRefPtr<CefClient>& client,
+                                   CefBrowserSettings& settings,
+                                   CefRefPtr<CefDictionaryValue>& extra_info,
+                                   bool* use_default_window) {
+  // DevTools gets a normal, visible Chrome-style window (never a ghost).
+  client = new Client(nil, Kind::kDevTools);
+}
+
+void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
+  Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
+  if (kind_ == Kind::kPictureInPicture) {
+    if (DewBrowser* opener = pip_opener_) {
+      [opener onProcessMessage:"dew.docpip" args:nullptr frame:nullptr];
+    }
+    return;
+  }
+  if (kind_ == Kind::kDevTools) {
+    return;
+  }
+  if (kind_ == Kind::kDefault) {
+    if (![[DewEngineCore current] browserForCefIdentifier:browser->GetIdentifier()]) {
+      [[DewEngineCore current] adoptUnparentedBrowser:browser];
+    }
+    return;
+  }
+  if (DewBrowser* b = browser_) {
+    [b onAfterCreated:browser];
+  }
+}
+
+bool Client::DoClose(CefRefPtr<CefBrowser> browser) {
+  return false;
+}
+
+void Client::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
+  Log("OnBeforeClose id=%d", browser->GetIdentifier());
+  if (kind_ == Kind::kPictureInPicture) {
+    if (DewBrowser* opener = pip_opener_) {
+      [opener onProcessMessage:"dew.docpip.closed" args:nullptr frame:nullptr];
+    }
+    return;
+  }
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onBeforeClose];
+  }
+}
+
+// MARK: Display
+
+void Client::OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) {
+  if (!frame->IsMain()) {
+    return;
+  }
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onAddressChange:ToURL(url)];
+  }
+}
+
+void Client::OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onTitleChange:ToNS(title)];
+  }
+}
+
+void Client::OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& icon_urls) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return;
+  }
+  NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+  for (const auto& u : icon_urls) {
+    if (NSURL* url = ToURL(u)) {
+      [urls addObject:url];
+    }
+  }
+  [b onFaviconURLs:urls];
+}
+
+void Client::OnFullscreenModeChange(CefRefPtr<CefBrowser> browser, bool fullscreen) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onFullscreen:fullscreen];
+  }
+}
+
+void Client::OnStatusMessage(CefRefPtr<CefBrowser> browser, const CefString& value) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onStatusMessage:ToNS(value)];
+  }
+}
+
+bool Client::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
+                              cef_log_severity_t level,
+                              const CefString& message,
+                              const CefString& source,
+                              int line) {
+  Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), source.ToString().c_str(), line);
+  return false;
+}
+
+void Client::OnLoadingProgressChange(CefRefPtr<CefBrowser> browser, double progress) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onLoadingProgress:progress];
+  }
+}
+
+void Client::OnMediaAccessChange(CefRefPtr<CefBrowser> browser, bool has_video_access, bool has_audio_access) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onMediaAccessVideo:has_video_access audio:has_audio_access];
+  }
+}
+
+bool Client::OnAutoResize(CefRefPtr<CefBrowser> browser, const CefSize& new_size) {
+  if (DewBrowser* b = Resolve(browser)) {
+    CefRefPtr<CefListValue> args = CefListValue::Create();
+    args->SetInt(0, new_size.width);
+    args->SetInt(1, new_size.height);
+    [b onProcessMessage:"dew.autoresize" args:args frame:nullptr];
+    return true;
+  }
+  return false;
+}
+
+bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect& new_bounds) {
+  // Pages can't move/resize Dew tabs (window.resizeTo / moveTo).
+  return true;
+}
+
+// MARK: Load
+
+void Client::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onLoadingState:isLoading canGoBack:canGoBack canGoForward:canGoForward];
+  }
+}
+
+void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) {
+  if (!frame->IsMain()) {
+    return;
+  }
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onLoadStartMainFrame];
+  }
+}
+
+void Client::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int httpStatusCode) {
+  if (!frame->IsMain()) {
+    return;
+  }
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onLoadEndMainFrame:httpStatusCode];
+  }
+}
+
+void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
+                         CefRefPtr<CefFrame> frame,
+                         ErrorCode errorCode,
+                         const CefString& errorText,
+                         const CefString& failedUrl) {
+  if (!frame->IsMain()) {
+    return;
+  }
+  Log("OnLoadError %d %s %s", errorCode, errorText.ToString().c_str(), failedUrl.ToString().c_str());
+  if (errorCode == ERR_ABORTED) {
+    return;  // Navigations replaced by another navigation / downloads.
+  }
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onLoadError:errorCode text:ToNS(errorText) url:ToURL(failedUrl)];
+  }
+}
+
+// MARK: Request
+
+namespace {
+
+NSString* TransitionName(cef_transition_type_t t) {
+  switch (t & TT_SOURCE_MASK) {
+    case TT_LINK: return @"link";
+    case TT_EXPLICIT: return @"typed";
+    case TT_AUTO_BOOKMARK: return @"auto_bookmark";
+    case TT_AUTO_SUBFRAME: return @"auto_subframe";
+    case TT_MANUAL_SUBFRAME: return @"manual_subframe";
+    case TT_FORM_SUBMIT: return @"form_submit";
+    case TT_RELOAD: return @"reload";
+    case TT_GENERATED: return @"generated";
+    case TT_AUTO_TOPLEVEL: return @"auto_toplevel";
+    case TT_KEYWORD: return @"keyword";
+    default: return @"other";
+  }
+}
+
+bool IsWebScheme(NSString* scheme) {
+  static NSSet* web = [NSSet setWithArray:@[
+    @"http", @"https", @"file", @"data", @"blob", @"about", @"javascript", @"chrome", @"chrome-extension",
+    @"chrome-untrusted", @"devtools", @"view-source", @"filesystem", @"ws", @"wss", @"chrome-error",
+    @"chrome-search", @"chrome-native", @"isolated-app"
+  ]];
+  return [web containsObject:scheme.lowercaseString];
+}
+
+}  // namespace
+
+bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                            CefRefPtr<CefFrame> frame,
+                            CefRefPtr<CefRequest> request,
+                            bool user_gesture,
+                            bool is_redirect) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return false;
+  }
+  NSURL* url = ToURL(request->GetURL());
+  if (!url) {
+    return false;
+  }
+  const bool main = frame->IsMain();
+  DewNavigationPolicy policy = [b decidePolicyForURL:url
+                                        isMainFrame:main
+                                        userGesture:user_gesture
+                                         isRedirect:is_redirect
+                                         transition:TransitionName(request->GetTransitionType())];
+  if (policy != DewNavigationPolicyAllow) {
+    return true;
+  }
+  NSString* scheme = url.scheme;
+  if (scheme.length && !IsWebScheme(scheme)) {
+    // External application scheme (zoommtg:, slack:, mailto:, ...): never let Chrome show its own
+    // "Open <App>?" dialog; the app prompts ("Opening <App>" + Always allow).
+    NSURL* handlerApp = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:url];
+    if (!handlerApp) {
+      return false;  // Chromium shows ERR_UNKNOWN_URL_SCHEME.
+    }
+    NSURL* origin = ToURL(frame->GetURL());
+    DewPromptRequest* req = [DewPromptRequest externalProtocolWithURL:url
+                                                             origin:origin
+                                                        userGesture:user_gesture
+                                                            handler:^(BOOL open, BOOL remember) {
+                                                              if (open) {
+                                                                [NSWorkspace.sharedWorkspace openURL:url];
+                                                              }
+                                                            }];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [b onPrompt:req];
+    });
+    return true;
+  }
+  return false;
+}
+
+bool Client::GetAuthCredentials(CefRefPtr<CefBrowser> browser,
+                                const CefString& origin_url,
+                                bool isProxy,
+                                const CefString& host,
+                                int port,
+                                const CefString& realm,
+                                const CefString& scheme,
+                                CefRefPtr<CefAuthCallback> callback) {
+  // IO thread: hop to the main thread for the app prompt.
+  int browser_id = browser ? browser->GetIdentifier() : 0;
+  std::string origin = origin_url.ToString();
+  std::string realm_s = realm.ToString();
+  __weak DewBrowser* bound = browser_;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewBrowser* b = bound;
+    if (!b || (b.cefIdentifier && b.cefIdentifier != browser_id)) {
+      b = [[DewEngineCore current] browserForCefIdentifier:browser_id];
+    }
+    DewPromptRequest* req = [DewPromptRequest httpAuthWithOrigin:[NSURL URLWithString:[NSString stringWithUTF8String:origin.c_str()]]
+                                                         realm:[NSString stringWithUTF8String:realm_s.c_str()]
+                                                       isProxy:isProxy
+                                                      callback:callback];
+    if (b) {
+      [b onPrompt:req];
+    } else {
+      [req cancel];
+    }
+  });
+  return true;
+}
+
+bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
+                                cef_errorcode_t cert_error,
+                                const CefString& request_url,
+                                CefRefPtr<CefSSLInfo> ssl_info,
+                                CefRefPtr<CefCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return false;
+  }
+  NSString* desc = [NSString stringWithFormat:@"net error %d", (int)cert_error];
+  switch (cert_error) {
+    case ERR_CERT_COMMON_NAME_INVALID: desc = @"ERR_CERT_COMMON_NAME_INVALID"; break;
+    case ERR_CERT_DATE_INVALID: desc = @"ERR_CERT_DATE_INVALID"; break;
+    case ERR_CERT_AUTHORITY_INVALID: desc = @"ERR_CERT_AUTHORITY_INVALID"; break;
+    case ERR_CERT_REVOKED: desc = @"ERR_CERT_REVOKED"; break;
+    case ERR_CERT_INVALID: desc = @"ERR_CERT_INVALID"; break;
+    default: break;
+  }
+  DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url) code:cert_error description:desc callback:callback];
+  [b onPrompt:req];
+  return true;
+}
+
+bool Client::OnSelectClientCertificate(CefRefPtr<CefBrowser> browser,
+                                       bool isProxy,
+                                       const CefString& host,
+                                       int port,
+                                       const X509CertificateList& certificates,
+                                       CefRefPtr<CefSelectClientCertificateCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return false;
+  }
+  DewPromptRequest* req = [DewPromptRequest clientCertificateForHost:ToNS(host) isProxy:isProxy certificates:certificates callback:callback];
+  [b onPrompt:req];
+  return true;
+}
+
+bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
+                              CefRefPtr<CefFrame> frame,
+                              const CefString& target_url,
+                              WindowOpenDisposition target_disposition,
+                              bool user_gesture) {
+  DewBrowser* b = Resolve(browser);
+  Log("OnOpenURLFromTab url=%s disp=%d", target_url.ToString().c_str(), target_disposition);
+  if (target_disposition == CEF_WOD_CURRENT_TAB || target_disposition == CEF_WOD_SAVE_TO_DISK) {
+    return false;
+  }
+  if (!b) {
+    return true;
+  }
+  // Never let Chrome open its own tabs/windows: the app decides (and we create the browser).
+  [b onOpenURLFromTab:ToURL(target_url) disposition:DispositionFromCef(target_disposition) userGesture:user_gesture];
+  return true;
+}
+
+void Client::OnRenderViewReady(CefRefPtr<CefBrowser> browser) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onProcessMessage:"dew.renderviewready" args:nullptr frame:nullptr];
+  }
+}
+
+void Client::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                       TerminationStatus status,
+                                       int error_code,
+                                       const CefString& error_string) {
+  Log("OnRenderProcessTerminated id=%d status=%d", browser->GetIdentifier(), status);
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onRenderProcessTerminated:status];
+  }
+}
+
+// MARK: Permissions
+
+bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
+                                            CefRefPtr<CefFrame> frame,
+                                            const CefString& requesting_origin,
+                                            uint32_t requested_permissions,
+                                            CefRefPtr<CefMediaAccessCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  Log("OnRequestMediaAccessPermission origin=%s perms=0x%x", requesting_origin.ToString().c_str(), requested_permissions);
+  if (!b) {
+    callback->Cancel();
+    return true;
+  }
+  DewMediaKinds kinds = 0;
+  if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) kinds |= DewMediaMicrophone;
+  if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) kinds |= DewMediaCamera;
+  if (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE) kinds |= DewMediaScreenVideo;
+  if (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE) kinds |= DewMediaScreenAudio;
+  __weak DewBrowser* weak = b;
+  DewPromptRequest* req = [DewPromptRequest mediaCaptureWithOrigin:ToURL(requesting_origin)
+                                                           kinds:kinds
+                                                       requested:requested_permissions
+                                                        callback:callback
+                                                         granted:^(DewMediaKinds granted) {
+                                                           [weak noteMediaGranted:granted];
+                                                         }];
+  [b onPrompt:req];
+  return true;
+}
+
+bool Client::OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser,
+                                    uint64_t prompt_id,
+                                    const CefString& requesting_origin,
+                                    uint32_t requested_permissions,
+                                    CefRefPtr<CefPermissionPromptCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  Log("OnShowPermissionPrompt origin=%s perms=0x%x", requesting_origin.ToString().c_str(), requested_permissions);
+  if (!b) {
+    callback->Continue(CEF_PERMISSION_RESULT_DENY);
+    return true;
+  }
+  DewPermissionRequest* req = [[DewPermissionRequest alloc] initPromptWithOrigin:ToURL(requesting_origin)
+                                                                         kinds:KindsFromPromptTypes(requested_permissions)
+                                                                      promptId:prompt_id
+                                                                      callback:callback];
+  [b onPermissionRequest:req];
+  return true;
+}
+
+void Client::OnDismissPermissionPrompt(CefRefPtr<CefBrowser> browser,
+                                       uint64_t prompt_id,
+                                       cef_permission_request_result_t result) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onDismissPermissionPrompt:prompt_id];
+  }
+}
+
+// MARK: Downloads
+
+bool Client::CanDownload(CefRefPtr<CefBrowser> browser, const CefString& url, const CefString& request_method) {
+  return true;
+}
+
+bool Client::OnBeforeDownload(CefRefPtr<CefBrowser> browser,
+                              CefRefPtr<CefDownloadItem> download_item,
+                              const CefString& suggested_name,
+                              CefRefPtr<CefBeforeDownloadCallback> callback) {
+  [[DewEngineCore current] handleDownloadBefore:browser item:download_item suggested:suggested_name callback:callback];
+  return true;
+}
+
+void Client::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
+                               CefRefPtr<CefDownloadItem> download_item,
+                               CefRefPtr<CefDownloadItemCallback> callback) {
+  [[DewEngineCore current] handleDownloadUpdated:browser item:download_item callback:callback];
+}
+
+// MARK: JS dialogs
+
+bool Client::OnJSDialog(CefRefPtr<CefBrowser> browser,
+                        const CefString& origin_url,
+                        JSDialogType dialog_type,
+                        const CefString& message_text,
+                        const CefString& default_prompt_text,
+                        CefRefPtr<CefJSDialogCallback> callback,
+                        bool& suppress_message) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    suppress_message = true;
+    return false;
+  }
+  DewJSDialogKind kind = dialog_type == JSDIALOGTYPE_CONFIRM  ? DewJSDialogKindConfirm
+                        : dialog_type == JSDIALOGTYPE_PROMPT ? DewJSDialogKindPrompt
+                                                             : DewJSDialogKindAlert;
+  DewJSDialogRequest* req = [[DewJSDialogRequest alloc] initWithKind:kind
+                                                            origin:ToURL(origin_url)
+                                                           message:ToNS(message_text)
+                                                     defaultPrompt:ToNS(default_prompt_text)
+                                                          callback:callback];
+  return [b onJSDialog:req];
+}
+
+bool Client::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser,
+                                  const CefString& message_text,
+                                  bool is_reload,
+                                  CefRefPtr<CefJSDialogCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  if (b) {
+    DewJSDialogRequest* req = [[DewJSDialogRequest alloc] initWithKind:DewJSDialogKindBeforeUnload
+                                                              origin:b.url
+                                                             message:ToNS(message_text)
+                                                       defaultPrompt:@""
+                                                            callback:callback];
+    if ([b onJSDialog:req]) {
+      return true;
+    }
+    [req cancelFromEngine];
+  }
+  // beforeunload prompts are never shown: proceed with the navigation/close.
+  callback->Continue(true, CefString());
+  return true;
+}
+
+void Client::OnResetDialogState(CefRefPtr<CefBrowser> browser) {}
+
+// MARK: Keyboard
+
+bool Client::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                           const CefKeyEvent& event,
+                           CefEventHandle os_event,
+                           bool* is_keyboard_shortcut) {
+  DewBrowser* b = Resolve(browser);
+  NSEvent* ns = (__bridge NSEvent*)os_event;
+  if (!b || !ns) {
+    return false;
+  }
+  if (event.type == KEYEVENT_KEYUP) {
+    if (swallowed_keys_.erase(event.native_key_code)) {
+      return true;
+    }
+    return false;
+  }
+  if (event.type == KEYEVENT_CHAR) {
+    return swallowed_keys_.count(event.native_key_code) > 0;
+  }
+  if ([b onKeyEvent:ns pre:YES]) {
+    swallowed_keys_.insert(event.native_key_code);
+    return true;
+  }
+  return false;
+}
+
+bool Client::OnKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event, CefEventHandle os_event) {
+  DewBrowser* b = Resolve(browser);
+  NSEvent* ns = (__bridge NSEvent*)os_event;
+  if (!b || !ns || event.type != KEYEVENT_RAWKEYDOWN) {
+    return false;
+  }
+  return [b onKeyEvent:ns pre:NO];
+}
+
+// MARK: Focus
+
+void Client::OnTakeFocus(CefRefPtr<CefBrowser> browser, bool next) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onTakeFocus:next];
+  }
+}
+
+bool Client::OnSetFocus(CefRefPtr<CefBrowser> browser, FocusSource source) {
+  if (DewBrowser* b = Resolve(browser)) {
+    return [b onSetFocusFromSource:source];
+  }
+  return false;
+}
+
+void Client::OnGotFocus(CefRefPtr<CefBrowser> browser) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onGotFocus];
+  }
+}
+
+// MARK: Context menu
+
+void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
+                                 CefRefPtr<CefFrame> frame,
+                                 CefRefPtr<CefContextMenuParams> params,
+                                 CefRefPtr<CefMenuModel> model) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return;
+  }
+  RemoveUnsupportedItems(model);
+  NSArray<DewContextMenuAction*>* actions = [b contextActionsFor:ContextFromParams(params)];
+  if (actions.count) {
+    if (model->GetCount()) {
+      model->InsertSeparatorAt(0);
+    }
+    for (NSUInteger i = 0; i < actions.count && i < 100; ++i) {
+      model->InsertItemAt(i, kUserMenuBase + (int)i, ToStd(actions[i].title));
+    }
+  }
+  last_menu_params_ = params;
+}
+
+}  // namespace dew
+
+// Native NSMenu for Chromium's context menu model (Chrome's own menu would be owned by the ghost window).
+@interface DewContextMenuTarget : NSObject
+@property(nonatomic) CefRefPtr<CefRunContextMenuCallback> callback;
+@property(nonatomic) BOOL done;
+- (void)pick:(NSMenuItem*)item;
+@end
+
+@implementation DewContextMenuTarget
+- (void)pick:(NSMenuItem*)item {
+  if (_done || !_callback) {
+    return;
+  }
+  _done = YES;
+  _callback->Continue((int)item.tag, EVENTFLAG_NONE);
+  _callback = nullptr;
+}
+- (void)finish {
+  if (!_done && _callback) {
+    _done = YES;
+    _callback->Cancel();
+    _callback = nullptr;
+  }
+}
+@end
+
+namespace dew {
+namespace {
+
+NSString* MenuLabel(const CefString& raw) {
+  NSMutableString* out = [NSMutableString string];
+  NSString* s = ToNS(raw);
+  for (NSUInteger i = 0; i < s.length; ++i) {
+    unichar c = [s characterAtIndex:i];
+    if (c == '&') {
+      if (i + 1 < s.length && [s characterAtIndex:i + 1] == '&') {
+        [out appendString:@"&"];
+        ++i;
+      }
+      continue;
+    }
+    [out appendFormat:@"%C", c];
+  }
+  return out;
+}
+
+NSMenu* BuildMenu(CefRefPtr<CefMenuModel> model, DewContextMenuTarget* target, NSMutableArray<NSString*>* titles) {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
+  menu.autoenablesItems = NO;
+  for (size_t i = 0; i < model->GetCount(); ++i) {
+    cef_menu_item_type_t type = model->GetTypeAt(i);
+    if (type == MENUITEMTYPE_SEPARATOR) {
+      [menu addItem:NSMenuItem.separatorItem];
+      continue;
+    }
+    NSString* label = MenuLabel(model->GetLabelAt(i));
+    [titles addObject:label];
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:label action:@selector(pick:) keyEquivalent:@""];
+    item.target = target;
+    item.tag = model->GetCommandIdAt(i);
+    item.enabled = model->IsEnabledAt(i);
+    if (type == MENUITEMTYPE_CHECK || type == MENUITEMTYPE_RADIO) {
+      item.state = model->IsCheckedAt(i) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    if (type == MENUITEMTYPE_SUBMENU) {
+      item.action = nil;
+      item.submenu = BuildMenu(model->GetSubMenuAt(i), target, titles);
+    }
+    [menu addItem:item];
+  }
+  return menu;
+}
+
+}  // namespace
+
+bool Client::RunContextMenu(CefRefPtr<CefBrowser> browser,
+                            CefRefPtr<CefFrame> frame,
+                            CefRefPtr<CefContextMenuParams> params,
+                            CefRefPtr<CefMenuModel> model,
+                            CefRefPtr<CefRunContextMenuCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  if (!b || model->GetCount() == 0) {
+    callback->Cancel();
+    return true;
+  }
+  DewContextMenuTarget* target = [DewContextMenuTarget new];
+  target.callback = callback;
+  NSMutableArray<NSString*>* titles = [NSMutableArray array];
+  NSMenu* menu = BuildMenu(model, target, titles);
+  NSView* host = b.hostView;
+  NSPoint p = NSMakePoint(params->GetXCoord(), host.isFlipped ? params->GetYCoord() : host.bounds.size.height - params->GetYCoord());
+  [b recordContextMenuTitles:titles];
+  NSInteger autoTag = [b takeContextMenuAutoSelectForTitles:titles menu:menu];
+  // Never run the menu's modal tracking loop inside a Chromium callback.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (autoTag != NSNotFound) {
+      NSMenuItem* item = nil;
+      for (NSMenuItem* it in menu.itemArray) {
+        if (it.tag == autoTag) {
+          item = it;
+        }
+      }
+      if (item) {
+        [target pick:item];
+      } else {
+        [target finish];
+      }
+      return;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:p inView:host];
+    [target finish];
+  });
+  return true;
+}
+
+bool Client::OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
+                                  CefRefPtr<CefFrame> frame,
+                                  CefRefPtr<CefContextMenuParams> params,
+                                  int command_id,
+                                  EventFlags event_flags) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    return false;
+  }
+  if (command_id >= kUserMenuBase && command_id < kUserMenuBase + 100) {
+    DewContextMenuContext* ctx = ContextFromParams(params);
+    NSArray<DewContextMenuAction*>* actions = [b contextActionsFor:ctx];
+    NSUInteger index = (NSUInteger)(command_id - kUserMenuBase);
+    if (index < actions.count) {
+      [b contextActionSelected:actions[index].identifier context:ctx];
+    }
+    return true;
+  }
+  switch (command_id) {
+    case IDC_VIEW_SOURCE:
+      [b viewSource];
+      return true;
+    case IDC_PRINT:
+      [b printPage];
+      return true;
+    default:
+      return false;
+  }
+}
+
+// MARK: Find
+
+void Client::OnFindResult(CefRefPtr<CefBrowser> browser,
+                          int identifier,
+                          int count,
+                          const CefRect& selectionRect,
+                          int activeMatchOrdinal,
+                          bool finalUpdate) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onFindResult:count ordinal:activeMatchOrdinal final:finalUpdate];
+  }
+}
+
+// MARK: Chrome commands
+
+bool Client::OnChromeCommand(CefRefPtr<CefBrowser> browser, int command_id, cef_window_open_disposition_t disposition) {
+  if ([DewEngineCore current].allowChromeCommands) {
+    return false;
+  }
+  if (kind_ == Kind::kDevTools) {
+    return false;
+  }
+  DewBrowser* b = Resolve(browser);
+  Log("OnChromeCommand %d (blocked=%d)", command_id, b ? ![b onChromeCommand:command_id] : 1);
+  if (!b) {
+    return true;
+  }
+  // Returns true (block) unless the browser explicitly allows the command.
+  return ![b onChromeCommand:command_id];
+}
+
+bool Client::IsChromeToolbarButtonVisible(cef_chrome_toolbar_button_type_t button_type) {
+  // Keep the (hidden) toolbar minimal: only the extensions container matters (action popup anchors).
+  return false;
+}
+
+// MARK: File dialogs
+
+bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
+                          FileDialogMode mode,
+                          const CefString& title,
+                          const CefString& default_file_path,
+                          const std::vector<CefString>& accept_filters,
+                          const std::vector<CefString>& accept_extensions,
+                          const std::vector<CefString>& accept_descriptions,
+                          CefRefPtr<CefFileDialogCallback> callback) {
+  DewBrowser* b = Resolve(browser);
+  if (!b) {
+    callback->Cancel();
+    return true;
+  }
+  DewFileChooserMode m = mode == FILE_DIALOG_OPEN_MULTIPLE ? DewFileChooserModeOpenMultiple
+                        : mode == FILE_DIALOG_OPEN_FOLDER ? DewFileChooserModeOpenFolder
+                        : mode == FILE_DIALOG_SAVE        ? DewFileChooserModeSave
+                                                          : DewFileChooserModeOpen;
+  NSMutableArray* types = [NSMutableArray array];
+  for (const auto& f : accept_filters) {
+    [types addObject:ToNS(f)];
+  }
+  DewPromptRequest* req = [DewPromptRequest fileChooserWithMode:m
+                                                         title:ToNS(title)
+                                                   defaultPath:ToNS(default_file_path)
+                                                   acceptTypes:types
+                                                      callback:callback];
+  // Never run a nested modal loop inside a CEF callback: the app presents asynchronously.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [b onPrompt:req];
+  });
+  return true;
+}
+
+// MARK: Frames
+
+void Client::OnFrameDetached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+  DewBrowser* b = Resolve(browser);
+  if (b && frame) {
+    [b onProcessMessage:"dew.framedetached" args:nullptr frame:frame];
+  }
+}
+
+// MARK: - BrowserViewDelegate
+
+BrowserViewDelegate::BrowserViewDelegate(DewBrowser* browser, bool devtools) : browser_(browser), devtools_(devtools) {}
+
+void BrowserViewDelegate::OnBrowserCreated(CefRefPtr<CefBrowserView> browser_view, CefRefPtr<CefBrowser> browser) {}
+
+CefRefPtr<CefBrowserViewDelegate> BrowserViewDelegate::GetDelegateForPopupBrowserView(
+    CefRefPtr<CefBrowserView> browser_view,
+    const CefBrowserSettings& settings,
+    CefRefPtr<CefClient> client,
+    bool is_devtools) {
+  if (is_devtools || !client) {
+    return new BrowserViewDelegate(nil, true);
+  }
+  Client* c = static_cast<Client*>(client.get());
+  if (c->kind() == Client::Kind::kBound && c->bound()) {
+    return c->bound().browserViewDelegate;
+  }
+  return new BrowserViewDelegate(nil, true);
+}
+
+bool BrowserViewDelegate::OnPopupBrowserViewCreated(CefRefPtr<CefBrowserView> browser_view,
+                                                    CefRefPtr<CefBrowserView> popup_browser_view,
+                                                    bool is_devtools) {
+  if (is_devtools) {
+    return false;  // default (visible) window
+  }
+  CefRefPtr<CefBrowser> popup = popup_browser_view->GetBrowser();
+  CefRefPtr<CefClient> popup_client = popup ? popup->GetHost()->GetClient() : nullptr;
+  Client* c = static_cast<Client*>(popup_client.get());
+  if (c && c->kind() == Client::Kind::kBound && c->bound()) {
+    DewBrowser* child = c->bound();
+    [child adoptPopupBrowserView:popup_browser_view];
+    return true;
+  }
+  Log("OnPopupBrowserViewCreated: unknown popup client; using default window");
+  return false;
+}
+
+cef_chrome_toolbar_type_t BrowserViewDelegate::GetChromeToolbarType(CefRefPtr<CefBrowserView> browser_view) {
+  if (devtools_) {
+    return CEF_CTT_NONE;
+  }
+  DewEngineCore* engine = [DewEngineCore current];
+  return engine.settings.chromeToolbar ? CEF_CTT_LOCATION : CEF_CTT_NONE;
+}
+
+// MARK: - GhostWindowDelegate
+
+GhostWindowDelegate::GhostWindowDelegate(DewBrowser* browser, CefRefPtr<CefBrowserView> browser_view, CefRect initial_bounds)
+    : browser_(browser), browser_view_(browser_view), initial_bounds_(initial_bounds) {}
+
+void GhostWindowDelegate::OnWindowCreated(CefRefPtr<CefWindow> window) {
+  if (browser_view_) {
+    window->AddChildView(browser_view_);
+  }
+  if (DewBrowser* b = browser_) {
+    [b ghostWindowCreated:window];
+  }
+}
+
+void GhostWindowDelegate::OnWindowDestroyed(CefRefPtr<CefWindow> window) {
+  if (DewBrowser* b = browser_) {
+    [b ghostWindowDestroyed];
+  }
+  browser_view_ = nullptr;
+}
+
+}  // namespace dew

@@ -1,0 +1,745 @@
+// DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
+#import "DewInternal.h"
+#import "DewClient.h"
+
+#include <CommonCrypto/CommonDigest.h>
+#include <sys/stat.h>
+
+#include "include/cef_parser.h"
+#include "include/cef_version.h"
+#include "include/wrapper/cef_helpers.h"
+#include "include/wrapper/cef_library_loader.h"
+
+namespace dew {
+
+static bool g_verbose = getenv("DEW_ENGINE_VERBOSE") != nullptr;
+
+void Log(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  char buf[4096];
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  static NSString* path = nil;
+  static FILE* file = nullptr;
+  if (!file) {
+    DewEngineCore* engine = [DewEngineCore current];
+    if (engine) {
+      path = [engine.userDataDirectory.path stringByAppendingPathComponent:@"dew-engine.log"];
+      file = fopen(path.fileSystemRepresentation, "a");
+    }
+  }
+  double t = CFAbsoluteTimeGetCurrent();
+  if (file) {
+    fprintf(file, "[%.3f] %s\n", t, buf);
+    fflush(file);
+  }
+  if (g_verbose) {
+    fprintf(stderr, "[dew-engine %.3f] %s\n", t, buf);
+  }
+}
+
+std::string ToStd(NSString* s) {
+  return s ? std::string(s.UTF8String ?: "") : std::string();
+}
+
+NSString* ToNS(const CefString& s) {
+  std::string u = s.ToString();
+  return [[NSString alloc] initWithBytes:u.data() length:u.size() encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+NSURL* ToURL(const CefString& s) {
+  if (s.empty()) {
+    return nil;
+  }
+  return [NSURL URLWithString:ToNS(s)];
+}
+
+double NowMs() {
+  return CFAbsoluteTimeGetCurrent() * 1000.0;
+}
+
+namespace {
+
+CefScopedLibraryLoader* g_library_loader = nullptr;
+
+// Browser-process CefApp.
+class App : public CefApp, public CefBrowserProcessHandler {
+ public:
+  explicit App(DewEngineSettings* settings) : settings_(settings) {}
+
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+
+  void OnBeforeCommandLineProcessing(const CefString& process_type,
+                                     CefRefPtr<CefCommandLine> command_line) override {
+    if (!process_type.empty()) {
+      return;
+    }
+    if (settings_.useMockKeychain) {
+      command_line->AppendSwitch("use-mock-keychain");
+    }
+    if (settings_.inProcessGPU) {
+      command_line->AppendSwitch("in-process-gpu");
+    }
+    // Dew decides about popups itself (OnBeforePopup -> BrowserHandleDelegate.willOpen); Chrome's
+    // blocker would block async OAuth window.open() calls.
+    command_line->AppendSwitch("disable-popup-blocking");
+    // Default: autoplay allowed (page preference default "Allow").
+    command_line->AppendSwitchWithValue("autoplay-policy", "no-user-gesture-required");
+    // Cast/DIAL discovery triggers the macOS local-network TCC prompt and is not used.
+    // GlicActorUi (default-on in 154) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
+    // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
+    // Google-only UI we never host.
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic";
+    // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
+    // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
+    command_line->AppendSwitch("disable-field-trial-config");
+    // HTTP auth goes to CefRequestHandler::GetAuthCredentials (→ app prompt) instead of Chrome's login dialog.
+    command_line->AppendSwitch("disable-chrome-login-prompt");
+    command_line->AppendSwitch("no-first-run");
+    command_line->AppendSwitch("no-default-browser-check");
+    if (settings_.unpackedExtensions.count) {
+      NSMutableArray* paths = [NSMutableArray array];
+      for (NSURL* u in settings_.unpackedExtensions) {
+        [paths addObject:u.path];
+      }
+      command_line->AppendSwitchWithValue("load-extension", ToStd([paths componentsJoinedByString:@","]));
+      // Chromium 137+ ignores --load-extension unless this feature is disabled.
+      disabled += ",DisableLoadExtensionCommandLineSwitch";
+    }
+    if (settings_.browserPipe && BrowserPipe::Get()->IsReady()) {
+      command_line->AppendSwitch("remote-debugging-pipe");
+    }
+    for (NSString* key in settings_.extraSwitches) {
+      NSString* value = settings_.extraSwitches[key];
+      if ([key isEqualToString:@"disable-features"]) {
+        disabled += "," + ToStd(value);
+        continue;
+      }
+      if (value.length) {
+        command_line->AppendSwitchWithValue(ToStd(key), ToStd(value));
+      } else {
+        command_line->AppendSwitch(ToStd(key));
+      }
+    }
+    command_line->AppendSwitchWithValue("disable-features", disabled);
+  }
+
+  void OnContextInitialized() override {
+    Log("OnContextInitialized");
+    context_initialized_ = true;
+    if (settings_.browserPipe) {
+      BrowserPipe::Get()->Start();
+    }
+  }
+
+  void OnScheduleMessagePumpWork(int64_t delay_ms) override { PumpScheduleWork(delay_ms); }
+
+  CefRefPtr<CefClient> GetDefaultClient() override {
+    // Browsers created by Chrome UI (extension chrome.tabs.create / windows.create, etc.).
+    return Client::DefaultClient();
+  }
+
+  bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line,
+                                   const CefString& current_directory) override {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [NSApp activateIgnoringOtherApps:YES];
+    });
+    return true;
+  }
+
+  bool context_initialized_ = false;
+
+ private:
+  DewEngineSettings* settings_;
+  IMPLEMENT_REFCOUNTING(App);
+};
+
+class RequestContextHandler : public CefRequestContextHandler {
+ public:
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext> request_context) override {
+    Log("request context initialized: %s", request_context->GetCachePath().ToString().c_str());
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(RequestContextHandler);
+};
+
+NSString* LanguageList() {
+  NSMutableArray* langs = [NSMutableArray array];
+  for (NSString* l in [NSLocale preferredLanguages]) {
+    NSString* tag = [l stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+    if (![langs containsObject:tag]) {
+      [langs addObject:tag];
+    }
+    NSString* base = [[tag componentsSeparatedByString:@"-"] firstObject];
+    if (base.length && ![langs containsObject:base]) {
+      [langs addObject:base];
+    }
+    if (langs.count >= 6) {
+      break;
+    }
+  }
+  if (!langs.count) {
+    [langs addObjectsFromArray:@[ @"en-US", @"en" ]];
+  }
+  return [langs componentsJoinedByString:@","];
+}
+
+NSString* SafeProfileDirName(NSString* identifier) {
+  // Stable, filesystem-safe directory name for an isolated profile id.
+  const char* s = identifier.UTF8String;
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(s, (CC_LONG)strlen(s), digest);
+  NSMutableString* hex = [NSMutableString stringWithString:@"Isolated-"];
+  for (int i = 0; i < 12; ++i) {
+    [hex appendFormat:@"%02x", digest[i]];
+  }
+  return hex;
+}
+
+}  // namespace
+}  // namespace dew
+
+// MARK: - DewEngineSettings
+
+@implementation DewEngineSettings
+- (instancetype)init {
+  if ((self = [super init])) {
+    _userDataDirectory = [NSURL fileURLWithPath:NSTemporaryDirectory()];
+    _unpackedExtensions = @[];
+    _extraSwitches = @{};
+    _sandboxed = YES;
+    // Off by default: with the proprietary-codec (non-official) CEF build, --remote-debugging-pipe on
+    // fds 3/4 stops the network-service utility process from launching (pages never load). Opt in with
+    // DEW_ENGINE_PIPE=1 for diagnostics.
+    _browserPipe = getenv("DEW_ENGINE_PIPE") != nullptr;
+    _chromeToolbar = NO;
+  }
+  return self;
+}
+@end
+
+// MARK: - DewEngineCore
+
+static DewEngineCore* g_engine = nil;
+
+@implementation DewEngineCore {
+  DewEngineSettings* _settings;
+  CefRefPtr<dew::App> _app;
+  NSMutableDictionary<NSNumber*, DewBrowser*>* _browsers;  // handleIdentifier -> browser (alive until closed)
+  std::map<std::string, CefRefPtr<CefRequestContext>> _contexts;
+  CefRefPtr<CefRequestContext> _incognito;
+  NSMutableDictionary<NSNumber*, DewDownload*>* _downloads;
+  NSInteger _nextHandle;
+  NSArray<DewUserScript*>* _userScripts;
+  int _scriptsVersion;
+  BOOL _shutDown;
+  NSArray<DewExtensionInfo*>* _extensions;
+}
+
++ (DewEngineCore*)current {
+  return g_engine;
+}
+
++ (DewEngineCore*)sharedIfStarted {
+  return g_engine;
+}
+
++ (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
+  NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
+  if (g_engine) {
+    return g_engine;
+  }
+  if (exitCode) {
+    *exitCode = 0;
+  }
+  [[NSFileManager defaultManager] createDirectoryAtURL:settings.userDataDirectory
+                           withIntermediateDirectories:YES
+                                            attributes:nil
+                                                 error:nil];
+  // Diagnostics toggles (bisecting engine issues without rebuilding).
+  if (getenv("DEW_ENGINE_NO_PIPE")) {
+    settings.browserPipe = NO;
+  }
+  if (getenv("DEW_ENGINE_TOOLBAR")) {
+    settings.chromeToolbar = YES;
+  }
+  if (getenv("DEW_ENGINE_NO_SANDBOX")) {
+    settings.sandboxed = NO;
+  }
+  DewEngineCore* engine = [[DewEngineCore alloc] initWithSettings:settings];
+  g_engine = engine;
+
+  dew::g_library_loader = new CefScopedLibraryLoader();
+  if (!dew::g_library_loader->LoadInMain()) {
+    dew::Log("failed to load the CEF framework");
+    g_engine = nil;
+    return nil;
+  }
+
+  if (settings.browserPipe) {
+    dew::BrowserPipe::Get()->Prepare();
+  }
+
+  // Minimal argv: every switch is added explicitly in OnBeforeCommandLineProcessing so that app-level
+  // flags (--user-data-dir, --e2e-output, ...) are never interpreted by Chromium.
+  static char arg0[PATH_MAX];
+  strlcpy(arg0, NSProcessInfo.processInfo.arguments.firstObject.UTF8String ?: "Dew", sizeof(arg0));
+  static char* argv[] = {arg0, nullptr};
+  CefMainArgs main_args(1, argv);
+
+  // CEF compares cache_path against the resolved root (e.g. /tmp → /private/tmp); resolve symlinks first or
+  // Chromium silently falls back to in-memory storage.
+  char resolved[PATH_MAX];
+  NSString* root = realpath(settings.userDataDirectory.fileSystemRepresentation, resolved)
+                       ? [NSString stringWithUTF8String:resolved]
+                       : settings.userDataDirectory.path;
+  CefSettings cs;
+  cs.no_sandbox = settings.sandboxed ? 0 : 1;
+  cs.external_message_pump = 1;
+  cs.multi_threaded_message_loop = 0;
+  cs.persist_session_cookies = 1;
+  CefString(&cs.root_cache_path) = dew::ToStd(root);
+  CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:@"Default"]);
+  CefString(&cs.locale) = dew::ToStd([[NSLocale preferredLanguages] firstObject] ?: @"en-US");
+  CefString(&cs.accept_language_list) = dew::ToStd(dew::LanguageList());
+  CefString(&cs.log_file) = dew::ToStd([root stringByAppendingPathComponent:@"chromium.log"]);
+  cs.log_severity = getenv("DEW_ENGINE_VERBOSE") ? LOGSEVERITY_INFO : LOGSEVERITY_WARNING;
+  cs.background_color = CefColorSetARGB(255, 255, 255, 255);
+  if (settings.remoteDebuggingPort > 0) {
+    cs.remote_debugging_port = (int)settings.remoteDebuggingPort;
+  }
+
+  dew::PumpInstall();
+  engine->_app = new dew::App(settings);
+  const double t0 = dew::NowMs();
+  if (!CefInitialize(main_args, cs, engine->_app.get(), nullptr)) {
+    int code = CefGetExitCode();
+    dew::Log("CefInitialize failed (exit code %d)", code);
+    if (exitCode) {
+      *exitCode = code;
+    }
+    g_engine = nil;
+    return nil;
+  }
+  dew::PumpSetRunning(true);
+  dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
+          dew::BrowserPipe::Get()->IsReady());
+  return engine;
+}
+
+- (instancetype)initWithSettings:(DewEngineSettings*)settings {
+  if ((self = [super init])) {
+    _settings = settings;
+    _browsers = [NSMutableDictionary dictionary];
+    _downloads = [NSMutableDictionary dictionary];
+    _nextHandle = 1;
+    _userScripts = @[];
+    _extensions = @[];
+  }
+  return self;
+}
+
+- (DewEngineSettings*)settings {
+  return _settings;
+}
+
+- (NSURL*)userDataDirectory {
+  return _settings.userDataDirectory;
+}
+
+- (NSString*)versionDescription {
+  return [NSString stringWithFormat:@"Chromium %d.%d.%d.%d (CEF %s)", CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR,
+                                    CHROME_VERSION_BUILD, CHROME_VERSION_PATCH, CEF_VERSION];
+}
+
+- (BOOL)isShutDown {
+  return _shutDown;
+}
+
+- (NSInteger)nextHandleIdentifier {
+  return _nextHandle++;
+}
+
+// MARK: Profiles
+
+- (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
+  switch (kind) {
+    case DewProfileKindShared:
+      return CefRequestContext::GetGlobalContext();
+    case DewProfileKindIncognito: {
+      if (!_incognito) {
+        CefRequestContextSettings rs;  // empty cache_path == off-the-record
+        _incognito = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler());
+      }
+      return _incognito;
+    }
+    case DewProfileKindIsolated: {
+      std::string key = dew::ToStd(profileID ?: @"default");
+      auto it = _contexts.find(key);
+      if (it != _contexts.end()) {
+        return it->second;
+      }
+      char resolved[PATH_MAX];
+      NSString* base = realpath(_settings.userDataDirectory.fileSystemRepresentation, resolved)
+                           ? [NSString stringWithUTF8String:resolved]
+                           : _settings.userDataDirectory.path;
+      NSString* dir = [base stringByAppendingPathComponent:dew::SafeProfileDirName(profileID ?: @"default")];
+      CefRequestContextSettings rs;
+      CefString(&rs.cache_path) = dew::ToStd(dir);
+      rs.persist_session_cookies = 1;
+      CefRefPtr<CefRequestContext> ctx = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler());
+      _contexts[key] = ctx;
+      return ctx;
+    }
+  }
+  return CefRequestContext::GetGlobalContext();
+}
+
+// MARK: Browsers
+
+- (DewBrowser*)createBrowserWithURL:(NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(NSString*)profileID
+                   backgroundColor:(NSColor*)backgroundColor
+                            hidden:(BOOL)hidden {
+  DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
+                                             profileKind:kind
+                                               profileID:profileID
+                                          requestContext:[self requestContextForKind:kind profileID:profileID]
+                                         backgroundColor:backgroundColor
+                                                  active:!hidden
+                                                internal:NO];
+  [self registerBrowser:browser];
+  [browser createWithURL:url extraInfo:[self makeExtraInfo]];
+  return browser;
+}
+
+- (void)registerBrowser:(DewBrowser*)browser {
+  _browsers[@(browser.handleIdentifier)] = browser;
+}
+
+- (void)unregisterBrowser:(DewBrowser*)browser {
+  [_browsers removeObjectForKey:@(browser.handleIdentifier)];
+}
+
+- (DewBrowser*)browserForCefIdentifier:(int)identifier {
+  for (DewBrowser* b in _browsers.allValues) {
+    if (b.cefIdentifier == identifier) {
+      return b;
+    }
+  }
+  return nil;
+}
+
+- (void)browserCreated:(DewBrowser*)browser {
+}
+
+- (NSArray<DewBrowser*>*)allBrowsers {
+  return [_browsers.allValues sortedArrayUsingComparator:^NSComparisonResult(DewBrowser* a, DewBrowser* b) {
+    return a.handleIdentifier < b.handleIdentifier ? NSOrderedAscending : NSOrderedDescending;
+  }];
+}
+
+- (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
+  if (_shutDown) {
+    return;
+  }
+  DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
+                                             profileKind:DewProfileKindShared
+                                               profileID:nil
+                                          requestContext:cefBrowser->GetHost()->GetRequestContext()
+                                         backgroundColor:NSColor.whiteColor
+                                                  active:YES
+                                                internal:NO];
+  [self registerBrowser:browser];
+  [browser adoptForeignBrowser:cefBrowser];
+  dew::Log("adopted unparented browser %d -> handle %ld", cefBrowser->GetIdentifier(), (long)browser.handleIdentifier);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!browser.isClosed) {
+      [self.delegate engine:self didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
+    }
+  });
+}
+
+// MARK: User scripts
+
+- (void)setUserScripts:(NSArray<DewUserScript*>*)scripts {
+  _userScripts = [scripts copy];
+  _scriptsVersion++;
+  CefRefPtr<CefListValue> list = [self userScriptList];
+  for (DewBrowser* b in _browsers.allValues) {
+    CefRefPtr<CefBrowser> cb = b.cefBrowser;
+    if (!cb) {
+      continue;
+    }
+    std::vector<CefString> ids;
+    cb->GetFrameIdentifiers(ids);
+    for (const auto& fid : ids) {
+      CefRefPtr<CefFrame> f = cb->GetFrameByIdentifier(fid);
+      if (!f) {
+        continue;
+      }
+      CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
+      msg->GetArgumentList()->SetInt(0, _scriptsVersion);
+      msg->GetArgumentList()->SetList(1, list->Copy());
+      f->SendProcessMessage(PID_RENDERER, msg);
+    }
+  }
+}
+
+- (CefRefPtr<CefListValue>)userScriptList {
+  CefRefPtr<CefListValue> list = CefListValue::Create();
+  size_t i = 0;
+  for (DewUserScript* s in _userScripts) {
+    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
+    d->SetString("name", dew::ToStd(s.name));
+    d->SetString("source", dew::ToStd(s.source));
+    d->SetBool("start", s.atDocumentStart);
+    d->SetBool("allFrames", s.allFrames);
+    CefRefPtr<CefListValue> matches = CefListValue::Create();
+    size_t j = 0;
+    for (NSString* m in s.matches) {
+      matches->SetString(j++, dew::ToStd(m));
+    }
+    d->SetList("matches", matches);
+    list->SetDictionary(i++, d);
+  }
+  return list;
+}
+
+- (CefRefPtr<CefDictionaryValue>)makeExtraInfo {
+  if (getenv("DEW_ENGINE_NO_EXTRA")) {
+    return nullptr;
+  }
+  CefRefPtr<CefDictionaryValue> info = CefDictionaryValue::Create();
+  info->SetInt("scriptsVersion", _scriptsVersion);
+  info->SetList("scripts", [self userScriptList]);
+  return info;
+}
+
+// MARK: Cookies & data
+
+- (void)setCookies:(NSArray<NSHTTPCookie*>*)cookies
+           profile:(DewProfileKind)kind
+         profileID:(NSString*)profileID
+        completion:(void (^)(NSInteger))completion {
+  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  if (!manager || !cookies.count) {
+    completion(0);
+    return;
+  }
+  class SetCallback : public CefSetCookieCallback {
+   public:
+    explicit SetCallback(std::function<void(bool)> fn) : fn_(std::move(fn)) {}
+    void OnComplete(bool success) override {
+      auto fn = fn_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        fn(success);
+      });
+    }
+
+   private:
+    std::function<void(bool)> fn_;
+    IMPLEMENT_REFCOUNTING(SetCallback);
+  };
+  __block NSInteger remaining = (NSInteger)cookies.count;
+  __block NSInteger ok = 0;
+  void (^done)(BOOL) = ^(BOOL success) {
+    if (success) {
+      ok++;
+    }
+    if (--remaining == 0) {
+      completion(ok);
+    }
+  };
+  for (NSHTTPCookie* c in cookies) {
+    CefCookie cc;
+    CefString(&cc.name) = dew::ToStd(c.name);
+    CefString(&cc.value) = dew::ToStd(c.value);
+    CefString(&cc.domain) = dew::ToStd(c.domain);
+    CefString(&cc.path) = dew::ToStd(c.path ?: @"/");
+    cc.secure = c.isSecure;
+    cc.httponly = c.isHTTPOnly;
+    if (c.expiresDate) {
+      cc.has_expires = 1;
+      CefBaseTime bt;
+      bt.val = (int64_t)((c.expiresDate.timeIntervalSince1970 + 11644473600.0) * 1000000.0);
+      cc.expires = bt;
+    }
+    if ([c.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteLax]) {
+      cc.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
+    } else if ([c.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteStrict]) {
+      cc.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
+    }
+    NSString* host = [c.domain hasPrefix:@"."] ? [c.domain substringFromIndex:1] : c.domain;
+    NSString* url = [NSString stringWithFormat:@"%@://%@%@", c.isSecure ? @"https" : @"http", host, c.path ?: @"/"];
+    bool started = manager->SetCookie(dew::ToStd(url), cc, new SetCallback([done](bool s) { done(s); }));
+    if (!started) {
+      done(NO);
+    }
+  }
+}
+
+- (void)cookiesForURL:(NSURL*)url
+              profile:(DewProfileKind)kind
+            profileID:(NSString*)profileID
+           completion:(void (^)(NSArray<NSHTTPCookie*>*))completion {
+  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  class Visitor : public CefCookieVisitor {
+   public:
+    explicit Visitor(void (^done)(NSArray<NSHTTPCookie*>*)) : done_(done), list_([NSMutableArray array]) {}
+    ~Visitor() override {
+      NSArray* result = [list_ copy];
+      void (^done)(NSArray<NSHTTPCookie*>*) = done_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        done(result);
+      });
+    }
+    bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
+      NSMutableDictionary* props = [NSMutableDictionary dictionary];
+      props[NSHTTPCookieName] = dew::ToNS(CefString(&cookie.name));
+      props[NSHTTPCookieValue] = dew::ToNS(CefString(&cookie.value));
+      props[NSHTTPCookieDomain] = dew::ToNS(CefString(&cookie.domain));
+      props[NSHTTPCookiePath] = dew::ToNS(CefString(&cookie.path));
+      if (cookie.secure) {
+        props[NSHTTPCookieSecure] = @"TRUE";
+      }
+      NSHTTPCookie* c = [NSHTTPCookie cookieWithProperties:props];
+      if (c) {
+        [list_ addObject:c];
+      }
+      return true;
+    }
+
+   private:
+    void (^done_)(NSArray<NSHTTPCookie*>*);
+    NSMutableArray* list_;
+    IMPLEMENT_REFCOUNTING(Visitor);
+  };
+  if (!manager || !manager->VisitUrlCookies(dew::ToStd(url.absoluteString), true, new Visitor(completion))) {
+    completion(@[]);
+  }
+}
+
+- (void)clearBrowsingDataForProfile:(DewProfileKind)kind
+                          profileID:(NSString*)profileID
+                              since:(NSDate*)since
+                         completion:(void (^)(void))completion {
+  [self clearBrowsingDataImpl:kind profileID:profileID since:since completion:completion];
+}
+
+// MARK: Downloads
+
+- (void)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
+                        item:(CefRefPtr<CefDownloadItem>)item
+                   suggested:(const CefString&)suggestedName
+                    callback:(CefRefPtr<CefBeforeDownloadCallback>)callback {
+  DewDownload* d = [[DewDownload alloc] initWithIdentifier:item->GetId()];
+  d.browserIdentifier = browser ? browser->GetIdentifier() : 0;
+  NSString* name = dew::ToNS(suggestedName);
+  if (!name.length) {
+    name = @"download";
+  }
+  NSString* mime = dew::ToNS(item->GetMimeType());
+  NSURL* dest = [self.delegate engine:self destinationForSuggestedFilename:name mimeType:mime ?: @""];
+  if (!dest) {
+    NSURL* dir = [[NSFileManager defaultManager] URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+    dest = [self uniqueDestinationIn:dir name:name];
+  } else if (dest.hasDirectoryPath) {
+    dest = [self uniqueDestinationIn:dest name:name];
+  }
+  d.destination = dest;
+  [d updateFromItem:item];
+  [d setSuggestedName:name];
+  _downloads[@(item->GetId())] = d;
+  callback->Continue(dew::ToStd(dest.path), false);
+  dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);
+  [self.delegate engine:self didStartDownload:d];
+}
+
+- (NSURL*)uniqueDestinationIn:(NSURL*)dir name:(NSString*)name {
+  // "name (1).ext" de-duplication (base split at first ".").
+  NSString* base = name;
+  NSString* ext = @"";
+  NSRange dot = [name rangeOfString:@"."];
+  if (dot.location != NSNotFound && dot.location > 0) {
+    base = [name substringToIndex:dot.location];
+    ext = [name substringFromIndex:dot.location];
+  }
+  if (base.length > 230) {
+    base = [base substringToIndex:230];
+  }
+  NSFileManager* fm = [NSFileManager defaultManager];
+  [fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  NSURL* candidate = [dir URLByAppendingPathComponent:[base stringByAppendingString:ext]];
+  int n = 1;
+  while ([fm fileExistsAtPath:candidate.path] || [fm fileExistsAtPath:[candidate.path stringByAppendingString:@".crdownload"]]) {
+    candidate = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@ (%d)%@", base, n++, ext]];
+  }
+  return candidate;
+}
+
+- (void)handleDownloadUpdated:(CefRefPtr<CefBrowser>)browser
+                         item:(CefRefPtr<CefDownloadItem>)item
+                     callback:(CefRefPtr<CefDownloadItemCallback>)callback {
+  DewDownload* d = _downloads[@(item->GetId())];
+  if (!d) {
+    return;
+  }
+  d.itemCallback = callback;
+  [d updateFromItem:item];
+  [self.delegate engine:self downloadDidUpdate:d];
+  if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
+    d.itemCallback = nullptr;
+    [_downloads removeObjectForKey:@(item->GetId())];
+  }
+}
+
+// MARK: Shutdown
+
+- (void)shutdown {
+  if (_shutDown || !g_engine) {
+    return;
+  }
+  _shutDown = YES;
+  const double t0 = dew::NowMs();
+  NSArray<DewBrowser*>* browsers = _browsers.allValues;
+  dew::Log("shutdown: closing %lu browsers", (unsigned long)browsers.count);
+  for (DewBrowser* b in browsers) {
+    [b close:YES];
+  }
+  // Let Chromium tear the browsers down (OnBeforeClose) before CefShutdown.
+  for (int i = 0; i < 400 && _browsers.count; ++i) {
+    dew::PumpDrain(0.01);
+  }
+  if (_browsers.count) {
+    dew::Log("shutdown: %lu browsers still open after %.0f ms", (unsigned long)_browsers.count, dew::NowMs() - t0);
+  }
+  dew::BrowserPipe::Get()->Shutdown();
+  dew::PumpDrain(0.05);
+  dew::PumpSetRunning(false);
+  _contexts.clear();
+  _incognito = nullptr;
+  [_browsers removeAllObjects];
+  CefShutdown();
+  dew::Log("shutdown complete in %.0f ms", dew::NowMs() - t0);
+}
+
+// MARK: Diagnostics
+
+- (NSDictionary<NSString*, id>*)debugInfo {
+  NSInteger ghosts = DewGhostWindowCount();
+  return @{
+    @"browsers" : @(_browsers.count),
+    @"ghostWindows" : @(ghosts),
+    @"appWindows" : @(NSApp.windows.count),
+    @"pumpWorkCount" : @(dew::PumpWorkCount()),
+    @"pumpScheduleCount" : @(dew::PumpScheduleCount()),
+    @"browserPipe" : @(dew::BrowserPipe::Get()->IsReady()),
+    @"sandboxed" : @(_settings.sandboxed),
+  };
+}
+
+@end

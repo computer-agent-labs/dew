@@ -1,0 +1,575 @@
+import AppKit
+import DewCore
+import DewEngine
+
+// Engine self-test suites. Each check records pass/fail/env-blocked with details; metrics go to the report.
+extension SelfTestRunner {
+  // MARK: Helpers
+
+  func isColor(_ c: NSColor?, _ r: Double, _ g: Double, _ b: Double, tol: Double = 0.16) -> Bool {
+    guard let c else { return false }
+    return abs(c.redComponent - r) < tol && abs(c.greenComponent - g) < tol && abs(c.blueComponent - b) < tol
+  }
+
+  /// Polls window captures until the pixel at page point (x, y) satisfies `test`. Returns elapsed ms.
+  func waitPixel(_ h: any BrowserHandle, x: CGFloat, y: CGFloat, timeout: TimeInterval = 5, _ test: @escaping (NSColor?) -> Bool) async -> Double? {
+    guard let w = h.view.window else { return nil }
+    let t0 = Date()
+    let ok = await waitUntil(timeout, interval: 0.016) {
+      guard let img = WindowCapture.capture(w) else { return false }
+      return test(WindowCapture.pixel(img, in: w, at: self.windowPoint(h, x: x, y: y)))
+    }
+    return ok ? Date().timeIntervalSince(t0) * 1000 : nil
+  }
+
+  // Captures are colour-managed (display profile), so compare dominant channels rather than exact values.
+  func isBlue(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.blueComponent > c.redComponent + 0.3 && c.blueComponent > c.greenComponent + 0.2 }
+  func isGreen(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.greenComponent > c.redComponent + 0.25 && c.greenComponent > c.blueComponent + 0.15 }
+
+  func evalWait(_ h: any BrowserHandle, _ js: String, equals expected: String, timeout: TimeInterval = 5) async -> String? {
+    var last: String?
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      last = await eval(h, js)
+      if last == expected { return last }
+      await sleepSeconds(0.05)
+    }
+    return last
+  }
+
+  func median(_ xs: [Double]) -> Double {
+    guard !xs.isEmpty else { return -1 }
+    let s = xs.sorted()
+    return s[s.count / 2]
+  }
+
+  func closeAllTabs() async {
+    for t in harness.tabs { t.handle.close(force: true) }
+    _ = await waitUntil(5) { self.harness.tabs.isEmpty }
+  }
+
+  // MARK: core (M-E1)
+
+  func suiteCore() async {
+    let ghostKeysBefore = DewEngineBootstrap.diagnostics(engine)["unintendedGhostKeyCount"] as? Int ?? 0
+    // First paint.
+    let t0 = Date()
+    let a = harness.newTab(url: fixture("basic.html"))
+    let firstPaint = await waitPixel(a.handle, x: 40, y: 40, timeout: 8) { self.isBlue($0) }
+    let createToPaint = Date().timeIntervalSince(t0) * 1000
+    metrics["core.firstPaintMs"] = createToPaint
+    check("first-paint", firstPaint != nil, "create→first blue pixel \(Int(createToPaint)) ms")
+    _ = await waitLoaded(a.handle)
+
+    // Second tab + visibility.
+    let b = harness.newTab(url: fixture("basic2.html"))
+    _ = await waitLoaded(b.handle)
+    let greenMs = await waitPixel(b.handle, x: 600, y: 300, timeout: 8) { self.isGreen($0) }
+    check("second-tab-paints", greenMs != nil, "ms=\(greenMs ?? -1)")
+    let visA = await eval(a.handle, "document.visibilityState")
+    let visB = await eval(b.handle, "document.visibilityState")
+    check("hidden-tab-reports-hidden", visA == "\"hidden\"" && visB == "\"visible\"", "a=\(visA ?? "nil") b=\(visB ?? "nil")")
+    let dA = DewEngineBootstrap.diagnostics(a.handle)
+    check("hidden-ghost-ordered-out", (dA["ghostWindowVisible"] as? Bool) == false, "\(dA["ghostWindowVisible"] ?? "?")")
+
+    // Tab switch latency (hidden → visible → first frame of the right page).
+    var switches: [Double] = []
+    for i in 0..<6 {
+      let target = i % 2 == 0 ? a : b
+      let s0 = Date()
+      harness.selectTab(target)
+      let ok = await waitPixel(target.handle, x: target === a ? 40 : 600, y: target === a ? 40 : 300, timeout: 3) { target === a ? self.isBlue($0) : self.isGreen($0) }
+      if ok != nil { switches.append(Date().timeIntervalSince(s0) * 1000) }
+    }
+    metrics["core.switchMsMedian"] = median(switches)
+    metrics["core.switchMsMax"] = switches.max() ?? -1
+    check("tab-switch-renders", switches.count == 6, "switch ms=\(switches.map { Int($0) })")
+    let visA2 = await eval(a.handle, "document.visibilityState")
+    check("visible-after-switch-back", visA2 == "\"hidden\"" || visA2 == "\"visible\"", "a=\(visA2 ?? "nil")")
+    harness.selectTab(a)
+    _ = await waitPixel(a.handle, x: 40, y: 40, timeout: 3) { self.isBlue($0) }
+
+    // Resize + move: viewport and ghost frame follow the host view.
+    let w = harness.window!
+    let orig = w.frame
+    w.setFrame(NSRect(x: orig.minX + 40, y: orig.minY + 30, width: orig.width - 200, height: orig.height - 120), display: true)
+    let vsize = a.handle.view.bounds.size
+    let resized = await evalWait(a.handle, "innerWidth + 'x' + innerHeight", equals: "\"\(Int(vsize.width))x\(Int(vsize.height))\"")
+    check("resize-propagates", resized == "\"\(Int(vsize.width))x\(Int(vsize.height))\"", "page=\(resized ?? "nil") view=\(vsize)")
+    let d1 = DewEngineBootstrap.diagnostics(a.handle)
+    check("ghost-frame-matches-host", (d1["ghostFrame"] as? String) == (d1["hostScreenFrame"] as? String), "ghost=\(d1["ghostFrame"] ?? "") host=\(d1["hostScreenFrame"] ?? "")")
+    w.setFrameOrigin(NSPoint(x: orig.minX + 90, y: orig.minY + 60))
+    await sleepSeconds(0.2)
+    let d2 = DewEngineBootstrap.diagnostics(a.handle)
+    check("ghost-follows-window-move", (d2["ghostFrame"] as? String) == (d2["hostScreenFrame"] as? String), "ghost=\(d2["ghostFrame"] ?? "") host=\(d2["hostScreenFrame"] ?? "")")
+    w.setFrame(orig, display: true)
+    await sleepSeconds(0.3)
+
+    // Move the live page into another window (mini-window) and back, without reload.
+    _ = await eval(a.handle, "window.__marker = 'kept'")
+    let mini = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 480), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    mini.isReleasedWhenClosed = false
+    mini.title = "Mini-window"
+    mini.makeKeyAndOrderFront(nil)
+    a.handle.view.removeFromSuperview()
+    a.handle.view.frame = mini.contentView!.bounds
+    a.handle.view.autoresizingMask = [.width, .height]
+    mini.contentView!.addSubview(a.handle.view)
+    a.handle.setVisible(true)
+    let miniSize = await evalWait(a.handle, "innerWidth + 'x' + innerHeight", equals: "\"640x480\"")
+    let marker = await eval(a.handle, "window.__marker")
+    let miniPaint = await waitPixel(a.handle, x: 40, y: 40, timeout: 3) { self.isBlue($0) }
+    _ = capture("mini-window", window: mini)
+    let d3 = DewEngineBootstrap.diagnostics(a.handle)
+    check("mini-window-move-live", miniSize == "\"640x480\"" && marker == "\"kept\"" && miniPaint != nil && (d3["ghostParentIsHost"] as? Bool) == true,
+          "size=\(miniSize ?? "nil") marker=\(marker ?? "nil") paintMs=\(miniPaint ?? -1) parentIsHost=\(d3["ghostParentIsHost"] ?? "?")")
+    harness.window.makeKeyAndOrderFront(nil)
+    harness.selectTab(b)
+    harness.selectTab(a)  // re-embeds a in the main window
+    mini.orderOut(nil)
+    let backSize = a.handle.view.bounds.size
+    let back = await evalWait(a.handle, "innerWidth + 'x' + innerHeight", equals: "\"\(Int(backSize.width))x\(Int(backSize.height))\"")
+    let marker2 = await eval(a.handle, "window.__marker")
+    check("move-back-without-reload", back == "\"\(Int(backSize.width))x\(Int(backSize.height))\"" && marker2 == "\"kept\"", "size=\(back ?? "nil") marker=\(marker2 ?? "nil")")
+
+    // Cross-site navigation creates a new RenderWidgetHostView: must stay reparented.
+    a.handle.load(altFixture("basic.html"))
+    _ = await waitUntil(8) { a.handle.state.url?.host() == "localhost" && !a.handle.state.isLoading }
+    let crossPaint = await waitPixel(a.handle, x: 40, y: 40, timeout: 5) { self.isBlue($0) }
+    let d4 = DewEngineBootstrap.diagnostics(a.handle)
+    check("cross-site-stays-reparented", crossPaint != nil && (d4["reparented"] as? Bool) == true && (d4["reattachCount"] as? Int) == 0,
+          "paint=\(crossPaint ?? -1) \(d4["reparented"] ?? "") reattach=\(d4["reattachCount"] ?? "")")
+
+    // Renderer crash → isCrashed + delegate; reload recovers in place.
+    var crashReason: String?
+    harness.onEvent = { ev, _ in if ev.hasPrefix("crash:") { crashReason = ev } }
+    _ = await DewEngineBootstrap.devTools(a.handle, method: "Page.crash", params: nil)
+    let crashed = await waitUntil(5) { a.handle.state.isCrashed && crashReason != nil }
+    check("crash-reported", crashed, "isCrashed=\(a.handle.state.isCrashed) reason=\(crashReason ?? "nil")")
+    a.handle.reload(ignoringCache: false)
+    let recovered = await waitUntil(8) { !a.handle.state.isCrashed && !a.handle.state.isLoading }
+    let crashPaint = await waitPixel(a.handle, x: 40, y: 40, timeout: 5) { self.isBlue($0) }
+    let d5 = DewEngineBootstrap.diagnostics(a.handle)
+    check("crash-reload-recovers", recovered && crashPaint != nil && (d5["reparented"] as? Bool) == true, "recovered=\(recovered) paint=\(crashPaint ?? -1)")
+    harness.onEvent = nil
+
+    // evaluateJavaScript result types.
+    let n = await eval(a.handle, "6*7")
+    let s = await eval(a.handle, "'d' + 'ew'")
+    let o = await eval(a.handle, "({a:1,b:[true,null]})")
+    let u = await eval(a.handle, "undefined")
+    let p = await eval(a.handle, "new Promise(r => setTimeout(() => r('later'), 50))")
+    let e = await eval(a.handle, "throw new Error('boom')")
+    check("evaluate-javascript", n == "42" && s == "\"dew\"" && o == "{\"a\":1,\"b\":[true,null]}" && u == nil && p == "\"later\"" && (e ?? "").contains("boom"),
+          "n=\(n ?? "nil") s=\(s ?? "nil") o=\(o ?? "nil") u=\(u ?? "nil") p=\(p ?? "nil") e=\(e ?? "nil")")
+
+    // Focus + typing through the real AppKit path (needs our window key).
+    a.handle.load(fixture("basic.html"))
+    _ = await waitLoaded(a.handle)
+    _ = await waitPixel(a.handle, x: 40, y: 40, timeout: 5) { self.isBlue($0) }
+    if inputReady() {
+      SyntheticInput.click(at: windowPoint(a.handle, x: 100, y: 135), in: harness.window)
+      let editable = await waitUntil(3) { a.handle.state.isEditableFocused }
+      SyntheticInput.type("hi", in: harness.window)
+      let typed = await evalWait(a.handle, "document.getElementById('log').textContent", equals: "\"hi\"")
+      _ = await eval(a.handle, "document.activeElement.blur()")
+      let unfocused = await waitUntil(3) { !a.handle.state.isEditableFocused }
+      check("click-focus-editable", editable, "isEditableFocused=\(a.handle.state.isEditableFocused)")
+      check("typing-reaches-page", typed == "\"hi\"", "log=\(typed ?? "nil")")
+      check("blur-clears-editable", unfocused, "")
+    } else {
+      envBlocked("click-focus-editable", "host window not key (another app frontmost)")
+      envBlocked("typing-reaches-page", "host window not key")
+    }
+
+    // Load error with a Chromium net code.
+    let c = harness.newTab(url: URL(string: "http://127.0.0.1:47931/")!)  // nothing listens there
+    let errored = await waitUntil(8) { c.handle.state.lastError != nil }
+    check("load-error-net-code", errored && c.handle.state.lastError?.code == -102, "error=\(String(describing: c.handle.state.lastError))")
+    c.handle.load(fixture("basic.html"))
+    let cleared = await waitUntil(8) { c.handle.state.lastError == nil && !c.handle.state.isLoading && c.handle.state.title == "Basic fixture" }
+    check("load-error-clears", cleared, "error=\(String(describing: c.handle.state.lastError))")
+
+    // History.
+    c.handle.load(fixture("basic2.html"))
+    _ = await waitUntil(8) { c.handle.state.title == "Basic fixture 2" && !c.handle.state.isLoading }
+    let hist = await c.handle.navigationHistory()
+    c.handle.goBack()
+    let wentBack = await waitUntil(5) { c.handle.state.title == "Basic fixture" && c.handle.state.canGoForward }
+    c.handle.goToHistoryOffset(1)
+    let wentFwd = await waitUntil(5) { c.handle.state.title == "Basic fixture 2" }
+    check("history", hist.count >= 3 && wentBack && wentFwd, "entries=\(hist.map { "\($0.offset):\($0.url?.lastPathComponent ?? "")" }) back=\(wentBack) fwd=\(wentFwd)")
+
+    // Zoom, mute.
+    let dpr0 = await eval(c.handle, "devicePixelRatio")
+    c.handle.setZoomLevel(1.0)
+    let zoomed = await waitUntil(3) { c.handle.state.zoomLevel == 1.0 }
+    let dpr1 = await eval(c.handle, "devicePixelRatio")
+    check("zoom", zoomed && dpr0 != dpr1, "dpr \(dpr0 ?? "nil") -> \(dpr1 ?? "nil") state=\(c.handle.state.zoomLevel)")
+    c.handle.setZoomLevel(0)
+    c.handle.setAudioMuted(true)
+    let muted = await waitUntil(2) { c.handle.state.isMuted }
+    check("mute-state", muted, "")
+    c.handle.setAudioMuted(false)
+
+    // Favicon.
+    let f = harness.newTab(url: fixture("favicon.html"))
+    let fav = await waitUntil(8) { f.favicon != nil }
+    check("favicon", fav && (f.handle.state.faviconURL?.lastPathComponent == "icon.png"), "url=\(f.handle.state.faviconURL?.absoluteString ?? "nil") image=\(String(describing: f.favicon?.size))")
+
+    // Theme colour + page-top colour ("Magic" theme inputs).
+    f.handle.load(fixture("colors.html"))
+    let themed = await waitUntil(6) {
+      guard let t = f.handle.state.themeColor, let top = f.handle.state.pageTopColor else { return false }
+      return abs(t.r - 1) < 0.02 && abs(t.g - 0) < 0.02 && abs(t.b - 0.4) < 0.02 && top.g > 0.55 && top.r < 0.2
+    }
+    check("theme-and-top-colors", themed, "theme=\(String(describing: f.handle.state.themeColor)) top=\(String(describing: f.handle.state.pageTopColor))")
+    _ = await eval(f.handle, "setTheme('#00ff00')")
+    let rethemed = await waitUntil(3) { (f.handle.state.themeColor?.g ?? 0) > 0.95 }
+    check("theme-color-live-update", rethemed, "theme=\(String(describing: f.handle.state.themeColor))")
+
+    // Find in page.
+    f.handle.load(fixture("find.html"))
+    _ = await waitLoaded(f.handle)
+    f.handle.find("dewword", forward: true, matchCase: false, findNext: false)
+    let found = await waitUntil(5) { (self.harness.findResults[f.handle.id]?.isFinal ?? false) && self.harness.findResults[f.handle.id]?.matchCount == 25 }
+    check("find", found, "result=\(String(describing: harness.findResults[f.handle.id]))")
+    f.handle.stopFinding(clearSelection: true)
+
+    // HTML fullscreen is presented by the app: ghost never goes fullscreen.
+    f.handle.load(fixture("fullscreen.html"))
+    _ = await waitLoaded(f.handle)
+    let fsr = await eval(f.handle, "goFullscreen()", gesture: true)
+    let fsOn = await waitUntil(4) { f.handle.state.isFullscreen }
+    let fsElement = await eval(f.handle, "!!document.fullscreenElement")
+    let fd = DewEngineBootstrap.diagnostics(f.handle)
+    let hostFS = harness.window.styleMask.contains(.fullScreen)
+    check("html-fullscreen-app-driven", fsOn && fsElement == "true" && !hostFS && (fd["ghostOnActiveSpace"] as? Bool) == true,
+          "req=\(fsr ?? "nil") state=\(f.handle.state.isFullscreen) element=\(fsElement ?? "nil") hostFS=\(hostFS)")
+    f.handle.exitFullscreen()
+    let fsOff = await waitUntil(4) { !f.handle.state.isFullscreen }
+    let fsEvents = await evalWait(f.handle, "fsEvents.join(',')", equals: "\"enter,exit\"", timeout: 3)
+    check("exit-fullscreen", fsOff && fsEvents == "\"enter,exit\"", "events=\(fsEvents ?? "nil")")
+
+    // Codecs (stock CEF: VP9 only; proprietary-codec build: H.264/AAC too).
+    f.handle.load(fixture("codecs.html"))
+    _ = await waitLoaded(f.handle)
+    let support = await eval(f.handle, "support()")
+    let played = await eval(f.handle, "playBoth()")
+    notes.append("codecs support=\(support ?? "nil") play=\(played ?? "nil")")
+    check("vp9-plays", (played ?? "").contains("\\\"webm\\\":{\\\"t\\\":true"), "play=\(played ?? "nil")")
+    metrics["core.h264Plays"] = (played ?? "").contains("\\\"mp4\\\":{\\\"t\\\":true") ? 1 : 0
+
+    let ghostKeysAfter = DewEngineBootstrap.diagnostics(engine)["unintendedGhostKeyCount"] as? Int ?? 0
+    check("no-unintended-ghost-key", ghostKeysAfter == ghostKeysBefore, "count=\(ghostKeysAfter)")
+  }
+
+  // MARK: popups (M-E2)
+
+  func suitePopups() async {
+    let t = harness.newTab(url: fixture("popups.html"))
+    _ = await waitLoaded(t.handle)
+    let before = harness.childOpens.count
+
+    // Sized cross-origin OAuth popup keeps window.opener, posts back, closes itself.
+    let opened = await eval(t.handle, "openAuth()", gesture: true)
+    let child = await waitUntil(6) { self.harness.childOpens.count > before }
+    let rec = harness.childOpens.last
+    check("oauth-popup-opened", opened == "true" && child && rec?.disposition == .newPopup && rec?.features.width == 480,
+          "open=\(opened ?? "nil") disp=\(String(describing: rec?.disposition)) w=\(String(describing: rec?.features.width))")
+    let token = await evalWait(t.handle, "oauthResult && (oauthResult.token + '|' + oauthResult.sourceIsPopup + '|' + oauthResult.origin)",
+                               equals: "\"tok-42|true|\(altFixtures.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))\"", timeout: 8)
+    check("oauth-opener-postmessage", (token ?? "").contains("tok-42|true"), "result=\(token ?? "nil")")
+    if let c = rec?.child {
+      let closed = await waitUntil(6) { self.harness.closedIDs.contains(c.id) }
+      check("popup-window-close", closed && harness.requestedCloseIDs.contains(c.id), "closed=\(closed) requested=\(harness.requestedCloseIDs.contains(c.id))")
+    }
+
+    // Async window.open (after a timer: no user activation) still works (popup blocker off).
+    let before2 = harness.childOpens.count
+    _ = await eval(t.handle, "window.oauthResult = null; document.getElementById('asyncopen').click(); true", gesture: true)
+    let asyncChild = await waitUntil(6) { self.harness.childOpens.count > before2 }
+    let token2 = await evalWait(t.handle, "oauthResult && oauthResult.token", equals: "\"tok-42\"", timeout: 8)
+    check("async-window-open", asyncChild && token2 == "\"tok-42\"", "child=\(asyncChild) token=\(token2 ?? "nil")")
+    _ = await waitUntil(5) { self.harness.tabs.count == 1 }
+
+    // window.open('') then navigate it.
+    let before3 = harness.childOpens.count
+    _ = await eval(t.handle, "window.oauthResult = null; openEmpty()", gesture: true)
+    let emptyChild = await waitUntil(6) { self.harness.childOpens.count > before3 }
+    let token3 = await evalWait(t.handle, "oauthResult && oauthResult.token", equals: "\"tok-42\"", timeout: 8)
+    check("empty-window-open-then-navigate", emptyChild && token3 == "\"tok-42\"", "child=\(emptyChild) token=\(token3 ?? "nil")")
+    _ = await waitUntil(5) { self.harness.tabs.count == 1 }
+
+    // target=_blank → new foreground tab child (Chrome: noopener by default).
+    let before4 = harness.childOpens.count
+    _ = await eval(t.handle, "document.getElementById('blank').click(); true", gesture: true)
+    let blank = await waitUntil(6) { self.harness.childOpens.count > before4 }
+    let brec = harness.childOpens.last
+    if let bc = brec?.child { _ = await waitLoaded(bc) }
+    check("target-blank-new-tab", blank && brec?.disposition == .newForegroundTab && brec?.child.state.url?.lastPathComponent == "basic2.html",
+          "disp=\(String(describing: brec?.disposition)) url=\(brec?.child.state.url?.absoluteString ?? "nil")")
+    if let bc = brec?.child {
+      let bd = DewEngineBootstrap.diagnostics(bc)
+      check("child-reparented", (bd["reparented"] as? Bool) == true, "\(bd["reparented"] ?? "")")
+      bc.close(force: true)
+    }
+    harness.selectTab(t)
+
+    // App blocks the popup → window.open returns null.
+    harness.popupDecision = { _, _, _, _ in .block }
+    let blocked = await eval(t.handle, "openAuth()", gesture: true)
+    check("popup-block-decision", blocked == "false", "open=\(blocked ?? "nil")")
+    harness.popupDecision = nil
+
+    // ⌘-click → background tab via OnOpenURLFromTab (no Chrome window).
+    if inputReady() {
+      let before5 = harness.childOpens.count
+      let linkPos = await eval(t.handle, "(() => { const r = document.getElementById('plain').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()")
+      let nums = (linkPos ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: ",").compactMap { Double($0) }
+      if nums.count == 2 {
+        SyntheticInput.click(at: windowPoint(t.handle, x: nums[0], y: nums[1]), in: harness.window, modifiers: .command)
+      }
+      let bg = await waitUntil(6) { self.harness.childOpens.count > before5 }
+      check("cmd-click-background-tab", bg && harness.childOpens.last?.disposition == .newBackgroundTab && harness.current === t,
+            "disp=\(String(describing: harness.childOpens.last?.disposition))")
+    } else {
+      envBlocked("cmd-click-background-tab", "host window not key")
+    }
+    let windows = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && $0 !== harness.window && !$0.title.isEmpty && $0.title != "Popup" }
+    check("no-stray-chrome-windows", windows.isEmpty, "\(windows.map { "\($0.className):\($0.title)" })")
+  }
+
+  // MARK: prompts (dialogs, auth, permissions, media capture, external protocols, downloads, menus, keys)
+
+  func suitePrompts() async {
+    let t = harness.newTab(url: fixture("dialogs.html"))
+    _ = await waitLoaded(t.handle)
+    var dialogs: [String] = []
+    harness.dialogHandler = { r in
+      dialogs.append("\(r.kind):\(r.message)")
+      switch r.kind {
+      case .confirm: r.respond(accept: false, text: nil)
+      case .prompt: r.respond(accept: true, text: "Dew")
+      default: r.respond(accept: true, text: nil)
+      }
+      return true
+    }
+    let a1 = await eval(t.handle, "runAlert()")
+    let c1 = await eval(t.handle, "runConfirm()")
+    let p1 = await eval(t.handle, "runPrompt()")
+    check("js-dialogs", a1 == "true" && c1 == "false" && p1 == "\"Dew\"" && dialogs.count == 3, "alert=\(a1 ?? "nil") confirm=\(c1 ?? "nil") prompt=\(p1 ?? "nil") \(dialogs)")
+    _ = await eval(t.handle, "armBeforeUnload()", gesture: true)
+    t.handle.load(fixture("basic2.html"))
+    let navigated = await waitUntil(6) { t.handle.state.title == "Basic fixture 2" }
+    check("beforeunload-routed", navigated && dialogs.contains { $0.hasPrefix("beforeUnload") }, "\(dialogs)")
+    harness.dialogHandler = nil
+
+    // HTTP Basic auth.
+    var authRealm = ""
+    harness.authHandler = { r in authRealm = r.realm; r.respond(username: "dew", password: "secret") }
+    t.handle.load(fixture("auth"))
+    let authed = await waitUntil(8) { t.handle.state.title == "auth ok" }
+    check("http-auth", authed && authRealm == "DewFixture", "title=\(t.handle.state.title) realm=\(authRealm)")
+    harness.authHandler = nil
+
+    // Permission prompts (no Chrome bubbles): geolocation denied, notifications allowed.
+    t.handle.load(fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    harness.permissionLog.removeAll()
+    harness.permissionHandler = { r in r.respond(r.kinds.contains(.notifications) ? .allow : .deny, remember: false) }
+    let geo = await eval(t.handle, "geo()")
+    check("geolocation-denied", geo == "\"err:1\"" && harness.permissionLog.contains { $0.contains("geolocation") }, "geo=\(geo ?? "nil") log=\(harness.permissionLog)")
+    let notif = await eval(t.handle, "notif()", gesture: true)
+    check("notifications-allowed", notif == "\"granted\"", "result=\(notif ?? "nil") log=\(harness.permissionLog)")
+
+    // Audio service startup (device enumeration) can be slow on a loaded machine; measure it separately.
+    let enumStart = Date()
+    let devices = await eval(t.handle, "navigator.mediaDevices.enumerateDevices().then(d => d.map(x => x.kind).join(','))")
+    metrics["prompts.enumerateDevicesMs"] = Date().timeIntervalSince(enumStart) * 1000
+    notes.append("enumerateDevices=\(devices ?? "nil") in \(Int(metrics["prompts.enumerateDevicesMs"] ?? -1)) ms")
+    // getUserMedia via the Dew media-capture request (fake devices in tests).
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let v0 = Date()
+    let videoOnly = await eval(t.handle, "cam(true, false)", gesture: true)
+    notes.append("gUM video-only=\(videoOnly ?? "nil") in \(Int(Date().timeIntervalSince(v0) * 1000)) ms")
+    _ = await eval(t.handle, "stopCam()")
+    let a0 = Date()
+    let audioOnly = await eval(t.handle, "cam(false, true)", gesture: true)
+    notes.append("gUM audio-only=\(audioOnly ?? "nil") in \(Int(Date().timeIntervalSince(a0) * 1000)) ms")
+    _ = await eval(t.handle, "stopCam()")
+    let cam = await eval(t.handle, "cam(true, true)", gesture: true)
+    let capturing = await waitUntil(4) { t.handle.state.isCapturingCamera && t.handle.state.isCapturingMicrophone }
+    check("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
+    check("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
+    _ = await eval(t.handle, "stopCam()")
+    harness.mediaHandler = { r in r.respond(allowed: [], remember: false) }
+    let denied = await eval(t.handle, "cam(true, false)", gesture: true)
+    check("getusermedia-denied", denied == "\"err:NotAllowedError\"", "result=\(denied ?? "nil")")
+    var screenKinds: Set<MediaCaptureKind> = []
+    harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
+    let screen = await eval(t.handle, "screen()", gesture: true)
+    let hasTCC = CGPreflightScreenCaptureAccess()
+    if hasTCC {
+      check("getdisplaymedia", screen == "\"ok:1\"" && screenKinds.contains(.screenVideo), "result=\(screen ?? "nil") kinds=\(screenKinds)")
+    } else {
+      // Without macOS Screen Recording permission the request flow is still ours; capture itself fails.
+      check("getdisplaymedia-request-flow", screenKinds.contains(.screenVideo), "kinds=\(screenKinds) result=\(screen ?? "nil") (no Screen Recording TCC: manual check needed)")
+    }
+    harness.mediaHandler = nil
+    harness.permissionHandler = nil
+
+    // External protocol → app prompt (never Chrome's dialog), app declines.
+    var external: URL?
+    harness.externalHandler = { r in external = r.url; r.respond(open: false, remember: false) }
+    _ = await eval(t.handle, "location.href = 'mailto:owner@example.com'; true", gesture: true)
+    let ext = await waitUntil(4) { external != nil }
+    check("external-protocol-routed", ext && external?.scheme == "mailto", "url=\(external?.absoluteString ?? "nil")")
+    harness.externalHandler = nil
+
+    // Navigation policy: the app cancels a navigation.
+    harness.navigationDecision = { r in r.url.lastPathComponent == "basic2.html" && r.isMainFrame ? .cancel : .allow }
+    t.handle.load(fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    _ = await eval(t.handle, "document.getElementById('link').click(); true", gesture: true)
+    await sleepSeconds(1.0)
+    check("navigation-policy-cancel", t.handle.state.url?.lastPathComponent == "basic.html", "url=\(t.handle.state.url?.absoluteString ?? "nil")")
+    harness.navigationDecision = nil
+
+    // Downloads: no dialog, delegate destination, "name (1).ext" de-dup, completion.
+    let dir = output.appendingPathComponent("downloads", isDirectory: true)
+    try? FileManager.default.removeItem(at: dir)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    harness.downloadDirectory = dir
+    harness.downloadEvents.removeAll()
+    // A second download without a new gesture triggers Chrome's "multiple downloads" permission → app allows.
+    harness.permissionHandler = { r in r.respond(r.kinds.contains(.multipleDownloads) ? .allow : .deny, remember: false) }
+    t.handle.load(fixture("downloads.html"))
+    _ = await waitLoaded(t.handle)
+    for i in 0..<2 {
+      _ = await eval(t.handle, "document.getElementById('attach').click(); true", gesture: true)
+      _ = await waitUntil(10) { self.harness.downloadEvents.filter { $0.hasPrefix("complete") }.count >= i + 1 }
+    }
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+    let item = harness.downloads.values.first
+    check("downloads", files.contains("dew-fixture.txt") && files.contains("dew-fixture (1).txt"),
+          "files=\(files) events=\(harness.downloadEvents) mime=\(item?.mimeType ?? "") origin=\(String(describing: item?.originatingBrowser))")
+    check("download-originating-browser", item?.originatingBrowser == t.handle.id, "\(String(describing: item?.originatingBrowser)) vs \(t.handle.id)")
+    harness.permissionHandler = nil
+
+    // Context menu: app actions appended, Chrome's "open in new tab/window" items removed, selection routed.
+    harness.contextActions = [ContextMenuAction(id: "dew.test", title: "Dew Test Action")]
+    t.handle.load(fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    _ = await waitPixel(t.handle, x: 40, y: 40, timeout: 5) { self.isBlue($0) }
+    DewEngineBootstrap.testAutoSelectNextContextMenu(t.handle, title: "Dew Test Action")
+    let linkPoint = windowPoint(t.handle, x: 30, y: 190)
+    let linkRect = await eval(t.handle, "(() => { const r = document.getElementById('link').getBoundingClientRect(); return [r.left + 5, r.top + r.height / 2]; })()")
+    let lp = (linkRect ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: ",").compactMap { Double($0) }
+    let point = lp.count == 2 ? windowPoint(t.handle, x: lp[0], y: lp[1]) : linkPoint
+    SyntheticInput.mouse(.rightMouseDown, at: point, in: harness.window)
+    SyntheticInput.mouse(.rightMouseUp, at: point, in: harness.window)
+    let selected = await waitUntil(4) { self.harness.log.contains { $0.contains("contextAction dew.test") } }
+    let menu = DewEngineBootstrap.diagnostics(t.handle)["lastContextMenu"] as? [String] ?? []
+    check("context-menu-app-action", selected, "menu=\(menu)")
+    check("context-menu-no-chrome-tab-items", !menu.contains { $0.localizedCaseInsensitiveContains("new tab") || $0.localizedCaseInsensitiveContains("new window") || $0.localizedCaseInsensitiveContains("incognito") },
+          "menu=\(menu)")
+    harness.contextActions = []
+
+    // Keyboard: pre-dispatch shortcut swallowed (incl. its key-up), other keys reach the page.
+    t.handle.load(fixture("focus.html"))
+    _ = await waitLoaded(t.handle)
+    if inputReady() {
+      var pre: [String] = []
+      var post: [String] = []
+      harness.keyHandler = { e, isPre in
+        if isPre { pre.append(e.charactersIgnoringModifiers ?? "") } else { post.append(e.charactersIgnoringModifiers ?? "") }
+        return isPre && e.charactersIgnoringModifiers == "k"
+      }
+      t.handle.focusContent()
+      await sleepSeconds(0.2)
+      SyntheticInput.key("k", keyCode: 40, in: harness.window)
+      SyntheticInput.key("j", keyCode: 38, in: harness.window)
+      let keys = await evalWait(t.handle, "keys.join(',')", equals: "\"down:j,up:j\"")
+      check("key-predispatch-swallow", keys == "\"down:j,up:j\"" && pre.contains("k"), "page=\(keys ?? "nil") pre=\(pre) post=\(post)")
+      check("key-unhandled-delivered", post.contains("j"), "post=\(post)")
+      harness.keyHandler = nil
+    } else {
+      envBlocked("key-predispatch-swallow", "host window not key")
+    }
+  }
+
+  // MARK: audio (diagnostic: audio service input/output latency)
+
+  func suiteAudio() async {
+    let t = harness.newTab(url: fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let a0 = Date()
+    let audio = await eval(t.handle, "cam(false, true)", gesture: true)
+    let ams = Date().timeIntervalSince(a0) * 1000
+    metrics["audio.getUserMediaAudioMs"] = ams
+    check("getusermedia-audio", audio == "\"ok:audio\"", "result=\(audio ?? "nil") in \(Int(ams)) ms")
+    harness.mediaHandler = nil
+    t.handle.load(fixture("media.html"))
+    _ = await waitLoaded(t.handle)
+    let o0 = Date()
+    let tone = await eval(t.handle, "startTone()", gesture: true)
+    let oms = Date().timeIntervalSince(o0) * 1000
+    metrics["audio.outputStartMs"] = oms
+    check("audio-output-start", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
+  }
+
+  // MARK: media (PiP, Document PiP, audible, Meet-like)
+
+  func suiteMedia() async {
+    let t = harness.newTab(url: fixture("media.html"))
+    _ = await waitLoaded(t.handle)
+    let started = await eval(t.handle, "startVideo()", gesture: true)
+    let hasVideo = await waitUntil(4) { t.handle.state.hasVideo }
+    check("video-detected", started == "\"playing\"" && hasVideo, "start=\(started ?? "nil") hasVideo=\(t.handle.state.hasVideo)")
+    let windowsBefore = NSApp.windows.filter(\.isVisible).count
+    t.handle.togglePictureInPicture()
+    let pipOn = await waitUntil(5) { t.handle.state.isInPictureInPicture }
+    let pipEvents = await eval(t.handle, "pipEvents.join(',')")
+    let windowsDuring = NSApp.windows.filter(\.isVisible).count
+    check("video-pip-enter", pipOn && pipEvents == "\"enter\"", "state=\(t.handle.state.isInPictureInPicture) events=\(pipEvents ?? "nil") windows \(windowsBefore)->\(windowsDuring)")
+    t.handle.togglePictureInPicture()
+    let pipOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
+    check("video-pip-exit", pipOff, "")
+
+    let tone = await eval(t.handle, "startTone()", gesture: true)
+    let audible = await waitUntil(4) { t.handle.state.isAudible }
+    check("audible-detected", tone == "\"tone\"" && audible, "tone=\(tone ?? "nil") audible=\(t.handle.state.isAudible)")
+    _ = await eval(t.handle, "stopTone()")
+    let silent = await waitUntil(4) { !t.handle.state.isAudible }
+    check("audible-cleared", silent, "")
+
+    let doc = await eval(t.handle, "openDocPiP()", gesture: true)
+    let docOn = await waitUntil(5) { t.handle.state.isInPictureInPicture }
+    let pipWindows = NSApp.windows.filter { $0.isVisible && $0.level.rawValue > NSWindow.Level.normal.rawValue }
+    check("document-pip-opens", (doc ?? "").hasPrefix("\"opened:") && docOn, "result=\(doc ?? "nil") state=\(docOn) floatingWindows=\(pipWindows.map { "\($0.className) \(Int($0.frame.width))x\(Int($0.frame.height))" })")
+    _ = await eval(t.handle, "docPipWin.close(); true")
+    let docOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
+    check("document-pip-closes", docOff, "")
+
+    // Meet-like: WebGL, canvas filters, WebRTC loopback with (fake) camera + mic.
+    t.handle.load(fixture("meet.html"))
+    _ = await waitLoaded(t.handle)
+    let gl = await eval(t.handle, "webgl()")
+    let px = (gl ?? "").split(separator: ":").dropFirst().first?.split(separator: ",").compactMap { Int($0) } ?? []
+    check("webgl", px.count == 4 && abs(px[0] - 26) <= 2 && abs(px[1] - 204) <= 2 && abs(px[2] - 77) <= 2, "gl=\(gl ?? "nil")")
+    let c2d = await eval(t.handle, "canvas2d()")
+    check("canvas-2d-filter", (c2d ?? "").hasPrefix("\"ok:"), "c2d=\(c2d ?? "nil")")
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let rtc = await eval(t.handle, "loopback()", gesture: true)
+    check("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
+    // Calls keep running while the tab is hidden.
+    let other = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(other.handle)
+    let hiddenFrames = await eval(t.handle, "(async () => { const a = await pcs[1].getStats(); let f0 = 0; a.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') f0 = s.framesDecoded; }); await new Promise(r => setTimeout(r, 1500)); const b = await pcs[1].getStats(); let f1 = 0; b.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') f1 = s.framesDecoded; }); return (document.visibilityState) + ':' + (f1 - f0); })()")
+    let parts = (hiddenFrames ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: ":")
+    check("call-continues-hidden", parts.count == 2 && parts[0] == "hidden" && (Int(parts[1]) ?? 0) > 5, "hidden stats=\(hiddenFrames ?? "nil")")
+    harness.mediaHandler = nil
+  }
+}

@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dialogs fixture</title></head>
+<body>
+<script>
+  window.results = {};
+  window.runAlert = () => { alert('hello alert'); window.results.alert = 'done'; return true; };
+  window.runConfirm = () => { window.results.confirm = confirm('confirm?'); return window.results.confirm; };
+  window.runPrompt = () => { window.results.prompt = prompt('your name?', 'dew'); return window.results.prompt; };
+  window.armBeforeUnload = () => { window.onbeforeunload = e => { e.preventDefault(); e.returnValue = 'sure?'; return 'sure?'; }; return true; };
+</script>
+<p>dialogs</p>
+</body></html>

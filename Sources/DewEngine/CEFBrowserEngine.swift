@@ -1,0 +1,161 @@
+import AppKit
+import DewCore
+
+/// `BrowserEngine` backed by Chromium (CEF 154, Chrome style, ghost-window reparenting).
+@MainActor
+final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
+  let core: DewEngineCore
+  weak var delegate: (any BrowserEngineDelegate)?
+  private var handles: [Int: CEFBrowserHandle] = [:]  // handleIdentifier -> wrapper (alive until closed)
+  private var downloads: [Int: CEFDownloadItem] = [:]
+  private(set) lazy var extensionsController = CEFExtensionsController(engine: self)
+  var extensions: any ExtensionsController { extensionsController }
+
+  init(core: DewEngineCore) {
+    self.core = core
+    super.init()
+    core.delegate = self
+  }
+
+  var versionDescription: String { core.versionDescription }
+
+  func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
+    let (kind, profileID) = Self.coreProfile(config.profile)
+    let native = core.createBrowser(with: config.initialURL, profileKind: kind, profileID: profileID,
+                                backgroundColor: config.backgroundColor.nsColor, hidden: config.startsHidden)
+    return handle(for: native)
+  }
+
+  /// Wrapper for an engine browser (created lazily for popups / adopted browsers).
+  func handle(for native: DewBrowser) -> CEFBrowserHandle {
+    if let h = handles[native.handleIdentifier] { return h }
+    let h = CEFBrowserHandle(core: native, engine: self)
+    handles[native.handleIdentifier] = h
+    return h
+  }
+
+  func existingHandle(for native: DewBrowser) -> CEFBrowserHandle? { handles[native.handleIdentifier] }
+
+  func handleClosed(_ h: CEFBrowserHandle) {
+    handles[h.core.handleIdentifier] = nil
+  }
+
+  var liveHandles: [CEFBrowserHandle] { Array(handles.values) }
+
+  func setUserScripts(_ scripts: [UserScript]) {
+    core.setUserScripts(scripts.map { s in
+      let u = DewUserScript()
+      u.name = s.name
+      u.source = s.source
+      u.atDocumentStart = s.injectionTime == .documentStart
+      u.allFrames = s.allFrames
+      u.matches = s.matches
+      return u
+    })
+  }
+
+  func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+    let (kind, id) = Self.coreProfile(profile)
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      core.clearBrowsingData(forProfile: kind, profileID: id, since: since) { c.resume() }
+    }
+  }
+
+  func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
+    let (kind, id) = Self.coreProfile(profile)
+    return await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in
+      core.setCookies(cookies, profile: kind, profileID: id) { n in c.resume(returning: n) }
+    }
+  }
+
+  func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    let (pk, id) = Self.coreProfile(profile)
+    let setting: DewContentSetting
+    switch kind {
+    case .camera: setting = .camera
+    case .microphone: setting = .microphone
+    case .geolocation: setting = .geolocation
+    case .notifications: setting = .notifications
+    case .autoplay: setting = .autoplay
+    case .popups: setting = .popups
+    case .ads: setting = .ads
+    case .javascript: setting = .javaScript
+    case .clipboard: setting = .clipboard
+    case .screenCapture: setting = .screenCapture
+    }
+    let v: DewContentSettingValue
+    switch value {
+    case .default: v = .default
+    case .allow: v = .allow
+    case .block: v = .block
+    case .ask: v = .ask
+    }
+    core.setContentSetting(setting, origin: origin, value: v, profile: pk, profileID: id)
+  }
+
+  func deleteProfileData(_ profile: ProfileKind) async {
+    let (kind, id) = Self.coreProfile(profile)
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      core.deleteProfileData(kind, profileID: id) { c.resume() }
+    }
+  }
+
+  func shutdown() async {
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      core.shutdown { c.resume() }
+    }
+  }
+
+  /// Synchronous shutdown for `applicationWillTerminate` (pumps Chromium until browsers are closed).
+  func shutdownNow() { core.shutdown() }
+
+  static func coreProfile(_ p: ProfileKind) -> (DewProfileKind, String?) {
+    switch p {
+    case .shared: return (.shared, nil)
+    case .isolated(let id): return (.isolated, id)
+    case .incognito: return (.incognito, nil)
+    }
+  }
+
+  static func profileKind(_ kind: DewProfileKind, _ id: String?) -> ProfileKind {
+    switch kind {
+    case .isolated: return .isolated(id: id ?? "default")
+    case .incognito: return .incognito
+    default: return .shared
+    }
+  }
+
+  // MARK: DewEngineDelegate
+
+  func engine(_ engine: DewEngineCore, destinationForSuggestedFilename filename: String, mimeType: String) -> URL? {
+    delegate?.engine(self, destinationFor: filename, mimeType: mimeType)
+  }
+
+  func engine(_ engine: DewEngineCore, didStart download: DewDownload) {
+    let item = CEFDownloadItem(core: download)
+    downloads[download.identifier] = item
+    delegate?.engine(self, didStartDownload: item)
+  }
+
+  func engine(_ engine: DewEngineCore, downloadDidUpdate download: DewDownload) {
+    let item = downloads[download.identifier] ?? CEFDownloadItem(core: download)
+    delegate?.engine(self, downloadDidUpdate: item)
+    switch download.state {
+    case .completed, .cancelled, .failed: downloads[download.identifier] = nil
+    default: downloads[download.identifier] = item
+    }
+  }
+
+  func engine(_ engine: DewEngineCore, didCreateUnparentedBrowser browser: DewBrowser, disposition: DewDisposition) {
+    let h = handle(for: browser)
+    delegate?.engine(self, didCreateUnparentedBrowser: h, disposition: CEFBrowserHandle.disposition(disposition))
+  }
+
+  func engineExtensionsDidChange(_ engine: DewEngineCore) {
+    extensionsController.coreDidChange()
+  }
+
+  func engine(_ engine: DewEngineCore, extensionInstallRequest request: DewExtensionInstallRequest) {
+    extensionsController.deliverInstallRequest(request)
+  }
+}

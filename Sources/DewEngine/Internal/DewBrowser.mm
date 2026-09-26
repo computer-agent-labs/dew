@@ -1,0 +1,2304 @@
+// DewBrowser: one Chrome-style CEF browser hosted in a Dew NSView ("ghost-window reparenting", D1).
+//
+// Chromium only supports Chrome-style browsers (full extension semantics) inside Views windows on macOS.
+// Each DewBrowser therefore owns a frameless CefWindow ("ghost") hosting a CefBrowserView. Right after
+// creation the two NSViews that make up the page -- ViewsCompositorSuperview (the CALayer tree the ghost's
+// ui::Compositor draws into) and WebContentsViewCocoa (input, focus, accessibility, visibility) -- are moved
+// into `hostView`, which the app embeds anywhere in its own windows.
+//
+// The ghost is kept alive but invisible: alpha 0, ignores mouse events, can never become key/main,
+// excluded from window cycling and Mission Control. While the browser is shown it is a child window of the
+// host view's window (so moves, Spaces and minimisation follow automatically) and its frame tracks the host
+// view's screen rect (so Chromium's own bubbles, select popups and window.screenX are positioned correctly).
+// While hidden it is ordered out, which suspends its compositor.
+#import "DewInternal.h"
+#import "DewClient.h"
+
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+#include "include/cef_parser.h"
+#include "include/wrapper/cef_helpers.h"
+
+using namespace dew;
+
+// MARK: - Ghost NSWindow runtime subclass
+
+static const void* kGhostOwnerKey = &kGhostOwnerKey;
+static const void* kGhostAllowKey = &kGhostAllowKey;
+static const void* kGhostFullscreenKey = &kGhostFullscreenKey;
+static const void* kGhostKeyAllowedKey = &kGhostKeyAllowedKey;
+static NSInteger g_unintendedGhostKeyCount = 0;
+
+@interface DewWeakBox : NSObject
+@property(nonatomic, weak) id value;
+@end
+@implementation DewWeakBox
+@end
+
+static DewBrowser* GhostOwner(NSWindow* w) {
+  DewWeakBox* box = objc_getAssociatedObject(w, kGhostOwnerKey);
+  return box.value;
+}
+
+static BOOL GhostOrderingAllowed(NSWindow* w) {
+  return [objc_getAssociatedObject(w, kGhostAllowKey) boolValue];
+}
+
+static void SetGhostOrderingAllowed(NSWindow* w, BOOL allowed) {
+  objc_setAssociatedObject(w, kGhostAllowKey, @(allowed), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Owner-conditional method hooks installed once per class. Per-instance isa-swizzling is not possible:
+// Chromium's CefNSWindow instances are already KVO-swizzled (NSKVONotifying_CefNSWindow). Each hook only
+// changes behaviour for objects that carry a DewBrowser owner; everything else calls the original IMP.
+static NSMutableSet<NSString*>* HookedKeys() {
+  static NSMutableSet* s = [NSMutableSet set];
+  return s;
+}
+
+// `factory` receives the original IMP and returns the replacement block.
+static void Hook(Class cls, SEL sel, id (^factory)(IMP original)) {
+  NSString* key = [NSString stringWithFormat:@"%@.%@", NSStringFromClass(cls), NSStringFromSelector(sel)];
+  if ([HookedKeys() containsObject:key]) {
+    return;
+  }
+  Method m = class_getInstanceMethod(cls, sel);
+  if (!m) {
+    return;
+  }
+  [HookedKeys() addObject:key];
+  IMP original = method_getImplementation(m);
+  IMP replacement = imp_implementationWithBlock(factory(original));
+  if (!class_addMethod(cls, sel, replacement, method_getTypeEncoding(m))) {
+    method_setImplementation(class_getInstanceMethod(cls, sel), replacement);
+  }
+}
+
+static BOOL GhostKeyAllowed(NSWindow* w) {
+  return [objc_getAssociatedObject(w, kGhostKeyAllowedKey) boolValue];
+}
+
+static void InstallGhostWindowHooks(Class cls) {
+  // Never key, except during DewBrowser.activate (a synchronous key round-trip that makes Chrome's
+  // BrowserList::SetLastActive follow the Dew tab).
+  Hook(cls, @selector(canBecomeKeyWindow), ^id(IMP orig) {
+    return ^BOOL(NSWindow* self) {
+      if (GhostOwner(self)) {
+        return GhostKeyAllowed(self);
+      }
+      return ((BOOL(*)(id, SEL))orig)(self, @selector(canBecomeKeyWindow));
+    };
+  });
+  Hook(cls, @selector(canBecomeMainWindow), ^id(IMP orig) {
+    return ^BOOL(NSWindow* self) {
+      if (GhostOwner(self)) {
+        return NO;
+      }
+      return ((BOOL(*)(id, SEL))orig)(self, @selector(canBecomeMainWindow));
+    };
+  });
+  Hook(cls, @selector(becomeKeyWindow), ^id(IMP orig) {
+    return ^(NSWindow* self) {
+      if (GhostOwner(self) && !GhostKeyAllowed(self)) {
+        g_unintendedGhostKeyCount++;
+      }
+      ((void (*)(id, SEL))orig)(self, @selector(becomeKeyWindow));
+    };
+  });
+  Hook(cls, @selector(makeKeyWindow), ^id(IMP orig) {
+    return ^(NSWindow* self) {
+      if (GhostOwner(self) && !GhostKeyAllowed(self)) {
+        return;
+      }
+      ((void (*)(id, SEL))orig)(self, @selector(makeKeyWindow));
+    };
+  });
+  Hook(cls, @selector(makeMainWindow), ^id(IMP orig) {
+    return ^(NSWindow* self) {
+      if (GhostOwner(self)) {
+        return;
+      }
+      ((void (*)(id, SEL))orig)(self, @selector(makeMainWindow));
+    };
+  });
+  // Chromium asks to activate the window (window.focus(), PiP "back to tab", extension tabs.update...):
+  // never reorder/activate the ghost; tell the owner, which asks the app.
+  Hook(cls, @selector(makeKeyAndOrderFront:), ^id(IMP orig) {
+    return ^(NSWindow* self, id sender) {
+      DewBrowser* owner = GhostOwner(self);
+      if (!owner) {
+        ((void (*)(id, SEL, id))orig)(self, @selector(makeKeyAndOrderFront:), sender);
+        return;
+      }
+      [owner ghostActivationRequested];
+    };
+  });
+  for (NSString* name in @[ @"orderFront:", @"orderFrontRegardless" ]) {
+    SEL sel = NSSelectorFromString(name);
+    BOOL hasArg = [name hasSuffix:@":"];
+    Hook(cls, sel, ^id(IMP orig) {
+      if (hasArg) {
+        return ^(NSWindow* self, id sender) {
+          if (GhostOwner(self) && !GhostOrderingAllowed(self)) {
+            return;
+          }
+          ((void (*)(id, SEL, id))orig)(self, sel, sender);
+        };
+      }
+      return ^(NSWindow* self) {
+        if (GhostOwner(self) && !GhostOrderingAllowed(self)) {
+          return;
+        }
+        ((void (*)(id, SEL))orig)(self, sel);
+      };
+    });
+  }
+  // HTML fullscreen must be presented by Dew UI, never by fullscreening the invisible ghost.
+  // Emulate the AppKit transition so Chromium's fullscreen state machine completes without the window changing.
+  Hook(cls, @selector(toggleFullScreen:), ^id(IMP orig) {
+    return ^(NSWindow* self, id sender) {
+      if (!GhostOwner(self)) {
+        ((void (*)(id, SEL, id))orig)(self, @selector(toggleFullScreen:), sender);
+        return;
+      }
+      BOOL entering = ![objc_getAssociatedObject(self, kGhostFullscreenKey) boolValue];
+      __weak NSWindow* weakSelf = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow* w = weakSelf;
+        if (!w) {
+          return;
+        }
+        id delegate = w.delegate;
+        NSNotification* will = [NSNotification
+            notificationWithName:entering ? NSWindowWillEnterFullScreenNotification : NSWindowWillExitFullScreenNotification
+                          object:w];
+        NSNotification* did = [NSNotification
+            notificationWithName:entering ? NSWindowDidEnterFullScreenNotification : NSWindowDidExitFullScreenNotification
+                          object:w];
+        SEL willSel = entering ? @selector(windowWillEnterFullScreen:) : @selector(windowWillExitFullScreen:);
+        SEL didSel = entering ? @selector(windowDidEnterFullScreen:) : @selector(windowDidExitFullScreen:);
+        if ([delegate respondsToSelector:willSel]) {
+          ((void (*)(id, SEL, id))objc_msgSend)(delegate, willSel, will);
+        }
+        objc_setAssociatedObject(w, kGhostFullscreenKey, @(entering), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([delegate respondsToSelector:didSel]) {
+          ((void (*)(id, SEL, id))objc_msgSend)(delegate, didSel, did);
+        }
+      });
+    };
+  });
+}
+
+// Observes subviews Chromium adds to the ghost's content view (a re-attached WebContentsViewCocoa after a
+// WebContents swap, or any other native view) so the browser can move them back into its host view.
+static void InstallContentViewHooks(Class cls) {
+  Hook(cls, @selector(didAddSubview:), ^id(IMP orig) {
+    return ^(NSView* self, NSView* sub) {
+      ((void (*)(id, SEL, id))orig)(self, @selector(didAddSubview:), sub);
+      DewBrowser* owner = self.window ? GhostOwner(self.window) : nil;
+      if (owner) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [owner performSelector:@selector(ghostContentChanged)];
+        });
+      }
+    };
+  });
+}
+
+NSInteger DewUnintendedGhostKeyCount() {
+  return g_unintendedGhostKeyCount;
+}
+
+NSInteger DewGhostWindowCount() {
+  NSInteger n = 0;
+  for (NSWindow* w in NSApp.windows) {
+    if (GhostOwner(w)) {
+      n++;
+    }
+  }
+  return n;
+}
+
+// RenderWidgetHostViewCocoa: drop hover/move events while the owner ignores mouse moves (modals / floating
+// sidebar over the page). Tracking areas fire regardless of overlaying views.
+static const void* kRWHVOwnerKey = &kRWHVOwnerKey;
+static void InstallRWHVHooks(Class cls) {
+  for (NSString* selName in @[ @"mouseMoved:", @"mouseEntered:", @"mouseExited:" ]) {
+    SEL sel = NSSelectorFromString(selName);
+    Hook(cls, sel, ^id(IMP orig) {
+      return ^(NSView* self, NSEvent* e) {
+        DewWeakBox* box = objc_getAssociatedObject(self, kRWHVOwnerKey);
+        DewBrowser* owner = box.value;
+        if (owner && [owner ignoresMouseMoves]) {
+          return;
+        }
+        ((void (*)(id, SEL, id))orig)(self, sel, e);
+      };
+    });
+  }
+}
+
+static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
+  if (!root || depth > 8) {
+    return nil;
+  }
+  for (NSView* v in root.subviews) {
+    if ([NSStringFromClass(v.class) isEqualToString:cls]) {
+      return v;
+    }
+  }
+  for (NSView* v in root.subviews) {
+    NSView* r = FindSubviewOfClass(v, cls, depth + 1);
+    if (r) {
+      return r;
+    }
+  }
+  return nil;
+}
+
+// MARK: - Host view
+
+@interface DewHostView : NSView
+@property(nonatomic, weak) DewBrowser* owner;
+@end
+
+@interface DewBrowser (HostView)
+- (void)hostViewGeometryChanged;
+- (void)hostViewWindowChanged;
+- (void)hostViewVisibilityChanged;
+- (void)ghostContentChanged;
+@end
+
+@implementation DewHostView {
+  NSMutableArray<NSView*>* _observedAncestors;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.layer.masksToBounds = YES;
+    _observedAncestors = [NSMutableArray array];
+  }
+  return self;
+}
+
+- (BOOL)isOpaque {
+  return NO;
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  [self.owner hostViewGeometryChanged];
+}
+
+- (void)setFrameOrigin:(NSPoint)newOrigin {
+  [super setFrameOrigin:newOrigin];
+  [self.owner hostViewGeometryChanged];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow*)newWindow {
+  [self stopObservingAncestors];
+  [super viewWillMoveToWindow:newWindow];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self startObservingAncestors];
+  [self.owner hostViewWindowChanged];
+}
+
+- (void)viewDidMoveToSuperview {
+  [super viewDidMoveToSuperview];
+  [self stopObservingAncestors];
+  [self startObservingAncestors];
+  [self.owner hostViewGeometryChanged];
+}
+
+- (void)viewDidHide {
+  [super viewDidHide];
+  [self.owner hostViewVisibilityChanged];
+}
+
+- (void)viewDidUnhide {
+  [super viewDidUnhide];
+  [self.owner hostViewVisibilityChanged];
+}
+
+// Any ancestor moving/resizing (sidebar resize, SwiftUI layout, split panes, scroll) moves us on screen.
+- (void)startObservingAncestors {
+  if (!self.window) {
+    return;
+  }
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  for (NSView* v = self.superview; v; v = v.superview) {
+    [_observedAncestors addObject:v];
+    [nc addObserver:self selector:@selector(ancestorChanged:) name:NSViewFrameDidChangeNotification object:v];
+    [nc addObserver:self selector:@selector(ancestorChanged:) name:NSViewBoundsDidChangeNotification object:v];
+  }
+}
+
+- (void)stopObservingAncestors {
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  for (NSView* v in _observedAncestors) {
+    [nc removeObserver:self name:NSViewFrameDidChangeNotification object:v];
+    [nc removeObserver:self name:NSViewBoundsDidChangeNotification object:v];
+  }
+  [_observedAncestors removeAllObjects];
+}
+
+- (void)ancestorChanged:(NSNotification*)note {
+  [self.owner hostViewGeometryChanged];
+}
+
+- (void)dealloc {
+  [self stopObservingAncestors];
+}
+@end
+
+// MARK: - DewBrowser
+
+namespace {
+struct PendingPopup {
+  __strong DewBrowser* child;
+  DewDisposition disposition;
+  __strong DewPopupFeatures* features;
+};
+}  // namespace
+
+@implementation DewBrowser {
+  __weak DewEngineCore* _engine;
+  CefRefPtr<CefRequestContext> _requestContext;
+  CefRefPtr<Client> _client;
+  CefRefPtr<BrowserViewDelegate> _bvDelegate;
+  CefRefPtr<CefBrowserView> _browserView;
+  CefRefPtr<CefWindow> _ghostWindow;
+  CefRefPtr<CefBrowser> _cefBrowser;
+  CefRefPtr<CefRegistration> _devToolsRegistration;
+  NSWindow* _ghostNSWindow;
+  NSWindow* _parentWindow;  // window the ghost is currently a child of
+  DewHostView* _hostView;
+  NSView* _container;
+  NSView* _compositorView;
+  NSView* _webContentsView;
+  NSColor* _backgroundColor;
+  BOOL _internal;
+  BOOL _active;   // visible (contract setVisible)
+  BOOL _current;  // activate()d: Chrome's last-active browser
+  BOOL _ignoresMouseMoves;
+  BOOL _capCamera, _capMic, _capScreen;
+  DewMediaKinds _grantedMedia;
+  NSString* _contentMIMEType;
+  NSURL* _hoverURL;
+  NSSize _autoSize;
+  BOOL _closed;
+  BOOL _closeRequestedByApp;
+  BOOL _pendingClose;
+  BOOL _pendingCloseForce;
+  BOOL _ghostVisible;
+  BOOL _wantsFocus;
+  BOOL _hasFocus;
+  NSRect _lastGhostFrame;
+  NSInteger _reattachCount;
+  NSInteger _reparentAttempts;
+  double _createdAtMs;
+  double _reparentedAtMs;
+  NSMutableArray<void (^)(void)>* _afterCreate;
+  std::map<int, PendingPopup> _pendingPopups;
+  std::map<int, DevToolsCallback> _devToolsCallbacks;
+  int _nextDevToolsId;
+  double _devToolsTimeout;
+  std::set<std::string> _editableFrames;
+  std::map<std::string, std::array<bool, 3>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP
+  BOOL _docPiP;
+  DewStateFields _pendingFields;
+  BOOL _flushScheduled;
+  NSURL* _faviconURLFetched;
+  uint64_t _findRequestId;
+  NSInteger _pendingZoomSet;
+  // State
+  NSURL* _url;
+  NSString* _title;
+  BOOL _isLoading;
+  double _progress;
+  BOOL _canGoBack, _canGoForward;
+  NSURL* _faviconURL;
+  BOOL _isAudible, _isMuted, _isFullscreen;
+  NSColor* _themeColor;
+  NSColor* _pageTopColor;
+  NSColor* _pageBackgroundColor;
+  double _zoomLevel;
+  BOOL _isCrashed;
+  NSInteger _errorCode;
+  NSString* _errorDescription;
+  NSURL* _failedURL;
+  BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
+  NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
+  NSArray<NSString*>* _lastContextMenu;
+  NSString* _contextAutoSelect;
+  BOOL _contextAutoSelectArmed;
+}
+
+- (instancetype)initWithEngine:(DewEngineCore*)engine
+                   profileKind:(DewProfileKind)kind
+                     profileID:(NSString*)profileID
+                requestContext:(CefRefPtr<CefRequestContext>)requestContext
+               backgroundColor:(NSColor*)backgroundColor
+                        active:(BOOL)active
+                      internal:(BOOL)internal {
+  if ((self = [super init])) {
+    _engine = engine;
+    _handleIdentifier = [engine nextHandleIdentifier];
+    _profileKind = kind;
+    _profileIdentifier = [profileID copy];
+    _requestContext = requestContext;
+    _backgroundColor = backgroundColor ?: NSColor.whiteColor;
+    _active = active;
+    _internal = internal;
+    _title = @"";
+    _afterCreate = [NSMutableArray array];
+    _pendingPermissions = [NSMutableArray array];
+    _client = new Client(self);
+    _bvDelegate = new BrowserViewDelegate(self);
+    _hostView = [[DewHostView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    _hostView.owner = self;
+    _hostView.layer.backgroundColor = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].CGColor;
+    _hostView.autoresizesSubviews = YES;
+    _container = [[NSView alloc] initWithFrame:_hostView.bounds];
+    _container.wantsLayer = YES;
+    _container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _container.hidden = !active;
+    [_hostView addSubview:_container];
+    _createdAtMs = NowMs();
+    _devToolsTimeout = 20.0;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  Log("DewBrowser %ld dealloc", (long)_handleIdentifier);
+}
+
+// MARK: Accessors
+
+- (NSView*)hostView {
+  return _hostView;
+}
+- (NSInteger)cefIdentifier {
+  return _cefBrowser ? _cefBrowser->GetIdentifier() : 0;
+}
+- (BOOL)isInternal {
+  return _internal;
+}
+- (CefRefPtr<Client>)client {
+  return _client;
+}
+- (CefRefPtr<CefBrowser>)cefBrowser {
+  return _cefBrowser;
+}
+- (CefRefPtr<BrowserViewDelegate>)browserViewDelegate {
+  return _bvDelegate;
+}
+- (DewEngineCore*)engine {
+  return _engine;
+}
+- (NSColor*)backgroundColor {
+  return _backgroundColor;
+}
+- (NSURL*)url {
+  return _url;
+}
+- (NSString*)title {
+  return _title;
+}
+- (BOOL)isLoading {
+  return _isLoading;
+}
+- (double)progress {
+  return _progress;
+}
+- (BOOL)canGoBack {
+  return _canGoBack;
+}
+- (BOOL)canGoForward {
+  return _canGoForward;
+}
+- (NSURL*)faviconURL {
+  return _faviconURL;
+}
+- (BOOL)isAudible {
+  return _isAudible;
+}
+- (BOOL)isMuted {
+  return _isMuted;
+}
+- (BOOL)isFullscreen {
+  return _isFullscreen;
+}
+- (NSColor*)themeColor {
+  return _themeColor;
+}
+- (NSColor*)pageTopColor {
+  return _pageTopColor ?: _pageBackgroundColor;
+}
+- (double)zoomLevel {
+  return _zoomLevel;
+}
+- (BOOL)isCrashed {
+  return _isCrashed;
+}
+- (NSInteger)errorCode {
+  return _errorCode;
+}
+- (NSString*)errorDescription {
+  return _errorDescription;
+}
+- (NSURL*)failedURL {
+  return _failedURL;
+}
+- (BOOL)hasVideo {
+  return _hasVideo;
+}
+- (BOOL)isInPictureInPicture {
+  return _isInPictureInPicture || _docPiP;
+}
+- (BOOL)isSecure {
+  return _isSecure;
+}
+- (BOOL)isEditableFocused {
+  return _isEditableFocused;
+}
+- (BOOL)isVisible {
+  return _active;
+}
+- (BOOL)isActive {
+  return _current;
+}
+- (BOOL)ignoresMouseMoves {
+  return _ignoresMouseMoves;
+}
+- (BOOL)isCapturingCamera {
+  return _capCamera;
+}
+- (BOOL)isCapturingMicrophone {
+  return _capMic;
+}
+- (BOOL)isCapturingScreen {
+  return _capScreen;
+}
+- (NSString*)contentMIMEType {
+  return _contentMIMEType;
+}
+- (NSSize)autoSize {
+  return _autoSize;
+}
+- (BOOL)isClosed {
+  return _closed;
+}
+
+// MARK: Creation
+
+- (CefRect)initialGhostBounds {
+  NSRect screen = NSScreen.mainScreen.visibleFrame;
+  NSSize size = _hostView.bounds.size;
+  if (size.width < 50 || size.height < 50) {
+    size = NSMakeSize(MIN(1280, screen.size.width), MIN(800, screen.size.height));
+  }
+  // Views uses top-left screen coordinates; the ghost is never visible before being attached anyway.
+  return CefRect(0, 0, (int)size.width, (int)size.height);
+}
+
+- (CefBrowserSettings)browserSettings {
+  CefBrowserSettings settings;
+  NSColor* c = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
+  settings.background_color = CefColorSetARGB(255, (int)(c.redComponent * 255), (int)(c.greenComponent * 255),
+                                              (int)(c.blueComponent * 255));
+  if (!getenv("DEW_ENGINE_PLAIN_SETTINGS")) {
+    settings.chrome_status_bubble = STATE_DISABLED;
+    settings.chrome_zoom_bubble = STATE_DISABLED;
+  }
+  return settings;
+}
+
+- (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
+  std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
+  _url = url;
+  _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
+                                                   _bvDelegate);
+  CefWindow::CreateTopLevelWindow(new GhostWindowDelegate(self, _browserView, [self initialGhostBounds]));
+  if (!_cefBrowser && _browserView) {
+    if (CefRefPtr<CefBrowser> b = _browserView->GetBrowser()) {
+      [self onAfterCreated:b];
+    }
+  }
+}
+
+- (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView {
+  _browserView = browserView;
+  CefWindow::CreateTopLevelWindow(new GhostWindowDelegate(self, _browserView, [self initialGhostBounds]));
+  if (!_cefBrowser) {
+    if (CefRefPtr<CefBrowser> b = _browserView->GetBrowser()) {
+      [self onAfterCreated:b];
+    }
+  }
+  DewBrowser* opener = self.opener;
+  __weak DewBrowser* weakSelf = self;
+  // Deferred attach: hand control back to Chromium before the app mutates its model.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewBrowser* child = weakSelf;
+    if (child && !child.isClosed) {
+      [opener popupChildReady:child];
+    }
+  });
+}
+
+- (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser {
+  // Chrome created this browser in its own (Chrome UI) window. Reparent that window's content like a ghost.
+  _cefBrowser = browser;
+  NSView* handle = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(browser->GetHost()->GetWindowHandle());
+  NSWindow* w = handle.window;
+  Log("adoptForeignBrowser: window=%s", w ? NSStringFromClass(w.class).UTF8String : "nil");
+  if (w) {
+    [self configureGhostNSWindow:w];
+    [self tryReparent];
+  }
+  [self registerDevToolsObserver];
+  [self runAfterCreate];
+}
+
+- (void)popupChildReady:(DewBrowser*)child {
+  for (auto it = _pendingPopups.begin(); it != _pendingPopups.end(); ++it) {
+    if (it->second.child == child) {
+      DewDisposition disposition = it->second.disposition;
+      DewPopupFeatures* features = it->second.features;
+      _pendingPopups.erase(it);
+      [self.delegate browser:self didOpenChild:child disposition:disposition features:features];
+      return;
+    }
+  }
+  [self.delegate browser:self didOpenChild:child disposition:DewDispositionNewForegroundTab features:[DewPopupFeatures new]];
+}
+
+- (void)ghostWindowCreated:(CefRefPtr<CefWindow>)window {
+  _ghostWindow = window;
+  NSView* handle = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(window->GetWindowHandle());
+  NSWindow* w = handle.window;
+  if (!w) {
+    Log("ghostWindowCreated: no NSWindow");
+    return;
+  }
+  [self configureGhostNSWindow:w];
+  NSColor* c = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
+  cef_color_t bg = CefColorSetARGB(255, (int)(c.redComponent * 255), (int)(c.greenComponent * 255), (int)(c.blueComponent * 255));
+  window->SetBackgroundColor(bg);
+  if (_browserView) {
+    _browserView->SetBackgroundColor(bg);
+  }
+  if (getenv("DEW_ENGINE_SHOW_GHOST")) {
+    SetGhostOrderingAllowed(w, YES);
+    window->Show();
+    SetGhostOrderingAllowed(w, NO);
+  }
+  [self tryReparent];
+}
+
+- (void)configureGhostNSWindow:(NSWindow*)w {
+  _ghostNSWindow = w;
+  DewWeakBox* box = [DewWeakBox new];
+  box.value = self;
+  objc_setAssociatedObject(w, kGhostOwnerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  InstallGhostWindowHooks(w.class);
+  w.alphaValue = 0.0;
+  w.ignoresMouseEvents = YES;
+  w.hasShadow = NO;
+  w.opaque = NO;
+  w.backgroundColor = NSColor.clearColor;
+  w.excludedFromWindowsMenu = YES;
+  w.animationBehavior = NSWindowAnimationBehaviorNone;
+  w.collectionBehavior = (w.collectionBehavior & ~(NSWindowCollectionBehaviorManaged)) |
+                         NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
+                         NSWindowCollectionBehaviorFullScreenAuxiliary;
+  w.hidesOnDeactivate = NO;
+  if (NSView* content = w.contentView) {
+    InstallContentViewHooks(content.class);
+  }
+}
+
+- (void)tryReparent {
+  if (_closed || !_ghostNSWindow) {
+    return;
+  }
+  NSView* content = _ghostNSWindow.contentView;
+  if (!_compositorView || _compositorView.superview != _container) {
+    NSView* comp = FindSubviewOfClass(content, @"ViewsCompositorSuperview", 0);
+    if (comp) {
+      _compositorView = comp;
+    }
+  }
+  NSView* wcv = FindSubviewOfClass(content, @"WebContentsViewCocoa", 0);
+  BOOL moved = NO;
+  if (_compositorView && _compositorView.superview != _container) {
+    [_compositorView removeFromSuperview];
+    _compositorView.frame = _container.bounds;
+    _compositorView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [_container addSubview:_compositorView positioned:NSWindowBelow relativeTo:nil];
+    moved = YES;
+  }
+  if (wcv && wcv.superview != _container) {
+    if (_webContentsView && _webContentsView != wcv) {
+      Log("browser %ld: WebContentsViewCocoa replaced", (long)_handleIdentifier);
+    }
+    if (_reparentedAtMs > 0) {
+      _reattachCount++;
+      Log("browser %ld: Chromium re-attached WebContentsViewCocoa to the ghost (count=%ld); moving back",
+          (long)_handleIdentifier, (long)_reattachCount);
+    }
+    NSRect frame = wcv.frame;
+    [wcv removeFromSuperview];
+    wcv.frame = NSMakeRect(0, 0, _container.bounds.size.width, _container.bounds.size.height);
+    (void)frame;
+    [_container addSubview:wcv positioned:NSWindowAbove relativeTo:_compositorView];
+    _webContentsView = wcv;
+    moved = YES;
+  }
+  if (_compositorView.superview == _container && _webContentsView.superview == _container) {
+    if (_reparentedAtMs == 0) {
+      _reparentedAtMs = NowMs();
+      Log("browser %ld reparented after %.1f ms", (long)_handleIdentifier, _reparentedAtMs - _createdAtMs);
+    }
+    if (moved) {
+      [self instrumentRenderWidgetView];
+      [self updateGhostVisibility];
+      [self syncGeometry];
+      if (_wantsFocus) {
+        [self focusContent];
+      }
+    }
+    return;
+  }
+  // Views not created yet: retry shortly.
+  if (++_reparentAttempts < 400) {
+    __weak DewBrowser* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [weakSelf tryReparent];
+    });
+  } else {
+    Log("browser %ld: giving up reparenting (comp=%p wcv=%p)", (long)_handleIdentifier, _compositorView, wcv);
+  }
+}
+
+- (void)ghostContentChanged {
+  if (_closed || !_ghostNSWindow) {
+    return;
+  }
+  NSView* wcv = FindSubviewOfClass(_ghostNSWindow.contentView, @"WebContentsViewCocoa", 0);
+  NSView* comp = FindSubviewOfClass(_ghostNSWindow.contentView, @"ViewsCompositorSuperview", 0);
+  if (wcv || comp) {
+    [self tryReparent];
+  }
+}
+
+- (void)ghostWindowDestroyed {
+  Log("browser %ld ghost destroyed", (long)_handleIdentifier);
+  [self detachGhostFromParent];
+  [_compositorView removeFromSuperview];
+  _compositorView = nil;
+  _ghostNSWindow = nil;
+  _ghostWindow = nullptr;
+}
+
+- (void)ghostActivationRequested {
+  // Chromium wants the page's window activated (window.focus(), PiP "back to tab", extension
+  // tabs.update({active}), ...). Never activate the ghost; the app decides.
+  if ([objc_getAssociatedObject(_ghostNSWindow, kGhostKeyAllowedKey) boolValue]) {
+    return;
+  }
+  DewActivationReason reason = DewActivationReasonPageFocus;
+  NSString* detail = @"window.focus";
+  if (_isInPictureInPicture || _docPiP) {
+    reason = DewActivationReasonPictureInPictureReturn;
+    detail = @"picture-in-picture";
+  }
+  Log("browser %ld requested activation (%s)", (long)_handleIdentifier, detail.UTF8String);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && !s->_closed) {
+      [s.delegate browser:s requestsActivation:reason detail:detail];
+    }
+  });
+}
+
+// MARK: Geometry & visibility
+
+- (BOOL)shouldShowGhost {
+  return !_closed && _active && _ghostNSWindow && _hostView.window && !_hostView.isHiddenOrHasHiddenAncestor &&
+         _compositorView.superview == _container;
+}
+
+- (void)detachGhostFromParent {
+  if (_parentWindow && _ghostNSWindow) {
+    [_parentWindow removeChildWindow:_ghostNSWindow];
+  }
+  _parentWindow = nil;
+  if (_ghostNSWindow && _ghostNSWindow.isVisible) {
+    [_ghostNSWindow orderOut:nil];
+  }
+  _ghostVisible = NO;
+}
+
+- (void)updateGhostVisibility {
+  BOOL show = [self shouldShowGhost];
+  NSWindow* host = _hostView.window;
+  if (show) {
+    [self syncGeometry];
+    if (_parentWindow != host) {
+      if (_parentWindow) {
+        [_parentWindow removeChildWindow:_ghostNSWindow];
+      }
+      SetGhostOrderingAllowed(_ghostNSWindow, YES);
+      if (host.isVisible) {
+        [_ghostNSWindow orderWindow:NSWindowAbove relativeTo:host.windowNumber];
+      }
+      [host addChildWindow:_ghostNSWindow ordered:NSWindowAbove];
+      SetGhostOrderingAllowed(_ghostNSWindow, NO);
+      _parentWindow = host;
+      id d = _ghostNSWindow.delegate;
+      if ([d respondsToSelector:NSSelectorFromString(@"onWindowOrderChanged:")]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(d, NSSelectorFromString(@"onWindowOrderChanged:"), nil);
+      }
+    }
+    _ghostVisible = YES;
+  } else if (_ghostVisible || _parentWindow) {
+    [self detachGhostFromParent];
+  }
+}
+
+- (void)syncGeometry {
+  if (!_ghostNSWindow || _closed) {
+    return;
+  }
+  NSWindow* host = _hostView.window;
+  NSSize size = _hostView.bounds.size;
+  if (size.width < 1 || size.height < 1) {
+    return;
+  }
+  NSRect frameInScreen;
+  if (host) {
+    NSRect inWindow = [_hostView convertRect:_hostView.bounds toView:nil];
+    frameInScreen = [host convertRectToScreen:inWindow];
+  } else {
+    frameInScreen = NSMakeRect(_lastGhostFrame.origin.x, _lastGhostFrame.origin.y, size.width, size.height);
+  }
+  frameInScreen = NSIntegralRect(frameInScreen);
+  if (!NSEqualRects(_container.frame, _hostView.bounds)) {
+    _container.frame = _hostView.bounds;
+  }
+  if (NSEqualRects(frameInScreen, _lastGhostFrame) && NSEqualRects(_ghostNSWindow.frame, frameInScreen)) {
+    return;
+  }
+  _lastGhostFrame = frameInScreen;
+  NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
+  [_ghostNSWindow setFrame:windowFrame display:NO];
+}
+
+- (void)hostViewGeometryChanged {
+  [self syncGeometry];
+}
+
+- (void)hostViewWindowChanged {
+  [self updateGhostVisibility];
+  [self syncGeometry];
+  [self observeFirstResponder];
+  if (_wantsFocus && _hostView.window) {
+    [self focusContent];
+  }
+}
+
+- (void)hostViewVisibilityChanged {
+  [self updateGhostVisibility];
+}
+
+- (void)setVisible:(BOOL)visible {
+  if (_active == visible) {
+    return;
+  }
+  _active = visible;
+  _container.hidden = !visible;
+  if (!visible) {
+    _wantsFocus = NO;
+  }
+  [self updateGhostVisibility];
+  if (visible) {
+    [self scheduleTopColorSample:0.35];
+  }
+}
+
+- (void)activate {
+  [_engine browserActivated:self];
+  _current = YES;
+  [self makeChromeLastActive];
+}
+
+- (void)resignCurrent {
+  _current = NO;
+}
+
+// Chrome derives extension "current/lastFocused window" from BrowserList::SetLastActive, which only runs
+// when a Browser window becomes key. Give the ghost key status for one synchronous round-trip and hand it
+// straight back to the host window (same run-loop turn: no visible flicker, first responder preserved).
+- (void)makeChromeLastActive {
+  if (getenv("DEW_ENGINE_NO_ACTIVATE")) {
+    return;
+  }
+  NSWindow* ghost = _ghostNSWindow;
+  if (!ghost || _closed) {
+    return;
+  }
+  NSWindow* host = _hostView.window;
+  NSWindow* previousKey = NSApp.keyWindow;
+  NSResponder* previousResponder = previousKey.firstResponder;
+  BOOL wasVisible = ghost.isVisible;
+  SetGhostOrderingAllowed(ghost, YES);
+  if (!wasVisible) {
+    [ghost orderWindow:NSWindowBelow relativeTo:(host ?: previousKey).windowNumber];
+  }
+  objc_setAssociatedObject(ghost, kGhostKeyAllowedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [ghost makeKeyWindow];
+  objc_setAssociatedObject(ghost, kGhostKeyAllowedKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSWindow* restore = previousKey ?: host;
+  if (restore && restore != ghost) {
+    [restore makeKeyWindow];
+    if (previousResponder && restore.firstResponder != previousResponder) {
+      [restore makeFirstResponder:previousResponder];
+    }
+  }
+  if (!wasVisible && !_ghostVisible) {
+    [ghost orderOut:nil];
+  }
+  SetGhostOrderingAllowed(ghost, NO);
+}
+
+- (void)setIgnoresMouseMoves:(BOOL)ignore {
+  _ignoresMouseMoves = ignore;
+  [self instrumentRenderWidgetView];
+}
+
+- (void)instrumentRenderWidgetView {
+  NSView* rwhv = [self renderWidgetView];
+  if (!rwhv) {
+    return;
+  }
+  if (!objc_getAssociatedObject(rwhv, kRWHVOwnerKey)) {
+    DewWeakBox* box = [DewWeakBox new];
+    box.value = self;
+    objc_setAssociatedObject(rwhv, kRWHVOwnerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    InstallRWHVHooks(rwhv.class);
+  }
+}
+
+// MARK: Focus
+
+- (NSView*)renderWidgetView {
+  return FindSubviewOfClass(_webContentsView, @"RenderWidgetHostViewCocoa", 0);
+}
+
+- (void)focusContent {
+  NSWindow* w = _hostView.window;
+  NSView* rwhv = [self renderWidgetView];
+  if (!w || !rwhv || !_active) {
+    _wantsFocus = YES;
+    return;
+  }
+  _wantsFocus = NO;
+  if (w.firstResponder != rwhv) {
+    [w makeFirstResponder:rwhv];
+  }
+}
+
+static const void* kFirstResponderContext = &kFirstResponderContext;
+
+- (void)observeFirstResponder {
+  static NSMapTable* observed = [NSMapTable weakToWeakObjectsMapTable];
+  NSWindow* old = [observed objectForKey:self];
+  if (old == _hostView.window) {
+    return;
+  }
+  if (old) {
+    @try {
+      [old removeObserver:self forKeyPath:@"firstResponder" context:(void*)kFirstResponderContext];
+    } @catch (NSException*) {
+    }
+    [observed removeObjectForKey:self];
+  }
+  if (_hostView.window) {
+    [_hostView.window addObserver:self forKeyPath:@"firstResponder" options:0 context:(void*)kFirstResponderContext];
+    [observed setObject:_hostView.window forKey:self];
+  }
+}
+
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
+  if (context != kFirstResponderContext) {
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+    return;
+  }
+  NSResponder* fr = [(NSWindow*)object firstResponder];
+  BOOL focused = [fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:_hostView];
+  if (focused != _hasFocus) {
+    _hasFocus = focused;
+    [self.delegate browser:self didChangeFocus:focused];
+  }
+}
+
+- (void)onGotFocus {
+}
+
+- (void)onTakeFocus:(BOOL)next {
+  NSWindow* w = _hostView.window;
+  if (w && [w.firstResponder isKindOfClass:NSView.class] && [(NSView*)w.firstResponder isDescendantOf:_hostView]) {
+    if (next) {
+      [w selectKeyViewFollowingView:_hostView];
+    } else {
+      [w selectKeyViewPrecedingView:_hostView];
+    }
+  }
+}
+
+- (BOOL)onSetFocusFromSource:(int)source {
+  // Pages (navigation/system focus) must not steal focus from Dew UI: only allow when the page already
+  // has keyboard focus or the app asked for it.
+  if (source == FOCUS_SOURCE_NAVIGATION || source == FOCUS_SOURCE_SYSTEM) {
+    return !(_hasFocus || _wantsFocus);
+  }
+  return NO;
+}
+
+// MARK: Lifecycle callbacks
+
+- (void)onAfterCreated:(CefRefPtr<CefBrowser>)browser {
+  if (_cefBrowser) {
+    return;
+  }
+  _cefBrowser = browser;
+  Log("browser %ld created as cef %d in %.1f ms", (long)_handleIdentifier, browser->GetIdentifier(), NowMs() - _createdAtMs);
+  [self registerDevToolsObserver];
+  [_engine browserCreated:self];
+  [self runAfterCreate];
+  if (_pendingClose) {
+    [self close:_pendingCloseForce];
+  }
+}
+
+- (void)runAfterCreate {
+  NSArray* ops = [_afterCreate copy];
+  [_afterCreate removeAllObjects];
+  for (void (^op)(void) in ops) {
+    op();
+  }
+}
+
+- (void)whenCreated:(void (^)(void))op {
+  if (_cefBrowser) {
+    op();
+  } else {
+    [_afterCreate addObject:op];
+  }
+}
+
+- (BOOL)onDoClose {
+  return NO;
+}
+
+- (void)onBeforeClose {
+  if (_closed) {
+    return;
+  }
+  _closed = YES;
+  Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
+  for (DewPermissionRequest* r in _pendingPermissions) {
+    [r dismissFromEngine];
+  }
+  [_pendingPermissions removeAllObjects];
+  for (auto& it : _devToolsCallbacks) {
+    it.second(false, "{\"message\":\"browser closed\"}");
+  }
+  _devToolsCallbacks.clear();
+  _devToolsRegistration = nullptr;
+  if (_hostView.window) {
+    @try {
+      [_hostView.window removeObserver:self forKeyPath:@"firstResponder" context:(void*)kFirstResponderContext];
+    } @catch (NSException*) {
+    }
+  }
+  [self detachGhostFromParent];
+  [_compositorView removeFromSuperview];
+  [_webContentsView removeFromSuperview];
+  _compositorView = nil;
+  _webContentsView = nil;
+  _cefBrowser = nullptr;
+  _browserView = nullptr;
+  for (auto& it : _pendingPopups) {
+    [it.second.child close:YES];
+  }
+  _pendingPopups.clear();
+  id<DewBrowserDelegate> delegate = self.delegate;
+  if (!_closeRequestedByApp) {
+    [delegate browserDidRequestClose:self];
+  }
+  [delegate browserDidClose:self];
+  [_engine unregisterBrowser:self];
+}
+
+// MARK: Navigation API
+
+- (void)loadURL:(NSURL*)url {
+  if (!url) {
+    return;
+  }
+  _url = url;
+  [self clearError];
+  __weak DewBrowser* weakSelf = self;
+  [self whenCreated:^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_cefBrowser) {
+      s->_cefBrowser->GetMainFrame()->LoadURL(ToStd(url.absoluteString));
+    }
+  }];
+}
+
+- (void)goBack {
+  [self clearError];
+  if (_cefBrowser) {
+    _cefBrowser->GoBack();
+  }
+}
+
+- (void)goForward {
+  [self clearError];
+  if (_cefBrowser) {
+    _cefBrowser->GoForward();
+  }
+}
+
+- (void)goToHistoryOffset:(NSInteger)offset {
+  if (offset == 0) {
+    [self reloadIgnoringCache:NO];
+    return;
+  }
+  if (offset == -1) {
+    [self goBack];
+    return;
+  }
+  if (offset == 1) {
+    [self goForward];
+    return;
+  }
+  __weak DewBrowser* weakSelf = self;
+  [self executeDevToolsMethod:@"Page.getNavigationHistory"
+                   paramsJSON:nil
+                   completion:^(NSString* json, NSString* error) {
+                     DewBrowser* s = weakSelf;
+                     if (!s || !json) {
+                       return;
+                     }
+                     NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:nil];
+                     NSInteger current = [d[@"currentIndex"] integerValue];
+                     NSArray* entries = d[@"entries"];
+                     NSInteger target = current + offset;
+                     if (target < 0 || target >= (NSInteger)entries.count) {
+                       return;
+                     }
+                     NSString* params = [NSString stringWithFormat:@"{\"entryId\":%@}", entries[target][@"id"]];
+                     [s clearError];
+                     [s executeDevToolsMethod:@"Page.navigateToHistoryEntry"
+                                   paramsJSON:params
+                                   completion:^(NSString*, NSString*){
+                                   }];
+                   }];
+}
+
+- (void)navigationHistoryWithCompletion:(void (^)(NSArray<DewNavigationEntry*>*))completion {
+  if (!_cefBrowser) {
+    completion(@[]);
+    return;
+  }
+  class Visitor : public CefNavigationEntryVisitor {
+   public:
+    explicit Visitor(void (^done)(NSArray<DewNavigationEntry*>*)) : done_(done), list_([NSMutableArray array]) {}
+    ~Visitor() override {
+      NSMutableArray* list = list_;
+      NSInteger cur = current_;
+      for (NSUInteger i = 0; i < list.count; ++i) {
+        ((DewNavigationEntry*)list[i]).offset = (NSInteger)i - cur;
+      }
+      void (^done)(NSArray<DewNavigationEntry*>*) = done_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        done(list);
+      });
+    }
+    bool Visit(CefRefPtr<CefNavigationEntry> entry, bool current, int index, int total) override {
+      DewNavigationEntry* e = [DewNavigationEntry new];
+      e.url = ToURL(entry->GetURL());
+      e.title = ToNS(entry->GetTitle());
+      [list_ addObject:e];
+      if (current) {
+        current_ = index;
+      }
+      return true;
+    }
+
+   private:
+    void (^done_)(NSArray<DewNavigationEntry*>*);
+    NSMutableArray* list_;
+    NSInteger current_ = 0;
+    IMPLEMENT_REFCOUNTING(Visitor);
+  };
+  _cefBrowser->GetHost()->GetNavigationEntries(new Visitor(completion), false);
+}
+
+- (void)reloadIgnoringCache:(BOOL)ignoringCache {
+  [self clearError];
+  if (_isCrashed) {
+    _isCrashed = NO;
+    [self notify:DewStateFieldCrash];
+  }
+  if (!_cefBrowser) {
+    return;
+  }
+  if (ignoringCache) {
+    _cefBrowser->ReloadIgnoreCache();
+  } else {
+    _cefBrowser->Reload();
+  }
+}
+
+- (void)stopLoading {
+  if (_cefBrowser) {
+    _cefBrowser->StopLoad();
+  }
+}
+
+// MARK: Find / zoom / audio
+
+- (void)find:(NSString*)text forward:(BOOL)forward matchCase:(BOOL)matchCase findNext:(BOOL)findNext {
+  if (!_cefBrowser) {
+    return;
+  }
+  if (!text.length) {
+    [self stopFindingClearSelection:YES];
+    [self.delegate browser:self findResultCount:0 activeOrdinal:0 final:YES];
+    return;
+  }
+  _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, findNext);
+}
+
+- (void)stopFindingClearSelection:(BOOL)clearSelection {
+  if (_cefBrowser) {
+    _cefBrowser->GetHost()->StopFinding(clearSelection);
+  }
+}
+
+- (void)onFindResult:(int)count ordinal:(int)ordinal final:(BOOL)isFinal {
+  [self.delegate browser:self findResultCount:count activeOrdinal:ordinal final:isFinal];
+}
+
+- (void)setZoomLevel:(double)level {
+  __weak DewBrowser* weakSelf = self;
+  [self whenCreated:^{
+    DewBrowser* s = weakSelf;
+    if (!s || !s->_cefBrowser) {
+      return;
+    }
+    s->_cefBrowser->GetHost()->SetZoomLevel(level);
+    s->_zoomLevel = level;
+    [s notify:DewStateFieldZoom];
+  }];
+}
+
+- (void)refreshZoomLevel {
+  if (!_cefBrowser) {
+    return;
+  }
+  double z = _cefBrowser->GetHost()->GetZoomLevel();
+  if (fabs(z - _zoomLevel) > 0.0001) {
+    _zoomLevel = z;
+    [self notify:DewStateFieldZoom];
+  }
+}
+
+- (void)setAudioMuted:(BOOL)muted {
+  __weak DewBrowser* weakSelf = self;
+  [self whenCreated:^{
+    DewBrowser* s = weakSelf;
+    if (!s || !s->_cefBrowser) {
+      return;
+    }
+    s->_cefBrowser->GetHost()->SetAudioMuted(muted);
+    s->_isMuted = muted;
+    [s notify:DewStateFieldAudio];
+  }];
+}
+
+// MARK: State callbacks
+
+- (void)notify:(DewStateFields)fields {
+  if (_closed) {
+    return;
+  }
+  _pendingFields |= fields;
+  if (_flushScheduled) {
+    return;
+  }
+  _flushScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  // Coalesce bursts of Chromium callbacks into one delegate call per run-loop turn.
+  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+    DewBrowser* s = weakSelf;
+    if (!s) {
+      return;
+    }
+    s->_flushScheduled = NO;
+    DewStateFields f = s->_pendingFields;
+    s->_pendingFields = 0;
+    if (f && !s->_closed) {
+      [s.delegate browser:s didChangeState:f];
+    }
+  });
+  CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+- (void)clearError {
+  if (_errorCode != 0) {
+    _errorCode = 0;
+    _errorDescription = nil;
+    _failedURL = nil;
+    [self notify:DewStateFieldLoading];
+  }
+}
+
+- (void)onAddressChange:(NSURL*)url {
+  if ([url.absoluteString hasPrefix:@"chrome-error://"]) {
+    return;
+  }
+  BOOL hostChanged = ![url.host isEqualToString:_url.host];
+  _url = url;
+  NSString* scheme = url.scheme.lowercaseString;
+  _isSecure = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"wss"];
+  DewStateFields f = DewStateFieldURL;
+  if (_errorCode != 0 && _failedURL && ![_failedURL isEqual:url]) {
+    [self clearError];
+  }
+  if (hostChanged && _faviconURL) {
+    _faviconURL = nil;
+    _faviconURLFetched = nil;
+    f |= DewStateFieldFavicon;
+    [self.delegate browser:self didUpdateFavicon:nil];
+  }
+  [self notify:f];
+}
+
+- (void)onTitleChange:(NSString*)title {
+  if ([title isEqualToString:_title]) {
+    return;
+  }
+  _title = [title copy];
+  [self notify:DewStateFieldTitle];
+}
+
+- (void)onFaviconURLs:(NSArray<NSURL*>*)urls {
+  NSURL* best = nil;
+  for (NSURL* u in urls) {
+    NSString* ext = u.pathExtension.lowercaseString;
+    if ([ext isEqualToString:@"svg"]) {
+      continue;
+    }
+    best = u;
+    break;
+  }
+  if (!best) {
+    best = urls.firstObject;
+  }
+  [self fetchFavicon:best];
+}
+
+- (void)fetchFavicon:(NSURL*)url {
+  if (!url || !_cefBrowser) {
+    return;
+  }
+  if ([url isEqual:_faviconURLFetched]) {
+    return;
+  }
+  _faviconURLFetched = url;
+  _faviconURL = url;
+  [self notify:DewStateFieldFavicon];
+  class Callback : public CefDownloadImageCallback {
+   public:
+    explicit Callback(DewBrowser* b) : browser_(b) {}
+    void OnDownloadImageFinished(const CefString& image_url, int http_status_code, CefRefPtr<CefImage> image) override {
+      DewBrowser* b = browser_;
+      if (!b || !image || image->IsEmpty()) {
+        return;
+      }
+      NSImage* ns = nil;
+      int pw = 0, ph = 0;
+      CefRefPtr<CefBinaryValue> png = image->GetAsPNG(2.0f, true, pw, ph);
+      if (!png) {
+        png = image->GetAsPNG(1.0f, true, pw, ph);
+      }
+      if (png) {
+        NSMutableData* data = [NSMutableData dataWithLength:png->GetSize()];
+        png->GetData(data.mutableBytes, data.length, 0);
+        ns = [[NSImage alloc] initWithData:data];
+        if (ns) {
+          ns.size = NSMakeSize(image->GetWidth(), image->GetHeight());
+        }
+      }
+      if (ns && [ToURL(image_url) isEqual:b.faviconURL]) {
+        [b.delegate browser:b didUpdateFavicon:ns];
+      }
+    }
+
+   private:
+    __weak DewBrowser* browser_;
+    IMPLEMENT_REFCOUNTING(Callback);
+  };
+  _cefBrowser->GetHost()->DownloadImage(ToStd(url.absoluteString), true, 64, false, new Callback(self));
+}
+
+- (void)onFullscreen:(BOOL)fullscreen {
+  if (_isFullscreen == fullscreen) {
+    return;
+  }
+  _isFullscreen = fullscreen;
+  [self notify:DewStateFieldFullscreen];
+}
+
+- (void)onLoadingProgress:(double)progress {
+  _progress = progress;
+  [self notify:DewStateFieldLoading];
+}
+
+- (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward {
+  DewStateFields f = 0;
+  if (_isLoading != loading) {
+    _isLoading = loading;
+    f |= DewStateFieldLoading;
+    if (!loading) {
+      _progress = 1.0;
+      [self refreshZoomLevel];
+      if (!_faviconURLFetched && _url && ([_url.scheme isEqualToString:@"http"] || [_url.scheme isEqualToString:@"https"])) {
+        NSURL* ico = [NSURL URLWithString:@"/favicon.ico" relativeToURL:_url].absoluteURL;
+        [self fetchFavicon:ico];
+      }
+    }
+  }
+  if (_canGoBack != back || _canGoForward != forward) {
+    _canGoBack = back;
+    _canGoForward = forward;
+    f |= DewStateFieldNavigation;
+  }
+  if (loading && _isCrashed) {
+    _isCrashed = NO;
+    f |= DewStateFieldCrash;
+  }
+  if (f) {
+    [self notify:f];
+  }
+}
+
+- (void)onLoadStartMainFrame {
+  _editableFrames.clear();
+  _contentMIMEType = nil;
+  if (_isEditableFocused) {
+    _isEditableFocused = NO;
+    [self notify:DewStateFieldFocus];
+  }
+  if (_themeColor || _pageTopColor || _pageBackgroundColor) {
+    _themeColor = nil;
+    _pageTopColor = nil;
+    _pageBackgroundColor = nil;
+    [self notify:DewStateFieldColors];
+  }
+}
+
+- (void)onLoadEndMainFrame:(int)httpStatus {
+  [self scheduleTopColorSample:0.25];
+  if (_webContentsView.superview != _container || _compositorView.superview != _container) {
+    [self tryReparent];
+  }
+}
+
+- (void)onLoadError:(int)code text:(NSString*)text url:(NSURL*)url {
+  _errorCode = code;
+  NSString* desc = text;
+  if ([desc hasPrefix:@"net::"]) {
+    desc = [desc substringFromIndex:5];
+  }
+  _errorDescription = desc;
+  _failedURL = url;
+  [self notify:DewStateFieldLoading];
+}
+
+- (void)onRenderProcessTerminated:(int)status {
+  static NSString* const names[] = {@"abnormal", @"killed", @"crashed", @"oom", @"launch-failed", @"integrity-failure"};
+  NSString* reason = (status >= 0 && status < 6) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
+  _isCrashed = YES;
+  _capCamera = _capMic = _capScreen = NO;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && !s->_closed) {
+      [s.delegate browser:s renderProcessTerminated:reason];
+    }
+  });
+  _isLoading = NO;
+  _editableFrames.clear();
+  _mediaFrames.clear();
+  _isAudible = NO;
+  _isEditableFocused = NO;
+  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus];
+}
+
+- (void)onMediaAccessVideo:(BOOL)video audio:(BOOL)audio {
+  Log("browser %ld media access video=%d audio=%d granted=0x%lx", (long)_handleIdentifier, video, audio,
+      (unsigned long)_grantedMedia);
+  BOOL screen = video && (_grantedMedia & DewMediaScreenVideo);
+  BOOL camera = video && ((_grantedMedia & DewMediaCamera) || !(_grantedMedia & DewMediaScreenVideo));
+  BOOL mic = audio;
+  if (!video) {
+    _grantedMedia &= ~(DewMediaCamera | DewMediaScreenVideo);
+  }
+  if (!audio) {
+    _grantedMedia &= ~(DewMediaMicrophone | DewMediaScreenAudio);
+  }
+  if (camera != _capCamera || mic != _capMic || screen != _capScreen) {
+    _capCamera = camera;
+    _capMic = mic;
+    _capScreen = screen;
+    [self notify:DewStateFieldCapture];
+  }
+}
+
+- (void)noteMediaGranted:(DewMediaKinds)kinds {
+  _grantedMedia |= kinds;
+}
+
+- (void)onStatusMessage:(NSString*)text {
+  NSURL* url = text.length ? [NSURL URLWithString:text] : nil;
+  if ((url == nil && _hoverURL == nil) || [url isEqual:_hoverURL]) {
+    return;
+  }
+  _hoverURL = url;
+  [self.delegate browser:self didHoverLink:url];
+}
+
+- (void)onPrompt:(DewPromptRequest*)request {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!d || _closed) {
+    [request cancel];
+    return;
+  }
+  [d browser:self requestsPrompt:request];
+}
+
+- (DewNavigationPolicy)decidePolicyForURL:(NSURL*)url
+                             isMainFrame:(BOOL)main
+                             userGesture:(BOOL)gesture
+                              isRedirect:(BOOL)redirect
+                              transition:(NSString*)transition {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!d || !url) {
+    return DewNavigationPolicyAllow;
+  }
+  return [d browser:self decidePolicyForURL:url isMainFrame:main userGesture:gesture isRedirect:redirect transition:transition];
+}
+
+// MARK: Renderer messages
+
+static NSColor* ParseCSSColor(NSString* s) {
+  if (!s.length) {
+    return nil;
+  }
+  NSScanner* sc = [NSScanner scannerWithString:s];
+  double r = 0, g = 0, b = 0, a = 1;
+  if ([s hasPrefix:@"rgb"]) {
+    NSCharacterSet* skip = [NSCharacterSet characterSetWithCharactersInString:@"rgba(), /"];
+    sc.charactersToBeSkipped = skip;
+    [sc scanDouble:&r];
+    [sc scanDouble:&g];
+    [sc scanDouble:&b];
+    if (![sc scanDouble:&a]) {
+      a = 1;
+    }
+    return [NSColor colorWithSRGBRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
+  }
+  if ([s hasPrefix:@"#"] && (s.length == 7 || s.length == 9)) {
+    unsigned int v = 0;
+    [[NSScanner scannerWithString:[s substringWithRange:NSMakeRange(1, 6)]] scanHexInt:&v];
+    return [NSColor colorWithSRGBRed:((v >> 16) & 0xff) / 255.0 green:((v >> 8) & 0xff) / 255.0 blue:(v & 0xff) / 255.0 alpha:1];
+  }
+  return nil;
+}
+
+- (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame {
+  std::string frameId = frame ? frame->GetIdentifier().ToString() : std::string();
+  if (name == DEW_MSG_SCRIPT) {
+    if (!args || args->GetSize() < 2) {
+      return;
+    }
+    NSURL* origin = nil;
+    if (frame) {
+      NSURL* fu = ToURL(frame->GetURL());
+      if (fu.scheme && fu.host) {
+        NSURLComponents* c = [NSURLComponents new];
+        c.scheme = fu.scheme;
+        c.host = fu.host;
+        c.port = fu.port;
+        origin = c.URL;
+      } else {
+        origin = fu;
+      }
+    }
+    [self.delegate browser:self
+        didReceiveScriptMessage:ToNS(args->GetString(0))
+                           body:ToNS(args->GetString(1))
+                         origin:origin
+                    isMainFrame:frame ? frame->IsMain() : YES];
+  } else if (name == DEW_MSG_FOCUS) {
+    bool editable = args && args->GetSize() > 0 && args->GetBool(0);
+    if (editable) {
+      _editableFrames.insert(frameId);
+    } else {
+      _editableFrames.erase(frameId);
+    }
+    BOOL now = !_editableFrames.empty();
+    if (now != _isEditableFocused) {
+      _isEditableFocused = now;
+      [self notify:DewStateFieldFocus];
+    }
+  } else if (name == DEW_MSG_MEDIA) {
+    if (!args || args->GetSize() < 3) {
+      return;
+    }
+    _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2)};
+    [self recomputeMedia];
+  } else if (name == DEW_MSG_COLORS) {
+    if (!args || args->GetSize() < 2 || (frame && !frame->IsMain())) {
+      return;
+    }
+    NSColor* theme = ParseCSSColor(ToNS(args->GetString(0)));
+    NSColor* bg = ParseCSSColor(ToNS(args->GetString(1)));
+    if (args->GetSize() > 2) {
+      NSString* mime = ToNS(args->GetString(2));
+      if (mime.length && ![mime isEqualToString:_contentMIMEType]) {
+        _contentMIMEType = mime;
+        [self notify:DewStateFieldLoading];
+      }
+    }
+    BOOL changed = ![theme isEqual:_themeColor] || ![bg isEqual:_pageBackgroundColor];
+    _themeColor = theme;
+    _pageBackgroundColor = bg;
+    if (changed) {
+      [self notify:DewStateFieldColors];
+    }
+  } else if (name == "dew.framedetached") {
+    bool changed = _editableFrames.erase(frameId) > 0;
+    if (_mediaFrames.erase(frameId)) {
+      [self recomputeMedia];
+    }
+    if (changed) {
+      BOOL now = !_editableFrames.empty();
+      if (now != _isEditableFocused) {
+        _isEditableFocused = now;
+        [self notify:DewStateFieldFocus];
+      }
+    }
+  } else if (name == "dew.docpip") {
+    _docPiP = YES;
+    [self notify:DewStateFieldMedia];
+  } else if (name == "dew.docpip.closed") {
+    _docPiP = NO;
+    [self notify:DewStateFieldMedia];
+  } else if (name == "dew.renderviewready") {
+    // A new renderer hosts this browser (crash reload / process swap): make sure it has current scripts.
+    if (_webContentsView.superview != _container) {
+      [self tryReparent];
+    }
+  } else if (name == "dew.autoresize") {
+    // Hosted extension popups size themselves to their content.
+    if (args && args->GetSize() >= 2) {
+      _autoSize = NSMakeSize(args->GetInt(0), args->GetInt(1));
+      [self notify:DewStateFieldLoading];
+    }
+  }
+}
+
+- (void)recomputeMedia {
+  bool audible = false, video = false, pip = false;
+  for (auto& it : _mediaFrames) {
+    audible |= it.second[0];
+    video |= it.second[1];
+    pip |= it.second[2];
+  }
+  DewStateFields f = 0;
+  if (_isAudible != audible) {
+    _isAudible = audible;
+    f |= DewStateFieldAudio;
+  }
+  if (_hasVideo != video || _isInPictureInPicture != pip) {
+    _hasVideo = video;
+    _isInPictureInPicture = pip;
+    f |= DewStateFieldMedia;
+  }
+  if (f) {
+    [self notify:f];
+  }
+}
+
+// MARK: Page top colour ("Magic" theme)
+
+// Samples the top 4 CSS pixels of the rendered page via CDP Page.captureScreenshot (a GPU readback of a
+// tiny strip, ~1-3 ms) and reports the dominant colour if the strip is (nearly) uniform, like WebKit's
+// _sampledPageTopColor (min height 2, max difference 5). Falls back to the page's computed background.
+- (void)scheduleTopColorSample:(double)delay {
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf sampleTopColor];
+  });
+}
+
+- (void)sampleTopColor {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed) {
+    return;
+  }
+  NSSize size = _hostView.bounds.size;
+  NSString* params = [NSString
+      stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
+                       (int)MAX(8, size.width)];
+  __weak DewBrowser* weakSelf = self;
+  [self executeDevToolsMethod:@"Page.captureScreenshot"
+                   paramsJSON:params
+                   completion:^(NSString* json, NSString* error) {
+                     DewBrowser* s = weakSelf;
+                     if (!s || !json) {
+                       return;
+                     }
+                     NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:nil];
+                     NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
+                     NSBitmapImageRep* rep = png.length ? [NSBitmapImageRep imageRepWithData:png] : nil;
+                     NSColor* c = [DewBrowser dominantColorIn:rep];
+                     if (![c isEqual:s->_pageTopColor]) {
+                       s->_pageTopColor = c;
+                       [s notify:DewStateFieldColors];
+                     }
+                   }];
+}
+
++ (NSColor*)dominantColorIn:(NSBitmapImageRep*)rep {
+  if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
+    return nil;
+  }
+  std::map<uint32_t, int> hist;
+  int total = 0;
+  for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
+    for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
+      NSUInteger p[4] = {0, 0, 0, 255};
+      [rep getPixel:p atX:x y:y];
+      // Quantise to 5-level tolerance like WebKit's "max difference 5".
+      uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
+      hist[key]++;
+      total++;
+    }
+  }
+  uint32_t best = 0;
+  int bestCount = 0;
+  for (auto& it : hist) {
+    if (it.second > bestCount) {
+      bestCount = it.second;
+      best = it.first;
+    }
+  }
+  if (total == 0 || bestCount < total * 0.6) {
+    return nil;
+  }
+  double r = ((best >> 16) & 0xff) * 6 + 3, g = ((best >> 8) & 0xff) * 6 + 3, b = (best & 0xff) * 6 + 3;
+  return [NSColor colorWithSRGBRed:MIN(r, 255) / 255.0 green:MIN(g, 255) / 255.0 blue:MIN(b, 255) / 255.0 alpha:1];
+}
+
+// MARK: Popups
+
+- (DewOpenDecision)onBeforePopupURL:(NSURL*)url
+                       disposition:(DewDisposition)disposition
+                          features:(DewPopupFeatures*)features
+                       userGesture:(BOOL)gesture
+                           popupId:(int)popupId
+                            client:(CefRefPtr<CefClient>&)client
+                         extraInfo:(CefRefPtr<CefDictionaryValue>&)extraInfo {
+  id<DewBrowserDelegate> delegate = self.delegate;
+  DewOpenDecision decision = delegate ? [delegate browser:self willOpenURL:url disposition:disposition features:features userGesture:gesture]
+                                     : DewOpenDecisionBlock;
+  if (decision != DewOpenDecisionAllow) {
+    return decision;
+  }
+  DewEngineCore* engine = _engine;
+  DewBrowser* child = [[DewBrowser alloc] initWithEngine:engine
+                                           profileKind:_profileKind
+                                             profileID:_profileIdentifier
+                                        requestContext:_requestContext
+                                       backgroundColor:_backgroundColor
+                                                active:YES
+                                              internal:_internal];
+  child.opener = self;
+  child->_url = url;
+  [engine registerBrowser:child];
+  client = child.client;
+  extraInfo = [engine makeExtraInfo];
+  _pendingPopups[popupId] = PendingPopup{child, disposition, features};
+  return DewOpenDecisionAllow;
+}
+
+- (void)onBeforePopupAborted:(int)popupId {
+  auto it = _pendingPopups.find(popupId);
+  if (it == _pendingPopups.end()) {
+    return;
+  }
+  DewBrowser* child = it->second.child;
+  _pendingPopups.erase(it);
+  [_engine unregisterBrowser:child];
+}
+
+- (BOOL)onPopupBrowserViewCreated:(CefRefPtr<CefBrowserView>)popupView isDevTools:(BOOL)devtools {
+  return NO;
+}
+
+- (CefRefPtr<CefBrowserViewDelegate>)delegateForPopupWithClient:(CefRefPtr<CefClient>)client isDevTools:(BOOL)devtools {
+  return nullptr;
+}
+
+- (BOOL)onOpenURLFromTab:(NSURL*)url disposition:(DewDisposition)disposition userGesture:(BOOL)gesture {
+  DewPopupFeatures* features = [DewPopupFeatures new];
+  id<DewBrowserDelegate> delegate = self.delegate;
+  DewOpenDecision decision = delegate ? [delegate browser:self willOpenURL:url disposition:disposition features:features userGesture:gesture]
+                                     : DewOpenDecisionBlock;
+  if (decision != DewOpenDecisionAllow || !url) {
+    return YES;
+  }
+  DewEngineCore* engine = _engine;
+  DewBrowser* child = [[DewBrowser alloc] initWithEngine:engine
+                                           profileKind:_profileKind
+                                             profileID:_profileIdentifier
+                                        requestContext:_requestContext
+                                       backgroundColor:_backgroundColor
+                                                active:disposition != DewDispositionNewBackgroundTab
+                                              internal:_internal];
+  child.opener = self;
+  [engine registerBrowser:child];
+  [child createWithURL:url extraInfo:[engine makeExtraInfo]];
+  __weak DewBrowser* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && !child.isClosed) {
+      [s.delegate browser:s didOpenChild:child disposition:disposition features:features];
+    }
+  });
+  return YES;
+}
+
+// MARK: Keyboard, dialogs, permissions, menus
+
+- (BOOL)onKeyEvent:(NSEvent*)event pre:(BOOL)pre {
+  id<DewBrowserDelegate> d = self.delegate;
+  return d ? [d browser:self handleKeyEvent:event preDispatch:pre] : NO;
+}
+
+- (BOOL)onChromeCommand:(int)commandId {
+  // Chrome accelerators/menu commands never run on their own: Dew owns every shortcut.
+  return NO;
+}
+
+- (BOOL)onJSDialog:(DewJSDialogRequest*)request {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!d) {
+    return NO;
+  }
+  return [d browser:self requestsJSDialog:request];
+}
+
+- (void)onPermissionRequest:(DewPermissionRequest*)request {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!d) {
+    [request respondWithDecision:DewPermissionDecisionDeny remember:NO];
+    return;
+  }
+  [_pendingPermissions addObject:request];
+  if (_pendingPermissions.count > 20) {
+    [_pendingPermissions removeObjectAtIndex:0];
+  }
+  [d browser:self requestsPermission:request];
+}
+
+- (void)onDismissPermissionPrompt:(uint64_t)promptId {
+  for (DewPermissionRequest* r in [_pendingPermissions copy]) {
+    if (!r.isMediaRequest && r.promptId == promptId) {
+      [r dismissFromEngine];
+      [_pendingPermissions removeObject:r];
+    }
+  }
+}
+
+- (NSArray<DewContextMenuAction*>*)contextActionsFor:(DewContextMenuContext*)context {
+  id<DewBrowserDelegate> d = self.delegate;
+  return d ? [d browser:self contextMenuActionsForContext:context] : @[];
+}
+
+- (void)contextActionSelected:(NSString*)identifier context:(DewContextMenuContext*)context {
+  [self.delegate browser:self didSelectContextMenuAction:identifier context:context];
+}
+
+// MARK: DevTools protocol (per page)
+
+- (void)registerDevToolsObserver {
+  if (_devToolsRegistration || !_cefBrowser) {
+    return;
+  }
+  class Observer : public CefDevToolsMessageObserver {
+   public:
+    explicit Observer(DewBrowser* b) : browser_(b) {}
+    void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,
+                                int message_id,
+                                bool success,
+                                const void* result,
+                                size_t result_size) override {
+      std::string json(static_cast<const char*>(result), result_size);
+      DewBrowser* b = browser_;
+      if (!b) {
+        return;
+      }
+      if (NSThread.isMainThread) {
+        [b onDevToolsResult:message_id success:success json:json];
+      } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [b onDevToolsResult:message_id success:success json:json];
+        });
+      }
+    }
+    void OnDevToolsEvent(CefRefPtr<CefBrowser> browser,
+                         const CefString& method,
+                         const void* params,
+                         size_t params_size) override {
+      std::string m = method.ToString();
+      std::string p(static_cast<const char*>(params), params_size);
+      DewBrowser* b = browser_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [b onDevToolsEvent:m params:p];
+      });
+    }
+
+   private:
+    __weak DewBrowser* browser_;
+    IMPLEMENT_REFCOUNTING(Observer);
+  };
+  _devToolsRegistration = _cefBrowser->GetHost()->AddDevToolsMessageObserver(new Observer(self));
+}
+
+- (void)executeDevToolsMethod:(NSString*)method
+                   paramsJSON:(NSString*)paramsJSON
+                   completion:(void (^)(NSString*, NSString*))completion {
+  __weak DewBrowser* weakSelf = self;
+  [self whenCreated:^{
+    DewBrowser* s = weakSelf;
+    if (!s || !s->_cefBrowser) {
+      completion(nil, @"browser closed");
+      return;
+    }
+    [s registerDevToolsObserver];
+    CefRefPtr<CefDictionaryValue> params;
+    if (paramsJSON.length) {
+      CefRefPtr<CefValue> v = CefParseJSON(ToStd(paramsJSON), JSON_PARSER_RFC);
+      if (v && v->GetType() == VTYPE_DICTIONARY) {
+        params = v->GetDictionary();
+      }
+    }
+    int mid = ++s->_nextDevToolsId;
+    void (^done)(NSString*, NSString*) = [completion copy];
+    s->_devToolsCallbacks[mid] = [done](bool ok, const std::string& json) {
+      NSString* str = [[NSString alloc] initWithBytes:json.data() length:json.size() encoding:NSUTF8StringEncoding];
+      if (ok) {
+        done(str ?: @"{}", nil);
+      } else {
+        done(nil, str ?: @"devtools error");
+      }
+    };
+    int sent = s->_cefBrowser->GetHost()->ExecuteDevToolsMethod(mid, ToStd(method), params);
+    if (sent == 0) {
+      s->_devToolsCallbacks.erase(mid);
+      done(nil, @"ExecuteDevToolsMethod failed");
+      return;
+    }
+    // Never leave a caller waiting forever (renderer hung, JS dialog open, promise never settles).
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s->_devToolsTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DewBrowser* s2 = weakSelf;
+      if (!s2) {
+        return;
+      }
+      auto it = s2->_devToolsCallbacks.find(mid);
+      if (it != s2->_devToolsCallbacks.end()) {
+        DevToolsCallback cb = it->second;
+        s2->_devToolsCallbacks.erase(it);
+        Log("browser %ld: DevTools %s timed out", (long)s2->_handleIdentifier, method.UTF8String);
+        cb(false, "{\"message\":\"timeout\"}");
+      }
+    });
+  }];
+}
+
+- (void)onDevToolsResult:(int)messageId success:(BOOL)success json:(const std::string&)json {
+  auto it = _devToolsCallbacks.find(messageId);
+  if (it == _devToolsCallbacks.end()) {
+    return;
+  }
+  DevToolsCallback cb = it->second;
+  _devToolsCallbacks.erase(it);
+  cb(success, json);
+}
+
+- (void)onDevToolsEvent:(const std::string&)method params:(const std::string&)params {
+}
+
+- (void)evaluateJavaScript:(NSString*)script
+               userGesture:(BOOL)userGesture
+                completion:(void (^)(NSString*, NSString*))completion {
+  NSDictionary* params = @{
+    @"expression" : script ?: @"",
+    @"returnByValue" : @YES,
+    @"awaitPromise" : @YES,
+    @"userGesture" : @(userGesture),
+    @"allowUnsafeEvalBlockedByCSP" : @YES,
+  };
+  NSData* data = [NSJSONSerialization dataWithJSONObject:params options:0 error:nil];
+  NSString* json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  [self executeDevToolsMethod:@"Runtime.evaluate"
+                   paramsJSON:json
+                   completion:^(NSString* result, NSString* error) {
+                     if (!result) {
+                       completion(nil, error ?: @"evaluate failed");
+                       return;
+                     }
+                     NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[result dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:nil];
+                     NSDictionary* exc = d[@"exceptionDetails"];
+                     if (exc) {
+                       NSString* msg = exc[@"exception"][@"description"] ?: exc[@"text"] ?: @"exception";
+                       completion(nil, msg);
+                       return;
+                     }
+                     NSDictionary* r = d[@"result"];
+                     NSString* type = r[@"type"];
+                     if ([type isEqualToString:@"undefined"] || !r) {
+                       completion(nil, nil);
+                       return;
+                     }
+                     id value = r[@"value"];
+                     if (!value) {
+                       // Non-serialisable (DOM node, function...): report its description as a JSON string.
+                       NSString* desc = r[@"description"] ?: type ?: @"";
+                       NSData* enc = [NSJSONSerialization dataWithJSONObject:@[ desc ] options:0 error:nil];
+                       NSString* arr = [[NSString alloc] initWithData:enc encoding:NSUTF8StringEncoding];
+                       completion([arr substringWithRange:NSMakeRange(1, arr.length - 2)], nil);
+                       return;
+                     }
+                     NSData* enc = [NSJSONSerialization dataWithJSONObject:@[ value ] options:0 error:nil];
+                     NSString* arr = [[NSString alloc] initWithData:enc encoding:NSUTF8StringEncoding];
+                     completion([arr substringWithRange:NSMakeRange(1, arr.length - 2)], nil);
+                   }];
+}
+
+// MARK: Misc page actions
+
+- (void)showDevTools {
+  if (!_cefBrowser) {
+    return;
+  }
+  CefWindowInfo info;
+  CefBrowserSettings settings;
+  _cefBrowser->GetHost()->ShowDevTools(info, nullptr, settings, CefPoint());
+}
+
+- (void)runChromeCommand:(int)command {
+  if (!_cefBrowser) {
+    return;
+  }
+  DewEngineCore* engine = _engine;
+  engine.allowChromeCommands = YES;
+  _cefBrowser->GetHost()->ExecuteChromeCommand(command, CEF_WOD_CURRENT_TAB);
+  engine.allowChromeCommands = NO;
+}
+
+- (void)printPage {
+  if (_cefBrowser) {
+    DewEngineCore* engine = _engine;
+    engine.allowChromeCommands = YES;
+    _cefBrowser->GetHost()->Print();
+    engine.allowChromeCommands = NO;
+  }
+}
+
+- (void)viewSource {
+  if (!_url) {
+    return;
+  }
+  NSURL* src = [NSURL URLWithString:[@"view-source:" stringByAppendingString:_url.absoluteString]];
+  [self onOpenURLFromTab:src disposition:DewDispositionNewForegroundTab userGesture:YES];
+}
+
+- (void)togglePictureInPicture {
+  // Largest playing, PiP-capable video. requestPictureInPicture()
+  // needs transient user activation, hence CDP Runtime.evaluate with userGesture:true.
+  static NSString* const kScript =
+      @"(async () => {"
+       "  if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return 'exited'; }"
+       "  const all = [];"
+       "  const collect = (root) => { root.querySelectorAll('video').forEach(v => all.push(v));"
+       "    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };"
+       "  collect(document);"
+       "  const vids = all.filter(v => v.readyState > 0 && !v.disablePictureInPicture);"
+       "  if (!vids.length) return 'no-video';"
+       "  const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };"
+       "  vids.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || area(b) - area(a));"
+       "  if (document.fullscreenElement) { await document.exitFullscreen(); await new Promise(r => setTimeout(r, 500)); }"
+       "  await vids[0].requestPictureInPicture(); return 'entered';"
+       "})()";
+  [self evaluateJavaScript:kScript
+               userGesture:YES
+                completion:^(NSString* json, NSString* error) {
+                  Log("togglePictureInPicture -> %s %s", json.UTF8String ?: "", error.UTF8String ?: "");
+                }];
+}
+
+- (void)exitFullscreen {
+  if (_cefBrowser) {
+    _cefBrowser->GetHost()->ExitFullscreen(true);
+  }
+}
+
+- (void)captureSnapshotWithCompletion:(void (^)(NSImage*))completion {
+  __block BOOL done = NO;
+  void (^finish)(NSImage*) = ^(NSImage* img) {
+    if (done) {
+      return;
+    }
+    done = YES;
+    completion(img);
+  };
+  // Hidden pages produce no frames; don't wait forever.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    finish(nil);
+  });
+  [self executeDevToolsMethod:@"Page.captureScreenshot"
+                   paramsJSON:@"{\"format\":\"png\",\"fromSurface\":true}"
+                   completion:^(NSString* json, NSString* error) {
+                     if (!json) {
+                       finish(nil);
+                       return;
+                     }
+                     NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:nil];
+                     NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
+                     finish(png.length ? [[NSImage alloc] initWithData:png] : nil);
+                   }];
+}
+
+- (void)close:(BOOL)force {
+  if (_closed) {
+    return;
+  }
+  _closeRequestedByApp = YES;
+  if (!_cefBrowser) {
+    _pendingClose = YES;
+    _pendingCloseForce = force;
+    if (!_browserView && !_ghostWindow) {
+      // Never created (e.g. aborted popup): finish synchronously.
+      [self onBeforeClose];
+    }
+    return;
+  }
+  _cefBrowser->GetHost()->CloseBrowser(force);
+}
+
+// MARK: Context menu test hooks
+
+- (void)setContextMenuTestAutoSelect:(NSString*)title {
+  _contextAutoSelect = [title copy];
+  _contextAutoSelectArmed = YES;
+}
+
+- (void)recordContextMenuTitles:(NSArray<NSString*>*)titles {
+  _lastContextMenu = [titles copy];
+}
+
+static NSMenuItem* FindMenuItem(NSMenu* menu, NSString* title) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if ([it.title isEqualToString:title]) {
+      return it;
+    }
+    if (it.submenu) {
+      if (NSMenuItem* r = FindMenuItem(it.submenu, title)) {
+        return r;
+      }
+    }
+  }
+  return nil;
+}
+
+- (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu {
+  if (!_contextAutoSelectArmed) {
+    return NSNotFound;
+  }
+  _contextAutoSelectArmed = NO;
+  NSMenuItem* item = _contextAutoSelect ? FindMenuItem(menu, _contextAutoSelect) : nil;
+  return item ? item.tag : -1;
+}
+
+// MARK: Diagnostics
+
+- (NSDictionary<NSString*, id>*)debugInfo {
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"handle"] = @(_handleIdentifier);
+  d[@"cefId"] = @(self.cefIdentifier);
+  d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
+  d[@"reattachCount"] = @(_reattachCount);
+  d[@"reparentMs"] = @(_reparentedAtMs > 0 ? _reparentedAtMs - _createdAtMs : -1);
+  d[@"ghostVisible"] = @(_ghostVisible);
+  d[@"ghostWindowVisible"] = @(_ghostNSWindow.isVisible);
+  d[@"ghostKeyCapable"] = @(_ghostNSWindow.canBecomeKeyWindow);
+  d[@"ghostAlpha"] = @(_ghostNSWindow.alphaValue);
+  d[@"ghostIsChild"] = @(_ghostNSWindow.parentWindow != nil);
+  d[@"ghostParentIsHost"] = @(_ghostNSWindow.parentWindow == _hostView.window && _hostView.window != nil);
+  d[@"ghostClass"] = _ghostNSWindow ? NSStringFromClass(object_getClass(_ghostNSWindow)) : @"";
+  if (_ghostNSWindow) {
+    d[@"ghostFrame"] = NSStringFromRect(_ghostNSWindow.frame);
+  }
+  if (_hostView.window) {
+    NSRect r = [_hostView.window convertRectToScreen:[_hostView convertRect:_hostView.bounds toView:nil]];
+    d[@"hostScreenFrame"] = NSStringFromRect(r);
+  }
+  d[@"wcvFrame"] = NSStringFromRect(_webContentsView.frame);
+  d[@"wcvHidden"] = @(_webContentsView.isHiddenOrHasHiddenAncestor);
+  d[@"firstResponderInside"] = @(_hasFocus);
+  d[@"current"] = @(_current);
+  d[@"lastContextMenu"] = _lastContextMenu ?: @[];
+  d[@"visible"] = @(_active);
+  d[@"ghostIsKey"] = @(_ghostNSWindow.isKeyWindow);
+  d[@"ghostOnActiveSpace"] = @(_ghostNSWindow.isOnActiveSpace);
+  d[@"ghostBackingScale"] = @(_ghostNSWindow.backingScaleFactor);
+  d[@"hostBackingScale"] = @(_hostView.window.backingScaleFactor);
+  return d;
+}
+
+@end
