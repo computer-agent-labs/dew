@@ -171,6 +171,12 @@ export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" 
        DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA"
 log "fixtures at $FX_URL"
 
+# Short, filesystem-safe directory name for a spec (long globs → prefix + checksum).
+phase_dir() {
+  local clean="${1//[^A-Za-z0-9_-]/_}"
+  if (( ${#clean} > 48 )); then print -r -- "${clean[1,40]}-$(print -rn -- "$1" | cksum | cut -d' ' -f1)"; else print -r -- "$clean"; fi
+}
+
 typeset -a PHASES
 case "$SPEC" in
   relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
@@ -181,7 +187,7 @@ RC=0
 RESULTS=()
 for phase in "${PHASES[@]}"; do
   spec="${phase%:*}"; reset="${phase##*:}"
-  out="$WORK/out-${spec//[^A-Za-z0-9_-]/_}"
+  out="$WORK/out-$(phase_dir "$spec")"
   # Only the app launch holds the GUI lock (shared with other runs via scripts/with-gui-lock.sh).
   "$ROOT/scripts/with-gui-lock.sh" "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
@@ -191,8 +197,8 @@ done
 
 # ---- collect ----
 for phase in "${PHASES[@]}"; do
-  spec="${phase%:*}"; out="$WORK/out-${spec//[^A-Za-z0-9_-]/_}"
-  [[ -d "$out" ]] && rsync -a "$out/" "$DEST/${spec//[^A-Za-z0-9_-]/_}/"
+  spec="${phase%:*}"; out="$WORK/out-$(phase_dir "$spec")"
+  [[ -d "$out" ]] && rsync -a "$out/" "$DEST/$(phase_dir "$spec")/"
 done
 cp "$WORK/fixture-server.log" "$WORK/fixtures.json" "$DEST/" 2>/dev/null
 [[ -f "$WORK/build.log" ]] && cp "$WORK/build.log" "$DEST/"

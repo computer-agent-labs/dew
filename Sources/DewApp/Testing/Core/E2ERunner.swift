@@ -45,8 +45,14 @@ final class E2ERunner {
     let pid = ProcessInfo.processInfo.processIdentifier
     self.outputDirectory = options.e2eOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew-e2e-\(pid)")
     self.fixtures = options.fixturesURL.map { E2EFixtures(baseURL: $0) }
-    try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-    try? "\(pid)\n".write(to: outputDirectory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+    do {
+      try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+      try "\(pid)\n".write(to: outputDirectory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+    } catch {
+      // Nobody could ever read our results: don't run tests headless-and-orphaned.
+      FileHandle.standardError.write(Data("E2E: cannot write to --e2e-output (\(error)); exiting\n".utf8))
+      exit(2)
+    }
   }
 
   func retain(_ o: AnyObject) { retained[ObjectIdentifier(o)] = o }
