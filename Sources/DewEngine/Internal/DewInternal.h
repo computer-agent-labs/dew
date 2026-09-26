@@ -103,6 +103,8 @@ class BrowserPipe {
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
+/// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
+- (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
 - (nullable DewBrowser*)browserForCefIdentifier:(int)identifier;

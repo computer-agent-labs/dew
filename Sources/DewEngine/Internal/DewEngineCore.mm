@@ -239,6 +239,7 @@ static DewEngineCore* g_engine = nil;
   double _quitStartedMs;
   double _quiescentSinceMs;
   BOOL _forcedWindowClose;
+  double _suppressPostInstallTabsUntilMs;
   NSArray<DewExtensionInfo*>* _extensions;
 }
 
@@ -465,11 +466,39 @@ static DewEngineCore* g_engine = nil;
   [self registerBrowser:browser];
   [browser adoptForeignBrowser:cefBrowser];
   dew::Log("adopted unparented browser %d -> handle %ld", cefBrowser->GetIdentifier(), (long)browser.handleIdentifier);
+  if (dew::NowMs() < _suppressPostInstallTabsUntilMs) {
+    // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
+    // bubble (our windows have no toolbar). Dew shows its own confirmation: drop that tab silently.
+    __weak DewEngineCore* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      DewEngineCore* s = weakSelf;
+      if (!s || browser.isClosed) {
+        return;
+      }
+      NSString* url = browser.url.absoluteString ?: @"";
+      CefRefPtr<CefBrowser> cb = browser.cefBrowser;
+      if (cb && cb->GetMainFrame()) {
+        url = dew::ToNS(cb->GetMainFrame()->GetURL()) ?: url;
+      }
+      if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
+          [url hasPrefix:@"chrome-search://"]) {
+        dew::Log("closing Chrome's post-install tab (%s)", url.UTF8String);
+        [browser close:YES];
+        return;
+      }
+      [s.delegate engine:s didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
+    });
+    return;
+  }
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!browser.isClosed) {
       [self.delegate engine:self didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
     }
   });
+}
+
+- (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds {
+  _suppressPostInstallTabsUntilMs = dew::NowMs() + seconds * 1000;
 }
 
 // MARK: User scripts

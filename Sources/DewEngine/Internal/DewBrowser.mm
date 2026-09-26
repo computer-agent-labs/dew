@@ -2456,6 +2456,7 @@ static BOOL DewAXPress(id node);
              }
              if (install) {
                [s2 acceptChromeDialogWithin:20];
+               [s2->_engine suppressPostInstallTabsFor:60];
              }
              NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,
                                                             install ? @"true" : @"false"];
