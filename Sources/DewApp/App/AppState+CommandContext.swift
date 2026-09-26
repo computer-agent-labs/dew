@@ -49,7 +49,12 @@ extension AppState: CommandContext {
 
   // MARK: State: focus & chrome
 
+  /// The web area that is actually first responder in the key main window (`.app` when native UI or the window
+  /// itself has focus); other windows fall back to the workspace's focused pane.
   var focusedArea: FocusArea {
+    if let window = mainWindow, window.isKeyWindow, let responder = window.firstResponder {
+      return webArea(containing: responder) ?? .app
+    }
     switch currentWorkspace?.liveState.focusedOn ?? .primary {
     case .primary: return .primary
     case .secondary: return .secondary
@@ -86,7 +91,8 @@ extension AppState: CommandContext {
   func workspaceTopHits(_ workspaceID: UUID) -> [HistoryEntry] { historyIndex.workspaceTopHits(workspaceID) }
 
   var activeExtensions: [ExtensionSummary] {
-    engine.extensions.installed.filter(\.isEnabled).map { ExtensionSummary(id: $0.id, name: $0.name, hasPopup: $0.hasPopup) }
+    extensions?.activeExtensionSummaries
+      ?? engine.extensions.installed.filter(\.isEnabled).map { ExtensionSummary(id: $0.id, name: $0.name, hasPopup: $0.hasPopup) }
   }
 
   // MARK: Actions: pages
@@ -433,7 +439,8 @@ extension AppState: CommandContext {
     }
   }
 
-  func toggleExtensionPopup(_ extensionID: String) { extensionsUI?.toggleActionPopup(extensionID) }
+  func toggleExtensionPopup(_ extensionID: String) { extensions?.togglePopup(extensionID) }
+  func importUnpackedExtension() { extensions?.loadUnpacked() }
 
   func handlePopup(_ popupID: UUID, action: PopupAction) {
     guard case .popup(let handle, let sourceID) = modals.current else { return }

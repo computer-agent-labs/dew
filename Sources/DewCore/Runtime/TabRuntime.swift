@@ -105,6 +105,7 @@ public final class TabRuntime {
     let handle = engine.createBrowser(config)
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
+    applySiteZoom(to: handle, url: url)
     handle.load(url)
     tab.lastAccessed = tab.lastAccessed ?? Date()
     return handle
@@ -232,12 +233,34 @@ public final class TabRuntime {
     }
   }
 
+  // MARK: Site preferences (zoom)
+
+  /// Site zoom (Settings for <domain> › Zoom, else the default row): Chromium level = log(factor) / log(1.2).
+  func applySiteZoom(to browser: any BrowserHandle, url: URL?) {
+    let factor = library.pagePreference(for: url)?.zoomFactor ?? library.defaultPagePreference.zoomFactor ?? 1
+    let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
+    if abs(browser.state.zoomLevel - level) > 0.0001 { browser.setZoomLevel(level) }
+  }
+
+  /// A site preference changed (nil host = the default row): re-apply zoom to the open pages it covers.
+  public func sitePreferenceDidChange(host: String?) {
+    let target = PagePreference.normalizedHost(host)
+    for (id, browser) in browsers {
+      guard let tab = findTab(id) else { continue }
+      if target == nil || PagePreference.normalizedHost(tab.url?.host()) == target { applySiteZoom(to: browser, url: tab.url) }
+    }
+  }
+
   // MARK: State mirroring
 
   func apply(_ state: BrowserState, to tab: BrowserTab, changed: BrowserState.Fields) {
     let live = tab.liveState
     if changed.contains(.url), let url = state.url, !url.absoluteString.isEmpty, url.absoluteString != "about:blank" || tab.url == nil {
-      if tab.url != url { tab.url = url }
+      if tab.url != url {
+        let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
+        tab.url = url
+        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url) }
+      }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
     if changed.contains(.loading) {
