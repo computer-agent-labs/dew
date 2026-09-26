@@ -297,18 +297,21 @@ const char kColorObserver[] = R"JS((function (report) {
 // resolve to the popup itself. Resolve currentWindow / lastFocusedWindow queries to the Dew tab the popup
 // was opened for (Chrome returns undefined from tabs.getCurrent() in real popups).
 const char kPopupShim[] = R"JS((function (T) {
+  // Hosted extension popups are not attached to a tab: "current window" would be the popup's own window. The engine
+  // makes the target tab's window Chrome's last-focused normal window right before opening the popup, so the target is
+  // resolved once, eagerly, through the real APIs (real Chrome tab/window ids).
   if (typeof chrome === 'undefined' || !chrome.tabs || chrome.tabs.__dewShim) return;
   const tabs = chrome.tabs, wins = chrome.windows;
-  let winId = null;
-  const targetWindow = () => winId !== null ? Promise.resolve(winId)
-      : tabs.get(T).then(t => (winId = t.windowId), () => null);
+  const query = tabs.query.bind(tabs);
+  const getLastFocused = wins && wins.getLastFocused ? wins.getLastFocused.bind(wins) : null;
+  const getWin = wins && wins.get ? wins.get.bind(wins) : null;
+  const target = getLastFocused ? getLastFocused({ windowTypes: ['normal'] }).then(w => w.id, () => null) : Promise.resolve(null);
   const wrap = fn => function (...args) {
     const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
     const p = fn.apply(this, args);
     if (cb) { p.then(r => cb(r), () => cb(undefined)); return undefined; }
     return p;
   };
-  const query = tabs.query.bind(tabs);
   const define = (obj, name, value) => {
     try { Object.defineProperty(obj, name, { value, configurable: true, writable: true }); }
     catch (e) { try { obj[name] = value; } catch (e2) {} }
@@ -316,16 +319,17 @@ const char kPopupShim[] = R"JS((function (T) {
   define(tabs, 'query', wrap(async function (q) {
     q = Object.assign({}, q || {});
     if (q.currentWindow === true || q.lastFocusedWindow === true) {
-      delete q.currentWindow; delete q.lastFocusedWindow;
-      const w = await targetWindow();
-      if (w !== null) q.windowId = w;
+      const w = await target;
+      if (w !== null) { delete q.currentWindow; delete q.lastFocusedWindow; q.windowId = w; }
     }
     return query(q);
   }));
   define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
-  if (wins) {
-    const get = wins.get.bind(wins);
-    const current = wrap(async function (o) { const w = await targetWindow(); return get(w, o || {}); });
+  if (getWin) {
+    const current = wrap(async function (o) {
+      const w = await target;
+      return w !== null ? getWin(w, o || {}) : getLastFocused(o || {});
+    });
     define(wins, 'getCurrent', current);
     define(wins, 'getLastFocused', current);
   }

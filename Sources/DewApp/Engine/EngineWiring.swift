@@ -6,26 +6,10 @@ import DewEngine
 @MainActor
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
-  static let harnessOnlySwitches: Set<String> = ["engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media"]
+  static let harnessOnlySwitches: Set<String> = ["engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
+                                                  "engine-quit-test"]
 
   private static var liveEngine: (any BrowserEngine)?
-  private static var terminating = false
-
-  /// `applicationShouldTerminate` for a live Chromium engine: tears Chromium down with the run loop still running
-  /// (every browser closed and destroyed, then CefShutdown), then replies to AppKit. Quitting without this left Chrome
-  /// `Browser` objects alive into profile teardown (SIGSEGV at quit). Returns `.terminateNow` for the mock engine.
-  static func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let engine = liveEngine else { return .terminateNow }
-    if terminating { return .terminateCancel }  // the pending reply below finishes the quit
-    terminating = true
-    Task { @MainActor in
-      await engine.shutdown()
-      liveEngine = nil
-      sender.reply(toApplicationShouldTerminate: true)
-    }
-    return .terminateLater
-  }
-
   static func makeEngine(_ options: LaunchOptions) -> any BrowserEngine {
     if options.mockEngine { return MockBrowserEngine() }
     var switches = options.passthroughSwitches.filter { !harnessOnlySwitches.contains($0.key) }
@@ -46,13 +30,15 @@ enum EngineWiring {
       extraSwitches: switches,
       sandboxed: options.passthroughSwitches["no-sandbox-helpers"] == nil)
     if let engine = DewEngineBootstrap.start(options: engineOptions) {
-      // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit.
+      // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
+      // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
       liveEngine = engine
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
           if let e = EngineWiring.liveEngine { DewEngineBootstrap.shutdownNow(e) }
         }
       }
+      if case let .some(.some(spec)) = options.passthroughSwitches["engine-quit-test"] { scheduleQuitTest(spec, output: options.e2eOutput) }
       return engine
     }
     let reason = DewEngineBootstrap.lastStartFailure ?? "unknown"
@@ -60,5 +46,23 @@ enum EngineWiring {
     // CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED: another instance owns this profile and was notified.
     if DewEngineBootstrap.lastExitCode == 24 { exit(0) }
     return MockBrowserEngine()
+  }
+
+  /// `--engine-quit-test=<url>|<url>…`: opens the URLs as app tabs (the app's own URL handling), waits, then quits
+  /// through `NSApp.terminate` — the real quit path (app delegate → engine.shutdown / willTerminate safety net).
+  /// Tests/Fixtures/engine/run-quit-test.sh checks that no crash report was written for this pid.
+  private static func scheduleQuitTest(_ spec: String, output: URL?) {
+    let urls = spec.split(separator: "|").compactMap { URL(string: String($0)) }
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 4_000_000_000)
+      if let output { try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8) }
+      NSApp.delegate?.application?(NSApp, open: urls)
+      try? await Task.sleep(nanoseconds: 6_000_000_000)
+      if let output, let e = liveEngine {
+        let d = DewEngineBootstrap.diagnostics(e)
+        try? "browsers=\(d["browsers"] ?? "?") ghosts=\(d["ghostWindows"] ?? "?")".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
+      }
+      NSApp.terminate(nil)
+    }
   }
 }

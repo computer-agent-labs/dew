@@ -131,6 +131,9 @@ NSInteger DewGhostWindowCount(void);
 
 // MARK: - Browser internals
 
+/// Internal browsers are created Alloy-style unless that failed once (then Chrome style; see DewExtensions.mm).
+extern BOOL DewInternalBrowsersUseAlloy;
+
 @interface DewBrowser ()
 - (instancetype)initWithEngine:(DewEngineCore*)engine
                    profileKind:(DewProfileKind)kind
@@ -152,6 +155,8 @@ NSInteger DewGhostWindowCount(void);
 @property(nonatomic, readonly, weak) DewEngineCore* engine;
 @property(nonatomic, readonly) NSColor* backgroundColor;
 @property(nonatomic) NSInteger extensionTargetTabId;  // hosted extension popup target
+/// Makes this browser's window Chrome's last-active one (extension "current window") without AppKit key changes.
+- (void)makeChromeLastActive;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
 
 // Called by dew::Client (UI thread).

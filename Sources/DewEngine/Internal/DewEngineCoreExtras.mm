@@ -202,7 +202,7 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
   __block void (^poll)(void);
   void (^pollBlock)(void) = ^{
     DewEngineCore* s = weakSelf;
-    if (!s) {
+    if (!s || s.isShutDown) {  // idempotent: a second caller (or the willTerminate safety net) already finished
       completion();
       poll = nil;
       return;

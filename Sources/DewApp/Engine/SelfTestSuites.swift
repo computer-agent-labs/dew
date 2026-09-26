@@ -607,8 +607,10 @@ extension SelfTestRunner {
     return obj
   }
 
-  func lastFocusedTabID(_ probe: [String: Any]?) -> Int? {
-    ((probe?["lastFocused"] as? [[String: Any]])?.first?["id"] as? Int)
+  /// URL of the extension API's `tabs.query({active, lastFocusedWindow})` result. Chrome's tab ids are SessionIDs,
+  /// not our BrowserIDs, so tabs are told apart by URL.
+  func lastFocusedTabURL(_ probe: [String: Any]?) -> String? {
+    ((probe?["lastFocused"] as? [[String: Any]])?.first?["url"] as? String)
   }
 
   func suiteExtensions() async {
@@ -645,9 +647,9 @@ extension SelfTestRunner {
       harness.selectTab(tab)
       await sleepSeconds(0.2)
       let p = await probeFromPage(tab.handle)
-      let got = lastFocusedTabID(p)
-      r1.append("shown=\(tab.handle.id.rawValue) lastFocused=\(got.map(String.init) ?? "nil") other=\(other.handle.id.rawValue)")
-      if got != tab.handle.id.rawValue { r1ok = false }
+      let got = lastFocusedTabURL(p)
+      r1.append("shown=\(tab.handle.state.url?.lastPathComponent ?? "?") lastFocused=\(got.map { URL(string: $0)?.lastPathComponent ?? $0 } ?? "nil") other=\(other.handle.state.url?.lastPathComponent ?? "?")")
+      if got == nil || got != tab.handle.state.url?.absoluteString { r1ok = false }
     }
     let ghostKeys = DewEngineBootstrap.diagnostics(engine)["unintendedGhostKeyCount"] as? Int ?? -1
     check("R1-lastFocused-follows-activate", r1ok, r1.joined(separator: "; "))
@@ -668,12 +670,14 @@ extension SelfTestRunner {
       p.setVisible(true)
       let popupAttr = await evalWait(a.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 8)
       let popupJSON = await eval(a.handle, "document.documentElement.getAttribute('data-dewprobe-popup')")
-      var curID: Int?
+      var curURL: String?, winType: String?
       if let s = popupJSON, let outer = try? JSONSerialization.jsonObject(with: Data(s.utf8), options: .fragmentsAllowed) as? String,
          let obj = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] {
-        curID = (obj["cur"] as? [[String: Any]])?.first?["id"] as? Int
+        curURL = (obj["cur"] as? [[String: Any]])?.first?["url"] as? String
+        winType = (obj["currentWindow"] as? [String: Any])?["type"] as? String
       }
-      check("hosted-popup-active-tab-shim", popupAttr == "true" && curID == a.handle.id.rawValue, "cur=\(curID.map(String.init) ?? "nil") target=\(a.handle.id.rawValue) raw=\(popupJSON ?? "nil")")
+      check("hosted-popup-active-tab-shim", popupAttr == "true" && curURL == a.handle.state.url?.absoluteString && winType == "normal",
+            "cur=\(curURL ?? "nil") window=\(winType ?? "nil") target=\(a.handle.state.url?.absoluteString ?? "nil") raw=\(popupJSON ?? "nil")")
       let sized = await waitUntil(4) { p.state.preferredContentSize != nil }
       check("hosted-popup-preferred-size", sized, "size=\(String(describing: p.state.preferredContentSize))")
       _ = capture("popup", window: pw)

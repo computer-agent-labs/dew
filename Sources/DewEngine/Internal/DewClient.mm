@@ -1101,6 +1101,14 @@ cef_chrome_toolbar_type_t BrowserViewDelegate::GetChromeToolbarType(CefRefPtr<Ce
   return engine.settings.chromeToolbar ? CEF_CTT_LOCATION : CEF_CTT_NONE;
 }
 
+cef_runtime_style_t BrowserViewDelegate::GetBrowserRuntimeStyle() {
+  DewBrowser* b = browser_;
+  if (b && b.isInternal && DewInternalBrowsersUseAlloy) {
+    return CEF_RUNTIME_STYLE_ALLOY;
+  }
+  return CEF_RUNTIME_STYLE_CHROME;
+}
+
 // MARK: - GhostWindowDelegate
 
 GhostWindowDelegate::GhostWindowDelegate(DewBrowser* browser, CefRefPtr<CefBrowserView> browser_view, CefRect initial_bounds)

@@ -14,7 +14,7 @@ while kill -0 $pid 2>/dev/null; do
   sleep 1; t=$((t+1))
   if (( t > ${SELFTEST_TIMEOUT:-600} )); then
     echo "TIMEOUT after ${t}s" >&2
-    pkill -f "$APP/Contents/MacOS/Dew --use-mock-keychain.*--user-data-dir=$DATA" 2>/dev/null
+    "$ROOT/scripts/kill-dev-app.sh"
     sleep 2
     break
   fi

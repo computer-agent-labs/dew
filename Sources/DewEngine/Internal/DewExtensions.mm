@@ -18,6 +18,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* g_manifests = nil;  // id 
 static NSMutableDictionary<NSString*, NSString*>* g_paths = nil;          // id -> directory
 static DewBrowser* g_manager = nil;
 static BOOL g_managerReady = NO;
+BOOL DewInternalBrowsersUseAlloy = YES;
 static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
 
 @implementation DewEngineCore (Extensions)
@@ -42,6 +43,10 @@ static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
   if (g_manager && !g_manager.isClosed) {
     return;  // already starting
   }
+  [self startManagementPage];
+}
+
+- (void)startManagementPage {
   g_managerReady = NO;
   g_manager = [[DewBrowser alloc] initWithEngine:self
                                     profileKind:DewProfileKindShared
@@ -68,6 +73,18 @@ static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
                          g_managerReady = YES;
                          [s installManagementObserver];
                          [s flushWaiters:YES];
+                         return;
+                       }
+                       if (attempt == 30 && DewInternalBrowsersUseAlloy && g_manager && !g_manager.isClosed &&
+                           !getenv("DEW_ENGINE_MANAGER_ALLOY_ONLY")) {
+                         // Alloy-style page without the extension WebUI APIs: fall back to a Chrome-style page.
+                         Log("extensions: management page not ready as Alloy style (%s); retrying Chrome style",
+                             error.UTF8String ?: json.UTF8String ?: "");
+                         DewInternalBrowsersUseAlloy = NO;
+                         DewBrowser* old = g_manager;
+                         g_manager = nil;
+                         [old close:YES];
+                         [s startManagementPage];
                          return;
                        }
                        if (attempt > 80) {
@@ -450,6 +467,8 @@ static NSString* JSString(NSString* s) {
                                                   active:YES
                                                 internal:NO];
     popup.extensionTargetTabId = tab.cefIdentifier;
+    // The popup's shim resolves "current window" to Chrome's last-focused normal window: make it the target's.
+    [tab makeChromeLastActive];
     [s registerBrowser:popup];
     CefRefPtr<CefDictionaryValue> extra = [s makeExtraInfo];
     if (!extra) {
