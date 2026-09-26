@@ -224,10 +224,18 @@ struct CommandModalContent: View {
       BackendStubModalView(title: "An update was found!", icon: .symbol("🙌"))
 
     case .chooseDefaultAdBlocker:
-      BackendStubModalView(title: "Choose an ad blocker", icon: .symbol("shield.checkerboard"), reason: .extensionRuntime)
+      if let extensions = system.extensions {
+        ExtensionDefaultChooserView(system: extensions, kind: .adBlocker)
+      } else {
+        BackendStubModalView(title: "Choose an ad blocker", icon: .symbol("shield.checkerboard"), reason: .extensionRuntime)
+      }
 
     case .chooseDefaultPasswordManager:
-      BackendStubModalView(title: "Choose a password manager", icon: .symbol("key.fill"), reason: .extensionRuntime)
+      if let extensions = system.extensions {
+        ExtensionDefaultChooserView(system: extensions, kind: .passwordManager)
+      } else {
+        BackendStubModalView(title: "Choose a password manager", icon: .symbol("key.fill"), reason: .extensionRuntime)
+      }
 
     case .openOtherApp(_, _, let appName):
       BackendStubModalView(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), reason: .notPorted)

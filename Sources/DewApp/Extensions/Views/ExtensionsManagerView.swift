@@ -242,7 +242,9 @@ struct ExtensionsManagerView: View {
       switch target {
       case .global: model.move(id, to: .global, from: workspace)
       case .workspace: model.move(id, to: .workspace(workspace), from: workspace)
-      case .disabled: model.move(id, to: .disabled, from: workspace)
+      case .disabled:
+        system.disable(id)
+        return
       }
       Task { await model.syncChromeEnabledState(for: workspace) }
     }
@@ -381,12 +383,9 @@ struct ExtensionTileMenu: View {
     }
     Divider()
     if enabled {
-      Button("Disable") {
-        model.move(info.id, to: .disabled, from: workspaceID)
-        Task { await model.syncChromeEnabledState(for: workspaceID) }
-      }
+      Button("Disable") { system.disable(info.id) }
     }
-    Button("Uninstall") { Task { await model.uninstall(info.id) } }
+    Button("Uninstall") { system.uninstall(info.id) }
     Divider()
     Button("Check for updates") {
       Task {
@@ -480,7 +479,7 @@ struct ExtensionsStoreGrid: View {
         .smoothCornerRadius(5)
         .contentShape(Rectangle())
         .onTapGesture {
-          if installed { Task { await system.model.uninstall(entry.id) } } else { openDetail() }
+          if installed { system.uninstall(entry.id) } else { openDetail() }
         }
         .cmdHover { hovered = $0 }
         Button(action: openDetail) { Image(systemName: "info.circle.fill").foregroundColor(.secondary) }

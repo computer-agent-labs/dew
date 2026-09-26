@@ -162,11 +162,26 @@ struct CustomizePreferencesView: View {
         }
       }
     case .passwordManager:
-      // Extension password managers need the extension runtime: only the built-in keychain is offered.
-      return [Choice(id: "dew", icon: .symbol("key.icloud.fill"), title: "Dew Keychain",
-                     help: "Dew uses Apple’s iCloud Keychain to safely store passwords across your devices.", selected: true) {}]
+      guard let extensions = env.extensions as? ExtensionsSystem else {
+        return [Choice(id: "dew", icon: .symbol("key.icloud.fill"), title: "Dew Keychain",
+                       help: "Dew uses Apple’s iCloud Keychain to safely store passwords across your devices.", selected: true) {}]
+      }
+      let current = extensions.currentPasswordManager
+      return extensions.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }.map { choice in
+        Choice(id: choice.id, icon: choice.icon, title: choice.title, help: choice.help, selected: choice.id == current) {
+          extensions.setDefaultPasswordManager(choice.id)
+        }
+      }
     case .adBlocker:
-      return [Choice(id: "dew", icon: .symbol("shield.checkerboard"), title: "Dew Ad Blocker", selected: true) {}]
+      guard let extensions = env.extensions as? ExtensionsSystem else {
+        return [Choice(id: "dew", icon: .symbol("shield.checkerboard"), title: "Dew Ad Blocker", selected: true) {}]
+      }
+      let current = extensions.currentAdBlocker
+      return extensions.adBlockerChoices.map { choice in
+        Choice(id: choice.id, icon: choice.icon, title: choice.title, help: choice.help, selected: choice.id == current) {
+          extensions.setDefaultAdBlocker(choice.id)
+        }
+      }
     }
   }
 

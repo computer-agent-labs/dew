@@ -10,6 +10,8 @@ public protocol ExtensionCommandHandling: AnyObject {
   func importUnpackedExtension()
   /// The command system's modal changed (a centered popup replaced by another modal must close).
   func modalDidChange(from oldValue: Modal?, to newValue: Modal?)
+  /// The default password manager when it is an active extension (P opens its popup).
+  var defaultPasswordManagerExtensionID: String? { get }
 }
 
 public extension CommandEnvironment {
