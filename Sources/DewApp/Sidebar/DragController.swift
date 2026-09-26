@@ -3,8 +3,8 @@ import os
 import DewCore
 import SwiftUI
 
-/// The sidebar's custom drag engine (ported rules): a SwiftUI `DragGesture` (10 pt) only STARTS
-/// the drag; tracking then comes from a local `NSEvent` monitor (`leftMouseDragged` / `leftMouseUp` / Esc) so it
+/// The sidebar's custom drag engine: the row's own 10 pt drag only STARTS the drag;
+/// tracking then comes from a local `NSEvent` monitor (`leftMouseDragged` / `leftMouseUp`) so it
 /// survives row re-creation and continues outside the window. The model is not mutated until mouse-up; the list
 /// renders the projection. Hit-testing: `NSTableView.row(at:)` for rows (O(log n)) + a small frame registry
 /// (workspace tiles, "+", split-screen target). The preview is a borderless non-activating `NSPanel` at
@@ -61,7 +61,9 @@ final class DragController {
   private func installMonitor() {
     if !cursorPushed { NSCursor.closedHand.push(); cursorPushed = true }
     guard monitor == nil else { return }
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
+    // No Esc-cancel: while the button is held AppKit's mouse tracking loop only dequeues mouse
+    // events, so a key press can't reach any monitor until mouse-up anyway.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
       nonisolated(unsafe) let event = event
       let consumed = MainActor.assumeIsolated { self?.process(event) ?? false }
       return consumed ? nil : event
@@ -82,9 +84,6 @@ final class DragController {
       lastMouseUpNumber = event.eventNumber
       handleMouseUp(event)
       return false
-    case .keyDown where event.keyCode == 53: // Esc cancels (safe improvement)
-      finish()
-      return true
     default:
       return false
     }

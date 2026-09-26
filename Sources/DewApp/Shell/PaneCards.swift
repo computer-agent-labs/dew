@@ -121,6 +121,8 @@ struct BrowserHostView: NSViewRepresentable {
   let runtime: TabRuntime
   let contentFrame: CGRect
   let cornerRadius: CGFloat
+  /// The mini-window's host: the only one that shows a popped-out page (the main pane never re-claims it).
+  var isMiniWindow = false
 
   func makeNSView(context: Context) -> BrowserContainerView {
     BrowserContainerView()
@@ -128,15 +130,20 @@ struct BrowserHostView: NSViewRepresentable {
 
   func updateNSView(_ view: BrowserContainerView, context: Context) {
     view.layer?.cornerRadius = cornerRadius
+    if tab.liveState.miniWindowID != nil && !isMiniWindow {
+      view.show(nil, frame: contentFrame)
+      return
+    }
     if let browser = runtime.browser(for: tab) {
       view.show(browser.view, frame: contentFrame)
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
       let runtime = self.runtime, tab = self.tab, frame = contentFrame
+      let isMiniWindow = self.isMiniWindow
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
-          guard let b = runtime.ensureBrowser(for: tab) else { return }
+          guard let b = runtime.ensureBrowser(for: tab), tab.liveState.miniWindowID == nil || isMiniWindow else { return }
           view.show(b.view, frame: frame)
         }
       }

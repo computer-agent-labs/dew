@@ -13,13 +13,20 @@ public actor PersistenceWriter {
   private let database: AppDatabase
   public private(set) var appliedBatches = 0
   public private(set) var lastError: String?
+  /// Highest batch sequence already written by a synchronous flush (quit): older batches still queued here are
+  /// skipped so they can never overwrite newer rows. Read/written only inside serialized database writes.
+  nonisolated let fence = WriteFence()
 
   public init(database: AppDatabase) { self.database = database }
 
-  public func apply(_ batch: ChangeBatch) {
+  public func apply(_ batch: ChangeBatch, sequence: Int = .max) {
     guard !batch.isEmpty else { return }
     do {
-      try database.writer.write { db in try batch.apply(db) }
+      let fence = self.fence
+      try database.writer.write { db in
+        guard sequence > fence.flushedThrough else { return }
+        try batch.apply(db)
+      }
       appliedBatches += 1
     } catch {
       lastError = String(describing: error)
@@ -29,6 +36,17 @@ public actor PersistenceWriter {
 
   /// Returns once every previously enqueued batch has been applied.
   public func drain() {}
+}
+
+/// Sequence fence shared by the write-behind actor and the synchronous quit flush (both only touch it inside
+/// GRDB's serialized write closures, the lock just makes that explicit to the compiler).
+public final class WriteFence: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = 0
+  public var flushedThrough: Int {
+    get { lock.lock(); defer { lock.unlock() }; return value }
+    set { lock.lock(); value = max(value, newValue); lock.unlock() }
+  }
 }
 
 /// Loads the workspace/tab graph at launch and persists model changes write-behind.
@@ -47,6 +65,9 @@ public final class SessionStore {
   private var pendingFlush: Task<Void, Never>?
   private var lastWrite: Task<Void, Never>?
   public private(set) var flushCount = 0
+  /// Batches handed to the writer and not yet confirmed written (the quit flush re-applies them first).
+  private var inFlight: [(sequence: Int, batch: ChangeBatch)] = []
+  private var sequence = 0
 
   public init(database: AppDatabase, library: BrowserLibrary) {
     self.database = database
@@ -79,11 +100,15 @@ public final class SessionStore {
     let batch = makeBatch()
     guard !batch.isEmpty else { return lastWrite }
     flushCount += 1
+    sequence += 1
+    let seq = sequence
+    inFlight.append((seq, batch))
     let writer = self.writer
     let previous = lastWrite
-    let task = Task.detached(priority: .utility) {
+    let task = Task.detached(priority: .utility) { [weak self] in
       await previous?.value
-      await writer.apply(batch)
+      await writer.apply(batch, sequence: seq)
+      await MainActor.run { self?.inFlight.removeAll { $0.sequence <= seq } }
     }
     lastWrite = task
     return task
@@ -96,12 +121,23 @@ public final class SessionStore {
   }
 
   /// Writes everything now on the calling thread (app termination).
+  /// Batches still queued on the writer are re-applied first, in order (idempotent upserts/deletes; a write already
+  /// running finishes before ours — GRDB serializes writes), and the fence makes the writer skip them afterwards.
   public func flushSynchronously() {
     pendingFlush?.cancel()
     pendingFlush = nil
     let batch = makeBatch()
-    guard !batch.isEmpty else { return }
-    try? database.writer.write { db in try batch.apply(db) }
+    let queued = inFlight
+    guard !batch.isEmpty || !queued.isEmpty else { return }
+    sequence += 1
+    let last = sequence
+    let fence = writer.fence
+    try? database.writer.write { db in
+      for item in queued where item.sequence > fence.flushedThrough { try item.batch.apply(db) }
+      try batch.apply(db)
+      fence.flushedThrough = last
+    }
+    inFlight = []
   }
 
   // MARK: Snapshot

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import DewCore
 import SwiftUI
 
@@ -28,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
     do {
-      let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: "com.dewbrowser.macos.profile.\(abs($0.path.hashValue))") } ?? .standard
+      let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
       let app = try AppState(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
       appState = app
       let commands = installCommandSystem(app: app)
@@ -81,6 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menu.install()
     menuBar = menu
     return commands
+  }
+
+  /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).
+  static func defaultsSuiteName(forProfile directory: URL) -> String {
+    let digest = SHA256.hash(data: Data(directory.standardizedFileURL.path.utf8))
+    return "com.dewbrowser.macos.profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

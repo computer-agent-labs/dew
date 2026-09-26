@@ -181,7 +181,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.capture(w, "split-drop")
       }
 
-      s.test("drag: releasing over no target or pressing Esc cancels without changes", requires: shell) { ctx in
+      s.test("drag: releasing over no target cancels without changes; Esc doesn't cancel (old behaviour)", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Cancel", tree: [("1", []), ("2", []), ("3", [])])
         let (ws, ids) = (t.ws, t.order)
@@ -200,14 +200,20 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.press(.escape, in: w)
         let ended = await ctx.poll(timeout: 1.5) { d.e2eDragProjection() == nil }
         let releaseAt = ctx.elapsedMs
+        // Back over the source row before releasing: the drop lands in the original slot.
+        await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.2)
+        await g.hover(0.1)
         await g.release()
         await E2EInput.settle(0.2)
         if let escMonitor { NSEvent.removeMonitor(escMonitor) }
         ctx.log("Esc keyDown reached local monitors at \(escSeenAt.map { String(format: "%.0f ms", $0) } ?? "never"); mouse released at \(String(format: "%.0f ms", releaseAt))")
-        ctx.expect(ended, "Esc during a drag cancels it",
-                   escSeenAt.map { $0 > releaseAt ? "Esc was only dequeued after mouse-up — a mouse tracking loop holds key events during the drag" : "Esc reached monitors but the drag continued" } ?? "Esc never reached local monitors")
+        // Old-app behaviour: Esc does not cancel a
+        // drag — AppKit's mouse tracking loop holds key events until mouse-up.
+        ctx.expect(!ended, "Esc during a drag does not cancel it",
+                   "drag ended on Esc (Esc seen at \(escSeenAt.map { String(format: "%.0f ms", $0) } ?? "never"))")
         try await ctx.waitUntil("drag ended after release", timeout: 2) { d.e2eDragProjection() == nil }
-        ctx.expectEqual(ctx.order(d, ws), before, "Esc: order unchanged")
+        ctx.expectEqual(ctx.order(d, ws), before, "released on its own slot after Esc: order unchanged")
+        _ = releaseAt
         // Release over the page content (not a drop target; split target avoided by using the top bar area).
         let src2 = try ctx.unwrap(await ctx.rowFrame(d, ids[0]), "row 1 again")
         g = await E2EDragGesture.begin(at: NSPoint(x: src2.minX + src2.width * 0.3, y: src2.midY), in: w)

@@ -12,6 +12,22 @@ final class SessionStoreTests: XCTestCase {
     return (store, library, db)
   }
 
+  /// Quit while a write-behind batch is still queued: the synchronous flush includes it, and the queued (older)
+  /// batch can't overwrite the newer rows when the writer gets to it afterwards.
+  func testFlushSynchronouslyCoversQueuedBatchAndFencesIt() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let tab = Fixture.tab("https://a.com", title: "A", in: ws)
+    let queued = store.flush()          // batch 1 (title A) handed to the writer, not awaited
+    tab.title = "B"
+    store.flushSynchronously()          // batch 1 + batch 2 (title B), fence = 2
+    let afterSync = try await db.writer.read { db in try String.fetchOne(db, sql: "SELECT title FROM tab") }
+    XCTAssertEqual(afterSync, "B")
+    await queued?.value                 // the writer's (stale) batch 1 runs now or already ran
+    let final = try await db.writer.read { db in try String.fetchOne(db, sql: "SELECT title FROM tab") }
+    XCTAssertEqual(final, "B", "queued older batch skipped by the fence")
+  }
+
   func testRoundTripRestoresOrderTreeAndPointers() async throws {
     let (store, library, db) = try makeStore()
     let work = Fixture.workspace("Work", in: library)
