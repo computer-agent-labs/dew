@@ -20,6 +20,10 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
 
 @implementation DewEngineCore (Extras)
 
++ (BOOL)isGhostWindow:(NSWindow*)window {
+  return DewIsGhostWindow(window);
+}
+
 + (NSInteger)unintendedGhostKeyCount {
   return DewUnintendedGhostKeyCount();
 }

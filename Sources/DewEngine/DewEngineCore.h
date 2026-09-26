@@ -47,6 +47,8 @@ NS_SWIFT_UI_ACTOR
 + (nullable DewEngineCore*)sharedIfStarted;
 /// Times a ghost window became key outside -[DewBrowser activate] (must stay 0).
 + (NSInteger)unintendedGhostKeyCount;
+/// YES for the engine's hidden ghost windows (never meant to be key or visible).
++ (BOOL)isGhostWindow:(NSWindow*)window;
 
 - (instancetype)init NS_UNAVAILABLE;
 

@@ -128,6 +128,7 @@ class BrowserPipe {
 /// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
 NSInteger DewUnintendedGhostKeyCount(void);
 NSInteger DewGhostWindowCount(void);
+BOOL DewIsGhostWindow(NSWindow* window);
 
 // MARK: - Browser internals
 

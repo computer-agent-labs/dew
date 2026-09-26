@@ -87,6 +87,9 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
   }
 
+  /// The engine's hidden ghost windows (tests: a ghost must never become key).
+  @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
+
   /// Cookies Chromium would send to `url` in the shared profile (tests / diagnostics).
   @MainActor public static func cookies(_ engine: any BrowserEngine, for url: URL) async -> [HTTPCookie] {
     guard let e = engine as? CEFBrowserEngine else { return [] }

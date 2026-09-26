@@ -10,6 +10,7 @@ enum EngineWiring {
                                                   "engine-quit-test"]
 
   private static var liveEngine: (any BrowserEngine)?
+  private static let introspection = EngineIntrospection()
   static func makeEngine(_ options: LaunchOptions) -> any BrowserEngine {
     if options.mockEngine { return MockBrowserEngine() }
     var switches = options.passthroughSwitches.filter { !harnessOnlySwitches.contains($0.key) }
@@ -33,6 +34,8 @@ enum EngineWiring {
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
       liveEngine = engine
+      introspection.engine = engine
+      E2EDrivers.engineIntrospection = introspection
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
           if let e = EngineWiring.liveEngine { DewEngineBootstrap.shutdownNow(e) }
@@ -64,5 +67,16 @@ enum EngineWiring {
       }
       NSApp.terminate(nil)
     }
+  }
+}
+
+/// Exact engine-window identification for the E2E runner (E2EDrivers.engineIntrospection).
+@MainActor
+final class EngineIntrospection: E2EEngineIntrospecting {
+  var engine: (any BrowserEngine)?
+  func isEngineOwnedWindow(_ window: NSWindow) -> Bool { DewEngineBootstrap.isGhostWindow(window) }
+  var ghostWindowCount: Int {
+    guard let engine else { return 0 }
+    return DewEngineBootstrap.diagnostics(engine)["liveGhostCefWindows"] as? Int ?? 0
   }
 }

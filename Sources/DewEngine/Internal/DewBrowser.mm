@@ -226,6 +226,10 @@ NSInteger DewUnintendedGhostKeyCount() {
   return g_unintendedGhostKeyCount;
 }
 
+BOOL DewIsGhostWindow(NSWindow* window) {
+  return window && IsGhost(window);
+}
+
 NSInteger DewGhostWindowCount() {
   NSInteger n = 0;
   for (NSWindow* w in NSApp.windows) {
@@ -741,8 +745,19 @@ struct PendingPopup {
   objc_setAssociatedObject(w, kGhostMarkerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   InstallGhostWindowHooks(w.class);
   if (w.isKeyWindow) {
-    // Chromium activated the window before we could configure it (e.g. adopted Chrome-UI windows).
-    [NSApp.mainWindow makeKeyWindow];
+    // Chromium activated the window before we could configure it (e.g. adopted Chrome-UI windows): hand key
+    // status to the frontmost real window.
+    NSWindow* target = NSApp.mainWindow;
+    if (!target || IsGhost(target) || target == w) {
+      target = nil;
+      for (NSWindow* o in NSApp.orderedWindows) {
+        if (o != w && o.isVisible && !IsGhost(o) && o.canBecomeKeyWindow) {
+          target = o;
+          break;
+        }
+      }
+    }
+    [target makeKeyWindow];
   }
   w.alphaValue = 0.0;
   w.ignoresMouseEvents = YES;
