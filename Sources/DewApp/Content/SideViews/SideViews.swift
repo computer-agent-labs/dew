@@ -339,7 +339,6 @@ struct MiniWindowHeaderView: View {
   let onClose: () -> Void
 
   @Environment(AppState.self) private var app
-  @State private var showWorkspaceTitle = false
   @State private var hoveringDone = false
 
   var body: some View {
