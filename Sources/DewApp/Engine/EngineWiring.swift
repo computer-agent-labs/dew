@@ -22,13 +22,6 @@ enum EngineWiring {
         switches["use-fake-device-for-media-stream"] = .some(nil)
       }
     }
-    if switches["use-fake-device-for-media-stream"] != nil {
-      // Chromium's fake capture devices + the out-of-process audio service stall every audio stream start for 2×10 s
-      // ("Output device authorization timed out"); with the audio service in the browser process the same flags start
-      // capture in <5 s and output in ~10 ms. Fake devices are a test-only configuration.
-      let existing: String? = switches["disable-features"] ?? nil
-      switches["disable-features"] = .some([existing, "AudioServiceOutOfProcess"].compactMap { $0 }.joined(separator: ","))
-    }
     let engineOptions = EngineOptions(
       userDataDirectory: options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true),
       useMockKeychain: options.useMockKeychain,
