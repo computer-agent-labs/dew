@@ -1,0 +1,109 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// Find-in-page bar. The shell places
+/// it above the page content and slides it in from the top; this view owns its own `palette.titleBar` background
+/// and the right-aligned field/count/step/Done row.
+struct FindBarView: View {
+  let tab: BrowserTab
+
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @FocusState private var isFocused: Bool
+  @State private var pendingFind: Task<Void, Never>?
+
+  private var browser: (any BrowserHandle)? { app.runtime.browser(for: tab) }
+
+  private var queryBinding: Binding<String> {
+    Binding(
+      get: { tab.liveState.findQuery },
+      set: { newValue in
+        tab.liveState.findQuery = newValue
+        scheduleFind()
+      })
+  }
+
+  var body: some View {
+    HStack(spacing: 0) {
+      Spacer(minLength: 0)
+
+      HStack(alignment: .firstTextBaseline, spacing: 5) {
+        if let label = FindInPageCopy.matchLabel(for: tab.liveState.findResult) {
+          Text(label)
+            .font(.system(size: 10, weight: .light))
+            .foregroundStyle(.secondary)
+            .padding(.trailing, 20)
+        }
+
+        TextField("Search", text: queryBinding)
+          .textFieldStyle(.roundedBorder)
+          .frame(minWidth: 0, maxWidth: 200)
+          .focused($isFocused)
+          .onSubmit {
+            guard tab.liveState.findResult != nil else { return }
+            step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
+          }
+          .accessibilityIdentifier("findBar.field")
+
+        if let result = tab.liveState.findResult {
+          let canStep = FindInPageCopy.canStep(result)
+          HStack(spacing: 0) {
+            Button { step(forward: false) } label: {
+              Image(systemName: "chevron.left").frame(width: 25, height: 30)
+            }
+            .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
+            .disabled(!canStep)
+            .accessibilityIdentifier("findBar.previous")
+
+            Divider().padding(.vertical, 5).opacity(0.5)
+
+            Button { step(forward: true) } label: {
+              Image(systemName: "chevron.right").frame(width: 25, height: 30)
+            }
+            .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
+            .disabled(!canStep)
+            .accessibilityIdentifier("findBar.next")
+          }
+          .frame(height: 30)
+        }
+
+        ContentNavigationButton(title: "Done", style: .cancel, inModal: true, action: done)
+          .frame(width: 60)
+          .accessibilityIdentifier("findBar.done")
+      }
+      .padding(.trailing, 10)
+      .padding(.vertical, 10)
+    }
+    .background(palette.titleBar)
+    .onExitCommand(perform: done)
+    .onAppear { isFocused = true }
+    .accessibilityIdentifier("findBar")
+  }
+
+  private func step(forward: Bool) {
+    browser?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
+  }
+
+  private func done() {
+    browser?.stopFinding(clearSelection: true)
+    tab.liveState.isFinding = false
+  }
+
+  /// 0.2 s cancellable debounce before re-running the search from the top.
+  private func scheduleFind() {
+    pendingFind?.cancel()
+    let query = tab.liveState.findQuery
+    pendingFind = Task { @MainActor in
+      do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+      writeFindPasteboard(query)
+      browser?.find(query, forward: true, matchCase: false, findNext: false)
+    }
+  }
+
+  private func writeFindPasteboard(_ query: String) {
+    let pasteboard = NSPasteboard(name: .find)
+    pasteboard.clearContents()
+    pasteboard.setString(query, forType: .string)
+  }
+}
