@@ -451,6 +451,11 @@ struct PendingPopup {
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
   NSArray<NSString*>* _lastContextMenu;
+  void (^_devToolsEventHandler)(NSString*, NSString*);
+  NSString* _pendingFileChooserPath;
+  BOOL _autoResize;
+  NSEdgeInsets _insets;  // web contents inset within the ghost window (Chrome-UI windows adopted from Chrome)
+  NSSize _autoResizeMin, _autoResizeMax;
   NSString* _contextAutoSelect;
   BOOL _contextAutoSelectArmed;
 }
@@ -675,6 +680,15 @@ struct PendingPopup {
   NSWindow* w = handle.window;
   Log("adoptForeignBrowser: window=%s", w ? NSStringFromClass(w.class).UTF8String : "nil");
   if (w) {
+    NSView* wcv = FindSubviewOfClass(w.contentView, @"WebContentsViewCocoa", 0);
+    if (wcv) {
+      NSRect content = [w.contentView convertRect:w.contentView.bounds toView:nil];
+      NSRect web = [wcv convertRect:wcv.bounds toView:nil];
+      _insets = NSEdgeInsetsMake(MAX(0, NSMaxY(content) - NSMaxY(web)), MAX(0, NSMinX(web) - NSMinX(content)),
+                                 MAX(0, NSMinY(web) - NSMinY(content)), MAX(0, NSMaxX(content) - NSMaxX(web)));
+      Log("adoptForeignBrowser: web contents insets t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left, _insets.bottom,
+          _insets.right);
+    }
     [self configureGhostNSWindow:w];
     [self tryReparent];
   }
@@ -776,7 +790,9 @@ struct PendingPopup {
     }
     NSRect frame = wcv.frame;
     [wcv removeFromSuperview];
-    wcv.frame = NSMakeRect(0, 0, _container.bounds.size.width, _container.bounds.size.height);
+    NSSize cs = _container.bounds.size;
+    wcv.frame = NSMakeRect(_insets.left, _insets.bottom, cs.width - _insets.left - _insets.right,
+                           cs.height - _insets.top - _insets.bottom);
     (void)frame;
     [_container addSubview:wcv positioned:NSWindowAbove relativeTo:_compositorView];
     _webContentsView = wcv;
@@ -912,8 +928,15 @@ struct PendingPopup {
     frameInScreen = NSMakeRect(_lastGhostFrame.origin.x, _lastGhostFrame.origin.y, size.width, size.height);
   }
   frameInScreen = NSIntegralRect(frameInScreen);
-  if (!NSEqualRects(_container.frame, _hostView.bounds)) {
-    _container.frame = _hostView.bounds;
+  // Chrome-UI windows keep their tab strip / toolbar above the web contents: extend the ghost (and the
+  // compositor container, clipped by hostView) so the web contents land exactly on hostView.
+  frameInScreen = NSMakeRect(frameInScreen.origin.x - _insets.left, frameInScreen.origin.y - _insets.bottom,
+                             frameInScreen.size.width + _insets.left + _insets.right,
+                             frameInScreen.size.height + _insets.top + _insets.bottom);
+  NSRect containerFrame = NSMakeRect(-_insets.left, -_insets.bottom, size.width + _insets.left + _insets.right,
+                                     size.height + _insets.top + _insets.bottom);
+  if (!NSEqualRects(_container.frame, containerFrame)) {
+    _container.frame = containerFrame;
   }
   if (NSEqualRects(frameInScreen, _lastGhostFrame) && NSEqualRects(_ghostNSWindow.frame, frameInScreen)) {
     return;
@@ -1631,6 +1654,12 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onPrompt:(DewPromptRequest*)request {
+  if (request.kind == DewPromptKindFileChooser && _pendingFileChooserPath) {
+    NSString* path = _pendingFileChooserPath;
+    _pendingFileChooserPath = nil;
+    [request respondFileURLs:@[ [NSURL fileURLWithPath:path] ]];
+    return;
+  }
   id<DewBrowserDelegate> d = self.delegate;
   if (!d || _closed) {
     [request cancel];
@@ -1766,7 +1795,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     // Hosted extension popups size themselves to their content.
     if (args && args->GetSize() >= 2) {
       _autoSize = NSMakeSize(args->GetInt(0), args->GetInt(1));
-      [self notify:DewStateFieldLoading];
+      [self notify:DewStateFieldPreferredSize];
     }
   }
 }
@@ -2103,6 +2132,35 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)onDevToolsEvent:(const std::string&)method params:(const std::string&)params {
+  if (_devToolsEventHandler) {
+    _devToolsEventHandler(ToNS(method), ToNS(params));
+  }
+}
+
+- (void)setDevToolsEventHandler:(void (^)(NSString*, NSString*))handler {
+  _devToolsEventHandler = [handler copy];
+}
+
+- (void)setPendingFileChooserPath:(NSString*)path {
+  _pendingFileChooserPath = [path copy];
+}
+
+- (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max {
+  _autoResize = YES;
+  _autoResizeMin = min;
+  _autoResizeMax = max;
+  __weak DewBrowser* weakSelf = self;
+  [self whenCreated:^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_cefBrowser) {
+      s->_cefBrowser->GetHost()->SetAutoResizeEnabled(true, CefSize((int)min.width, (int)min.height),
+                                                      CefSize((int)max.width, (int)max.height));
+    }
+  }];
+}
+
+- (NSDictionary<NSString*, NSDictionary*>*)extensionActionOverrides {
+  return @{};
 }
 
 - (void)evaluateJavaScript:(NSString*)script

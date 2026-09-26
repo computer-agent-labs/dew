@@ -293,6 +293,45 @@ const char kColorObserver[] = R"JS((function (report) {
   window.addEventListener('load', later, { once: true });
 }))JS";
 
+// Hosted extension action popup: the popup lives in its own (hidden) Chrome window, so "current window" would
+// resolve to the popup itself. Resolve currentWindow / lastFocusedWindow queries to the Dew tab the popup
+// was opened for (Chrome returns undefined from tabs.getCurrent() in real popups).
+const char kPopupShim[] = R"JS((function (T) {
+  if (typeof chrome === 'undefined' || !chrome.tabs || chrome.tabs.__dewShim) return;
+  const tabs = chrome.tabs, wins = chrome.windows;
+  let winId = null;
+  const targetWindow = () => winId !== null ? Promise.resolve(winId)
+      : tabs.get(T).then(t => (winId = t.windowId), () => null);
+  const wrap = fn => function (...args) {
+    const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+    const p = fn.apply(this, args);
+    if (cb) { p.then(r => cb(r), () => cb(undefined)); return undefined; }
+    return p;
+  };
+  const query = tabs.query.bind(tabs);
+  const define = (obj, name, value) => {
+    try { Object.defineProperty(obj, name, { value, configurable: true, writable: true }); }
+    catch (e) { try { obj[name] = value; } catch (e2) {} }
+  };
+  define(tabs, 'query', wrap(async function (q) {
+    q = Object.assign({}, q || {});
+    if (q.currentWindow === true || q.lastFocusedWindow === true) {
+      delete q.currentWindow; delete q.lastFocusedWindow;
+      const w = await targetWindow();
+      if (w !== null) q.windowId = w;
+    }
+    return query(q);
+  }));
+  define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
+  if (wins) {
+    const get = wins.get.bind(wins);
+    const current = wrap(async function (o) { const w = await targetWindow(); return get(w, o || {}); });
+    define(wins, 'getCurrent', current);
+    define(wins, 'getLastFocused', current);
+  }
+  define(tabs, '__dewShim', true);
+}))JS";
+
 class HelperApp : public CefApp, public CefRenderProcessHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
@@ -338,6 +377,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     auto it = browsers_.find(browser->GetIdentifier());
     if (it == browsers_.end()) {
       return;
+    }
+    if (it->second.popup_target_tab > 0 && url.rfind("chrome-extension://", 0) == 0) {
+      RunWithFunction(context, kPopupShim, CefV8Value::CreateInt(it->second.popup_target_tab));
     }
     for (const auto& s : it->second.scripts) {
       if (!ScriptApplies(s, url, is_main)) {

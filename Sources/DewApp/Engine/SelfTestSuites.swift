@@ -584,3 +584,140 @@ extension SelfTestRunner {
     harness.mediaHandler = nil
   }
 }
+
+// MARK: extensions (M-E3)
+
+extension SelfTestRunner {
+  var probeExtensionURL: URL {
+    EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/probe")
+  }
+
+  /// Asks the probe's service worker (via its content script) for tabs.query results, from inside `tab`.
+  func probeFromPage(_ h: any BrowserHandle) async -> [String: Any]? {
+    _ = await eval(h, "document.documentElement.removeAttribute('data-dewprobe-probe'); window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*'); true")
+    var raw: String?
+    let deadline = Date().addingTimeInterval(6)
+    while Date() < deadline {
+      raw = await eval(h, "document.documentElement.getAttribute('data-dewprobe-probe')")
+      if let r = raw, r != "null", r != "nil" { break }
+      await sleepSeconds(0.1)
+    }
+    guard let r = raw, let outer = try? JSONSerialization.jsonObject(with: Data(r.utf8), options: .fragmentsAllowed) as? String,
+          let obj = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] else { return nil }
+    return obj
+  }
+
+  func lastFocusedTabID(_ probe: [String: Any]?) -> Int? {
+    ((probe?["lastFocused"] as? [[String: Any]])?.first?["id"] as? Int)
+  }
+
+  func suiteExtensions() async {
+    let ext = engine.extensions
+    var changes = 0
+    ext.onChange = { changes += 1 }
+    // Install (load unpacked) the E2E probe extension through the engine.
+    let t0 = Date()
+    var probeID: String?
+    do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
+    metrics["ext.loadUnpackedMs"] = Date().timeIntervalSince(t0) * 1000
+    let info = ext.installed.first { $0.id == probeID }
+    check("load-unpacked-and-list", probeID != nil && info != nil && info?.name == "Dew E2E Probe" && info?.isEnabled == true && info?.isUnpacked == true,
+          "id=\(probeID ?? "nil") installed=\(ext.installed.map { "\($0.name)@\($0.version) en=\($0.isEnabled)" })")
+    check("extension-icon-and-popup", (info?.iconPNG?.count ?? 0) > 100 && info?.hasPopup == true, "icon=\(info?.iconPNG?.count ?? 0) bytes hasPopup=\(String(describing: info?.hasPopup))")
+    check("on-change-fired", changes >= 1, "changes=\(changes)")
+    guard let probeID else { return }
+
+    // Content script + SW round-trip.
+    let a = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(a.handle)
+    let cs = await evalWait(a.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 6)
+    check("content-script-runs", cs == "\"cs-ran\"", "attr=\(cs ?? "nil")")
+    let resp = await evalWait(a.handle, "!!document.documentElement.getAttribute('data-dewprobe-resp')", equals: "true", timeout: 6)
+    check("runtime-messaging", resp == "true", "resp=\(resp ?? "nil")")
+
+    // After activate(), the SW's tabs.query({active, lastFocusedWindow}) returns the shown tab.
+    let b = harness.newTab(url: fixture("basic2.html"))
+    _ = await waitLoaded(b.handle)
+    _ = await evalWait(b.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 6)
+    var r1: [String] = []
+    var r1ok = true
+    for (tab, other) in [(a, b), (b, a), (a, b)] {
+      harness.selectTab(tab)
+      await sleepSeconds(0.2)
+      let p = await probeFromPage(tab.handle)
+      let got = lastFocusedTabID(p)
+      r1.append("shown=\(tab.handle.id.rawValue) lastFocused=\(got.map(String.init) ?? "nil") other=\(other.handle.id.rawValue)")
+      if got != tab.handle.id.rawValue { r1ok = false }
+    }
+    let ghostKeys = DewEngineBootstrap.diagnostics(engine)["unintendedGhostKeyCount"] as? Int ?? -1
+    check("R1-lastFocused-follows-activate", r1ok, r1.joined(separator: "; "))
+    check("R1-no-ghost-key", ghostKeys == 0, "unintendedGhostKeyCount=\(ghostKeys) keyWindow=\(NSApp.keyWindow?.className ?? "nil")")
+
+    // Hosted action popup: tabs.query({active, currentWindow}) resolves to the target tab; content sizes itself.
+    harness.selectTab(a)
+    var popupHandle: (any BrowserHandle)?
+    do { popupHandle = try await ext.openAction(probeID, for: a.handle, presentation: .hosted) } catch { notes.append("openAction error: \(error)") }
+    if let p = popupHandle {
+      let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+      pw.isReleasedWhenClosed = false
+      pw.title = "Extension popup"
+      p.view.frame = pw.contentView!.bounds
+      p.view.autoresizingMask = [.width, .height]
+      pw.contentView!.addSubview(p.view)
+      pw.orderFront(nil)
+      p.setVisible(true)
+      let popupAttr = await evalWait(a.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 8)
+      let popupJSON = await eval(a.handle, "document.documentElement.getAttribute('data-dewprobe-popup')")
+      var curID: Int?
+      if let s = popupJSON, let outer = try? JSONSerialization.jsonObject(with: Data(s.utf8), options: .fragmentsAllowed) as? String,
+         let obj = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] {
+        curID = (obj["cur"] as? [[String: Any]])?.first?["id"] as? Int
+      }
+      check("hosted-popup-active-tab-shim", popupAttr == "true" && curID == a.handle.id.rawValue, "cur=\(curID.map(String.init) ?? "nil") target=\(a.handle.id.rawValue) raw=\(popupJSON ?? "nil")")
+      let sized = await waitUntil(4) { p.state.preferredContentSize != nil }
+      check("hosted-popup-preferred-size", sized, "size=\(String(describing: p.state.preferredContentSize))")
+      _ = capture("popup", window: pw)
+
+      // Browser created by the extension (chrome.tabs.create) → adopted as an unparented Dew browser.
+      let before = harness.unparented.count
+      _ = await eval(p, "chrome.tabs.create({url: '\(fixture("basic2.html").absoluteString)'}).then(t => t.id)")
+      let adopted = await waitUntil(8) { self.harness.unparented.count > before }
+      if adopted, let u = harness.unparented.last {
+        _ = await waitLoaded(u)
+        let ud = DewEngineBootstrap.diagnostics(u)
+        let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") && $0 !== pw }
+        check("tabs-create-adopted", u.state.url?.lastPathComponent == "basic2.html" && (ud["reparented"] as? Bool) == true && stray.isEmpty,
+              "url=\(u.state.url?.absoluteString ?? "nil") reparented=\(ud["reparented"] ?? "?") stray=\(stray.map { $0.className })")
+        let paint = await waitPixel(u, x: 600, y: 300, timeout: 4) { self.isGreen($0) }
+        check("tabs-create-renders", paint != nil, "paint=\(paint ?? -1)")
+      } else {
+        check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
+      }
+      p.close(force: true)
+      pw.orderOut(nil)
+    } else {
+      check("hosted-popup-active-tab-shim", false, "openAction returned nil")
+    }
+
+    // Action state (manifest defaults).
+    let state = ext.actionState(probeID, for: a.handle)
+    check("action-state", state?.title == "Dew E2E Probe" && state?.hasPopup == true && (state?.iconPNG?.count ?? 0) > 50, "\(String(describing: state))")
+
+    // .native is refused (triggerAction crashes without a toolbar extensions container).
+    var nativeRefused = false
+    do { _ = try await ext.openAction(probeID, for: a.handle, presentation: .native(anchorInScreen: .zero)) } catch { nativeRefused = true }
+    check("native-popup-refused", nativeRefused, "")
+
+    // Disable / enable / uninstall.
+    let c0 = changes
+    try? await ext.setEnabled(probeID, enabled: false)
+    let disabled = ext.installed.first { $0.id == probeID }?.isEnabled == false
+    try? await ext.setEnabled(probeID, enabled: true)
+    let enabled = ext.installed.first { $0.id == probeID }?.isEnabled == true
+    check("disable-enable", disabled && enabled && changes > c0, "disabled=\(disabled) enabled=\(enabled) changes=\(changes - c0)")
+    try? await ext.uninstall(probeID)
+    let gone = await waitUntil(4) { !ext.installed.contains { $0.id == probeID } }
+    check("uninstall", gone, "installed=\(ext.installed.map(\.id))")
+    ext.onChange = nil
+  }
+}

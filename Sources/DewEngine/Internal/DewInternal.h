@@ -201,6 +201,14 @@ NSInteger DewGhostWindowCount(void);
                               transition:(NSString*)transition;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
+/// Page DevTools events (after Runtime.enable etc.) for engine-internal consumers.
+- (void)setDevToolsEventHandler:(void (^_Nullable)(NSString* method, NSString* params))handler;
+/// Internal pages: the next file chooser is answered with `path` instead of prompting.
+- (void)setPendingFileChooserPath:(nullable NSString*)path;
+/// Chromium auto-resize (hosted extension popups): the page reports its preferred size.
+- (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;
+/// Per-extension action overrides reported for this tab (title/badge), keyed by extension id.
+- (NSDictionary<NSString*, NSDictionary*>*)extensionActionOverrides;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
 - (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
 @end

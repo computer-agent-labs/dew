@@ -35,7 +35,7 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media"]
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions"]
 
   func run() async {
     try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -147,6 +147,7 @@ final class SelfTestRunner {
     case "prompts": await suitePrompts()
     case "media": await suiteMedia()
     case "audio": await suiteAudio()
+    case "extensions": await suiteExtensions()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }

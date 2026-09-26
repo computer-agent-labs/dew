@@ -99,6 +99,8 @@ NS_SWIFT_UI_ACTOR
 
 // MARK: Extensions
 @property(nonatomic, readonly, copy) NSArray<DewExtensionInfo*>* installedExtensions;
+/// Starts the (lazy) extension management page and publishes the installed list (engineExtensionsDidChange).
+- (void)warmUpExtensions;
 - (void)refreshExtensionsWithCompletion:(void (^)(void))completion;
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString* _Nullable error))completion;
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
