@@ -117,7 +117,9 @@ final class ImportSystem {
     flow.browser = browser
     flow.profiles = locator.profiles(for: browser)
     flow.profile = flow.profiles.first
-    flow.selectedTypes = Set(flow.presetTypes ?? browser.supportedTypes).intersection(browser.supportedTypes)
+    flow.selectedTypes = Set(flow.presetTypes ?? flow.initialTypes ?? browser.supportedTypes).intersection(browser.supportedTypes)
+    flow.errorMessage = nil
+    flow.needsFullDiskAccess = false
     flow.stage = .confirm
     if flow.singleImport { startImport(flow) }
   }
@@ -147,6 +149,8 @@ final class ImportSystem {
   func startImport(_ flow: ImportFlow) {
     guard let browser = flow.browser, !flow.selectedTypes.isEmpty, flow.stage != .importing else { return }
     flow.stage = .importing
+    flow.errorMessage = nil
+    flow.needsFullDiskAccess = false
     let types = flow.selectedTypes
     let profile = flow.profile
     // Started from the modal: closing it (Esc / click-out) before the import begins cancels it.
@@ -163,7 +167,7 @@ final class ImportSystem {
         flow.stage = .confirm
         return
       }
-      self.env.modals.present(.spinner(.migration))
+      if !flow.inline { self.env.modals.present(.spinner(.migration)) }
       let importer = BrowserImporter(locator: self.locator, keyProvider: self.keyProvider)
       let payload = await Task.detached(priority: .userInitiated) {
         importer.read(browser: browser, profile: profile, types: types)
@@ -178,7 +182,7 @@ final class ImportSystem {
 
   private func finish(_ payload: BrowserImportPayload, flow: ImportFlow) async {
     guard !payload.succeeded.isEmpty else {
-      presentFailure(payload)
+      fail(payload, flow: flow)
       return
     }
     let summary: BrowserImportSummary
@@ -188,7 +192,7 @@ final class ImportSystem {
         await engine?.setCookies(cookies, profile: .shared) ?? 0
       }
     } catch {
-      presentFailure(payload)
+      fail(payload, flow: flow)
       return
     }
     onImportApplied(summary)
@@ -200,11 +204,13 @@ final class ImportSystem {
       flow.summary = summary
       flow.extensions = offered
       flow.stage = .extensions
-      carriedFlow = flow
-      env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
+      if !flow.inline {
+        carriedFlow = flow
+        env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
+      }
       return
     }
-    dismiss()
+    close(flow)
     context.showToast(ToastRequest(id: "browserImport.done", title: "Migration successful", subtitle: resultSubtitle(summary),
                                    icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
   }
@@ -219,6 +225,32 @@ final class ImportSystem {
       parts.append("Couldn't import: \(names)\(reason)")
     }
     return parts.isEmpty ? nil : parts.joined(separator: "\n")
+  }
+
+  /// Ends a flow: closes the modal, or hands back to the hosting page.
+  private func close(_ flow: ImportFlow) {
+    if flow.inline {
+      flow.stage = .finished
+      flow.onFinished?()
+    } else {
+      dismiss()
+    }
+  }
+
+  private func fail(_ payload: BrowserImportPayload, flow: ImportFlow) {
+    guard flow.inline else {
+      presentFailure(payload)
+      return
+    }
+    flow.stage = .confirm
+    flow.needsFullDiskAccess = payload.failures.values.contains { if case .permissionDenied = $0 { return true } else { return false } }
+    flow.errorMessage = flow.needsFullDiskAccess
+      ? "macOS protects \(payload.browser.displayName)'s data: allow Dew in Full Disk Access, then try again."
+      : "Looks like something went wrong with the import. Feel free to try again!"
+  }
+
+  func openFullDiskAccessSettings() {
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
   }
 
   /// Old "Oops…" alert (with a Full Disk Access hint when macOS blocked the read).
@@ -246,9 +278,7 @@ final class ImportSystem {
       message: "macOS protects \(browser.displayName)'s history, bookmarks and tabs.\n\nAuthorize the folder when asked, or turn on Dew in System Settings › Privacy & Security › Full Disk Access, then try again.",
       icon: .symbol("lock.shield.fill"),
       buttons: [
-        ModalButton(title: "Open System Settings", style: .mainAction) {
-          NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-        },
+        ModalButton(title: "Open System Settings", style: .mainAction) { [weak self] in self?.openFullDiskAccessSettings() },
         ModalButton(title: "Cancel", style: .cancelAction) {},
       ])))
   }
@@ -302,7 +332,7 @@ final class ImportSystem {
 
   func finishExtensions(_ flow: ImportFlow, opened: Int? = nil) {
     let summary = flow.summary
-    dismiss()
+    close(flow)
     let count = opened ?? flow.requestedExtensionIDs.count
     let extensionsNote = count > 0 ? "Opened \(count) Chrome Web Store page\(count == 1 ? "" : "s") — click “Add to Chrome” on each." : nil
     let subtitle = [summary.flatMap(resultSubtitle), extensionsNote].compactMap { $0 }.joined(separator: "\n")
@@ -315,9 +345,18 @@ final class ImportSystem {
 @MainActor
 @Observable
 final class ImportFlow {
-  enum Stage: Equatable { case chooseBrowser, confirm, importing, extensions }
+  enum Stage: Equatable { case chooseBrowser, confirm, importing, extensions, finished }
 
   let presetTypes: [ImportDataType]?
+  /// Hosted in a page (onboarding "Magic import") instead of the modal: no spinner / alerts, errors shown inline,
+  /// `onFinished` called when done.
+  var inline = false
+  /// Types selected when a browser is picked (default: all it supports; onboarding: cookies + history).
+  var initialTypes: [ImportDataType]?
+  /// Inline error under the import button.
+  var errorMessage: String?
+  var needsFullDiskAccess = false
+  @ObservationIgnored var onFinished: (() -> Void)?
   var stage: Stage = .chooseBrowser
   var browser: ImportBrowser?
   var profiles: [ImportProfile] = []

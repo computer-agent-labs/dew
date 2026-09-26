@@ -123,6 +123,8 @@ struct PreferencesPlaceholder: View {
 /// its choices (3 columns) with "‹ Back".
 struct CustomizePreferencesView: View {
   let env: CommandEnvironment
+  /// Onboarding's "Your browser, your vibe" page leaves the theme to its own page (old `visiblePreferences(inSetUp:)`).
+  var showsTheme = true
   @State private var editing: Kind?
 
   enum Kind: String, CaseIterable { case colorScheme, searchEngine, passwordManager, adBlocker
@@ -187,7 +189,7 @@ struct CustomizePreferencesView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
-      grid(.colorScheme)
+      if showsTheme { grid(.colorScheme) }
       HStack(alignment: .top, spacing: 6) {
         ForEach(Kind.allCases.filter { $0 != .colorScheme && (editing == $0 || editing == nil || editing == .colorScheme) }, id: \.rawValue) { kind in
           grid(kind)

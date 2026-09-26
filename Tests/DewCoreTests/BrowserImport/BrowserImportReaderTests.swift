@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 @testable import DewCore
 
@@ -250,6 +251,28 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertFalse(ImportBrowser.firefox.supportedTypes.contains(.extensions))
     let payload = importer().read(browser: .firefox, profile: nil, types: [.extensions], now: now)
     XCTAssertEqual(payload.failures[.extensions], .unsupported)
+  }
+
+  /// A live browser's rows may still sit in its `-wal`: the copy takes the WAL (not the `-shm`) and SQLite recovers it.
+  func testReadsRowsOnlyPresentInTheWriteAheadLog() throws {
+    let directory = fixture.url("Library/Application Support/Firefox/Profiles/wal.default")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let pool = try DatabasePool(path: directory.appendingPathComponent("places.sqlite").path)
+    try pool.write { db in
+      try db.execute(sql: """
+        CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR);
+        CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER, visit_type INTEGER);
+        """)
+    }
+    try pool.writeWithoutTransaction { db in try db.checkpoint(.truncate) }
+    try pool.write { db in
+      try db.execute(sql: "INSERT INTO moz_places VALUES (1, 'https://wal.example.org/', 'In the WAL')")
+      try db.execute(sql: "INSERT INTO moz_historyvisits VALUES (1, 1, ?, 1)", arguments: [Int64(now.timeIntervalSince1970 * 1_000_000)])
+    }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("places.sqlite-wal").path))
+    let visits = try FirefoxImportReader.history(profile: directory)
+    XCTAssertEqual(visits.map(\.title), ["In the WAL"])
+    try pool.close()
   }
 
   func testMozLz4RoundTrip() {
