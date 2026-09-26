@@ -158,6 +158,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @property(nonatomic) NSInteger extensionTargetTabId;  // hosted extension popup target
 /// Makes this browser's window Chrome's last-active one (extension "current window") without AppKit key changes.
 - (void)makeChromeLastActive;
+/// The next Chrome Views dialog (install / uninstall confirmation) that appears within `budget` seconds is kept
+/// invisible and accepted (Dew already asked the user); shown to the user if that fails.
+- (void)acceptChromeDialogWithin:(NSTimeInterval)budget;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
 
 // Called by dew::Client (UI thread).

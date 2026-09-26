@@ -300,7 +300,12 @@ const char kPopupShim[] = R"JS((function (T) {
   // Hosted extension popups are not attached to a tab: "current window" would be the popup's own window. The engine
   // makes the target tab's window Chrome's last-focused normal window right before opening the popup, so the target is
   // resolved once, eagerly, through the real APIs (real Chrome tab/window ids).
-  if (typeof chrome === 'undefined' || !chrome.tabs || chrome.tabs.__dewShim) return;
+  // Extension bindings (chrome.tabs) are installed after CEF's OnContextCreated: retry on the next tasks, which
+  // still run before the popup's own scripts (they are loaded from the extension package).
+  let tries = 0;
+  const install = () => {
+  if (typeof chrome === 'undefined' || !chrome.tabs) { if (++tries < 200) setTimeout(install, 0); return; }
+  if (chrome.tabs.__dewShim) return;
   const tabs = chrome.tabs, wins = chrome.windows;
   const query = tabs.query.bind(tabs);
   const getLastFocused = wins && wins.getLastFocused ? wins.getLastFocused.bind(wins) : null;
@@ -334,6 +339,8 @@ const char kPopupShim[] = R"JS((function (T) {
     define(wins, 'getLastFocused', current);
   }
   define(tabs, '__dewShim', true);
+  };
+  install();
 }))JS";
 
 class HelperApp : public CefApp, public CefRenderProcessHandler {

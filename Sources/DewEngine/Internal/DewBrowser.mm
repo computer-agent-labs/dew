@@ -413,6 +413,7 @@ struct PendingPopup {
   NSSize _autoSize;
   BOOL _closed;
   NSString* _lastInstallDialogResult;
+  id _hostOcclusionObserver;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -681,10 +682,31 @@ struct PendingPopup {
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser {
   // Chrome created this browser in its own (Chrome UI) window. Reparent that window's content like a ghost.
   _cefBrowser = browser;
-  NSView* handle = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(browser->GetHost()->GetWindowHandle());
+  [self adoptForeignWindowAttempt:0];
+  [self registerDevToolsObserver];
+  [self runAfterCreate];
+}
+
+// At OnAfterCreated the browser's view is usually not in its Chrome window yet: retry until it is (≤ 5 s).
+- (void)adoptForeignWindowAttempt:(int)attempt {
+  if (_closed || !_cefBrowser || _ghostNSWindow) {
+    return;
+  }
+  NSView* handle = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_cefBrowser->GetHost()->GetWindowHandle());
   NSWindow* w = handle.window;
-  Log("adoptForeignBrowser: window=%s", w ? NSStringFromClass(w.class).UTF8String : "nil");
-  if (w) {
+  if (!w) {
+    if (attempt < 250) {
+      __weak DewBrowser* weakSelf = self;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [weakSelf adoptForeignWindowAttempt:attempt + 1];
+      });
+    } else {
+      Log("adoptForeignBrowser: no window after %d attempts", attempt);
+    }
+    return;
+  }
+  Log("adoptForeignBrowser: window=%s after %d attempts", NSStringFromClass(w.class).UTF8String, attempt);
+  {
     NSView* wcv = FindSubviewOfClass(w.contentView, @"WebContentsViewCocoa", 0);
     if (wcv) {
       NSRect content = [w.contentView convertRect:w.contentView.bounds toView:nil];
@@ -696,9 +718,8 @@ struct PendingPopup {
     }
     [self configureGhostNSWindow:w];
     [self tryReparent];
+    [self updateGhostVisibility];
   }
-  [self registerDevToolsObserver];
-  [self runAfterCreate];
 }
 
 - (void)popupChildReady:(DewBrowser*)child {
@@ -884,9 +905,12 @@ struct PendingPopup {
 
 // MARK: Geometry & visibility
 
+// The host window must be on screen: a ghost attached (addChildWindow:) to a window that has never been ordered in
+// is ordered in by AppKit without Chromium seeing a visibility change, and its widget stays "hidden" — no frames,
+// no resizes (E2E / UI embed views before showing the window). Host occlusion changes re-run this.
 - (BOOL)shouldShowGhost {
-  return !_closed && _active && _ghostNSWindow && _hostView.window && !_hostView.isHiddenOrHasHiddenAncestor &&
-         _compositorView.superview == _container;
+  return !_closed && _active && _ghostNSWindow && _hostView.window && _hostView.window.isVisible &&
+         !_hostView.isHiddenOrHasHiddenAncestor && _compositorView.superview == _container;
 }
 
 - (void)detachGhostFromParent {
@@ -1088,6 +1112,20 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [_hostView.window addObserver:self forKeyPath:@"firstResponder" options:0 context:(void*)kFirstResponderContext];
     [observed setObject:_hostView.window forKey:self];
   }
+  // Host window ordered in / out, minimised, restored: occlusion changes with each (see -shouldShowGhost).
+  if (_hostOcclusionObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_hostOcclusionObserver];
+    _hostOcclusionObserver = nil;
+  }
+  if (NSWindow* w = _hostView.window) {
+    __weak DewBrowser* weakSelf = self;
+    _hostOcclusionObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification
+                                                                             object:w
+                                                                              queue:nil
+                                                                         usingBlock:^(NSNotification*) {
+                                                                           [weakSelf updateGhostVisibility];
+                                                                         }];
+  }
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
@@ -1182,6 +1220,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
       [_hostView.window removeObserver:self forKeyPath:@"firstResponder" context:(void*)kFirstResponderContext];
     } @catch (NSException*) {
     }
+  }
+  if (_hostOcclusionObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_hostOcclusionObserver];
+    _hostOcclusionObserver = nil;
   }
   [self detachGhostFromParent];
   [_compositorView removeFromSuperview];
@@ -2350,6 +2392,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 static NSData* DewPNGData(NSData* data);
 static id DewFindAcceptButton(NSWindow* dialog);
+static BOOL DewAXPress(id node);
 
 - (void)webStoreInstallRequested:(NSString*)json {
   NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -2383,7 +2426,7 @@ static id DewFindAcceptButton(NSWindow* dialog);
                return;
              }
              if (install) {
-               [s2 acceptChromeInstallDialogWithin:20];
+               [s2 acceptChromeDialogWithin:20];
              }
              NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,
                                                             install ? @"true" : @"false"];
@@ -2423,11 +2466,11 @@ static NSData* DewPNGData(NSData* data) {
   return rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
 }
 
-// Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 — a Views dialog in a child
-// window of this browser's ghost. Dew already asked the user, so the engine keeps that dialog invisible and
+// Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 (and management.uninstall from
+// the internal management page) — a Views dialog window. Dew already asked the user, so the engine keeps that dialog invisible and
 // presses its accept button (the button is enabled by Chrome only while the dialog widget is active, after a short
 // delay). If that doesn't work within the budget the dialog is made visible so the user can answer it.
-- (void)acceptChromeInstallDialogWithin:(NSTimeInterval)budget {
+- (void)acceptChromeDialogWithin:(NSTimeInterval)budget {
   NSMutableSet<NSValue*>* known = [NSMutableSet set];
   for (NSWindow* w in NSApp.windows) {
     [known addObject:[NSValue valueWithNonretainedObject:w]];
@@ -2482,8 +2525,8 @@ static NSData* DewPNGData(NSData* data) {
       }
       if (-seenAt.timeIntervalSinceNow > 0.3) {
         id button = DewFindAcceptButton(dialog);
-        if (button && [button isAccessibilityEnabled]) {
-          [button accessibilityPerformPress];
+        if (button) {
+          DewAXPress(button);
         }
       }
     }
@@ -2501,6 +2544,55 @@ static NSData* DewPNGData(NSData* data) {
   tick();
 }
 
+// Accessibility helpers tolerant of Chromium's AX objects (AXPlatformNodeCocoa implements only part of the
+// NSAccessibility protocol; the legacy attribute API is the common denominator).
+static id DewAXAttribute(id node, NSString* attribute) {
+  @try {
+    if ([node respondsToSelector:@selector(accessibilityAttributeValue:)]) {
+      return [node accessibilityAttributeValue:attribute];
+    }
+  } @catch (NSException*) {
+  }
+  return nil;
+}
+
+static NSArray* DewAXChildren(id node) {
+  @try {
+    if ([node respondsToSelector:@selector(accessibilityChildren)]) {
+      NSArray* c = [node accessibilityChildren];
+      if (c.count) {
+        return c;
+      }
+    }
+  } @catch (NSException*) {
+  }
+  id c = DewAXAttribute(node, NSAccessibilityChildrenAttribute);
+  return [c isKindOfClass:NSArray.class] ? c : @[];
+}
+
+static NSString* DewAXString(id node, NSString* attribute) {
+  id v = DewAXAttribute(node, attribute);
+  return [v isKindOfClass:NSString.class] ? v : nil;
+}
+
+static BOOL DewAXPress(id node) {
+  @try {
+    NSNumber* enabled = DewAXAttribute(node, NSAccessibilityEnabledAttribute);
+    if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) {
+      return NO;
+    }
+    if ([node respondsToSelector:@selector(accessibilityPerformAction:)]) {
+      [node accessibilityPerformAction:NSAccessibilityPressAction];
+      return YES;
+    }
+    if ([node respondsToSelector:@selector(accessibilityPerformPress)]) {
+      return [node accessibilityPerformPress];
+    }
+  } @catch (NSException*) {
+  }
+  return NO;
+}
+
 // The dialog's accept button: a known label (Chrome's IDS_EXTENSION_PROMPT_INSTALL_BUTTON_*), else the trailing
 // button of the button row (macOS order is Cancel, OK).
 static id DewFindAcceptButton(NSWindow* dialog) {
@@ -2511,18 +2603,15 @@ static id DewFindAcceptButton(NSWindow* dialog) {
     id node = stack.firstObject;
     [stack removeObjectAtIndex:0];
     visited++;
-    if (node != dialog && [[node accessibilityRole] isEqualToString:NSAccessibilityButtonRole]) {
+    if (node != dialog && [DewAXString(node, NSAccessibilityRoleAttribute) isEqualToString:NSAccessibilityButtonRole]) {
       [buttons addObject:node];
     }
-    NSArray* children = [node accessibilityChildren];
-    if (children.count) {
-      [stack addObjectsFromArray:children];
-    }
+    [stack addObjectsFromArray:DewAXChildren(node)];
   }
   for (id b in buttons) {
-    NSString* title = [b accessibilityTitle] ?: [b accessibilityLabel];
+    NSString* title = DewAXString(b, NSAccessibilityTitleAttribute) ?: DewAXString(b, NSAccessibilityDescriptionAttribute);
     if ([title isEqualToString:@"Add extension"] || [title isEqualToString:@"Add app"] || [title isEqualToString:@"Add theme"] ||
-        [title isEqualToString:@"Install"]) {
+        [title isEqualToString:@"Install"] || [title isEqualToString:@"Remove"]) {
       return b;
     }
   }

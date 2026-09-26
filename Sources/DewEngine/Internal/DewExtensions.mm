@@ -333,11 +333,18 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
 // MARK: Enable / disable / uninstall / load unpacked
 
 - (void)runManagement:(NSString*)script completion:(void (^)(NSString*))completion {
+  [self runManagement:script acceptDialog:NO completion:completion];
+}
+
+- (void)runManagement:(NSString*)script acceptDialog:(BOOL)acceptDialog completion:(void (^)(NSString*))completion {
   __weak DewEngineCore* weakSelf = self;
   [self withManagementPage:^(DewBrowser* page) {
     if (!page) {
       completion(@"extension management unavailable");
       return;
+    }
+    if (acceptDialog) {
+      [page acceptChromeDialogWithin:10];
     }
     [page evaluateJavaScript:script
                  userGesture:YES
@@ -364,8 +371,11 @@ static NSString* JSString(NSString* s) {
 }
 
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
-  [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: false}).then(() => true)",
+  // From the WebUI, management.uninstall always shows Chrome's confirmation; Dew already confirmed, so the
+  // engine accepts that dialog.
+  [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => true)",
                                                  JSString(identifier)]
+         acceptDialog:YES
            completion:completion];
 }
 
