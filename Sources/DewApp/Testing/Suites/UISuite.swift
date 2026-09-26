@@ -843,3 +843,43 @@ extension Array {
 func e2eMainRunLoopMode() -> String {
   (CFRunLoopCopyCurrentMode(CFRunLoopGetMain()).map { $0.rawValue as String }) ?? "none"
 }
+
+// MARK: - Quit cleanly (real ⌘Q path; scripts/run-e2e.sh times the exit and scans crash reports for this pid)
+
+final class QuitSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("quit-clean", explicitOnly: true) { s in
+      s.summary = "≥5 tabs incl. a popup modal and a mini-window, then quit via the real ⌘Q (double tap) path. The script asserts exit ≤ 10 s and no crash report for the pid."
+      s.test("prepare tabs + popup + mini-window, then quit via ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Quit", tree: [("1", []), ("2", []), ("3", []), ("4", []), ("5", []), ("opener", [])],
+                                        urls: try (1...5).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
+                                          + [try ctx.fixture(ctx.runner.engineIsMock ? "/tab" : "/popup/opener.html", ["n": "99"])])
+        for id in t.order where id != t["opener"] {
+          try await ctx.clickRow(d, w, id)
+          _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
+        }
+        // Mini-window with a live page.
+        await d.e2eOpenMiniWindow(tabID: t["5"])
+        try await ctx.waitUntil("mini-window open", timeout: 5) { d.e2eMiniWindow(tabID: t["5"]) != nil }
+        if let mini = d.e2eMiniWindow(tabID: t["5"]) { ctx.env.registerOwnWindow(mini) }
+        // Popup modal (window.open with features) left open.
+        try await ctx.env.ensureForeground(w)
+        try await ctx.clickRow(d, w, t["opener"])
+        try await ctx.waitUntil("opener displayed", timeout: 5) { ctx.isDisplayed(d, w, t["opener"]) }
+        if ctx.runner.engineIsMock {
+          try await ctx.clickMockLink(d, w, tabID: t["opener"], index: 2)
+        } else {
+          let b = try ctx.unwrap(d.e2eBrowser(tabID: t["opener"]), "opener browser")
+          try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
+        }
+        try await ctx.waitUntil("popup modal presented", timeout: 8) { d.e2ePresentedPopupTabID() != nil }
+        let live = d.e2eLiveBrowserCount() ?? -1
+        ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
+        ctx.log("state before quit: \(ctx.order(d, t.ws).count) tabs, popup open, mini-window open, \(live) live browsers; quitting via ⌘Q ⌘Q")
+        ctx.runner.requestRealQuit()
+      }
+    }]
+  }
+}

@@ -288,12 +288,36 @@ final class E2ERunner {
 
   // MARK: Exit
 
+  /// Set by a test (quit-clean suite): after results are written the app quits through the real ⌘Q path instead of
+  /// the runner's exit; scripts/run-e2e.sh times the exit and checks for crash reports of this pid.
+  private(set) var realQuitRequested = false
+  func requestRealQuit() { realQuitRequested = true }
+
+  private func quitForReal(code: Int32) async {
+    let epochMs = Int(Date().timeIntervalSince1970 * 1000)
+    try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("quit-requested"), atomically: true, encoding: .utf8)
+    Thread.detachNewThread { Thread.sleep(forTimeInterval: 60); _exit(98) }   // never hang the caller forever
+    guard let w = appDelegate?.mainWindowController?.window ?? NSApp.keyWindow else { exit(code) }
+    try? await environment.ensureForeground(w)
+    // Quit guard: the first ⌘Q shows "Quitting Dew?", a second within 1 s quits (double tap).
+    await E2EInput.press("q", modifiers: .command, in: w)
+    await E2EInput.settle(0.15)
+    await E2EInput.press("q", modifiers: .command, in: w)
+    // The app now terminates through NSApplication.terminate → applicationWillTerminate → engine shutdown.
+  }
+
   private func finish(exitCode code: Int32, note: String? = nil) async {
     guard !finished else { return }
     finished = true
     if let note { e2eLog.error("\(note, privacy: .public)") }
     writeResults(complete: true, exitCode: code)
     try? "\(code)\n".write(to: outputDirectory.appendingPathComponent("done"), atomically: true, encoding: .utf8)
+    if realQuitRequested {
+      for (_, o) in retained { (o as? E2EBrowser)?.handle.close(force: true) }
+      retained.removeAll()
+      await quitForReal(code: code)
+      return
+    }
     // Hard deadline: never hang the caller if Chromium teardown stalls.
     let deadline = options.passthroughSwitches["e2e-exit-timeout"].flatMap { $0 }.flatMap(Double.init) ?? 20
     Thread.detachNewThread {

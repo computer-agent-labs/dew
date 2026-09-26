@@ -303,7 +303,19 @@ extension E2EContext {
   func click(_ selector: String, in b: E2EBrowser, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = []) async throws {
     let p = try await windowPoint(for: selector, in: b)
     if let w = guardWindow { try env.checkForeground(w, context: "before clicking \(selector)") }
+    let before = (try? await js(b.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1
     await E2EInput.click(at: p, in: b.window, button: button, modifiers: modifiers)
+    // Diagnostics: did the page see a trusted mousedown on the intended element? (log only; pages may navigate away)
+    var seen: JSONValue = .null
+    _ = await poll(timeout: 0.6, interval: 0.03) {
+      seen = (try? await self.js(b.handle, "window.__last_mousedown || null")) ?? .null
+      return (seen["t"].double ?? -1) > before
+    }
+    if (seen["t"].double ?? -1) > before {
+      log("click \(selector) → page mousedown on \(seen["target"].string ?? "?") at (\(seen["x"].brief()),\(seen["y"].brief())) trusted=\(seen["trusted"].brief()) key=\(NSApp.keyWindow === b.window)")
+    } else {
+      log("click \(selector) → no mousedown observed by the page (key window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"), app active: \(NSApp.isActive))")
+    }
   }
 
   func jsString(_ s: String) -> String {

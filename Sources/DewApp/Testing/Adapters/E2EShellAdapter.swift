@@ -127,6 +127,12 @@ final class E2EShellAdapter: E2EShellDriving {
     return library.allTabs.filter { app?.runtime.browser(for: $0) != nil }.count
   }
 
+  func e2eOpenMiniWindow(tabID: String) async {
+    guard let app, let t = tab(tabID) else { return }
+    app.effects.openMiniWindows(for: [t])
+    await settle(0.3)
+  }
+
   func e2eSelectTab(id: String) async {
     guard let app, let t = tab(id) else { return }
     app.actions.goToTab(t)

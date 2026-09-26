@@ -157,7 +157,12 @@ final class EngineSuites: E2ESuiteProvider {
           var child: E2EBrowser?
           br.probe.onChild = { c in child = ctx.adoptChild(c, name: "oauth-popup") }
           try await ctx.click(button, in: br)
-          try await ctx.waitUntil("willOpen + didOpenChild", timeout: 10) { !br.probe.openRequests.isEmpty && child != nil }
+          let opened = await ctx.poll(timeout: 10) { !br.probe.openRequests.isEmpty && child != nil }
+          if !opened {
+            let ep = ctx.suiteContext.storage["engineProbe"] as? E2EEngineProbe
+            let r = try await ctx.pageResult(br.handle)
+            try ctx.fail("willOpen + didOpenChild (willOpen=\(br.probe.openRequests.map { "\($0.disposition) gesture=\($0.userGesture)" }), children=\(br.probe.children.count), unparented=\(ep?.unparented.count ?? -1), page opened=\(r["opened"].brief()) returnedNull=\(r["openReturnedNull"].brief()))")
+          }
           let req = br.probe.openRequests[0]
           if expectPopup {
             ctx.expectEqual(req.disposition, .newPopup, "disposition for window.open with features")
@@ -182,7 +187,12 @@ final class EngineSuites: E2ESuiteProvider {
         @MainActor func expectOpen(_ what: String, _ action: () async throws -> Void, _ ok: @escaping (OpenDisposition) -> Bool) async throws {
           let n = br.probe.openRequests.count
           try await action()
-          try await ctx.waitUntil("\(what) → willOpen", timeout: 5) { br.probe.openRequests.count > n }
+          let got = await ctx.poll(timeout: 5) { br.probe.openRequests.count > n }
+          if !got {
+            let ep = ctx.suiteContext.storage["engineProbe"] as? E2EEngineProbe
+            let lastClick = try await ctx.js(br.handle, "window.__last_click || null")
+            try ctx.fail("\(what) → willOpen (no request; unparented=\(ep?.unparented.count ?? -1), page url=\(br.state.url?.path ?? "nil"), last click \(lastClick.brief()))")
+          }
           let d = br.probe.openRequests.last!.disposition
           ctx.expect(ok(d), "\(what) disposition", "\(d)")
         }
@@ -229,7 +239,11 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "(window.__result.frames||0) > 10", timeout: 10)
         try await ctx.waitUntil("state.hasVideo", timeout: 5) { br.state.hasVideo }
         try await ctx.click("#pip", in: br)
-        try await ctx.waitForJS(br.handle, "window.__result.inPip === true", timeout: 8)
+        let entered = await ctx.poll(timeout: 8) { (try? await ctx.js(br.handle, "window.__result.inPip === true").bool) == true }
+        if !entered {
+          let r = try await ctx.pageResult(br.handle)
+          try ctx.fail("video entered PiP after a real click (pipRequest=\(r["pipRequest"].brief()), pipEnabled=\(r["pipEnabled"].brief()))")
+        }
         try await ctx.waitUntil("state.isInPictureInPicture", timeout: 5) { br.state.isInPictureInPicture }
         ctx.capture(br.window, "pip-open")
         try await ctx.click("#exit", in: br)
@@ -246,9 +260,10 @@ final class EngineSuites: E2ESuiteProvider {
         var pip: E2EBrowser?
         br.probe.onChild = { c in pip = ctx.adoptChild(c, name: "docpip", floating: true) }
         try await ctx.click("#open", in: br)
-        try await ctx.waitForJS(br.handle, "window.__result.open === true || window.__result.openError", timeout: 10)
+        _ = await ctx.poll(timeout: 10) { (try? await ctx.js(br.handle, "window.__result.open === true || !!window.__result.openError").bool) == true }
         let r = try await ctx.pageResult(br.handle)
-        try ctx.require(r["open"] == .bool(true), "requestWindow resolved", r["openError"].brief())
+        try ctx.require(r["open"] == .bool(true), "requestWindow resolved",
+                        "open=\(r["open"].brief()) error=\(r["openError"].brief()) willOpen=\(br.probe.openRequests.map { "\($0.disposition)" }) children=\(br.probe.children.count)")
         ctx.expect(r["playerInPip"] == .bool(true), "content moved into the PiP document")
         if let req = br.probe.openRequests.first {
           ctx.expectEqual(req.disposition, .newPictureInPicture, "willOpen disposition")
@@ -264,7 +279,11 @@ final class EngineSuites: E2ESuiteProvider {
       s.test("fullscreen: element.requestFullscreen → state.isFullscreen → exitFullscreen()", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/fullscreen.html"))
         try await ctx.click("#enter", in: br)
-        try await ctx.waitForJS(br.handle, "window.__result.fullscreen === true", timeout: 8)
+        let fs = await ctx.poll(timeout: 8) { (try? await ctx.js(br.handle, "window.__result.fullscreen === true").bool) == true }
+        if !fs {
+          let r = try await ctx.pageResult(br.handle)
+          try ctx.fail("element entered fullscreen after a real click (enterError=\(r["enterError"].brief()), fullscreenError=\(r["fullscreenError"].brief()), state.isFullscreen=\(br.state.isFullscreen))")
+        }
         try await ctx.waitUntil("state.isFullscreen", timeout: 5) { br.state.isFullscreen }
         await ctx.sleep(0.8)
         let vp = try await ctx.js(br.handle, "window.__result.viewport")
@@ -590,7 +609,8 @@ final class EngineSuites: E2ESuiteProvider {
         let br = try await ctx.openBrowser(try ctx.fixture("/theme/red.html"))
         await ctx.sleep(0.5)
         let img = try ctx.unwrap(ctx.capture(br.window, "red-band"), "capture")
-        let band = E2ECapture.pixel(in: br.handle.view, at: NSPoint(x: 100, y: br.handle.view.bounds.height - 40), image: img)
+        let v = br.handle.view
+        let band = E2ECapture.pixel(in: v, at: NSPoint(x: 100, y: v.isFlipped ? 40 : v.bounds.height - 40), image: img)
         ctx.expect(band?.close(to: E2ECapture.Pixel(hex: "ff0000"), tolerance: 20) ?? false, "top band is red", band?.description ?? "nil")
         br.handle.load(try ctx.fixture("/nav/persist.html"))
         try await ctx.waitForLoad(br, url: try ctx.fixture("/nav/persist.html"))
@@ -600,7 +620,9 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(bg?.close(to: E2ECapture.Pixel(hex: "ffffff"), tolerance: 6) ?? false, "unstyled page background is white", bg?.description ?? "nil")
         let w0 = try await ctx.js(br.handle, "innerWidth").double ?? 0
         br.window.setContentSize(NSSize(width: 820, height: 600))
-        try await ctx.waitUntil("resize reached the page", timeout: 5) { (try await ctx.js(br.handle, "innerWidth").double ?? 0) < w0 - 100 }
+        let resized = await ctx.poll(timeout: 5) { ((try? await ctx.js(br.handle, "innerWidth").double) ?? 0) < w0 - 100 }
+        let w1 = (try? await ctx.js(br.handle, "innerWidth").double) ?? -1
+        ctx.expect(resized, "resize reached the page", "innerWidth \(w0) → \(w1); host view frame \(br.handle.view.frame), window content \(br.window.contentView?.frame.size ?? .zero)")
         ctx.capture(br.window, "after-resize")
       }
 

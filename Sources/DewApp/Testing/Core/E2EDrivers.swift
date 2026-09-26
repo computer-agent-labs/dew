@@ -122,6 +122,8 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2eDeleteWorkspace(id: String) async
   /// Optional: number of live engine browsers the shell currently keeps (suspension policy visibility).
   func e2eLiveBrowserCount() -> Int?
+  /// Optional (setup): pop a tab out into a mini-window.
+  func e2eOpenMiniWindow(tabID: String) async
 }
 
 extension E2EShellDriving {
@@ -135,6 +137,7 @@ extension E2EShellDriving {
   func e2eCloseTabs(ids: [String]) async { for id in ids { await e2eCloseTab(id: id) } }
   func e2eDeleteWorkspace(id: String) async {}
   func e2eLiveBrowserCount() -> Int? { nil }
+  func e2eOpenMiniWindow(tabID: String) async {}
   func e2eCreateTabs(urls: [URL], parents: [Int?], workspaceID: String) async -> [String] {
     var ids: [String] = []
     for (i, url) in urls.enumerated() {

@@ -3,7 +3,8 @@
 #
 # Usage: scripts/run-e2e.sh [SPEC] [options]
 #   SPEC            selftest | engine | ui | perf | all | relaunch | "engine/popup*" | "engine,selftest"   (default: all)
-#                   relaunch = two launches on one profile: persist-write then persist-verify
+#                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
+#                   the script asserts exit ≤ 10 s and no crash report for the pid)
 # Options:
 #   --no-build      use the existing build
 #   --release       Release configuration (default Debug)
@@ -16,6 +17,7 @@
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
+zmodload zsh/datetime zsh/mathfunc
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 
@@ -83,10 +85,15 @@ run_app() {
     fi
     sleep 0.5
   done
-  # Helpers exit with the browser process; give them a moment.
-  sleep 1
-  # Crash reports written during this launch (external scan: catches a crash of the runner itself).
+  local exit_ms=$(( int(EPOCHREALTIME * 1000) ))
+  # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
+  local crash_wait=5; [[ -s "$out/quit-requested" ]] && crash_wait=12
   mkdir -p "$out/crash-external"
+  local waited=0
+  while (( waited < crash_wait * 2 )); do
+    sleep 0.5; (( waited++ ))
+    ls ~/Library/Logs/DiagnosticReports/Dew*(N) 2>/dev/null | while read -r f; do [[ "$f" -nt "$marker" ]] && echo "$f"; done | grep -q . && { sleep 1; break; }
+  done
   for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
     [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)
     [[ "$f" -nt "$marker" ]] || continue
@@ -94,7 +101,35 @@ run_app() {
     node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null \
       && cp "$f" "$out/crash-external/"
   done
-  if [[ -s "$out/done" ]]; then return "$(<"$out/done")"; fi
+  # External assertions (things the app can't judge about itself): clean exit after a real quit, no crash reports.
+  local crashes=($out/crash-external/*(N))
+  node -e '
+    const [out, quitFile, exitMs, crashCount, crashNames] = process.argv.slice(1);
+    const fs = require("fs"); const tests = [];
+    const quitMs = fs.existsSync(quitFile) ? Number(fs.readFileSync(quitFile, "utf8")) : null;
+    if (quitMs) {
+      const dt = Number(exitMs) - quitMs;
+      const ok = dt <= 10000 && Number(crashCount) === 0;
+      tests.push({suite: "quit-clean", name: "app exits within 10 s of ⌘Q with no crash report", status: ok ? "passed" : "failed",
+        reason: ok ? null : (Number(crashCount) ? `crash report(s): ${crashNames}` : `exit took ${dt} ms`), startedAt: new Date().toISOString(), durationMs: dt,
+        assertions: [{description: "exit within 10 s of the quit request", passed: dt <= 10000, detail: `${dt} ms`, atMs: 0},
+                     {description: "no crash report for this pid", passed: Number(crashCount) === 0, detail: crashNames || null, atMs: 0}],
+        steps: [], metrics: [{name: "quit.exit_ms", unit: "ms", value: dt}], artifacts: [], log: [], tags: ["external"]});
+    } else if (Number(crashCount)) {
+      tests.push({suite: "process", name: "no crash report for the app process (incl. teardown after the run)", status: "failed",
+        reason: `crash report(s): ${crashNames}`, startedAt: new Date().toISOString(), durationMs: 0,
+        assertions: [{description: "no crash report for this pid", passed: false, detail: crashNames, atMs: 0}],
+        steps: [], metrics: [], artifacts: [], log: [], tags: ["external"]});
+    }
+    fs.writeFileSync(out + "/external-results.json", JSON.stringify({tests}, null, 1));
+    process.exit(tests.some(t => t.status === "failed") ? 1 : 0);
+  ' "$out" "$out/quit-requested" "$exit_ms" "${#crashes}" "${(j:, :)${crashes:t}}"
+  local ext=$?
+  if [[ -s "$out/done" ]]; then
+    local rc="$(<"$out/done")"
+    (( ext && rc < 1 )) && rc=1
+    return $rc
+  fi
   log "app exited without completing (crash?)"
   return 4
 }
@@ -138,7 +173,7 @@ log "fixtures at $FX_URL"
 
 typeset -a PHASES
 case "$SPEC" in
-  relaunch) PHASES=("persist-write:1" "persist-verify:0") ;;
+  relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 
@@ -171,7 +206,7 @@ else
   log "no results.json produced"
 fi
 EXT_CRASH=($DEST/*/crash-external/*(N))
-(( ${#EXT_CRASH} )) && { log "CRASH REPORTS: ${EXT_CRASH[*]}"; (( RC < 4 )) && RC=4; }
+(( ${#EXT_CRASH} )) && { log "CRASH REPORTS: ${EXT_CRASH[*]}"; (( RC < 1 )) && RC=1; }
 ln -sfn "$TS" "$ROOT/artifacts/e2e/latest"
 log "artifacts: $DEST (exit $RC)"
 (( OPEN )) && open "$DEST"
