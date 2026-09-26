@@ -87,6 +87,11 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
   }
 
+  /// View/layer tree around a browser's host view and inside its ghost window (diagnostics).
+  @MainActor public static func viewTreeDump(_ handle: any BrowserHandle) -> String {
+    (handle as? CEFBrowserHandle)?.core.viewTreeDump() ?? ""
+  }
+
   /// The engine's hidden ghost windows (tests: a ghost must never become key).
   @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
 

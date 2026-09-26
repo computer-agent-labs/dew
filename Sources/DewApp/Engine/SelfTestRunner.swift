@@ -205,6 +205,7 @@ final class SelfTestRunner {
     } else {
       check("cdp-snapshot", false, "nil")
     }
+    try? ("harness host (working):\n" + DewEngineBootstrap.viewTreeDump(tab.handle)).write(to: output.appendingPathComponent("host-harness-tree.txt"), atomically: true, encoding: .utf8)
     await layerBackedHostChecks()
   }
 
@@ -240,6 +241,13 @@ final class SelfTestRunner {
       let paint = await waitPixel(handle, x: 40, y: 40, timeout: 6) { self.isBlue($0) }
       let d = DewEngineBootstrap.diagnostics(handle)
       _ = capture("host-\(mode)", window: w)
+      if paint == nil || mode == "layer-backed" {
+        let visibility = await eval(handle, "document.visibilityState + ' ' + innerWidth + 'x' + innerHeight") ?? "nil"
+        let dump = "host \(mode): page=\(visibility) diag=\(d.filter { ["ghostFrame", "hostScreenFrame", "wcvFrame", "wcvHidden", "ghostVisible", "reattachCount"].contains($0.key) })\n" + DewEngineBootstrap.viewTreeDump(handle)
+        let url = output.appendingPathComponent("host-\(mode)-tree.txt")
+        try? dump.write(to: url, atomically: true, encoding: .utf8)
+        artifacts.append(url.lastPathComponent)
+      }
       check("host-\(mode)-renders", loaded && paint != nil,
             "loaded=\(loaded) paint=\(paint.map { "\(Int($0)) ms" } ?? "none") reparented=\(d["reparented"] ?? "?") ghostVisible=\(d["ghostWindowVisible"] ?? "?") view=\(handle.view.frame) window=\(handle.view.window?.title ?? "nil")")
       let w0 = Double(await eval(handle, "innerWidth") ?? "") ?? 0

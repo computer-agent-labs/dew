@@ -18,7 +18,9 @@ static NSMutableDictionary<NSString*, NSDictionary*>* g_manifests = nil;  // id 
 static NSMutableDictionary<NSString*, NSString*>* g_paths = nil;          // id -> directory
 static DewBrowser* g_manager = nil;
 static BOOL g_managerReady = NO;
-BOOL DewInternalBrowsersUseAlloy = YES;
+// Alloy-style chrome://extensions lacks chrome.developerPrivate (measured on CEF 154), so internal browsers are
+// Chrome style unless DEW_ENGINE_MANAGER_ALLOY=1 (then falls back after ~4.5 s if the APIs are missing).
+BOOL DewInternalBrowsersUseAlloy = NO;
 static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
 
 @implementation DewEngineCore (Extensions)
@@ -48,6 +50,10 @@ static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
 
 - (void)startManagementPage {
   g_managerReady = NO;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    DewInternalBrowsersUseAlloy = getenv("DEW_ENGINE_MANAGER_ALLOY") != nullptr;
+  });
   g_manager = [[DewBrowser alloc] initWithEngine:self
                                     profileKind:DewProfileKindShared
                                       profileID:nil
@@ -382,7 +388,9 @@ static NSString* JSString(NSString* s) {
     [page setPendingFileChooserPath:path];
     NSString* script = [NSString
         stringWithFormat:@"(async () => { const before = new Set((await chrome.developerPrivate.getExtensionsInfo({includeDisabled: "
-                          "true})).map(i => i.id)); let err = null; try { await chrome.developerPrivate.loadUnpacked({failQuietly: "
+                          "true})).map(i => i.id)); let err = null; try { const cfg = await chrome.developerPrivate.getProfileConfiguration(); "
+                          "if (!cfg.inDeveloperMode) await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true}); "
+                          "await chrome.developerPrivate.loadUnpacked({failQuietly: "
                           "true, populateError: true}); } catch (e) { err = String(e); } const after = await "
                           "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true}); const target = %@; const added = "
                           "after.filter(i => !before.has(i.id)).map(i => i.id); const byPath = after.filter(i => i.prettifiedPath && "

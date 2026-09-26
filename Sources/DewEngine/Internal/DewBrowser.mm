@@ -2462,8 +2462,11 @@ static NSData* DewPNGData(NSData* data) {
         if ([known containsObject:[NSValue valueWithNonretainedObject:w]] || IsGhost(w) || !w.isVisible) {
           continue;
         }
+        // Chrome's browser-modal dialog: the first new Views window after the approval.
         NSWindow* parent = w.parentWindow;
-        if (parent && IsGhost(parent) && [NSStringFromClass(w.class) containsString:@"NativeWidgetMacNSWindow"]) {
+        if ([NSStringFromClass(w.class) containsString:@"NativeWidgetMacNSWindow"]) {
+          Log("webstore: Chrome install dialog %s parent=%s frame=%s", NSStringFromClass(w.class).UTF8String,
+              parent ? NSStringFromClass(parent.class).UTF8String : "none", NSStringFromRect(w.frame).UTF8String);
           dialog = w;
           seenAt = [NSDate date];
           dialog.alphaValue = 0;
@@ -2561,6 +2564,55 @@ static NSMenuItem* FindMenuItem(NSMenu* menu, NSString* title) {
 }
 
 // MARK: Diagnostics
+
+static void DewDumpLayer(CALayer* layer, int depth, NSMutableString* out) {
+  if (depth > 8) {
+    return;
+  }
+  [out appendFormat:@"%*s[L %@ %@ hidden=%d opacity=%.2f contents=%d sublayers=%lu]\n", depth * 2, "",
+                    NSStringFromClass(layer.class), NSStringFromRect(NSRectFromCGRect(layer.frame)), layer.hidden,
+                    layer.opacity, layer.contents != nil, (unsigned long)layer.sublayers.count];
+  for (CALayer* sub in layer.sublayers) {
+    if ([sub.delegate isKindOfClass:NSView.class]) {
+      continue;  // a subview's backing layer: dumped with the view
+    }
+    DewDumpLayer(sub, depth + 1, out);
+  }
+}
+
+static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
+  if (depth > 10) {
+    return;
+  }
+  CALayer* layer = v.layer;
+  [out appendFormat:@"%*s%@ %@ hidden=%d wantsLayer=%d layer=%@%@ sublayers=%lu\n", depth * 2, "", NSStringFromClass(v.class),
+                    NSStringFromRect(v.frame), v.hidden, v.wantsLayer, layer ? NSStringFromClass(layer.class) : @"-",
+                    layer ? (layer.delegate == (id)v ? @"(backed)" : @"(hosted)") : @"", (unsigned long)layer.sublayers.count];
+  for (CALayer* sub in layer.sublayers) {
+    if (![sub.delegate isKindOfClass:NSView.class]) {
+      DewDumpLayer(sub, depth + 1, out);
+    }
+  }
+  for (NSView* sub in v.subviews) {
+    DewDumpView(sub, depth + 1, out);
+  }
+}
+
+- (NSString*)viewTreeDump {
+  NSMutableString* out = [NSMutableString string];
+  NSView* top = _hostView;
+  for (int i = 0; i < 2 && top.superview; ++i) {
+    top = top.superview;
+  }
+  if (top) {
+    DewDumpView(top, 0, out);
+  }
+  if (_ghostNSWindow.contentView) {
+    [out appendString:@"-- ghost content view --\n"];
+    DewDumpView(_ghostNSWindow.contentView, 0, out);
+  }
+  return out;
+}
 
 - (NSDictionary<NSString*, id>*)debugInfo {
   NSMutableDictionary* d = [NSMutableDictionary dictionary];
