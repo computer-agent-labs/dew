@@ -49,7 +49,12 @@ extension AppState: CommandContext {
 
   // MARK: State: focus & chrome
 
+  /// The web area that is actually first responder in the key main window (`.app` when native UI or the window
+  /// itself has focus); other windows fall back to the workspace's focused pane.
   var focusedArea: FocusArea {
+    if let window = mainWindow, window.isKeyWindow, let responder = window.firstResponder {
+      return webArea(containing: responder) ?? .app
+    }
     switch currentWorkspace?.liveState.focusedOn ?? .primary {
     case .primary: return .primary
     case .secondary: return .secondary

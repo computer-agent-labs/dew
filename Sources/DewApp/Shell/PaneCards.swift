@@ -130,7 +130,9 @@ struct BrowserHostView: NSViewRepresentable {
 
   func updateNSView(_ view: BrowserContainerView, context: Context) {
     view.layer?.cornerRadius = cornerRadius
-    if tab.liveState.miniWindowID != nil && !isMiniWindow {
+    // Ownership: a popped-out page belongs to its mini-window's host, otherwise to the main pane. The other host
+    // releases it (never re-claims), whichever of the two SwiftUI updates first.
+    guard (tab.liveState.miniWindowID != nil) == isMiniWindow else {
       view.show(nil, frame: contentFrame)
       return
     }
@@ -143,7 +145,7 @@ struct BrowserHostView: NSViewRepresentable {
       let isMiniWindow = self.isMiniWindow
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
-          guard let b = runtime.ensureBrowser(for: tab), tab.liveState.miniWindowID == nil || isMiniWindow else { return }
+          guard let b = runtime.ensureBrowser(for: tab), (tab.liveState.miniWindowID != nil) == isMiniWindow else { return }
           view.show(b.view, frame: frame)
         }
       }
