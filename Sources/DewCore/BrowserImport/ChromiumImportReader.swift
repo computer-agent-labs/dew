@@ -1,0 +1,206 @@
+import Foundation
+import GRDB
+
+/// Readers for a Chromium-family profile directory (Chrome, Brave, Arc, Edge, Opera, Vivaldi, Sidekick). Pure and
+/// synchronous: run them off the main actor.
+public enum ChromiumImportReader {
+  /// Chromium timestamps: microseconds since 1601-01-01 UTC.
+  public static let windowsEpochOffset: Double = 11_644_473_600
+
+  public static func date(chromeTime: Int64) -> Date? {
+    guard chromeTime > 0 else { return nil }
+    return Date(timeIntervalSince1970: Double(chromeTime) / 1_000_000 - windowsEpochOffset)
+  }
+
+  public static func chromeTime(_ date: Date) -> Int64 {
+    Int64((date.timeIntervalSince1970 + windowsEpochOffset) * 1_000_000)
+  }
+
+  // MARK: History
+
+  /// Most recent visits first (`visits` ⨝ `urls`), http(s) only.
+  public static func history(profile: URL, limit: Int = BrowserImporter.historyVisitLimit) throws -> [ImportedVisit] {
+    try ImportFileAccess.withDatabaseCopy(of: profile.appendingPathComponent("History")) { db in
+      let rows = try Row.fetchCursor(db, sql: """
+        SELECT urls.url AS url, urls.title AS title, visits.visit_time AS time
+        FROM visits JOIN urls ON urls.id = visits.url
+        ORDER BY visits.visit_time DESC LIMIT ?
+        """, arguments: [limit])
+      var visits: [ImportedVisit] = []
+      while let row = try rows.next() {
+        guard let url: String = row["url"], BrowserImporter.isImportableURL(url),
+              let date = date(chromeTime: row["time"] ?? 0) else { continue }
+        visits.append(ImportedVisit(url: url, title: row["title"] ?? "", date: date))
+      }
+      return visits
+    }
+  }
+
+  // MARK: Bookmarks
+
+  /// `Bookmarks` JSON: `roots.bookmark_bar` → bar; `other`, `synced` → other.
+  public static func bookmarks(profile: URL) throws -> ImportedBookmarks {
+    let url = profile.appendingPathComponent("Bookmarks")
+    let data = try ImportFileAccess.readData(url)
+    guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let roots = json["roots"] as? [String: Any] else { throw BrowserImportError.unreadable("Bookmarks file is not valid JSON") }
+    func children(of key: String) -> [ImportedBookmarkNode] {
+      ((roots[key] as? [String: Any])?["children"] as? [[String: Any]] ?? []).compactMap(node)
+    }
+    return ImportedBookmarks(bar: children(of: "bookmark_bar"), other: children(of: "other") + children(of: "synced"))
+  }
+
+  static func node(_ object: [String: Any]) -> ImportedBookmarkNode? {
+    switch object["type"] as? String {
+    case "url":
+      guard let url = object["url"] as? String else { return nil }
+      return .bookmark(title: object["name"] as? String ?? "", url: url)
+    case "folder":
+      let children = (object["children"] as? [[String: Any]] ?? []).compactMap(node)
+      return .folder(title: object["name"] as? String ?? "", children: children)
+    default:
+      return nil
+    }
+  }
+
+  // MARK: Extensions
+
+  /// Default-installed / component extensions that shouldn't be offered (Web Store Payments, Docs Offline, Cast…).
+  static let builtInExtensionIDs: Set<String> = [
+    "nmmhkkegccagdldgiimedpiccmgmieda", "ghbmnnjooekpmoecnnnilnnbdlolhkhi", "pkedcjkdefgpdelpbcmbmeomcjbeemfm",
+    "mhjfbmdgcfjbbpaeojofohoefgiehjai", "aapocclcgogkmnckokdopfmhonfmgoek", "aohghmighlieiainnegkcijnfilokake",
+    "apdfllckaahabafndbhieahigkjlhalf", "blpcfgokakmgnkcojhhkbfbldkacnbeo", "felcaaldnbdncclmgdcncolpebgiejap",
+    "coobgpohoikkiipiblmjeljniedjpjpf",
+  ]
+
+  public static func isExtensionID(_ string: String) -> Bool {
+    string.count == 32 && string.allSatisfy { ("a"..."p").contains($0) }
+  }
+
+  /// Web Store extensions installed in the profile (`Extensions/<id>/<version>/manifest.json`), minus component and
+  /// default-installed ones (per `Secure Preferences` / `Preferences` when available). Firefox / Safari aren't
+  /// supported (the old "Firefox extensions" path hung the import).
+  public static func extensions(profile: URL) throws -> [ImportedExtension] {
+    let root = profile.appendingPathComponent("Extensions", isDirectory: true)
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: root.path) else { throw BrowserImportError.notFound(root.path) }
+    let ids: [String]
+    do {
+      ids = try fm.contentsOfDirectory(atPath: root.path).filter(isExtensionID).sorted()
+    } catch {
+      throw ImportFileAccess.classify(error, url: root)
+    }
+    let settings = extensionSettings(profile: profile)
+    var result: [ImportedExtension] = []
+    for id in ids where !builtInExtensionIDs.contains(id) {
+      if let entry = settings[id] {
+        if entry["was_installed_by_default"] as? Bool == true || entry["was_installed_by_oem"] as? Bool == true { continue }
+        if let location = entry["location"] as? Int, location != 1 { continue } // 1 = INTERNAL (Web Store)
+        if let state = entry["state"] as? Int, state == 2 { continue } // uninstalled, pending cleanup
+      }
+      let versionDirectory = (try? fm.contentsOfDirectory(at: root.appendingPathComponent(id), includingPropertiesForKeys: nil))?
+        .filter { fm.fileExists(atPath: $0.appendingPathComponent("manifest.json").path) }
+        .max { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+      guard let versionDirectory,
+            let manifest = BrowserImportLocator.jsonObject(at: versionDirectory.appendingPathComponent("manifest.json")) else {
+        continue
+      }
+      if manifest["theme"] != nil { continue } // themes aren't extensions
+      let name = localized(manifest["name"] as? String ?? id, manifest: manifest, directory: versionDirectory)
+      result.append(ImportedExtension(id: id, name: name, iconFile: iconFile(manifest: manifest, directory: versionDirectory)))
+    }
+    return result
+  }
+
+  static func extensionSettings(profile: URL) -> [String: [String: Any]] {
+    var merged: [String: [String: Any]] = [:]
+    for file in ["Preferences", "Secure Preferences"] {
+      guard let json = BrowserImportLocator.jsonObject(at: profile.appendingPathComponent(file)),
+            let settings = (json["extensions"] as? [String: Any])?["settings"] as? [String: Any] else { continue }
+      for (id, value) in settings {
+        guard let entry = value as? [String: Any] else { continue }
+        merged[id, default: [:]].merge(entry) { _, new in new }
+      }
+    }
+    return merged
+  }
+
+  /// Resolves `__MSG_key__` names through `_locales/<default_locale>/messages.json`.
+  static func localized(_ string: String, manifest: [String: Any], directory: URL) -> String {
+    guard string.hasPrefix("__MSG_"), string.hasSuffix("__") else { return string }
+    let key = String(string.dropFirst(6).dropLast(2)).lowercased()
+    let locales = [manifest["default_locale"] as? String, "en", "en_US"].compactMap { $0 }
+    for locale in locales {
+      guard let messages = BrowserImportLocator.jsonObject(at: directory.appendingPathComponent("_locales/\(locale)/messages.json")) else { continue }
+      for (messageKey, value) in messages where messageKey.lowercased() == key {
+        if let message = (value as? [String: Any])?["message"] as? String, !message.isEmpty { return message }
+      }
+    }
+    return string
+  }
+
+  static func iconFile(manifest: [String: Any], directory: URL) -> URL? {
+    guard let icons = manifest["icons"] as? [String: Any] else { return nil }
+    let best = icons.compactMap { key, value -> (Int, String)? in
+      guard let size = Int(key), let path = value as? String else { return nil }
+      return (size, path)
+    }.max { $0.0 < $1.0 }
+    guard let best else { return nil }
+    let url = directory.appendingPathComponent(best.1)
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+
+  // MARK: Cookies
+
+  /// Reads and decrypts the cookie store: the `Network/Cookies` location, the Chrome 130+ domain-hash prefix for every
+  /// browser, session cookies kept as session cookies (not arriving expired), and HttpOnly / SameSite / host-only
+  /// preserved.
+  public static func cookies(profile: URL, decryptor: ChromiumCookieDecryptor, now: Date = Date()) throws -> (cookies: [LegacyCookie], undecryptable: Int) {
+    try ImportFileAccess.withDatabaseCopy(of: BrowserImportLocator.chromiumCookieDatabase(in: profile)) { db in
+      var decryptor = decryptor
+      if decryptor.databaseVersion == nil, try db.tableExists("meta") {
+        decryptor.databaseVersion = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'version'").flatMap { Int($0) }
+      }
+      let columns = Set(try db.columns(in: "cookies").map(\.name))
+      func column(_ names: String...) -> String? { names.first(where: columns.contains) }
+      let secure = column("is_secure", "secure") ?? "0"
+      let httpOnly = column("is_httponly", "httponly") ?? "0"
+      let persistent = column("is_persistent", "persistent", "has_expires") ?? "1"
+      let sameSite = column("samesite", "firstpartyonly") ?? "-1"
+      let creation = column("creation_utc") ?? "0"
+      let rows = try Row.fetchCursor(db, sql: """
+        SELECT host_key, name, value, encrypted_value, path, expires_utc, \(creation) AS creation,
+               \(secure) AS secure, \(httpOnly) AS httponly, \(persistent) AS persistent, \(sameSite) AS samesite
+        FROM cookies
+        """)
+      var cookies: [LegacyCookie] = []
+      var undecryptable = 0
+      while let row = try rows.next() {
+        let host: String = row["host_key"] ?? ""
+        let name: String = row["name"] ?? ""
+        guard !host.isEmpty else { continue }
+        var value: String = row["value"] ?? ""
+        let encrypted: Data = row["encrypted_value"] ?? Data()
+        if !encrypted.isEmpty {
+          guard let decrypted = decryptor.decrypt(encrypted, hostKey: host) else { undecryptable += 1; continue }
+          value = decrypted
+        }
+        let isPersistent = (row["persistent"] as Int64? ?? 1) != 0
+        let expires = isPersistent ? date(chromeTime: row["expires_utc"] ?? 0) : nil
+        if let expires, expires <= now { continue }
+        let isSecure = (row["secure"] as Int64? ?? 0) != 0
+        let sameSitePolicy: LegacyCookie.SameSite
+        switch row["samesite"] as Int64? ?? -1 {
+        case 0: sameSitePolicy = isSecure ? .none : .unspecified // Chromium rejects SameSite=None without Secure
+        case 1: sameSitePolicy = .lax
+        case 2: sameSitePolicy = .strict
+        default: sameSitePolicy = .unspecified
+        }
+        cookies.append(LegacyCookie(domain: host, name: name, path: row["path"] ?? "/", value: value, isSecure: isSecure,
+                                    isHTTPOnly: (row["httponly"] as Int64? ?? 0) != 0, sameSite: sameSitePolicy,
+                                    expiresDate: expires, creationDate: date(chromeTime: row["creation"] ?? 0)))
+      }
+      return (cookies, undecryptable)
+    }
+  }
+}

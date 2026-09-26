@@ -15,6 +15,8 @@ final class CommandSystem {
   var suggestionsClient: any SearchSuggestionsFetching
   /// Set by `ExtensionsSystem` (extension popups / install prompt in the modal layer).
   weak var extensions: ExtensionsSystem?
+  /// Set by `ImportSystem` (the "Migrate browser" / "Import …" modal).
+  weak var importer: ImportSystem?
   /// Site preferences (Preferences › Websites › Settings, website settings list, page settings popover). Set by the app:
   /// `SitePreferencesHost(store: LibrarySitePreferenceStore(library:onChange:), engine: engine)`.
   var sitePreferences: SitePreferencesHost?
