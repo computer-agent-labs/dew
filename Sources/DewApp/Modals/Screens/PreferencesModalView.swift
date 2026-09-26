@@ -9,12 +9,14 @@ struct PreferencesModalView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
   var sites: SitePreferencesHost?
+  var passwords: PasswordsSystem?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
 
-  init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil) {
+  init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: PasswordsSystem? = nil) {
     self.env = env
     self.sites = sites
+    self.passwords = passwords
     _selected = State(initialValue: selected ?? .general)
   }
 
@@ -78,7 +80,8 @@ struct PreferencesModalView: View {
     case .dewAgent: PreferencesPlaceholder(text: "Dew Agent needs the Dew backend and isn't available in this build yet.")
     case .account: PreferencesPlaceholder(text: "Your account needs the Dew backend and isn't available in this build yet.")
     case .profiles: PreferencesPlaceholder(text: "Profiles aren't available in this build yet.")
-    case .passwordManager: PreferencesPlaceholder(text: "The password manager isn't available in this build yet.")
+    case .passwordManager:
+      if let passwords { passwords.managerView() } else { PreferencesPlaceholder(text: "The password manager isn't available in this build yet.") }
     }
   }
 

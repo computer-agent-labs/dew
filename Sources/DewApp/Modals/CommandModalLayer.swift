@@ -96,7 +96,7 @@ struct CommandModalContent: View {
                       style: operation.large ? .wide : .skinny)
 
     case .accountPreferences(let category):
-      PreferencesModalView(env: env, selected: category, sites: system.sitePreferences)
+      PreferencesModalView(env: env, selected: category, sites: system.sitePreferences, passwords: system.passwords)
 
     case .preferencesList:
       if let sites = system.sitePreferences {
@@ -206,17 +206,25 @@ struct CommandModalContent: View {
     case .importView(let kind):
       switch kind {
       case .passwords:
-        BackendStubModalView(title: "Import your passwords into Dew!", icon: .symbol("key.fill"))
+        if let passwords = system.passwords {
+          ImportPasswordsView(system: passwords)
+        } else {
+          BackendStubModalView(title: "Import your passwords into Dew!", icon: .symbol("key.fill"))
+        }
       }
 
-    case .viewCredentials:
-      BackendStubModalView(title: "Search credentials", icon: .symbol("key.fill"))
+    case let .viewCredentials(host, username, action):
+      if let passwords = system.passwords {
+        ViewCredentialsModalView(system: passwords, host: host, username: username, action: action)
+      } else {
+        BackendStubModalView(title: "Search credentials", icon: .symbol("key.fill"))
+      }
 
     case .viewCardCredentials:
       BackendStubModalView(title: "View card credentials", icon: .symbol("creditcard.fill"))
 
-    case .savePassword:
-      BackendStubModalView(title: "Save password?", icon: .symbol("key.fill"))
+    case let .savePassword(host, username, password, editing):
+      SavePasswordModalView(system: system.passwords, host: host, username: username, password: password, editing: editing)
 
     case .saveCardDetails:
       BackendStubModalView(title: "Save card details?", icon: .symbol("key.fill"))

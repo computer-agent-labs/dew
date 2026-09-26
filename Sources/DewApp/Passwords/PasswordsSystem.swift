@@ -1,0 +1,318 @@
+import AppKit
+import LocalAuthentication
+import Observation
+import DewCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The built-in password manager ("Dew Keychain") on top of `PasswordsController`: Touch ID /
+/// password before fills and in the manager, the suggestions popover next to login fields, "Save password?" prompts,
+/// the credentials modal, Preferences › Passwords, and CSV import / export. Active only while Dew is the default
+/// password manager (extension password managers bring their own UI).
+///
+/// Wiring, after `CommandSystem` / `ExtensionsSystem`:
+/// ```
+/// let passwords = PasswordsSystem(commands: commandSystem, userDataDirectory: userDataDir)
+/// passwords.browserForTab = { id in app.findTab(id).flatMap { app.runtime.browser(for: $0) } }
+/// passwords.onUserScriptsChanged = { engine.setUserScripts(PageScripts.all + passwords.userScripts) }
+/// engine.setUserScripts(PageScripts.all + passwords.userScripts)
+/// // TabRuntime delegate: didReceiveScriptMessage → passwords.handleScriptMessage(name:body:origin:isMainFrame:tabID:)
+/// // main-frame navigation committed → passwords.tabDidNavigate(id); tab closed → passwords.tabDidClose(id)
+/// // over each page view (same frame): passwords.suggestionsOverlay(tabID:)
+/// // title bar: key button when passwords.showsKeyButton(tabID:), action passwords.keyButtonAction(tabID:),
+/// //   popover passwords.savePopover(tabID:) while passwords.pendingSave(tabID:) != nil (set showsSavePromptInTitleBar)
+/// ```
+@MainActor
+@Observable
+final class PasswordsSystem {
+  @ObservationIgnored let commands: CommandSystem
+  let controller: PasswordsController
+  @ObservationIgnored var authenticator: any PasswordsAuthenticating
+  @ObservationIgnored private let settingsURL: URL
+
+  // MARK: App hooks
+
+  /// The engine browser of a tab (fills and list state are evaluated in its main frame).
+  @ObservationIgnored var browserForTab: (UUID) -> (any BrowserHandle)? = { _ in nil }
+  /// Main-frame URL of a tab (default: the command context's tab URL).
+  @ObservationIgnored var urlForTab: ((UUID) -> URL?)?
+  /// The page scripts changed (default password manager switched): re-register `userScripts`.
+  @ObservationIgnored var onUserScriptsChanged: () -> Void = {}
+  /// The shell shows `savePopover(tabID:)` from the title-bar key button; otherwise prompts use the `.savePassword`
+  /// modal.
+  @ObservationIgnored var showsSavePromptInTitleBar = false
+  /// Screen backing scale (CSS px × devicePixelRatio / scale = points).
+  @ObservationIgnored var backingScale: () -> CGFloat = { NSScreen.main?.backingScaleFactor ?? 2 }
+
+  var env: CommandEnvironment { commands.env }
+  var context: any CommandContext { commands.env.context }
+
+  init(commands: CommandSystem, store: any PasswordStore? = nil, authenticator: any PasswordsAuthenticating = LocalAuthenticator(),
+       userDataDirectory: URL) {
+    self.commands = commands
+    self.authenticator = authenticator
+    self.settingsURL = userDataDirectory.appendingPathComponent("passwords.json")
+    let settings = Self.loadSettings(settingsURL)
+    // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
+    let store = store ?? KeychainPasswordStore(configuration: .init(synchronizable: { true }))
+    self.controller = PasswordsController(store: store, importedPasswords: settings.importedPasswords)
+    commands.passwords = self
+    controller.isActive = isBuiltInDefault
+    controller.runScript = { [weak self] tabID, script in
+      guard let browser = self?.browserForTab(tabID) else { return }
+      Task { @MainActor in _ = try? await browser.evaluateJavaScript(script) }
+    }
+    controller.mainFrameURL = { [weak self] tabID in
+      guard let self else { return nil }
+      return self.urlForTab?(tabID) ?? self.context.tab(tabID)?.url
+    }
+    controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
+    controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
+    observeDefaultPasswordManager()
+  }
+
+  // MARK: Default password manager
+
+  var isBuiltInDefault: Bool {
+    guard let extensions = commands.extensions else { return true }
+    return extensions.currentPasswordManager == ExtensionDefaults.builtIn
+  }
+
+  /// The login-form script, while Dew is the default password manager.
+  var userScripts: [UserScript] { isBuiltInDefault ? [PasswordsPageScript.userScript] : [] }
+
+  private func observeDefaultPasswordManager() {
+    withObservationTracking {
+      _ = commands.extensions?.currentPasswordManager
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        let active = self.isBuiltInDefault
+        if active != self.controller.isActive {
+          self.controller.isActive = active
+          if !active { for tabID in self.controller.suggestions.keys { self.controller.hide(tabID: tabID) } }
+          self.onUserScriptsChanged()
+        }
+        self.observeDefaultPasswordManager()
+      }
+    }
+  }
+
+  // MARK: Engine events
+
+  /// Forward `BrowserHandleDelegate.didReceiveScriptMessage`. Returns false for other scripts' messages.
+  @discardableResult
+  func handleScriptMessage(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
+    guard name == PasswordsPageScript.messageName else { return false }
+    controller.isActive = isBuiltInDefault
+    return controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
+  }
+
+  func tabDidNavigate(_ tabID: UUID) { controller.tabDidNavigate(tabID) }
+  func tabDidClose(_ tabID: UUID) { controller.tabDidClose(tabID) }
+
+  // MARK: Title bar
+
+  /// The key button shows when login fields are found, or a save is pending.
+  func showsKeyButton(tabID: UUID) -> Bool {
+    controller.isActive && (controller.tabsWithLoginFields.contains(tabID) || controller.pendingSaves[tabID] != nil)
+  }
+
+  func pendingSave(tabID: UUID) -> PasswordsController.PendingSave? { controller.pendingSaves[tabID] }
+
+  /// Key button: the save prompt when one is pending, else the logins for the page (credentials modal), else
+  /// Preferences › Passwords.
+  func keyButtonAction(tabID: UUID) {
+    if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar {
+      presentSaveModal(pending)
+      return
+    }
+    if let host = SiteMatching.host(of: controller.mainFrameURL(tabID)), !controller.credentials(forPageHost: host).isEmpty {
+      env.modals.present(.viewCredentials(host: host, username: nil, action: fillAction(for: tabID)), keyboardShortcut: false)
+    } else {
+      env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+    }
+  }
+
+  private func fillAction(for tabID: UUID) -> CredentialsAction {
+    context.secondaryTabID == tabID ? .fillSecondary : .fillPrimary
+  }
+
+  // MARK: Rows / fills
+
+  private func perform(_ action: PasswordsController.RowAction, tabID: UUID) {
+    switch action {
+    case .fill(let credential):
+      fill(credential, tabID: tabID)
+    case let .moreCredentials(_, typed):
+      env.modals.present(.viewCredentials(host: "", username: typed.isEmpty ? nil : typed, action: fillAction(for: tabID)), keyboardShortcut: false)
+    case .importPasswords:
+      env.modals.present(.importView(.passwords), keyboardShortcut: false)
+    }
+  }
+
+  /// Authenticates, then fills.
+  func fill(_ credential: SavedCredential, tabID: UUID) {
+    Task { @MainActor in
+      guard await authenticate(reason: "fill your credentials from keychain on \(credential.prettyHost)") else { return }
+      do {
+        try controller.fill(tabID: tabID, credential: credential)
+      } catch PasswordsController.FillError.noLoginField {
+        context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
+                                       icon: "key.fill", sentiment: .negative))
+      } catch PasswordsController.FillError.notSameSite {
+        context.showToast(ToastRequest(title: "This login is for another website", subtitle: credential.prettyHost, icon: "key.fill", sentiment: .negative))
+      } catch {
+        context.showToast(ToastRequest(title: "Password not found", icon: "key.fill", sentiment: .negative))
+      }
+    }
+  }
+
+  /// A failure's toast has no "Retry" (the prompt can simply be triggered again).
+  func authenticate(reason: String) async -> Bool {
+    if await authenticator.authenticate(reason: reason) { return true }
+    context.showToast(ToastRequest(title: "Authentication canceled", icon: "touchid", importance: .critical, sentiment: .negative))
+    return false
+  }
+
+  /// Copies the password to the clipboard.
+  func copyPassword(_ credential: SavedCredential) {
+    Task { @MainActor in
+      guard await authenticate(reason: "copy your credentials for \(credential.prettyHost) to your clipboard"),
+            let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
+      context.copyToPasteboard(password)
+      context.showToast(ToastRequest(title: "Password copied to clipboard", icon: "clipboard.fill", importance: .critical))
+    }
+  }
+
+  // MARK: Save prompts
+
+  private func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
+    guard !showsSavePromptInTitleBar, env.modals.modal == nil else { return }
+    presentSaveModal(pending)
+  }
+
+  func presentSaveModal(_ pending: PasswordsController.PendingSave) {
+    env.modals.present(.savePassword(host: pending.host, username: pending.username, password: pending.password, editing: pending.isUpdate),
+                       keyboardShortcut: false)
+  }
+
+  /// "Save password" in the modal / popover for the pending login of `host` + `username`.
+  func confirmSave(host: String, originalUsername: String, username: String, password: String) {
+    let tabID = controller.pendingSaves.first { $0.value.host == host && $0.value.username == originalUsername }?.key
+    do {
+      if let tabID {
+        try controller.confirmSave(tabID: tabID, username: username, password: password)
+      } else {
+        try controller.store.replace(SavedCredential(host: host, username: originalUsername), host: host, username: username, password: password, label: "")
+        controller.storeDidChange()
+      }
+    } catch {
+      context.showToast(ToastRequest(title: "Couldn't save the password", subtitle: String(describing: error), icon: "key.fill", sentiment: .negative))
+    }
+  }
+
+  func dismissSave(host: String, username: String) {
+    for (tabID, pending) in controller.pendingSaves where pending.host == host && pending.username == username {
+      controller.dismissSave(tabID: tabID)
+    }
+  }
+
+  // MARK: Import / export
+
+  var importedPasswords: Bool {
+    get { controller.importedPasswords }
+    set {
+      controller.importedPasswords = newValue
+      Self.saveSettings(.init(importedPasswords: newValue), to: settingsURL)
+    }
+  }
+
+  /// Imports parsed rows off the main actor; returns how many were saved.
+  func importRows(_ rows: [PasswordCSV.Row]) async -> Int {
+    let store = controller.store
+    let saved = await Task.detached(priority: .userInitiated) { () -> Int in
+      var saved = 0
+      for row in rows where (try? store.upsert(host: row.host, username: row.username, password: row.password)) != nil { saved += 1 }
+      return saved
+    }.value
+    importedPasswords = true
+    controller.storeDidChange()
+    return saved
+  }
+
+  /// "Export passwords…": authenticate, choose a file, write Chrome-format CSV.
+  func exportPasswords() {
+    Task { @MainActor in
+      guard await authenticate(reason: "export your saved passwords") else { return }
+      let panel = NSSavePanel()
+      panel.title = "Export passwords"
+      panel.message = "Passwords are saved unencrypted: anyone with the file can read them."
+      panel.nameFieldStringValue = "Dew Passwords.csv"
+      panel.allowedContentTypes = [.commaSeparatedText]
+      guard await panel.beginAsync() == .OK, let url = panel.url else { return }
+      let store = controller.store
+      let result = await Task.detached(priority: .userInitiated) { () -> Result<Int, Error> in
+        Result {
+          let entries = try store.credentials().compactMap { credential -> (credential: SavedCredential, password: String)? in
+            guard let password = try store.password(host: credential.host, username: credential.username) else { return nil }
+            return (credential, password)
+          }
+          try PasswordCSV.export(entries).write(to: url, atomically: true, encoding: .utf8)
+          try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+          return entries.count
+        }
+      }.value
+      switch result {
+      case .success(let count):
+        context.showToast(ToastRequest(title: "Exported \(count) password\(count == 1 ? "" : "s")", subtitle: url.lastPathComponent,
+                                       icon: "square.and.arrow.up.fill", importance: .critical, sentiment: .positive))
+      case .failure(let error):
+        context.showToast(ToastRequest(title: "Export failed", subtitle: String(describing: error), icon: "exclamationmark.triangle.fill", sentiment: .negative))
+      }
+    }
+  }
+
+  // MARK: Settings
+
+  struct Settings: Codable { var importedPasswords = false }
+
+  static func loadSettings(_ url: URL) -> Settings {
+    (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+  }
+
+  static func saveSettings(_ settings: Settings, to url: URL) {
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? JSONEncoder().encode(settings).write(to: url, options: .atomic)
+  }
+}
+
+// MARK: - Authentication
+
+/// Touch ID / device password before passwords are revealed or filled (`LAContext`).
+@MainActor
+protocol PasswordsAuthenticating {
+  func authenticate(reason: String) async -> Bool
+}
+
+/// `LAContext` `.deviceOwnerAuthentication` (Touch ID, Apple Watch or the account password). Macs that can't evaluate
+/// the policy proceed.
+struct LocalAuthenticator: PasswordsAuthenticating {
+  func authenticate(reason: String) async -> Bool {
+    let context = LAContext()
+    var error: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
+    return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+  }
+}
+
+/// Snapshots / tests.
+struct AllowingAuthenticator: PasswordsAuthenticating {
+  func authenticate(reason: String) async -> Bool { true }
+}
+
+extension NSSavePanel {
+  @MainActor func beginAsync() async -> NSApplication.ModalResponse {
+    await withCheckedContinuation { continuation in begin { continuation.resume(returning: $0) } }
+  }
+}

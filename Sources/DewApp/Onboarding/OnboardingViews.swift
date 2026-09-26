@@ -236,10 +236,13 @@ struct OnboardingButton: View {
 struct OnboardingGlassPanel: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
+  /// Old `overrideBackground` (the credentials list uses the accent).
+  var overrideBackground: Color?
 
   var body: some View {
+    let background = overrideBackground ?? theme.background
     ZStack {
-      LinearGradient(colors: [theme.background.opacity(0.6), theme.background.opacity(0.9)], startPoint: .bottom, endPoint: .top)
+      LinearGradient(colors: [background.opacity(0.6), background.opacity(0.9)], startPoint: .bottom, endPoint: .top)
         .opacity(theme.isMagic ? 0.6 : 1)
       OnboardingVisualEffect()
         .saturation(1.8)

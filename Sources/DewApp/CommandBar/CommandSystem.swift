@@ -17,6 +17,8 @@ final class CommandSystem {
   weak var extensions: ExtensionsSystem?
   /// Set by `ImportSystem` (the "Migrate browser" / "Import …" modal).
   weak var importer: ImportSystem?
+  /// Set by `PasswordsSystem` (credentials / save-password / import-passwords modals, Preferences › Passwords).
+  weak var passwords: PasswordsSystem?
   /// Site preferences (Preferences › Websites › Settings, website settings list, page settings popover). Set by the app:
   /// `SitePreferencesHost(store: LibrarySitePreferenceStore(library:onChange:), engine: engine)`.
   var sitePreferences: SitePreferencesHost?
