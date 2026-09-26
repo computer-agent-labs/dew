@@ -75,6 +75,13 @@ static void Hook(Class cls, SEL sel, id (^factory)(IMP original)) {
   }
 }
 
+static const void* kGhostMarkerKey = &kGhostMarkerKey;
+
+// Set once per ghost and never cleared (outlives the owning DewBrowser while Chromium tears the window down).
+static BOOL IsGhost(NSWindow* w) {
+  return [objc_getAssociatedObject(w, kGhostMarkerKey) boolValue];
+}
+
 static BOOL GhostKeyAllowed(NSWindow* w) {
   return [objc_getAssociatedObject(w, kGhostKeyAllowedKey) boolValue];
 }
@@ -84,7 +91,7 @@ static void InstallGhostWindowHooks(Class cls) {
   // BrowserList::SetLastActive follow the Dew tab).
   Hook(cls, @selector(canBecomeKeyWindow), ^id(IMP orig) {
     return ^BOOL(NSWindow* self) {
-      if (GhostOwner(self)) {
+      if (IsGhost(self)) {
         return GhostKeyAllowed(self);
       }
       return ((BOOL(*)(id, SEL))orig)(self, @selector(canBecomeKeyWindow));
@@ -92,7 +99,7 @@ static void InstallGhostWindowHooks(Class cls) {
   });
   Hook(cls, @selector(canBecomeMainWindow), ^id(IMP orig) {
     return ^BOOL(NSWindow* self) {
-      if (GhostOwner(self)) {
+      if (IsGhost(self)) {
         return NO;
       }
       return ((BOOL(*)(id, SEL))orig)(self, @selector(canBecomeMainWindow));
@@ -100,15 +107,25 @@ static void InstallGhostWindowHooks(Class cls) {
   });
   Hook(cls, @selector(becomeKeyWindow), ^id(IMP orig) {
     return ^(NSWindow* self) {
-      if (GhostOwner(self) && !GhostKeyAllowed(self)) {
-        g_unintendedGhostKeyCount++;
-      }
       ((void (*)(id, SEL))orig)(self, @selector(becomeKeyWindow));
+      if (IsGhost(self) && !GhostKeyAllowed(self)) {
+        // Should be impossible (canBecomeKeyWindow == NO); hand key status straight back.
+        g_unintendedGhostKeyCount++;
+        Log("ghost window became key (count=%ld); restoring", (long)g_unintendedGhostKeyCount);
+        NSWindow* parent = self.parentWindow;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (parent.isVisible && parent.canBecomeKeyWindow) {
+            [parent makeKeyWindow];
+          } else if (NSApp.mainWindow && NSApp.mainWindow != self) {
+            [NSApp.mainWindow makeKeyWindow];
+          }
+        });
+      }
     };
   });
   Hook(cls, @selector(makeKeyWindow), ^id(IMP orig) {
     return ^(NSWindow* self) {
-      if (GhostOwner(self) && !GhostKeyAllowed(self)) {
+      if (IsGhost(self) && !GhostKeyAllowed(self)) {
         return;
       }
       ((void (*)(id, SEL))orig)(self, @selector(makeKeyWindow));
@@ -116,7 +133,7 @@ static void InstallGhostWindowHooks(Class cls) {
   });
   Hook(cls, @selector(makeMainWindow), ^id(IMP orig) {
     return ^(NSWindow* self) {
-      if (GhostOwner(self)) {
+      if (IsGhost(self)) {
         return;
       }
       ((void (*)(id, SEL))orig)(self, @selector(makeMainWindow));
@@ -126,12 +143,11 @@ static void InstallGhostWindowHooks(Class cls) {
   // never reorder/activate the ghost; tell the owner, which asks the app.
   Hook(cls, @selector(makeKeyAndOrderFront:), ^id(IMP orig) {
     return ^(NSWindow* self, id sender) {
-      DewBrowser* owner = GhostOwner(self);
-      if (!owner) {
+      if (!IsGhost(self)) {
         ((void (*)(id, SEL, id))orig)(self, @selector(makeKeyAndOrderFront:), sender);
         return;
       }
-      [owner ghostActivationRequested];
+      [GhostOwner(self) ghostActivationRequested];
     };
   });
   for (NSString* name in @[ @"orderFront:", @"orderFrontRegardless" ]) {
@@ -140,14 +156,14 @@ static void InstallGhostWindowHooks(Class cls) {
     Hook(cls, sel, ^id(IMP orig) {
       if (hasArg) {
         return ^(NSWindow* self, id sender) {
-          if (GhostOwner(self) && !GhostOrderingAllowed(self)) {
+          if (IsGhost(self) && !GhostOrderingAllowed(self)) {
             return;
           }
           ((void (*)(id, SEL, id))orig)(self, sel, sender);
         };
       }
       return ^(NSWindow* self) {
-        if (GhostOwner(self) && !GhostOrderingAllowed(self)) {
+        if (IsGhost(self) && !GhostOrderingAllowed(self)) {
           return;
         }
         ((void (*)(id, SEL))orig)(self, sel);
@@ -158,7 +174,7 @@ static void InstallGhostWindowHooks(Class cls) {
   // Emulate the AppKit transition so Chromium's fullscreen state machine completes without the window changing.
   Hook(cls, @selector(toggleFullScreen:), ^id(IMP orig) {
     return ^(NSWindow* self, id sender) {
-      if (!GhostOwner(self)) {
+      if (!IsGhost(self)) {
         ((void (*)(id, SEL, id))orig)(self, @selector(toggleFullScreen:), sender);
         return;
       }
@@ -213,7 +229,7 @@ NSInteger DewUnintendedGhostKeyCount() {
 NSInteger DewGhostWindowCount() {
   NSInteger n = 0;
   for (NSWindow* w in NSApp.windows) {
-    if (GhostOwner(w)) {
+    if (IsGhost(w) && w.isVisible) {
       n++;
     }
   }
@@ -707,7 +723,12 @@ struct PendingPopup {
   DewWeakBox* box = [DewWeakBox new];
   box.value = self;
   objc_setAssociatedObject(w, kGhostOwnerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(w, kGhostMarkerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   InstallGhostWindowHooks(w.class);
+  if (w.isKeyWindow) {
+    // Chromium activated the window before we could configure it (e.g. adopted Chrome-UI windows).
+    [NSApp.mainWindow makeKeyWindow];
+  }
   w.alphaValue = 0.0;
   w.ignoresMouseEvents = YES;
   w.hasShadow = NO;
@@ -944,9 +965,11 @@ struct PendingPopup {
   _current = NO;
 }
 
-// Chrome derives extension "current/lastFocused window" from BrowserList::SetLastActive, which only runs
-// when a Browser window becomes key. Give the ghost key status for one synchronous round-trip and hand it
-// straight back to the host window (same run-loop turn: no visible flicker, first responder preserved).
+// Chrome derives the extension "current / lastFocused window" from the browser activation order, which
+// BrowserView updates when its widget's key status changes (paint-as-active). Instead of making the ghost key
+// (a real AppKit key change: flicker, blur/focus events, and a stuck key ghost if nothing re-keys the host),
+// deliver the key-status change straight to the ghost's ViewsNSWindowDelegate: Chromium sees the widget
+// activate and deactivate, AppKit never changes the key window.
 - (void)makeChromeLastActive {
   if (getenv("DEW_ENGINE_NO_ACTIVATE")) {
     return;
@@ -955,28 +978,19 @@ struct PendingPopup {
   if (!ghost || _closed) {
     return;
   }
+  id delegate = ghost.delegate;
+  if (![delegate respondsToSelector:@selector(windowDidBecomeKey:)] ||
+      ![delegate respondsToSelector:@selector(windowDidResignKey:)]) {
+    return;
+  }
   NSWindow* host = _hostView.window;
-  NSWindow* previousKey = NSApp.keyWindow;
-  NSResponder* previousResponder = previousKey.firstResponder;
-  BOOL wasVisible = ghost.isVisible;
-  SetGhostOrderingAllowed(ghost, YES);
-  if (!wasVisible) {
-    [ghost orderWindow:NSWindowBelow relativeTo:(host ?: previousKey).windowNumber];
+  NSResponder* hostResponder = host.firstResponder;
+  [delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:ghost]];
+  [delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:ghost]];
+  // Chrome may restore focus to the page on first activation; Dew decides about focus (focusContent).
+  if (host && hostResponder && host.firstResponder != hostResponder && !_wantsFocus) {
+    [host makeFirstResponder:hostResponder];
   }
-  objc_setAssociatedObject(ghost, kGhostKeyAllowedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [ghost makeKeyWindow];
-  objc_setAssociatedObject(ghost, kGhostKeyAllowedKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  NSWindow* restore = previousKey ?: host;
-  if (restore && restore != ghost) {
-    [restore makeKeyWindow];
-    if (previousResponder && restore.firstResponder != previousResponder) {
-      [restore makeFirstResponder:previousResponder];
-    }
-  }
-  if (!wasVisible && !_ghostVisible) {
-    [ghost orderOut:nil];
-  }
-  SetGhostOrderingAllowed(ghost, NO);
 }
 
 - (void)setIgnoresMouseMoves:(BOOL)ignore {
@@ -1277,7 +1291,28 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 - (void)stopLoading {
   if (_cefBrowser) {
     _cefBrowser->StopLoad();
+    [self syncCommittedURL];
   }
+}
+
+// OnAddressChange reports the pending URL of browser-initiated navigations; when a load ends without
+// committing (stopLoading, cancelled by policy, aborted), state.url must return to the committed URL.
+- (void)syncCommittedURL {
+  if (!_cefBrowser) {
+    return;
+  }
+  CefRefPtr<CefFrame> main = _cefBrowser->GetMainFrame();
+  NSURL* committed = main ? ToURL(main->GetURL()) : nil;
+  if (!committed || [committed.absoluteString hasPrefix:@"chrome-error://"] || [committed isEqual:_url]) {
+    return;
+  }
+  if (_errorCode != 0 && [_failedURL isEqual:_url]) {
+    return;  // keep showing the failed URL next to the error
+  }
+  _url = committed;
+  NSString* scheme = committed.scheme.lowercaseString;
+  _isSecure = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"wss"];
+  [self notify:DewStateFieldURL];
 }
 
 // MARK: Find / zoom / audio
@@ -1488,6 +1523,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     if (!loading) {
       _progress = 1.0;
       [self refreshZoomLevel];
+      [self syncCommittedURL];
       if (!_faviconURLFetched && _url && ([_url.scheme isEqualToString:@"http"] || [_url.scheme isEqualToString:@"https"])) {
         NSURL* ico = [NSURL URLWithString:@"/favicon.ico" relativeToURL:_url].absoluteURL;
         [self fetchFavicon:ico];
