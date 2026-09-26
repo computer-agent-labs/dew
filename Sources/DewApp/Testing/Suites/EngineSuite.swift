@@ -648,7 +648,7 @@ final class EngineSuites: E2ESuiteProvider {
 
       // MARK: Extensions (probe loaded via --load-extension by scripts/run-e2e.sh)
       s.test("extensions: probe installed, content script + messaging with tabId == BrowserID", requires: web) { ctx in
-        let ext = try await ctx.probeExtension()
+        let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
         let r = try await ctx.waitForJS(br.handle, "window.__result.csRan && window.__result.csResponse && window.__result", timeout: 10)
         ctx.expectEqual(r["csResponse"]["tabId"].int, br.handle.id.rawValue, "sender.tab.id == BrowserID.rawValue (contract v2)")
@@ -657,11 +657,10 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(p["all"].array?.contains { $0["id"].int == br.handle.id.rawValue } ?? false, "tabs.query({}) lists our tab", p["all"].brief())
         ctx.expect(p["exec"].array?.first == .string("Extension test page"), "scripting.executeScript works", p["exec"].brief())
         ctx.expect(p["sendToTab"]["pong"].string?.contains("/extension/page.html") ?? false, "tabs.sendMessage works", p["sendToTab"].brief())
-        ctx.log("extension \(ext.name) \(ext.id)")
+        ctx.log("extension via ExtensionsController: \(ext.map { "\($0.name) \($0.id)" } ?? "unavailable (management API failed)")")
       }
 
       s.test("extensions: active tab follows activate() across two browsers", requires: web) { ctx in
-        _ = try await ctx.probeExtension()
         let host = E2EBrowserWindow(title: "ext-active")
         ctx.env.registerOwnWindow(host.window)
         ctx.onCleanup { host.close() }
@@ -685,7 +684,8 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("extensions: action state + hosted popup reports the active tab", requires: web) { ctx in
-        let ext = try await ctx.probeExtension()
+        let ext: ExtensionInfo
+        do { ext = try await ctx.probeExtension() } catch { try ctx.fail("ExtensionsController lists/loads the probe extension: \(error)") }
         let f = ctx.fixtures!
         await f.clearReport("ext.popup")
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
