@@ -10,8 +10,17 @@ struct RootView: View {
   var body: some View {
     GeometryReader { proxy in
       let geo = ShellGeometry(input(size: proxy.size))
+      let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic
+        && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        palette.background
+        // Frame: solid palette background; in Magic + focus mode with the chrome hidden it fades (slowSmooth) to an
+        // accent-tinted behind-window glass.
+        if focusGlass {
+          VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
+          palette.accent.opacity(0.35).blendMode(.color)
+        }
+        palette.background.opacity(focusGlass ? 0 : 1)
+          .animationWrapper(.slowSmooth, value: focusGlass)
 
         // Content layer
         PaneCard(pane: .main, hole: geo.mainHole, content: geo.mainContent, cornerRadius: geo.cornerRadius)
