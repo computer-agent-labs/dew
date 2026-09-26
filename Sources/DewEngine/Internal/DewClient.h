@@ -4,6 +4,10 @@
 
 #import "DewInternal.h"
 
+#include <map>
+#include <string>
+#include <vector>
+
 #include "include/cef_command_handler.h"
 #include "include/cef_context_menu_handler.h"
 #include "include/cef_dialog_handler.h"
@@ -309,5 +313,12 @@ class GhostWindowDelegate : public CefWindowDelegate {
 };
 
 DewDisposition DispositionFromCef(cef_window_open_disposition_t d);
+
+// Shutdown bookkeeping: every live CefBrowser (all clients) and every ghost CefWindow we created.
+size_t LiveBrowserCount();
+void CloseAllLiveBrowsers();
+std::string LiveBrowserSummary();
+size_t LiveGhostWindowCount();
+void CloseAllGhostWindows();
 
 }  // namespace dew

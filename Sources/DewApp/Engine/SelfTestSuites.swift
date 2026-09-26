@@ -775,4 +775,102 @@ extension SelfTestRunner {
       check("webstore-uninstall", gone, "")
     }
   }
+  // MARK: quit (no crash at quit)
+
+  /// Opens a busy session — tabs, a script popup, a mini-window, DevTools, Document PiP, an extension-created tab —
+  /// and leaves it all open; the runner then quits through NSApp.terminate and run-selftest.sh asserts that no crash
+  /// report was written for this process.
+  func suiteQuit() async {
+    var tabs: [HarnessTab] = []
+    for name in ["basic.html", "basic2.html", "colors.html", "find.html", "focus.html", "media.html"] {
+      tabs.append(harness.newTab(url: fixture(name)))
+    }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    let opener = tabs[0]
+    harness.selectTab(opener)
+    let childrenBefore = harness.childOpens.count
+    _ = await eval(opener.handle, "window.open('\(fixture("basic2.html").absoluteString)', 'q', 'width=420,height=320') ? 'ok' : 'blocked'", gesture: true)
+    let popup = await waitUntil(6) { self.harness.childOpens.count > childrenBefore }
+    // Mini-window: a second app window hosting one of the pages.
+    let mini = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 480, height: 360), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    mini.isReleasedWhenClosed = false
+    mini.title = "Mini window"
+    let miniTab = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(miniTab.handle)
+    miniTab.handle.view.removeFromSuperview()
+    miniTab.handle.view.frame = mini.contentView!.bounds
+    miniTab.handle.view.autoresizingMask = [.width, .height]
+    mini.contentView!.addSubview(miniTab.handle.view)
+    mini.orderFront(nil)
+    miniTab.handle.setVisible(true)
+    harness.selectTab(tabs[1])
+    tabs[1].handle.showDevTools()
+    let media = tabs[5]
+    harness.selectTab(media)
+    let doc = await eval(media.handle, "openDocPiP()", gesture: true)
+    let docOn = await waitUntil(5) { media.handle.state.isInPictureInPicture }
+    // Extension-created tab (adopted Chrome browser) + its hosted popup left open.
+    var adopted = false
+    if let probeID = try? await engine.extensions.loadUnpacked(at: probeExtensionURL),
+       let p = try? await engine.extensions.openAction(probeID, for: media.handle, presentation: .hosted) {
+      let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+      pw.isReleasedWhenClosed = false
+      p.view.frame = pw.contentView!.bounds
+      pw.contentView!.addSubview(p.view)
+      pw.orderFront(nil)
+      p.setVisible(true)
+      _ = await waitLoaded(p)
+      let before = harness.unparented.count
+      _ = await eval(p, "chrome.tabs.create({url: '\(fixture("basic2.html").absoluteString)'}).then(t => t.id)")
+      adopted = await waitUntil(8) { self.harness.unparented.count > before }
+    }
+    await sleepSeconds(1)
+    let d = DewEngineBootstrap.diagnostics(engine)
+    check("quit-session-open", popup && docOn, "tabs=\(harness.tabs.count) popup=\(popup) docPiP=\(doc ?? "nil")/\(docOn) adopted=\(adopted) browsers=\(d["browsers"] ?? "?") ghosts=\(d["ghostWindows"] ?? "?") windows=\(NSApp.windows.count)")
+    notes.append("quit: leaving \(d["browsers"] ?? "?") browsers open; NSApp.terminate follows (crash-report check in run-selftest.sh)")
+  }
+  // MARK: cookies (import track: setCookies must keep host-only / SameSite / session semantics)
+
+  func suiteCookies() async {
+    let day = Date().addingTimeInterval(86_400)
+    func make(_ p: [HTTPCookiePropertyKey: Any]) -> HTTPCookie { HTTPCookie(properties: p)! }
+    let host = "dew-cookie.test"
+    let fixtureHost = fixture("basic.html").host ?? "127.0.0.1"
+    let cookies = [
+      make([.domain: host, .path: "/", .name: "__Host-h", .value: "1", .secure: "TRUE", .sameSitePolicy: "none"]),
+      make([.domain: "." + host, .path: "/", .name: "__Secure-s", .value: "2", .secure: "TRUE", .sameSitePolicy: "lax", .expires: day]),
+      make([.domain: host, .path: "/", .name: "strict", .value: "3", HTTPCookiePropertyKey("HttpOnly"): "TRUE", .sameSitePolicy: "strict", .expires: day]),
+      make([.domain: host, .path: "/", .name: "sess", .value: "4"]),
+      make([.domain: fixtureHost, .path: "/", .name: "vis", .value: "5", .sameSitePolicy: "lax"]),
+      make([.domain: fixtureHost, .path: "/", .name: "hidden", .value: "6", HTTPCookiePropertyKey("HttpOnly"): "TRUE"]),
+    ]
+    let n = await engine.setCookies(cookies, profile: .shared)
+    check("set-cookies-count", n == cookies.count, "set \(n)/\(cookies.count)")
+    let t = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    let (json, err) = await DewEngineBootstrap.devTools(t.handle, method: "Network.getCookies", params: "{\"urls\":[\"https://\(host)/\"]}")
+    var byName: [String: [String: Any]] = [:]
+    if let json, let d = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let list = d["cookies"] as? [[String: Any]] {
+      for c in list { if let name = c["name"] as? String { byName[name] = c } }
+    }
+    func desc(_ c: [String: Any]?) -> String {
+      guard let c else { return "missing" }
+      return "domain=\(c["domain"] ?? "?") secure=\(c["secure"] ?? "?") httpOnly=\(c["httpOnly"] ?? "?") sameSite=\(c["sameSite"] ?? "-") session=\(c["session"] ?? "?")"
+    }
+    let h = byName["__Host-h"], s = byName["__Secure-s"], st = byName["strict"], se = byName["sess"]
+    check("cookie-host-prefix-host-only", h?["domain"] as? String == host && h?["secure"] as? Bool == true && h?["sameSite"] as? String == "None" && h?["session"] as? Bool == true,
+          "\(desc(h)) err=\(err ?? "")")
+    check("cookie-secure-prefix-domain", s?["domain"] as? String == "." + host && s?["secure"] as? Bool == true && s?["sameSite"] as? String == "Lax" && s?["session"] as? Bool == false,
+          desc(s))
+    check("cookie-strict-httponly", st?["domain"] as? String == host && st?["httpOnly"] as? Bool == true && st?["sameSite"] as? String == "Strict", desc(st))
+    check("cookie-session-unspecified", se?["domain"] as? String == host && se?["session"] as? Bool == true && se?["sameSite"] == nil, desc(se))
+    let doc = await eval(t.handle, "document.cookie")
+    check("cookie-document-visible", (doc ?? "").contains("vis=5") && !(doc ?? "").contains("hidden=6"), "document.cookie=\(doc ?? "nil")")
+    // Read back through the engine API: attributes survive the round trip.
+    let back = await DewEngineBootstrap.cookies(engine, for: URL(string: "https://\(host)/")!)
+    let bh = back.first { $0.name == "__Host-h" }, bs = back.first { $0.name == "strict" }
+    check("cookie-readback", bh?.domain == host && bh?.isSecure == true && bh?.sameSitePolicy?.rawValue == "none" && bh?.isSessionOnly == true
+            && bs?.isHTTPOnly == true && bs?.sameSitePolicy == .sameSiteStrict && bs?.isSessionOnly == false,
+          back.map { "\($0.name)@\($0.domain) s=\($0.isSecure) h=\($0.isHTTPOnly) ss=\($0.sameSitePolicy?.rawValue ?? "-") sess=\($0.isSessionOnly)" }.joined(separator: "; "))
+  }
 }

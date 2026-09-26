@@ -35,9 +35,12 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions"]
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "cookies"]
   /// Suites that need the network; run only when named explicitly.
   static let networkSuites: [String] = ["webstore"]
+  /// Leaves everything open and quits through NSApp.terminate (must be the last suite); run-selftest.sh then checks
+  /// that no crash report was written for this pid.
+  static let quitSuites: [String] = ["quit"]
 
   func run() async {
     try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -47,12 +50,14 @@ final class SelfTestRunner {
     notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow)")
     let names = suite == "all" ? Self.suites : suite.split(separator: ",").map(String.init)
     try? FileManager.default.removeItem(at: output.appendingPathComponent("engine-selftest-progress.log"))
+    try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8)
     for name in names {
       progress("SUITE \(name)")
       currentSuite = name
       let t0 = Date()
       await runSuite(name)
       metrics["suite.\(name).seconds"] = Date().timeIntervalSince(t0)
+      if Self.quitSuites.contains(name) { continue }
       // Close everything between suites.
       for t in harness.tabs { t.handle.close(force: true) }
       _ = await waitUntil(5) { self.harness.tabs.isEmpty }
@@ -151,6 +156,8 @@ final class SelfTestRunner {
     case "audio": await suiteAudio()
     case "extensions": await suiteExtensions()
     case "webstore": await suiteWebStore()
+    case "quit": await suiteQuit()
+    case "cookies": await suiteCookies()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }

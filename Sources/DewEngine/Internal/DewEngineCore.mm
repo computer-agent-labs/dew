@@ -235,6 +235,10 @@ static DewEngineCore* g_engine = nil;
   NSArray<DewUserScript*>* _userScripts;
   int _scriptsVersion;
   BOOL _shutDown;
+  BOOL _quitting;
+  double _quitStartedMs;
+  double _quiescentSinceMs;
+  BOOL _forcedWindowClose;
   NSArray<DewExtensionInfo*>* _extensions;
 }
 
@@ -411,6 +415,10 @@ static DewEngineCore* g_engine = nil;
                                          backgroundColor:backgroundColor
                                                   active:!hidden
                                                 internal:NO];
+  if (_quitting || _shutDown) {
+    [browser close:YES];  // never created: finishes synchronously
+    return browser;
+  }
   [self registerBrowser:browser];
   [browser createWithURL:url extraInfo:[self makeExtraInfo]];
   return browser;
@@ -443,7 +451,8 @@ static DewEngineCore* g_engine = nil;
 }
 
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
-  if (_shutDown) {
+  if (_shutDown || _quitting) {
+    cefBrowser->GetHost()->CloseBrowser(true);
     return;
   }
   DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
@@ -599,25 +608,37 @@ static NSString* const kWebStoreInterceptScript =
   };
   for (NSHTTPCookie* c in cookies) {
     CefCookie cc;
+    // Host-only cookies (no Domain attribute: NSHTTPCookie domain without a leading dot) must be set with an empty
+    // domain against the exact host, or Chromium turns them into domain cookies (and rejects `__Host-` ones).
+    const BOOL domainCookie = [c.domain hasPrefix:@"."];
+    NSString* host = domainCookie ? [c.domain substringFromIndex:1] : c.domain;
+    NSString* path = c.path.length ? c.path : @"/";
     CefString(&cc.name) = dew::ToStd(c.name);
     CefString(&cc.value) = dew::ToStd(c.value);
-    CefString(&cc.domain) = dew::ToStd(c.domain);
-    CefString(&cc.path) = dew::ToStd(c.path ?: @"/");
+    if (domainCookie) {
+      CefString(&cc.domain) = dew::ToStd(c.domain);
+    }
+    CefString(&cc.path) = dew::ToStd(path);
     cc.secure = c.isSecure;
     cc.httponly = c.isHTTPOnly;
-    if (c.expiresDate) {
+    if (c.expiresDate && !c.isSessionOnly) {
       cc.has_expires = 1;
       CefBaseTime bt;
       bt.val = (int64_t)((c.expiresDate.timeIntervalSince1970 + 11644473600.0) * 1000000.0);
       cc.expires = bt;
     }
-    if ([c.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteLax]) {
+    NSString* sameSite = c.sameSitePolicy.lowercaseString;
+    if ([sameSite isEqualToString:@"lax"]) {
       cc.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
-    } else if ([c.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteStrict]) {
+    } else if ([sameSite isEqualToString:@"strict"]) {
       cc.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
+    } else if ([sameSite isEqualToString:@"none"]) {
+      cc.same_site = CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
+    } else {
+      cc.same_site = CEF_COOKIE_SAME_SITE_UNSPECIFIED;
     }
-    NSString* host = [c.domain hasPrefix:@"."] ? [c.domain substringFromIndex:1] : c.domain;
-    NSString* url = [NSString stringWithFormat:@"%@://%@%@", c.isSecure ? @"https" : @"http", host, c.path ?: @"/"];
+    // The URL decides the scheme/host checks: https for Secure cookies (and the __Secure-/__Host- prefixes).
+    NSString* url = [NSString stringWithFormat:@"%@://%@%@", c.isSecure ? @"https" : @"http", host, path];
     bool started = manager->SetCookie(dew::ToStd(url), cc, new SetCallback([done](bool s) { done(s); }));
     if (!started) {
       done(NO);
@@ -648,6 +669,27 @@ static NSString* const kWebStoreInterceptScript =
       props[NSHTTPCookiePath] = dew::ToNS(CefString(&cookie.path));
       if (cookie.secure) {
         props[NSHTTPCookieSecure] = @"TRUE";
+      }
+      if (cookie.httponly) {
+        props[@"HttpOnly"] = @"TRUE";
+      }
+      switch (cookie.same_site) {
+        case CEF_COOKIE_SAME_SITE_NO_RESTRICTION:
+          props[NSHTTPCookieSameSitePolicy] = @"none";
+          break;
+        case CEF_COOKIE_SAME_SITE_LAX_MODE:
+          props[NSHTTPCookieSameSitePolicy] = NSHTTPCookieSameSiteLax;
+          break;
+        case CEF_COOKIE_SAME_SITE_STRICT_MODE:
+          props[NSHTTPCookieSameSitePolicy] = NSHTTPCookieSameSiteStrict;
+          break;
+        default:
+          break;
+      }
+      if (cookie.has_expires) {
+        props[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSince1970:(double)cookie.expires.val / 1000000.0 - 11644473600.0];
+      } else {
+        props[NSHTTPCookieDiscard] = @"TRUE";
       }
       NSHTTPCookie* c = [NSHTTPCookie cookieWithProperties:props];
       if (c) {
@@ -742,32 +784,85 @@ static NSString* const kWebStoreInterceptScript =
 
 // MARK: Shutdown
 
-- (void)shutdown {
+- (BOOL)isQuitting {
+  return _quitting;
+}
+
+// Quit ordering (a crash at quit): every Chrome `Browser` must be destroyed before CefShutdown destroys the profile —
+// otherwise BrowserManagerService::Shutdown deletes the survivors and their window features (IPH controllers,
+// tab-drag service, …) touch already-freed views (SIGSEGV in ~MemorySaverOptInIPHController / ~TabDragServiceImpl).
+// A ghost's Browser lives until its CefWindow widget is destroyed, which happens after OnBeforeClose, so we wait
+// for: no DewBrowser, no live CefBrowser of any kind, no ghost CefWindow — then keep pumping a little longer so the
+// posted Browser deletions run.
+- (BOOL)shutdownStepQuiescent {
+  const double now = dew::NowMs();
+  if (!_quitting) {
+    _quitting = YES;
+    _quitStartedMs = now;
+    _quiescentSinceMs = 0;
+    dew::Log("shutdown: closing %lu browsers (%zu live CEF browsers, %zu ghost windows)", (unsigned long)_browsers.count,
+            dew::LiveBrowserCount(), dew::LiveGhostWindowCount());
+    for (DewBrowser* b in _browsers.allValues) {
+      [b close:YES];
+    }
+    dew::CloseAllLiveBrowsers();
+  }
+  const BOOL browsersGone = _browsers.count == 0 && dew::LiveBrowserCount() == 0;
+  if (browsersGone && dew::LiveGhostWindowCount() > 0 && !_forcedWindowClose && now - _quitStartedMs > 1500) {
+    // Ghost windows normally close with their browser; close stragglers explicitly.
+    _forcedWindowClose = YES;
+    dew::Log("shutdown: closing %zu leftover ghost windows", dew::LiveGhostWindowCount());
+    dew::CloseAllGhostWindows();
+  }
+  if (!browsersGone || dew::LiveGhostWindowCount() > 0) {
+    _quiescentSinceMs = 0;
+    return NO;
+  }
+  if (_quiescentSinceMs == 0) {
+    _quiescentSinceMs = now;
+  }
+  return now - _quiescentSinceMs >= 250;
+}
+
+- (void)shutdownFinish {
   if (_shutDown || !g_engine) {
     return;
   }
   _shutDown = YES;
   const double t0 = dew::NowMs();
-  NSArray<DewBrowser*>* browsers = _browsers.allValues;
-  dew::Log("shutdown: closing %lu browsers", (unsigned long)browsers.count);
-  for (DewBrowser* b in browsers) {
-    [b close:YES];
-  }
-  // Let Chromium tear the browsers down (OnBeforeClose) before CefShutdown.
-  for (int i = 0; i < 400 && _browsers.count; ++i) {
-    dew::PumpDrain(0.01);
-  }
-  if (_browsers.count) {
-    dew::Log("shutdown: %lu browsers still open after %.0f ms", (unsigned long)_browsers.count, dew::NowMs() - t0);
-  }
+  const size_t liveBrowsers = dew::LiveBrowserCount();
+  const size_t liveGhosts = dew::LiveGhostWindowCount();
   dew::BrowserPipe::Get()->Shutdown();
   dew::PumpDrain(0.05);
+  if (liveBrowsers || liveGhosts || _browsers.count) {
+    // CefShutdown with live Chrome browsers crashes in profile teardown; exiting without it is the lesser evil
+    // (cookies are flushed first; everything else is written by Chromium as it goes).
+    dew::Log("shutdown: %zu CEF browsers / %zu ghost windows / %lu DewBrowsers still alive after %.0f ms (%s) — flushing "
+            "cookies, skipping CefShutdown",
+            liveBrowsers, liveGhosts, (unsigned long)_browsers.count, t0 - _quitStartedMs, dew::LiveBrowserSummary().c_str());
+    CefCookieManager::GetGlobalManager(nullptr)->FlushStore(nullptr);
+    dew::PumpDrain(0.2);
+    dew::PumpSetRunning(false);
+    return;
+  }
   dew::PumpSetRunning(false);
   _contexts.clear();
   _incognito = nullptr;
   [_browsers removeAllObjects];
   CefShutdown();
-  dew::Log("shutdown complete in %.0f ms", dew::NowMs() - t0);
+  dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown", t0 - _quitStartedMs, dew::NowMs() - t0);
+}
+
+/// Synchronous shutdown (applicationWillTerminate safety net): pumps Chromium directly until quiescent (≤ 6 s).
+- (void)shutdown {
+  if (_shutDown || !g_engine) {
+    return;
+  }
+  const double deadline = dew::NowMs() + 6000;
+  while (![self shutdownStepQuiescent] && dew::NowMs() < deadline) {
+    dew::PumpDrain(0.01);
+  }
+  [self shutdownFinish];
 }
 
 // MARK: Diagnostics

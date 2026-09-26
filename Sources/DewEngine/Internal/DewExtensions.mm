@@ -25,6 +25,10 @@ static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
 // MARK: Management page
 
 - (void)withManagementPage:(void (^)(DewBrowser* page))block {
+  if (self.isQuitting || self.isShutDown) {
+    block(nil);
+    return;
+  }
   if (g_manager && g_managerReady && !g_manager.isClosed) {
     block(g_manager);
     return;

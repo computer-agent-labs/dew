@@ -92,6 +92,13 @@ class BrowserPipe {
 
 @interface DewEngineCore ()
 + (nullable DewEngineCore*)current;
+/// Set when shutdown starts: new Chrome-created browsers are closed immediately.
+@property(nonatomic, readonly) BOOL isQuitting;
+/// Shutdown step 1: close every browser (ours + Chrome-created). Returns YES when Chromium has torn everything down
+/// (no live CefBrowser, no ghost CefWindow); call repeatedly while pumping.
+- (BOOL)shutdownStepQuiescent;
+/// Final shutdown step: CefShutdown (skipped with a log line if Chromium objects are still alive).
+- (void)shutdownFinish;
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;

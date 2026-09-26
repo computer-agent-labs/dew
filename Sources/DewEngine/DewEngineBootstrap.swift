@@ -87,6 +87,14 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
   }
 
+  /// Cookies Chromium would send to `url` in the shared profile (tests / diagnostics).
+  @MainActor public static func cookies(_ engine: any BrowserEngine, for url: URL) async -> [HTTPCookie] {
+    guard let e = engine as? CEFBrowserEngine else { return [] }
+    return await withCheckedContinuation { c in
+      e.core.cookies(for: url, profile: .shared, profileID: nil) { c.resume(returning: $0) }
+    }
+  }
+
   /// Raw DevTools protocol call on a page (tests).
   @MainActor public static func devTools(_ handle: any BrowserHandle, method: String, params: String?) async -> (String?, String?) {
     guard let h = handle as? CEFBrowserHandle else { return (nil, "not a CEF handle") }

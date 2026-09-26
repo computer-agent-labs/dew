@@ -9,6 +9,22 @@ enum EngineWiring {
   static let harnessOnlySwitches: Set<String> = ["engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media"]
 
   private static var liveEngine: (any BrowserEngine)?
+  private static var terminating = false
+
+  /// `applicationShouldTerminate` for a live Chromium engine: tears Chromium down with the run loop still running
+  /// (every browser closed and destroyed, then CefShutdown), then replies to AppKit. Quitting without this left Chrome
+  /// `Browser` objects alive into profile teardown (SIGSEGV at quit). Returns `.terminateNow` for the mock engine.
+  static func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let engine = liveEngine else { return .terminateNow }
+    if terminating { return .terminateCancel }  // the pending reply below finishes the quit
+    terminating = true
+    Task { @MainActor in
+      await engine.shutdown()
+      liveEngine = nil
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
 
   static func makeEngine(_ options: LaunchOptions) -> any BrowserEngine {
     if options.mockEngine { return MockBrowserEngine() }

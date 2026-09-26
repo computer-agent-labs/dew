@@ -119,9 +119,20 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+  private var terminating = false
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if terminating { return .terminateCancel }
+    terminating = true
+    Task { @MainActor in
+      await engine.shutdown()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     fixtures?.stop()
-    DewEngineBootstrap.shutdownNow(engine)
+    DewEngineBootstrap.shutdownNow(engine)  // no-op after the terminateLater path
   }
 
   private func installMenu() {

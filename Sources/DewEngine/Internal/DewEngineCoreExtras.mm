@@ -196,20 +196,19 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
     completion();
     return;
   }
-  for (DewBrowser* b in [self allBrowsers]) {
-    [b close:YES];
-  }
-  const double deadline = NowMs() + 4000;
+  // Same steps as -shutdown, but Chromium is pumped by the normal run loop (terminateLater / async callers).
+  const double deadline = NowMs() + 6000;
   __weak DewEngineCore* weakSelf = self;
   __block void (^poll)(void);
   void (^pollBlock)(void) = ^{
     DewEngineCore* s = weakSelf;
     if (!s) {
       completion();
+      poll = nil;
       return;
     }
-    if ([s allBrowsers].count == 0 || NowMs() > deadline) {
-      [s shutdown];
+    if ([s shutdownStepQuiescent] || NowMs() > deadline) {
+      [s shutdownFinish];
       completion();
       poll = nil;
       return;
