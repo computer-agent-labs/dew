@@ -247,6 +247,7 @@ class Client : public CefClient,
                     CefRefPtr<CefFileDialogCallback> callback) override;
 
   // CefFrameHandler
+  void OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) override;
   void OnFrameDetached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) override;
 
  private:

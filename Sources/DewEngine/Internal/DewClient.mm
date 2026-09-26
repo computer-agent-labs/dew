@@ -999,6 +999,15 @@ bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
 
 // MARK: Frames
 
+// Renderers that did not get the scripts via extra_info (browsers created by Chrome, renderers spawned after a
+// setUserScripts update) receive the current list when the frame connects; the helper keeps the newest version.
+void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) {
+  DewEngineCore* engine = [DewEngineCore current];
+  if (engine && frame) {
+    [engine sendUserScriptsToFrame:frame];
+  }
+}
+
 void Client::OnFrameDetached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
   DewBrowser* b = Resolve(browser);
   if (b && frame) {

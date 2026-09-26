@@ -95,6 +95,7 @@ class BrowserPipe {
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
+- (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
 - (nullable DewBrowser*)browserForCefIdentifier:(int)identifier;

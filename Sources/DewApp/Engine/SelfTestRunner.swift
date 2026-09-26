@@ -36,6 +36,8 @@ final class SelfTestRunner {
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
   static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions"]
+  /// Suites that need the network; run only when named explicitly.
+  static let networkSuites: [String] = ["webstore"]
 
   func run() async {
     try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -148,6 +150,7 @@ final class SelfTestRunner {
     case "media": await suiteMedia()
     case "audio": await suiteAudio()
     case "extensions": await suiteExtensions()
+    case "webstore": await suiteWebStore()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }

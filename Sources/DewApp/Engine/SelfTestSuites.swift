@@ -720,4 +720,59 @@ extension SelfTestRunner {
     check("uninstall", gone, "installed=\(ext.installed.map(\.id))")
     ext.onChange = nil
   }
+  // MARK: Chrome Web Store install (network)
+
+  /// uBlock Origin Lite through the real Chrome Web Store: "Add to Chrome" → onInstallRequest (decline, then approve)
+  /// → Chrome's install flow (its dialog accepted by the engine) → listed in `installed`.
+  func suiteWebStore() async {
+    let ext = engine.extensions
+    let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+    var requests: [any ExtensionInstallRequest] = []
+    ext.onInstallRequest = { requests.append($0) }
+    defer { ext.onInstallRequest = nil }
+    let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!)
+    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    let hook = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                              equals: "true", timeout: 10)
+    check("webstore-hook-installed", loaded && hook == "true", "loaded=\(loaded) hook=\(hook ?? "nil") url=\(tab.handle.state.url?.absoluteString ?? "nil")")
+    let clickJS = """
+      (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''));
+               if (!b) return 'no-button:' + [...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 12).join('|');
+               b.click(); return 'clicked'; })()
+      """
+    let hasButton = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click1 = await eval(tab.handle, clickJS, gesture: true)
+    let got1 = await waitUntil(15) { !requests.isEmpty }
+    let r1 = requests.first
+    check("webstore-install-request", got1 && r1?.extensionID == uBOL && !(r1?.permissions.isEmpty ?? true) && (r1?.iconPNG?.count ?? 0) > 100,
+          "button=\(hasButton ?? "nil") click=\(click1 ?? "nil") id=\(r1?.extensionID ?? "nil") name=\(r1?.name ?? "nil") perms=\(r1?.permissions ?? []) icon=\(r1?.iconPNG?.count ?? 0)")
+    guard let r1 else { _ = capture("webstore-no-request"); return }
+    // Decline: nothing installs, the page's button comes back.
+    r1.respond(install: false)
+    await sleepSeconds(2)
+    let notInstalled = !ext.installed.contains { $0.id == uBOL }
+    let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
+    check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
+    // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
+    let t0 = Date()
+    let click2 = await eval(tab.handle, clickJS, gesture: true)
+    let got2 = await waitUntil(15) { requests.count >= 2 }
+    requests.last?.respond(install: true)
+    let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
+    metrics["webstore.installMs"] = Date().timeIntervalSince(t0) * 1000
+    let info = ext.installed.first { $0.id == uBOL }
+    let d = DewEngineBootstrap.diagnostics(tab.handle)
+    let strayDialogs = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
+    check("webstore-install", got2 && installed && info?.isEnabled == true && (info?.iconPNG?.count ?? 0) > 100,
+          "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") dialog=\(d["lastInstallDialogResult"] ?? "?") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    await sleepSeconds(1.5)
+    let alive = await eval(tab.handle, "document.readyState")
+    check("webstore-no-crash", alive != nil && !tab.handle.state.isCrashed, "readyState=\(alive ?? "nil") key=\(NSApp.keyWindow?.className ?? "nil")")
+    _ = capture("webstore-installed")
+    if installed {
+      try? await ext.uninstall(uBOL)
+      let gone = await waitUntil(6) { !ext.installed.contains { $0.id == uBOL } }
+      check("webstore-uninstall", gone, "")
+    }
+  }
 }

@@ -408,6 +408,7 @@ struct PendingPopup {
   NSURL* _hoverURL;
   NSSize _autoSize;
   BOOL _closed;
+  NSString* _lastInstallDialogResult;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -1713,6 +1714,11 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (!args || args->GetSize() < 2) {
       return;
     }
+    if (args->GetString(0).ToString() == "__dew.install" && frame && frame->IsMain() &&
+        [ToURL(frame->GetURL()).host isEqualToString:@"chromewebstore.google.com"]) {
+      [self webStoreInstallRequested:ToNS(args->GetString(1))];
+      return;
+    }
     NSURL* origin = nil;
     if (frame) {
       NSURL* fu = ToURL(frame->GetURL());
@@ -2325,6 +2331,186 @@ static NSColor* ParseCSSColor(NSString* s) {
   _cefBrowser->GetHost()->CloseBrowser(force);
 }
 
+// MARK: Chrome Web Store install requests
+
+static NSData* DewPNGData(NSData* data);
+static id DewFindAcceptButton(NSWindow* dialog);
+
+- (void)webStoreInstallRequested:(NSString*)json {
+  NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  NSString* identifier = [d[@"id"] isKindOfClass:NSString.class] ? d[@"id"] : nil;
+  NSNumber* seq = [d[@"seq"] isKindOfClass:NSNumber.class] ? d[@"seq"] : nil;
+  if (identifier.length != 32 || !seq) {
+    return;
+  }
+  NSString* name = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : identifier;
+  NSMutableArray<NSString*>* permissions = [NSMutableArray array];
+  for (id p in [d[@"permissions"] isKindOfClass:NSArray.class] ? d[@"permissions"] : @[]) {
+    if ([p isKindOfClass:NSString.class]) {
+      [permissions addObject:p];
+    }
+  }
+  NSString* iconString = [d[@"icon"] isKindOfClass:NSString.class] ? d[@"icon"] : @"";
+  __weak DewBrowser* weakSelf = self;
+  void (^deliver)(NSData*) = ^(NSData* icon) {
+    DewBrowser* s = weakSelf;
+    if (!s || s->_closed) {
+      return;
+    }
+    DewExtensionInstallRequest* request = [[DewExtensionInstallRequest alloc]
+        initWithID:identifier
+              name:name
+              icon:icon
+       permissions:permissions
+           handler:^(BOOL install) {
+             DewBrowser* s2 = weakSelf;
+             if (!s2 || s2->_closed) {
+               return;
+             }
+             if (install) {
+               [s2 acceptChromeInstallDialogWithin:20];
+             }
+             NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,
+                                                            install ? @"true" : @"false"];
+             [s2 evaluateJavaScript:script
+                        userGesture:YES
+                         completion:^(NSString*, NSString*){
+                         }];
+           }];
+    [s->_engine.delegate engine:s->_engine extensionInstallRequest:request];
+  };
+  NSData* inlineIcon = nil;
+  NSRange comma = [iconString rangeOfString:@","];
+  if ([iconString hasPrefix:@"data:image/"] && comma.location != NSNotFound &&
+      [[iconString substringToIndex:comma.location] hasSuffix:@";base64"]) {
+    inlineIcon = [[NSData alloc] initWithBase64EncodedString:[iconString substringFromIndex:comma.location + 1]
+                                                     options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  }
+  NSURL* iconURL = [iconString hasPrefix:@"https://"] ? [NSURL URLWithString:iconString] : nil;
+  if (inlineIcon || !iconURL) {
+    deliver(DewPNGData(inlineIcon));
+    return;
+  }
+  NSURLRequest* req = [NSURLRequest requestWithURL:iconURL cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:3];
+  [[NSURLSession.sharedSession dataTaskWithRequest:req
+                                 completionHandler:^(NSData* data, NSURLResponse*, NSError*) {
+                                   dispatch_async(dispatch_get_main_queue(), ^{
+                                     deliver(DewPNGData(data));
+                                   });
+                                 }] resume];
+}
+
+static NSData* DewPNGData(NSData* data) {
+  if (!data.length) {
+    return nil;
+  }
+  NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
+  return rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
+}
+
+// Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 — a Views dialog in a child
+// window of this browser's ghost. Dew already asked the user, so the engine keeps that dialog invisible and
+// presses its accept button (the button is enabled by Chrome only while the dialog widget is active, after a short
+// delay). If that doesn't work within the budget the dialog is made visible so the user can answer it.
+- (void)acceptChromeInstallDialogWithin:(NSTimeInterval)budget {
+  NSMutableSet<NSValue*>* known = [NSMutableSet set];
+  for (NSWindow* w in NSApp.windows) {
+    [known addObject:[NSValue valueWithNonretainedObject:w]];
+  }
+  NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:budget];
+  __weak DewBrowser* weakSelf = self;
+  __block NSWindow* dialog = nil;
+  __block NSDate* seenAt = nil;
+  __block NSWindow* previousKey = NSApp.keyWindow;
+  __block void (^tick)(void);
+  void (^finish)(BOOL) = ^(BOOL accepted) {
+    if (dialog && !accepted && dialog.isVisible) {
+      dialog.alphaValue = 1;  // let the user answer Chrome's dialog
+    }
+    if (accepted && previousKey && previousKey.isVisible && !IsGhost(previousKey)) {
+      [previousKey makeKeyWindow];
+    }
+    DewBrowser* s = weakSelf;
+    if (s) {
+      s->_lastInstallDialogResult = accepted ? @"accepted" : (dialog ? @"shown-to-user" : @"no-dialog");
+    }
+    tick = nil;
+  };
+  tick = ^{
+    DewBrowser* s = weakSelf;
+    if (!s || s->_closed) {
+      finish(NO);
+      return;
+    }
+    if (!dialog) {
+      for (NSWindow* w in NSApp.windows) {
+        if ([known containsObject:[NSValue valueWithNonretainedObject:w]] || IsGhost(w) || !w.isVisible) {
+          continue;
+        }
+        NSWindow* parent = w.parentWindow;
+        if (parent && IsGhost(parent) && [NSStringFromClass(w.class) containsString:@"NativeWidgetMacNSWindow"]) {
+          dialog = w;
+          seenAt = [NSDate date];
+          dialog.alphaValue = 0;
+          break;
+        }
+      }
+    } else if (!dialog.isVisible) {
+      finish(YES);
+      return;
+    } else {
+      if (!dialog.isKeyWindow) {
+        [dialog makeKeyWindow];
+      }
+      if (-seenAt.timeIntervalSinceNow > 0.3) {
+        id button = DewFindAcceptButton(dialog);
+        if (button && [button isAccessibilityEnabled]) {
+          [button accessibilityPerformPress];
+        }
+      }
+    }
+    if (deadline.timeIntervalSinceNow < 0) {
+      finish(NO);
+      return;
+    }
+    void (^next)(void) = tick;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      if (next) {
+        next();
+      }
+    });
+  };
+  tick();
+}
+
+// The dialog's accept button: a known label (Chrome's IDS_EXTENSION_PROMPT_INSTALL_BUTTON_*), else the trailing
+// button of the button row (macOS order is Cancel, OK).
+static id DewFindAcceptButton(NSWindow* dialog) {
+  NSMutableArray* buttons = [NSMutableArray array];
+  NSMutableArray* stack = [NSMutableArray arrayWithObject:dialog];
+  NSUInteger visited = 0;
+  while (stack.count && visited < 2000) {
+    id node = stack.firstObject;
+    [stack removeObjectAtIndex:0];
+    visited++;
+    if (node != dialog && [[node accessibilityRole] isEqualToString:NSAccessibilityButtonRole]) {
+      [buttons addObject:node];
+    }
+    NSArray* children = [node accessibilityChildren];
+    if (children.count) {
+      [stack addObjectsFromArray:children];
+    }
+  }
+  for (id b in buttons) {
+    NSString* title = [b accessibilityTitle] ?: [b accessibilityLabel];
+    if ([title isEqualToString:@"Add extension"] || [title isEqualToString:@"Add app"] || [title isEqualToString:@"Add theme"] ||
+        [title isEqualToString:@"Install"]) {
+      return b;
+    }
+  }
+  return buttons.lastObject;
+}
+
 // MARK: Context menu test hooks
 
 - (void)setContextMenuTestAutoSelect:(NSString*)title {
@@ -2364,6 +2550,7 @@ static NSMenuItem* FindMenuItem(NSMenu* menu, NSString* title) {
 - (NSDictionary<NSString*, id>*)debugInfo {
   NSMutableDictionary* d = [NSMutableDictionary dictionary];
   d[@"handle"] = @(_handleIdentifier);
+  d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
   d[@"reattachCount"] = @(_reattachCount);

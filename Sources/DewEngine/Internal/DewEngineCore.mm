@@ -489,9 +489,52 @@ static DewEngineCore* g_engine = nil;
   }
 }
 
+// Engine-internal scripts, injected before the app's scripts.
+// Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
+// with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
+// install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
+static NSString* const kWebStoreInterceptScript =
+    @"(() => { const wp = window.chrome && chrome.webstorePrivate;"
+     "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function' || wp.beginInstallWithManifest3.__dew) return;"
+     "const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map();"
+     "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
+     "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
+     "  if (ok) { try { const r = orig.apply(wp, p.args); if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
+     "    catch (e) { p.reject(e); } }"
+     "  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }"
+     "  return true; } });"
+     "const wrapped = function (details, ...rest) { const n = ++seq; let perms = [];"
+     "  try { const m = JSON.parse(details.manifest || '{}'); const hp = m.host_permissions || [];"
+     "    const cs = (m.content_scripts || []).flatMap(c => c.matches || []);"
+     "    perms = [...(m.permissions || []), ...hp, ...cs].filter(x => typeof x === 'string'); perms = [...new Set(perms)]; } catch (e) {}"
+     "  return new Promise((resolve, reject) => { pending.set(n, { args: [details, ...rest], resolve, reject });"
+     "    window.dew.postMessage('__dew.install', JSON.stringify({ seq: n, id: details.id, name: details.localizedName || details.id,"
+     "      icon: details.iconUrl || '', permissions: perms })); }); };"
+     "wrapped.__dew = true; try { wp.beginInstallWithManifest3 = wrapped; } catch (e) {}"
+     "if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }"
+     "})();";
+
+- (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame {
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
+  msg->GetArgumentList()->SetInt(0, _scriptsVersion);
+  msg->GetArgumentList()->SetList(1, [self userScriptList]);
+  frame->SendProcessMessage(PID_RENDERER, msg);
+}
+
 - (CefRefPtr<CefListValue>)userScriptList {
   CefRefPtr<CefListValue> list = CefListValue::Create();
   size_t i = 0;
+  {
+    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
+    d->SetString("name", "dew-webstore");
+    d->SetString("source", dew::ToStd(kWebStoreInterceptScript));
+    d->SetBool("start", false);
+    d->SetBool("allFrames", false);
+    CefRefPtr<CefListValue> matches = CefListValue::Create();
+    matches->SetString(0, "https://chromewebstore.google.com/*");
+    d->SetList("matches", matches);
+    list->SetDictionary(i++, d);
+  }
   for (DewUserScript* s in _userScripts) {
     CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
     d->SetString("name", dew::ToStd(s.name));
