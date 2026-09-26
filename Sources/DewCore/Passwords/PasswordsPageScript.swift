@@ -138,8 +138,15 @@ public enum PasswordsPageScript {
   function capture(form) {
     var pass = watchedPass, user = watchedUser;
     if (form && form.querySelectorAll) {
-      var p = Array.prototype.slice.call(form.querySelectorAll('input')).filter(function (i) { return isPass(i) && i.value; })[0];
+      var fields = Array.prototype.slice.call(form.querySelectorAll('input'));
+      var p = fields.filter(function (i) { return isPass(i) && i.value; })[0];
       if (p) { pass = p; user = userFor(p) || user; }
+      else if (!fields.some(isPass)) {
+        // Username-only step of a two-step login.
+        pass = null;
+        user = fields.filter(function (i) { return isText(i) && visible(i) && i.value && i.matches(USER); })[0] ||
+               fields.filter(function (i) { return isText(i) && visible(i) && i.value; })[0] || null;
+      }
     }
     var password = pass ? String(pass.value || '') : '';
     var username = user ? String(user.value || '').trim() : '';

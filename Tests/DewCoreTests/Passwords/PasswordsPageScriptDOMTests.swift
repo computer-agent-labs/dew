@@ -1,0 +1,175 @@
+import WebKit
+import XCTest
+@testable import DewCore
+
+/// Runs the login-form content script in a real DOM (a WKWebView with a `window.dew` shim standing in for the CEF
+/// bridge) to check the messages it posts and the fills it accepts. No network: pages are HTML strings with an
+/// https base URL.
+@MainActor
+final class PasswordsPageScriptDOMTests: XCTestCase {
+  final class Recorder: NSObject, WKScriptMessageHandler {
+    var messages: [(body: [String: Any], isMainFrame: Bool)] = []
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+      guard let envelope = message.body as? [String: Any], envelope["name"] as? String == PasswordsPageScript.messageName,
+            let body = envelope["body"] as? String,
+            let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return }
+      messages.append((object, message.frameInfo.isMainFrame))
+    }
+    func last(_ type: String) -> [String: Any]? { messages.last { $0.body["type"] as? String == type }?.body }
+    func all(_ type: String) -> [(body: [String: Any], isMainFrame: Bool)] { messages.filter { $0.body["type"] as? String == type } }
+  }
+
+  final class LoadWaiter: NSObject, WKNavigationDelegate {
+    var done = false
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done = true }
+  }
+
+  private var webView: WKWebView!
+  private var recorder: Recorder!
+  private var waiter: LoadWaiter!
+
+  private func load(_ body: String) async throws {
+    let configuration = WKWebViewConfiguration()
+    recorder = Recorder()
+    configuration.userContentController.add(recorder, name: "dew")
+    let shim = "window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };"
+    configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    configuration.userContentController.addUserScript(WKUserScript(source: PasswordsPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+    waiter = LoadWaiter()
+    webView.navigationDelegate = waiter
+    webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: "https://login.example.com/")!)
+    try await until { self.waiter.done }
+    try await Task.sleep(for: .milliseconds(100))
+  }
+
+  private func until(timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+      guard Date() < deadline else {
+        struct Timeout: Error, CustomStringConvertible { var description: String }
+        throw Timeout(description: "timed out; messages: \((recorder?.messages ?? []).map { "\($0.body["type"] ?? "?")\($0.isMainFrame ? "" : "(sub)")" })")
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
+  @discardableResult
+  private func js(_ script: String) async throws -> Any? {
+    try await webView.evaluateJavaScript(script)
+  }
+
+  private func dispatch(_ payload: PasswordsPageScript.DispatchPayload) async throws {
+    try await js(PasswordsPageScript.dispatchScript(payload) + " 0")
+    try await Task.sleep(for: .milliseconds(50))
+  }
+
+  private static let loginForm = """
+    <form id="f" action="javascript:void(0)" style="margin-top:40px">
+      <input id="u" name="username" type="text" style="width:200px;height:20px">
+      <input id="p" type="password" style="width:200px;height:20px">
+      <button id="go" type="submit">Sign in</button>
+    </form>
+    """
+
+  func testFieldsFocusTypingAndSubmit() async throws {
+    try await load(Self.loginForm)
+    try await until { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+
+    try await js("document.getElementById('p').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    let focus = try XCTUnwrap(recorder.last("focus"))
+    XCTAssertEqual(focus["field"] as? String, "password")
+    XCTAssertEqual(focus["empty"] as? Bool, true)
+    let rect = try XCTUnwrap(focus["rect"] as? [String: Any])
+    XCTAssertEqual((rect["y"] as? NSNumber)?.doubleValue ?? 0, 40, accuracy: 30)
+    let token = try XCTUnwrap(focus["token"] as? String)
+    XCTAssertNotNil(PasswordsPageMessage.decode(String(data: try JSONSerialization.data(withJSONObject: focus), encoding: .utf8)!))
+
+    try await js("var p = document.getElementById('p'); p.value = 'x'; p.dispatchEvent(new Event('input', {bubbles: true})); 0")
+    try await until { self.recorder.last("hide") != nil }
+
+    try await js("""
+      document.getElementById('u').value = 'octo';
+      document.getElementById('p').value = 'hunter2';
+      document.getElementById('f').requestSubmit(); 0
+      """)
+    try await until { self.recorder.last("submit") != nil }
+    let submit = try XCTUnwrap(recorder.last("submit"))
+    XCTAssertEqual(submit["username"] as? String, "octo")
+    XCTAssertEqual(submit["password"] as? String, "hunter2")
+    XCTAssertEqual(submit["token"] as? String, token)
+    try await js("window.dispatchEvent(new Event('pagehide')); 0")
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(recorder.all("submit").count, 1, "the same login is reported once")
+  }
+
+  func testDispatchFillsOnlyWithTheRightTokenAndOrigin() async throws {
+    try await load(Self.loginForm)
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+
+    try await js("window.__inputs = 0; document.getElementById('p').addEventListener('input', function () { window.__inputs++; }); 0")
+    try await dispatch(.fill(origin: "https://login.example.com", token: "wrongtoken123", username: "a", password: "b"))
+    try await dispatch(.fill(origin: "https://evil.example", token: token, username: "a", password: "b"))
+    do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "") }
+
+    try await dispatch(.fill(origin: "https://login.example.com", token: token, username: "octo", password: "hunter2"))
+    do { let v = try await js("document.getElementById('u').value") as? String; XCTAssertEqual(v, "octo") }
+    do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "hunter2") }
+    do { let v = try await js("window.__inputs") as? Int; XCTAssertEqual(v, 1, "frameworks see an input event") }
+
+    // The page can't replace the dispatcher.
+    try await js("try { window.__dewPasswords = { dispatch: function () { window.__stolen = true; } }; } catch (e) {} 0")
+    try await dispatch(.fill(origin: "https://login.example.com", token: token, username: "x", password: "y"))
+    do { let v = try await js("window.__stolen === true ? 1 : null") as? Int; XCTAssertNil(v) }
+    do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "y") }
+  }
+
+  func testKeyboardOnlyWhileTheListShows() async throws {
+    try await load(Self.loginForm)
+    try await js("document.getElementById('p').focus(); window.__submits = 0; document.getElementById('f').addEventListener('submit', function () { window.__submits++; }); 0")
+    try await until { self.recorder.last("focus") != nil }
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    let key = "document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))"
+
+    do { let v = try await js(key) as? Bool; XCTAssertEqual(v, true, "not intercepted while the list is hidden") }
+    XCTAssertNil(recorder.last("key"))
+
+    try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
+    do { let v = try await js(key) as? Bool; XCTAssertEqual(v, false, "default prevented") }
+    try await until { self.recorder.last("key") != nil }
+    XCTAssertEqual(recorder.last("key")?["key"] as? String, "down")
+  }
+
+  func testTwoStepUsernameAndSameOriginFrames() async throws {
+    try await load("""
+      <form id="step1" action="javascript:void(0)"><input id="email" type="email" style="width:200px;height:20px"><button>Next</button></form>
+      <iframe id="fr" style="position:absolute;left:300px;top:150px;width:400px;height:200px;border:0"
+        srcdoc="<form id='f' action='javascript:void(0)'><input id='u' name='username' style='width:150px;height:20px'><input id='p' type='password' style='width:150px;height:20px'></form>"></iframe>
+      """)
+    try await js("document.getElementById('email').value = 'me@example.com'; document.getElementById('step1').requestSubmit(); 0")
+    try await until { self.recorder.last("username") != nil }
+    XCTAssertEqual(recorder.last("username")?["username"] as? String, "me@example.com")
+
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('p') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await js("document.getElementById('fr').contentDocument.getElementById('p').focus(); 0")
+    try await until { self.recorder.all("focus").contains { !$0.isMainFrame } && self.recorder.last("offset") != nil }
+    let subFocus = try XCTUnwrap(recorder.all("focus").last { !$0.isMainFrame })
+    let token = try XCTUnwrap(subFocus.body["token"] as? String)
+    let offset = try XCTUnwrap(recorder.all("offset").last)
+    XCTAssertTrue(offset.isMainFrame, "offsets come from the top frame")
+    XCTAssertEqual(offset.body["token"] as? String, token)
+    XCTAssertEqual((offset.body["x"] as? NSNumber)?.doubleValue ?? 0, 300, accuracy: 1)
+    XCTAssertEqual((offset.body["y"] as? NSNumber)?.doubleValue ?? 0, 150, accuracy: 1)
+
+    try await dispatch(.fill(origin: "https://login.example.com", token: token, username: "octo", password: "hunter2"))
+    do { let v = try await js("document.getElementById('fr').contentDocument.getElementById('p').value") as? String; XCTAssertEqual(v, "hunter2") }
+    do { let v = try await js("document.getElementById('fr').contentDocument.getElementById('u').value") as? String; XCTAssertEqual(v, "octo") }
+  }
+}
