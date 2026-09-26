@@ -70,7 +70,35 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   return 4
 }
 
+# ---- pause the CEF/Chromium source build (only processes under ~/Developer/cef-chromium-build) ----
+# Done inside the GUI lock (right before measuring) so the build is not stalled while we wait for the lock.
+CEF_BUILD_DIR="$HOME/Developer/cef-chromium-build"
+PAUSED=()
+resume_build() {
+  if (( ${#PAUSED} )); then
+    kill -CONT ${PAUSED} 2>/dev/null
+    log "resumed ${#PAUSED} CEF build process(es)"
+    PAUSED=()
+  fi
+}
+pause_build() {
+  local pid cmd cwd
+  for pid in $(pgrep -f "automate-git|ninja|siso|clang|autoninja|gclient|python3" 2>/dev/null); do
+    [[ "$pid" == "$$" ]] && continue
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
+    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+    if [[ "$cmd" == *"$CEF_BUILD_DIR"* || "$cwd" == "$CEF_BUILD_DIR"* ]]; then
+      kill -STOP "$pid" 2>/dev/null && PAUSED+=("$pid")
+    fi
+  done
+  log "paused ${#PAUSED} CEF build process(es)${PAUSED:+: ${PAUSED[*]}}"
+}
+
 if [[ "$PHASE" == inner ]]; then
+  trap resume_build EXIT
+  trap 'resume_build; exit 130' INT TERM HUP
+  pause_build
+  echo "${#PAUSED}" > "$PERF_WORK/paused-count"
   rc=0
   for r in $(seq 1 "$PERF_RUNS"); do
     profile="/tmp/dew-bench-profile-$$-$r"
@@ -100,52 +128,28 @@ if (( BUILD )); then
 fi
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { log "app not found: $APP"; exit 2; }
 
-# ---- pause the CEF/Chromium source build (only processes under ~/Developer/cef-chromium-build) ----
-CEF_BUILD_DIR="$HOME/Developer/cef-chromium-build"
-PAUSED=()
-resume_build() {
-  if (( ${#PAUSED} )); then
-    kill -CONT ${PAUSED} 2>/dev/null
-    log "resumed ${#PAUSED} CEF build process(es)"
-    PAUSED=()
-  fi
-}
-pause_build() {
-  local pid cmd cwd
-  for pid in $(pgrep -f "automate-git|ninja|siso|clang|autoninja|gclient|python3" 2>/dev/null); do
-    [[ "$pid" == "$$" ]] && continue
-    cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
-    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
-    if [[ "$cmd" == *"$CEF_BUILD_DIR"* || "$cwd" == "$CEF_BUILD_DIR"* ]]; then
-      kill -STOP "$pid" 2>/dev/null && PAUSED+=("$pid")
-    fi
-  done
-  log "paused ${#PAUSED} CEF build process(es)${PAUSED:+: ${PAUSED[*]}}"
-}
-
 node "$ROOT/scripts/fixture-server.mjs" --port-file "$WORK/fixtures.json" --quiet --parent-pid $$ >/dev/null &
 FX_PID=$!
-cleanup() { resume_build; kill $FX_PID 2>/dev/null; }
+cleanup() { kill $FX_PID 2>/dev/null; }
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT TERM
 for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
 
 # Environment facts recorded with the results.
-OTHER_APPS="$(ps -axo pid=,command= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | grep -v grep | grep -v "$ROOT/build" | sed 's/^ *//' | cut -c1-160)"
+OTHER_APPS="$(ps -axo pid=,command= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | grep -v grep | grep -v "$ROOT/build" | grep -v 'Helper' | sed 's/^ *//' | cut -c1-160)"
 [[ -n "$OTHER_APPS" ]] && log "WARNING: other Dew apps running (numbers may be noisy):"$'\n'"$OTHER_APPS"
 LOAD="$(sysctl -n vm.loadavg)"
 
-pause_build
 export PERF_WORK="$WORK" PERF_FX_URL="$FX_URL" PERF_RUNS="$RUNS" PERF_MOCK="$MOCK" PERF_TIMEOUT="$TIMEOUT" PERF_ONLY="$ONLY" PERF_APP="$APP"
 log "measuring: $RUNS run(s), $CONFIG, $( (( MOCK )) && echo mock || echo default) engine, fixtures $FX_URL, load $LOAD"
 "$ROOT/scripts/with-gui-lock.sh" "$0" --inner; RC=$?
-resume_build
+PAUSED_COUNT="$(cat "$WORK/paused-count" 2>/dev/null || echo 0)"
 
 # ---- aggregate ----
 OUT="$ROOT/artifacts/perf/$TS"
 node "$ROOT/Tests/E2E/tools/perf-aggregate.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
-  --paused "${#PAUSED}" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)"
+  --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)"
 ARC=$?
 mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
 cp "$OUT.json" "$ROOT/artifacts/perf/latest.json" 2>/dev/null; cp "$OUT.md" "$ROOT/artifacts/perf/latest.md" 2>/dev/null
