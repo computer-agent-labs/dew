@@ -81,7 +81,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let menu = MenuBarBuilder(env: env, appTarget: self)
     menu.install()
     menuBar = menu
+    installExtensionsSystem(app: app, commands: commands)
+    commands.sitePreferences = SitePreferencesHost(
+      store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
+        // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
+        app?.runtime.sitePreferenceDidChange(host: preference?.host)
+      },
+      engine: app.engine)
     return commands
+  }
+
+  /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.
+  private func installExtensionsSystem(app: AppState, commands: CommandSystem) {
+    let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
+                                      userDataDirectory: options.resolvedUserDataDirectory)
+    app.extensions = extensions
+    extensions.activeBrowser = { [weak app] in
+      guard let app, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
+      return app.runtime.browser(for: tab)
+    }
+    extensions.isRightPanelShowingSplitPage = { [weak app] in app?.splitScreenShowsSideTab ?? false }
+    extensions.isKeyWindowMiniWindow = { [weak app] in app?.miniWindowTabID != nil }
+    extensions.setSidePopupVisible = { [weak app, weak extensions] visible in
+      guard let app else { return }
+      withAnimation(.fastSnap) {
+        if visible, let id = extensions?.sidePopupExtensionID {
+          app.rightPanel.sideViewType = .modal(.extensionPopup(extensionID: id))
+          app.rightPanel.showing = true
+        } else if case .modal(.extensionPopup) = app.rightPanel.sideViewType {
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+        }
+      }
+      app.refreshDisplayedTabs()
+    }
+    extensions.revealLeftPanel = { [weak app] in
+      guard let app, !app.layout.showLeftPanel else { return }
+      withAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+    }
+    extensions.openWorkspaceSettings = { [weak app] id in app?.startEditingWorkspace(id, attribute: .settings) }
   }
 
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).

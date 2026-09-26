@@ -111,7 +111,7 @@ struct WorkspaceCreateButtonView: View {
 
 /// Workspace title header (`TabList/WorkspaceTitle/WorkspaceTitleView.swift`): title button → inline
 /// rename (Save / Cancel / Surprise me / Delete), icon button → icon editor popover, gear → settings popover, then the
-/// extensions slot (pinned extensions are the `ExtensionsSystem`'s: `ExtensionsTitleRowSlot`).
+/// `ExtensionsSystem` cluster (≤ 3 pinned extensions, overflow ⋮ when narrow) around the gear.
 struct WorkspaceTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -121,7 +121,6 @@ struct WorkspaceTitleView: View {
   @State private var width: CGFloat = 250
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
-  private var isSmall: Bool { width < 220 }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -130,9 +129,8 @@ struct WorkspaceTitleView: View {
         Spacer(minLength: 0)
       }
       if editing != .title && editing != .icon {
-        HStack(spacing: 0) {
+        ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hoveringArea || editing == .settings) {
           settingsButton
-          ExtensionsTitleRowSlot(workspace: workspace, compact: isSmall)
         }
         .padding(.vertical, 3)
       }

@@ -37,9 +37,10 @@ final class AppState {
   @ObservationIgnored let historyIndex = HistoryIndex()
   /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`).
   @ObservationIgnored var commandSystem: CommandSystem?
-  /// Extensions UX provider (command-bar track's `ExtensionsSystem`); the shell only hosts its slots.
-  @ObservationIgnored var extensionsUI: (any ExtensionsUIProvider)?
+  /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
+  @ObservationIgnored var extensions: ExtensionsSystem?
   @ObservationIgnored private var lastActiveTabID: UUID?
+  @ObservationIgnored private var lastWorkspaceID: UUID?
 
   // Window state
   var isFullScreen = false
@@ -156,6 +157,12 @@ final class AppState {
     if focusedTab?.id != lastActiveTabID {
       lastActiveTabID = focusedTab?.id
       commandSystem?.env.activeTabDidChange()
+      extensions?.activeTabDidChange()
+    }
+    if currentWorkspace?.id != lastWorkspaceID {
+      let first = lastWorkspaceID == nil
+      lastWorkspaceID = currentWorkspace?.id
+      if !first { extensions?.workspaceDidChange() }
     }
     updatePalette()
     updateMouseShield()

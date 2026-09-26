@@ -91,7 +91,8 @@ extension AppState: CommandContext {
   func workspaceTopHits(_ workspaceID: UUID) -> [HistoryEntry] { historyIndex.workspaceTopHits(workspaceID) }
 
   var activeExtensions: [ExtensionSummary] {
-    engine.extensions.installed.filter(\.isEnabled).map { ExtensionSummary(id: $0.id, name: $0.name, hasPopup: $0.hasPopup) }
+    extensions?.activeExtensionSummaries
+      ?? engine.extensions.installed.filter(\.isEnabled).map { ExtensionSummary(id: $0.id, name: $0.name, hasPopup: $0.hasPopup) }
   }
 
   // MARK: Actions: pages
@@ -438,7 +439,8 @@ extension AppState: CommandContext {
     }
   }
 
-  func toggleExtensionPopup(_ extensionID: String) { extensionsUI?.toggleActionPopup(extensionID) }
+  func toggleExtensionPopup(_ extensionID: String) { extensions?.togglePopup(extensionID) }
+  func importUnpackedExtension() { extensions?.loadUnpacked() }
 
   func handlePopup(_ popupID: UUID, action: PopupAction) {
     guard case .popup(let handle, let sourceID) = modals.current else { return }

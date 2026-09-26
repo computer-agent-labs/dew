@@ -1,54 +1,48 @@
 import DewCore
 import SwiftUI
 
-/// The extensions UX (pinned icon strip + overflow + menus, manager side view, launcher, popup presentation, Web Store
-/// install prompt) belongs to the command-bar track's `ExtensionsSystem`. The shell only reserves these slots; with no
-/// provider installed they render nothing.
-@MainActor
-protocol ExtensionsUIProvider: AnyObject {
-  /// Trailing accessory of the workspace title row (pinned extensions; ≤ 3 icons + overflow). `compact` = narrow sidebar.
-  func titleRowAccessory(for workspace: Workspace, compact: Bool) -> AnyView
-  /// Section at the bottom of the workspace settings popover (pinned-extensions grid).
-  func workspaceSettingsSection(for workspace: Workspace) -> AnyView
-  /// Right panel `.extensions` side view (the extensions manager).
-  func managerView() -> AnyView
-  /// Open / close an extension's action popup for the focused page (command bar, keyboard).
-  func toggleActionPopup(_ extensionID: String)
-}
+// The extensions UX (pinned icons + overflow + menus, manager, launcher, popups, install prompt) is the command-bar
+// track's `ExtensionsSystem`; the shell hosts its views here and falls back to plain chrome when it isn't installed.
 
-/// Title-row slot: the provider's accessory, or nothing.
-struct ExtensionsTitleRowSlot: View {
+/// Workspace title row: the gear inside the extensions cluster (≤ 3 pinned icons, ⋮ overflow when narrow).
+struct ExtensionsTitleRowCluster<Gear: View>: View {
   let workspace: Workspace
-  let compact: Bool
+  let rowWidth: CGFloat
+  let rowHovered: Bool
+  @ViewBuilder let gear: () -> Gear
   @Environment(AppState.self) private var app
 
   var body: some View {
-    if let provider = app.extensionsUI { provider.titleRowAccessory(for: workspace, compact: compact) }
+    if let extensions = app.extensions {
+      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered, gear: gear)
+    } else {
+      gear()
+    }
   }
 }
 
-/// Workspace settings popover slot.
+/// Workspace settings popover: "Pinned Extensions" section.
 struct ExtensionsSettingsSlot: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
 
   var body: some View {
-    if let provider = app.extensionsUI { provider.workspaceSettingsSection(for: workspace) }
+    if let extensions = app.extensions { extensions.pinnedExtensionsSettings(workspaceID: workspace.id) }
   }
 }
 
-/// Right panel `.extensions` slot (placeholder until `ExtensionsSystem` is installed).
-struct ExtensionsManagerSlot: View {
+/// Right panel `.extensions` (manager) and `.modal(.extensionPopup)` (docked popup: ‹ Back · name · send to center).
+struct ExtensionsSideSlot: View {
+  let showsPopup: Bool
   @Environment(AppState.self) private var app
 
   var body: some View {
-    if let provider = app.extensionsUI {
-      provider.managerView()
+    if let extensions = app.extensions {
+      if showsPopup && extensions.sidePopupExtensionID != nil { extensions.sidePopupView() } else { extensions.managerView() }
     } else {
       VStack(spacing: 8) {
         Image(systemName: "puzzlepiece.extension.fill").font(.largeTitle).foregroundStyle(.secondary)
         Text("Extensions").font(.headline)
-        Text("The extensions manager isn't installed in this build.").font(.callout).foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
