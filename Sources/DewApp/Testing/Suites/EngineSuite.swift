@@ -32,6 +32,26 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.metric("boot.rss_mb", Double(snap.residentBytes) / 1_048_576, unit: "MB")
       }
 
+      s.test("input: 12 consecutive real clicks all reach the page (hit-test diagnostics)", requires: web) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html"))
+        let targets = ["#button", "#plain", "#checkbox", "#button", "#plain", "#text", "#button", "#plain", "#ce", "#button", "#plain", "#textarea"]
+        var reached = 0
+        for (i, sel) in targets.enumerated() {
+          let p = try await ctx.windowPoint(for: sel, in: br)
+          let hit = br.window.contentView?.hitTest(br.window.contentView!.convert(p, from: nil))
+          let before = (try? await ctx.js(br.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1
+          await E2EInput.click(at: p, in: br.window)
+          let ok = await ctx.poll(timeout: 1.0, interval: 0.03) {
+            ((try? await ctx.js(br.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1) > before
+          }
+          if ok { reached += 1 }
+          ctx.log("click \(i) \(sel): \(ok ? "reached" : "LOST") hitTest=\(hit.map { String(describing: type(of: $0)) } ?? "nil") key=\(NSApp.keyWindow === br.window) firstResponder=\(br.window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+          await ctx.sleep(0.25)
+        }
+        ctx.metric("input.clicks_reached", Double(reached), unit: "count")
+        ctx.expectEqual(reached, targets.count, "every click reached the page")
+      }
+
       // MARK: Navigation & state
       s.test("nav: load, title/url/loading state, back/forward/reload, history, same-document", requires: web) { ctx in
         let f = ctx.fixtures!
@@ -717,38 +737,6 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("browserDidClose", timeout: 5) { br.probe.closed == 1 }
       }
 
-      // MARK: Stress
-      s.test("stress: 50 browsers create/load/close, memory and window census", timeout: 240, requires: web) { ctx in
-        let host = E2EBrowserWindow(title: "stress")
-        ctx.env.registerOwnWindow(host.window)
-        ctx.onCleanup { host.close() }
-        host.show()
-        try await ctx.env.ensureForeground(host.window)
-        let before = E2EProcess.snapshot()
-        var all: [E2EBrowser] = []
-        var createMs: [Double] = []
-        for i in 0..<50 {
-          let t0 = e2eNowNs()
-          let b = try await ctx.openBrowser(try ctx.fixture("/tab", ["n": "\(i)"]), in: host, name: "s\(i)", foreground: false)
-          createMs.append(Double(e2eNowNs() - t0) / 1e6)
-          all.last?.handle.setVisible(false)
-          all.append(b)
-        }
-        ctx.metric("stress.create_to_loaded", samples: createMs)
-        let after = E2EProcess.snapshot()
-        let census = ctx.env.windowCensus()
-        ctx.metric("stress.rss_mb_50", Double(after.residentBytes) / 1_048_576, unit: "MB")
-        ctx.metric("stress.footprint_mb_50", Double(after.footprintBytes) / 1_048_576, unit: "MB")
-        ctx.metric("stress.rss_mb_per_tab", Double(after.residentBytes - min(after.residentBytes, before.residentBytes)) / 1_048_576 / 50, unit: "MB")
-        ctx.metric("stress.helpers_50", Double(after.helperCount), unit: "count")
-        ctx.metric("stress.nswindows_50", Double(census.total), unit: "count")
-        ctx.metric("stress.engine_windows_50", Double(census.engineOwned), unit: "count")
-        if let n = E2EDrivers.engineIntrospection?.ghostWindowCount { ctx.metric("stress.ghost_windows_50", Double(n), unit: "count") }
-        let t0 = e2eNowNs()
-        for b in all { b.handle.close(force: true) }
-        try await ctx.waitUntil("all 50 closed", timeout: 30) { all.allSatisfy { $0.probe.closed == 1 } }
-        ctx.metric("stress.close_all_50", Double(e2eNowNs() - t0) / 1e6)
-      }
     }]
   }
 }

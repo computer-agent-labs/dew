@@ -87,12 +87,17 @@ run_app() {
   done
   local exit_ms=$(( int(EPOCHREALTIME * 1000) ))
   # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
-  local crash_wait=5; [[ -s "$out/quit-requested" ]] && crash_wait=12
+  local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
   mkdir -p "$out/crash-external"
-  local waited=0
+  local waited=0 found=0
   while (( waited < crash_wait * 2 )); do
     sleep 0.5; (( waited++ ))
-    ls ~/Library/Logs/DiagnosticReports/Dew*(N) 2>/dev/null | while read -r f; do [[ "$f" -nt "$marker" ]] && echo "$f"; done | grep -q . && { sleep 1; break; }
+    # Keep waiting the full window unless a report for our pid already appeared (then give it 1 s to settle).
+    for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
+      [[ "$f" -nt "$marker" ]] || continue
+      node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null && { found=1; break; }
+    done
+    (( ${found:-0} )) && { sleep 1; break; }
   done
   for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
     [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)

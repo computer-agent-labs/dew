@@ -230,10 +230,17 @@ extension E2EContext {
     }()
     let probe = E2EBrowserProbe(name: name ?? "b\(runner.browserCounter)")
     runner.browserCounter += 1
+    // Like the app: the host window is on screen (and key) before a browser view is embedded in it.
+    win.show()
+    if foreground {
+      try await env.ensureForeground(win.window)
+      guardWindow = win.window
+    } else {
+      await E2EInput.settle(0.05)
+    }
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: profile))
     handle.delegate = probe
     win.host(handle, frame: frame)
-    win.show()
     handle.setVisible(true)
     handle.activate()
     let b = E2EBrowser(handle: handle, probe: probe, host: win)
@@ -241,10 +248,6 @@ extension E2EContext {
     onCleanup { [weak runner] in
       if b.probe.closed == 0 { b.handle.close(force: true) }
       runner?.release(b)
-    }
-    if foreground {
-      try await env.ensureForeground(win.window)
-      guardWindow = win.window
     }
     if let url {
       handle.load(url)
