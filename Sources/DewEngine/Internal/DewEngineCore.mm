@@ -733,6 +733,7 @@ static DewEngineCore* g_engine = nil;
     @"ghostWindows" : @(ghosts),
     @"appWindows" : @(NSApp.windows.count),
     @"pumpWorkCount" : @(dew::PumpWorkCount()),
+    @"pumpScheduleCount" : @(dew::PumpScheduleCount()),
     @"browserPipe" : @(dew::BrowserPipe::Get()->IsReady()),
     @"sandboxed" : @(_settings.sandboxed),
   };

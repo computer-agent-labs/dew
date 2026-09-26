@@ -19,13 +19,20 @@ std::atomic<bool> g_running{false};
 bool g_in_work = false;
 bool g_reentered = false;
 uint64_t g_work_count = 0;
+std::atomic<uint64_t> g_schedule_count{0};
+double g_last_schedule = 0;
 
 // Upper bound between pump iterations while Chromium has not asked for anything. Chromium's
 // MessagePumpExternal reports all immediate/delayed work, so this is only a watchdog.
 constexpr int64_t kWatchdogMs = 1000;
 
+bool g_pending_before_running = false;
+
 void DoWork() {
   if (!g_running.load()) {
+    // Chromium may request work while CefInitialize is still running (it can spin the run loop). Never
+    // drop that request: Chromium de-duplicates ScheduleWork, so a lost wake-up stalls the UI thread.
+    g_pending_before_running = true;
     return;
   }
   if (g_in_work) {
@@ -77,8 +84,11 @@ void PumpInstall() {
 void PumpSetRunning(bool running) {
   g_running.store(running);
   if (running) {
+    g_pending_before_running = false;
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
+    // Arm the watchdog from the start: never rely solely on Chromium's scheduling callbacks.
+    SetTimerOnMain(kWatchdogMs);
   }
 }
 
@@ -86,6 +96,7 @@ void PumpScheduleWork(int64_t delay_ms) {
   if (!g_source) {
     return;
   }
+  g_schedule_count++;
   if (delay_ms <= 0) {
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
@@ -117,6 +128,10 @@ void PumpDrain(double seconds) {
 
 uint64_t PumpWorkCount() {
   return g_work_count;
+}
+
+uint64_t PumpScheduleCount() {
+  return g_schedule_count.load();
 }
 
 }  // namespace dew

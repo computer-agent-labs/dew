@@ -157,6 +157,7 @@ final class SelfTestRunner {
     var loaded = await waitLoaded(tab.handle)
     let loadMs = Date().timeIntervalSince(t0) * 1000
     if !loaded {
+      progress("DIAG engine \(DewEngineBootstrap.diagnostics(engine))")
       progress("DIAG load not finished: state url=\(tab.handle.state.url?.absoluteString ?? "nil") loading=\(tab.handle.state.isLoading) progress=\(tab.handle.state.progress) err=\(String(describing: tab.handle.state.lastError))")
       tab.handle.load(fixture("basic2.html"))
       let second = await waitUntil(10) { tab.handle.state.title == "Basic fixture 2" }
