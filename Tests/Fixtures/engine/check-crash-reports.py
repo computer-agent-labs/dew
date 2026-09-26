@@ -19,8 +19,12 @@ for f in glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/Dew*.ips
         continue
     if body.get('pid') == pid or body.get('parentPid') == pid:
         t = body['threads'][body.get('faultingThread', 0)]
-        syms = [fr.get('symbol', '?') for fr in t['frames'] if not fr.get('symbol', '').startswith('<dedup')][:4]
-        crashes.append('%s: %s' % (os.path.basename(f), ' < '.join(syms)))
+        allsyms = [fr.get('symbol', '?') for fr in t['frames'] if not fr.get('symbol', '').startswith('<dedup')]
+        # Renderer crashes the self-tests trigger on purpose (chrome://crash, CDP Page.crash).
+        if any('CrashIntentionally' in x or 'DevToolsSession::IOSession::DispatchProtocolCommand' in x for x in allsyms[:12]):
+            print('intentional renderer crash (test):', os.path.basename(f))
+            continue
+        crashes.append('%s: %s' % (os.path.basename(f), ' < '.join(allsyms[:4])))
 logf = os.path.join(out, 'dew-engine.log')
 log = open(logf, errors='replace').read() if os.path.exists(logf) else ''
 shut = [l for l in log.splitlines() if 'shutdown' in l][-4:]
