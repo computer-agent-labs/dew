@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Meet-like fixture</title>
+<style>body{margin:0;font:13px -apple-system,sans-serif} video,canvas{width:240px;height:180px;background:#111;margin:4px}</style></head>
+<body>
+<video id="local" autoplay muted playsinline></video><video id="remote" autoplay muted playsinline></video><canvas id="gl" width="240" height="180"></canvas>
+<pre id="log"></pre>
+<script>
+  const log = m => document.getElementById('log').textContent += m + '\n';
+  // WebGL: draw a clear colour and read it back.
+  window.webgl = () => {
+    const gl = document.getElementById('gl').getContext('webgl2') || document.getElementById('gl').getContext('webgl');
+    if (!gl) return 'no-webgl';
+    gl.clearColor(0.1, 0.8, 0.3, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return 'ok:' + Array.from(px).join(',') + ':' + gl.getParameter(gl.VERSION);
+  };
+  // Canvas 2D filter (background-blur style work).
+  window.canvas2d = () => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64; const g = c.getContext('2d');
+    g.filter = 'blur(4px)'; g.fillStyle = '#f00'; g.fillRect(16, 16, 32, 32);
+    const d = g.getImageData(32, 32, 1, 1).data; return 'ok:' + d[0];
+  };
+  // WebRTC loopback: camera (fake device in tests) -> pc1 -> pc2 -> remote <video>.
+  window.loopback = async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    document.getElementById('local').srcObject = stream;
+    const pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.onicecandidate = e => e.candidate && pc2.addIceCandidate(e.candidate);
+    pc2.onicecandidate = e => e.candidate && pc1.addIceCandidate(e.candidate);
+    const remote = document.getElementById('remote');
+    pc2.ontrack = e => { remote.srcObject = e.streams[0]; };
+    stream.getTracks().forEach(t => pc1.addTrack(t, stream));
+    const offer = await pc1.createOffer(); await pc1.setLocalDescription(offer); await pc2.setRemoteDescription(offer);
+    const answer = await pc2.createAnswer(); await pc2.setLocalDescription(answer); await pc1.setRemoteDescription(answer);
+    window.pcs = [pc1, pc2];
+    for (let i = 0; i < 100; i++) {
+      await new Promise(r => setTimeout(r, 100));
+      const stats = await pc2.getStats(); let bytes = 0, frames = 0;
+      stats.forEach(s => { if (s.type === 'inbound-rtp') { bytes += s.bytesReceived || 0; frames += s.framesDecoded || 0; } });
+      if (frames > 5 && remote.videoWidth > 0) return 'ok:frames=' + frames + ':bytes=' + bytes + ':' + remote.videoWidth + 'x' + remote.videoHeight;
+    }
+    return 'timeout';
+  };
+</script>
+</body></html>
