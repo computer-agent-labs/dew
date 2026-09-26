@@ -344,11 +344,15 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       return;
     }
     if (acceptDialog) {
+      [page setGhostOnScreenForDialogs:YES];
       [page acceptChromeDialogWithin:10];
     }
     [page evaluateJavaScript:script
                  userGesture:YES
                   completion:^(NSString* json, NSString* error) {
+                    if (acceptDialog) {
+                      [page setGhostOnScreenForDialogs:NO];
+                    }
                     [weakSelf refreshExtensionsWithCompletion:^{
                       DewEngineCore* s = weakSelf;
                       [s.delegate engineExtensionsDidChange:s];
@@ -371,15 +375,10 @@ static NSString* JSString(NSString* s) {
 }
 
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
-  // Dew already confirmed with the user: remove without Chrome's confirmation where Chrome allows it, and accept
-  // Chrome's dialog if one appears anyway.
+  // From the WebUI Chrome always confirms (ExtensionUninstallDialog); Dew already asked the user, so the
+  // engine shows the management page's ghost (invisible) for Chrome to parent the dialog and accepts it.
   NSString* idJS = JSString(identifier);
-  [self runManagement:[NSString stringWithFormat:
-                                    @"(async () => { const errs = []; "
-                                     "try { await chrome.developerPrivate.removeMultipleExtensions([%@]); return true; } catch (e) { errs.push('removeMultiple: ' + e.message); } "
-                                     "try { await chrome.management.uninstall(%@, {showConfirmDialog: false}); return true; } catch (e) { errs.push('uninstall: ' + e.message); } "
-                                     "throw new Error(errs.join('; ')); })()",
-                                    idJS, idJS]
+  [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => true)", idJS]
          acceptDialog:YES
            completion:completion];
 }

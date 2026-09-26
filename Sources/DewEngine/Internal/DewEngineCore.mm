@@ -239,6 +239,8 @@ static DewEngineCore* g_engine = nil;
   double _quitStartedMs;
   double _quiescentSinceMs;
   BOOL _forcedWindowClose;
+  BOOL _forcedWidgetClose;
+  double _widgetsSeenSinceMs;
   double _suppressPostInstallTabsUntilMs;
   NSArray<DewExtensionInfo*>* _extensions;
 }
@@ -813,6 +815,8 @@ static NSString* const kWebStoreInterceptScript =
 
 // MARK: Shutdown
 
+static NSArray<NSWindow*>* DewChromiumWidgetWindows();
+
 - (BOOL)isQuitting {
   return _quitting;
 }
@@ -847,10 +851,40 @@ static NSString* const kWebStoreInterceptScript =
     _quiescentSinceMs = 0;
     return NO;
   }
+  // Every other Chromium widget (Document PiP, DevTools, bubbles, adopted Chrome windows) owns a ui::Compositor
+  // whose root frame sink must be gone before viz tears down (FATAL root_sink_map_.empty() otherwise).
+  NSArray<NSWindow*>* widgets = DewChromiumWidgetWindows();
+  if (widgets.count) {
+    if (_widgetsSeenSinceMs == 0) {
+      _widgetsSeenSinceMs = now;
+    } else if (now - _widgetsSeenSinceMs > 500 && !_forcedWidgetClose) {
+      _forcedWidgetClose = YES;
+      dew::Log("shutdown: closing %lu leftover Chromium windows (%s)", (unsigned long)widgets.count,
+              [[widgets valueForKey:@"className"] componentsJoinedByString:@","].UTF8String);
+      for (NSWindow* w in widgets) {
+        [w close];
+      }
+    }
+    _quiescentSinceMs = 0;
+    return NO;
+  }
   if (_quiescentSinceMs == 0) {
     _quiescentSinceMs = now;
   }
   return now - _quiescentSinceMs >= 250;
+}
+
+// Chromium Views windows still alive (any visibility): ghosts, Chrome-created browser windows, PiP, bubbles.
+static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
+  Class cls = NSClassFromString(@"NativeWidgetMacNSWindow");
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSWindow* w in NSApp.windows) {
+    // A destroyed widget's NSWindow can linger (autoreleased) without content; only live ones count.
+    if (cls && [w isKindOfClass:cls] && (w.isVisible || w.contentView.subviews.count > 0)) {
+      [out addObject:w];
+    }
+  }
+  return out;
 }
 
 - (void)shutdownFinish {
@@ -863,12 +897,14 @@ static NSString* const kWebStoreInterceptScript =
   const size_t liveGhosts = dew::LiveGhostWindowCount();
   dew::BrowserPipe::Get()->Shutdown();
   dew::PumpDrain(0.05);
-  if (liveBrowsers || liveGhosts || _browsers.count) {
+  const NSUInteger widgets = DewChromiumWidgetWindows().count;
+  if (liveBrowsers || liveGhosts || _browsers.count || widgets) {
     // CefShutdown with live Chrome browsers crashes in profile teardown; exiting without it is the lesser evil
     // (cookies are flushed first; everything else is written by Chromium as it goes).
-    dew::Log("shutdown: %zu CEF browsers / %zu ghost windows / %lu DewBrowsers still alive after %.0f ms (%s) — flushing "
-            "cookies, skipping CefShutdown",
-            liveBrowsers, liveGhosts, (unsigned long)_browsers.count, t0 - _quitStartedMs, dew::LiveBrowserSummary().c_str());
+    dew::Log("shutdown: %zu CEF browsers / %zu ghost windows / %lu DewBrowsers / %lu Chromium windows still alive after "
+            "%.0f ms (%s) — flushing cookies, skipping CefShutdown",
+            liveBrowsers, liveGhosts, (unsigned long)_browsers.count, (unsigned long)widgets, t0 - _quitStartedMs,
+            dew::LiveBrowserSummary().c_str());
     CefCookieManager::GetGlobalManager(nullptr)->FlushStore(nullptr);
     dew::PumpDrain(0.2);
     dew::PumpSetRunning(false);

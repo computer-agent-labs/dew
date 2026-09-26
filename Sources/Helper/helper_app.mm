@@ -310,7 +310,16 @@ const char kPopupShim[] = R"JS((function (T) {
   const query = tabs.query.bind(tabs);
   const getLastFocused = wins && wins.getLastFocused ? wins.getLastFocused.bind(wins) : null;
   const getWin = wins && wins.get ? wins.get.bind(wins) : null;
-  const target = getLastFocused ? getLastFocused({ windowTypes: ['normal'] }).then(w => w.id, () => null) : Promise.resolve(null);
+  // CEF's toolbar-less Chrome-style windows are Chrome "popup" windows, so both types count; never the popup's own.
+  const getCurrent = wins && wins.getCurrent ? wins.getCurrent.bind(wins) : null;
+  const target = (async () => {
+    if (!getLastFocused) return null;
+    try {
+      const own = getCurrent ? await getCurrent().then(w => w.id, () => null) : null;
+      const w = await getLastFocused({ windowTypes: ['normal', 'popup'] });
+      return w && w.id !== own ? w.id : null;
+    } catch (e) { return null; }
+  })();
   const wrap = fn => function (...args) {
     const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
     const p = fn.apply(this, args);

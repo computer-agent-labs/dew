@@ -677,8 +677,8 @@ extension SelfTestRunner {
         curURL = (obj["cur"] as? [[String: Any]])?.first?["url"] as? String
         winType = (obj["currentWindow"] as? [String: Any])?["type"] as? String
       }
-      let shimDiag = await eval(p, "(async () => { let lf; try { const w = await chrome.windows.getLastFocused({windowTypes: ['normal']}); lf = w.id + ':' + w.type; } catch (e) { lf = 'ERR ' + e.message; } const all = await chrome.windows.getAll({populate: true, windowTypes: ['normal', 'popup']}); return JSON.stringify({shim: !!(chrome.tabs && chrome.tabs.__dewShim), lf, all: all.map(w => w.id + ':' + w.type + ':' + w.focused + ':' + (w.tabs || []).map(t => t.url.split('/').pop()).join('+'))}); })()")
-      check("hosted-popup-active-tab-shim", popupAttr == "true" && curURL == a.handle.state.url?.absoluteString && winType == "normal",
+      let shimDiag = await eval(p, "(async () => { let lf; try { const w = await chrome.windows.getLastFocused({windowTypes: ['normal', 'popup']}); lf = w.id + ':' + w.type; } catch (e) { lf = 'ERR ' + e.message; } const all = await chrome.windows.getAll({populate: true, windowTypes: ['normal', 'popup']}); return JSON.stringify({shim: !!(chrome.tabs && chrome.tabs.__dewShim), lf, all: all.map(w => w.id + ':' + w.type + ':' + w.focused + ':' + (w.tabs || []).map(t => t.url.split('/').pop()).join('+'))}); })()")
+      check("hosted-popup-active-tab-shim", popupAttr == "true" && curURL == a.handle.state.url?.absoluteString && winType != nil,
             "cur=\(curURL ?? "nil") window=\(winType ?? "nil") target=\(a.handle.state.url?.absoluteString ?? "nil") diag=\(shimDiag ?? "nil") raw=\(popupJSON ?? "nil")")
       let sized = await waitUntil(4) { p.state.preferredContentSize != nil }
       check("hosted-popup-preferred-size", sized, "size=\(String(describing: p.state.preferredContentSize))")

@@ -2417,6 +2417,26 @@ static NSColor* ParseCSSColor(NSString* s) {
   _cefBrowser->GetHost()->CloseBrowser(force);
 }
 
+// MARK: Chrome dialogs for internal browsers
+
+// Chrome parents its confirmation dialogs (e.g. extension uninstall from the management page) to the browser's
+// window and does not show them while that window is off screen. The ghost is alpha 0 and ignores the mouse, so
+// ordering it in is invisible to the user and lets Chrome show (and us accept) the dialog.
+- (void)setGhostOnScreenForDialogs:(BOOL)on {
+  if (!_ghostNSWindow || _closed) {
+    return;
+  }
+  SetGhostOrderingAllowed(_ghostNSWindow, YES);
+  if (on) {
+    if (!_ghostNSWindow.isVisible) {
+      [_ghostNSWindow orderWindow:NSWindowAbove relativeTo:0];
+    }
+  } else if (!_ghostVisible && _ghostNSWindow.isVisible) {
+    [_ghostNSWindow orderOut:nil];
+  }
+  SetGhostOrderingAllowed(_ghostNSWindow, NO);
+}
+
 // MARK: Chrome Web Store install requests
 
 static NSData* DewPNGData(NSData* data);

@@ -163,6 +163,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// The next Chrome Views dialog (install / uninstall confirmation) that appears within `budget` seconds is kept
 /// invisible and accepted (Dew already asked the user); shown to the user if that fails.
 - (void)acceptChromeDialogWithin:(NSTimeInterval)budget;
+/// Orders the (invisible) ghost in so Chrome can show dialogs parented to it (internal browsers).
+- (void)setGhostOnScreenForDialogs:(BOOL)on;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
 
 // Called by dew::Client (UI thread).
