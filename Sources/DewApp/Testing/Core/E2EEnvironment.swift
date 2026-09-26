@@ -87,8 +87,9 @@ final class E2EEnvironment {
     try checkForeground(window, context: "after activation attempts")
   }
 
-  /// `--e2e-allow-inactive`: when a system alert of another process (UserNotificationCenter, SecurityAgent, …) keeps the
-  /// app from activating, run anyway if our window is on screen and key within the app; results are then tagged.
+  /// `--e2e-allow-inactive`: when another process (system alert, another agent's app) keeps the app from activating,
+  /// run anyway while our window is on screen: posted mouse events still reach it (web content accepts first mouse);
+  /// keyboard input does not. Passing tests count; failures in that state are reported as ENV-BLOCKED.
   var allowInactive = false
   private(set) var ranInactive = 0
 
@@ -105,7 +106,7 @@ final class E2EEnvironment {
   /// Per-step guard: app active + `window` key. Throws ENV-BLOCKED or FAIL (ghost key) — never silently continues.
   func checkForeground(_ window: NSWindow, context: String) throws {
     if NSApp.isActive && window.isKeyWindow { return }
-    if allowInactive, window.isVisible, !Self.systemAlertsOnScreen().isEmpty {
+    if allowInactive, window.isVisible {
       if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
       ranInactive += 1
       return

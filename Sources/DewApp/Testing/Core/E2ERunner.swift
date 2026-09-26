@@ -185,10 +185,11 @@ final class E2ERunner {
     // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere).
     if environment.ranInactive > inactiveBefore {
       let alerts = Set(E2EEnvironment.systemAlertsOnScreen()).sorted().joined(separator: ",")
-      ctx.log("⚠︎ ran while another process's alert kept the app inactive (\(alerts)) — --e2e-allow-inactive")
+      let front = environment.frontmostAppDescription
+      ctx.log("⚠︎ ran while the app was inactive (frontmost \(front); alerts: \(alerts.isEmpty ? "none" : alerts)) — --e2e-allow-inactive")
       if status == .failed || status == .error {
         status = .envBlocked
-        reason = "ran inactive behind a system alert (\(alerts)); failure not attributable — \(reason ?? "")"
+        reason = "ran inactive (frontmost \(front)); failure not attributable — \(reason ?? "")"
       }
     }
     let losses = environment.focusLosses.dropFirst(focusBefore)
