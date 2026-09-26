@@ -43,6 +43,7 @@ enum E2EHooks {
     timeline.mark("hooksInstalled")
     if options.passthroughSwitches["e2e-delivery"].flatMap({ $0 }) == "send" { E2EInput.delivery = .send }
     let runner = E2ERunner(options: options, appDelegate: appDelegate, timeline: timeline)
+    runner.environment.allowInactive = options.passthroughSwitches.keys.contains("e2e-allow-inactive")
     self.runner = runner
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in

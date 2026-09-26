@@ -14,6 +14,8 @@
 #   --extra "ARGS"  extra app arguments (space separated)
 #   --keep-profile  keep the throwaway --user-data-dir
 #   --open          open the artifacts folder afterwards
+#   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
+#                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
@@ -23,7 +25,7 @@ cd "$ROOT"
 
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
-SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=()
+SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0
 while (( $# )); do
   case "$1" in
     --no-build) BUILD=0 ;;
@@ -34,6 +36,7 @@ while (( $# )); do
     --extra) EXTRA="$2"; shift ;;
     --keep-profile) KEEP=1 ;;
     --open) OPEN=1 ;;
+    --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     --launch-phase) PHASE_ARGS=("$2" "$3" "$4"); shift 3 ;;   # internal: one app launch inside the GUI lock
     --*) echo "unknown option $1" >&2; exit 2 ;;
@@ -56,6 +59,7 @@ run_app() {
         --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling
         "--load-extension=$ROOT/Tests/Fixtures/extension/probe")
   (( reset )) && args+=(--reset-state)
+  (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
@@ -173,7 +177,7 @@ for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 [[ -s "$WORK/fixtures.json" ]] || { log "fixture server did not start"; exit 2; }
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
-       DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA"
+       DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
 log "fixtures at $FX_URL"
 
 # Short, filesystem-safe directory name for a spec (long globs → prefix + checksum).

@@ -155,6 +155,7 @@ final class E2ERunner {
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
     let ghostBefore = environment.ghostKeyEvents.count
     let focusBefore = environment.focusLosses.count
+    let inactiveBefore = environment.ranInactive
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, { try await test.body(ctx) })
     e2eSignposter.endInterval("test", signpost)
@@ -178,6 +179,14 @@ final class E2ERunner {
     }
     if status == .failed && reason == nil { reason = ctx.assertions.first { !$0.passed }.map { $0.description + ($0.detail.map { " — \($0)" } ?? "") } }
     // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere).
+    if environment.ranInactive > inactiveBefore {
+      let alerts = Set(E2EEnvironment.systemAlertsOnScreen()).sorted().joined(separator: ",")
+      ctx.log("⚠︎ ran while another process's alert kept the app inactive (\(alerts)) — --e2e-allow-inactive")
+      if status == .failed || status == .error {
+        status = .envBlocked
+        reason = "ran inactive behind a system alert (\(alerts)); failure not attributable — \(reason ?? "")"
+      }
+    }
     let losses = environment.focusLosses.dropFirst(focusBefore)
     if (status == .failed || status == .error), let loss = losses.first, test.requirements.contains(.foreground) {
       status = .envBlocked

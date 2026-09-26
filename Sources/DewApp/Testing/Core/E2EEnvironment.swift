@@ -87,9 +87,29 @@ final class E2EEnvironment {
     try checkForeground(window, context: "after activation attempts")
   }
 
+  /// `--e2e-allow-inactive`: when a system alert of another process (UserNotificationCenter, SecurityAgent, …) keeps the
+  /// app from activating, run anyway if our window is on screen and key within the app; results are then tagged.
+  var allowInactive = false
+  private(set) var ranInactive = 0
+
+  /// Other-process modal alerts on screen (CGWindowList metadata only — no Screen Recording needed).
+  static func systemAlertsOnScreen() -> [String] {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    let owners = ["UserNotificationCenter", "SecurityAgent", "coreautha", "universalAccessAuthWarn", "CoreServicesUIAgent"]
+    return list.compactMap { w in
+      guard let owner = w[kCGWindowOwnerName as String] as? String, owners.contains(owner) else { return nil }
+      return owner
+    }
+  }
+
   /// Per-step guard: app active + `window` key. Throws ENV-BLOCKED or FAIL (ghost key) — never silently continues.
   func checkForeground(_ window: NSWindow, context: String) throws {
     if NSApp.isActive && window.isKeyWindow { return }
+    if allowInactive, window.isVisible, !Self.systemAlertsOnScreen().isEmpty {
+      if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+      ranInactive += 1
+      return
+    }
     if let key = NSApp.keyWindow, isEngineOwned(key) {
       throw E2EFailure(description: "engine-owned window \(NSStringFromClass(type(of: key))) is key \(context) (ghost key-steal)")
     }
