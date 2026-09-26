@@ -146,11 +146,10 @@ struct BrowserHostView: NSViewRepresentable {
   }
 }
 
-/// Clip container for browser views (layer-clipped so Chromium's compositor layers are rounded too).
+/// Clip container for browser views (layer-clipped so Chromium's compositor layers are rounded too). Holds exactly the
+/// browser being shown: other pages are removed from the container (never hidden via `isHidden` — the engine owns
+/// visibility through `setVisible`, and a view outside any window lets Chromium throttle it).
 final class BrowserContainerView: NSView {
-  private var lru: [NSView] = []
-  private let keep = 6
-
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -164,7 +163,7 @@ final class BrowserContainerView: NSView {
   override var isFlipped: Bool { true }
 
   func show(_ browserView: NSView?, frame: CGRect) {
-    for sub in subviews where sub !== browserView { sub.isHidden = true }
+    for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else { return }
     if browserView.superview !== self {
       browserView.removeFromSuperview()
@@ -172,17 +171,9 @@ final class BrowserContainerView: NSView {
     }
     browserView.autoresizingMask = []
     if browserView.frame != frame { browserView.frame = frame }
-    browserView.isHidden = false
-    lru.removeAll { $0 === browserView }
-    lru.append(browserView)
-    while lru.count > keep {
-      let old = lru.removeFirst()
-      if old.superview === self && old.isHidden { old.removeFromSuperview() }
-    }
-    lru.removeAll { $0.superview !== self }
   }
 
   func hideAll() {
-    for sub in subviews { sub.isHidden = true }
+    for sub in subviews { sub.removeFromSuperview() }
   }
 }
