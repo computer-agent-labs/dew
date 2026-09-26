@@ -51,12 +51,14 @@ final class ImportSystem {
     self.database = database
     self.engine = engine
     commands.importer = self
+    Task { @MainActor [weak self] in self?.loadAppIcons() }
   }
 
   // MARK: Entry points
 
   /// Opens the import modal (all data types, or `types` only; a single type starts as soon as a browser is picked).
   func presentImport(types: [ImportDataType]? = nil, browser: ImportBrowser? = nil) {
+    loadAppIcons()
     let flow = ImportFlow(presetTypes: types)
     if let browser { select(browser, in: flow) }
     carriedFlow = flow
@@ -82,15 +84,24 @@ final class ImportSystem {
     return ImportBrowser.allCases.filter { browser in preset.allSatisfy(browser.supportedTypes.contains) }
   }
 
-  func icon(for browser: ImportBrowser) -> IconSpec {
-    guard usesAppIcons,
-          let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first
-    else { return .symbol(browser.iconFallback) }
-    if commands.imageCache.storedImage(for: appURL) == nil {
+  /// Installed browsers' app URLs (icons are put in the image cache once, outside view updates).
+  @ObservationIgnored private var appURLs: [ImportBrowser: URL] = [:]
+
+  /// Resolves the installed browsers' app icons (Launch Services) into the command image cache.
+  func loadAppIcons() {
+    guard usesAppIcons else { return }
+    for browser in ImportBrowser.allCases where appURLs[browser] == nil {
+      guard let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first
+      else { continue }
       let image = NSWorkspace.shared.icon(forFile: appURL.path)
       image.size = NSSize(width: 64, height: 64)
       commands.imageCache.store(image, for: appURL)
+      appURLs[browser] = appURL
     }
+  }
+
+  func icon(for browser: ImportBrowser) -> IconSpec {
+    guard usesAppIcons, let appURL = appURLs[browser] else { return .symbol(browser.iconFallback) }
     return .image(appURL, fallback: browser.iconFallback)
   }
 
