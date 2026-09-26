@@ -361,6 +361,17 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("capture stopped", timeout: 8) { !br.state.isCapturingCamera }
       }
 
+      s.test("media: codecs — H.264/AAC (codec-enabled CEF) and VP9/Opus play", requires: web) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/media/codecs.html"))
+        let r = try await ctx.waitForJS(br.handle, "window.__result.pass !== undefined && window.__result", timeout: 20)
+        ctx.log("canPlayType \(r["canPlayType"].brief()) mse \(r["mse"].brief())")
+        ctx.expect(r["webmPlayback"]["ok"] == .bool(true), "VP9/Opus WebM plays", r["webmPlayback"].brief())
+        ctx.expect(r["canPlayType"]["h264"].string == "probably", "canPlayType H.264 = probably (ThirdParty/cef/current is the codec build)", r["canPlayType"]["h264"].brief())
+        ctx.expect(r["canPlayType"]["aac"].string == "probably", "canPlayType AAC = probably", r["canPlayType"]["aac"].brief())
+        ctx.expect(r["mse"]["h264"] == .bool(true), "MSE supports H.264 (YouTube/Netflix-style players)")
+        ctx.expect(r["mp4Playback"]["ok"] == .bool(true), "H.264/AAC MP4 plays", r["mp4Playback"].brief())
+      }
+
       s.test("media: audible state + mute", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/audio.html"))
         try await ctx.click("#play", in: br)

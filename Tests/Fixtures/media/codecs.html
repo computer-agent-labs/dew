@@ -1,0 +1,54 @@
+<!doctype html>
+<html data-fixture="media.codecs">
+<head>
+<meta charset="utf-8">
+<title>Codecs</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Codec support + playback</h1>
+<p>canPlayType / MediaSource.isTypeSupported, then real playback of <code>test-h264.mp4</code> (H.264 + AAC) and
+<code>test-vp9.webm</code> (VP9 + Opus). Proprietary codecs need the codec-enabled CEF build.</p>
+<video id="mp4" width="320" height="180" muted playsinline preload="auto" src="/media/test-h264.mp4"></video>
+<video id="webm" width="320" height="180" muted playsinline preload="auto" src="/media/test-vp9.webm"></video>
+<pre id="out"></pre>
+<div id="log"></div>
+<script>
+(async function () {
+  const v = document.createElement('video'), a = document.createElement('audio');
+  const types = {
+    h264: ['video', 'video/mp4; codecs="avc1.42E01E"'], h264_high: ['video', 'video/mp4; codecs="avc1.640028"'],
+    aac: ['audio', 'audio/mp4; codecs="mp4a.40.2"'], mp3: ['audio', 'audio/mpeg'],
+    hevc: ['video', 'video/mp4; codecs="hvc1.1.6.L93.B0"'], vp9: ['video', 'video/webm; codecs="vp9"'],
+    av1: ['video', 'video/mp4; codecs="av01.0.05M.08"'], opus: ['audio', 'audio/webm; codecs="opus"'],
+  };
+  const canPlay = {}, mse = {};
+  for (const k of Object.keys(types)) {
+    canPlay[k] = (types[k][0] === 'video' ? v : a).canPlayType(types[k][1]);
+    mse[k] = window.MediaSource ? MediaSource.isTypeSupported(types[k][1]) : 'no-mse';
+  }
+  F.report('canPlayType', canPlay);
+  F.report('mse', mse);
+  async function play(id) {
+    const el = document.getElementById(id);
+    try {
+      await el.play();
+      await F.waitFor(function () { return el.currentTime > 0.5; }, 6000);
+      return {ok: true, currentTime: +el.currentTime.toFixed(2), width: el.videoWidth, height: el.videoHeight};
+    } catch (e) {
+      return {ok: false, error: el.error ? 'MediaError ' + el.error.code + ' ' + el.error.message : F.errorString(e)};
+    }
+  }
+  const mp4 = await play('mp4');
+  const webm = await play('webm');
+  F.report('mp4Playback', mp4);
+  F.report('webmPlayback', webm);
+  document.getElementById('out').textContent = JSON.stringify(window.__result, null, 1);
+  F.pass('codecs', mp4.ok && webm.ok);
+  F.ready();
+})();
+</script>
+</body>
+</html>
