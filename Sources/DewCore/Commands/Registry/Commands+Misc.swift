@@ -156,7 +156,11 @@ extension Commands {
       CommandDefinition(.openPasswordManager, row: { _ in
         CommandRow(title: "Show password manager", icon: .symbol("key.fill"), category: .passwordsCredentials, keywords: "autofill", priority: .medium)
       }) { inv in
-        inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
+        if let id = inv.env.extensions?.defaultPasswordManagerExtensionID {
+          inv.env.toggleExtensionPopup(id)
+        } else {
+          inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
+        }
       },
 
       CommandDefinition(.viewDewPasswords, row: { _ in

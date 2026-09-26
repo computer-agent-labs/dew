@@ -32,6 +32,8 @@ final class ExtensionsSystem {
   @ObservationIgnored private let iconDirectory: URL
   @ObservationIgnored private var icons: [String: NSImage] = [:]
   @ObservationIgnored private var popupDelegate: ExtensionPopupDelegate?
+  /// Defaults chosen before their extension was installed (adopted when the install completes).
+  @ObservationIgnored var pendingDefaultIDs: Set<String> = []
 
   // MARK: App hooks (set by the shell)
 
@@ -92,12 +94,13 @@ final class ExtensionsSystem {
   }
 
   private func installedDidChange() {
+    let previousNew = model.newlyInstalledID
     model.reloadInstalled()
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
-    if let id = model.newlyInstalledID, !model.isDefault(id) {
-      revealLeftPanel()
-    }
+    guard let id = model.newlyInstalledID, id != previousNew else { return }
+    handleNewlyInstalledDefaultCandidate(id)
+    if model.newlyInstalledID != nil, !model.isDefault(id) { revealLeftPanel() }
   }
 
   // MARK: Workspace / tab changes
@@ -263,6 +266,12 @@ extension ExtensionsSystem: ExtensionCommandHandling {
   func toggleExtensionPopup(_ extensionID: String) { togglePopup(extensionID) }
 
   func importUnpackedExtension() { loadUnpacked() }
+
+  var defaultPasswordManagerExtensionID: String? {
+    let id = currentPasswordManager
+    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, model.isActive(id, in: currentWorkspaceID) else { return nil }
+    return id
+  }
 
   func modalDidChange(from oldValue: Modal?, to newValue: Modal?) {
     guard case .extensionPopup(let id) = oldValue, newValue != oldValue, let session = popup, session.extensionID == id,
