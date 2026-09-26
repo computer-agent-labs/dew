@@ -30,6 +30,8 @@ final class E2ERunner {
   private var shellAdapter: E2EShellAdapter?
   private var results: [E2ETestResult] = []
   private var crashReports: [String] = []
+  /// Crash reports a test caused on purpose (e.g. chrome://crash); excluded from the crash scan.
+  var acknowledgedCrashReports = Set<String>()
   private let runStart = Date()
   private let runStartNs = e2eNowNs()
   private var finished = false
@@ -88,6 +90,7 @@ final class E2ERunner {
     for (suite, tests) in selection {
       let suiteCtx = E2ESuiteContext(runner: self, suite: suite.name)
       let crashSince = Date().addingTimeInterval(-1)
+      let ghostSuiteBefore = environment.ghostKeyEvents.count
       var suiteBlock: (E2EStatus, String)?
       if let setUp = suite.setUp {
         switch await withTimeout(180, { try await setUp(suiteCtx) }) {
@@ -114,6 +117,8 @@ final class E2ERunner {
       }
       if let tearDown = suite.tearDown { _ = await withTimeout(60, { await tearDown(suiteCtx) }) }
       scanCrashReports(suite: suite.name, since: crashSince)
+      reportGhostKeys(suite: suite.name, since: ghostSuiteBefore)
+      try? acknowledgedCrashReports.sorted().joined(separator: "\n").write(to: outputDirectory.appendingPathComponent("acknowledged-crashes.txt"), atomically: true, encoding: .utf8)
       writeResults(complete: false)
     }
     await finish(exitCode: exitCode())
@@ -149,9 +154,10 @@ final class E2ERunner {
     e2eSignposter.endInterval("test", signpost)
     _ = await withTimeout(30, { await ctx.runCleanups() })
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
-    if ghostKeys > 0 && !engineIsMock {
+    if ghostKeys > 0 {
       let classes = environment.ghostKeyEvents.suffix(ghostKeys).map(\.className)
-      ctx.expect(false, "no engine-owned (ghost) window became key during the test", "\(ghostKeys)× \(Set(classes).sorted().joined(separator: ","))")
+      ctx.metric("ghost_key_events", Double(ghostKeys), unit: "count")
+      ctx.log("⚠︎ engine-owned window became key \(ghostKeys)× (\(Set(classes).sorted().joined(separator: ","))) — reported once per suite")
     }
     var status: E2EStatus
     var reason: String?
@@ -179,6 +185,27 @@ final class E2ERunner {
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags)
   }
 
+  // MARK: Ghost-key summary (engine windows must never become key)
+
+  private func reportGhostKeys(suite: String, since: Int) {
+    let events = environment.ghostKeyEvents.dropFirst(since)
+    guard !events.isEmpty, !engineIsMock else { return }
+    let unexpected = events.filter { !$0.intentional }
+    let flips = events.count - unexpected.count
+    let classes = Dictionary(grouping: unexpected, by: \.className).map { "\($0.key)×\($0.value.count)" }.sorted()
+    let ok = unexpected.isEmpty
+    results.append(E2ETestResult(suite: suite, name: "no engine-owned window became key", status: ok ? .passed : .failed,
+                                 reason: ok ? nil : "\(unexpected.count) unexpected ghost/engine window key events (\(classes.joined(separator: ", ")))",
+                                 startedAt: Date(), durationMs: 0,
+                                 assertions: [E2EAssertion(description: "engine-owned windows never become key outside activate()", passed: ok,
+                                                           detail: ok ? nil : classes.joined(separator: ", "), atMs: 0)],
+                                 steps: [], metrics: [.single("ghost_key_unexpected", Double(unexpected.count), unit: "count"),
+                                                      .single("ghost_key_activation_flips", Double(flips), unit: "count")],
+                                 artifacts: [],
+                                 log: ["\(flips) key-window flips from activate() → makeChromeLastActive (R1 mitigation; each flip resigns our window's key status)"]
+                                   + environment.ghostKeyDetails, tags: ["ghost-key"]))
+  }
+
   // MARK: Crash reports
 
   private func scanCrashReports(suite: String, since: Date) {
@@ -187,7 +214,7 @@ final class E2ERunner {
     let dir = outputDirectory.appendingPathComponent("crash", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var copied: [String] = []
-    for r in reports where !crashReports.contains(r.lastPathComponent) {
+    for r in reports where !crashReports.contains(r.lastPathComponent) && !acknowledgedCrashReports.contains(r.lastPathComponent) {
       try? FileManager.default.copyItem(at: r, to: dir.appendingPathComponent(r.lastPathComponent))
       copied.append("crash/" + r.lastPathComponent)
       crashReports.append(r.lastPathComponent)

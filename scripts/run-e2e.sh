@@ -88,7 +88,11 @@ run_app() {
   # Crash reports written during this launch (external scan: catches a crash of the runner itself).
   mkdir -p "$out/crash-external"
   for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
-    [[ "$f" -nt "$marker" ]] && cp "$f" "$out/crash-external/"
+    [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)
+    [[ "$f" -nt "$marker" ]] || continue
+    # Only reports of this app instance or its helpers (other Dew builds write same-named reports).
+    node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null \
+      && cp "$f" "$out/crash-external/"
   done
   if [[ -s "$out/done" ]]; then return "$(<"$out/done")"; fi
   log "app exited without completing (crash?)"

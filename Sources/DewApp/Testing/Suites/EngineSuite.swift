@@ -75,7 +75,9 @@ final class EngineSuites: E2ESuiteProvider {
           try await ctx.click("#hash", in: br)
           try await ctx.waitUntil("url fragment #section", timeout: 5) { br.state.url?.fragment == "section" }
           try await ctx.click("#push", in: br)
-          try await ctx.waitUntil("pushState url + title", timeout: 5) { br.state.url?.query == "pushed=1" && br.state.title == "Nav B pushed" }
+          let pushed = await ctx.poll(timeout: 5) { br.state.url?.query == "pushed=1" && br.state.title == "Nav B pushed" }
+          let page = try await ctx.js(br.handle, "({href: location.href, title: document.title, pushed: window.__result.pushed || false})")
+          ctx.expect(pushed, "pushState url + title reported", "state url=\(br.state.url?.absoluteString ?? "nil") title=\(br.state.title); page \(page.brief())")
         }
       }
 
@@ -282,11 +284,14 @@ final class EngineSuites: E2ESuiteProvider {
         let req = br.probe.mediaRequests[0]
         ctx.expect(req.kinds.isSuperset(of: [.camera, .microphone]), "camera+microphone requested", "\(req.kinds)")
         ctx.expectEqual(req.origin?.host, ctx.fixtures!.baseURL.host, "request origin")
+        try await ctx.waitForJS(br.handle, "window.__result.status !== 'requesting' && window.__result.status !== 'idle'", timeout: 40)
+        let r0 = try await ctx.pageResult(br.handle)
+        ctx.metric("gum.grant_ms", r0["grantedAfterMs"].double ?? .nan)
+        ctx.expect((r0["grantedAfterMs"].double ?? 1e9) < 3000, "camera+mic stream starts within 3 s", "granted after \(r0["grantedAfterMs"].brief()) ms (known issue: audio start ~20 s)")
         try await ctx.waitForJS(br.handle, "window.__result.pass === true", timeout: 15)
         try await ctx.waitUntil("capture indicators", timeout: 5) { br.state.isCapturingCamera && br.state.isCapturingMicrophone }
         let r = try await ctx.pageResult(br.handle)
         ctx.log("tracks: \(r["tracks"].brief())")
-        ctx.metric("gum.grant_ms", r["grantedAfterMs"].double ?? .nan)
         try await ctx.click("#stop", in: br)
         try await ctx.waitUntil("capture indicators off", timeout: 8) { !br.state.isCapturingCamera && !br.state.isCapturingMicrophone }
       }
@@ -307,6 +312,9 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("screen capture request", timeout: 8) { br.probe.mediaRequests.contains { $0.kinds.contains(.screenVideo) } }
         try await ctx.waitForJS(br.handle, "window.__result.pass !== undefined", timeout: 15)
         let r = try await ctx.pageResult(br.handle)
+        if r["gdmError"].string == "NotReadableError" {
+          try ctx.envBlocked("getDisplayMedia was allowed but capture failed with NotReadableError — Screen Recording (TCC) is not granted to this agent")
+        }
         ctx.expect(r["gdmOk"] == .bool(true), "getDisplayMedia resolved", r["gdmError"].brief())
         ctx.expect((r["frames"].int ?? 0) >= 5, "frames delivered", r["frames"].brief())
         if r["gdmOk"] == .bool(true) { try await ctx.waitUntil("state.isCapturingScreen", timeout: 5) { br.state.isCapturingScreen } }
@@ -438,7 +446,8 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.click("#confirm", in: br)
         try await ctx.waitForJS(br.handle, "window.__result.confirmResult === true", timeout: 8)
         try await ctx.click("#prompt", in: br)
-        try await ctx.waitForJS(br.handle, "window.__result.promptResult === 'typed by Dew E2E'", timeout: 8)
+        _ = await ctx.poll(timeout: 8) { (try? await ctx.js(br.handle, "window.__result.promptResult !== undefined").bool) == true }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__result.promptResult"), .string("typed by Dew E2E"), "prompt() returns the text the app answered")
         let kinds = br.probe.dialogs.map { "\($0.kind)" }
         ctx.expectEqual(kinds, ["alert", "confirm", "prompt"], "dialog kinds in order")
         ctx.expectEqual(br.probe.dialogs.first?.message, "E2E alert message", "message")
@@ -470,6 +479,7 @@ final class EngineSuites: E2ESuiteProvider {
           return br.probe.findResults.dropFirst(n).last { $0.isFinal }!
         }
         let r1 = try await find("needle")
+        ctx.log("find results so far: \(br.probe.findResults.map { "\($0.matchCount)/\($0.activeMatchOrdinal)\($0.isFinal ? "F" : "")" })")
         ctx.expectEqual(r1.matchCount, 7, "needle ×7 (case-insensitive, hidden excluded)")
         ctx.expectEqual(r1.activeMatchOrdinal, 1, "first match active")
         let r2 = try await find("needle", next: true)
@@ -568,9 +578,9 @@ final class EngineSuites: E2ESuiteProvider {
           try await ctx.waitUntil("themeColor \(path)", timeout: 8) { close(br.state.themeColor, r, g, b) }
         }
         br.handle.load(try ctx.fixture("/theme/none.html"))
-        try await ctx.waitUntil("no themeColor, page-top ≈ #ffcc00", timeout: 8) {
-          br.state.themeColor == nil && close(br.state.pageTopColor, 1, 0.8, 0)
-        }
+        let noneOK = await ctx.poll(timeout: 8) { br.state.themeColor == nil && close(br.state.pageTopColor, 1, 0.8, 0) }
+        ctx.expect(noneOK, "no theme-color → themeColor nil and page-top ≈ #ffcc00",
+                   "themeColor=\(String(describing: br.state.themeColor)) pageTopColor=\(String(describing: br.state.pageTopColor))")
         br.handle.load(try ctx.fixture("/theme/dynamic.html"))
         try await ctx.waitUntil("dynamic theme-color → green", timeout: 8) { close(br.state.themeColor, 0, 1, 0) }
       }
@@ -658,6 +668,16 @@ final class EngineSuites: E2ESuiteProvider {
       s.test("crash: renderer crash → isCrashed/renderProcessTerminated → recovers on load", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
         br.handle.load(URL(string: "chrome://crash")!)
+        let crashStart = Date().addingTimeInterval(-1)
+        defer {
+          // The renderer crash is intended: acknowledge its report so the crash scan doesn't fail the suite.
+          Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            for r in E2EEnvironment.crashReports(since: crashStart) where r.lastPathComponent.contains("Renderer") {
+              ctx.runner.acknowledgedCrashReports.insert(r.lastPathComponent)
+            }
+          }
+        }
         let crashed = await ctx.poll(timeout: 8) { br.state.isCrashed || !br.probe.renderTerminations.isEmpty }
         if !crashed { try ctx.skip("chrome://crash not honoured by this engine build") }
         ctx.expect(br.state.isCrashed, "state.isCrashed")
