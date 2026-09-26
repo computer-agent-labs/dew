@@ -90,11 +90,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowWillEnterFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(false)
     app.isFullScreen = true
-    app.defaults.set(true, forKey: Self.fullScreenKey)
+    // Full screen entered only to present a page's HTML fullscreen isn't restored at the next launch.
+    if !app.htmlFullscreenOwnsWindowFullScreen { app.defaults.set(true, forKey: Self.fullScreenKey) }
   }
 
   func windowWillExitFullScreen(_ notification: Notification) {
     app.layout.shiftTopBar = false
+    app.windowWillExitFullScreenDuringHTMLFullscreen()
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
@@ -110,6 +112,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 /// Main window subclass: Esc must not leave full screen (old `.onExitCommand {}` on MainView).
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
+
+  /// Returns true when it handled the close itself (⌘W during HTML fullscreen leaves fullscreen, like closing the old
+  /// app's separate fullscreen window).
+  var closeInterceptor: (@MainActor () -> Bool)?
+
+  override func performClose(_ sender: Any?) {
+    if closeInterceptor?() == true { return }
+    super.performClose(sender)
+  }
 
   /// Edit ▸ Undo / ⌘Z: text views and web content earlier in the responder chain keep their own undo; past them the
   /// action must reach `AppDelegate.undo(_:)` (Dew undo stack) instead of NSWindow's empty undo manager.

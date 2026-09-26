@@ -245,7 +245,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool {
-    app.keyEventHandler?(event, isPreDispatch) ?? false
+    if app.handleHTMLFullscreenKey(event, from: tab) { return true }
+    return app.keyEventHandler?(event, isPreDispatch) ?? false
   }
 
   func downloadStarted(_ item: any DownloadItem) {

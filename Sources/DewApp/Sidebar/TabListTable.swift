@@ -78,6 +78,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var workspace: Workspace?
   private var generation = 0
   private var rebuildScheduled = false
+  private var builtDuringDrag = false
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "sidebar")
   /// Perf instrumentation: durations (ms) of row rebuild+apply passes.
   var recordTimings = false
@@ -146,7 +147,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     signposter.endInterval("buildRows", state)
-    apply(newRows, animated: animated)
+    // Drop: the projection already showed the final order, so the drag-only rows (section headers, empty drop areas)
+    // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
+    let dragging = app.sidebar.tabDrag != nil
+    let dragJustEnded = builtDuringDrag && !dragging
+    builtDuringDrag = dragging
+    apply(newRows, animated: animated && !dragJustEnded)
   }
 
   /// Runs a pending rebuild now (perf harness: measure a whole "frame" synchronously).
@@ -333,6 +339,20 @@ enum EmptyAreaCopy {
 }
 
 private final class RowHostingView: NSHostingView<AnyView> {
+  /// Rows sit well inside the window and never use safe areas, but AppKit re-announces the safe-area keys to every
+  /// descendant whenever the table's frame changes or the clip view scrolls, and each NSHostingView answers with a full
+  /// SwiftUI update — ~100 row re-layouts per drag frame / scroll step at 500 tabs. Swallow those notifications.
+  private static func isSafeAreaKey(_ key: String) -> Bool {
+    key == "safeAreaInsets" || key == "_propagatedSafeAreaCornerInsets" || key == "safeAreaRect" || key == "safeAreaLayoutGuide"
+  }
+  override func willChangeValue(forKey key: String) {
+    guard !Self.isSafeAreaKey(key) else { return }
+    super.willChangeValue(forKey: key)
+  }
+  override func didChangeValue(forKey key: String) {
+    guard !Self.isSafeAreaKey(key) else { return }
+    super.didChangeValue(forKey: key)
+  }
   override func layout() {
     SidebarCellCounters.layouts += 1
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))

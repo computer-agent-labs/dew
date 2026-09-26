@@ -68,7 +68,7 @@ enum UIScenarios {
   static func postKey(_ characters: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) {
     let keyCodes: [String: UInt16] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
                                       "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38,
-                                      "k": 40, "n": 45, "m": 46, " ": 49]
+                                      "k": 40, "n": 45, "m": 46, " ": 49, "\u{1b}": 53]
     let code = keyCodes[characters.lowercased()] ?? 0
     for type in [NSEvent.EventType.keyDown, .keyUp] {
       if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -82,7 +82,7 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -147,6 +147,19 @@ enum UIScenarios {
         UIScenarios.postKey("k", modifiers: .command, window: window)
       case .cheatsheet:
         app.toggleSideView(.cheatSheet)
+      case .emptyworkspace:
+        app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
+        try? await Task.sleep(for: .seconds(2.6))  // the empty-workspace "New Page" fades in after 2 s
+      case .htmlfullscreen:
+        // Page asks for element fullscreen (mock: state flip; real engine: element.requestFullscreen()).
+        if let tab = app.displayedPrimaryTab, let browser = app.runtime.browser(for: tab) {
+          if let mock = browser as? MockBrowserHandle { mock.simulateHTMLFullscreen(true) }
+          else { _ = try? await browser.evaluateJavaScript("document.documentElement.requestFullscreen()", userGesture: true) }
+          try? await Task.sleep(for: .seconds(1.5))
+          let v = browser.view
+          let log = "fullscreenTab=\(app.htmlFullscreenTab?.id == tab.id) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.convert(v.bounds, to: nil)) content=\(window.contentView?.bounds ?? .zero)\n"
+          try? log.write(toFile: "/tmp/dew-ui-htmlfs.txt", atomically: true, encoding: .utf8)
+        }
       case .editurl:
         if let t = app.focusedTab { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: t.id))) }
       case .downloads:
@@ -188,6 +201,16 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .htmlfullscreen:
+        // Esc through the real key path (posted event → monitors → page → engine key delegate).
+        guard let window = app.mainWindow else { break }
+        UIScenarios.postKey("\u{1b}", window: window)
+        try? await Task.sleep(for: .seconds(1.5))
+        let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
+        let log = "afterEsc fullscreenTab=\(app.htmlFullscreenTab != nil) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
+        if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
+      case .emptyworkspace:
+        if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
       case .split, .downloads, .extensions, .cheatsheet:
         app.rightPanel.showing = false
         app.rightPanel.sideViewType = .home

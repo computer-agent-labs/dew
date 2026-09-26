@@ -44,6 +44,10 @@ final class AppState {
 
   // Window state
   var isFullScreen = false
+  /// Page presented in HTML fullscreen over the whole window (see `HTMLFullscreen.swift`).
+  var htmlFullscreenTab: BrowserTab?
+  /// The window entered macOS full screen for the HTML fullscreen (and leaves it afterwards).
+  @ObservationIgnored var htmlFullscreenOwnsWindowFullScreen = false
   var isKeyWindow = true
   var windowWidth: CGFloat = 1200
 
@@ -148,8 +152,12 @@ final class AppState {
 
   func syncEngineVisibility() {
     var visible: [BrowserTab] = []
-    if let p = displayedPrimaryTab, p.liveState.miniWindowID == nil { visible.append(p) }
-    if let s = displayedSecondaryTab, s.liveState.miniWindowID == nil { visible.append(s) }
+    if let fullscreen = htmlFullscreenTab {
+      visible.append(fullscreen)
+    } else {
+      if let p = displayedPrimaryTab, p.liveState.miniWindowID == nil { visible.append(p) }
+      if let s = displayedSecondaryTab, s.liveState.miniWindowID == nil { visible.append(s) }
+    }
     visible += effects.miniWindowTabs
     for tab in visible { runtime.ensureBrowser(for: tab) }
     runtime.setVisibleTabs(visible)
