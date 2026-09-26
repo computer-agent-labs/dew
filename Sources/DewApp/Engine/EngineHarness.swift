@@ -188,6 +188,10 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     tabStrip.orientation = .horizontal
     tabStrip.spacing = 4
     tabStrip.alignment = .centerY
+    // Many tabs must not widen the window (a 120-tab strip grew it past the GPU's max texture size).
+    tabStrip.setClippingResistancePriority(.defaultLow, for: .horizontal)
+    tabStrip.setHuggingPriority(.defaultLow, for: .horizontal)
+    tabStrip.detachesHiddenViews = true
     root.addSubview(tabStrip)
 
     statusLabel = NSTextField(labelWithString: "")

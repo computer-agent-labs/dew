@@ -415,6 +415,7 @@ struct PendingPopup {
   NSString* _lastInstallDialogResult;
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
+  BOOL _loggedOversize;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -992,6 +993,19 @@ struct PendingPopup {
     frameInScreen = NSMakeRect(_lastGhostFrame.origin.x, _lastGhostFrame.origin.y, size.width, size.height);
   }
   frameInScreen = NSIntegralRect(frameInScreen);
+  // Never ask Chromium for a surface larger than the GPU's max texture size (16384 px): an oversized ghost made
+  // the shared image allocation fail and the GPU context was lost for every browser (nothing painted anymore).
+  const CGFloat scale = MAX(1.0, host.backingScaleFactor ?: _ghostNSWindow.backingScaleFactor);
+  const CGFloat maxPoints = floor(16384.0 / scale) - 2 * MAX(_insets.left + _insets.right, _insets.top + _insets.bottom);
+  if (frameInScreen.size.width > maxPoints || frameInScreen.size.height > maxPoints) {
+    frameInScreen.size.width = MIN(frameInScreen.size.width, maxPoints);
+    frameInScreen.size.height = MIN(frameInScreen.size.height, maxPoints);
+    if (!_loggedOversize) {
+      _loggedOversize = YES;
+      Log("browser %ld: host view %.0fx%.0f exceeds the max surface size; clamped", (long)_handleIdentifier,
+          size.width, size.height);
+    }
+  }
   // Chrome-UI windows keep their tab strip / toolbar above the web contents: extend the ghost (and the
   // compositor container, clipped by hostView) so the web contents land exactly on hostView.
   frameInScreen = NSMakeRect(frameInScreen.origin.x - _insets.left, frameInScreen.origin.y - _insets.bottom,
@@ -1265,6 +1279,18 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [it.second.child close:YES];
   }
   _pendingPopups.clear();
+  // The ghost CefWindow (and the Chrome Browser it hosts) normally closes with the browser; some never do (measured:
+  // 37 of 120 after a stress run), leaking a Browser + compositor each. Close stragglers explicitly.
+  CefRefPtr<CefWindow> ghost = _ghostWindow;
+  if (ghost) {
+    const long handleId = (long)_handleIdentifier;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      if (!ghost->IsClosed()) {
+        Log("browser %ld: ghost window still open 1 s after close; closing it", handleId);
+        ghost->Close();
+      }
+    });
+  }
   id<DewBrowserDelegate> delegate = self.delegate;
   if (!_closeRequestedByApp) {
     [delegate browserDidRequestClose:self];
