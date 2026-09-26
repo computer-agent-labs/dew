@@ -3,6 +3,8 @@
 #import "DewClient.h"
 
 #include <CommonCrypto/CommonDigest.h>
+#include <libproc.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include "include/cef_parser.h"
@@ -316,6 +318,24 @@ static DewEngineCore* g_engine = nil;
   cs.background_color = CefColorSetARGB(255, 255, 255, 255);
   if (settings.remoteDebuggingPort > 0) {
     cs.remote_debugging_port = (int)settings.remoteDebuggingPort;
+  }
+
+  // launchd gives GUI apps a soft limit of 256 file descriptors. Every renderer/GPU/utility child, mojo channel,
+  // shared-memory region and socket costs descriptors in the browser process, so a few dozen tabs exhaust it and new
+  // tabs silently never load under stress. Raise it like Chrome does (children inherit the limit).
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+    const rlim_t before = rl.rlim_cur;
+    const rlim_t want = rl.rlim_max == RLIM_INFINITY ? 16384 : MIN(rl.rlim_max, (rlim_t)16384);
+    if (rl.rlim_cur < want) {
+      rl.rlim_cur = want;
+      if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
+        rl.rlim_cur = OPEN_MAX;  // older kernels cap the soft limit at OPEN_MAX
+        setrlimit(RLIMIT_NOFILE, &rl);
+      }
+    }
+    getrlimit(RLIMIT_NOFILE, &rl);
+    dew::Log("file descriptor limit %llu -> %llu", (unsigned long long)before, (unsigned long long)rl.rlim_cur);
   }
 
   dew::PumpInstall();
@@ -932,6 +952,21 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
 
 // MARK: Diagnostics
 
+static NSInteger DewOpenFileDescriptors() {
+  int bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nullptr, 0);
+  if (bytes <= 0) {
+    return -1;
+  }
+  std::vector<struct proc_fdinfo> fds((size_t)bytes / sizeof(struct proc_fdinfo) + 64);
+  bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds.data(), (int)(fds.size() * sizeof(struct proc_fdinfo)));
+  return bytes > 0 ? bytes / (int)sizeof(struct proc_fdinfo) : -1;
+}
+
+static NSInteger DewFileDescriptorLimit() {
+  struct rlimit rl;
+  return getrlimit(RLIMIT_NOFILE, &rl) == 0 ? (NSInteger)rl.rlim_cur : -1;
+}
+
 - (NSDictionary<NSString*, id>*)debugInfo {
   NSInteger ghosts = DewGhostWindowCount();
   return @{
@@ -942,6 +977,8 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
     @"pumpScheduleCount" : @(dew::PumpScheduleCount()),
     @"browserPipe" : @(dew::BrowserPipe::Get()->IsReady()),
     @"liveCefBrowsers" : @(dew::LiveBrowserCount()),
+    @"openFds" : @(DewOpenFileDescriptors()),
+    @"fdLimit" : @(DewFileDescriptorLimit()),
     @"liveGhostCefWindows" : @(dew::LiveGhostWindowCount()),
     @"chromeToolbar" : @(_settings.chromeToolbar),
     @"sandboxed" : @(_settings.sandboxed),

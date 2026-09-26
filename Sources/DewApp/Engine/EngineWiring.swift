@@ -48,7 +48,21 @@ enum EngineWiring {
     NSLog("Dew: Chromium engine failed to start (%@)", reason)
     // CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED: another instance owns this profile and was notified.
     if DewEngineBootstrap.lastExitCode == 24 { exit(0) }
-    return MockBrowserEngine()
+    // Never fall back to the mock engine silently: the mock is only for --mock-engine.
+    let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
+    if !automated {
+      NSApp.setActivationPolicy(.regular)
+      NSApp.activate(ignoringOtherApps: true)
+      let alert = NSAlert()
+      alert.alertStyle = .critical
+      alert.messageText = "Dew couldn't start its web engine"
+      alert.informativeText = "Chromium failed to initialize: \(reason)\n\nTry quitting other copies of Dew and opening it again. If this keeps happening, please contact Dew support."
+      alert.addButton(withTitle: "Quit")
+      alert.runModal()
+    } else {
+      FileHandle.standardError.write(Data("Dew: engine start failed: \(reason)\n".utf8))
+    }
+    exit(70)  // EX_SOFTWARE
   }
 
   /// `--engine-quit-test=<url>|<url>…`: opens the URLs as app tabs (the app's own URL handling), waits, then quits
