@@ -301,6 +301,21 @@ final class SelfTestRunner {
   }
 }
 
+extension SelfTestRunner {
+  /// Records (wall-clock seconds) that a check is about to crash a renderer on purpose. check-crash-reports.py accepts
+  /// renderer crash reports near these marks as intentional even when the framework is stripped and the report has no
+  /// symbols to recognise the crash by.
+  func noteIntentionalRendererCrash() {
+    let url = output.appendingPathComponent("intentional-renderer-crashes.txt")
+    let line = String(format: "%.3f\n", Date().timeIntervalSince1970)
+    if let h = try? FileHandle(forWritingTo: url) {
+      h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+    } else {
+      try? Data(line.utf8).write(to: url)
+    }
+  }
+}
+
 /// SwiftUI host for the layer-backed self-test (how the Dew UI embeds `BrowserHandle.view`).
 struct SelfTestHostedBrowser: NSViewRepresentable {
   let view: NSView

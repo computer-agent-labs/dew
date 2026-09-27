@@ -10,7 +10,7 @@ SUITE="${1:-smoke}"
 OUT="${2:-/tmp/dew-engine-selftest-$SUITE}"
 (( $# >= 2 )) && shift 2 || shift $#
 mkdir -p "$OUT"
-rm -f "$OUT"/engine-selftest-*.json
+rm -f "$OUT"/engine-selftest-*.json "$OUT"/intentional-renderer-crashes.txt
 DATA="/tmp/dew-engine-data-$SUITE-$$"
 # The lock owner line must stay single-line: invoke the inner script with plain arguments.
 "$ROOT/scripts/with-gui-lock.sh" "$ROOT/Tests/Fixtures/engine/selftest-inner.sh" "$SUITE" "$OUT" "$DATA" "$@"

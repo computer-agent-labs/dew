@@ -157,6 +157,7 @@ extension SelfTestRunner {
     // Renderer crash → isCrashed + delegate; reload recovers in place.
     var crashReason: String?
     harness.onEvent = { ev, _ in if ev.hasPrefix("crash:") { crashReason = ev } }
+    noteIntentionalRendererCrash()
     _ = await DewEngineBootstrap.devTools(a.handle, method: "Page.crash", params: nil)
     let crashed = await waitUntil(5) { a.handle.state.isCrashed && crashReason != nil }
     check("crash-reported", crashed, "isCrashed=\(a.handle.state.isCrashed) reason=\(crashReason ?? "nil")")
