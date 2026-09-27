@@ -2120,8 +2120,14 @@ static NSColor* ParseCSSColor(NSString* s) {
   if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
     return nil;
   }
-  // CDP screenshots carry the display's colour space (Display P3 here): #ffcc00 read raw as (249, 207, 69).
-  // Sample in sRGB, the space CSS colours and Dew themes use.
+  // CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: #ffcc00 read
+  // raw as (249, 207, 69). Tag it with the screen's space, then sample in sRGB (CSS colours / Dew themes).
+  NSColorSpace* screenSpace = NSScreen.mainScreen.colorSpace;
+  if (screenSpace && ![screenSpace isEqual:NSColorSpace.sRGBColorSpace]) {
+    if (NSBitmapImageRep* tagged = [rep bitmapImageRepByRetaggingWithColorSpace:screenSpace]) {
+      rep = tagged;
+    }
+  }
   if (rep.colorSpace && ![rep.colorSpace isEqual:NSColorSpace.sRGBColorSpace]) {
     NSBitmapImageRep* srgb = [rep bitmapImageRepByConvertingToColorSpace:NSColorSpace.sRGBColorSpace
                                                          renderingIntent:NSColorRenderingIntentDefault];
