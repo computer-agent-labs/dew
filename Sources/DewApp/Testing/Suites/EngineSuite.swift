@@ -697,13 +697,16 @@ final class EngineSuites: E2ESuiteProvider {
         let b = try await ctx.openBrowser(try ctx.fixture("/extension/page.html", ["tab": "B"]), in: host, name: "B")
         for (shown, hidden, label) in [(a, b, "A"), (b, a, "B"), (a, b, "A again")] {
           try await ctx.step("switch to \(label)") {
+            // Like the shell: only the displayed browser's view is in the visible hierarchy (setVisible drives Chromium).
+            hidden.handle.view.isHidden = true
+            shown.handle.view.isHidden = false
             hidden.handle.setVisible(false)
             shown.handle.setVisible(true)
             shown.handle.activate()
             await ctx.sleep(0.4)
             _ = try await ctx.js(shown.handle, "delete window.__result.probe, true")
             try await ctx.click("#probe", in: shown)
-            let p = try await ctx.waitForJS(shown.handle, "window.__result.probe", timeout: 15)
+            let p = try await ctx.waitForJS(shown.handle, "window.__result.probe", timeout: 25)   // SW guards each query with 2–3 s timeouts
             let lastFocused = p["lastFocused"].array?.first?["id"].int
             let current = p["cur"].array?.first?["id"].int
             ctx.expectEqual(lastFocused, shown.handle.id.rawValue, "tabs.query({active,lastFocusedWindow}) = shown tab after switch to \(label)")
