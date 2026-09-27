@@ -1,0 +1,326 @@
+import AppKit
+import DewCore
+import SQLite3
+
+/// Command-bar track features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
+/// the built-in password manager on a local login form, the extensions UX with the probe extension, and browser import
+/// from a fixture Chrome profile. Screens are attached as PNGs (needs `--in-process-gpu` for web content).
+final class CommandTrackSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("cmd") { s in
+      s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, docked popup's active tab), browser import from a fixture Chrome profile."
+      // No `.foreground`: when the app can't be brought to the front (a system alert owns it), clicks / keys fall back
+      // to the same actions called directly — logged as such — and everything else still runs through the engine.
+      let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
+
+      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        try ctx.require(passwords.controller.isActive, "Dew is the default password manager")
+
+        // Record what the content script sends (types only) for diagnostics.
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let forward = app.runtime.onScriptMessage
+        var received: [String] = []
+        app.runtime.onScriptMessage = { name, body, origin, isMainFrame, id in
+          if name == PasswordsPageScript.messageName {
+            let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
+            let type = object?["type"] as? String ?? "?"
+            let token = (object?["token"] as? String).map { String($0.prefix(4)) } ?? "-"
+            received.append(String(format: "%.0f:", ctx.elapsedMs) + type + "/" + token + (isMainFrame ? "" : "(sub)"))
+          }
+          forward?(name, body, origin, isMainFrame, id)
+        }
+        ctx.onCleanup { app.runtime.onScriptMessage = forward }
+        let url = try ctx.fixture("/passwords/login.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+
+        try await ctx.step("content script reports the login form") {
+          try await ctx.waitUntil("fields message", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+          ctx.expect(passwords.showsKeyButton(tabID: tab), "title-bar key button shown")
+        }
+
+        try await ctx.step("submit → Save password modal") {
+          _ = try await ctx.js(browser, """
+            (function () { var u = document.getElementById('u'), p = document.getElementById('p');
+              u.value = 'e2e-user'; p.value = 'e2e-pass-1'; document.getElementById('login').requestSubmit(); return true; })()
+            """)
+          try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
+          await ctx.sleep(0.4)
+          ctx.capture(w, "passwords-save-modal")
+          if ctx.canUseRealInput(w) {
+            await E2EInput.press(.returnKey, in: w)
+          } else if case let .savePassword(host, username, password, _)? = system.env.modals.modal {
+            passwords.confirmSave(host: host, originalUsername: username, username: username, password: password)
+            system.env.modals.dismiss()
+          }
+          try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+          let saved = try passwords.controller.store.password(host: url.host ?? "", username: "e2e-user")
+          ctx.expectEqual(saved, "e2e-pass-1", "⏎ saved the login under the page's host")
+        }
+
+        try await ctx.step("reload → focus the password field → suggestions") {
+          _ = try await ctx.js(browser, "(window.__beforeReload = true)")
+          browser.reload(ignoringCache: false)
+          try await ctx.waitForJS(browser, "!window.__beforeReload && window.__ready === true && document.getElementById('p').value === ''", timeout: 15)
+          try await ctx.waitUntil("fields after reload", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+          if ctx.canUseRealInput(w) {
+            var focused = false
+            for attempt in 1...2 where !focused {
+              let point = try await ctx.pagePoint("#p", in: browser)
+              let hit = w.contentView?.superview?.hitTest(point).map { NSStringFromClass(type(of: $0)) } ?? "nil"
+              await E2EInput.click(at: point, in: w)
+              focused = await ctx.poll(timeout: 2) { (try? await ctx.js(browser, "document.activeElement && document.activeElement.id").string) == "p" }
+              ctx.log("click \(attempt) on #p (hit \(hit.prefix(40))): focused=\(focused)")
+            }
+            ctx.expect(focused, "a real click focuses the password field")
+          } else {
+            _ = try await ctx.js(browser, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          }
+          let visible = await ctx.poll(timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
+          if !visible {
+            let state = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus(), api: !!window.__dewPasswords})").brief()) ?? "?"
+            ctx.log("suggestion state: \(String(describing: passwords.controller.suggestions[tab])) page: \(state) url: \(String(describing: passwords.controller.mainFrameURL(tab))) messages: \(received)")
+          }
+          try await ctx.waitUntil("suggestions visible", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
+          let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
+          ctx.expectEqual(suggestion.credentials.map(\.username), ["e2e-user"], "the site's saved login is offered")
+          await ctx.sleep(0.5)
+          ctx.capture(w, "passwords-suggestions")
+        }
+
+        try await ctx.step("click the suggestion → fields filled") {
+          let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
+          let rect = try ctx.unwrap(suggestion.pageRect, "field rect")
+          let scale = CGFloat(suggestion.devicePixelRatio) / max(passwords.backingScale(), 1)
+          // First row of the list: 2 pt below the field, 8 pt padding, ~23 pt to the middle of the row.
+          let rowInView = NSPoint(x: rect.minX * scale + 60, y: rect.maxY * scale + 2 + 8 + 23)
+          let view = browser.view
+          let point = view.convert(NSPoint(x: rowInView.x, y: view.isFlipped ? rowInView.y : view.bounds.height - rowInView.y), to: nil)
+          if ctx.canUseRealInput(w) {
+            let original = passwords.controller.onRowAction
+            var actions: [String] = []
+            passwords.controller.onRowAction = { id, action in actions.append("\(action)"); original(id, action) }
+            ctx.onCleanup { passwords.controller.onRowAction = original }
+            let hit = w.contentView?.superview?.hitTest(point).map { NSStringFromClass(type(of: $0)) } ?? "nil"
+            await E2EInput.click(at: point, in: w)
+            await ctx.sleep(0.3)
+            ctx.log("row click at \(point) (hit \(hit.prefix(40))): row actions \(actions)")
+          } else {
+            passwords.controller.selectRow(tabID: tab, index: 0)
+          }
+          await ctx.sleep(0.5)
+          let pageState = (try? await ctx.js(browser, "({api: !!window.__dewPasswords, u: document.getElementById('u').value, p: document.getElementById('p').value.length})").brief()) ?? "?"
+          ctx.log("after choosing: page \(pageState), script messages \(received.suffix(8))")
+          let filled = try await ctx.waitForJS(browser,
+            "document.getElementById('u').value === 'e2e-user' && document.getElementById('p').value === 'e2e-pass-1' && window.__result['input.p']",
+            timeout: 10)
+          ctx.expect(filled.truthy, "username + password filled; the page saw input events")
+          ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "list hidden after the fill")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "passwords-filled")
+        }
+
+        if ctx.canUseRealInput(w) { try await ctx.step("keyboard: ⏎ in the emptied field fills again") {
+          _ = try await ctx.js(browser, "(function(){ var u = document.getElementById('u'), p = document.getElementById('p'); u.value = ''; p.value = ''; p.blur(); return true; })()")
+          await E2EInput.click(at: try await ctx.pagePoint("#p", in: browser), in: w)
+          try await ctx.waitUntil("suggestions visible again", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          await E2EInput.press(.returnKey, in: w)
+          try await ctx.waitForJS(browser, "document.getElementById('p').value === 'e2e-pass-1'", timeout: 10)
+        } } else { ctx.log("keyboard step skipped (needs the app in front)") }
+        await d.e2eCloseTab(id: tabID)
+      }
+
+      s.test("extensions: pinned icon, manager, docked popup reports the Dew tab", timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let probe = try await ctx.probeExtension()
+        try await ctx.waitUntil("probe in the extensions model", timeout: 10) { extensions.model.info(probe.id) != nil }
+
+        let tabID = await d.e2eCreateTab(url: try ctx.fixture("/extension/page.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        let pageResult = try await ctx.waitForJS(browser, "window.__result && window.__result.csRan && window.__result.csResponse && window.__result", timeout: 15)
+        let pageTabID = pageResult["csResponse"]["tabId"].int
+
+        try await ctx.step("pinned icon in the workspace title row") {
+          let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
+          extensions.model.move(probe.id, to: .workspace(workspace), from: workspace)
+          extensions.model.setPinned(probe.id, in: workspace, pinned: true)
+          if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
+          await ctx.sleep(0.6)
+          ctx.expect(extensions.model.isPinned(probe.id, in: workspace), "probe pinned in the workspace")
+          ctx.capture(w, "extensions-pinned-icon")
+        }
+
+        try await ctx.step("manager side view") {
+          system.env.context.toggleSideView(.extensions)
+          await ctx.sleep(0.8)
+          ctx.capture(w, "extensions-manager")
+          system.env.context.toggleSideView(.extensions)
+          await ctx.sleep(0.4)
+        }
+
+        try await ctx.step("docked popup → chrome.tabs.query({active, currentWindow}) = this tab") {
+          await f.clearReport("ext.popup")
+          extensions.togglePopup(probe.id)
+          try await ctx.waitUntil("popup docked in the right panel", timeout: 10) { extensions.sidePopupExtensionID == probe.id }
+          try await ctx.waitUntil("popup reported", timeout: 20) { await f.report("ext.popup") != .null }
+          let r = await f.report("ext.popup")
+          ctx.expectEqual(r["cur"].array?.first?["id"].int, pageTabID, "popup's active tab is the page's tab (same id as the content script's sender.tab.id)")
+          if pageTabID != browser.id.rawValue { ctx.log("note: extension tab id \(String(describing: pageTabID)) ≠ BrowserID \(browser.id.rawValue) in the Dew window") }
+          ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "active tab url", r.brief())
+          await ctx.sleep(0.6)
+          ctx.capture(w, "extensions-popup-docked")
+          extensions.togglePopup(probe.id)
+          await ctx.sleep(0.3)
+        }
+        await d.e2eCloseTab(id: tabID)
+      }
+
+      s.test("import: fixture Chrome profile → history, Favorites workspace, extension offer", timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let home = try FixtureChromeHome.make()
+        let originalLocator = importer.locator
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        ctx.onCleanup {
+          importer.locator = originalLocator
+          try? FileManager.default.removeItem(at: home)
+        }
+        let historyBefore = system.env.context.historyEntries().count
+
+        try await ctx.step("Import from Chrome") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          await ctx.sleep(0.5)
+          ctx.capture(w, "import-confirm")
+          let flow = try ctx.unwrap(importer.flow, "import flow")
+          ctx.expectEqual(flow.profiles.map(\.name), ["Personal"], "profile name from Local State")
+          flow.selectedTypes = [.history, .bookmarks, .session, .extensions]   // no cookies: that would ask for the Keychain
+          importer.startImport(flow)
+          try await ctx.waitUntil("extension offer", timeout: 20) { flow.stage == .extensions }
+          await ctx.sleep(0.5)
+          ctx.capture(w, "import-extension-offer")
+          let summary = try ctx.unwrap(flow.summary, "summary")
+          ctx.expectEqual(summary.historyItems, 2, "history items")
+          ctx.expectEqual(summary.bookmarks, 3, "bookmarks")
+          ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper"], "Web Store extension offered")
+          importer.finishExtensions(flow)
+        }
+
+        try await ctx.step("library updated") {
+          try await ctx.waitUntil("Favorites + window workspaces", timeout: 5) {
+            let titles = d.e2eWorkspaces().map(\.title)
+            return titles.contains("Favorites") && titles.contains("Chrome window 1")
+          }
+          let favorites = try ctx.unwrap(d.e2eWorkspaces().first { $0.title == "Favorites" }, "Favorites workspace")
+          ctx.expectEqual(favorites.tabs.compactMap { $0.url?.host }, ["mail.example.com", "tracker.example.com"], "bookmarks bar pages")
+          try await ctx.waitUntil("history index reloaded", timeout: 5) { system.env.context.historyEntries().count >= historyBefore + 2 }
+          await d.e2eSelectWorkspace(id: favorites.id)
+          await ctx.sleep(0.6)
+          ctx.capture(w, "import-favorites-workspace")
+        }
+      }
+    }]
+  }
+}
+
+extension E2EContext {
+  /// Like `shell()`, but reports whether the app could be brought to the front instead of stopping when it can't.
+  func commandTrackShell() async throws -> (any E2EShellDriving, NSWindow, Bool) {
+    guard let d = E2EDrivers.shell else { try skip("E2EShellDriving not registered") }
+    await d.e2eWaitUntilReady()
+    let w = try unwrap(d.e2eMainWindow, "main window")
+    let foreground = (try? await env.ensureForeground(w)) != nil
+    if !foreground { log("app not frontmost (\(env.frontmostAppDescription)): programmatic fallbacks for clicks / keys") }
+    return (d, w, foreground)
+  }
+
+  /// Real input needs the app active with `w` key right now (the Mac may be in use: no per-step guard).
+  func canUseRealInput(_ w: NSWindow) -> Bool {
+    let ok = NSApp.isActive && w.isKeyWindow
+    if !ok { log("app not frontmost (\(env.frontmostAppDescription)): programmatic fallback") }
+    return ok
+  }
+
+  /// Centre of a page element in window coordinates (Dew page views: CSS px → points with the page zoom).
+  func pagePoint(_ selector: String, in handle: any BrowserHandle) async throws -> NSPoint {
+    let r = try await js(handle, "(function(){ var e = document.querySelector(\(jsString(selector))); if (!e) return null; var b = e.getBoundingClientRect(); return {cx: b.left + b.width / 2, cy: b.top + b.height / 2}; })()")
+    guard let cx = r["cx"].double, let cy = r["cy"].double else { try fail("element \(selector) not found") }
+    let zoom = pow(1.2, handle.state.zoomLevel)
+    let v = handle.view
+    return v.convert(NSPoint(x: cx * zoom, y: v.isFlipped ? cy * zoom : v.bounds.height - cy * zoom), to: nil)
+  }
+}
+
+/// A fake home with a Chrome profile ("Personal"): 2 visited pages, a bookmarks bar (Mail, Work/Tracker) + other
+/// bookmark, a session with one window, one Web Store extension.
+enum FixtureChromeHome {
+  static func make() throws -> URL {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-import-\(UUID().uuidString)")
+    let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+    let profile = chrome.appendingPathComponent("Default")
+    try fm.createDirectory(at: profile.appendingPathComponent("Sessions"), withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Personal"]]]])
+      .write(to: chrome.appendingPathComponent("Local State"))
+
+    // History
+    var db: OpaquePointer?
+    guard sqlite3_open(profile.appendingPathComponent("History").path, &db) == SQLITE_OK else { throw E2EFailure(description: "sqlite open") }
+    defer { sqlite3_close(db) }
+    let base = Int64((Date().addingTimeInterval(-3600).timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
+    let sql = """
+      CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR);
+      CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER NOT NULL, visit_time INTEGER NOT NULL);
+      INSERT INTO urls VALUES (1, 'https://e2e-import.example.com/', 'E2E Import Home'), (2, 'https://e2e-import.example.com/docs', 'E2E Import Docs');
+      INSERT INTO visits VALUES (1, 1, \(base)), (2, 1, \(base + 60_000_000)), (3, 2, \(base + 120_000_000));
+      """
+    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw E2EFailure(description: "sqlite exec") }
+
+    // Bookmarks
+    let bookmarks: [String: Any] = ["roots": [
+      "bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
+        ["type": "url", "name": "Mail", "url": "https://mail.example.com/"],
+        ["type": "folder", "name": "Work", "children": [["type": "url", "name": "Tracker", "url": "https://tracker.example.com/"]]],
+      ]],
+      "other": ["type": "folder", "name": "Other", "children": [["type": "url", "name": "Recipes", "url": "https://recipes.example.com/"]]],
+      "synced": ["type": "folder", "name": "Mobile", "children": [] as [Any]],
+    ]]
+    try JSONSerialization.data(withJSONObject: bookmarks).write(to: profile.appendingPathComponent("Bookmarks"))
+
+    // Session: one window, two tabs.
+    func le32(_ v: UInt32) -> [UInt8] { withUnsafeBytes(of: v.littleEndian, Array.init) }
+    func pad(_ b: [UInt8]) -> [UInt8] { b + [UInt8](repeating: 0, count: (4 - b.count % 4) % 4) }
+    func navigation(tab: UInt32, url: String, title: String) -> [UInt8] {
+      let body = le32(tab) + le32(0) + pad(le32(UInt32(url.utf8.count)) + Array(url.utf8))
+        + pad(le32(UInt32(title.utf16.count)) + title.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }) + le32(0)
+      return le32(UInt32(body.count)) + body
+    }
+    var snss = Array("SNSS".utf8) + le32(3)
+    for (id, payload) in [(UInt8(0), le32(1) + le32(10)), (0, le32(1) + le32(11)),
+                          (6, navigation(tab: 10, url: "https://open-tab-1.example.com/", title: "Open 1")),
+                          (6, navigation(tab: 11, url: "https://open-tab-2.example.com/", title: "Open 2"))] {
+      let size = UInt16(payload.count + 1)
+      snss += [UInt8(size & 0xFF), UInt8(size >> 8), id] + payload
+    }
+    try Data(snss).write(to: profile.appendingPathComponent("Sessions/Session_13400000000000000"))
+
+    // Extension
+    let ext = profile.appendingPathComponent("Extensions/aaaabbbbccccddddeeeeffffgggghhhh/1.0_0")
+    try fm.createDirectory(at: ext, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: ["name": "Fixture Helper", "version": "1.0"]).write(to: ext.appendingPathComponent("manifest.json"))
+    return home
+  }
+}

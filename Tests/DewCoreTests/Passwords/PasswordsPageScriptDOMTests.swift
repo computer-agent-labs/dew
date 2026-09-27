@@ -129,6 +129,14 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "y") }
   }
 
+  func testPointerDownOnAFieldShowsTheList() async throws {
+    try await load(Self.loginForm)
+    try await until { self.recorder.last("fields") != nil }
+    try await js("document.getElementById('p').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); 0")
+    try await until { self.recorder.last("focus") != nil }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "password")
+  }
+
   func testKeyboardOnlyWhileTheListShows() async throws {
     try await load(Self.loginForm)
     try await js("document.getElementById('p').focus(); window.__submits = 0; document.getElementById('f').addEventListener('submit', function () { window.__submits++; }); 0")

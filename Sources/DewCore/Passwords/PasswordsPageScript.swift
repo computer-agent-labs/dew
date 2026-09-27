@@ -62,7 +62,16 @@ public enum PasswordsPageScript {
   var bridge = window.dew;
   if (!bridge || typeof bridge.postMessage !== 'function') return;
   var NAME = 'dew.passwords';
-  var post = function (body) { try { bridge.postMessage(NAME, JSON.stringify(body)); } catch (e) {} };
+  // The engine may also run this script in extensions' isolated worlds (same DOM, own globals). Only the page's main
+  // world can be reached by fills, so other worlds stay silent; their extension bindings exist by the first event.
+  var otherWorld = null;
+  function inOtherWorld() {
+    if (otherWorld === null) {
+      try { otherWorld = !!(window.chrome && chrome.runtime && chrome.runtime.id); } catch (e) { otherWorld = false; }
+    }
+    return otherWorld;
+  }
+  var post = function (body) { if (inOtherWorld()) return; try { bridge.postMessage(NAME, JSON.stringify(body)); } catch (e) {} };
   var token = (function () {
     var bytes = new Uint8Array(12); crypto.getRandomValues(bytes);
     return Array.prototype.map.call(bytes, function (b) { return (b % 36).toString(36); }).join('');
@@ -203,6 +212,15 @@ public enum PasswordsPageScript {
     if (!c) return;
     watch(c);
     if (e.target.value === '') postFocus(e.target); else post({ type: 'hide', token: token });
+  }, true);
+  // A click on a login field shows the list too: the field may already be focused (list dismissed with ⎋), or the
+  // page may not have focus yet so focus events come late / never.
+  document.addEventListener('pointerdown', function (e) {
+    var c = classify(e.target);
+    if (!c) return;
+    watch(c);
+    var el = e.target;
+    setTimeout(function () { if (el.value === '') postFocus(el); }, 0);
   }, true);
   document.addEventListener('submit', function (e) { capture(e.target); }, true);
   document.addEventListener('click', function (e) {

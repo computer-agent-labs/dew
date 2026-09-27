@@ -102,6 +102,8 @@ struct CredentialsListView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    // A press keeps the list alive through the field's blur (clicks can arrive without a prior hover).
+    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in system.controller.cancelHide(tabID) })
     .onHover { hovering in if hovering { system.controller.highlight(tabID: tabID, index: index) } }
   }
 }
