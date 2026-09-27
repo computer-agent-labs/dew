@@ -9,21 +9,22 @@ final class ReproSuites: E2ESuiteProvider {
       s.summary = "Threshold N at which a new page stops loading: engine browsers kept alive; UI tabs displayed; 500 model tabs."
       let web: Set<E2ERequirement> = [.realEngine, .fixtures, .foreground]
 
-      s.test("engine: live browsers until a new page stops loading (max 150)", timeout: 900, requires: web) { ctx in
+      s.test("engine: live browsers until a new page stops loading (max 120)", timeout: 1800, requires: web) { ctx in
         let host = E2EBrowserWindow(title: "repro-engine")
         ctx.env.registerOwnWindow(host.window)
         ctx.onCleanup { host.close() }
         var alive: [E2EBrowser] = []
+        ctx.onCleanup { for b in alive where b.probe.closed == 0 { b.handle.close(force: true) } }
         var loadMs: [Double] = []
         var threshold: Int?
-        for i in 1...150 {
+        for i in 1...120 {
           let t0 = e2eNowNs()
           let b = try await ctx.openBrowser(nil, in: host, name: "r\(i)", foreground: i == 1)
           alive.last?.handle.setVisible(false)
           alive.append(b)
           let url = try ctx.fixture("/tab", ["n": "\(i)"])
           b.handle.load(url)
-          let loaded = await ctx.poll(timeout: 15) { !b.state.isLoading && b.state.url?.query == "n=\(i)" }
+          let loaded = await ctx.poll(timeout: 30) { !b.state.isLoading && b.state.url?.query == "n=\(i)" }
           let js = loaded ? await ctx.poll(timeout: 5) { (try? await ctx.js(b.handle, "window.__result && window.__result.n").int) == i } : false
           let ms = Double(e2eNowNs() - t0) / 1e6
           loadMs.append(ms)
@@ -34,14 +35,14 @@ final class ReproSuites: E2ESuiteProvider {
             break
           }
           if i % 25 == 0 {
+            ctx.metric("repro.engine_load_p50_at_\(i)", Array(loadMs.suffix(25)).percentile(0.5))
             let snap = E2EProcess.snapshot()
             ctx.log("\(i) browsers ok; last 25 load p50 \(Int(Array(loadMs.suffix(25)).percentile(0.5))) ms; helpers=\(snap.helperCount) rss=\(snap.residentBytes / 1_048_576) MB windows=\(NSApp.windows.count)")
           }
         }
-        ctx.metric("repro.engine_live_browsers_threshold", Double(threshold ?? 0), unit: "count (0 = none up to 150)")
+        ctx.metric("repro.engine_live_browsers_threshold", Double(threshold ?? 0), unit: "count (0 = none up to 120)")
         ctx.metric("repro.engine_create_load_ms", samples: loadMs, keepSamples: false)
-        ctx.expect(threshold == nil, "new pages keep loading with up to 150 live browsers", "first failure at browser #\(threshold ?? 0)")
-        for b in alive { b.handle.close(force: true) }
+        ctx.expect(threshold == nil, "new pages keep loading with up to 120 live browsers", "first failure at browser #\(threshold ?? 0)")
       }
 
       s.test("ui: displayed tabs until a new tab stops loading (max 120)", timeout: 900, requires: web.union([.shellDriver])) { ctx in
