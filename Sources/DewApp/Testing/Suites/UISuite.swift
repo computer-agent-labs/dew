@@ -349,8 +349,7 @@ final class UISuites: E2ESuiteProvider {
         let t = try await ctx.workspace(d, "Fullscreen", tree: [("A", []), ("B", [])])
         let id = t.order[0]
         try await ctx.clickRow(d, w, id)
-        try await ctx.waitUntil("A displayed", timeout: 3) { ctx.isDisplayed(d, w, id) }
-        let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "browser for A")
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
         let hole = b.view.convert(b.view.bounds, to: nil)
         let wasFullScreen = w.styleMask.contains(.fullScreen)
         if let mock = b as? MockBrowserHandle {

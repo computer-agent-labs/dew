@@ -87,8 +87,20 @@ public final class TabRuntime {
   public func browser(for tab: BrowserTab) -> (any BrowserHandle)? { browsers[tab.id] }
 
   public func tab(for browser: any BrowserHandle) -> BrowserTab? {
-    guard let id = tabIDByBrowser[browser.id] else { return nil }
+    guard let id = tabIDByBrowser[registeredID(of: browser)] else { return nil }
     return findTab(id)
+  }
+
+  /// The id `browser` was registered under. A handle's `id` isn't stable for its whole life (the CEF engine reports
+  /// `-handleIdentifier` once the Chromium browser is gone, i.e. in close notifications), so unknown ids fall back to
+  /// object identity.
+  func registeredID(of browser: any BrowserHandle) -> BrowserID {
+    let id = browser.id
+    if tabIDByBrowser[id] != nil || popups[id] != nil { return id }
+    if let entry = popupHandles.first(where: { $0.value === browser }) { return entry.key }
+    if let tabID = browsers.first(where: { $0.value === browser })?.key,
+       let entry = tabIDByBrowser.first(where: { $0.value == tabID }) { return entry.key }
+    return id
   }
 
   private func findTab(_ id: UUID) -> BrowserTab? {
@@ -131,7 +143,7 @@ public final class TabRuntime {
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     onBrowserGone?(tab.id)
-    tabIDByBrowser[handle.id] = nil
+    tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
     visibleTabIDs.remove(tab.id)
     handle.view.removeFromSuperview()
@@ -195,7 +207,7 @@ public final class TabRuntime {
 
   // MARK: Popups (modal)
 
-  public func popupSource(of popup: any BrowserHandle) -> BrowserTab? { popups[popup.id].flatMap(findTab) }
+  public func popupSource(of popup: any BrowserHandle) -> BrowserTab? { popups[registeredID(of: popup)].flatMap(findTab) }
 
   /// The popup browser presented for `tab` (clicking the source tab re-presents it).
   public func popupHandle(for tab: BrowserTab) -> (any BrowserHandle)? {
@@ -203,8 +215,9 @@ public final class TabRuntime {
   }
 
   public func closePopup(_ popup: any BrowserHandle) {
-    guard let sourceID = popups.removeValue(forKey: popup.id) else { return }
-    popupHandles[popup.id] = nil
+    let id = registeredID(of: popup)
+    guard let sourceID = popups.removeValue(forKey: id) else { return }
+    popupHandles[id] = nil
     findTab(sourceID)?.liveState.popupBrowserID = nil
     popup.close(force: false)
   }
@@ -212,8 +225,9 @@ public final class TabRuntime {
   /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab.
   @discardableResult
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
-    guard let sourceID = popups.removeValue(forKey: popup.id) else { return nil }
-    popupHandles[popup.id] = nil
+    let id = registeredID(of: popup)
+    guard let sourceID = popups.removeValue(forKey: id) else { return nil }
+    popupHandles[id] = nil
     let source = findTab(sourceID)
     source?.liveState.popupBrowserID = nil
     let url = popup.state.url ?? URL(string: "about:blank")!
@@ -367,7 +381,8 @@ public final class TabRuntime {
   }
 
   fileprivate func requestClose(_ browser: any BrowserHandle) {
-    if popups[browser.id] != nil {
+    if popups[registeredID(of: browser)] != nil {
+      // window.close() from the popup (OAuth done): dismiss the modal, clear the source tab's link, close the handle.
       closePopup(browser)
       host?.popupDidClose(browser)
       return
@@ -377,11 +392,13 @@ public final class TabRuntime {
   }
 
   fileprivate func didClose(_ browser: any BrowserHandle) {
-    if popups.removeValue(forKey: browser.id) != nil {
-      popupHandles[browser.id] = nil
+    let registered = registeredID(of: browser)
+    if let sourceID = popups.removeValue(forKey: registered) {
+      popupHandles[registered] = nil
+      findTab(sourceID)?.liveState.popupBrowserID = nil
       host?.popupDidClose(browser)
     }
-    guard let id = tabIDByBrowser.removeValue(forKey: browser.id) else { return }
+    guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
       onBrowserGone?(id)
@@ -531,3 +548,4 @@ public enum SuspensionPolicy {
     }.map(\.id)
   }
 }
+

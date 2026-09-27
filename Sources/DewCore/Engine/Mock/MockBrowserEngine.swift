@@ -82,7 +82,10 @@ public final class MockBrowserEngine: BrowserEngine {
 @MainActor
 public final class MockBrowserHandle: BrowserHandle {
   private static var nextID = 1
-  public let id: BrowserID
+  private let registeredID: BrowserID
+  private var identifierDetached = false
+  /// Like the CEF engine: `-id` once the underlying browser is detached (see `simulateIdentifierDetached`).
+  public var id: BrowserID { identifierDetached ? BrowserID(-registeredID.rawValue) : registeredID }
   public let profile: ProfileKind
   public let view: NSView
   public weak var delegate: (any BrowserHandleDelegate)?
@@ -101,7 +104,7 @@ public final class MockBrowserHandle: BrowserHandle {
   private var findOrdinal = 0
 
   init(config: BrowserConfig, engine: MockBrowserEngine) {
-    id = BrowserID(Self.nextID); Self.nextID += 1
+    registeredID = BrowserID(Self.nextID); Self.nextID += 1
     profile = config.profile
     self.engine = engine
     initialURL = config.initialURL
@@ -296,6 +299,10 @@ public final class MockBrowserHandle: BrowserHandle {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+
+  /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close
+  /// notifications of a page that called `window.close()`.
+  public func simulateIdentifierDetached() { identifierDetached = true }
 
   @discardableResult
   public func simulateJSDialog(_ kind: JSDialogKind, message: String, defaultPrompt: String = "") -> MockJSDialogRequest {

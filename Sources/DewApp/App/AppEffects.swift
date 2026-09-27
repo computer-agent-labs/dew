@@ -55,6 +55,11 @@ final class ModalPresenter {
     stack.removeAll { if case .popup(let b, _) = $0 { return b.id == browserID } else { return false } }
   }
 
+  /// By identity (a closing handle's `id` may already have changed).
+  func dismissPopup(_ popup: any BrowserHandle) {
+    stack.removeAll { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
+  }
+
   /// Dropping a prompt answers the safe default (cancel / deny).
   static func answerDefault(_ modal: Modal) {
     switch modal {
@@ -198,7 +203,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.modals.present(.popup(popup, sourceTabID: source.id))
   }
 
-  func popupDidClose(_ popup: any BrowserHandle) { app.modals.dismissPopup(browserID: popup.id) }
+  func popupDidClose(_ popup: any BrowserHandle) {
+    app.modals.dismissPopup(popup)
+    app.updateMouseShield()
+  }
 
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {
     PictureInPictureWindowController.show(browser)
