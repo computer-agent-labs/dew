@@ -338,12 +338,12 @@ final class RealWorldSuites: E2ESuiteProvider {
           if let e = b.state.lastError { row["status"] = "error \(e.code) \(e.description)" }
           else { row["status"] = loaded ? "loaded" : "still loading after 30 s" }
           row["finalHost"] = b.state.url?.host() ?? ""
-          let perf = (try? await ctx.js(b, RealWorldSuites.pageMetricsJS, timeout: 8)) ?? .null
+          let perf = (try? await ctx.js(b, RealWorldSuites.pageMetricsJS, timeout: 15)) ?? .null
           for key in ["ttfb", "dcl", "load", "fp", "fcp", "lcp", "firstVisible", "transferKB", "resources", "domNodes", "jsHeapMB"] {
             if let v = perf[key].double, v >= 0 { row[key] = (v * 10).rounded() / 10 }
           }
           if let v = perf["initialVisibility"].string { row["initialVisibility"] = v }
-          if perf == .null { row["perfAPI"] = "unavailable (JS timed out)" }
+          if perf == .null { row["perfAPI"] = "unavailable (JS evaluation timed out after 15 s)" }
           for key in ["fcp", "lcp", "load"] { if let v = row[key] as? Double { ctx.metric("rw.heavy.site.\(site.name).\(key)", v) } }
           _ = try? await ctx.js(b, RealWorldSuites.switchProbeJS, timeout: 5)
           siteRows.append(row)
