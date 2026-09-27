@@ -24,9 +24,11 @@ struct RootView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .transition(.opacity)
         }
-        // Modal layers stay hit-testable only while a modal is presented. A dismissed modal fades out (the command
-        // layer's backdrop animates its removal): SwiftUI still hit-tests views in a removal transition, so the
-        // fading backdrop swallowed the first click into the page for ~150 ms after Esc / ⏎ / auto-dismiss.
+        // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
+        // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
+        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer is gated here; the command layer lives in its own
+        // hosting view, which is click- and hover-transparent while no command modal shows
+        // (`CommandModalHostingView.hitTest`).
         ModalLayer(geometry: geo)
           .allowsHitTesting(app.modals.current != nil)
         if let commands = app.commandSystem {
@@ -37,7 +39,6 @@ struct RootView: View {
               .offset(x: hole.minX, y: hole.minY)
           }
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.input.topBarVisible ? geo.topBar.height : 0)
-            .allowsHitTesting(commands.env.modals.modal != nil)
         }
         ToastStackView()
           .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
