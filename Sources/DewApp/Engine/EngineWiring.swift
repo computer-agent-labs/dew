@@ -125,6 +125,14 @@ extension EngineWiring {
         r["error"] = "no engine / app state / ExtensionsSystem"; finish(); return
       }
       NSApp.delegate?.application?(NSApp, open: [URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!])
+      var hook: String?
+      let th = Date()
+      while Date().timeIntervalSince(th) < 30, hook != "true" {
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        hook = await DewEngineBootstrap.evaluateInPage(engine, host: "chromewebstore.google.com", script:
+          "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)")
+      }
+      r["hookInstalled"] = hook ?? "nil"
       var click: String?
       let t0 = Date()
       while Date().timeIntervalSince(t0) < 30, click == nil || click?.hasPrefix("\"no-button") == true || click?.hasPrefix("err") == true {
