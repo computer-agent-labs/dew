@@ -34,6 +34,67 @@ final class UIEmptyWorkspaceProbes: E2ESuiteProvider {
   }
 }
 
+/// Diagnostics (explicit only; perf follow-up): main-process footprint of the new-page wallpaper —
+/// baseline with no new page on screen, an empty workspace shown, hidden, flipped 5×, released after
+/// `WallpaperCache.releaseDelay`, shown again. Run with `--release --no-capture` (no in-process GPU in the main process).
+final class UIWallpaperMemoryProbes: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("uiprobe-wallpaper-memory", explicitOnly: true) { s in
+      s.test("wallpaper memory: empty workspace shown / hidden / flipped / released", timeout: 240, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        @MainActor func mainMB() -> Double { E2EProcess.snapshot().footprintByClass()["main"]?.mb ?? -1 }
+        @MainActor func showsNewPage() -> Bool { app.dragController.tabList?.rows.map(\.debugID) == ["create.empty"] }
+        // Launch state: the fresh profile's empty Home workspace, its wallpaper decoded at launch and on screen.
+        try await ctx.waitUntil("launch wallpaper on screen", timeout: 5, poll: 0.05) { WallpaperCache.ready?.image != nil && WallpaperCache.ready?.colors != nil }
+        await ctx.sleep(3)
+        let launchShown = mainMB()
+        ctx.metric("wallpaper.main_launch_home_shown_mb", launchShown, unit: "MB")
+        ctx.log(String(format: "launch, empty Home with its wallpaper: main %.1f MB (process up %.1f s)", launchShown, Date().timeIntervalSince(E2EProcessStart.date)))
+        let pages = try await ctx.workspace(d, "Pages", tree: [("a", [])])
+        try await ctx.clickRow(d, w, pages["a"])
+        _ = try await ctx.readyBrowser(d, w, pages["a"], fixtureReady: false)
+        // A fresh E2E profile opens on the empty Home workspace (decoded at launch); wait until that image is released.
+        try await ctx.waitUntil("launch wallpaper released", timeout: 45, poll: 0.5) { WallpaperCache.ready?.image == nil }
+        await ctx.sleep(3)
+        let base = mainMB()
+        let empty = try await ctx.workspace(d, "Empty", tree: [])
+        try await ctx.waitUntil("empty workspace shown", timeout: 3) { showsNewPage() }
+        try await ctx.waitUntil("wallpaper decoded and coloured", timeout: 5, poll: 0.01) { WallpaperCache.ready?.image != nil && WallpaperCache.ready?.colors != nil }
+        let shown0 = mainMB()
+        await ctx.sleep(3)
+        let shown3 = mainMB()
+        await d.e2eSelectWorkspace(id: pages.ws)
+        await ctx.sleep(3)
+        let hidden3 = mainMB()
+        for _ in 0..<5 {
+          await d.e2eSelectWorkspace(id: empty.ws)
+          await ctx.sleep(0.5)
+          await d.e2eSelectWorkspace(id: pages.ws)
+          await ctx.sleep(0.5)
+        }
+        await ctx.sleep(3)
+        let flipped = mainMB()
+        try await ctx.waitUntil("image released after the grace period", timeout: 45, poll: 0.5) { WallpaperCache.ready?.image == nil }
+        await ctx.sleep(3)
+        let released = mainMB()
+        await d.e2eSelectWorkspace(id: empty.ws)
+        try await ctx.waitUntil("decoded again", timeout: 5, poll: 0.01) { WallpaperCache.ready?.image != nil }
+        await ctx.sleep(3)
+        let again = mainMB()
+        await d.e2eSelectWorkspace(id: pages.ws)
+        let rows: [(String, Double)] = [("base", base), ("shown_0s", shown0), ("shown_3s", shown3), ("hidden_3s", hidden3), ("flipped_5x_3s", flipped),
+                                        ("released_3s", released), ("shown_again_3s", again)]
+        for (name, v) in rows { ctx.metric("wallpaper.main_\(name)_mb", v, unit: "MB") }
+        ctx.log(rows.map { String(format: "%@ %.1f (%+.1f)", $0.0, $0.1, $0.1 - base) }.joined(separator: " · "))
+        ctx.expect(shown3 - base <= 80, "showing an empty workspace adds ≤ 80 MB", String(format: "%+.1f MB", shown3 - base))
+        ctx.expect(flipped - shown3 <= 10, "flipping it 5× doesn't grow", String(format: "%+.1f MB", flipped - shown3))
+        ctx.expect(again - base <= 80, "showing it again after the release adds ≤ 80 MB", String(format: "%+.1f MB", again - base))
+      }
+    }]
+  }
+}
+
 enum E2EProcessStart {
   /// Process start time (kinfo_proc), for "how long after launch" logs.
   static var date: Date {
