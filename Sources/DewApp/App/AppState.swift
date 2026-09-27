@@ -39,6 +39,10 @@ final class AppState {
   @ObservationIgnored var commandSystem: CommandSystem?
   /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
   @ObservationIgnored var extensions: ExtensionsSystem?
+  /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
+  @ObservationIgnored var passwords: PasswordsSystem?
+  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
+  var onboarding: OnboardingSystem?
   @ObservationIgnored private var lastActiveTabID: UUID?
   @ObservationIgnored private var lastWorkspaceID: UUID?
 

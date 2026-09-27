@@ -100,6 +100,12 @@ struct PaneContent: View {
       } else {
         ZStack(alignment: .top) {
           BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius)
+          if let passwords = app.passwords {
+            // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
+            passwords.suggestionsOverlay(tabID: tab.id)
+              .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+              .offset(x: contentFrame.minX, y: contentFrame.minY)
+          }
           if !tab.liveState.startedFirstLoad {
             palette.titleBar.allowsHitTesting(false)
           }

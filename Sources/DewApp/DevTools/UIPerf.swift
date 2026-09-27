@@ -74,6 +74,33 @@ enum UIPerf {
     report["dragVisibleRows"] = stats(visibleRows)
     report["dragCellLayoutsPerFrame"] = Double(SidebarCellCounters.layouts - layouts0) / Double(max(1, frames.count))
     report["dragCellConfiguresPerFrame"] = Double(SidebarCellCounters.configures - configures0) / Double(max(1, frames.count))
+    // 2b. Drag moves within the visible rows only (no scrolling): the per-mouse-move cost a user actually sees.
+    var localFrames: [Double] = []
+    var localDistinct: [Double] = []
+    let visible = table.rows(in: table.visibleRect)
+    let localTargets = (visible.location..<(visible.location + visible.length)).compactMap { tabList.rows[safe: $0]?.tab }
+      .filter { $0 !== dragged && !$0.isSubTab }
+    for i in 0..<min(120, localTargets.count * 4) {
+      let target = localTargets[(i / 2) % localTargets.count]
+      guard let rowIndex = tabList.rows.firstIndex(where: { $0.tab === target }) else { continue }
+      let rect = table.rect(ofRow: rowIndex)
+      let local = NSPoint(x: rect.minX + rect.width * 0.3, y: rect.minY + rect.height * (i % 2 == 0 ? 0.25 : 0.75))
+      let inWindow = table.convert(local, to: nil)
+      guard let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: inWindow, modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1000 + i, clickCount: 1, pressure: 1) else { continue }
+      SidebarCellCounters.distinct = []
+      let t = CACurrentMediaTime()
+      app.dragController.handleDragged(e)
+      tabList.flushPendingRebuild()
+      window.contentView?.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      localFrames.append((CACurrentMediaTime() - t) * 1000)
+      localDistinct.append(Double(SidebarCellCounters.distinct?.count ?? 0))
+      if i % 20 == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+    SidebarCellCounters.distinct = nil
+    report["dragLocalFrameMs"] = stats(localFrames)
+    report["dragLocalDistinctCellsLaidOutPerFrame"] = stats(localDistinct)
     app.dragController.finish()
     report["dragEventHandleMs"] = stats(handles)
     report["dragFrameMs"] = stats(frames)
