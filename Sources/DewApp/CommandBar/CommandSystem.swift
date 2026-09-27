@@ -52,6 +52,16 @@ final class CommandSystem {
     monitor.install()
     prewarmLazySearch(after: 1)
     registerE2EDriverIfNeeded()
+    if CmdPerfTrace.enabled {
+      nonisolated(unsafe) var start = 0.0
+      let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
+        if activity == .afterWaiting { start = CmdPerfTrace.now } else if start > 0 {
+          let d = CmdPerfTrace.now - start
+          if d > 3 { CmdPerfTrace.log(String(format: "runloop busy %.1fms", d)) }
+        }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
   }
 
   /// Tokenise history off the main actor so the first Lazy Search opens fast (call again after large history imports).

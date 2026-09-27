@@ -50,6 +50,7 @@ public final class LazySearchModel {
               suggestionsClient: any SearchSuggestionsFetching = NoSuggestionsClient(), snapshot: LazySearchSnapshot? = nil) {
     self.env = env
     self.suggestionsClient = suggestionsClient
+    CmdPerfTrace.log("model.init begin")
     self.snapshot = snapshot ?? LazySearchSnapshot.capture(env)
     self.text = request.text ?? ""
     self.filterValue = request.filter
@@ -58,6 +59,7 @@ public final class LazySearchModel {
     if filterValue == .history { loadVisits() }
     recompute()
     scheduleSuggestions()
+    CmdPerfTrace.log("model.init end rows=\(flatOptions.count)")
   }
 
   // MARK: - Inputs
@@ -79,6 +81,8 @@ public final class LazySearchModel {
 
   private func setSearchText(_ newValue: String) {
     guard newValue != text else { return }
+    CmdPerfTrace.log("setText \(newValue.count)")
+    defer { CmdPerfTrace.log("setText end rows=\(flatOptions.count)") }
     text = newValue
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
@@ -423,7 +427,7 @@ public final class LazySearchModel {
   /// Rebuilds the sections for the current inputs.
   public func recompute() {
     computeCount += 1
-    var built = LazySearchOptionsBuilder(model: self).build().filter { !$0.options.isEmpty }
+    var built = CmdPerfTrace.time("recompute.build text=\(text.count)") { LazySearchOptionsBuilder(model: self).build().filter { !$0.options.isEmpty } }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
     // The highlighted Search row searches the inline suggestion.

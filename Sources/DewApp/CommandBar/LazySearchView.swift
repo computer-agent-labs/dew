@@ -34,6 +34,7 @@ struct LazySearchView: View {
   // MARK: Body
 
   var body: some View {
+    let _ = CmdPerfTrace.log("view.body rows=\(model.flatOptions.count)")
     let options = model.flatOptions
     let selectedColor = highlightColor(for: model.selectedOption)
     VStack(alignment: .leading, spacing: 0) {

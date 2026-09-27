@@ -76,17 +76,26 @@ public struct LazySearchSnapshot: Sendable {
   @MainActor
   public static func capture(_ env: CommandEnvironment) -> LazySearchSnapshot {
     let ctx = env.context
-    let commands = env.paletteCommands().map { CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings) }
-    let history = env.syntheticHistory.isEmpty ? ctx.historyEntries()
-      : (ctx.historyEntries() + env.syntheticHistory).sorted { $0.visitScore > $1.visitScore }
-    env.lazySearchCache.update(history)
-    return LazySearchSnapshot(
-      workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs, recentlyClosedTabs: ctx.recentlyClosedTabs,
+    let t0 = CmdPerfTrace.now
+    let commands = CmdPerfTrace.time("cap.commands") { env.paletteCommands().map { CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings) } }
+    let history = CmdPerfTrace.time("cap.history") { env.syntheticHistory.isEmpty ? ctx.historyEntries()
+      : (ctx.historyEntries() + env.syntheticHistory).sorted { $0.visitScore > $1.visitScore } }
+    CmdPerfTrace.time("cap.cacheUpdate") { env.lazySearchCache.update(history) }
+    let workspaces = CmdPerfTrace.time("cap.workspaces") { ctx.workspaces }
+    let tabs = CmdPerfTrace.time("cap.tabs") { ctx.tabs }
+    let closed = CmdPerfTrace.time("cap.closed") { ctx.recentlyClosedTabs }
+    let top = CmdPerfTrace.time("cap.topHits") { ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [] }
+    let domains = CmdPerfTrace.time("cap.domains") { env.lazySearchCache.rankedDomains(history, now: env.now()) }
+    let exts = CmdPerfTrace.time("cap.exts") { env.activeExtensions }
+    let r = CmdPerfTrace.time("cap.init") { LazySearchSnapshot(
+      workspaces: workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
       primaryTabID: ctx.primaryTabID, secondaryTabID: ctx.secondaryTabID, history: history,
-      currentWorkspaceTopHits: ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [], commands: commands,
-      extensions: env.activeExtensions, searchEngine: env.settings.settings.preferredSearchEngine,
+      currentWorkspaceTopHits: top, commands: commands,
+      extensions: exts, searchEngine: env.settings.settings.preferredSearchEngine,
       walkthroughOnPagesStep: ctx.chrome.walkthroughOnPagesStep,
-      now: env.now(), historyTokens: env.lazySearchCache.table, domains: env.lazySearchCache.rankedDomains(history, now: env.now()))
+      now: env.now(), historyTokens: env.lazySearchCache.table, domains: domains) }
+    CmdPerfTrace.log(String(format: "cap.total %.2fms tabs=%d history=%d", CmdPerfTrace.now - t0, tabs.count, history.count))
+    return r
   }
 
   public var currentWorkspace: WorkspaceSummary? { currentWorkspaceID.flatMap { workspaceByID[$0] } }
