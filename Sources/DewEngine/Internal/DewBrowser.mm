@@ -416,6 +416,7 @@ struct PendingPopup {
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
+  BOOL _topSampleInFlight;
   int _findCount, _findOrdinal;
   BOOL _findIsNext, _findForward, _findFinalDelivered;
   NSString* _findText;
@@ -2001,9 +2002,10 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
-  if (!_cefBrowser || !_active || !_ghostVisible || _closed) {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed || _topSampleInFlight) {
     return;
   }
+  _topSampleInFlight = YES;  // one screenshot at a time per browser
   NSSize size = _hostView.bounds.size;
   NSString* params = [NSString
       stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":%@,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
@@ -2013,6 +2015,9 @@ static NSColor* ParseCSSColor(NSString* s) {
                    paramsJSON:params
                    completion:^(NSString* json, NSString* error) {
                      DewBrowser* s = weakSelf;
+                     if (s) {
+                       s->_topSampleInFlight = NO;
+                     }
                      if (!s || !json) {
                        return;
                      }
