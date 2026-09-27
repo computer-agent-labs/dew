@@ -108,6 +108,47 @@ enum UIPerf {
     app.dragController.recordTimings = false
     tabList.recordTimings = false
 
+    // 2c. Drag start and drop (the other places a drag can stall): begin → first frame, and mouse-up on a row →
+    // model mutation + rows rebuild + layout + display. Top-level childless rows swap places within the visible range.
+    var starts: [Double] = []
+    var drops: [Double] = []
+    table.scrollRowToVisible(0)
+    window.contentView?.layoutSubtreeIfNeeded()
+    for i in 0..<16 {
+      let visibleRange = table.rows(in: table.visibleRect)
+      let candidates = (visibleRange.location..<(visibleRange.location + visibleRange.length)).compactMap { tabList.rows[safe: $0]?.tab }
+        .filter { $0.childTabs.isEmpty }
+      guard candidates.count > 4 else { break }
+      let mover = candidates[i % 2 == 0 ? 1 : 3], anchor = candidates[i % 2 == 0 ? 3 : 1]
+      var t = CACurrentMediaTime()
+      app.dragController.beginTabDrag(mover)
+      tabList.flushPendingRebuild()
+      window.contentView?.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      starts.append((CACurrentMediaTime() - t) * 1000)
+      guard let rowIndex = tabList.rows.firstIndex(where: { $0.tab === anchor }) else { app.dragController.finish(); continue }
+      let rect = table.rect(ofRow: rowIndex)
+      let p = table.convert(NSPoint(x: rect.minX + rect.width * 0.3, y: rect.minY + rect.height * 0.75), to: nil)
+      if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                    context: nil, eventNumber: 5000 + i, clickCount: 1, pressure: 1) {
+        app.dragController.handleDragged(e)
+        tabList.flushPendingRebuild()
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+      }
+      guard let up = NSEvent.mouseEvent(with: .leftMouseUp, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                        context: nil, eventNumber: 6000 + i, clickCount: 1, pressure: 1) else { continue }
+      t = CACurrentMediaTime()
+      app.dragController.handleMouseUp(up)
+      tabList.flushPendingRebuild()
+      window.contentView?.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      drops.append((CACurrentMediaTime() - t) * 1000)
+      try? await Task.sleep(for: .milliseconds(30))
+    }
+    report["dragStartMs"] = stats(starts)
+    report["dropMs"] = stats(drops)
+
     // 3. Scroll steps
     var scroll: [Double] = []
     let scrollLayouts0 = SidebarCellCounters.layouts

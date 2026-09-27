@@ -18,6 +18,7 @@ final class DragController {
   weak var window: NSWindow?
   weak var tabList: TabListController?
   private var monitor: Any?
+  private var reusablePanel: DragPreviewPanel?
   private var panel: DragPreviewPanel?
   private var lastMouseUpNumber: Int?
   private var cursorPushed = false
@@ -230,6 +231,7 @@ final class DragController {
     monitor = nil
     if cursorPushed { NSCursor.pop(); cursorPushed = false }
     panel?.orderOut(nil)
+    panel?.clear()
     panel = nil
     if let session = app.sidebar.tabDrag {
       app.rightPanel.showHover = false
@@ -260,7 +262,10 @@ final class DragController {
       width = Metrics.workspaceTileSize + 20
       view = AnyView(WorkspaceDragPreviewView(workspace: ws))
     }
-    let panel = DragPreviewPanel(content: view.environment(app).environment(app.palette), size: NSSize(width: max(width, 190), height: 175))
+    // One panel for the app's lifetime: creating a window per drag cost several ms at drag start.
+    let panel = reusablePanel ?? DragPreviewPanel()
+    reusablePanel = panel
+    panel.show(AnyView(view.environment(app).environment(app.palette)), size: NSSize(width: max(width, 190), height: 175))
     panel.orderFront(nil)
     self.panel = panel
   }
@@ -323,9 +328,11 @@ final class DragController {
 
 /// Borderless, non-activating floating panel that follows the cursor.
 final class DragPreviewPanel: NSPanel {
-  init(content: some View, size: NSSize) {
-    super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
-               backing: .buffered, defer: false)
+  private let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+
+  init() {
+    super.init(contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 175)),
+               styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView], backing: .buffered, defer: false)
     isFloatingPanel = true
     level = .floating
     collectionBehavior.insert(.fullScreenAuxiliary)
@@ -334,10 +341,19 @@ final class DragPreviewPanel: NSPanel {
     isOpaque = false
     hasShadow = false
     ignoresMouseEvents = true
-    let hosting = NSHostingView(rootView: content.frame(width: size.width, height: size.height, alignment: .top))
+    // No window fade: a reused panel's orderOut otherwise ran a ~0.5 s synchronous fade at every drop.
+    animationBehavior = .none
     hosting.sizingOptions = []
     contentView = hosting
   }
+
+  func show(_ content: AnyView, size: NSSize) {
+    if frame.size != size { setContentSize(size) }
+    hosting.rootView = AnyView(content.frame(width: size.width, height: size.height, alignment: .top))
+  }
+
+  /// Drops the preview (and the drag session it references) once hidden.
+  func clear() { hosting.rootView = AnyView(EmptyView()) }
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 
