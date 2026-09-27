@@ -72,6 +72,8 @@ final class ContentFeedbackMathTests: XCTestCase {
     // Portrait image: max(h, w·a) = max(1964, 3024 × 1.5).
     XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: CGSize(width: 4000, height: 6000), screens: [CGSize(width: 3024, height: 1964)]), 4536)
     XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: []), 3840)
+    // Capped (memory): a 6K screen doesn't get the full 6016² picture.
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 6016, height: 3384)], cap: 3840), 3840)
     XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: .zero, screens: [CGSize(width: 100, height: 100)]), 0)
   }
 

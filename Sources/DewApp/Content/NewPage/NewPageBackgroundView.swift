@@ -6,9 +6,10 @@ import Synchronization
 
 /// New page / empty workspace background: today's macOS desktop picture (deterministic pick by day of year,
 /// `DailyWallpaper`), `scaledToFill`, black behind it.
-/// The wallpaper is decoded at launch (`WallpaperCache.prewarm`), so a new page normally shows it in its first frame;
-/// a dark gradient shows only when there is no wallpaper at all. Feeds the key colours into `Palette` (magic theme)
-/// while visible.
+/// The wallpaper is decoded while a new-page background is on screen (and at launch when the first window shows one,
+/// `WallpaperCache.prewarm`), so a new page normally shows it in its first frame; after a long absence it fades in over
+/// black once decoded (~0.2 s). A dark gradient shows only when there is no wallpaper at all. Feeds the key colours into
+/// `Palette` (magic theme) while visible.
 struct NewPageBackgroundView: View {
   @Environment(AppState.self) private var app
   @State private var image: CGImage? = WallpaperCache.ready?.image
@@ -31,10 +32,14 @@ struct NewPageBackgroundView: View {
     .animationWrapper(.easeInOut(duration: 0.3), value: image == nil)
     .task { await loadWallpaper() }
     .onAppear {
+      WallpaperCache.backgroundAppeared()
       app.palette.showsWallpaper = true
       if let colors = WallpaperCache.ready?.colors { app.palette.apply(wallpaper: colors) }
     }
-    .onDisappear { app.palette.showsWallpaper = false }
+    .onDisappear {
+      app.palette.showsWallpaper = false
+      WallpaperCache.backgroundDisappeared()
+    }
     .accessibilityIdentifier("content.newPageBackground")
   }
 
@@ -45,13 +50,25 @@ struct NewPageBackgroundView: View {
   }
 }
 
-/// Today's wallpaper, decoded and key-coloured off the main actor once per picked file. The image is published as soon
-/// as it is decoded, before the (slower) key-colour extraction. Decoding goes through ImageIO's thumbnail path at the
-/// size `scaledToFill` can show on the attached screens (`DailyWallpaper.decodeLongEdge`), not a full decode of the
-/// 6016² HEIC (≈75 ms instead of ≈275 ms). The latest result is also kept behind a lock (`ready`) so a new page can
-/// show it in its first frame.
+/// Today's wallpaper for new pages / empty workspaces, decoded off the main actor.
+///
+/// Memory (an unconditional launch prewarm cost the main process ~510 MB): the display image is
+/// decoded only while a new-page background is on screen, or at launch when the first window shows one, and released
+/// `releaseDelay` after the last one goes away. It is an ImageIO thumbnail at the size `scaledToFill` can show on the
+/// attached screens, at most `maxLongEdge` (3024² × 4 B ≈ 37 MB on a 14" MacBook Pro), plus ImageIO's HEVC decoder
+/// buffers for ~2 s after a decode. Key colours are extracted from that image once per wallpaper file through Core
+/// Image software contexts that live only for the extraction (`KeyColorExtraction.Renderer.scopedSoftware`: ~50 MB for
+/// ~0.2 s; the shared Metal contexts kept ~360 MB of caches for the process lifetime). Same input and filters, so the
+/// same colours; a small copy would be cheaper but k-means then picks different neutrals for some wallpapers. The
+/// colours (a few bytes) are kept for the process lifetime. The latest result is also readable synchronously (`ready`)
+/// so a new page can show it in its first frame.
 actor WallpaperCache {
   static let shared = WallpaperCache()
+
+  /// How long the display image outlives the last visible new-page background (quick workspace / tab flips reuse it).
+  static let releaseDelay: Duration = .seconds(20)
+  /// Largest long edge decoded (a 6K display would otherwise need the full 6016² picture, 144 MB).
+  static let maxLongEdge: CGFloat = 3840
 
   struct Decoded: Sendable {
     let url: URL
@@ -60,28 +77,58 @@ actor WallpaperCache {
 
   struct Ready: Sendable {
     let url: URL
-    let image: CGImage
+    var image: CGImage?
     var colors: WallpaperColors?
   }
 
   private static let latest = Mutex<Ready?>(nil)
-  /// The last decoded wallpaper (and its colours once extracted), readable synchronously from any thread.
+  /// The last decoded wallpaper (nil image once released) and its colours once extracted, readable from any thread.
   static var ready: Ready? { latest.withLock { $0 } }
 
   private var decoded: Decoded?
+  private var lastUse = ContinuousClock.now
   private var extracted: (url: URL, colors: WallpaperColors)?
 
-  /// Starts decoding today's wallpaper and extracting its key colours in the background right away (app launch, while
-  /// the main actor builds the window).
-  @MainActor static func prewarm() {
-    let screens = screenPixelSizes()
-    Task.detached(priority: .userInitiated) {
-      guard let decoded = await shared.decode(on: Date(), screens: screens) else { return }
-      _ = await shared.extract(decoded)
+  // MARK: Visibility (main actor)
+
+  @MainActor private static var visibleCount = 0
+  @MainActor private static var releaseTask: Task<Void, Never>?
+
+  @MainActor static func backgroundAppeared() {
+    visibleCount += 1
+    releaseTask?.cancel()
+    releaseTask = nil
+  }
+
+  @MainActor static func backgroundDisappeared() {
+    visibleCount = max(0, visibleCount - 1)
+    scheduleReleaseIfIdle()
+  }
+
+  @MainActor private static func scheduleReleaseIfIdle() {
+    guard visibleCount == 0 else { return }
+    releaseTask?.cancel()
+    releaseTask = Task { @MainActor in
+      try? await Task.sleep(for: releaseDelay)
+      guard !Task.isCancelled, visibleCount == 0 else { return }
+      await shared.releaseImage(unusedFor: releaseDelay)
     }
   }
 
-  /// Today's wallpaper image, decoded on first use (or when the day's pick changed); nil when there is none.
+  // MARK: Loading
+
+  /// Launch: when the first window shows a new page / empty workspace, start decoding right away (off the main actor,
+  /// while the window is built). Released like any other use if no background ends up showing it.
+  @MainActor static func prewarm() {
+    let screens = screenPixelSizes()
+    Task { @MainActor in
+      if let decoded = await shared.decode(on: Date(), screens: screens) { _ = await shared.extract(decoded) }
+      scheduleReleaseIfIdle()
+    }
+  }
+
+  /// Today's wallpaper image, decoded on first use (or when the day's pick changed or it was released); nil when there
+  /// is none.
   @MainActor static func image(on date: Date = Date()) async -> Decoded? {
     await shared.decode(on: date, screens: screenPixelSizes())
   }
@@ -96,14 +143,16 @@ actor WallpaperCache {
   }
 
   private func decode(on date: Date, screens: [CGSize]) -> Decoded? {
+    lastUse = .now
     guard let url = DailyWallpaper.pick(from: DailyWallpaper.candidates(), on: date) else { return nil }
     if let decoded, decoded.url == url { return decoded }
+    decoded = nil
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
     let index = CGImageSourceGetPrimaryImageIndex(source)
     let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
     let size = CGSize(width: (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0,
                       height: (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0)
-    let longEdge = DailyWallpaper.decodeLongEdge(image: size, screens: screens)
+    let longEdge = DailyWallpaper.decodeLongEdge(image: size, screens: screens, cap: Self.maxLongEdge)
     var options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                     kCGImageSourceCreateThumbnailWithTransform: true,
                                     kCGImageSourceShouldCacheImmediately: true]
@@ -111,15 +160,23 @@ actor WallpaperCache {
     guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { return nil }
     let result = Decoded(url: url, image: image)
     decoded = result
-    Self.latest.withLock { $0 = Ready(url: url, image: image) }
+    let colors = extracted?.url == url ? extracted?.colors : nil
+    Self.latest.withLock { $0 = Ready(url: url, image: image, colors: colors) }
     return result
   }
 
   private func extract(_ decoded: Decoded) -> WallpaperColors {
     if let extracted, extracted.url == decoded.url { return extracted.colors }
-    let colors = KeyColorExtraction.colors(of: decoded.image)
+    let colors = KeyColorExtraction.colors(of: decoded.image, renderer: .scopedSoftware)
     extracted = (decoded.url, colors)
     Self.latest.withLock { if $0?.url == decoded.url { $0?.colors = colors } }
     return colors
+  }
+
+  /// Drops the display image unless something used it within `interval` (a background that appeared meanwhile).
+  private func releaseImage(unusedFor interval: Duration) {
+    guard decoded != nil, ContinuousClock.now - lastUse >= interval else { return }
+    decoded = nil
+    Self.latest.withLock { $0?.image = nil }
   }
 }

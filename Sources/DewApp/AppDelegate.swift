@@ -34,13 +34,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
-    WallpaperCache.prewarm()   // decoded off the main actor while the window is built: new pages show it at once
     do {
       let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
       let app = try AppState(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
       appState = app
       let commands = installCommandSystem(app: app)
       app.start()
+      // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
+      // built, so it shows at once. Only then — the display image costs ~60 MB while held.
+      if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
       let controller = MainWindowController(app: app)
       mainWindowController = controller
       app.dragController.window = controller.window

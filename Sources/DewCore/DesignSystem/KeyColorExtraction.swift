@@ -16,6 +16,16 @@ public enum KeyColorExtraction {
     return MTLCreateSystemDefaultDevice().map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options)
   }()
 
+  /// Where the Core Image work runs.
+  public enum Renderer: Sendable {
+    /// The shared contexts (GPU when available): fast for repeated small inputs such as favicons; they keep caches.
+    case shared
+    /// Software contexts created for the call and released with it, so no GPU resources or caches outlive it (one-off
+    /// extractions from large images such as the new-page wallpaper: the shared Metal contexts kept ~360 MB after one
+    /// 3024² input). Same filters and options, same colours.
+    case scopedSoftware
+  }
+
   /// Number of k-means clusters.
   public enum Precision: Int, Sendable {
     /// Wallpapers.
@@ -26,11 +36,13 @@ public enum KeyColorExtraction {
 
   /// Wallpaper / favicon colours: `average` (rounded), `accent` (most colourful, adjusted),
   /// `neutral` light/dark (best background candidates, rounded) and `mid`.
-  public static func colors(of image: CGImage, precision: Precision = .high, adjustAccent: Bool = true, targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation) -> WallpaperColors {
+  public static func colors(of image: CGImage, precision: Precision = .high, adjustAccent: Bool = true, targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation,
+                            renderer: Renderer = .shared) -> WallpaperColors {
     var result = WallpaperColors()
-    result.average = averageColor(of: image, rounded: true)
+    let contexts = renderer == .shared ? (averageContext, keyColorsContext) : (softwareAverageContext(), softwareKeyColorsContext())
+    result.average = averageColor(of: image, rounded: true, context: contexts.0)
 
-    guard let extracted = keyColors(of: image, count: precision.rawValue), !extracted.isEmpty else { return result }
+    guard let extracted = keyColors(of: image, count: precision.rawValue, context: contexts.1), !extracted.isEmpty else { return result }
 
     var accent = extracted.max { $0.colorfulScore(targetSaturation: targetSaturation) < $1.colorfulScore(targetSaturation: targetSaturation) }
     if adjustAccent, let current = accent {
@@ -60,6 +72,10 @@ public enum KeyColorExtraction {
 
   /// `NSImage.averageColor(croppedToTop200:rounded:)`.
   public static func averageColor(of image: CGImage, croppedToTop200: Bool = false, rounded: Bool = false) -> RGBA? {
+    averageColor(of: image, croppedToTop200: croppedToTop200, rounded: rounded, context: averageContext)
+  }
+
+  private static func averageColor(of image: CGImage, croppedToTop200: Bool = false, rounded: Bool, context: CIContext) -> RGBA? {
     guard var input = downscaled(CIImage(cgImage: image)) else { return nil }
     if croppedToTop200 {
       input = input.cropped(to: CGRect(x: input.extent.origin.x, y: input.extent.height - 200, width: input.extent.width, height: 200))
@@ -69,13 +85,17 @@ public enum KeyColorExtraction {
           let output = filter.outputImage else { return nil }
 
     var bitmap = [UInt8](repeating: 0, count: 4)
-    averageContext.render(output, toBitmap: &bitmap, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+    context.render(output, toBitmap: &bitmap, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
     let color = RGBA(bitmap)
     return rounded ? color.roundedToHPLuv() : color
   }
 
   /// `NSImage.extractKeyNSColors(number:rounded:)`: `count` k-means cluster colours.
   public static func keyColors(of image: CGImage, count: Int, rounded: Bool = false) -> [RGBA]? {
+    keyColors(of: image, count: count, rounded: rounded, context: keyColorsContext)
+  }
+
+  private static func keyColors(of image: CGImage, count: Int, rounded: Bool = false, context: CIContext?) -> [RGBA]? {
     guard let input = downscaled(CIImage(cgImage: image)),
           let filter = CIFilter(name: "CIKMeans") else { return nil }
     filter.setValue(input, forKey: kCIInputImageKey)
@@ -83,7 +103,7 @@ public enum KeyColorExtraction {
     filter.setValue(CIVector(cgRect: input.extent), forKey: kCIInputExtentKey)
     filter.setValue(3, forKey: "inputPasses")
     filter.setValue(false, forKey: "inputPerceptual")
-    guard let raw = filter.outputImage, let context = keyColorsContext else { return nil }
+    guard let raw = filter.outputImage, let context else { return nil }
     let output = raw.settingAlphaOne(in: raw.extent)
 
     var colors: [RGBA] = []
@@ -94,6 +114,17 @@ public enum KeyColorExtraction {
       colors.append(rounded ? color.roundedToHPLuv() : color)
     }
     return colors
+  }
+
+  /// `averageContext`'s options on the software renderer.
+  private static func softwareAverageContext() -> CIContext {
+    CIContext(options: [.workingColorSpace: NSNull(), .useSoftwareRenderer: true, .cacheIntermediates: false])
+  }
+
+  /// `keyColorsContext`'s options on the software renderer.
+  private static func softwareKeyColorsContext() -> CIContext? {
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+    return CIContext(options: [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace, .useSoftwareRenderer: true, .cacheIntermediates: false])
   }
 
   private static func downscaled(_ image: CIImage) -> CIImage? {

@@ -29,4 +29,17 @@ final class KeyColorExtractionTests: XCTestCase {
     XCTAssertNotNil(colors.neutral)
     XCTAssertNotNil(colors.neutralDark)
   }
+
+  /// The scoped software renderer (new-page wallpaper: no GPU caches outlive the call) gives the shared contexts' colours.
+  func testScopedSoftwareRendererGivesTheSameColours() {
+    let shared = KeyColorExtraction.colors(of: makeImage())
+    let software = KeyColorExtraction.colors(of: makeImage(), renderer: .scopedSoftware)
+    for (a, b) in [(shared.average, software.average), (shared.accent, software.accent), (shared.neutral, software.neutral),
+                   (shared.neutralDark, software.neutralDark)] {
+      guard let a, let b else { XCTAssertTrue(a == nil && b == nil); continue }
+      XCTAssertEqual(a.r, b.r, accuracy: 1.5 / 255)
+      XCTAssertEqual(a.g, b.g, accuracy: 1.5 / 255)
+      XCTAssertEqual(a.b, b.b, accuracy: 1.5 / 255)
+    }
+  }
 }
