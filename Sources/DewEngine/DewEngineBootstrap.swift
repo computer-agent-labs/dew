@@ -66,6 +66,9 @@ public enum DewEngineBootstrap {
     return CEFBrowserEngine(core: core)
   }
 
+  /// Why the engine last refused a capture kind on macOS-permission grounds in automation (nil if never).
+  @MainActor public static var lastSystemMediaDenial: String? { CEFMediaCaptureRequest.lastSystemMediaDenial }
+
   /// macOS privacy status for the app's microphone / camera ("authorized", "denied", "notDetermined", "restricted").
   @MainActor public static func systemMediaPermissions() -> [String: String] {
     func name(_ s: AVAuthorizationStatus) -> String {

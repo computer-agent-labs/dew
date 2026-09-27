@@ -236,11 +236,59 @@ const char kMediaObserver[] = R"JS((function (report) {
       if (playing && !el.muted && el.volume > 0) audible = true;
       if (el.tagName === 'VIDEO' && el.readyState > 0 && playing && !el.disablePictureInPicture) video = true;
     }
+    if (webAudioAudible) audible = true;
     const pip = !!document.pictureInPictureElement;
     const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0');
     if (bits !== last) { last = bits; report(bits); }
   };
   const schedule = () => { if (!pending) { pending = true; setTimeout(compute, 50); } };
+  // Web Audio: tap every node connected to a context's destination with an analyser (not connected onward, so it
+  // changes nothing audible) and poll the output level while a context runs — like Chrome's audible indicator,
+  // which follows actual output power, not merely a running context.
+  let webAudioAudible = false, poll = 0;
+  const taps = [];  // {ctx, analyser}: WeakRefs
+  const buf = new Float32Array(256);
+  const measure = () => {
+    let any = false, live = 0;
+    for (let i = taps.length - 1; i >= 0; i--) {
+      const t = taps[i], ctx = t.ctx.deref(), analyser = t.analyser.deref();
+      if (!ctx || !analyser || ctx.state === 'closed') { taps.splice(i, 1); continue; }
+      live++;
+      if (ctx.state !== 'running') continue;
+      analyser.getFloatTimeDomainData(buf);
+      let peak = 0;
+      for (let j = 0; j < buf.length; j++) { const v = Math.abs(buf[j]); if (v > peak) peak = v; }
+      if (peak > 0.001) any = true;
+    }
+    if (any !== webAudioAudible) { webAudioAudible = any; schedule(); }
+    if (!live) { clearInterval(poll); poll = 0; }
+  };
+  try {
+    const AN = window.AudioNode, AD = window.AudioDestinationNode;
+    if (AN && AD && !AN.prototype.connect.__dewTap) {
+      const connect = AN.prototype.connect;
+      const tapped = new WeakMap();
+      const wrapped = function (dest, ...rest) {
+        const r = connect.call(this, dest, ...rest);
+        try {
+          if (dest instanceof AD && dest.context && dest.context.createAnalyser) {
+            const ctx = dest.context;
+            let a = tapped.get(ctx);
+            if (!a) {
+              a = ctx.createAnalyser(); a.fftSize = 256;
+              tapped.set(ctx, a);
+              taps.push({ ctx: new WeakRef(ctx), analyser: new WeakRef(a) });  // never keeps a context alive
+              if (!poll) poll = setInterval(measure, 400);
+            }
+            connect.call(this, a);
+          }
+        } catch (e) {}
+        return r;
+      };
+      wrapped.__dewTap = true;
+      Object.defineProperty(AN.prototype, 'connect', { value: wrapped, configurable: true, writable: true });
+    }
+  } catch (e) {}
   const onEvent = e => { if (e.target instanceof HTMLMediaElement) known.add(e.target); schedule(); };
   for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata',
                    'enterpictureinpicture', 'leavepictureinpicture']) {

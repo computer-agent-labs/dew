@@ -23,6 +23,12 @@ extension SelfTestRunner {
   }
 
   // Captures are colour-managed (display profile), so compare dominant channels rather than exact values.
+  /// Microphone capture needs this build's macOS permission (CoreAudio input); without it the engine refuses the mic.
+  var micBlocked: Bool { DewEngineBootstrap.systemMediaPermissions()["microphone"] != "authorized" }
+  func micCheck(_ name: String, _ ok: Bool, _ detail: String) {
+    if micBlocked { envBlocked(name, "macOS microphone permission for this build: \(DewEngineBootstrap.systemMediaPermissions()["microphone"] ?? "?") — \(detail)") } else { check(name, ok, detail) }
+  }
+
   func isBlue(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.blueComponent > c.redComponent + 0.3 && c.blueComponent > c.greenComponent + 0.2 }
   func isGreen(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.greenComponent > c.redComponent + 0.25 && c.greenComponent > c.blueComponent + 0.15 }
 
@@ -253,6 +259,24 @@ extension SelfTestRunner {
     }
     check("find-ordinals", first == 1 && ordinals == [2, 3, 2], "first=\(first ?? -1) next,next,prev=\(ordinals)")
     f.handle.stopFinding(clearSelection: true)
+    // Rapid title changes: every one reaches the delegate, the last one sticks (visible and background tabs).
+    f.handle.load(fixture("title-change.html"))
+    let t5 = await waitUntil(5) { f.handle.state.title == "Title 5" }
+    let bg = harness.newTab(url: fixture("title-change.html?bg=1"), select: false)
+    let bg5 = await waitUntil(10) { bg.handle.state.title == "Title 5" }
+    check("title-changes-delivered", t5 && bg5, "visible=\(f.handle.state.title) background=\(bg.handle.state.title)")
+    bg.handle.close(force: true)
+    harness.selectTab(f)
+    // Web Audio output (oscillator → destination) sets isAudible like media elements do.
+    f.handle.load(fixture("webaudio.html"))
+    _ = await waitLoaded(f.handle)
+    let osc = await eval(f.handle, "startOsc()", gesture: true)
+    let webAudible = await waitUntil(4) { f.handle.state.isAudible }
+    _ = await eval(f.handle, "stopOsc()")
+    let webSilent = await waitUntil(4) { !f.handle.state.isAudible }
+    check("webaudio-audible", webAudible && webSilent, "start=\(osc ?? "nil") audible=\(webAudible) clearedAfterStop=\(webSilent)")
+    f.handle.load(fixture("find.html"))
+    _ = await waitLoaded(f.handle)
     // Same-document navigations update state.url / title.
     _ = await eval(f.handle, "history.pushState({n: 1}, '', '?pushed=1'); document.title = 'pushed title'; true")
     let pushed = await waitUntil(3) { f.handle.state.url?.query == "pushed=1" && f.handle.state.title == "pushed title" }
@@ -422,8 +446,8 @@ extension SelfTestRunner {
     _ = await eval(t.handle, "stopCam()")
     let cam = await eval(t.handle, "cam(true, true)", gesture: true)
     let capturing = await waitUntil(4) { t.handle.state.isCapturingCamera && t.handle.state.isCapturingMicrophone }
-    check("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
-    check("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
+    micCheck("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
+    micCheck("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
     _ = await eval(t.handle, "stopCam()")
     harness.mediaHandler = { r in r.respond(allowed: [], remember: false) }
     let denied = await eval(t.handle, "cam(true, false)", gesture: true)
@@ -606,13 +630,13 @@ extension SelfTestRunner {
     check("canvas-2d-filter", (c2d ?? "").hasPrefix("\"ok:"), "c2d=\(c2d ?? "nil")")
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
     let rtc = await eval(t.handle, "loopback()", gesture: true)
-    check("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
+    micCheck("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
     // Calls keep running while the tab is hidden.
     let other = harness.newTab(url: fixture("basic.html"))
     _ = await waitLoaded(other.handle)
     let hiddenFrames = await eval(t.handle, "(async () => { const a = await pcs[1].getStats(); let f0 = 0; a.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') f0 = s.framesDecoded; }); await new Promise(r => setTimeout(r, 1500)); const b = await pcs[1].getStats(); let f1 = 0; b.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') f1 = s.framesDecoded; }); return (document.visibilityState) + ':' + (f1 - f0); })()")
     let parts = (hiddenFrames ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: ":")
-    check("call-continues-hidden", parts.count == 2 && parts[0] == "hidden" && (Int(parts[1]) ?? 0) > 5, "hidden stats=\(hiddenFrames ?? "nil")")
+    micCheck("call-continues-hidden", parts.count == 2 && parts[0] == "hidden" && (Int(parts[1]) ?? 0) > 5, "hidden stats=\(hiddenFrames ?? "nil")")
     harness.mediaHandler = nil
   }
 }

@@ -120,6 +120,7 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   var kinds: Set<MediaCaptureKind> { Self.kinds(core.mediaKinds) }
   /// Chromium's fake capture devices (tests) never need the macOS permission.
   static var usesFakeDevices = false
+  static var lastSystemMediaDenial: String?
 
   /// The site is allowed by Dew; macOS must allow the app too. Chromium's audio service queries CoreAudio's input
   /// device as soon as capture starts, and that call blocks until the user answers the system microphone prompt
@@ -131,7 +132,18 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
     if allowed.contains(.microphone) { k.insert(.microphone) }
     if allowed.contains(.screenVideo) { k.insert(.screenVideo) }
     if allowed.contains(.screenAudio) { k.insert(.screenAudio) }
-    if Self.usesFakeDevices || (!k.contains(.microphone) && !k.contains(.camera)) {
+    if Self.usesFakeDevices {
+      // Automation: Chromium's fake audio capture still opens CoreAudio's input device, which blocks until macOS
+      // microphone permission is decided for this build. Fail fast instead of hanging: the microphone is refused
+      // (NotAllowedError) and the reason is recorded (DewEngineBootstrap.lastSystemMediaDenial).
+      if k.contains(.microphone), AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+        k.remove(.microphone)
+        Self.lastSystemMediaDenial = "microphone: macOS permission for this build is not granted (automation; CoreAudio input would block)"
+      }
+      core.respondMediaAllowed(k, remember: remember)
+      return
+    }
+    if !k.contains(.microphone) && !k.contains(.camera) {
       core.respondMediaAllowed(k, remember: remember)
       return
     }
