@@ -147,23 +147,32 @@ actor WallpaperCache {
     guard let url = DailyWallpaper.pick(from: DailyWallpaper.candidates(), on: date) else { return nil }
     if let decoded, decoded.url == url { return decoded }
     decoded = nil
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let index = CGImageSourceGetPrimaryImageIndex(source)
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-    let size = CGSize(width: (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0,
-                      height: (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0)
-    let longEdge = DailyWallpaper.decodeLongEdge(image: size, screens: screens, cap: Self.maxLongEdge)
-    var options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                    kCGImageSourceCreateThumbnailWithTransform: true,
-                                    kCGImageSourceShouldCacheImmediately: true]
-    if longEdge > 0 { options[kCGImageSourceThumbnailMaxPixelSize] = longEdge }
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { return nil }
+    guard let image = Self.decodeForScreens(url, screens: screens) else { return nil }
     let result = Decoded(url: url, image: image)
     decoded = result
     let colors = extracted?.url == url ? extracted?.colors : nil
     Self.latest.withLock { $0 = Ready(url: url, image: image, colors: colors) }
     return result
   }
+
+  /// `url` decoded through ImageIO's thumbnail path at the size `scaledToFill` can show on `screens` (capped at
+  /// `maxLongEdge`), not a full decode. Also used by onboarding's wallpaper.
+  nonisolated static func decodeForScreens(_ url: URL, screens: [CGSize]) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let index = CGImageSourceGetPrimaryImageIndex(source)
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+    let size = CGSize(width: (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0,
+                      height: (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0)
+    let longEdge = DailyWallpaper.decodeLongEdge(image: size, screens: screens, cap: maxLongEdge)
+    var options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                    kCGImageSourceCreateThumbnailWithTransform: true,
+                                    kCGImageSourceShouldCacheImmediately: true]
+    if longEdge > 0 { options[kCGImageSourceThumbnailMaxPixelSize] = longEdge }
+    return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
+  }
+
+  /// Pixel sizes of the attached screens (the decode target).
+  @MainActor static var screenSizes: [CGSize] { screenPixelSizes() }
 
   private func extract(_ decoded: Decoded) -> WallpaperColors {
     if let extracted, extracted.url == decoded.url { return extracted.colors }

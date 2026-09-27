@@ -159,9 +159,12 @@ final class OnboardingSystem {
       wallpaperIndex = (day - 1) % wallpaperCandidates.count
     }
     let url = wallpaperCandidates[wallpaperIndex]
+    let screens = WallpaperCache.screenSizes
+    // Display-size decode + one-off software extraction (like the new-page wallpaper): a full-resolution decode and the
+    // shared Metal contexts kept hundreds of MB in the main process until quit.
     let loaded = await Task.detached(priority: .userInitiated) { () -> (CGImage, WallpaperColors)? in
-      guard let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-      return (image, KeyColorExtraction.colors(of: image))
+      guard let image = WallpaperCache.decodeForScreens(url, screens: screens) else { return nil }
+      return (image, KeyColorExtraction.colors(of: image, renderer: .scopedSoftware))
     }.value
     guard let loaded else { return }
     wallpaper = loaded.0
@@ -178,6 +181,6 @@ final class OnboardingSystem {
   /// Snapshots: a fixed background.
   func setWallpaper(_ image: CGImage?) {
     wallpaper = image
-    wallpaperColors = image.map { KeyColorExtraction.colors(of: $0) }
+    wallpaperColors = image.map { KeyColorExtraction.colors(of: $0, renderer: .scopedSoftware) }
   }
 }
