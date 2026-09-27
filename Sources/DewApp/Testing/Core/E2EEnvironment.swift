@@ -13,8 +13,19 @@ final class E2EEnvironment {
   private(set) var ghostKeyDetails: [String] = []
   /// Times the app stopped being active, with the app that took over (another agent's app, SecurityAgent, …).
   private(set) var focusLosses: [(time: Date, frontmost: String)] = []
+  /// Same losses on the monotonic clock, with the time the app became active again (nil while still inactive).
+  private(set) var focusIntervals: [FocusInterval] = []
+  /// Monotonic times the per-step foreground guard let a step run while the app was inactive (`--e2e-allow-inactive`).
+  private(set) var inactiveGuardRuns: [UInt64] = []
   private var observer: NSObjectProtocol?
   private var resignObserver: NSObjectProtocol?
+  private var activeObserver: NSObjectProtocol?
+
+  struct FocusInterval {
+    var startNs: UInt64
+    var endNs: UInt64?
+    var frontmost: String
+  }
 
   init() {
     observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
@@ -25,14 +36,27 @@ final class E2EEnvironment {
     resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.appResigned() }
     }
+    activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.appBecameActive() }
+    }
   }
 
   private func appResigned() {
     // The frontmost app is updated asynchronously; sample it shortly after.
     let when = Date()
+    let index = focusIntervals.count
+    focusIntervals.append(FocusInterval(startNs: e2eNowNs(), endNs: nil, frontmost: "?"))
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-      MainActor.assumeIsolated { self.focusLosses.append((when, self.frontmostAppDescription)) }
+      MainActor.assumeIsolated {
+        let front = self.frontmostAppDescription
+        self.focusLosses.append((when, front))
+        if self.focusIntervals.indices.contains(index) { self.focusIntervals[index].frontmost = front }
+      }
     }
+  }
+
+  private func appBecameActive() {
+    if let last = focusIntervals.indices.last, focusIntervals[last].endNs == nil { focusIntervals[last].endNs = e2eNowNs() }
   }
 
   func registerOwnWindow(_ window: NSWindow) { knownWindows.insert(ObjectIdentifier(window)) }
@@ -109,6 +133,7 @@ final class E2EEnvironment {
     if allowInactive, window.isVisible {
       if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
       ranInactive += 1
+      inactiveGuardRuns.append(e2eNowNs())
       return
     }
     if let key = NSApp.keyWindow, isEngineOwned(key) {

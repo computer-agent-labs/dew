@@ -239,6 +239,42 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(ms < 1000, "returned promptly", "\(ms) ms")
       }
 
+      s.test("runner: a failure is ENV only when its step needed the foreground and focus was lost around it") { ctx in
+        let steps = [E2EStepRecord(name: "type", startMs: 1000, durationMs: 500, passed: true),
+                     E2EStepRecord(name: "check", startMs: 2000, durationMs: 400, passed: false)]
+        func failure(at ms: Double, active: Bool? = true) -> [E2EAssertion] {
+          [E2EAssertion(description: "x", passed: false, detail: nil, atMs: ms, appActive: active)]
+        }
+        let typing: [(atMs: Double, keyboard: Bool)] = [(1100, true), (1150, true)]
+        let clickInCheck: [(atMs: Double, keyboard: Bool)] = [(2100, false)]
+        let lossDuringTyping = [(startMs: 1200.0, endMs: 1400.0, ongoing: false, frontmost: "Other")]
+        let lossDuringCheck = [(startMs: 2200.0, endMs: 2300.0, ongoing: false, frontmost: "Other")]
+
+        // Focus lost in an earlier step; the failing step sent no input → a real failure.
+        let a = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                             inputs: typing, inactiveGuardRuns: [], focusLosses: lossDuringTyping)
+        ctx.expect(!a.neededForeground && !(a.neededForeground && a.focusLost), "earlier focus loss doesn't excuse a later step", a.verdict)
+        ctx.expectEqual(a.step, "check", "failing step found")
+        // The failing step clicked and focus was lost inside it → ENV.
+        let b = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                             inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: lossDuringCheck)
+        ctx.expect(b.neededForeground && b.focusLost, "input + focus loss in the failing step → ENV", b.verdict)
+        ctx.expect(b.verdict.hasPrefix("env-blocked"), "verdict says env-blocked", b.verdict)
+        // Input but no focus loss → a real failure.
+        let c = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                             inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: [])
+        ctx.expect(c.neededForeground && !c.focusLost, "input without focus loss stays a failure", c.verdict)
+        // The guard let the step run while inactive → needed + lost.
+        let d = E2EFocusAttribution.evaluate(assertions: failure(at: 2300, active: false), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                             inputs: [], inactiveGuardRuns: [2010], focusLosses: [])
+        ctx.expect(d.neededForeground && d.focusLost, "inactive guard pass in the failing step → ENV", d.verdict)
+        // A timeout inside a step that never finished: the open step is the window.
+        let e = E2EFocusAttribution.evaluate(assertions: [], steps: steps, openStep: ("wait", 2500), fallbackFailureMs: 9000,
+                                             inputs: [(2600, true)], inactiveGuardRuns: [], focusLosses: [(8000, 8500, false, "Other")])
+        ctx.expectEqual(e.step, "wait", "timeout attributed to the open step")
+        ctx.expect(e.neededForeground && e.focusLost, "timeout: input in the step + focus loss within it → ENV", e.verdict)
+      }
+
       s.test("engine kit: browser + probe round-trip (mock or real engine)", requires: [.foreground]) { ctx in
         let url = ctx.fixtures?.url("/nav/a.html") ?? URL(string: "https://example.invalid/a")!
         let b = try await ctx.openBrowser(url, waitForLoad: !ctx.runner.engineIsMock)

@@ -19,9 +19,15 @@ enum E2EInput {
   static var delivery: Delivery = .post
   /// Count of events injected (for diagnostics).
   static private(set) var injected = 0
+  /// Recent injected events (monotonic time, keyboard or not): the runner uses them to tell whether a failing step
+  /// depended on the foreground (key / mouse input needs the app active and the window key).
+  static private(set) var dispatchLog: [(ns: UInt64, keyboard: Bool)] = []
 
   static func dispatch(_ event: NSEvent, via: Delivery? = nil) {
     injected += 1
+    let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(event.type)
+    dispatchLog.append((e2eNowNs(), keyboard))
+    if dispatchLog.count > 20_000 { dispatchLog.removeFirst(10_000) }
     switch via ?? delivery {
     case .post: NSApp.postEvent(event, atStart: false)
     case .send: NSApp.sendEvent(event)

@@ -68,6 +68,7 @@ struct ExtensionsManagerView: View {
         }
         .buttonStyle(.basic)
         .padding(.bottom, 4)
+        .e2eFrame("extensions.back")
         Spacer()
         if storeMode {
           Menu {
@@ -99,6 +100,7 @@ struct ExtensionsManagerView: View {
           .buttonStyle(.plain)
           .font(.title2)
           .cmdHover { hoveringInfo = $0 }
+          .e2eFrame("extensions.info.toggle")
         }
       }
       .lineLimit(2)
@@ -135,6 +137,7 @@ struct ExtensionsManagerView: View {
             .smoothCornerRadius(5)
         }
         .buttonStyle(.plain)
+        .e2eFrame("extensions.info.gotIt")
       }
       .frame(maxHeight: 15)
       .padding(.trailing, -10)
@@ -143,6 +146,7 @@ struct ExtensionsManagerView: View {
     .padding(.vertical, 20)
     .background(ZStack { theme.background; Color.information.opacity(0.1) })
     .smoothCornerRadius(8)
+    .e2eFrame("extensions.info")
   }
 
   private func infoRow(_ emoji: String, _ title: String, _ text: String) -> some View {
@@ -227,6 +231,7 @@ struct ExtensionsManagerView: View {
       }
     }
     .frame(minHeight: 60)
+    .e2eFrame("extension.section.\(target)")
     .background(color.opacity(over || (isEmpty && tintWhenIdle) ? 0.1 : 0))
     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(color, lineWidth: dragging && over ? 4 : 0))
     .smoothCornerRadius(5)
@@ -345,9 +350,11 @@ struct ExtensionManagerTile: View {
         }
         .buttonStyle(.plain)
         .cmdHover { pinHovered = $0 }
+        .e2eFrame("extension.tile.pin.\(info.id)")
         .padding(10)
       }
     }
+    .e2eFrame("extension.tile.\(info.id)")
     .contextMenu { ExtensionTileMenu(system: system, info: info, scope: scope, workspaceID: workspaceID) }
   }
 }

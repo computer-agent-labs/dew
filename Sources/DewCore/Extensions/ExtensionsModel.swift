@@ -204,6 +204,13 @@ public final class ExtensionsModel {
     save()
   }
 
+  /// Replaces every activation / pin / default setting at once (E2E state restore, settings import). Call
+  /// `syncChromeEnabledState(for:)` afterwards.
+  public func replaceSettings(_ newValue: ExtensionSettings) {
+    settings = newValue
+    save()
+  }
+
   /// Removes a deleted workspace's lists.
   public func workspaceDeleted(_ workspace: UUID) {
     settings.workspaceActiveIDs[key(workspace)] = nil
