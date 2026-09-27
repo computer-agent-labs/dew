@@ -152,6 +152,11 @@ public enum DewEngineBootstrap {
     }
   }
 
+  /// Test hook: Chrome's New Tab pages opened within `seconds` are dropped like Web Store post-install tabs.
+  @MainActor public static func suppressPostInstallTabs(_ engine: any BrowserEngine, seconds: TimeInterval) {
+    (engine as? CEFBrowserEngine)?.core.suppressPostInstallTabs(for: seconds)
+  }
+
   /// Raw DevTools protocol call on a page (tests).
   @MainActor public static func devTools(_ handle: any BrowserHandle, method: String, params: String?) async -> (String?, String?) {
     guard let h = handle as? CEFBrowserHandle else { return (nil, "not a CEF handle") }

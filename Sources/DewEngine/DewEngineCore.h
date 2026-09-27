@@ -113,6 +113,9 @@ NS_SWIFT_UI_ACTOR
                           forTab:(DewBrowser*)tab
                       completion:(void (^)(DewBrowser* _Nullable popup, NSString* _Nullable error))completion;
 
+/// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently.
+- (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
+
 // MARK: Diagnostics
 - (NSDictionary<NSString*, id>*)debugInfo;
 - (NSArray<DewBrowser*>*)allBrowsers;

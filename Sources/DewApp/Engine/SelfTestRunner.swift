@@ -160,6 +160,8 @@ final class SelfTestRunner {
     case "extensions": await suiteExtensions()
     case "worlds": await suiteWorlds()
     case "hostloop": await suiteHostLoop()
+    case "chrometabs": await suiteChromeTabs()
+    case "chrometabs-multi": await suiteChromeTabsMulti()
     case "webstore": await suiteWebStore()
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()

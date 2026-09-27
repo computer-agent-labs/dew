@@ -104,7 +104,6 @@ class BrowserPipe {
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
-- (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
 - (nullable DewBrowser*)browserForCefIdentifier:(int)identifier;
@@ -151,6 +150,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser;
+/// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
+- (void)beginForeignWindowAdoption;
+/// YES when hosted by a CefBrowserView (our own tabs and their views-hosted popups); NO for Chrome-created ones.
+- (BOOL)isViewsHosted;
+- (void)popupChildReady:(DewBrowser*)child;
 
 @property(nonatomic, readonly) CefRefPtr<dew::Client> client;
 @property(nonatomic, readonly) CefRefPtr<CefBrowser> cefBrowser;

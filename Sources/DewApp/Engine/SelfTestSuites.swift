@@ -638,7 +638,13 @@ extension SelfTestRunner {
     check("canvas-2d-filter", (c2d ?? "").hasPrefix("\"ok:"), "c2d=\(c2d ?? "nil")")
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
     let rtc = await eval(t.handle, "loopback()", gesture: true)
-    micCheck("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
+    if !micBlocked, !(rtc ?? "").hasPrefix("\"ok:frames="), let dc = await eval(t.handle, Self.dataChannelLoopbackJS), dc != "\"ping\"" {
+      // Not even a data-channel-only loopback connects: host candidates are mDNS (.local), which needs macOS Local
+      // Network permission for this app identity — an environment block, not an engine failure.
+      envBlocked("webrtc-loopback", "a data-channel-only loopback doesn't connect either (\(dc)); macOS Local Network permission for this build? rtc=\(rtc ?? "nil")")
+    } else {
+      micCheck("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
+    }
     // Calls keep running while the tab is hidden.
     let other = harness.newTab(url: fixture("basic.html"))
     _ = await waitLoaded(other.handle)
@@ -1546,7 +1552,8 @@ final class ForeignWindowSampler {
     observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { n in
       let id = n.object.map { ObjectIdentifier($0 as AnyObject) }
       MainActor.assumeIsolated {
-        guard let id, let w = NSApp.windows.first(where: { ObjectIdentifier($0) == id }), !self.exclude.contains(where: { $0 === w }) else { return }
+        guard let id, let w = NSApp.windows.first(where: { ObjectIdentifier($0) == id }), !self.exclude.contains(where: { $0 === w }),
+              w.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(w) else { return }  // Chromium windows only
         self.note("became key: \(w.className)")
       }
     })
@@ -1699,4 +1706,262 @@ extension SelfTestRunner {
     if tAttach == nil, handle.view.window != nil { tAttach = ms }
     if tShown == nil, (DewEngineBootstrap.diagnostics(handle)["ghostWindowVisible"] as? Bool) == true { tShown = ms }
   }
+}
+
+// MARK: chrometabs — tabs and windows Chrome creates itself
+
+extension SelfTestRunner {
+  var tabsProbeExtensionURL: URL { EngineHarness.fixturesRoot(harness.options).appendingPathComponent("tabs-probe") }
+
+  /// The tabs-probe extension (loaded with --load-extension or unpacked here) and its control page in a Dew tab.
+  func openTabsProbeControl() async -> (id: String, control: HarnessTab)? {
+    let ext = engine.extensions
+    var id = ext.installed.first(where: { $0.name == "Dew Tabs Probe" && $0.isEnabled })?.id
+    if id == nil {
+      do { id = try await ext.loadUnpacked(at: tabsProbeExtensionURL) } catch { notes.append("tabs-probe loadUnpacked: \(error)") }
+    }
+    guard let id, let url = URL(string: "chrome-extension://\(id)/control.html") else { return nil }
+    let control = harness.newTab(url: url)
+    _ = await waitLoaded(control.handle)
+    let ready = await evalWait(control.handle, "typeof window.tabInfo", equals: "\"function\"", timeout: 5)
+    return ready == "\"function\"" ? (id, control) : nil
+  }
+
+  struct ChromeTabResult {
+    var handle: (any BrowserHandle)?
+    var tabID: Int?
+    var detail: [String] = []
+    var ok = true
+  }
+
+  /// Runs `create` (returns the new tab's Chrome id when the API reports it), then checks that Chrome's tab became
+  /// an adopted Dew browser: delivered to the app, loaded at `expect`, reparented, never visible/clickable/key
+  /// as a Chrome window, tabs.onCreated fired, and (for http pages) the content script's sender.tab.id matches.
+  func chromeTab(_ name: String, control: HarnessTab, expect: String, create: () async -> String?) async -> ChromeTabResult {
+    var r = ChromeTabResult()
+    let before = harness.unparented.count
+    let sampler = ForeignWindowSampler(exclude: [harness.window])
+    sampler.start()
+    let returned = await create()
+    r.tabID = returned.flatMap { Int($0) }
+    let adopted = await waitUntil(8) { self.harness.unparented.count > before }
+    guard adopted, let u = harness.unparented.last else {
+      sampler.stop()
+      r.ok = false
+      r.detail.append("not delivered to the app (returned \(returned ?? "nil"))")
+      return r
+    }
+    r.handle = u
+    _ = await waitLoaded(u, timeout: 10)
+    let loadedURL = await waitUntil(5) { (u.state.url?.absoluteString ?? "").contains(expect) }
+    let reparented = await waitUntil(3) { (DewEngineBootstrap.diagnostics(u)["reparented"] as? Bool) == true }
+    await sleepSeconds(0.3)
+    sampler.stop()
+    if !loadedURL { r.ok = false; r.detail.append("url=\(u.state.url?.absoluteString ?? "nil") (expected …\(expect))") }
+    if !reparented { r.ok = false; r.detail.append("not reparented") }
+    if !sampler.problems.isEmpty { r.ok = false; r.detail.append("chrome window: " + sampler.problems.prefix(3).joined(separator: "; ")) }
+    if harness.tab(for: u) == nil { r.ok = false; r.detail.append("no Dew tab") }
+    // Extension semantics.
+    let created = await evalWait(control.handle, "events.some(e => e.ev === 'created' && (e.url || '').includes(\(jsString(expect))))", equals: "true", timeout: 4)
+    if created != "true" { r.ok = false; r.detail.append("no tabs.onCreated") }
+    if r.tabID == nil, let found = await eval(control.handle, "(events.filter(e => e.ev === 'created' && (e.url || '').includes(\(jsString(expect)))).pop() || {}).id") {
+      r.tabID = Int(found)
+    }
+    if let id = r.tabID {
+      let info = await eval(control.handle, "tabInfo(\(id)).then(i => JSON.stringify(i))") ?? "nil"
+      r.detail.append("tab \(id) \(info.prefix(160))")
+      let inQuery = await eval(control.handle, "queryHas(\(id))")
+      if inQuery != "true" { r.ok = false; r.detail.append("tabs.query lacks \(id)") }
+      if expect.hasPrefix("http") || u.state.url?.scheme == "http" {
+        let hello = await evalWait(control.handle, "hellos.some(h => h.tabId === \(id))", equals: "true", timeout: 5)
+        if hello != "true" {
+          r.ok = false
+          r.detail.append("sender.tab.id mismatch: \(await eval(control.handle, "JSON.stringify(hellos.slice(-3))") ?? "nil")")
+        }
+      }
+    } else {
+      r.ok = false
+      r.detail.append("no tab id")
+    }
+    return r
+  }
+
+  func closeChromeTab(_ r: ChromeTabResult, control: HarnessTab) async -> Bool {
+    guard let u = r.handle else { return true }
+    u.close(force: true)
+    let closed = await waitUntil(5) { self.harness.closedIDs.contains(u.id) }
+    var removed = true
+    if let id = r.tabID {
+      removed = await evalWait(control.handle, "events.some(e => e.ev === 'removed' && e.id === \(id))", equals: "true", timeout: 4) == "true"
+    }
+    await sleepSeconds(0.5)  // Chrome closes the now-empty Chrome window
+    harness.selectTab(control)
+    return closed && removed
+  }
+
+  func jsString(_ s: String) -> String {
+    let data = try? JSONSerialization.data(withJSONObject: [s])
+    let arr = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+    return String(arr.dropFirst().dropLast())
+  }
+
+  /// One of each creation path, each closed before the next (a second tab into a still-open Chrome-created window
+  /// fails: see chrometabs-multi). Then links and popups inside a Chrome-created tab.
+  func suiteChromeTabs() async {
+    guard let (_, control) = await openTabsProbeControl() else {
+      check("tabs-probe-control", false, "tabs-probe extension / control page not available")
+      return
+    }
+    let page = fixture("basic2.html").absoluteString
+    let cases: [(String, String, String)] = [
+      ("tabs-create-active", "chrome.tabs.create({url: \(jsString(page + "?c=active")), active: true}).then(t => t.id)", "?c=active"),
+      ("tabs-create-background", "chrome.tabs.create({url: \(jsString(page + "?c=bg")), active: false}).then(t => t.id)", "?c=bg"),
+      ("tabs-create-windowId", "chrome.windows.getCurrent().then(w => chrome.tabs.create({url: \(jsString(page + "?c=win")), windowId: w.id})).then(t => t.id)", "?c=win"),
+      ("windows-create-normal", "chrome.windows.create({url: \(jsString(page + "?c=wnormal")), type: 'normal'}).then(w => w.tabs[0].id)", "?c=wnormal"),
+      ("windows-create-popup", "chrome.windows.create({url: \(jsString(page + "?c=wpopup")), type: 'popup', width: 520, height: 420}).then(w => w.tabs[0].id)", "?c=wpopup"),
+      ("open-options-page", "chrome.runtime.openOptionsPage().then(() => null)", "options.html"),
+    ]
+    for (name, js, expect) in cases {
+      let r = await chromeTab(name, control: control, expect: expect) { await self.eval(control.handle, js, gesture: true) }
+      let closed = await closeChromeTab(r, control: control)
+      check("chrometab-\(name)", r.ok && closed, (r.ok ? "adopted as a Dew tab, no Chrome window; " : "") + r.detail.joined(separator: " | ") + " closed=\(closed)")
+    }
+    // DevTools protocol Target.createTarget (page session of the control tab).
+    let cdpURL = page + "?c=cdp"
+    let rc = await chromeTab("cdp-create-target", control: control, expect: "?c=cdp") {
+      let (res, err) = await DewEngineBootstrap.devTools(control.handle, method: "Target.createTarget", params: "{\"url\":\(self.jsString(cdpURL))}")
+      if res == nil { self.notes.append("Target.createTarget: \(err ?? "?")") }
+      return nil
+    }
+    let rcClosed = await closeChromeTab(rc, control: control)
+    check("chrometab-cdp-create-target", rc.ok && rcClosed, rc.detail.joined(separator: " | ") + " closed=\(rcClosed)")
+
+    // Links and popups inside a Chrome-created tab behave like in a Dew tab.
+    let lr = await chromeTab("links", control: control, expect: "popups.html") {
+      await self.eval(control.handle, "chrome.tabs.create({url: \(self.jsString(self.fixture("popups.html").absoluteString))}).then(t => t.id)", gesture: true)
+    }
+    guard let u = lr.handle else {
+      check("chrometab-links-tab", false, lr.detail.joined(separator: " | "))
+      return
+    }
+    harness.selectTab(harness.tab(for: u) ?? control)
+    // Sized cross-origin OAuth popup: popup modal via the app, keeps window.opener, posts back, closes itself.
+    var sampler = ForeignWindowSampler(exclude: [harness.window])
+    sampler.start()
+    let before = harness.childOpens.count
+    let opened = await eval(u, "openAuth()", gesture: true)
+    let child = await waitUntil(6) { self.harness.childOpens.count > before }
+    let rec = harness.childOpens.last
+    let token = await evalWait(u, "oauthResult && (oauthResult.token + '|' + oauthResult.sourceIsPopup)", equals: "\"tok-42|true\"", timeout: 8)
+    var popupClosed = false
+    if let c = rec?.child { popupClosed = await waitUntil(6) { self.harness.closedIDs.contains(c.id) } }
+    sampler.stop()
+    check("chrometab-oauth-popup", opened == "true" && child && rec?.parent == u.id && rec?.disposition == .newPopup && rec?.features.width == 480
+            && token == "\"tok-42|true\"" && popupClosed && sampler.problems.isEmpty,
+          "open=\(opened ?? "nil") child=\(child) parent=\(rec.map { $0.parent == u.id } ?? false) disp=\(String(describing: rec?.disposition)) w=\(String(describing: rec?.features.width)) token=\(token ?? "nil") closed=\(popupClosed) chromeWindow=\(sampler.problems.prefix(3))")
+    // target=_blank → sub-page (new foreground tab child), reparented, no Chrome window.
+    sampler = ForeignWindowSampler(exclude: [harness.window])
+    sampler.start()
+    let before2 = harness.childOpens.count
+    _ = await eval(u, "document.getElementById('blank').click(); true", gesture: true)
+    let blank = await waitUntil(6) { self.harness.childOpens.count > before2 }
+    let brec = harness.childOpens.last
+    if let bc = brec?.child, blank { _ = await waitLoaded(bc) }
+    let bReparented = await waitUntil(3) { brec.map { (DewEngineBootstrap.diagnostics($0.child)["reparented"] as? Bool) == true } ?? false }
+    await sleepSeconds(0.3)
+    sampler.stop()
+    check("chrometab-target-blank", blank && brec?.parent == u.id && brec?.disposition == .newForegroundTab && brec?.child.state.url?.lastPathComponent == "basic2.html"
+            && bReparented && sampler.problems.isEmpty,
+          "child=\(blank) disp=\(String(describing: brec?.disposition)) url=\(brec?.child.state.url?.absoluteString ?? "nil") reparented=\(bReparented) chromeWindow=\(sampler.problems.prefix(3))")
+    brec?.child.close(force: true)
+    // Unsized window.open → new tab child.
+    harness.selectTab(harness.tab(for: u) ?? control)
+    sampler = ForeignWindowSampler(exclude: [harness.window])
+    sampler.start()
+    let before3 = harness.childOpens.count
+    _ = await eval(u, "!!window.open(location.origin + '/basic.html?unsized')", gesture: true)
+    let unsized = await waitUntil(6) { self.harness.childOpens.count > before3 }
+    let urec = harness.childOpens.last
+    if let uc = urec?.child, unsized { _ = await waitLoaded(uc) }
+    let uReparented = await waitUntil(3) { urec.map { (DewEngineBootstrap.diagnostics($0.child)["reparented"] as? Bool) == true } ?? false }
+    await sleepSeconds(0.3)
+    sampler.stop()
+    check("chrometab-window-open-unsized", unsized && urec?.parent == u.id && (urec?.child.state.url?.absoluteString ?? "").contains("unsized") && uReparented && sampler.problems.isEmpty,
+          "child=\(unsized) disp=\(String(describing: urec?.disposition)) url=\(urec?.child.state.url?.absoluteString ?? "nil") reparented=\(uReparented) chromeWindow=\(sampler.problems.prefix(3))")
+    urec?.child.close(force: true)
+    _ = await closeChromeTab(lr, control: control)
+    control.handle.close(force: true)
+  }
+
+  /// Several Chrome-created tabs alive at once (≥ 5 tabs.create, windows.create, CDP createTarget,
+  /// two NTP "post-install" tabs back to back). Crashes the browser process with an unpatched CEF 154 (a second tab
+  /// Chrome inserts into a Chrome window that already has one CHECK-fails in TabStripModel::IsTabSelected), so it
+  /// runs as its own suite.
+  func suiteChromeTabsMulti() async {
+    guard let (_, control) = await openTabsProbeControl() else {
+      check("tabs-probe-control", false, "tabs-probe extension / control page not available")
+      return
+    }
+    let page = fixture("basic2.html").absoluteString
+    var results: [String] = []
+    var handles: [any BrowserHandle] = []
+    var ok = true
+    for i in 0..<6 {
+      let variant = ["active: true", "active: false", "active: true, windowId: w.id", "active: false, windowId: w.id", "active: true", "active: true"][i]
+      let js = "chrome.windows.getCurrent().then(w => chrome.tabs.create({url: \(jsString(page + "?m=\(i)")), \(variant)})).then(t => t.id)"
+      progress("chrometabs-multi: tabs.create #\(i) (\(variant))")
+      let r = await chromeTab("multi-\(i)", control: control, expect: "?m=\(i)") { await self.eval(control.handle, js, gesture: true) }
+      ok = ok && r.ok
+      results.append("#\(i) \(r.ok ? "ok" : r.detail.joined(separator: " / "))")
+      if let h = r.handle { handles.append(h) }
+      harness.selectTab(control)
+      await sleepSeconds(1)
+    }
+    check("chrometabs-multi-tabs-create-6-alive", ok && handles.count == 6, results.joined(separator: " | "))
+    for (i, js) in ["chrome.windows.create({url: \(jsString(page + "?w=0"))}).then(w => w.tabs[0].id)",
+                    "chrome.windows.create({url: \(jsString(page + "?w=1")), type: 'popup', width: 500, height: 400}).then(w => w.tabs[0].id)"].enumerated() {
+      let r = await chromeTab("multi-window-\(i)", control: control, expect: "?w=\(i)") { await self.eval(control.handle, js, gesture: true) }
+      check("chrometabs-multi-windows-create-\(i)", r.ok, r.detail.joined(separator: " | "))
+      if let h = r.handle { handles.append(h) }
+      harness.selectTab(control)
+    }
+    for i in 0..<2 {
+      let url = page + "?cdp=\(i)"
+      let r = await chromeTab("multi-cdp-\(i)", control: control, expect: "?cdp=\(i)") {
+        _ = await DewEngineBootstrap.devTools(control.handle, method: "Target.createTarget", params: "{\"url\":\(self.jsString(url))}")
+        return nil
+      }
+      check("chrometabs-multi-cdp-create-target-\(i)", r.ok, r.detail.joined(separator: " | "))
+      if let h = r.handle { handles.append(h) }
+      harness.selectTab(control)
+    }
+    // Two Web Store post-install New Tab pages back to back: the engine drops them silently.
+    DewEngineBootstrap.suppressPostInstallTabs(engine, seconds: 5)
+    let before = harness.unparented.count
+    _ = await eval(control.handle, "Promise.all([chrome.tabs.create({}), chrome.tabs.create({})]).then(ts => ts.length)", gesture: true)
+    await sleepSeconds(2.5)
+    check("chrometabs-multi-two-post-install-tabs", harness.unparented.count == before, "delivered to the app: \(harness.unparented.count - before) (expected 0: both closed by the engine)")
+    for h in handles { h.close(force: true) }
+    control.handle.close(force: true)
+  }
+}
+
+extension SelfTestRunner {
+  /// Two RTCPeerConnections, data channel only (no media, no capture): "ping" when ICE connects over the host's
+  /// (mDNS) candidates, else "timeout:<ice>/<connection>" after 6 s.
+  static let dataChannelLoopbackJS = """
+  (async () => {
+    const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.onicecandidate = e => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => {}); };
+    b.onicecandidate = e => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+    const got = new Promise(r => { b.ondatachannel = e => { e.channel.onmessage = m => r(m.data); }; });
+    const ch = a.createDataChannel('probe');
+    ch.onopen = () => ch.send('ping');
+    await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+    const res = await Promise.race([got, new Promise(r => setTimeout(() => r('timeout:' + a.iceConnectionState + '/' + a.connectionState), 6000))]);
+    a.close(); b.close();
+    return res;
+  })()
+  """
 }
