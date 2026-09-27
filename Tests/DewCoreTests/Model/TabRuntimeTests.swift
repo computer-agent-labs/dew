@@ -10,6 +10,11 @@ final class TabRuntimeTests: XCTestCase {
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { popups.append((popup, source)) }
     func popupDidClose(_ popup: any BrowserHandle) { closedPopups.append(popup) }
     func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { dialogs.append(jsDialog); return true }
+    var subpageAsks: [(source: BrowserTab, decide: @MainActor (Bool) -> Void)] = []
+    func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
+      subpageAsks.append((source, decide))
+      return true
+    }
   }
 
   var engine: MockBrowserEngine!
@@ -82,6 +87,55 @@ final class TabRuntimeTests: XCTestCase {
     await nextTurn()
     XCTAssertEqual(ws.tabs.count, 2)
     XCTAssertTrue(ws.primaryTab === source, "background child doesn't steal focus")
+  }
+
+  // MARK: Links in a popped-out page ("Open subpage?", old openSubpagePopOutTab)
+
+  func testLinkInMiniWindowAsksAndOpensTheSubpageKeepingTheBrowser() async {
+    let source = openTab("https://a.com")
+    source.liveState.miniWindowID = UUID()
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newBackgroundTab)
+    await nextTurn()
+    XCTAssertEqual(host.subpageAsks.count, 1, "a ⌘-click in a mini-window asks first")
+    XCTAssertTrue(host.subpageAsks.first?.source === source)
+    XCTAssertEqual(ws.tabs.count, 1, "nothing opens before the answer")
+    XCTAssertEqual(runtime.pendingSubpageCount, 1)
+    source.liveState.miniWindowID = nil   // the host returns the mini-window before answering yes
+    host.subpageAsks[0].decide(true)
+    XCTAssertEqual(ws.tabs.count, 2)
+    let child = ws.tabs[1]
+    XCTAssertTrue(child.parent === source, "opened as a sub-page of the popped-out page")
+    XCTAssertTrue(ws.primaryTab === child, "switched to, even for a ⌘-click")
+    XCTAssertTrue(child.liveState.hasBrowser, "Chromium's child browser is kept (window.opener survives)")
+    XCTAssertTrue(child.liveState.opener === source)
+    XCTAssertEqual(child.url?.host(), "b.com")
+    XCTAssertEqual(runtime.pendingSubpageCount, 0)
+  }
+
+  func testLinkInMiniWindowCancelledClosesTheChild() async {
+    let source = openTab("https://a.com")
+    source.liveState.miniWindowID = UUID()
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await nextTurn()
+    XCTAssertEqual(host.subpageAsks.count, 1, "target=_blank in a mini-window asks first")
+    let child = engine.browsers.values.first { $0.state.url?.host() == "b.com" }
+    XCTAssertNotNil(child)
+    host.subpageAsks[0].decide(false)
+    XCTAssertEqual(ws.tabs.count, 1)
+    XCTAssertEqual(child?.isClosed, true, "the engine-created child is closed")
+    XCTAssertEqual(runtime.pendingSubpageCount, 0)
+  }
+
+  func testShiftClickAndPopupsInMiniWindowDoNotAsk() async {
+    let source = openTab("https://a.com")
+    source.liveState.miniWindowID = UUID()
+    mock(source).simulateWindowOpen(url: URL(string: "https://d.com")!, disposition: .newWindow)
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    XCTAssertTrue(host.subpageAsks.isEmpty)
+    XCTAssertEqual(ws.tabs.count, 2, "⇧-click opens in the other pane as usual")
+    XCTAssertEqual(host.popups.count, 1)
   }
 
   func testShiftClickOpensInTheOtherPane() async {

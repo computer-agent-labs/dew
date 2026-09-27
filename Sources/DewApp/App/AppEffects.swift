@@ -212,6 +212,28 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     PictureInPictureWindowController.show(browser)
   }
 
+  /// Asked in the mini-window when it is the key window. Yes: the mini-window closes (the
+  /// page stays in the sidebar, not switched to), the subpage opens as its switched-to child, and the main window
+  /// becomes key.
+  func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
+    let tabID = source.id
+    guard let window = miniWindows.window(for: tabID), window.isKeyWindow, let prompt = miniWindows.prompt(for: tabID) else { return false }
+    prompt.ask(ConfirmationRequest(
+      title: "Open subpage?", message: "Minimize this mini-window to open link", icon: "pip.exit", flipsIcon: true,
+      buttons: [
+        .init(title: "Close popout & open subpage", style: .main) { [weak prompt] in prompt?.answer(true) },
+        .init(title: "Cancel", style: .cancel) { [weak prompt] in prompt?.answer(false) },
+      ])) { [weak self, weak source] open in
+      if let self, let source { self.app.runtime.browser(for: source)?.setIgnoresMouseMoves(false) }
+      guard open, let self else { decide(false); return }
+      self.miniWindows.close(tabID: tabID)
+      decide(true)
+      self.app.mainWindow?.makeKeyAndOrderFront(nil)
+    }
+    app.runtime.browser(for: source)?.setIgnoresMouseMoves(true)   // no hover effects under the scrim
+    return true
+  }
+
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool {
     guard jsDialog.kind != .beforeUnload else { return false }
     app.modals.present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()))

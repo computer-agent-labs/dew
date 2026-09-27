@@ -41,12 +41,45 @@ final class MiniWindowRegistry {
   func tabID(for window: NSWindow) -> UUID? {
     controllers.first { $0.value.window === window }?.key
   }
+
+  func window(for tabID: UUID) -> NSWindow? { controllers[tabID]?.window }
+
+  /// The question shown over the page of `tabID`'s mini-window, if it is open.
+  func prompt(for tabID: UUID) -> MiniWindowPrompt? { controllers[tabID]?.prompt }
+
+  /// A mini-window is asking something (keyboard commands stand down, like for the main window's modals).
+  var isPrompting: Bool { controllers.values.contains { $0.prompt.request != nil } }
+}
+
+/// A confirmation shown inside a mini-window, over its page (the key mini-window shows the
+/// alerts whose `canShowInMiniWindow` holds — "Open subpage?" among them — over a 10% black scrim; a click on the
+/// scrim dismisses). Answered exactly once: a button, Esc / Return, a click on the scrim, a newer question, or the
+/// window closing (no).
+@MainActor
+@Observable
+final class MiniWindowPrompt {
+  private(set) var request: ConfirmationRequest?
+  @ObservationIgnored private var onAnswer: (@MainActor (Bool) -> Void)?
+
+  func ask(_ request: ConfirmationRequest, onAnswer: @escaping @MainActor (Bool) -> Void) {
+    answer(false)
+    self.request = request
+    self.onAnswer = onAnswer
+  }
+
+  func answer(_ yes: Bool) {
+    guard let onAnswer else { return }
+    self.onAnswer = nil
+    request = nil
+    onAnswer(yes)
+  }
 }
 
 @MainActor
 final class MiniWindowController: NSWindowController, NSWindowDelegate {
   let id: UUID
   weak var tab: BrowserTab?
+  let prompt = MiniWindowPrompt()
   private let onClose: () -> Void
   private unowned let app: AppState
 
@@ -72,7 +105,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     window.keyEventFallback = { [weak app] event in app?.commandSystem?.monitor.handleWindowKeyEvent(event) ?? event }
     super.init(window: window)
     window.delegate = self
-    let root = MiniWindowRootView(tab: tab, close: { [weak self] in self?.close() },
+    let root = MiniWindowRootView(tab: tab, prompt: prompt, close: { [weak self] in self?.close() },
                                   setFullScreen: { [weak window] on in
                                     guard let window, window.styleMask.contains(.fullScreen) != on else { return }
                                     window.toggleFullScreen(nil)
@@ -92,7 +125,10 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func windowWillClose(_ notification: Notification) { onClose() }
+  func windowWillClose(_ notification: Notification) {
+    prompt.answer(false)
+    onClose()
+  }
 
   /// Leaving window full screen also takes the page out of HTML fullscreen.
   func windowWillExitFullScreen(_ notification: Notification) {
@@ -120,6 +156,7 @@ final class MiniWindow: NSWindow {
 
 struct MiniWindowRootView: View {
   let tab: BrowserTab
+  let prompt: MiniWindowPrompt
   let close: () -> Void
   /// HTML fullscreen in a pop-out: the mini-window goes full screen with the page edge to edge.
   var setFullScreen: (Bool) -> Void = { _ in }
@@ -146,6 +183,25 @@ struct MiniWindowRootView: View {
           .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
           .withElevation(fullscreen ? .base : .low)
           .offset(x: cardFrame.minX, y: cardFrame.minY)
+        // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
+        // transition — the first click after answering would otherwise hit the fading scrim, see r6 notes).
+        ZStack {
+          if let request = prompt.request {
+            ZStack {
+              Color.black.opacity(0.1)
+                .contentShape(Rectangle())
+                .onTapGesture { prompt.answer(false) }
+              ConfirmationModalView(request: request)
+                .withElevation(.high)
+            }
+            .transition(.opacity)
+          }
+        }
+        .frame(width: cardFrame.width, height: cardFrame.height)
+        .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
+        .offset(x: cardFrame.minX, y: cardFrame.minY)
+        .allowsHitTesting(prompt.request != nil)
+        .animationWrapper(.easeInOut(duration: 0.2), value: prompt.request == nil)
       }
       .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 10, style: .continuous))
       .onChange(of: fullscreen) { _, on in setFullScreen(on) }

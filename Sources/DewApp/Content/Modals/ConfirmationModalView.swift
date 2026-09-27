@@ -16,7 +16,7 @@ struct ConfirmationModalView: View {
   }
 
   var body: some View {
-    ContentModalCard(title: request.title, icon: .icon(request.icon), text: request.message, buttons: buttons)
+    ContentModalCard(title: request.title, icon: .icon(request.icon), text: request.message, buttons: buttons, iconFlipped: request.flipsIcon)
       .modalKeyHandling(buttons)
       .accessibilityIdentifier("modal.confirmation")
   }

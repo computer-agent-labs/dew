@@ -463,6 +463,12 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
+
+      // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
+      addEmptyWorkspaceTests(s)
+
+      // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
+      addMiniWindowSubpageTests(s)
     }
   }
 
