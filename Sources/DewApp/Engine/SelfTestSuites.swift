@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DewCore
 import DewEngine
 
@@ -12,9 +13,16 @@ extension SelfTestRunner {
   }
 
   /// Polls window captures until the pixel at page point (x, y) satisfies `test`. Returns elapsed ms.
-  func waitPixel(_ h: any BrowserHandle, x: CGFloat, y: CGFloat, timeout: TimeInterval = 5, _ test: @escaping (NSColor?) -> Bool) async -> Double? {
-    guard let w = h.view.window else { return nil }
+  /// The host view may not be in a window yet (SwiftUI adds NSViewRepresentable views in a later layout pass, 38–56 ms
+  /// after the window is shown): waits for it within the same timeout. `requireWindow: false` restores the old
+  /// behaviour (give up at once without a window) for the hostloop comparison.
+  func waitPixel(_ h: any BrowserHandle, x: CGFloat, y: CGFloat, timeout: TimeInterval = 5, requireWindow: Bool = true,
+                 _ test: @escaping (NSColor?) -> Bool) async -> Double? {
     let t0 = Date()
+    if requireWindow, h.view.window == nil {
+      _ = await waitUntil(timeout, interval: 0.005) { h.view.window != nil }
+    }
+    guard let w = h.view.window else { return nil }
     let ok = await waitUntil(timeout, interval: 0.016) {
       guard let img = WindowCapture.capture(w) else { return false }
       return test(WindowCapture.pixel(img, in: w, at: self.windowPoint(h, x: x, y: y)))
@@ -1565,5 +1573,130 @@ final class ForeignWindowSampler {
       if !w.ignoresMouseEvents { note("visible, accepts mouse \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) alpha=\(w.alphaValue)") }
       if w.isKeyWindow { note("key \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w))") }
     }
+  }
+}
+
+// MARK: hostloop — the SwiftUI-hosted browser (how the Dew UI embeds BrowserHandle.view), repeated
+
+extension SelfTestRunner {
+  /// Repeats the smoke `host-swiftui` sequence SELFTEST_HOST_N times (default 50) per variant (SELFTEST_HOST_VARIANTS,
+  /// comma-separated; default "swiftui"). Samples every ~1 ms: when the host view enters the window, when the ghost is
+  /// on screen, and when the page is visible at the host's size. Variants: swiftui (smoke order), load-first (load
+  /// before the window is shown), visible-first (setVisible/activate before show), hosting-after-show (NSHostingView
+  /// set as content view after the window is on screen).
+  func suiteHostLoop() async {
+    let env = ProcessInfo.processInfo.environment
+    let n = Int(env["SELFTEST_HOST_N"] ?? "") ?? 50
+    let variants = (env["SELFTEST_HOST_VARIANTS"] ?? "swiftui").split(separator: ",").map(String.init)
+    for variant in variants {
+      var failures: [String] = []
+      var attach: [Double] = [], shown: [Double] = [], visible: [Double] = [], lateAttach = 0, oldCheckFails = 0
+      for i in 0..<n {
+        let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: 700, height: 460), styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                         backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.title = "Self-test hostloop \(variant) \(i)"
+        let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
+        let probe = HarnessProbeDelegate()
+        handle.delegate = probe
+        let t0 = Date()
+        let sampler = HostLoopSampler(handle: handle)
+        sampler.start()
+        let hosting = { w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view)) }
+        var lateCheck: Double?
+        switch variant {
+        case "load-first":
+          hosting()
+          handle.load(fixture("basic.html"))
+          _ = await waitLoaded(handle)
+          w.makeKeyAndOrderFront(nil)
+          handle.setVisible(true)
+          handle.activate()
+        case "visible-first":
+          hosting()
+          handle.setVisible(true)
+          handle.activate()
+          w.makeKeyAndOrderFront(nil)
+          handle.load(fixture("basic.html"))
+        case "hosting-after-show":
+          w.makeKeyAndOrderFront(nil)
+          hosting()
+          handle.setVisible(true)
+          handle.activate()
+          handle.load(fixture("basic.html"))
+        case "late-attach":  // the page loads (and is checked) before SwiftUI puts the host view in the window
+          w.makeKeyAndOrderFront(nil)
+          handle.setVisible(true)
+          handle.activate()
+          handle.load(fixture("basic.html"))
+          _ = await waitLoaded(handle)
+          lateCheck = await waitPixel(handle, x: 40, y: 40, timeout: 6, requireWindow: false) { self.isBlue($0) }
+          hosting()
+        default:  // smoke order
+          hosting()
+          w.makeKeyAndOrderFront(nil)
+          handle.setVisible(true)
+          handle.activate()
+          handle.load(fixture("basic.html"))
+        }
+        let loaded = await waitLoaded(handle)
+        let attachedAtLoad = handle.view.window != nil
+        if !attachedAtLoad { lateAttach += 1 }
+        // The smoke check before the fix: waitPixel gave up at once when the host view had no window yet.
+        if variant == "late-attach" ? lateCheck == nil : !attachedAtLoad { oldCheckFails += 1 }
+        // The smoke check now: waits (bounded) for the host view to enter a window, then for the page's pixels.
+        let paint = await waitPixel(handle, x: 40, y: 40, timeout: 6) { self.isBlue($0) }
+        // The page must end up visible at the host's size without any further geometry change.
+        let ok = await waitUntil(3, interval: 0.005) { sampler.tAttach != nil && sampler.tShown != nil }
+        let page = await evalWait(handle, "document.visibilityState + ' ' + innerWidth + 'x' + innerHeight", equals: "\"visible 700x460\"", timeout: 3)
+        let tVisible = Date().timeIntervalSince(t0) * 1000
+        sampler.stop()
+        let tAttach = sampler.tAttach, tShown = sampler.tShown
+        if let a = tAttach { attach.append(a) }
+        if let s = tShown { shown.append(s) }
+        if page == "\"visible 700x460\"" { visible.append(tVisible) }
+        if !(loaded && ok && page == "\"visible 700x460\"" && paint != nil) {
+          let d = DewEngineBootstrap.diagnostics(handle)
+          failures.append("#\(i) loaded=\(loaded) paint=\(paint.map { String(Int($0)) } ?? "none") attachMs=\(tAttach.map { String(Int($0)) } ?? "never") shownMs=\(tShown.map { String(Int($0)) } ?? "never") page=\(page ?? "nil") ghostFrame=\(d["ghostFrame"] ?? "?") host=\(d["hostScreenFrame"] ?? "?") view=\(handle.view.frame)")
+          if failures.count == 1 {
+            try? ("hostloop \(variant) #\(i): \(failures[0])\n" + DewEngineBootstrap.viewTreeDump(handle)).write(to: output.appendingPathComponent("hostloop-\(variant)-first-failure.txt"), atomically: true, encoding: .utf8)
+          }
+        }
+        handle.close(force: true)
+        w.orderOut(nil)
+        w.close()
+        _ = probe
+        await sleepSeconds(0.05)
+      }
+      record("hostloop.\(variant).attachMs", attach)
+      record("hostloop.\(variant).ghostShownMs", shown)
+      metrics["hostloop.\(variant).attachedAfterLoad"] = Double(lateAttach)
+      metrics["hostloop.\(variant).oldSmokeCheckWouldFail"] = Double(oldCheckFails)
+      let st = stats(attach), ss = stats(shown)
+      check("hostloop-\(variant)-\(n)x", failures.isEmpty,
+            "\(n - failures.count)/\(n) painted and visible at host size; host view attached after the page loaded in \(lateAttach)/\(n) (old smoke check would fail \(oldCheckFails)/\(n)); attach p50/max \(Int(st["p50"] ?? -1))/\(Int(st["max"] ?? -1)) ms, ghost shown p50/max \(Int(ss["p50"] ?? -1))/\(Int(ss["max"] ?? -1)) ms" + (failures.isEmpty ? "" : " | " + failures.prefix(4).joined(separator: " || ")))
+    }
+    harness.window.makeKeyAndOrderFront(nil)
+  }
+}
+
+/// Samples (~1 ms, common modes) when a browser's host view enters a window and when its ghost is on screen.
+@MainActor final class HostLoopSampler {
+  let handle: any BrowserHandle
+  let t0 = Date()
+  private(set) var tAttach: Double?
+  private(set) var tShown: Double?
+  private var timer: Timer?
+  init(handle: any BrowserHandle) { self.handle = handle }
+  func start() {
+    let t = Timer(timeInterval: 0.001, repeats: true) { _ in MainActor.assumeIsolated { self.sample() } }
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+  }
+  func stop() { timer?.invalidate(); timer = nil }
+  private func sample() {
+    let ms = Date().timeIntervalSince(t0) * 1000
+    if tAttach == nil, handle.view.window != nil { tAttach = ms }
+    if tShown == nil, (DewEngineBootstrap.diagnostics(handle)["ghostWindowVisible"] as? Bool) == true { tShown = ms }
   }
 }
