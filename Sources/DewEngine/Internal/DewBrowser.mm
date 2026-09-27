@@ -12,6 +12,7 @@
 // view's screen rect (so Chromium's own bubbles, select popups and window.screenX are positioned correctly).
 // While hidden it is ordered out, which suspends its compositor.
 #import "DewInternal.h"
+#import <QuartzCore/QuartzCore.h>
 #import "DewClient.h"
 
 #import <objc/message.h>
@@ -243,7 +244,23 @@ NSInteger DewGhostWindowCount() {
 // RenderWidgetHostViewCocoa: drop hover/move events while the owner ignores mouse moves (modals / floating
 // sidebar over the page). Tracking areas fire regardless of overlaying views.
 static const void* kRWHVOwnerKey = &kRWHVOwnerKey;
+@interface DewBrowser (SizePin)
+- (BOOL)rwhvSizePinned;
+- (NSSize)pinnedRWHVSize;
+@end
+
 static void InstallRWHVHooks(Class cls) {
+  // Hidden pages keep their size while their ghost is shrunk (see -[DewBrowser shrinkGhostForHidden]).
+  Hook(cls, @selector(setFrameSize:), ^id(IMP orig) {
+    return ^(NSView* self, NSSize size) {
+      DewWeakBox* box = objc_getAssociatedObject(self, kRWHVOwnerKey);
+      DewBrowser* owner = box.value;
+      if (owner && [owner rwhvSizePinned]) {
+        size = [owner pinnedRWHVSize];
+      }
+      ((void (*)(id, SEL, NSSize))orig)(self, @selector(setFrameSize:), size);
+    };
+  });
   for (NSString* selName in @[ @"mouseMoved:", @"mouseEntered:", @"mouseExited:" ]) {
     SEL sel = NSSelectorFromString(selName);
     Hook(cls, sel, ^id(IMP orig) {
@@ -418,6 +435,10 @@ struct PendingPopup {
   BOOL _loggedOversize;
   BOOL _topSampleInFlight;
   NSInteger _fillCorrections;
+  NSUInteger _visibilityGeneration;
+  BOOL _rwhvPinned, _shrunkWhileHidden;
+  NSSize _pinnedRWHVSize;
+  NSInteger _shrinkLogCount;
   BOOL _fillScheduled;
   NSMutableArray* _fillObservers;
   int _findCount, _findOrdinal;
@@ -1027,6 +1048,9 @@ struct PendingPopup {
     [self scheduleContentFill];
     return;
   }
+  if (_shrunkWhileHidden) {
+    return;  // hidden: the ghost stays tiny until shown (see -shrinkGhostForHidden)
+  }
   _lastGhostFrame = frameInScreen;
   NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
   [_ghostNSWindow setFrame:windowFrame display:NO];
@@ -1051,14 +1075,80 @@ struct PendingPopup {
   [self updateGhostVisibility];
 }
 
+// D1 GPU overhead (measured): every ghost has its own ui::Compositor, and a hidden ghost's compositor keeps its last
+// window-sized output buffer (13 MB at 1184×702 pt, 28 MB at 1784×1000 pt, @2x) until it draws again — Chrome shares
+// one compositor per window, so hidden tabs cost it nothing. On hide we therefore shrink the ghost to a tiny size and
+// let it draw one tiny frame before ordering it out (that frame replaces the big buffer). The page doesn't see the
+// shrink: its RenderWidgetHostViewCocoa keeps its size while hidden (setFrameSize: pinned), so there is no resize /
+// relayout; on show the ghost gets its real size back before it is ordered in.
+static const CGFloat kHiddenGhostSize = 32;
+
+- (BOOL)rwhvSizePinned {
+  return _rwhvPinned;
+}
+
+- (NSSize)pinnedRWHVSize {
+  return _pinnedRWHVSize;
+}
+
+- (BOOL)shrinkGhostForHidden {
+  if (getenv("DEW_ENGINE_NO_HIDDEN_SHRINK") || _closed || _autoResize || !_ghostNSWindow || !_ghostNSWindow.isVisible ||
+      _insets.top > 0 || _insets.left > 0) {
+    if (_shrinkLogCount++ < 3) {
+      Log("browser %ld: hidden without shrink (ghostVisible=%d)", (long)_handleIdentifier, _ghostNSWindow.isVisible);
+    }
+    return NO;
+  }
+  NSView* rwhv = [self renderWidgetView];
+  if (!rwhv) {
+    return NO;
+  }
+  if (_shrinkLogCount++ < 3) {
+    Log("browser %ld: hidden → ghost shrunk, page size pinned at %s", (long)_handleIdentifier,
+        NSStringFromSize(rwhv.frame.size).UTF8String);
+  }
+  [self instrumentRenderWidgetView];  // owner marker for the pin hook
+  _pinnedRWHVSize = rwhv.frame.size;
+  _rwhvPinned = YES;
+  _shrunkWhileHidden = YES;
+  NSRect f = _ghostNSWindow.frame;
+  [_ghostNSWindow setFrame:NSMakeRect(f.origin.x, NSMaxY(f) - kHiddenGhostSize, kHiddenGhostSize, kHiddenGhostSize) display:NO];
+  return YES;
+}
+
+- (void)restoreGhostFromHidden {
+  if (!_shrunkWhileHidden) {
+    return;
+  }
+  _shrunkWhileHidden = NO;
+  _lastGhostFrame = NSZeroRect;  // force syncGeometry to re-apply the real frame
+  [self syncGeometry];           // Views lays the web contents out at full size again (RWHV still pinned: same size)
+  _rwhvPinned = NO;
+  [self enforceContentFill];
+}
+
 - (void)setVisible:(BOOL)visible {
   if (_active == visible) {
     return;
   }
   _active = visible;
   _container.hidden = !visible;
+  const NSUInteger generation = ++_visibilityGeneration;
   if (!visible) {
     _wantsFocus = NO;
+    if ([self shrinkGhostForHidden]) {
+      // Order out after the compositor has drawn the tiny frame (2 frames).
+      __weak DewBrowser* weakSelf = self;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        DewBrowser* s = weakSelf;
+        if (s && generation == s->_visibilityGeneration) {
+          [s updateGhostVisibility];
+        }
+      });
+      return;
+    }
+  } else {
+    [self restoreGhostFromHidden];
   }
   [self updateGhostVisibility];
   if (visible) {
@@ -1117,7 +1207,7 @@ struct PendingPopup {
 // auto-resizing extension popups, whose size Chromium picks). Checked after every geometry change and whenever
 // either view's frame changes (coalesced to the next run-loop turn).
 - (void)enforceContentFill {
-  if (_closed || _autoResize || !_webContentsView) {
+  if (_closed || _autoResize || !_webContentsView || _rwhvPinned) {
     return;
   }
   NSRect bounds = _webContentsView.bounds;
