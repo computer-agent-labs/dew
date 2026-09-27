@@ -164,6 +164,7 @@ final class SelfTestRunner {
     case "perf": await suitePerf()
     case "stress": await suiteStress()
     case "memory": await suiteMemory()
+    case "resize": await suiteResize()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }

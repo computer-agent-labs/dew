@@ -1186,4 +1186,65 @@ extension SelfTestRunner {
     notes.append("memory " + breakdown("tabs50"))
     check("memory-measured", true, notes.filter { $0.hasPrefix("memory ") }.joined(separator: " | "))
   }
+  // MARK: resize (host resize / window move must always reach the page)
+
+  /// 20 × { move the live page into a 640×480 mini-window, back into the harness, then resize an E2E-style window }.
+  /// Each step must change the page's innerWidth×innerHeight to the host view size within 3 s.
+  func suiteResize() async {
+    let n = Int(ProcessInfo.processInfo.environment["SELFTEST_RESIZE_N"] ?? "") ?? 20
+    let t = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    let keys = ["ghostFrame", "hostScreenFrame", "wcvFrame", "rwhvFrame", "rwhvSuperIsWcv", "rwhvWindowIsHost", "rwhvHidden",
+                "wcvSubviews", "containerFrame", "hostViewFrame", "ghostWindowVisible", "reparented"]
+    var failures: [String] = []
+    var latencies: [Double] = []
+    func expectSize(_ step: String, _ i: Int) async {
+      let v = t.handle.view.bounds.size
+      let want = "\"\(Int(v.width))x\(Int(v.height))\""
+      let t0 = Date()
+      let got = await evalWait(t.handle, "innerWidth + 'x' + innerHeight", equals: want, timeout: 3)
+      if got == want {
+        latencies.append(Date().timeIntervalSince(t0) * 1000)
+        return
+      }
+      let d = DewEngineBootstrap.diagnostics(t.handle).filter { keys.contains($0.key) }
+      let late = await evalWait(t.handle, "innerWidth + 'x' + innerHeight", equals: want, timeout: 3)
+      failures.append("#\(i) \(step): page=\(got ?? "nil") want=\(want) late=\(late == want) \(d)")
+    }
+    for i in 0..<n {
+      let mini = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 480), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+      mini.isReleasedWhenClosed = false
+      mini.makeKeyAndOrderFront(nil)
+      t.handle.view.removeFromSuperview()
+      t.handle.view.frame = mini.contentView!.bounds
+      t.handle.view.autoresizingMask = [.width, .height]
+      mini.contentView!.addSubview(t.handle.view)
+      t.handle.setVisible(true)
+      await expectSize("to-mini", i)
+      harness.selectTab(t)  // back into the harness content host
+      mini.orderOut(nil)
+      await expectSize("back", i)
+      let w = NSWindow(contentRect: NSRect(x: 150, y: 120, width: 1100, height: 760), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+      w.isReleasedWhenClosed = false
+      let c = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760))
+      c.wantsLayer = true
+      c.autoresizingMask = [.width, .height]
+      w.contentView = c
+      t.handle.view.removeFromSuperview()
+      t.handle.view.frame = c.bounds
+      t.handle.view.autoresizingMask = [.width, .height]
+      c.addSubview(t.handle.view)
+      w.makeKeyAndOrderFront(nil)
+      t.handle.setVisible(true)
+      await expectSize("e2e-window", i)
+      w.setContentSize(NSSize(width: 820 + CGFloat(i % 3) * 10, height: 600))
+      await expectSize("e2e-resize", i)
+      harness.selectTab(t)
+      w.orderOut(nil)
+      await expectSize("back2", i)
+      mini.close(); w.close()
+    }
+    record("resize.latencyMs", latencies)
+    check("resize-\(n)x-reaches-page", failures.isEmpty, failures.isEmpty ? "\(latencies.count) resizes, p50 \(Int(stats(latencies)["p50"] ?? -1)) ms max \(Int(stats(latencies)["max"] ?? -1)) ms" : "\(failures.count) failures: " + failures.prefix(4).joined(separator: " || "))
+  }
 }

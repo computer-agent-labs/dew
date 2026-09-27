@@ -2878,6 +2878,15 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
     d[@"hostScreenFrame"] = NSStringFromRect(r);
   }
   d[@"wcvFrame"] = NSStringFromRect(_webContentsView.frame);
+  if (NSView* rwhv = _webContentsView ? FindSubviewOfClass(_webContentsView, @"RenderWidgetHostViewCocoa", 0) : nil) {
+    d[@"rwhvFrame"] = NSStringFromRect(rwhv.frame);
+    d[@"rwhvSuperIsWcv"] = @(rwhv.superview == _webContentsView);
+    d[@"rwhvWindowIsHost"] = @(rwhv.window == _hostView.window && rwhv.window != nil);
+    d[@"rwhvHidden"] = @(rwhv.isHiddenOrHasHiddenAncestor);
+    d[@"wcvSubviews"] = @(_webContentsView.subviews.count);
+  }
+  d[@"containerFrame"] = NSStringFromRect(_container.frame);
+  d[@"hostViewFrame"] = NSStringFromRect(_hostView.frame);
   d[@"wcvHidden"] = @(_webContentsView.isHiddenOrHasHiddenAncestor);
   d[@"firstResponderInside"] = @(_hasFocus);
   d[@"current"] = @(_current);
