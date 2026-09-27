@@ -135,6 +135,17 @@
     return function () { return frame; };
   };
 
+  // Last trusted pointer events (lets the E2E runner verify that a synthetic click reached the page).
+  function describeTarget(t) {
+    if (!t || !t.tagName) return String(t);
+    return t.tagName.toLowerCase() + (t.id ? '#' + t.id : '');
+  }
+  ['mousedown', 'click'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      window['__last_' + type] = {x: Math.round(e.clientX), y: Math.round(e.clientY), target: describeTarget(e.target),
+        trusted: e.isTrusted, button: e.button, meta: e.metaKey, shift: e.shiftKey, t: performance.now()};
+    }, true);
+  });
   window.addEventListener('error', function (e) { F.log('error', String(e.message)); });
   window.addEventListener('unhandledrejection', function (e) { F.log('unhandledrejection', F.errorString(e.reason)); });
   document.addEventListener('visibilitychange', function () { F.log('visibility', document.visibilityState); });

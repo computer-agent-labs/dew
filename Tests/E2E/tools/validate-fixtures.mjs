@@ -108,6 +108,14 @@ await check('video.webm-vp9', () => withPage(U + '/media/video.html?src=webm', a
   const r = await p.waitFor('(window.__result.frames||0) > 10 && window.__result', 10000);
   return {ok: true, detail: {frames: r.frames}};
 }));
+await check('codecs.h264-aac+vp9 (Google Chrome has proprietary codecs)', () => withPage(U + '/media/codecs.html', async (p) => {
+  const r = await p.waitFor('window.__result.pass !== undefined && window.__result', 15000);
+  return {ok: r.pass === true, detail: {canPlay: r.canPlayType, mp4: r.mp4Playback, webm: r.webmPlayback}};
+}));
+await check('video.mp4-h264', () => withPage(U + '/media/video.html?src=mp4', async (p) => {
+  const r = await p.waitFor('(window.__result.frames||0) > 10 && window.__result', 10000);
+  return {ok: true, detail: {frames: r.frames}};
+}));
 await check('video.pip', () => withPage(U + '/media/video.html', async (p) => {
   await p.waitFor('(window.__result.frames||0) > 5', 10000);
   await p.click('#pip');

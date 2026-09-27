@@ -265,100 +265,6 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after mini-window round trip")
       }
 
-      // MARK: Stress
-
-      s.test("stress: 500 tabs (100 parents × 4) — create, scroll, 60 row switches, 40 random drags with invariants", timeout: 900, requires: shell) { ctx in
-        let (d, w) = try await ctx.shell()
-        let wsID = await d.e2eCreateWorkspace(title: "E2E 500 \(Int.random(in: 100...999))")
-        await d.e2eSelectWorkspace(id: wsID)
-        var urls: [URL] = [], parents: [Int?] = []
-        for p in 0..<100 {
-          urls.append(try ctx.fixture("/tab", ["n": "\(p * 5)"])); parents.append(nil)
-          let pi = urls.count - 1
-          for c in 1...4 { urls.append(try ctx.fixture("/tab", ["n": "\(p * 5 + c)"])); parents.append(pi) }
-        }
-        let (ids, createMs) = await ctx.measure("stress.create_500_tabs_ms") { await d.e2eCreateTabs(urls: urls, parents: parents, workspaceID: wsID) }
-        ctx.log("created \(ids.count) tabs in \(Int(createMs)) ms")
-        ctx.expectEqual(ctx.order(d, wsID).count, 500, "500 tabs in the workspace")
-        ctx.checkTree(d, "after creating 500")
-        await ctx.checkPersisted(d, "after creating 500")
-        let scroll = try ctx.unwrap(d.e2eSidebarScrollView(), "sidebar scroll view")
-        let timer = E2EFrameTimer()
-
-        try await ctx.step("scroll the 500-row sidebar down and up (frame pacing)") {
-          scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView)
-          await E2EInput.settle(0.2)
-          let at = scroll.convert(NSPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), to: nil)
-          timer.start(on: w.contentView!)
-          let y0 = scroll.contentView.bounds.origin.y
-          await E2EInput.smoothScroll(dy: -12000, at: at, in: w, duration: 2.0)
-          await E2EInput.settle(0.2)
-          let y1 = scroll.contentView.bounds.origin.y
-          await E2EInput.smoothScroll(dy: 12000, at: at, in: w, duration: 2.0)
-          await E2EInput.settle(0.2)
-          timer.stop()
-          ctx.expect(abs(y1 - y0) > 2000, "sidebar scrolled far down", "\(y0) → \(y1)")
-          ctx.expect(scroll.contentView.bounds.origin.y < y1 - 2000, "and back up", "\(scroll.contentView.bounds.origin.y)")
-          timer.record(into: ctx, prefix: "stress.scroll500")
-        }
-
-        var rng = SeededRandom(seed: 0x5157_4D41)
-        try await ctx.step("60 random row-click switches") {
-          var selectMs: [Double] = [], displayMs: [Double] = []
-          for _ in 0..<60 {
-            let id = ids[Int(rng.next() % UInt64(ids.count))]
-            await d.e2eRevealTab(id: id)
-            guard let f = d.e2eSidebarRowFrame(tabID: id) else { continue }
-            let p = NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY)
-            await E2EInput.move(to: p, in: w)
-            if let e = E2EInput.mouseEvent(.leftMouseDown, at: p, in: w) { E2EInput.dispatch(e) }
-            await E2EInput.settle(0.03)
-            let t0 = e2eNowNs()   // latency is measured from mouse-up (when a click completes)
-            if let e = E2EInput.mouseEvent(.leftMouseUp, at: p, in: w, pressure: 0) { E2EInput.dispatch(e) }
-            var selected: Double?
-            let ok = await ctx.poll(timeout: 2, interval: 0.002) {
-              if selected == nil, d.e2eActiveTabID() == id { selected = Double(e2eNowNs() - t0) / 1e6 }
-              return ctx.isDisplayed(d, w, id)
-            }
-            if let selected { selectMs.append(selected) }
-            if ok { displayMs.append(Double(e2eNowNs() - t0) / 1e6) }
-          }
-          ctx.expect(displayMs.count >= 55, "≥55/60 switches displayed", "\(displayMs.count)")
-          ctx.metric("stress.switch_mouseup_to_selected_ms", samples: selectMs, keepSamples: false)
-          ctx.metric("stress.switch_mouseup_to_displayed_ms", samples: displayMs, keepSamples: false)
-        }
-
-        try await ctx.step("40 random real drags, invariants after each") {
-          let dragTimer = E2EFrameTimer()
-          dragTimer.start(on: w.contentView!)
-          var commitMs: [Double] = []
-          var failures = 0
-          for i in 0..<40 {
-            let tabs = ctx.order(d, wsID)
-            guard tabs.count == 500 else { try ctx.fail("tab count changed to \(tabs.count) before drag \(i)") }
-            let src = tabs[Int(rng.next() % 500)]
-            await d.e2eRevealTab(id: src)
-            let visible = tabs.filter { $0 != src && d.e2eSidebarRowFrame(tabID: $0) != nil && !ctx.isDescendant(d, $0, of: src) }
-            guard !visible.isEmpty else { continue }
-            let dst = visible[Int(rng.next() % UInt64(visible.count))]
-            let above = rng.next() % 2 == 0, indent = rng.next() % 3 == 0
-            let t0 = e2eNowNs()
-            do {
-              let r = try await ctx.drag(d, w, src, onto: dst, above: above, indent: indent, duration: 0.3, quiet: true)
-              commitMs.append(Double(e2eNowNs() - t0) / 1e6)
-              await ctx.afterDrop(d, r, "drag \(i)", persisted: i % 10 == 9, requireProjectionMatch: false)
-            } catch {
-              failures += 1
-              ctx.expect(false, "drag \(i) completed", "\(error)")
-            }
-          }
-          dragTimer.stop()
-          dragTimer.record(into: ctx, prefix: "stress.drag500")
-          ctx.metric("stress.drag_total_ms", samples: commitMs, keepSamples: false)
-          ctx.metric("stress.drag_failures", Double(failures), unit: "count")
-        }
-      }
-
       // MARK: Links, popup modal (mock engine draws links; real engine uses fixtures)
 
       s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell) { ctx in
@@ -370,7 +276,7 @@ final class UISuites: E2ESuiteProvider {
         if ctx.runner.engineIsMock {
           try await ctx.clickMockLink(d, w, tabID: opener, index: 1)
         } else {
-          let b = try ctx.unwrap(d.e2eBrowser(tabID: opener), "opener browser")
+          let b = try await ctx.readyBrowser(d, w, opener, fixtureReady: false)
           b.load(try ctx.fixture("/popup/links.html"))
           try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
           await E2EInput.click(at: try await ctx.windowPoint(for: "#blank-opener", handle: b), in: w)
@@ -403,7 +309,7 @@ final class UISuites: E2ESuiteProvider {
         if ctx.runner.engineIsMock {
           try await ctx.clickMockLink(d, w, tabID: ids[0], index: 2)
         } else {
-          let b = try ctx.unwrap(d.e2eBrowser(tabID: ids[0]), "browser")
+          let b = try await ctx.readyBrowser(d, w, ids[0], fixtureReady: false)
           b.load(try ctx.fixture("/popup/opener.html"))
           try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
           await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
@@ -493,8 +399,7 @@ final class UISuites: E2ESuiteProvider {
         let kt = try await ctx.workspace(d, "Keys", tree: [("a", []), ("b", [])], urls: [try ctx.fixture("/focus/editable.html"), try ctx.fixture("/tab", ["n": "60"])])
         let ids = [kt["a"], kt["b"]]
         try await ctx.clickRow(d, w, ids[0])
-        let br = try ctx.unwrap(d.e2eBrowser(tabID: ids[0]), "browser")
-        try await ctx.waitForJS(br, "window.__ready === true", timeout: 10)
+        let br = try await ctx.readyBrowser(d, w, ids[0])
         await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: br), in: w)
         try await ctx.waitUntil("page input focused (isEditableFocused)", timeout: 4) { br.state.isEditableFocused }
         await E2EInput.type("jk", in: w)
@@ -649,6 +554,15 @@ extension E2EContext {
     try await env.ensureForeground(w)
     guardWindow = w
     return (d, w)
+  }
+
+  /// The tab's browser once the shell created it lazily (on display) and, by default, its fixture page is ready.
+  func readyBrowser(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String, fixtureReady: Bool = true, timeout: TimeInterval = 20) async throws -> any BrowserHandle {
+    try await waitUntil("browser for \(name(d, id)) created and displayed", timeout: timeout) { isDisplayed(d, w, id) && d.e2eBrowser(tabID: id) != nil }
+    let b = d.e2eBrowser(tabID: id)!
+    try await waitUntil("page of \(name(d, id)) loaded", timeout: timeout) { !b.state.isLoading && b.state.url != nil }
+    if fixtureReady, !runner.engineIsMock { try await waitForJS(b, "window.__ready === true", timeout: timeout) }
+    return b
   }
 
   func tab(_ d: any E2EShellDriving, _ id: String) -> E2ETabSnapshot? { d.e2eWorkspaces().flatMap(\.tabs).first { $0.id == id } }
@@ -842,4 +756,180 @@ extension Array {
 /// Current mode of the main run loop ("kCFRunLoopDefaultMode", "NSEventTrackingRunLoopMode", …).
 func e2eMainRunLoopMode() -> String {
   (CFRunLoopCopyCurrentMode(CFRunLoopGetMain()).map { $0.rawValue as String }) ?? "none"
+}
+
+// MARK: - Quit cleanly (real ⌘Q path; scripts/run-e2e.sh times the exit and scans crash reports for this pid)
+
+final class QuitSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("quit-clean", explicitOnly: true) { s in
+      s.summary = "≥5 tabs incl. a popup modal and a mini-window, then quit via the real ⌘Q (double tap) path. The script asserts exit ≤ 10 s and no crash report for the pid."
+      s.test("prepare tabs + popup + mini-window, then quit via ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Quit", tree: [("1", []), ("2", []), ("3", []), ("4", []), ("5", []), ("opener", [])],
+                                        urls: try (1...5).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
+                                          + [try ctx.fixture(ctx.runner.engineIsMock ? "/tab" : "/popup/opener.html", ["n": "99"])])
+        for id in t.order where id != t["opener"] {
+          try await ctx.clickRow(d, w, id)
+          _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
+        }
+        // Mini-window with a live page.
+        await d.e2eOpenMiniWindow(tabID: t["5"])
+        try await ctx.waitUntil("mini-window open", timeout: 5) { d.e2eMiniWindow(tabID: t["5"]) != nil }
+        if let mini = d.e2eMiniWindow(tabID: t["5"]) { ctx.env.registerOwnWindow(mini) }
+        // Popup modal (window.open with features) left open.
+        try await ctx.env.ensureForeground(w)
+        try await ctx.clickRow(d, w, t["opener"])
+        try await ctx.waitUntil("opener displayed", timeout: 5) { ctx.isDisplayed(d, w, t["opener"]) }
+        if ctx.runner.engineIsMock {
+          try await ctx.clickMockLink(d, w, tabID: t["opener"], index: 2)
+        } else {
+          let b = try await ctx.readyBrowser(d, w, t["opener"])
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
+        }
+        try await ctx.waitUntil("popup modal presented", timeout: 8) { d.e2ePresentedPopupTabID() != nil }
+        let live = d.e2eLiveBrowserCount() ?? -1
+        ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
+        ctx.log("state before quit: \(ctx.order(d, t.ws).count) tabs, popup open, mini-window open, \(live) live browsers; quitting via ⌘Q ⌘Q")
+        ctx.runner.requestRealQuit()
+      }
+    }]
+  }
+}
+
+
+// MARK: - Stress (runs after every other suite in `all`: it can leave the engine degraded)
+
+final class StressSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("stress") { s in
+      s.order = 100
+      s.summary = "500-tab sidebar stress (UI) and 50-browser engine stress; always last."
+      let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+      let web: Set<E2ERequirement> = [.realEngine, .fixtures, .foreground]
+      s.test("stress: 500 tabs (100 parents × 4) — create, scroll, 60 row switches, 40 random drags with invariants", timeout: 900, requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let wsID = await d.e2eCreateWorkspace(title: "E2E 500 \(Int.random(in: 100...999))")
+        await d.e2eSelectWorkspace(id: wsID)
+        var urls: [URL] = [], parents: [Int?] = []
+        for p in 0..<100 {
+          urls.append(try ctx.fixture("/tab", ["n": "\(p * 5)"])); parents.append(nil)
+          let pi = urls.count - 1
+          for c in 1...4 { urls.append(try ctx.fixture("/tab", ["n": "\(p * 5 + c)"])); parents.append(pi) }
+        }
+        let (ids, createMs) = await ctx.measure("stress.create_500_tabs_ms") { await d.e2eCreateTabs(urls: urls, parents: parents, workspaceID: wsID) }
+        ctx.log("created \(ids.count) tabs in \(Int(createMs)) ms")
+        ctx.expectEqual(ctx.order(d, wsID).count, 500, "500 tabs in the workspace")
+        ctx.checkTree(d, "after creating 500")
+        await ctx.checkPersisted(d, "after creating 500")
+        let scroll = try ctx.unwrap(d.e2eSidebarScrollView(), "sidebar scroll view")
+        let timer = E2EFrameTimer()
+
+        try await ctx.step("scroll the 500-row sidebar down and up (frame pacing)") {
+          scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView)
+          await E2EInput.settle(0.2)
+          let at = scroll.convert(NSPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), to: nil)
+          timer.start(on: w.contentView!)
+          let y0 = scroll.contentView.bounds.origin.y
+          await E2EInput.smoothScroll(dy: -12000, at: at, in: w, duration: 2.0)
+          await E2EInput.settle(0.2)
+          let y1 = scroll.contentView.bounds.origin.y
+          await E2EInput.smoothScroll(dy: 12000, at: at, in: w, duration: 2.0)
+          await E2EInput.settle(0.2)
+          timer.stop()
+          ctx.expect(abs(y1 - y0) > 2000, "sidebar scrolled far down", "\(y0) → \(y1)")
+          ctx.expect(scroll.contentView.bounds.origin.y < y1 - 2000, "and back up", "\(scroll.contentView.bounds.origin.y)")
+          timer.record(into: ctx, prefix: "stress.scroll500")
+        }
+
+        var rng = SeededRandom(seed: 0x5157_4D41)
+        try await ctx.step("60 random row-click switches") {
+          var selectMs: [Double] = [], displayMs: [Double] = []
+          for _ in 0..<60 {
+            let id = ids[Int(rng.next() % UInt64(ids.count))]
+            await d.e2eRevealTab(id: id)
+            guard let f = d.e2eSidebarRowFrame(tabID: id) else { continue }
+            let p = NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY)
+            await E2EInput.move(to: p, in: w)
+            if let e = E2EInput.mouseEvent(.leftMouseDown, at: p, in: w) { E2EInput.dispatch(e) }
+            await E2EInput.settle(0.03)
+            let t0 = e2eNowNs()   // latency is measured from mouse-up (when a click completes)
+            if let e = E2EInput.mouseEvent(.leftMouseUp, at: p, in: w, pressure: 0) { E2EInput.dispatch(e) }
+            var selected: Double?
+            let ok = await ctx.poll(timeout: 2, interval: 0.002) {
+              if selected == nil, d.e2eActiveTabID() == id { selected = Double(e2eNowNs() - t0) / 1e6 }
+              return ctx.isDisplayed(d, w, id)
+            }
+            if let selected { selectMs.append(selected) }
+            if ok { displayMs.append(Double(e2eNowNs() - t0) / 1e6) }
+          }
+          ctx.expect(displayMs.count >= 55, "≥55/60 switches displayed", "\(displayMs.count)")
+          ctx.metric("stress.switch_mouseup_to_selected_ms", samples: selectMs, keepSamples: false)
+          ctx.metric("stress.switch_mouseup_to_displayed_ms", samples: displayMs, keepSamples: false)
+        }
+
+        try await ctx.step("40 random real drags, invariants after each") {
+          let dragTimer = E2EFrameTimer()
+          dragTimer.start(on: w.contentView!)
+          var commitMs: [Double] = []
+          var failures = 0
+          for i in 0..<40 {
+            let tabs = ctx.order(d, wsID)
+            guard tabs.count == 500 else { try ctx.fail("tab count changed to \(tabs.count) before drag \(i)") }
+            let src = tabs[Int(rng.next() % 500)]
+            await d.e2eRevealTab(id: src)
+            let visible = tabs.filter { $0 != src && d.e2eSidebarRowFrame(tabID: $0) != nil && !ctx.isDescendant(d, $0, of: src) }
+            guard !visible.isEmpty else { continue }
+            let dst = visible[Int(rng.next() % UInt64(visible.count))]
+            let above = rng.next() % 2 == 0, indent = rng.next() % 3 == 0
+            let t0 = e2eNowNs()
+            do {
+              let r = try await ctx.drag(d, w, src, onto: dst, above: above, indent: indent, duration: 0.3, quiet: true)
+              commitMs.append(Double(e2eNowNs() - t0) / 1e6)
+              await ctx.afterDrop(d, r, "drag \(i)", persisted: i % 10 == 9, requireProjectionMatch: false)
+            } catch {
+              failures += 1
+              ctx.expect(false, "drag \(i) completed", "\(error)")
+            }
+          }
+          dragTimer.stop()
+          dragTimer.record(into: ctx, prefix: "stress.drag500")
+          ctx.metric("stress.drag_total_ms", samples: commitMs, keepSamples: false)
+          ctx.metric("stress.drag_failures", Double(failures), unit: "count")
+        }
+      }
+
+      s.test("stress: 50 browsers create/load/close, memory and window census", timeout: 240, requires: web) { ctx in
+        let host = E2EBrowserWindow(title: "stress")
+        ctx.env.registerOwnWindow(host.window)
+        ctx.onCleanup { host.close() }
+        host.show()
+        try await ctx.env.ensureForeground(host.window)
+        let before = E2EProcess.snapshot()
+        var all: [E2EBrowser] = []
+        var createMs: [Double] = []
+        for i in 0..<50 {
+          let t0 = e2eNowNs()
+          let b = try await ctx.openBrowser(try ctx.fixture("/tab", ["n": "\(i)"]), in: host, name: "s\(i)", foreground: false)
+          createMs.append(Double(e2eNowNs() - t0) / 1e6)
+          all.last?.handle.setVisible(false)
+          all.append(b)
+        }
+        ctx.metric("stress.create_to_loaded", samples: createMs)
+        let after = E2EProcess.snapshot()
+        let census = ctx.env.windowCensus()
+        ctx.metric("stress.rss_mb_50", Double(after.residentBytes) / 1_048_576, unit: "MB")
+        ctx.metric("stress.footprint_mb_50", Double(after.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.metric("stress.rss_mb_per_tab", Double(after.residentBytes - min(after.residentBytes, before.residentBytes)) / 1_048_576 / 50, unit: "MB")
+        ctx.metric("stress.helpers_50", Double(after.helperCount), unit: "count")
+        ctx.metric("stress.nswindows_50", Double(census.total), unit: "count")
+        ctx.metric("stress.engine_windows_50", Double(census.engineOwned), unit: "count")
+        if let n = E2EDrivers.engineIntrospection?.ghostWindowCount { ctx.metric("stress.ghost_windows_50", Double(n), unit: "count") }
+        let t0 = e2eNowNs()
+        for b in all { b.handle.close(force: true) }
+        try await ctx.waitUntil("all 50 closed", timeout: 30) { all.allSatisfy { $0.probe.closed == 1 } }
+        ctx.metric("stress.close_all_50", Double(e2eNowNs() - t0) / 1e6)
+      }
+    }]
+  }
 }

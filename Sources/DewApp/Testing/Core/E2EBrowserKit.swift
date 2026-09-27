@@ -230,10 +230,17 @@ extension E2EContext {
     }()
     let probe = E2EBrowserProbe(name: name ?? "b\(runner.browserCounter)")
     runner.browserCounter += 1
+    // Like the app: the host window is on screen (and key) before a browser view is embedded in it.
+    win.show()
+    if foreground {
+      try await env.ensureForeground(win.window)
+      guardWindow = win.window
+    } else {
+      await E2EInput.settle(0.05)
+    }
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: profile))
     handle.delegate = probe
     win.host(handle, frame: frame)
-    win.show()
     handle.setVisible(true)
     handle.activate()
     let b = E2EBrowser(handle: handle, probe: probe, host: win)
@@ -241,10 +248,6 @@ extension E2EContext {
     onCleanup { [weak runner] in
       if b.probe.closed == 0 { b.handle.close(force: true) }
       runner?.release(b)
-    }
-    if foreground {
-      try await env.ensureForeground(win.window)
-      guardWindow = win.window
     }
     if let url {
       handle.load(url)
@@ -270,10 +273,18 @@ extension E2EContext {
   // MARK: JavaScript
 
   /// Evaluates an expression in the main frame and returns its JSON value.
-  func js(_ handle: any BrowserHandle, _ expression: String, userGesture: Bool = false) async throws -> JSONValue {
+  /// Evaluates in the main frame with a timeout (a page that closed itself or hung must not hang the test).
+  func js(_ handle: any BrowserHandle, _ expression: String, userGesture: Bool = false, timeout: TimeInterval = 10) async throws -> JSONValue {
     let script = "(function(){ return (\(expression)); })()"
-    let raw = userGesture ? try await handle.evaluateJavaScript(script, userGesture: true) : try await handle.evaluateJavaScript(script)
-    return JSONValue.parse(raw)
+    final class Box: @unchecked Sendable { var raw: String?; var error: Error? }
+    let box = Box()
+    let outcome = await withTimeout(timeout) {
+      do { box.raw = userGesture ? try await handle.evaluateJavaScript(script, userGesture: true) : try await handle.evaluateJavaScript(script) }
+      catch { box.error = error }
+    }
+    if case .timedOut = outcome { throw E2EFailure(description: "JS evaluation timed out after \(Int(timeout)) s: \(expression.prefix(80))") }
+    if let e = box.error { throw e }
+    return JSONValue.parse(box.raw)
   }
 
   /// Polls `expression` until it is truthy; returns the last value.
@@ -300,10 +311,37 @@ extension E2EContext {
   }
 
   /// Real synthetic click (posted NSEvents) on a page element: gives the page genuine user activation.
-  func click(_ selector: String, in b: E2EBrowser, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = []) async throws {
-    let p = try await windowPoint(for: selector, in: b)
-    if let w = guardWindow { try env.checkForeground(w, context: "before clicking \(selector)") }
-    await E2EInput.click(at: p, in: b.window, button: button, modifiers: modifiers)
+  /// Real synthetic click (posted NSEvents) on a page element (scrolled into view first) — gives the page genuine
+  /// user activation. Delivery is verified through the page's last trusted mousedown; a click the page never saw is
+  /// retried once after 300 ms and counted (`input.lost_clicks`) so lost first clicks stay visible without masking
+  /// the behaviour under test. `engine/input: first click` asserts the no-retry case.
+  func click(_ selector: String, in b: E2EBrowser, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = [],
+             retryLost: Bool = true) async throws {
+    _ = try? await js(b.handle, "(function(){const e=document.querySelector(\(jsString(selector)));if(!e)return false;const r=e.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight||r.left<0||r.right>innerWidth)e.scrollIntoView({block:'center',inline:'center'});return true})()")
+    // A user clicks into the window first when another of our windows (e.g. an adopted popup) is key.
+    if !b.window.isKeyWindow { try await env.ensureForeground(b.window) }
+    for attempt in 0..<(retryLost ? 2 : 1) {
+      let p = try await windowPoint(for: selector, in: b)
+      if let w = guardWindow { try env.checkForeground(w, context: "before clicking \(selector)") }
+      let before = (try? await js(b.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1
+      await E2EInput.click(at: p, in: b.window, button: button, modifiers: modifiers)
+      var seen: JSONValue = .null
+      let delivered = await poll(timeout: 0.6, interval: 0.03) {
+        seen = (try? await self.js(b.handle, "window.__last_mousedown || null")) ?? .null
+        return (seen["t"].double ?? -1) > before
+      }
+      if delivered {
+        log("click \(selector) → page mousedown on \(seen["target"].string ?? "?") trusted=\(seen["trusted"].brief())\(attempt > 0 ? " (after retry)" : "")")
+        return
+      }
+      // The page may have navigated away because of the click (links): then nothing to verify.
+      if (try? await js(b.handle, "!!document.querySelector(\(jsString(selector)))").bool) != true { return }
+      runner.lostClicks += 1
+      let rect = (try? await js(b.handle, "F.rect(\(jsString(selector)))")) ?? .null
+      log("click \(selector) at window \(p) rect \(rect.brief(160)) view \(b.handle.view.frame) scrollY \((try? await js(b.handle, "scrollY"))?.brief() ?? "?")")
+      log("click \(selector) → NOT seen by the page (key window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"), app active: \(NSApp.isActive))\(attempt == 0 && retryLost ? " — retrying once" : "")")
+      await sleep(0.3)
+    }
   }
 
   func jsString(_ s: String) -> String {

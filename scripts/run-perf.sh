@@ -1,0 +1,159 @@
+#!/bin/zsh
+# Dew performance run: Release build, production GPU mode (no --in-process-gpu), CEF source build paused,
+# N measured launches (default 3) each preceded by a seed launch on a fresh profile. Aggregates median / p95 per
+# metric into artifacts/perf/<ts>.json + <ts>.md (and artifacts/perf/latest.*).
+#
+# Usage: scripts/run-perf.sh [--runs N] [--no-build] [--debug] [--mock] [--timeout SEC] [--only "glob"]
+#   --only  restrict the perf suite to matching tests, e.g. --only "switch*"
+# Measurements (see Sources/DewApp/Testing/Suites/PerfSuite.swift):
+#   cold launch (open → process start → window key → first page displayed → first contentful paint [Chromium]),
+#   200 warm tab switches, create/close 200 tabs, memory at 1/10/50 tabs, sidebar scroll/drag frame times at
+#   500 tabs, idle CPU with hidden busy pages, command-bar keystroke latency with 10k history (needs the hook).
+set -u
+setopt no_nomatch
+zmodload zsh/datetime zsh/mathfunc
+ROOT="${0:A:h:h}"
+cd "$ROOT"
+
+log() { print -r -- "[run-perf $(date +%H:%M:%S)] $*" }
+
+RUNS=3; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=1200; ONLY=""; PHASE=""
+while (( $# )); do
+  case "$1" in
+    --runs) RUNS="$2"; shift ;;
+    --no-build) BUILD=0 ;;
+    --debug) CONFIG=Debug ;;
+    --mock) MOCK=1 ;;
+    --timeout) TIMEOUT="$2"; shift ;;
+    --only) ONLY="$2"; shift ;;
+    --inner) PHASE=inner ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "unknown argument $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+DERIVED="$ROOT/build/DerivedData"
+APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
+LOCK="$HOME/Developer/dew-gui/.gui.lock"
+
+# ---------------------------------------------------------------------------------------------------------------
+# Inner phase: runs while holding the GUI lock (all launches back to back, nothing else of ours on screen).
+# Env: PERF_WORK PERF_FX_URL PERF_RUNS PERF_MOCK PERF_TIMEOUT PERF_ONLY PERF_APP
+# ---------------------------------------------------------------------------------------------------------------
+launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
+  local spec="$1" out="$2" profile="$3" reset="$4"
+  mkdir -p "$out"
+  local t0=$(( int(EPOCHREALTIME * 1000) ))
+  local -a args
+  args=(--use-mock-keychain "--user-data-dir=$profile" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$PERF_FX_URL"
+        --disable-backgrounding-occluded-windows "--e2e-launch-t0=$t0")
+  (( reset )) && args+=(--reset-state)
+  (( PERF_MOCK )) && args+=(--mock-engine)
+  print -r -- "${args[*]}" > "$out/arguments.txt"
+  [[ -f "$LOCK/owner" ]] && echo "$$ $(date +%s) run-perf $spec" > "$LOCK/owner"   # keep the lock fresh (stale after 15 min)
+  open -n "$PERF_APP" --args "${args[@]}" || return 4
+  local pid=""
+  for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
+  [[ -n "$pid" ]] || { log "no pid for $spec"; return 4; }
+  local start=$SECONDS
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS - start > PERF_TIMEOUT )); then
+      log "TIMEOUT $spec — terminating $pid"
+      kill -TERM "$pid" 2>/dev/null; sleep 3; kill -KILL "$pid" 2>/dev/null
+      echo timeout > "$out/killed"; break
+    fi
+    sleep 0.5
+  done
+  sleep 1
+  [[ -s "$out/done" ]] && return "$(<"$out/done")"
+  return 4
+}
+
+# ---- pause the CEF/Chromium source build (only processes under ~/Developer/cef-chromium-build) ----
+# Done inside the GUI lock (right before measuring) so the build is not stalled while we wait for the lock.
+CEF_BUILD_DIR="$HOME/Developer/cef-chromium-build"
+PAUSED=()
+resume_build() {
+  if (( ${#PAUSED} )); then
+    kill -CONT ${PAUSED} 2>/dev/null
+    log "resumed ${#PAUSED} CEF build process(es)"
+    PAUSED=()
+  fi
+}
+pause_build() {
+  local pid cmd cwd
+  for pid in $(pgrep -f "automate-git|ninja|siso|clang|autoninja|gclient|python3" 2>/dev/null); do
+    [[ "$pid" == "$$" ]] && continue
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
+    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+    if [[ "$cmd" == *"$CEF_BUILD_DIR"* || "$cwd" == "$CEF_BUILD_DIR"* ]]; then
+      kill -STOP "$pid" 2>/dev/null && PAUSED+=("$pid")
+    fi
+  done
+  log "paused ${#PAUSED} CEF build process(es)${PAUSED:+: ${PAUSED[*]}}"
+}
+
+if [[ "$PHASE" == inner ]]; then
+  trap resume_build EXIT
+  trap 'resume_build; exit 130' INT TERM HUP
+  pause_build
+  echo "${#PAUSED}" > "$PERF_WORK/paused-count"
+  rc=0
+  for r in $(seq 1 "$PERF_RUNS"); do
+    profile="/tmp/dew-bench-profile-$$-$r"
+    log "run $r/$PERF_RUNS: seed"
+    launch_once perf-seed "$PERF_WORK/run$r-seed" "$profile" 1 || { log "seed failed (rc $?)"; rc=4; }
+    log "run $r/$PERF_RUNS: measure (cold launch of the seeded profile)"
+    spec="perf"; [[ -n "$PERF_ONLY" ]] && spec="perf/$PERF_ONLY"
+    launch_once "$spec" "$PERF_WORK/run$r" "$profile" 0; prc=$?
+    (( prc > rc )) && rc=$prc
+    rm -rf "$profile"
+  done
+  exit $rc
+fi
+
+# ---------------------------------------------------------------------------------------------------------------
+# Outer phase
+# ---------------------------------------------------------------------------------------------------------------
+TS="$(date +%Y%m%d-%H%M%S)"
+WORK="$(mktemp -d /tmp/dew-bench-$TS-XXXX)"
+mkdir -p "$ROOT/artifacts/perf"
+
+if (( BUILD )); then
+  log "building $CONFIG…"
+  { xcodegen generate --quiet && xcodebuild -project Dew.xcodeproj -scheme Dew -configuration "$CONFIG" \
+      -derivedDataPath "$DERIVED" build -quiet; } > "$WORK/build.log" 2>&1
+  if (( $? )); then log "BUILD FAILED"; grep -E "error:" "$WORK/build.log" | head -20; exit 2; fi
+fi
+[[ -x "$APP/Contents/MacOS/Dew" ]] || { log "app not found: $APP"; exit 2; }
+
+node "$ROOT/scripts/fixture-server.mjs" --port-file "$WORK/fixtures.json" --quiet --parent-pid $$ >/dev/null &
+FX_PID=$!
+cleanup() { kill $FX_PID 2>/dev/null; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT TERM
+for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
+FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
+
+# Environment facts recorded with the results.
+OTHER_APPS="$(ps -axo pid=,command= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | grep -v grep | grep -v "$ROOT/build" | grep -v 'Helper' | sed 's/^ *//' | cut -c1-160)"
+[[ -n "$OTHER_APPS" ]] && log "WARNING: other Dew apps running (numbers may be noisy):"$'\n'"$OTHER_APPS"
+LOAD="$(sysctl -n vm.loadavg)"
+
+export PERF_WORK="$WORK" PERF_FX_URL="$FX_URL" PERF_RUNS="$RUNS" PERF_MOCK="$MOCK" PERF_TIMEOUT="$TIMEOUT" PERF_ONLY="$ONLY" PERF_APP="$APP"
+log "measuring: $RUNS run(s), $CONFIG, $( (( MOCK )) && echo mock || echo default) engine, fixtures $FX_URL, load $LOAD"
+"$ROOT/scripts/with-gui-lock.sh" "$0" --inner; RC=$?
+PAUSED_COUNT="$(cat "$WORK/paused-count" 2>/dev/null || echo 0)"
+
+# ---- aggregate ----
+OUT="$ROOT/artifacts/perf/$TS"
+node "$ROOT/Tests/E2E/tools/perf-aggregate.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
+  --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)"
+ARC=$?
+mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
+cp "$OUT.json" "$ROOT/artifacts/perf/latest.json" 2>/dev/null; cp "$OUT.md" "$ROOT/artifacts/perf/latest.md" 2>/dev/null
+log "results: $OUT.json / $OUT.md (launch rc $RC, aggregate rc $ARC)"
+rm -rf "$WORK"
+(( RC > 1 )) && exit $RC
+exit $ARC

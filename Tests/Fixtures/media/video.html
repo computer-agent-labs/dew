@@ -10,7 +10,7 @@
 </head>
 <body>
 <h1>Video Picture-in-Picture</h1>
-<p>Source: <b id="srcname"></b>. <code>?src=canvas</code> (default, canvas.captureStream) or <code>?src=webm</code> (VP9/Opus file). <code>?two=1</code> adds a smaller second video.</p>
+<p>Source: <b id="srcname"></b>. <code>?src=canvas</code> (default, canvas.captureStream), <code>?src=webm</code> (VP9/Opus) or <code>?src=mp4</code> (H.264/AAC, codec CEF). <code>?two=1</code> adds a smaller second video.</p>
 <video id="main" width="480" height="270" muted playsinline autoplay loop></video>
 <video id="small" muted playsinline autoplay loop></video>
 <canvas id="c" width="480" height="270" style="display:none"></canvas>
@@ -26,6 +26,8 @@
   F.report('inPip', false);
   if (src === 'webm') {
     main.src = '/media/test-vp9.webm';
+  } else if (src === 'mp4') {
+    main.src = '/media/test-h264.mp4';
   } else {
     F.animatedCanvas(document.getElementById('c'), 'pip');
     main.srcObject = document.getElementById('c').captureStream(30);

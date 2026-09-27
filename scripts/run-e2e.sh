@@ -3,7 +3,8 @@
 #
 # Usage: scripts/run-e2e.sh [SPEC] [options]
 #   SPEC            selftest | engine | ui | perf | all | relaunch | "engine/popup*" | "engine,selftest"   (default: all)
-#                   relaunch = two launches on one profile: persist-write then persist-verify
+#                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
+#                   the script asserts exit ≤ 10 s and no crash report for the pid)
 # Options:
 #   --no-build      use the existing build
 #   --release       Release configuration (default Debug)
@@ -13,15 +14,18 @@
 #   --extra "ARGS"  extra app arguments (space separated)
 #   --keep-profile  keep the throwaway --user-data-dir
 #   --open          open the artifacts folder afterwards
+#   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
+#                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
+zmodload zsh/datetime zsh/mathfunc
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
-SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=()
+SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0
 while (( $# )); do
   case "$1" in
     --no-build) BUILD=0 ;;
@@ -32,6 +36,7 @@ while (( $# )); do
     --extra) EXTRA="$2"; shift ;;
     --keep-profile) KEEP=1 ;;
     --open) OPEN=1 ;;
+    --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     --launch-phase) PHASE_ARGS=("$2" "$3" "$4"); shift 3 ;;   # internal: one app launch inside the GUI lock
     --*) echo "unknown option $1" >&2; exit 2 ;;
@@ -54,6 +59,7 @@ run_app() {
         --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling
         "--load-extension=$ROOT/Tests/Fixtures/extension/probe")
   (( reset )) && args+=(--reset-state)
+  (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
@@ -83,14 +89,61 @@ run_app() {
     fi
     sleep 0.5
   done
-  # Helpers exit with the browser process; give them a moment.
-  sleep 1
-  # Crash reports written during this launch (external scan: catches a crash of the runner itself).
+  local exit_ms=$(( int(EPOCHREALTIME * 1000) ))
+  # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
+  local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
   mkdir -p "$out/crash-external"
-  for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
-    [[ "$f" -nt "$marker" ]] && cp "$f" "$out/crash-external/"
+  local waited=0 found=0
+  while (( waited < crash_wait * 2 )); do
+    sleep 0.5; (( waited++ ))
+    # Keep waiting the full window unless a report for our pid already appeared (then give it 1 s to settle).
+    for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
+      [[ "$f" -nt "$marker" ]] || continue
+      node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null && { found=1; break; }
+    done
+    (( ${found:-0} )) && { sleep 1; break; }
   done
-  if [[ -s "$out/done" ]]; then return "$(<"$out/done")"; fi
+  for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
+    [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)
+    if [[ "${f:t}" == *Renderer* && -f "$out/acknowledged-crash-windows.txt" ]]; then
+      local m=$(stat -f %m "$f") ack=0
+      while read -r a b; do (( m >= a && m <= b )) && ack=1; done < "$out/acknowledged-crash-windows.txt"
+      (( ack )) && continue
+    fi
+    [[ "$f" -nt "$marker" ]] || continue
+    # Only reports of this app instance or its helpers (other Dew builds write same-named reports).
+    node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null \
+      && cp "$f" "$out/crash-external/"
+  done
+  # External assertions (things the app can't judge about itself): clean exit after a real quit, no crash reports.
+  local crashes=($out/crash-external/*(N))
+  node -e '
+    const [out, quitFile, exitMs, crashCount, crashNames] = process.argv.slice(1);
+    const fs = require("fs"); const tests = [];
+    const quitMs = fs.existsSync(quitFile) ? Number(fs.readFileSync(quitFile, "utf8")) : null;
+    if (quitMs) {
+      const dt = Number(exitMs) - quitMs;
+      const ok = dt <= 10000 && Number(crashCount) === 0;
+      tests.push({suite: "quit-clean", name: "app exits within 10 s of ⌘Q with no crash report", status: ok ? "passed" : "failed",
+        reason: ok ? null : (Number(crashCount) ? `crash report(s): ${crashNames}` : `exit took ${dt} ms`), startedAt: new Date().toISOString(), durationMs: dt,
+        assertions: [{description: "exit within 10 s of the quit request", passed: dt <= 10000, detail: `${dt} ms`, atMs: 0},
+                     {description: "no crash report for this pid", passed: Number(crashCount) === 0, detail: crashNames || null, atMs: 0}],
+        steps: [], metrics: [{name: "quit.exit_ms", unit: "ms", value: dt}], artifacts: [], log: [], tags: ["external"]});
+    } else if (Number(crashCount)) {
+      tests.push({suite: "process", name: "no crash report for the app process (incl. teardown after the run)", status: "failed",
+        reason: `crash report(s): ${crashNames}`, startedAt: new Date().toISOString(), durationMs: 0,
+        assertions: [{description: "no crash report for this pid", passed: false, detail: crashNames, atMs: 0}],
+        steps: [], metrics: [], artifacts: [], log: [], tags: ["external"]});
+    }
+    fs.writeFileSync(out + "/external-results.json", JSON.stringify({tests}, null, 1));
+    process.exit(tests.some(t => t.status === "failed") ? 1 : 0);
+  ' "$out" "$out/quit-requested" "$exit_ms" "${#crashes}" "${(j:, :)${crashes:t}}"
+  local ext=$?
+  if [[ -s "$out/done" ]]; then
+    local rc="$(<"$out/done")"
+    (( ext && rc < 1 )) && rc=1
+    return $rc
+  fi
   log "app exited without completing (crash?)"
   return 4
 }
@@ -129,12 +182,18 @@ for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 [[ -s "$WORK/fixtures.json" ]] || { log "fixture server did not start"; exit 2; }
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
-       DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA"
+       DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
 log "fixtures at $FX_URL"
+
+# Short, filesystem-safe directory name for a spec (long globs → prefix + checksum).
+phase_dir() {
+  local clean="${1//[^A-Za-z0-9_-]/_}"
+  if (( ${#clean} > 48 )); then print -r -- "${clean[1,40]}-$(print -rn -- "$1" | cksum | cut -d' ' -f1)"; else print -r -- "$clean"; fi
+}
 
 typeset -a PHASES
 case "$SPEC" in
-  relaunch) PHASES=("persist-write:1" "persist-verify:0") ;;
+  relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 
@@ -142,7 +201,7 @@ RC=0
 RESULTS=()
 for phase in "${PHASES[@]}"; do
   spec="${phase%:*}"; reset="${phase##*:}"
-  out="$WORK/out-${spec//[^A-Za-z0-9_-]/_}"
+  out="$WORK/out-$(phase_dir "$spec")"
   # Only the app launch holds the GUI lock (shared with other runs via scripts/with-gui-lock.sh).
   "$ROOT/scripts/with-gui-lock.sh" "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
@@ -152,8 +211,8 @@ done
 
 # ---- collect ----
 for phase in "${PHASES[@]}"; do
-  spec="${phase%:*}"; out="$WORK/out-${spec//[^A-Za-z0-9_-]/_}"
-  [[ -d "$out" ]] && rsync -a "$out/" "$DEST/${spec//[^A-Za-z0-9_-]/_}/"
+  spec="${phase%:*}"; out="$WORK/out-$(phase_dir "$spec")"
+  [[ -d "$out" ]] && rsync -a "$out/" "$DEST/$(phase_dir "$spec")/"
 done
 cp "$WORK/fixture-server.log" "$WORK/fixtures.json" "$DEST/" 2>/dev/null
 [[ -f "$WORK/build.log" ]] && cp "$WORK/build.log" "$DEST/"
@@ -167,7 +226,7 @@ else
   log "no results.json produced"
 fi
 EXT_CRASH=($DEST/*/crash-external/*(N))
-(( ${#EXT_CRASH} )) && { log "CRASH REPORTS: ${EXT_CRASH[*]}"; (( RC < 4 )) && RC=4; }
+(( ${#EXT_CRASH} )) && { log "CRASH REPORTS: ${EXT_CRASH[*]}"; (( RC < 1 )) && RC=1; }
 ln -sfn "$TS" "$ROOT/artifacts/e2e/latest"
 log "artifacts: $DEST (exit $RC)"
 (( OPEN )) && open "$DEST"

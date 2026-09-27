@@ -9,7 +9,13 @@ const files = args.filter((a) => !a.startsWith('--') && args[args.indexOf(a) - 1
 const mdOut = args.includes('--md') ? args[args.indexOf('--md') + 1] : files[0] && path.join(path.dirname(files[0]), 'summary.md');
 const quiet = args.includes('--quiet');
 
-const runs = files.filter((f) => fs.existsSync(f)).map((f) => ({file: f, ...JSON.parse(fs.readFileSync(f, 'utf8'))}));
+const runs = files.filter((f) => fs.existsSync(f)).map((f) => {
+  const run = {file: f, ...JSON.parse(fs.readFileSync(f, 'utf8'))};
+  // External assertions written by scripts/run-e2e.sh after the process exited (quit timing, crash reports).
+  const ext = path.join(path.dirname(f), 'external-results.json');
+  if (fs.existsSync(ext)) run.tests = run.tests.concat(JSON.parse(fs.readFileSync(ext, 'utf8')).tests || []);
+  return run;
+});
 if (!runs.length) { console.error('no results.json found'); process.exit(2); }
 
 const icon = {passed: 'PASS', failed: 'FAIL', skipped: 'SKIP', 'env-blocked': 'ENV ', error: 'ERR '};

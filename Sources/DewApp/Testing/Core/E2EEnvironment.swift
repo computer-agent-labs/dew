@@ -7,7 +7,10 @@ import Darwin
 final class E2EEnvironment {
   /// Windows created by the runner or the app shell (never considered Chromium "ghost" windows).
   private var knownWindows = Set<ObjectIdentifier>()
-  private(set) var ghostKeyEvents: [(time: Date, className: String, title: String)] = []
+  /// `intentional` = made key by the engine's own activate() → makeChromeLastActive.
+  private(set) var ghostKeyEvents: [(time: Date, className: String, title: String, intentional: Bool)] = []
+  /// Details (frame, alpha, level, call stack) of the first few ghost-key events, for the engine track.
+  private(set) var ghostKeyDetails: [String] = []
   /// Times the app stopped being active, with the app that took over (another agent's app, SecurityAgent, …).
   private(set) var focusLosses: [(time: Date, frontmost: String)] = []
   private var observer: NSObjectProtocol?
@@ -43,9 +46,17 @@ final class E2EEnvironment {
     return name.contains("NativeWidgetMac") || name.contains("BrowserNativeWidget") || name.hasPrefix("Cef") || name.contains("Chrome")
   }
 
+  private var previousKeyDescription = "none"
   private func windowBecameKey(_ window: NSWindow) {
+    defer { previousKeyDescription = "\(NSStringFromClass(type(of: window))) '\(window.title)'" }
     if isEngineOwned(window) {
-      ghostKeyEvents.append((Date(), NSStringFromClass(type(of: window)), window.title))
+      let symbols = Thread.callStackSymbols
+      let intentional = symbols.prefix(40).contains { $0.contains("makeChromeLastActive") }
+      ghostKeyEvents.append((Date(), NSStringFromClass(type(of: window)), window.title, intentional))
+      if ghostKeyDetails.count < 3 || (!intentional && ghostKeyDetails.count < 6) {
+        let stack = symbols.prefix(28).map { String($0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ")) }
+        ghostKeyDetails.append("\(NSStringFromClass(type(of: window))) frame=\(window.frame) alpha=\(window.alphaValue) level=\(window.level.rawValue) visible=\(window.isVisible) previousKey=\(previousKeyDescription)\n  " + stack.joined(separator: "\n  "))
+      }
       e2eLog.warning("engine-owned window became key: \(NSStringFromClass(type(of: window)), privacy: .public)")
     }
   }
@@ -76,9 +87,30 @@ final class E2EEnvironment {
     try checkForeground(window, context: "after activation attempts")
   }
 
+  /// `--e2e-allow-inactive`: when another process (system alert, another agent's app) keeps the app from activating,
+  /// run anyway while our window is on screen: posted mouse events still reach it (web content accepts first mouse);
+  /// keyboard input does not. Passing tests count; failures in that state are reported as ENV-BLOCKED.
+  var allowInactive = false
+  private(set) var ranInactive = 0
+
+  /// Other-process modal alerts on screen (CGWindowList metadata only — no Screen Recording needed).
+  static func systemAlertsOnScreen() -> [String] {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    let owners = ["UserNotificationCenter", "SecurityAgent", "coreautha", "universalAccessAuthWarn", "CoreServicesUIAgent"]
+    return list.compactMap { w in
+      guard let owner = w[kCGWindowOwnerName as String] as? String, owners.contains(owner) else { return nil }
+      return owner
+    }
+  }
+
   /// Per-step guard: app active + `window` key. Throws ENV-BLOCKED or FAIL (ghost key) — never silently continues.
   func checkForeground(_ window: NSWindow, context: String) throws {
     if NSApp.isActive && window.isKeyWindow { return }
+    if allowInactive, window.isVisible {
+      if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+      ranInactive += 1
+      return
+    }
     if let key = NSApp.keyWindow, isEngineOwned(key) {
       throw E2EFailure(description: "engine-owned window \(NSStringFromClass(type(of: key))) is key \(context) (ghost key-steal)")
     }
@@ -114,8 +146,18 @@ final class E2EEnvironment {
   static let diagnosticReports = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
 
-  /// Dew (and helper) crash/hang reports modified after `since`.
-  static func crashReports(since: Date) -> [URL] {
+  /// Dew (and helper) crash/hang reports modified after `since`, belonging to this process or its helpers
+  /// (other Dew builds write reports with the same name).
+  static func crashReports(since: Date, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier) -> [URL] {
+    allCrashReports(since: since).filter { url in
+      guard let text = try? String(contentsOf: url, encoding: .utf8), let nl = text.firstIndex(of: "\n"),
+            let body = try? JSONSerialization.jsonObject(with: Data(text[text.index(after: nl)...].utf8)) as? [String: Any] else { return true }
+      let pid = (body["pid"] as? NSNumber)?.int32Value, parent = (body["parentPid"] as? NSNumber)?.int32Value
+      return pid == ownPID || parent == ownPID
+    }
+  }
+
+  static func allCrashReports(since: Date) -> [URL] {
     let fm = FileManager.default
     guard let items = try? fm.contentsOfDirectory(at: diagnosticReports, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
     return items.filter { url in

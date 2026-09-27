@@ -49,6 +49,8 @@ final class E2ESuite {
   let name: String
   /// Suites only run when named explicitly (not part of `all`), e.g. perf and relaunch phases.
   var explicitOnly = false
+  /// Sort key for `all` (lower first). Stress suites use 100 so they never poison later suites.
+  var order = 0
   var summary = ""
   private(set) var tests: [E2ETestCase] = []
   var setUp: (@MainActor @Sendable (E2ESuiteContext) async throws -> Void)?
@@ -91,7 +93,7 @@ enum E2ERegistry {
     var suites = providers().flatMap { $0.init().suites() } + extra
     var seen = Set<String>()
     suites = suites.filter { seen.insert($0.name).inserted }
-    return suites.sorted { $0.name < $1.name }
+    return suites.sorted { ($0.order, $0.name) < ($1.order, $1.name) }
   }
 
   /// Subclasses of `E2ESuiteProvider` in the app image. `objc_enumerateClasses` filters inside the runtime, so no

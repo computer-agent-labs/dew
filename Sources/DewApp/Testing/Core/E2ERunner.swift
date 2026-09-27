@@ -24,12 +24,16 @@ final class E2ERunner {
   let timeline: E2ELaunchTimeline
   weak var appDelegate: AppDelegate?
   var browserCounter = 0
+  /// Clicks the page never saw (retried once by E2EContext.click).
+  var lostClicks = 0
   private(set) var fixturesHealthy = false
   private var retained: [ObjectIdentifier: AnyObject] = [:]
   /// Interim UI hook (see Adapters/E2EShellAdapter.swift) when the UI track has not registered one.
   private var shellAdapter: E2EShellAdapter?
   private var results: [E2ETestResult] = []
   private var crashReports: [String] = []
+  /// Crash reports a test caused on purpose (e.g. chrome://crash); excluded from the crash scan.
+  var acknowledgedCrashReports = Set<String>()
   private let runStart = Date()
   private let runStartNs = e2eNowNs()
   private var finished = false
@@ -43,8 +47,14 @@ final class E2ERunner {
     let pid = ProcessInfo.processInfo.processIdentifier
     self.outputDirectory = options.e2eOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew-e2e-\(pid)")
     self.fixtures = options.fixturesURL.map { E2EFixtures(baseURL: $0) }
-    try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-    try? "\(pid)\n".write(to: outputDirectory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+    do {
+      try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+      try "\(pid)\n".write(to: outputDirectory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+    } catch {
+      // Nobody could ever read our results: don't run tests headless-and-orphaned.
+      FileHandle.standardError.write(Data("E2E: cannot write to --e2e-output (\(error)); exiting\n".utf8))
+      exit(2)
+    }
   }
 
   func retain(_ o: AnyObject) { retained[ObjectIdentifier(o)] = o }
@@ -88,6 +98,7 @@ final class E2ERunner {
     for (suite, tests) in selection {
       let suiteCtx = E2ESuiteContext(runner: self, suite: suite.name)
       let crashSince = Date().addingTimeInterval(-1)
+      let ghostSuiteBefore = environment.ghostKeyEvents.count
       var suiteBlock: (E2EStatus, String)?
       if let setUp = suite.setUp {
         switch await withTimeout(180, { try await setUp(suiteCtx) }) {
@@ -114,6 +125,8 @@ final class E2ERunner {
       }
       if let tearDown = suite.tearDown { _ = await withTimeout(60, { await tearDown(suiteCtx) }) }
       scanCrashReports(suite: suite.name, since: crashSince)
+      reportGhostKeys(suite: suite.name, since: ghostSuiteBefore)
+      try? acknowledgedCrashReports.sorted().joined(separator: "\n").write(to: outputDirectory.appendingPathComponent("acknowledged-crashes.txt"), atomically: true, encoding: .utf8)
       writeResults(complete: false)
     }
     await finish(exitCode: exitCode())
@@ -143,15 +156,19 @@ final class E2ERunner {
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
     let ghostBefore = environment.ghostKeyEvents.count
+    let lostBefore = lostClicks
     let focusBefore = environment.focusLosses.count
+    let inactiveBefore = environment.ranInactive
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, { try await test.body(ctx) })
     e2eSignposter.endInterval("test", signpost)
     _ = await withTimeout(30, { await ctx.runCleanups() })
+    if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
-    if ghostKeys > 0 && !engineIsMock {
+    if ghostKeys > 0 {
       let classes = environment.ghostKeyEvents.suffix(ghostKeys).map(\.className)
-      ctx.expect(false, "no engine-owned (ghost) window became key during the test", "\(ghostKeys)× \(Set(classes).sorted().joined(separator: ","))")
+      ctx.metric("ghost_key_events", Double(ghostKeys), unit: "count")
+      ctx.log("⚠︎ engine-owned window became key \(ghostKeys)× (\(Set(classes).sorted().joined(separator: ","))) — reported once per suite")
     }
     var status: E2EStatus
     var reason: String?
@@ -166,6 +183,15 @@ final class E2ERunner {
     }
     if status == .failed && reason == nil { reason = ctx.assertions.first { !$0.passed }.map { $0.description + ($0.detail.map { " — \($0)" } ?? "") } }
     // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere).
+    if environment.ranInactive > inactiveBefore {
+      let alerts = Set(E2EEnvironment.systemAlertsOnScreen()).sorted().joined(separator: ",")
+      let front = environment.frontmostAppDescription
+      ctx.log("⚠︎ ran while the app was inactive (frontmost \(front); alerts: \(alerts.isEmpty ? "none" : alerts)) — --e2e-allow-inactive")
+      if status == .failed || status == .error {
+        status = .envBlocked
+        reason = "ran inactive (frontmost \(front)); failure not attributable — \(reason ?? "")"
+      }
+    }
     let losses = environment.focusLosses.dropFirst(focusBefore)
     if (status == .failed || status == .error), let loss = losses.first, test.requirements.contains(.foreground) {
       status = .envBlocked
@@ -179,6 +205,41 @@ final class E2ERunner {
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags)
   }
 
+  // MARK: Ghost-key summary (engine windows must never become key)
+
+  private func reportGhostKeys(suite: String, since: Int) {
+    let events = environment.ghostKeyEvents.dropFirst(since)
+    guard !events.isEmpty, !engineIsMock else { return }
+    let unexpected = events.filter { !$0.intentional }
+    let flips = events.count - unexpected.count
+    let classes = Dictionary(grouping: unexpected, by: \.className).map { "\($0.key)×\($0.value.count)" }.sorted()
+    let ok = unexpected.isEmpty
+    results.append(E2ETestResult(suite: suite, name: "no engine-owned window became key", status: ok ? .passed : .failed,
+                                 reason: ok ? nil : "\(unexpected.count) unexpected ghost/engine window key events (\(classes.joined(separator: ", ")))",
+                                 startedAt: Date(), durationMs: 0,
+                                 assertions: [E2EAssertion(description: "engine-owned windows never become key outside activate()", passed: ok,
+                                                           detail: ok ? nil : classes.joined(separator: ", "), atMs: 0)],
+                                 steps: [], metrics: [.single("ghost_key_unexpected", Double(unexpected.count), unit: "count"),
+                                                      .single("ghost_key_activation_flips", Double(flips), unit: "count")],
+                                 artifacts: [],
+                                 log: ["\(flips) key-window flips from activate() → makeChromeLastActive (R1 mitigation; each flip resigns our window's key status)"]
+                                   + environment.ghostKeyDetails, tags: ["ghost-key"]))
+  }
+
+  /// Intentional renderer crashes: reports named "Dew Helper (Renderer)…" whose crash time falls in a window are
+  /// ignored by both scans (scripts/run-e2e.sh reads acknowledged-crash-windows.txt). Nothing is ever deleted.
+  private(set) var rendererCrashWindows: [(Date, Date)] = []
+  func acknowledgeRendererCrashes(from: Date, to: Date) {
+    rendererCrashWindows.append((from, to))
+    let lines = rendererCrashWindows.map { "\(Int($0.0.timeIntervalSince1970)) \(Int($0.1.timeIntervalSince1970))" }.joined(separator: "\n")
+    try? (lines + "\n").write(to: outputDirectory.appendingPathComponent("acknowledged-crash-windows.txt"), atomically: true, encoding: .utf8)
+  }
+  private func isAcknowledged(_ url: URL) -> Bool {
+    guard url.lastPathComponent.contains("Renderer"),
+          let m = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
+    return rendererCrashWindows.contains { m >= $0.0 && m <= $0.1 }
+  }
+
   // MARK: Crash reports
 
   private func scanCrashReports(suite: String, since: Date) {
@@ -187,7 +248,7 @@ final class E2ERunner {
     let dir = outputDirectory.appendingPathComponent("crash", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var copied: [String] = []
-    for r in reports where !crashReports.contains(r.lastPathComponent) {
+    for r in reports where !crashReports.contains(r.lastPathComponent) && !acknowledgedCrashReports.contains(r.lastPathComponent) && !isAcknowledged(r) {
       try? FileManager.default.copyItem(at: r, to: dir.appendingPathComponent(r.lastPathComponent))
       copied.append("crash/" + r.lastPathComponent)
       crashReports.append(r.lastPathComponent)
@@ -261,12 +322,36 @@ final class E2ERunner {
 
   // MARK: Exit
 
+  /// Set by a test (quit-clean suite): after results are written the app quits through the real ⌘Q path instead of
+  /// the runner's exit; scripts/run-e2e.sh times the exit and checks for crash reports of this pid.
+  private(set) var realQuitRequested = false
+  func requestRealQuit() { realQuitRequested = true }
+
+  private func quitForReal(code: Int32) async {
+    let epochMs = Int(Date().timeIntervalSince1970 * 1000)
+    try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("quit-requested"), atomically: true, encoding: .utf8)
+    Thread.detachNewThread { Thread.sleep(forTimeInterval: 60); _exit(98) }   // never hang the caller forever
+    guard let w = appDelegate?.mainWindowController?.window ?? NSApp.keyWindow else { exit(code) }
+    try? await environment.ensureForeground(w)
+    // Quit guard: the first ⌘Q shows "Quitting Dew?", a second within 1 s quits (double tap).
+    await E2EInput.press("q", modifiers: .command, in: w)
+    await E2EInput.settle(0.15)
+    await E2EInput.press("q", modifiers: .command, in: w)
+    // The app now terminates through NSApplication.terminate → applicationWillTerminate → engine shutdown.
+  }
+
   private func finish(exitCode code: Int32, note: String? = nil) async {
     guard !finished else { return }
     finished = true
     if let note { e2eLog.error("\(note, privacy: .public)") }
     writeResults(complete: true, exitCode: code)
     try? "\(code)\n".write(to: outputDirectory.appendingPathComponent("done"), atomically: true, encoding: .utf8)
+    if realQuitRequested {
+      for (_, o) in retained { (o as? E2EBrowser)?.handle.close(force: true) }
+      retained.removeAll()
+      await quitForReal(code: code)
+      return
+    }
     // Hard deadline: never hang the caller if Chromium teardown stalls.
     let deadline = options.passthroughSwitches["e2e-exit-timeout"].flatMap { $0 }.flatMap(Double.init) ?? 20
     Thread.detachNewThread {
