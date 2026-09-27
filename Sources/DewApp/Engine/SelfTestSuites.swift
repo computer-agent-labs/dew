@@ -783,6 +783,99 @@ extension SelfTestRunner {
     check("uninstall", gone, "installed=\(ext.installed.map(\.id)) error=\(uninstallError)")
     ext.onChange = nil
   }
+
+  // MARK: worlds (Dew scripts live in each frame's main world only)
+
+  var worldProbeExtensionURL: URL { EngineHarness.fixturesRoot(harness.options).appendingPathComponent("world-probe") }
+
+  /// `window.dew` and Dew user scripts must exist in the page's main world and nowhere else: not in the
+  /// isolated worlds of extension content scripts (the E2E probe and the world probe, which reports what its world
+  /// sees), not in a DevTools-created isolated world. Uses extensions already loaded with --load-extension, else
+  /// loads them unpacked.
+  func suiteWorlds() async {
+    let ext = engine.extensions
+    var ids: [String: String] = [:]
+    for (name, url) in [("Dew E2E Probe", probeExtensionURL), ("Dew World Probe", worldProbeExtensionURL)] {
+      if let e = ext.installed.first(where: { $0.name == name && $0.isEnabled }) {
+        ids[name] = e.id
+      } else {
+        do { ids[name] = try await ext.loadUnpacked(at: url) } catch { notes.append("loadUnpacked \(name): \(error)") }
+      }
+    }
+    check("extensions-loaded", ids.count == 2, "\(ids)")
+    // Each script appends its kind to a world-local global and, once the DOM exists, "<world>;" to a shared DOM
+    // attribute (world = "ext:<id>" where extension bindings exist, else "main").
+    func marker(_ kind: String) -> String {
+      """
+      (function () {
+        window.__dewWorldUS = (window.__dewWorldUS || '') + '\(kind);';
+        var mark = function () {
+          var w = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) ? 'ext:' + chrome.runtime.id : 'main';
+          var r = document.documentElement;
+          r.setAttribute('data-sgworld-\(kind)', (r.getAttribute('data-sgworld-\(kind)') || '') + w + ';');
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mark, {once: true}); else setTimeout(mark, 0);
+      })();
+      """
+    }
+    engine.setUserScripts([UserScript(name: "world-start", source: marker("start"), injectionTime: .documentStart),
+                           UserScript(name: "world-end", source: marker("end"), injectionTime: .documentEnd)])
+    defer { engine.setUserScripts([]) }
+    let tab = harness.newTab(url: fixture("basic.html?worlds"))
+    _ = await waitLoaded(tab.handle)
+    let h = tab.handle
+    // Both extensions' content scripts ran (their isolated worlds exist).
+    let probeRan = await evalWait(h, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 6)
+    let csRaw = await evalWait(h, "document.documentElement.hasAttribute('data-sgworld-cs')", equals: "true", timeout: 6)
+    let cs = await eval(h, "document.documentElement.getAttribute('data-sgworld-cs')")
+    check("extension-worlds-exist", probeRan == "\"cs-ran\"" && csRaw == "true", "e2eProbe=\(probeRan ?? "nil") worldProbe=\(cs ?? "nil")")
+
+    // Main world: bridge + both scripts, once.
+    let main = await eval(h, "typeof window.dew + '|' + typeof (window.dew && window.dew.postMessage) + '|' + (window.__dewWorldUS || '')")
+    check("main-world-has-bridge-and-scripts", main == "\"object|function|start;end;\"", "main=\(main ?? "nil")")
+    let marks = await eval(h, "(document.documentElement.getAttribute('data-sgworld-start') || '') + ' ' + (document.documentElement.getAttribute('data-sgworld-end') || '')")
+    check("user-scripts-main-world-only", marks == "\"main; main;\"", "start/end worlds=\(marks ?? "nil") (ext:<id> = ran in that extension's isolated world)")
+
+    // The world probe's isolated world sees neither the bridge nor the scripts.
+    var csBridge = "?", csUS = "?"
+    if let cs, let outer = try? JSONSerialization.jsonObject(with: Data(cs.utf8), options: .fragmentsAllowed) as? String,
+       let o = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] {
+      csBridge = o["bridge"] as? String ?? "?"
+      csUS = o["us"] as? String ?? "?"
+    }
+    check("extension-world-has-no-bridge", csBridge == "undefined", "typeof window.dew in the world probe's isolated world = \(csBridge)")
+    check("extension-world-has-no-user-scripts", csUS == "", "window.__dewWorldUS in the world probe's isolated world = '\(csUS)'")
+
+    // A DevTools isolated world (Page.createIsolatedWorld) is not the main world either.
+    var devtoolsWorld = "?"
+    let (tree, treeErr) = await DewEngineBootstrap.devTools(h, method: "Page.getFrameTree", params: nil)
+    if let tree, let t = try? JSONSerialization.jsonObject(with: Data(tree.utf8)) as? [String: Any],
+       let frameID = ((t["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String {
+      let (world, _) = await DewEngineBootstrap.devTools(h, method: "Page.createIsolatedWorld", params: "{\"frameId\":\"\(frameID)\",\"worldName\":\"dew-selftest\"}")
+      if let world, let w = try? JSONSerialization.jsonObject(with: Data(world.utf8)) as? [String: Any], let ctx = w["executionContextId"] as? Int {
+        let expr = "typeof window.dew + '|' + (window.__dewWorldUS || '')"
+        let (r, e) = await DewEngineBootstrap.devTools(h, method: "Runtime.evaluate", params: "{\"expression\":\"\(expr)\",\"contextId\":\(ctx),\"returnByValue\":true}")
+        if let r, let o = try? JSONSerialization.jsonObject(with: Data(r.utf8)) as? [String: Any] {
+          devtoolsWorld = ((o["result"] as? [String: Any])?["value"] as? String) ?? r
+        } else {
+          devtoolsWorld = "error \(e ?? "?")"
+        }
+      } else {
+        devtoolsWorld = "createIsolatedWorld: \(world ?? "nil")"
+      }
+    } else {
+      devtoolsWorld = "getFrameTree: \(tree ?? "nil") \(treeErr ?? "")"
+    }
+    check("devtools-world-has-no-bridge", devtoolsWorld == "undefined|", "devtools isolated world: \(devtoolsWorld)")
+
+    // The bridge still reaches the app from the main world.
+    let before = harness.scriptMessages.count
+    _ = await eval(h, "window.dew.postMessage('dew.worlds', 'main'); true")
+    let got = await waitUntil(3) { self.harness.scriptMessages.dropFirst(before).contains { $0.name == "dew.worlds" } }
+    let msgs = harness.scriptMessages.dropFirst(before).filter { $0.name == "dew.worlds" }
+    check("main-world-bridge-posts-once", got && msgs.count == 1 && msgs.first?.body == "main", "messages=\(msgs.map { "\($0.name):\($0.body) main=\($0.main)" })")
+    tab.handle.close(force: true)
+  }
   // MARK: Chrome Web Store install (network)
 
   /// uBlock Origin Lite through the real Chrome Web Store: "Add to Chrome" → onInstallRequest (decline, then approve)
