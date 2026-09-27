@@ -741,18 +741,29 @@ extension SelfTestRunner {
       _ = capture("popup", window: pw)
 
       // Browser created by the extension (chrome.tabs.create) → adopted as an unparented Dew browser.
+      // Chrome shows its own tabbed window for it (makeKeyAndOrderFront) before the engine adopts it; a sampler records
+      // whether that window is ever visible with alpha > 0, accepts mouse events, or takes key from the host window.
       let before = harness.unparented.count
+      let sampler = ForeignWindowSampler(exclude: [pw, harness.window])
+      sampler.start()
       _ = await eval(p, "chrome.tabs.create({url: '\(fixture("basic2.html").absoluteString)'}).then(t => t.id)")
       let adopted = await waitUntil(8) { self.harness.unparented.count > before }
       if adopted, let u = harness.unparented.last {
         _ = await waitLoaded(u)
+        // Reparenting finishes shortly after Chrome shows its window (bounded wait; not a single read).
+        let reparented = await waitUntil(3) { (DewEngineBootstrap.diagnostics(u)["reparented"] as? Bool) == true }
+        await sleepSeconds(0.3)
+        sampler.stop()
         let ud = DewEngineBootstrap.diagnostics(u)
-        let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") && $0 !== pw }
-        check("tabs-create-adopted", u.state.url?.lastPathComponent == "basic2.html" && (ud["reparented"] as? Bool) == true && stray.isEmpty,
-              "url=\(u.state.url?.absoluteString ?? "nil") reparented=\(ud["reparented"] ?? "?") stray=\(stray.map { $0.className })")
+        let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidget") && $0 !== pw }
+        check("tabs-create-adopted", u.state.url?.lastPathComponent == "basic2.html" && reparented && stray.isEmpty,
+              "url=\(u.state.url?.absoluteString ?? "nil") reparented=\(reparented) after \(ud["reparentMs"] ?? "?") ms stray=\(stray.map { $0.className })")
+        check("tabs-create-no-flash-or-key-steal", sampler.problems.isEmpty,
+              sampler.problems.isEmpty ? "samples=\(sampler.samples), foreign window never visible with alpha>0 / mouse-enabled / key" : sampler.problems.prefix(6).joined(separator: "; "))
         let paint = await waitPixel(u, x: 600, y: 300, timeout: 4) { self.isGreen($0) }
         check("tabs-create-renders", paint != nil, "paint=\(paint ?? -1)")
       } else {
+        sampler.stop()
         check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
       }
       p.close(force: true)
@@ -1503,5 +1514,56 @@ extension SelfTestRunner {
     mark("afterClosingN")
     let d = DewEngineBootstrap.diagnostics(first.handle)
     check("gpumem-measured", true, steps.joined(separator: " ") + " ghostFrame=\(d["ghostFrame"] ?? "?")")
+  }
+}
+
+/// Samples every AppKit window each ~1 ms (main run loop, common modes) and records any Chromium window that is not
+/// one of `exclude` while it is on screen with alpha > 0, on screen accepting mouse events, or key — i.e. a window
+/// the user could see or click or type into. Also records the host window losing key.
+@MainActor
+final class ForeignWindowSampler {
+  private let exclude: [NSWindow]
+  private var timer: Timer?
+  private var observers: [NSObjectProtocol] = []
+  private(set) var problems: [String] = []
+  private(set) var samples = 0
+  private let t0 = Date()
+  init(exclude: [NSWindow]) { self.exclude = exclude }
+
+  func start() {
+    let t = Timer(timeInterval: 0.001, repeats: true) { _ in MainActor.assumeIsolated { self.sample() } }
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+    let nc = NotificationCenter.default
+    observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { n in
+      let id = n.object.map { ObjectIdentifier($0 as AnyObject) }
+      MainActor.assumeIsolated {
+        guard let id, let w = NSApp.windows.first(where: { ObjectIdentifier($0) == id }), !self.exclude.contains(where: { $0 === w }) else { return }
+        self.note("became key: \(w.className)")
+      }
+    })
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+    for o in observers { NotificationCenter.default.removeObserver(o) }
+    observers = []
+  }
+
+  private func note(_ s: String) {
+    let line = String(format: "+%.0f ms ", Date().timeIntervalSince(t0) * 1000) + s
+    if problems.last?.hasSuffix(s) != true { problems.append(line) }
+  }
+
+  private func sample() {
+    samples += 1
+    // Chromium's widget windows (NativeWidgetMacNSWindow and subclasses such as BrowserNativeWidgetWindow) and ghosts.
+    for w in NSApp.windows where w.isVisible && !exclude.contains(where: { $0 === w }) &&
+      (w.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(w)) {
+      if w.alphaValue > 0.01 { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if !w.ignoresMouseEvents { note("visible, accepts mouse \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) alpha=\(w.alphaValue)") }
+      if w.isKeyWindow { note("key \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w))") }
+    }
   }
 }
