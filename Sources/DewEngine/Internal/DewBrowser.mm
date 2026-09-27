@@ -57,6 +57,13 @@ static NSMutableSet<NSString*>* HookedKeys() {
   return s;
 }
 
+// Replacement IMPs installed by Hook(): a subclass that inherits one is already covered (hooks are installed on the
+// Chromium widget base class early, and again on each ghost's own class).
+static NSMutableSet<NSValue*>* HookIMPs() {
+  static NSMutableSet* s = [NSMutableSet set];
+  return s;
+}
+
 // `factory` receives the original IMP and returns the replacement block.
 static void Hook(Class cls, SEL sel, id (^factory)(IMP original)) {
   NSString* key = [NSString stringWithFormat:@"%@.%@", NSStringFromClass(cls), NSStringFromSelector(sel)];
@@ -69,7 +76,11 @@ static void Hook(Class cls, SEL sel, id (^factory)(IMP original)) {
   }
   [HookedKeys() addObject:key];
   IMP original = method_getImplementation(m);
+  if ([HookIMPs() containsObject:[NSValue valueWithPointer:(const void*)original]]) {
+    return;
+  }
   IMP replacement = imp_implementationWithBlock(factory(original));
+  [HookIMPs() addObject:[NSValue valueWithPointer:(const void*)replacement]];
   if (!class_addMethod(cls, sel, replacement, method_getTypeEncoding(m))) {
     method_setImplementation(class_getInstanceMethod(cls, sel), replacement);
   }
@@ -84,6 +95,36 @@ static BOOL IsGhost(NSWindow* w) {
 
 static BOOL GhostKeyAllowed(NSWindow* w) {
   return [objc_getAssociatedObject(w, kGhostKeyAllowedKey) boolValue];
+}
+
+// Browsers Chrome created itself (extension chrome.tabs.create / windows.create) live in a Chrome UI window that
+// Chrome shows on its own: it activates the app, makes the window key, and restores its alpha to 1 when the first
+// frame arrives. Their DewBrowser registers here at OnAfterCreated — before Chrome shows the window — and the window
+// hooks below turn the window into a ghost the moment Chrome first tries to activate or show it, so it is never on
+// screen, key or clickable (measured before: key after ~50 ms, then visible at alpha 1 over the host window).
+@interface DewBrowser (ForeignAdoption)
+- (BOOL)claimForeignWindow:(NSWindow*)w;
+@end
+
+static NSHashTable<DewBrowser*>* PendingForeignAdoptions() {
+  static NSHashTable* t = [NSHashTable weakObjectsHashTable];
+  return t;
+}
+
+// YES if `w` is a ghost, or became one because a pending foreign browser lives in it.
+static BOOL IsOrClaimGhost(NSWindow* w) {
+  if (IsGhost(w)) {
+    return YES;
+  }
+  if (PendingForeignAdoptions().count == 0) {
+    return NO;
+  }
+  for (DewBrowser* b in PendingForeignAdoptions().allObjects) {
+    if ([b claimForeignWindow:w]) {
+      return YES;
+    }
+  }
+  return NO;
 }
 
 static void InstallGhostWindowHooks(Class cls) {
@@ -143,11 +184,42 @@ static void InstallGhostWindowHooks(Class cls) {
   // never reorder/activate the ghost; tell the owner, which asks the app.
   Hook(cls, @selector(makeKeyAndOrderFront:), ^id(IMP orig) {
     return ^(NSWindow* self, id sender) {
-      if (!IsGhost(self)) {
+      const BOOL wasGhost = IsGhost(self);
+      if (!wasGhost && !IsOrClaimGhost(self)) {
         ((void (*)(id, SEL, id))orig)(self, @selector(makeKeyAndOrderFront:), sender);
         return;
       }
-      [GhostOwner(self) ghostActivationRequested];
+      if (wasGhost) {
+        [GhostOwner(self) ghostActivationRequested];
+      }
+    };
+  });
+  // Chromium activates the app before showing a widget unless the window is activation-independent: ghosts are
+  // (the app decides about activation, design rule R5).
+  Hook(cls, NSSelectorFromString(@"activationIndependence"), ^id(IMP orig) {
+    return ^bool(NSWindow* self) {
+      if (IsOrClaimGhost(self)) {
+        return true;
+      }
+      return ((bool (*)(id, SEL))orig)(self, NSSelectorFromString(@"activationIndependence"));
+    };
+  });
+  // Chromium's inactive show (orderWindow:NSWindowBelow / orderFrontKeepWindowKeyState). Only blocks ordering a ghost
+  // in from off screen without a parent — i.e. not Dew's own ordering (allowed flag) nor AppKit re-ordering
+  // child windows.
+  Hook(cls, @selector(orderWindow:relativeTo:), ^id(IMP orig) {
+    return ^(NSWindow* self, NSWindowOrderingMode place, NSInteger other) {
+      if (place != NSWindowOut && !self.isVisible && !self.parentWindow && !GhostOrderingAllowed(self) &&
+          IsOrClaimGhost(self)) {
+        return;
+      }
+      ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))orig)(self, @selector(orderWindow:relativeTo:), place, other);
+    };
+  });
+  // A ghost is always fully transparent, whatever Chromium restores (e.g. its pending alpha after the first frame).
+  Hook(cls, @selector(setAlphaValue:), ^id(IMP orig) {
+    return ^(NSWindow* self, CGFloat alpha) {
+      ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), IsGhost(self) ? 0.0 : alpha);
     };
   });
   for (NSString* name in @[ @"orderFront:", @"orderFrontRegardless" ]) {
@@ -156,14 +228,14 @@ static void InstallGhostWindowHooks(Class cls) {
     Hook(cls, sel, ^id(IMP orig) {
       if (hasArg) {
         return ^(NSWindow* self, id sender) {
-          if (IsGhost(self) && !GhostOrderingAllowed(self)) {
+          if (IsOrClaimGhost(self) && !GhostOrderingAllowed(self)) {
             return;
           }
           ((void (*)(id, SEL, id))orig)(self, sel, sender);
         };
       }
       return ^(NSWindow* self) {
-        if (IsGhost(self) && !GhostOrderingAllowed(self)) {
+        if (IsOrClaimGhost(self) && !GhostOrderingAllowed(self)) {
           return;
         }
         ((void (*)(id, SEL))orig)(self, sel);
@@ -689,11 +761,44 @@ struct PendingPopup {
 }
 
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser {
-  // Chrome created this browser in its own (Chrome UI) window. Reparent that window's content like a ghost.
+  // Chrome created this browser in its own (Chrome UI) window. Reparent that window's content like a ghost. The
+  // window usually doesn't exist yet: claim it when Chrome first shows it (window hooks, see IsOrClaimGhost), with a
+  // polling fallback.
   _cefBrowser = browser;
+  if (!getenv("DEW_ENGINE_NO_EARLY_ADOPT")) {  // kill switch: adopt only by polling (window shown by Chrome first)
+    if (Class widgetWindow = NSClassFromString(@"NativeWidgetMacNSWindow")) {
+      InstallGhostWindowHooks(widgetWindow);
+    }
+    [PendingForeignAdoptions() addObject:self];
+  }
   [self adoptForeignWindowAttempt:0];
   [self registerDevToolsObserver];
   [self runAfterCreate];
+}
+
+- (BOOL)claimForeignWindow:(NSWindow*)w {
+  if (_closed || !_cefBrowser || _ghostNSWindow) {
+    [PendingForeignAdoptions() removeObject:self];
+    return NO;
+  }
+  NSView* handle = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_cefBrowser->GetHost()->GetWindowHandle());
+  if (handle.window != w) {
+    return NO;
+  }
+  // Called from inside Chromium's show / activate: make it a ghost now (never key, transparent, ignores the mouse),
+  // reparent on the next turn, once Chromium has finished showing (and laying out) the window.
+  [PendingForeignAdoptions() removeObject:self];
+  [self configureGhostNSWindow:w];
+  Log("adoptForeignBrowser: window=%s claimed when Chrome showed it (visible=%d key=%d)", NSStringFromClass(w.class).UTF8String,
+      w.isVisible, w.isKeyWindow);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && !s->_closed && s->_ghostNSWindow == w) {
+      [s adoptForeignWindow:w how:@"reparenting the claimed window"];
+    }
+  });
+  return YES;
 }
 
 // At OnAfterCreated the browser's view is usually not in its Chrome window yet: retry until it is (≤ 5 s).
@@ -710,11 +815,18 @@ struct PendingPopup {
         [weakSelf adoptForeignWindowAttempt:attempt + 1];
       });
     } else {
+      [PendingForeignAdoptions() removeObject:self];
       Log("adoptForeignBrowser: no window after %d attempts", attempt);
     }
     return;
   }
-  Log("adoptForeignBrowser: window=%s after %d attempts", NSStringFromClass(w.class).UTF8String, attempt);
+  [self adoptForeignWindow:w how:[NSString stringWithFormat:@"found after %d attempts", attempt]];
+}
+
+- (void)adoptForeignWindow:(NSWindow*)w how:(NSString*)how {
+  [PendingForeignAdoptions() removeObject:self];
+  Log("adoptForeignBrowser: window=%s %s: visible=%d alpha=%.2f key=%d", NSStringFromClass(w.class).UTF8String,
+      how.UTF8String, w.isVisible, w.alphaValue, w.isKeyWindow);
   {
     NSView* wcv = FindSubviewOfClass(w.contentView, @"WebContentsViewCocoa", 0);
     if (wcv) {
@@ -725,7 +837,9 @@ struct PendingPopup {
       Log("adoptForeignBrowser: web contents insets t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left, _insets.bottom,
           _insets.right);
     }
-    [self configureGhostNSWindow:w];
+    if (_ghostNSWindow != w) {
+      [self configureGhostNSWindow:w];
+    }
     [self tryReparent];
     [self updateGhostVisibility];
   }
@@ -2710,7 +2824,13 @@ static NSData* DewPNGData(NSData* data) {
   __weak DewBrowser* weakSelf = self;
   __block NSWindow* dialog = nil;
   __block NSDate* seenAt = nil;
+  __block NSDate* lastPressAt = nil;
   __block int loggedButton = 0;
+  __block int presses = 0;
+  // Chrome's InputEventActivationProtector ignores a press within the double-click interval of the dialog being shown
+  // AND any press within that interval of the previous one ("rapid repeat"). Pressing every tick (150 ms) therefore
+  // kept failing forever once the first press was early; presses are spaced by more than the interval instead.
+  const NSTimeInterval cooldown = MAX(0.5, NSEvent.doubleClickInterval) + 0.15;
   __block NSWindow* previousKey = NSApp.keyWindow;
   __block void (^tick)(void);
   void (^finish)(BOOL) = ^(BOOL accepted) {
@@ -2757,14 +2877,18 @@ static NSData* DewPNGData(NSData* data) {
       if (!dialog.isKeyWindow) {
         [dialog makeKeyWindow];
       }
-      if (-seenAt.timeIntervalSinceNow > 0.65) {
+      if (-seenAt.timeIntervalSinceNow > cooldown && (!lastPressAt || -lastPressAt.timeIntervalSinceNow > cooldown)) {
         id button = DewFindAcceptButton(dialog);
+        NSString* title = DewAXString(button, NSAccessibilityTitleAttribute) ?: DewAXString(button, NSAccessibilityDescriptionAttribute);
         BOOL pressed = button ? DewAXPress(button) : NO;
-        if (!loggedButton || (pressed && loggedButton == 1)) {
+        if (pressed) {
+          lastPressAt = [NSDate date];
+          presses++;
+        }
+        if (!loggedButton || (pressed && loggedButton == 1) || presses == 2) {
           loggedButton = pressed ? 2 : 1;
-          Log("chrome dialog: key=%d accept button=%s pressed=%d", dialog.isKeyWindow,
-              [(DewAXString(button, NSAccessibilityTitleAttribute) ?: DewAXString(button, NSAccessibilityDescriptionAttribute) ?: @"(none)") UTF8String],
-              pressed);
+          Log("chrome dialog: key=%d accept button=%s pressed=%d (press %d)", dialog.isKeyWindow,
+              (title ?: @"(none)").UTF8String, pressed, presses);
         }
       }
     }

@@ -131,7 +131,8 @@ for (const [k, v] of rows) md.push(`| ${k} | ${v} |`);
 
 md.push('', '## Footprint per process class (MB, phys_footprint)', '', '| checkpoint | total | main | gpu | renderer (n) | utility (n) | other | live browsers |', '|---|---:|---:|---:|---:|---:|---:|---:|');
 const fp = [
-  ['launch (1,131 pages restored)', 'rw.launch', 'rw.launch.footprint_mb', 'rw.launch.live_browsers'],
+  ['launch (1,131 pages restored), t≈0', 'rw.launch', 'rw.launch.footprint_mb', 'rw.launch.live_browsers'],
+  ['launch +15 s (settled)', 'rw.launch_settled', 'rw.launch_settled.footprint_mb', 'rw.launch_settled.live_browsers'],
   ['after 100 workspace switches', 'rw.after_switching', 'rw.after_switching.footprint_mb', 'rw.live_browsers_after_suspension_pass'],
   ['heavy: 0 apps', 'rw.heavy.at_0', 'rw.heavy.footprint_mb_0_apps', null],
   ['heavy: 5 apps live', 'rw.heavy.at_5', 'rw.heavy.footprint_mb_5_apps', 'rw.heavy.live_browsers_5_apps'],

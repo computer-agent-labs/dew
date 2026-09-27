@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Dew World Probe",
+  "version": "1.0",
+  "description": "Engine self-test (worlds): reports what an extension's isolated world sees. Dew page scripts and window.dew must stay in the page's main world.",
+  "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_idle", "all_frames": false}]
+}
