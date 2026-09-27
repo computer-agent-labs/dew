@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.commandHold.install()
       commands.install(mainWindow: controller.window)
+      (controller.window as? MainWindow)?.keyEventFallback = { [weak commands] event in commands?.monitor.handleWindowKeyEvent(event) ?? event }
+      (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
       if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
       controller.showAndRestoreFullScreen()
       NSApp.activate()

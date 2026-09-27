@@ -69,6 +69,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     window.contentMinSize = Metrics.miniWindowMin
     window.tabbingMode = .disallowed
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(kind)?.isHidden = true }
+    window.keyEventFallback = { [weak app] event in app?.commandSystem?.monitor.handleWindowKeyEvent(event) ?? event }
     super.init(window: window)
     window.delegate = self
     let root = MiniWindowRootView(tab: tab, close: { [weak self] in self?.close() },
@@ -107,6 +108,14 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
 final class MiniWindow: NSWindow {
   override var canBecomeKey: Bool { true }
+
+  /// See `MainWindow.keyEventFallback` (a pop-out leaves full screen after HTML fullscreen too).
+  var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
+
+  override func sendEvent(_ event: NSEvent) {
+    guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
+    if let event = fallback(event) { super.sendEvent(event) }
+  }
 }
 
 struct MiniWindowRootView: View {

@@ -113,6 +113,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
 
+  /// Key events the local monitors missed go through the keyboard pipeline here (`KeyboardMonitor.handleWindowKeyEvent`);
+  /// returns the event to deliver, nil = consumed.
+  var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
+
+  override func sendEvent(_ event: NSEvent) {
+    guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
+    if let event = fallback(event) { super.sendEvent(event) }
+  }
+
   /// Returns true when it handled the close itself (⌘W during HTML fullscreen leaves fullscreen, like closing the old
   /// app's separate fullscreen window).
   var closeInterceptor: (@MainActor () -> Bool)?

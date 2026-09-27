@@ -119,8 +119,47 @@ final class KeyboardMonitor {
     observers = []
   }
 
+  // MARK: Key events the local monitors never saw
+  //
+  // AppKit sometimes dispatches a key event without calling the local monitors. Measured (E2E probe, posted events)
+  // in the second after the main window leaves full screen, e.g. after HTML fullscreen: a ⌘Q key-down then went
+  // straight to the page as a key equivalent (no "Quitting Dew?"), or its key-up was missed and the ⌘Q hold timer
+  // quit the app after a single tap. Such events are caught where they surface — the page's pre-dispatch (key-downs),
+  // a Dew window (key-downs to native views), and after the app dispatched a key-up — and run through the pipeline
+  // as if the monitor had seen them. Events the monitors handled are recognised by type + timestamp (a replacement
+  // and a page's re-dispatch of an unhandled key-down keep the timestamp).
+
+  private var recentlyHandled: [(type: NSEvent.EventType, timestamp: TimeInterval)] = []
+  /// Key events handled through a fallback because the monitors missed them (diagnostics / E2E).
+  private(set) var missedByMonitors = 0
+
+  private func noteHandled(_ event: NSEvent) {
+    recentlyHandled.append((event.type, event.timestamp))
+    if recentlyHandled.count > 32 { recentlyHandled.removeFirst(recentlyHandled.count - 32) }
+  }
+
+  private func wasHandled(_ event: NSEvent) -> Bool {
+    recentlyHandled.contains { $0.type == event.type && $0.timestamp == event.timestamp }
+  }
+
+  /// A key event reached a Dew window (native first responder). Returns the event to deliver (nil = consumed).
+  func handleWindowKeyEvent(_ event: NSEvent) -> NSEvent? {
+    guard event.type == .keyDown || event.type == .keyUp, !wasHandled(event) else { return event }
+    missedByMonitors += 1
+    return event.type == .keyDown ? keyDown(event) : keyUp(event)
+  }
+
+  /// The app finished dispatching a key-up (`DewApplication.sendEvent`): late pipeline pass for a missed one, so
+  /// hold state (⌘Q, override key) is released.
+  func keyUpDispatched(_ event: NSEvent) {
+    guard event.type == .keyUp, !wasHandled(event) else { return }
+    missedByMonitors += 1
+    _ = keyUp(event)
+  }
+
   private func keyDown(_ event: NSEvent) -> NSEvent? {
     observedKeyDowns += 1
+    noteHandled(event)
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
     switch pipeline.handleKeyDown(KeyEvent(event), snapshot: snapshot) {
     case .passThrough:
@@ -136,6 +175,7 @@ final class KeyboardMonitor {
   }
 
   private func keyUp(_ event: NSEvent) -> NSEvent? {
+    noteHandled(event)
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
     switch pipeline.handleKeyUp(KeyEvent(event), snapshot: snapshot) {
     case .passThrough: return event
@@ -154,8 +194,13 @@ final class KeyboardMonitor {
   }
 
   /// Engine path: `BrowserHandleDelegate.browser(_:handleKeyEvent:isPreDispatch:)`. Pre-dispatch events were already
-  /// handled by the monitor; unconsumed key-downs run the layer-behind second pass.
+  /// handled by the monitor (a key-down the monitors missed runs the pipeline now); unconsumed key-downs run the
+  /// layer-behind second pass.
   func handleEngineKeyEvent(_ event: NSEvent, isPreDispatch: Bool) -> Bool {
+    if isPreDispatch, event.type == .keyDown, !wasHandled(event) {
+      missedByMonitors += 1
+      return keyDown(event) == nil
+    }
     guard !isPreDispatch, event.type == .keyDown else { return false }
     return pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: event.window ?? NSApp.keyWindow))
   }
