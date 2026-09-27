@@ -703,9 +703,9 @@ final class EngineSuites: E2ESuiteProvider {
         let b = try await ctx.openBrowser(try ctx.fixture("/extension/page.html", ["tab": "B"]), in: host, name: "B")
         for (shown, hidden, label) in [(a, b, "A"), (b, a, "B"), (a, b, "A again")] {
           try await ctx.step("switch to \(label)") {
-            // Like the shell: only the displayed browser's view is in the visible hierarchy (setVisible drives Chromium).
-            hidden.handle.view.isHidden = true
-            shown.handle.view.isHidden = false
+            // Like the shell: only the displayed browser's view is in the window (setVisible drives Chromium).
+            hidden.handle.view.removeFromSuperview()
+            host.host(shown.handle)
             hidden.handle.setVisible(false)
             shown.handle.setVisible(true)
             shown.handle.activate()
