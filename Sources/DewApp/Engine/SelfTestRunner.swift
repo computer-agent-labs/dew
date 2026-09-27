@@ -36,7 +36,7 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "worlds", "cookies"]
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "worlds", "chrometabs", "cookies"]
   /// Suites that need the network; run only when named explicitly.
   static let networkSuites: [String] = ["webstore"]
   /// M-E4 measurements (metrics only; run explicitly).
