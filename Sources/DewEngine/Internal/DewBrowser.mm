@@ -1737,7 +1737,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
+  // The first frame of the new page may not be on the surface yet at 0.25 s (then the previous page's colour was
+  // sampled and kept): sample again once it has certainly painted.
   [self scheduleTopColorSample:0.25];
+  [self scheduleTopColorSample:0.9];
+  [self scheduleTopColorSample:2.0];
   if (_webContentsView.superview != _container || _compositorView.superview != _container) {
     [self tryReparent];
   }
@@ -2631,7 +2635,9 @@ static NSData* DewPNGData(NSData* data) {
               parent ? NSStringFromClass(parent.class).UTF8String : "none", NSStringFromRect(w.frame).UTF8String);
           dialog = w;
           seenAt = [NSDate date];
-          dialog.alphaValue = 0;
+          // Nearly invisible but not fully transparent: Chrome ignores presses on dialogs it considers occluded or
+          // shown less than a double-click interval ago (InputEventActivationProtector).
+          dialog.alphaValue = 0.02;
           break;
         }
       }
@@ -2642,7 +2648,7 @@ static NSData* DewPNGData(NSData* data) {
       if (!dialog.isKeyWindow) {
         [dialog makeKeyWindow];
       }
-      if (-seenAt.timeIntervalSinceNow > 0.3) {
+      if (-seenAt.timeIntervalSinceNow > 0.65) {
         id button = DewFindAcceptButton(dialog);
         BOOL pressed = button ? DewAXPress(button) : NO;
         if (!loggedButton || (pressed && loggedButton == 1)) {
