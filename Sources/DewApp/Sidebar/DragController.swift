@@ -160,12 +160,10 @@ final class DragController {
       highlightTile(session.hoveredTarget)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      for (id, frame) in app.sidebar.dropFrames.workspaces where frame.contains(point) {
-        guard let ws = app.library.workspace(withID: id) else { continue }
+      if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
         if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) {
           NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        break
       }
     }
   }
@@ -205,8 +203,8 @@ final class DragController {
     let frames = app.sidebar.dropFrames
     if let f = frames.splitScreen, f.contains(point) { return .splitScreen(toSide: true) }
     if let f = frames.newWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
-    for (id, f) in frames.workspaces where f.contains(point) {
-      if id != app.currentWorkspace?.id, let ws = app.library.workspace(withID: id), !ws.isSharedWithMe || true { return .workspace(id) }
+    if let (id, _) = frames.workspace(at: point), id != app.currentWorkspace?.id, app.library.workspace(withID: id) != nil {
+      return .workspace(id)
     }
     return nil
   }
@@ -238,7 +236,7 @@ final class DragController {
         }
       }
     } else if let session = app.sidebar.workspaceDrag {
-      if let point = topLeftPoint(event), app.sidebar.dropFrames.workspaces.values.contains(where: { $0.contains(point) }) {
+      if let point = topLeftPoint(event), app.sidebar.dropFrames.workspace(at: point) != nil {
         session.drop(actions: app.actions)
       }
     }

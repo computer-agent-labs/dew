@@ -274,9 +274,30 @@ final class SidebarUIState {
 
 /// O(k) registry of the few non-row drop targets (workspace tiles, "+", split-screen target).
 struct SidebarDropFrames {
+  /// Tile frames as laid out (a scrolled-out tile keeps a frame inside the window).
   var workspaces: [UUID: CGRect] = [:]
+  /// Tiles in the scrolling column (the others are pinned below it).
+  var scrollingWorkspaceIDs: Set<UUID> = []
+  /// Visible part of the scrolling workspace column.
+  var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
   var splitScreen: CGRect?
+
+  /// The part of a tile that is on screen (nil when scrolled out of the column).
+  func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
+    guard let frame = workspaces[id] else { return nil }
+    guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
+    let visible = frame.intersection(viewport)
+    return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// Tiles under `point`, only where they are visible.
+  func workspace(at point: CGPoint) -> (id: UUID, frame: CGRect)? {
+    for id in workspaces.keys {
+      if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
+    }
+    return nil
+  }
 }
 
 /// Scripts injected into every page (typing detection feeds `isEditableFocused` through the engine).

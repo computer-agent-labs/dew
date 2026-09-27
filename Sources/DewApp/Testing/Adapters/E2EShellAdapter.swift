@@ -198,6 +198,17 @@ final class E2EShellAdapter: E2EShellDriving {
     return windowRect(fromTopLeft: f)
   }
 
+  /// Visible part of the scrolling workspace column (window coordinates).
+  func e2eWorkspaceListViewport() -> NSRect? {
+    app?.sidebar.dropFrames.workspaceListViewport.flatMap(windowRect(fromTopLeft:))
+  }
+
+  /// The on-screen part of a workspace tile (nil when scrolled out of the column).
+  func e2eVisibleWorkspaceTileFrame(workspaceID: String) -> NSRect? {
+    guard let app, let id = UUID(uuidString: workspaceID), let f = app.sidebar.dropFrames.visibleWorkspaceFrame(id) else { return nil }
+    return windowRect(fromTopLeft: f)
+  }
+
   func debugDropFrames() -> String {
     guard let app, let content = e2eMainWindow?.contentView else { return "" }
     let f = app.sidebar.dropFrames
