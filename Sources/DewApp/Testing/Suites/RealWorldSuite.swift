@@ -339,9 +339,10 @@ final class RealWorldSuites: E2ESuiteProvider {
           else { row["status"] = loaded ? "loaded" : "still loading after 30 s" }
           row["finalHost"] = b.state.url?.host() ?? ""
           let perf = (try? await ctx.js(b, RealWorldSuites.pageMetricsJS, timeout: 8)) ?? .null
-          for key in ["ttfb", "dcl", "load", "fcp", "lcp", "transferKB", "resources", "domNodes", "jsHeapMB"] {
-            if let v = perf[key].double, v > 0 { row[key] = (v * 10).rounded() / 10 }
+          for key in ["ttfb", "dcl", "load", "fp", "fcp", "lcp", "firstVisible", "transferKB", "resources", "domNodes", "jsHeapMB"] {
+            if let v = perf[key].double, v >= 0 { row[key] = (v * 10).rounded() / 10 }
           }
+          if let v = perf["initialVisibility"].string { row["initialVisibility"] = v }
           if perf == .null { row["perfAPI"] = "unavailable (JS timed out)" }
           for key in ["fcp", "lcp", "load"] { if let v = row[key] as? Double { ctx.metric("rw.heavy.site.\(site.name).\(key)", v) } }
           _ = try? await ctx.js(b, RealWorldSuites.switchProbeJS, timeout: 5)
@@ -429,16 +430,16 @@ final class RealWorldSuites: E2ESuiteProvider {
         }
 
         // CPU (all processes) with every app hidden but one: a static page visible, then a busy WebGL page visible.
-        @MainActor func cpuPercent(_ seconds: TimeInterval) async -> Double {
-          let a = E2EProcess.snapshot(); let t0 = e2eNowNs()
-          await ctx.sleep(seconds)
-          let b = E2EProcess.snapshot()
-          return Double(b.cpuNs &- a.cpuNs) / Double(e2eNowNs() - t0) * 100
-        }
         for (name, label) in [("wikipedia-large", "static_page_visible"), ("threejs-heavy", "webgl_page_visible")] {
           guard let id = live.first(where: { $0.name == name })?.id else { continue }
           await d.e2eSelectTab(id: id); await ctx.sleep(4)
-          ctx.metric("rw.heavy.cpu_\(live.count - 1)_hidden_\(label)_percent", await cpuPercent(10), unit: "%")
+          let a = E2EProcess.snapshot(); let t0 = e2eNowNs()
+          await ctx.sleep(10)
+          let cpu = E2EProcess.cpuPercent(from: a, to: E2EProcess.snapshot(), wallNs: e2eNowNs() - t0)
+          let prefix = "rw.heavy.cpu_\(live.count - 1)_hidden_\(label)"
+          ctx.metric("\(prefix)_percent", cpu.total, unit: "%")
+          for (cls, v) in cpu.byClass.sorted(by: { $0.key < $1.key }) { ctx.metric("\(prefix).\(cls)_percent", v, unit: "%") }
+          ctx.log("\(label): busiest processes \(cpu.top.map { "\($0.type.isEmpty ? "main" : $0.type) \(String(format: "%.1f", $0.percent))%" }.joined(separator: ", "))")
         }
         // Suspension bound once re-enabled: hidden pages beyond the 10 most recent are unloaded.
         app.preferences.enableAutomaticPageSuspension = true
@@ -454,17 +455,22 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.expect(liveAfter <= SuspensionPolicy.keepRecent + 2, "suspension bounds live browsers (≤ 10 recent + visible)", "\(liveAfter)")
       }
 
-      s.test("churn: ≥300 open/switch/close operations (≈25 min of use), then everything still responds", timeout: 1500, requires: shell.union([.fixtures])) { ctx in
+      s.test("churn: 300 open/switch/close operations ≈ 25 min of use (suspension pass every simulated minute), then everything still responds",
+             timeout: 1500, requires: shell.union([.fixtures])) { ctx in
         let (d, w) = try await ctx.shell()
-        let seconds = ctx.runner.options.passthroughSwitches["e2e-rw-churn-seconds"].flatMap { $0 }.flatMap(Double.init) ?? 420
-        let targetOps = 300
+        let app = (d as? E2EShellAdapter)?.app
+        let seconds = ctx.runner.options.passthroughSwitches["e2e-rw-churn-seconds"].flatMap { $0 }.flatMap(Double.init) ?? 900
+        // One operation ≈ 5 s of real use → 300 operations ≈ 25 min. The app's suspension timer fires every 60 s, so the
+        // pass runs every 12 operations (one simulated minute); opened pages load fully before the next operation.
+        let targetOps = 300, opsPerMinute = 12
         let wsID = await d.e2eCreateWorkspace(title: "RWH Churn")
         await d.e2eSelectWorkspace(id: wsID)
         var rng = SeededRandom(seed: 0xC4A2)
-        var opens = 0, closes = 0, switches = 0, failures = 0, maxLive = 0
+        var opens = 0, closes = 0, switches = 0, failures = 0, maxLive = 0, maxLiveAfterPass = 0, passes = 0
         var open: [String] = []
-        var probeMs: [Double] = [], openMs: [Double] = []
+        var probeMs: [Double] = [], openMs: [Double] = [], loadMs: [Double] = [], switchMs: [Double] = []
         let deadline = Date().addingTimeInterval(seconds)
+        let started = e2eNowNs()
         @MainActor func probe() async throws {
           // Responsiveness: a new local page is created, displayed and answers JS.
           let n = 90_000 + opens + closes + switches
@@ -488,24 +494,41 @@ final class RealWorldSuites: E2ESuiteProvider {
             let id = await d.e2eCreateTab(url: url, workspaceID: wsID, parentID: nil, select: true)
             open.append(id); opens += 1
             if await ctx.poll(timeout: 8, { ctx.isDisplayed(d, w, id) }) { openMs.append(Double(e2eNowNs() - t0) / 1e6) }
-            d.e2eBrowser(tabID: id)?.setAudioMuted(true)
+            if let b = d.e2eBrowser(tabID: id) {
+              b.setAudioMuted(true)
+              if await ctx.poll(timeout: 15, interval: 0.02, { !b.state.isLoading && b.state.url != nil }) { loadMs.append(Double(e2eNowNs() - t0) / 1e6) }
+            }
           } else if r < 7, let id = open.randomElement() {
+            let t0 = e2eNowNs()
             await d.e2eSelectTab(id: id); switches += 1
-            _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
+            if await ctx.poll(timeout: 5, interval: 0.002, { ctx.isDisplayed(d, w, id) }) { switchMs.append(Double(e2eNowNs() - t0) / 1e6) }
           } else if open.count > 3 {
             await d.e2eCloseTab(id: open.remove(at: Int(rng.next() % UInt64(open.count)))); closes += 1
           }
           maxLive = max(maxLive, d.e2eLiveBrowserCount() ?? 0)
-          if (opens + closes + switches) % 30 == 0 { try await probe() }
+          let ops = opens + closes + switches
+          if ops % opsPerMinute == 0 {
+            app?.runtime.runSuspensionPass(); passes += 1
+            await ctx.sleep(0.2)
+            maxLiveAfterPass = max(maxLiveAfterPass, d.e2eLiveBrowserCount() ?? 0)
+          }
+          if ops % 30 == 0 { try await probe() }
         }
         ctx.metric("rw.churn.operations", Double(opens + closes + switches), unit: "count")
+        ctx.metric("rw.churn.simulated_minutes", Double((opens + closes + switches) / opsPerMinute), unit: "min")
+        ctx.metric("rw.churn.wall_seconds", Double(e2eNowNs() - started) / 1e9, unit: "s")
         ctx.metric("rw.churn.opens", Double(opens), unit: "count")
         ctx.metric("rw.churn.closes", Double(closes), unit: "count")
         ctx.metric("rw.churn.switches", Double(switches), unit: "count")
+        ctx.metric("rw.churn.suspension_passes", Double(passes), unit: "count")
         ctx.metric("rw.churn.open_to_displayed", samples: openMs, keepSamples: false)
+        ctx.metric("rw.churn.open_to_loaded", samples: loadMs, keepSamples: false)
+        ctx.metric("rw.churn.switch_to_displayed", samples: switchMs, keepSamples: false)
         ctx.metric("rw.churn.probe_page_load_and_js", samples: probeMs)
         ctx.metric("rw.churn.probe_failures", Double(failures), unit: "count")
         ctx.metric("rw.churn.live_browsers_max", Double(maxLive), unit: "count")
+        ctx.metric("rw.churn.live_browsers_max_after_pass", Double(maxLiveAfterPass), unit: "count")
+        ctx.expect(maxLiveAfterPass <= SuspensionPolicy.keepRecent + 2, "suspension keeps live browsers bounded during churn (≤ 10 recent + visible)", "\(maxLiveAfterPass)")
         // After the churn: switching and a fresh page still respond like before.
         var after: [Double] = []
         let lastOpen = Array(open.suffix(15))
@@ -533,9 +556,13 @@ final class RealWorldSuites: E2ESuiteProvider {
   (async () => {
     const nav = performance.getEntriesByType('navigation')[0] || {};
     const fcp = performance.getEntriesByName('first-contentful-paint')[0];
+    const fp = performance.getEntriesByName('first-paint')[0];
+    let vis = []; try { vis = performance.getEntriesByType('visibility-state'); } catch (e) {}
+    const firstVisible = vis.find(v => v.name === 'visible');
     const lcp = await new Promise(r => { let last = null; try { new PerformanceObserver(l => { const e = l.getEntries(); if (e.length) last = e[e.length - 1].startTime; }).observe({type: 'largest-contentful-paint', buffered: true}); } catch (e) {} setTimeout(() => r(last), 400); });
     return {ttfb: nav.responseStart || null, dcl: nav.domContentLoadedEventEnd || null, load: nav.loadEventEnd || null,
-            fcp: fcp ? fcp.startTime : null, lcp: lcp, transferKB: nav.transferSize ? nav.transferSize / 1024 : null,
+            fp: fp ? fp.startTime : null, fcp: fcp ? fcp.startTime : null, lcp: lcp,
+            initialVisibility: vis.length ? vis[0].name : null, firstVisible: firstVisible ? firstVisible.startTime : null, transferKB: nav.transferSize ? nav.transferSize / 1024 : null,
             resources: performance.getEntriesByType('resource').length, domNodes: document.getElementsByTagName('*').length,
             jsHeapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null};
   })()
@@ -548,6 +575,22 @@ final class RealWorldSuites: E2ESuiteProvider {
       requestAnimationFrame(function () { window.__rw_shown.push({visibleEpoch: t, rafEpoch: performance.timeOrigin + performance.now()}); if (window.__rw_shown.length > 50) window.__rw_shown.shift(); }); } });
     return true; })()
   """
+}
+
+extension E2EProcess {
+  /// CPU % (of one core) between two snapshots: total, per process class, and the five busiest processes.
+  static func cpuPercent(from a: Snapshot, to b: Snapshot, wallNs: UInt64, mainPID: Int32 = getpid())
+    -> (total: Double, byClass: [String: Double], top: [(pid: Int32, type: String, percent: Double)]) {
+    let before = Dictionary(a.processes.map { ($0.pid, $0.cpuNs) }, uniquingKeysWith: { x, _ in x })
+    var byClass: [String: Double] = [:], per: [(pid: Int32, type: String, percent: Double)] = []
+    for p in b.processes {
+      let delta = Double(p.cpuNs &- (before[p.pid] ?? 0)) / Double(max(1, wallNs)) * 100   // new processes: all their CPU
+      let cls = p.pid == mainPID ? "main" : (p.type == "gpu-process" ? "gpu" : (p.type == "renderer" || p.type == "utility" ? p.type : "other"))
+      byClass[cls, default: 0] += delta
+      per.append((p.pid, p.type, delta))
+    }
+    return (byClass.values.reduce(0, +), byClass, Array(per.sorted { $0.percent > $1.percent }.prefix(5)))
+  }
 }
 
 extension E2EContext {

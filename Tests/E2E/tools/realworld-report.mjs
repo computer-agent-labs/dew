@@ -150,14 +150,20 @@ md.push('', '## B. Heavy web apps (loaded live, public URLs)', '');
 const sites = runs[0].sites || [];
 if (sites.length) {
   md.push(`Run 1 per-site Performance API (ms from navigation start; ${runs.length > 1 ? 'other runs in the JSON' : 'single run'}). "wall" = tab created → engine stopped loading.`, '');
-  md.push('| site | status | final host | TTFB | FCP | LCP | DCL | load | wall | DOM nodes | resources | JS heap MB |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
-  for (const s of sites) md.push(`| ${s.name} | ${s.status}${s.perfAPI ? ' (' + s.perfAPI + ')' : ''} | ${s.finalHost ?? ''} | ${s.ttfb ?? ''} | ${s.fcp ?? ''} | ${s.lcp ?? ''} | ${s.dcl ?? ''} | ${s.load ?? ''} | ${s.wallCreateToLoadedMs ?? ''} | ${s.domNodes ?? ''} | ${s.resources ?? ''} | ${s.jsHeapMB ?? ''} |`);
+  md.push('| site | status | final host | TTFB | FP | FCP | LCP | DCL | load | wall | DOM nodes | resources | JS heap MB | started |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|');
+  for (const s of sites) md.push(`| ${s.name} | ${s.status}${s.perfAPI ? ' (' + s.perfAPI + ')' : ''} | ${s.finalHost ?? ''} | ${s.ttfb ?? ''} | ${s.fp ?? ''} | ${s.fcp ?? ''} | ${s.lcp ?? ''} | ${s.dcl ?? ''} | ${s.load ?? ''} | ${s.wallCreateToLoadedMs ?? ''} | ${s.domNodes ?? ''} | ${s.resources ?? ''} | ${s.jsHeapMB ?? ''} | ${s.initialVisibility ?? ''} |`);
+  md.push('', 'Empty FCP/LCP = the page did not report the entry (e.g. canvas-only first paint); "started" = first `visibility-state` entry.');
   const fcps = sites.map((s) => s.fcp).filter(Number.isFinite), lcps = sites.map((s) => s.lcp).filter(Number.isFinite);
   const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)] : null; };
   md.push('', `Across sites: FCP p50 ${round(pct(fcps, 0.5), 0)} / p95 ${round(pct(fcps, 0.95), 0)} ms (n=${fcps.length}); LCP p50 ${round(pct(lcps, 0.5), 0)} / p95 ${round(pct(lcps, 0.95), 0)} ms (n=${lcps.length}); displayed ${val('rw.heavy.sites_displayed')}/${sites.length}, loaded ${val('rw.heavy.sites_loaded')}/${sites.length}.`);
 } else md.push('No per-site data (the web launch did not complete).');
 md.push('', '| Measurement | value (ms unless noted) |', '|---|---:|');
-const cpuKeys = Object.keys(summary).filter((k) => /^rw\.heavy\.cpu_/.test(k));
+const cpuKeys = Object.keys(summary).filter((k) => /^rw\.heavy\.cpu_[^.]*_percent$/.test(k));
+const cpuRow = (k) => {
+  const base = k.replace(/_percent$/, '');
+  const parts = ['main', 'gpu', 'renderer', 'utility'].filter((c) => M(`${base}.${c}_percent`)).map((c) => `${c} ${val(`${base}.${c}_percent`, 1)}`);
+  return `${val(k, 1)}${parts.length ? ` (${parts.join(' / ')})` : ''}`;
+};
 const rows2 = [
   ['switch between heavy apps: mouse-up → selected p50 / p95', p50p95('rw.heavy.switch_mouseup_to_selected', 1)],
   ['switch between heavy apps: mouse-up → displayed p50 / p95', p50p95('rw.heavy.switch_mouseup_to_displayed', 1)],
@@ -165,13 +171,16 @@ const rows2 = [
   ...['wikipedia-large', 'reddit', 'github-large-pr'].flatMap((n) => [
     [`scroll ${n}: page frame p50 / p95`, p50p95(`rw.heavy.scroll.${n}.frame_ms`, 1)],
     [`scroll ${n}: hitch ratio`, val(`rw.heavy.scroll.${n}.hitch_ratio`, 3)]]),
-  ...cpuKeys.map((k) => [`CPU ${k.replace('rw.heavy.cpu_', '').replace(/_percent$/, '').replace(/_/g, ' ')} (% of one core, all processes)`, val(k, 1)]),
+  ...cpuKeys.map((k) => [`CPU, ${k.replace('rw.heavy.cpu_', '').replace(/_percent$/, '').replace(/_/g, ' ')} (% of one core; by class)`, cpuRow(k)]),
   ['live browsers with suspension off → after re-enabling + one pass', `${val('rw.heavy.live_before_suspension_pass')} → ${val('rw.heavy.live_after_suspension_pass')}`],
   ['churn: operations (open / switch / close)', `${val('rw.churn.operations')} (${val('rw.churn.opens')} / ${val('rw.churn.switches')} / ${val('rw.churn.closes')})`],
+  ['churn: simulated minutes (suspension passes) / wall seconds', `${val('rw.churn.simulated_minutes')} (${val('rw.churn.suspension_passes')}) / ${val('rw.churn.wall_seconds')}`],
   ['churn: open → displayed p50 / p95', p50p95('rw.churn.open_to_displayed')],
+  ['churn: open → loaded p50 / p95', p50p95('rw.churn.open_to_loaded')],
+  ['churn: switch → displayed p50 / p95', p50p95('rw.churn.switch_to_displayed', 1)],
   ['churn: responsiveness probe (new page loads + answers JS) p50 / p95', p50p95('rw.churn.probe_page_load_and_js')],
   ['churn: probe failures', val('rw.churn.probe_failures')],
-  ['churn: max live browsers', val('rw.churn.live_browsers_max')],
+  ['churn: max live browsers (any time / right after a suspension pass)', `${val('rw.churn.live_browsers_max')} / ${val('rw.churn.live_browsers_max_after_pass')}`],
   ['after churn: switch → displayed p50 / p95', p50p95('rw.churn.after.switch_to_displayed', 1)],
   ['after churn: fresh page load + JS', val('rw.churn.after.probe_page_load_and_js')],
 ];
