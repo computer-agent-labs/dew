@@ -224,6 +224,13 @@ extension SelfTestRunner {
       return abs(t.r - 1) < 0.02 && abs(t.g - 0) < 0.02 && abs(t.b - 0.4) < 0.02 && top.g > 0.55 && top.r < 0.2
     }
     check("theme-and-top-colors", themed, "theme=\(String(describing: f.handle.state.themeColor)) top=\(String(describing: f.handle.state.pageTopColor))")
+    // E2E theme/none.html shape: no theme-color, #ffcc00 top band on white, loaded after a themed page.
+    f.handle.load(URL(string: "data:text/html,<style>html,body{margin:0;background:%23fff}%23band{height:160px;background:%23ffcc00}</style><div id=band></div><p>none</p>")!)
+    let yellow = await waitUntil(8) {
+      guard f.handle.state.themeColor == nil, let c = f.handle.state.pageTopColor else { return false }
+      return abs(c.r - 1) < 0.06 && abs(c.g - 0.8) < 0.06 && abs(c.b) < 0.06
+    }
+    check("page-top-after-themed-page", yellow, "theme=\(String(describing: f.handle.state.themeColor)) top=\(String(describing: f.handle.state.pageTopColor))")
     _ = await eval(f.handle, "setTheme('#00ff00')")
     let rethemed = await waitUntil(3) { (f.handle.state.themeColor?.g ?? 0) > 0.95 }
     check("theme-color-live-update", rethemed, "theme=\(String(describing: f.handle.state.themeColor))")
