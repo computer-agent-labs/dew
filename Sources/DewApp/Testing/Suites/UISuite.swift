@@ -377,12 +377,17 @@ final class UISuites: E2ESuiteProvider {
           return b.view.window === w && abs(f.width - hole.width) < 1 && abs(f.height - hole.height) < 1
         }
         ctx.checkTree(d, "after html fullscreen")
+        // Leaving macOS full screen switches Spaces; later keyboard tests need the window key again.
+        ctx.log("after exit: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        try await ctx.env.ensureForeground(w)
+        await ctx.sleep(0.5)
       }
 
       // MARK: Quit guard
 
       s.test("quit guard: a single ⌘Q shows \"Quitting Dew?\" and keeps running", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
+        ctx.log("before ⌘Q: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") modals=\(d.e2ePresentedModalIDs())")
         await E2EInput.press("q", modifiers: .command, in: w)
         try await ctx.waitUntil("quit confirmation shown", timeout: 2) { d.e2ePresentedModalIDs().contains { $0.contains("Quitting") } }
         await ctx.sleep(1.3)

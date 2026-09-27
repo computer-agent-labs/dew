@@ -44,6 +44,8 @@ final class AppState {
   /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
   var onboarding: OnboardingSystem?
   @ObservationIgnored private var lastActiveTabID: UUID?
+  /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
+  @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
   @ObservationIgnored private var lastWorkspaceID: UUID?
 
   // Window state
@@ -136,6 +138,7 @@ final class AppState {
   // MARK: Displayed tabs (debounced) + engine visibility
 
   func refreshDisplayedTabs(immediately: Bool = false) {
+    noteActiveTabChange()
     displayDebounce?.cancel()
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
@@ -154,6 +157,15 @@ final class AppState {
     }
   }
 
+  /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
+  /// switching (e.g. "i" → Insert mode) must not be undone by a late "active tab changed".
+  func noteActiveTabChange() {
+    guard focusedTab?.id != lastActiveTabID else { return }
+    lastActiveTabID = focusedTab?.id
+    commandSystem?.env.activeTabDidChange()
+    extensions?.activeTabDidChange()
+  }
+
   func syncEngineVisibility() {
     var visible: [BrowserTab] = []
     if let fullscreen = htmlFullscreenTab {
@@ -166,11 +178,6 @@ final class AppState {
     for tab in visible { runtime.ensureBrowser(for: tab) }
     runtime.setVisibleTabs(visible)
     if let focused = focusedTab, runtime.browser(for: focused) != nil { runtime.activate(focused) }
-    if focusedTab?.id != lastActiveTabID {
-      lastActiveTabID = focusedTab?.id
-      commandSystem?.env.activeTabDidChange()
-      extensions?.activeTabDidChange()
-    }
     if currentWorkspace?.id != lastWorkspaceID {
       let first = lastWorkspaceID == nil
       lastWorkspaceID = currentWorkspace?.id

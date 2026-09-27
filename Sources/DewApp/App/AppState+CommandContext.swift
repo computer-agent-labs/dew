@@ -53,7 +53,11 @@ extension AppState: CommandContext {
   /// itself has focus); other windows fall back to the workspace's focused pane.
   var focusedArea: FocusArea {
     if let window = mainWindow, window.isKeyWindow, let responder = window.firstResponder {
-      return webArea(containing: responder) ?? .app
+      if let area = webArea(containing: responder) { return area }
+      // The real engine moves focus into the page asynchronously: right after `setKeyboardFocus` the window is still
+      // first responder, so a just-requested web area counts as focused for a moment.
+      if responder === window, let pending = pendingKeyboardFocus, pending.until > Date() { return pending.area }
+      return .app
     }
     switch currentWorkspace?.liveState.focusedOn ?? .primary {
     case .primary: return .primary
@@ -322,13 +326,16 @@ extension AppState: CommandContext {
       guard let tab = ws.primaryTab, let browser = runtime.browser(for: tab) else { return false }
       ws.liveState.focusedOn = .primary
       runtime.activate(tab)
+      pendingKeyboardFocus = (.primary, Date().addingTimeInterval(0.5))
       browser.focusContent()
     case .secondary:
       guard let tab = ws.secondaryTab, splitScreenShowsSideTab, let browser = runtime.browser(for: tab) else { return false }
       ws.liveState.focusedOn = .secondary
       runtime.activate(tab)
+      pendingKeyboardFocus = (.secondary, Date().addingTimeInterval(0.5))
       browser.focusContent()
     case .app:
+      pendingKeyboardFocus = nil
       ws.liveState.focusedOn = .app
       mainWindow?.makeFirstResponder(nil)
     }
