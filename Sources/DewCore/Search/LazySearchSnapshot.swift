@@ -129,7 +129,7 @@ public struct LazySearchSnapshot: Sendable {
   @MainActor
   public static func prewarm(_ env: CommandEnvironment) async {
     let ctx = env.context
-    let history = sortedByScore(env.lazySearchCache.history(ctx.historyEntries(), merging: env.syntheticHistory))
+    let history = sortedByScore(await env.lazySearchCache.prewarmHistory(ctx.historyEntries(), merging: env.syntheticHistory))
     let pending = pendingTabIDs(tabs: ctx.tabs, recentlyClosedTabs: ctx.recentlyClosedTabs)
     await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now())
   }

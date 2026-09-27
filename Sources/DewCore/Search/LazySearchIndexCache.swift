@@ -51,14 +51,20 @@ public final class LazySearchIndexCache {
     tokenisedHistory = ArrayIdentity(entries)
   }
 
-  /// Tokenises missing entries off the main actor (call after launch / when history grows), then merges.
+  /// Tokenises missing / retitled entries off the main actor (finding them too), then merges.
   public func prewarm(_ entries: [HistoryEntry]) async {
-    let pending = entries.filter { table[$0.id]?.title != $0.displayTitle }.map { ($0.id, $0.displayTitle, $0.url) }
-    guard !pending.isEmpty else { return }
+    guard !tokenisedHistory.matches(entries) else { return }
+    let known = table
     let computed = await Task.detached(priority: .utility) {
-      pending.map { ($0.0, Cached(title: $0.1, tokens: LazySearchRanking.CandidateTokens(title: $0.1, url: $0.2))) }
+      entries.compactMap { entry -> (UUID, Cached)? in
+        let title = entry.displayTitle
+        guard known[entry.id]?.title != title else { return nil }
+        return (entry.id, Cached(title: title, tokens: LazySearchRanking.CandidateTokens(title: title, url: entry.url)))
+      }
     }.value
     for (id, cached) in computed where table[id]?.title != cached.title { table[id] = cached }
+    // Every entry now has the tokens of its current title (candidates still compare titles before using a token).
+    tokenisedHistory = ArrayIdentity(entries)
   }
 
   /// Builds everything a presentation derives from `history` (tokens, ranked domains, positions, candidates) off the main
@@ -66,7 +72,6 @@ public final class LazySearchIndexCache {
   /// is the list `LazySearchSnapshot.capture` will read (`history(_:merging:)`, sorted).
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date) async {
     await prewarm(history)
-    update(history)
     let tokens = table
     let built = await Task.detached(priority: .utility) {
       (fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
@@ -93,6 +98,16 @@ public final class LazySearchIndexCache {
     merged = LazySearchRanking.stableMergedByScore(real, extra)
     mergeInputs = (ArrayIdentity(real), ArrayIdentity(extra))
     return merged
+  }
+
+  /// `history(_:merging:)`, merging off the main actor when the inputs changed.
+  public func prewarmHistory(_ real: [HistoryEntry], merging extra: [HistoryEntry]) async -> [HistoryEntry] {
+    guard !extra.isEmpty else { return real }
+    if mergeInputs.real.matches(real), mergeInputs.extra.matches(extra) { return merged }
+    let result = await Task.detached(priority: .utility) { LazySearchRanking.stableMergedByScore(real, extra) }.value
+    merged = result
+    mergeInputs = (ArrayIdentity(real), ArrayIdentity(extra))
+    return result
   }
 
   // MARK: - History-derived lists
