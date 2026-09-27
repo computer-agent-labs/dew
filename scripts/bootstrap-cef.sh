@@ -10,10 +10,13 @@ CEF_DIR="$ROOT/ThirdParty/cef"
 mkdir -p "$CEF_DIR" "$ROOT/ThirdParty/downloads"
 
 DIST=""
-# Default dist: the proprietary-codec build if present, else the pinned stock build.
+# Default dist: the patched proprietary-codec build if present (scripts/build-codec-cef.sh: codecs plus
+# docs/engine-cef-patches), else the older unpatched codec build, else the pinned stock build.
 CODEC_DIST="$CEF_DIR/${CEF_DIST_NAME}_codecs"
+PATCHED_DIST="${CODEC_DIST}_patched"
 if [[ "${1:-}" == "--dist" ]]; then DIST="${2:?dist dir}"; fi
 
+if [[ -z "$DIST" && -d "$PATCHED_DIST" ]]; then DIST="$PATCHED_DIST"; fi
 if [[ -z "$DIST" && -d "$CODEC_DIST" ]]; then DIST="$CODEC_DIST"; fi
 if [[ -z "$DIST" ]]; then
   DIST="$CEF_DIR/$CEF_DIST_NAME"
