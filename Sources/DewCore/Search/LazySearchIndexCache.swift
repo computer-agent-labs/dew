@@ -72,6 +72,10 @@ public final class LazySearchIndexCache {
   /// is the list `LazySearchSnapshot.capture` will read (`history(_:merging:)`, sorted).
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date) async {
     await prewarm(history)
+    if positions != nil, positionsHistory.matches(history), candidates != nil, candidatesKey.history.matches(history),
+       candidatesKey.pending == pendingTabIDs, domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
+      return   // already built for this history
+    }
     let tokens = table
     let built = await Task.detached(priority: .utility) {
       (fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
