@@ -64,6 +64,36 @@ final class PerfSuites: E2ESuiteProvider {
         ctx.metric("launch.helpers", Double(snap.helperCount), unit: "count")
       }
 
+      s.test("memory: RSS + footprint of app and helpers at 1/10/50 displayed tabs", timeout: 300, requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let ws = await d.e2eCreateWorkspace(title: "E2E Perf Memory")
+        await d.e2eSelectWorkspace(id: ws)
+        let urls = try (0..<50).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
+        let ids = await d.e2eCreateTabs(urls: urls, parents: Array(repeating: nil, count: 50), workspaceID: ws)
+        let base = E2EProcess.snapshot()
+        ctx.metric("memory.rss_mb_0", Double(base.residentBytes) / 1_048_576, unit: "MB")
+        var shown = 0
+        var footprint1: Double?
+        for level in [1, 10, 50] {
+          while shown < level {
+            await d.e2eSelectTab(id: ids[shown])
+            _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, ids[shown]) }
+            if let b = d.e2eBrowser(tabID: ids[shown]) { _ = await ctx.poll(timeout: 10) { !b.state.isLoading } }
+            shown += 1
+          }
+          await ctx.sleep(2)
+          let snap = E2EProcess.snapshot()
+          ctx.metric("memory.rss_mb_\(level)", Double(snap.residentBytes) / 1_048_576, unit: "MB")
+          ctx.metric("memory.footprint_mb_\(level)", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+          ctx.metric("memory.helpers_\(level)", Double(snap.helperCount), unit: "count")
+          if let live = d.e2eLiveBrowserCount() { ctx.metric("memory.live_browsers_\(level)", Double(live), unit: "count") }
+          if level > 1, let f1 = footprint1 { ctx.metric("memory.footprint_mb_per_tab_1_to_\(level)", (Double(snap.footprintBytes) / 1_048_576 - f1) / Double(level - 1), unit: "MB") }
+          if level == 1 { footprint1 = Double(snap.footprintBytes) / 1_048_576 }
+          ctx.metric("memory.nswindows_\(level)", Double(NSApp.windows.count), unit: "count")
+        }
+        await d.e2eDeleteWorkspace(id: ws)
+      }
+
       s.test("switch: 200 warm tab switches by row click", timeout: 240, requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let ws = try ctx.unwrap(d.e2eWorkspaces().first { $0.title == PerfSuites.workspaceTitle }?.id, "perf workspace (run perf-seed first)")
@@ -94,9 +124,13 @@ final class PerfSuites: E2ESuiteProvider {
           if let selected { selectMs.append(selected) }
           if ok { displayMs.append(Double(e2eNowNs() - t0) / 1e6) }
           if !ctx.runner.engineIsMock, ok, let b = d.e2eBrowser(tabID: id) {
-            if let raf = try? await ctx.waitForJS(b, "(window.__result.shown||[]).filter(s => s.visibleEpoch >= \(upEpoch - 5)).map(s => s.rafEpoch)[0]", timeout: 2).double {
-              pageMs.append(raf - upEpoch)
+            // Optional measurement: poll without recording a failing assertion when the page reports nothing.
+            var raf: Double?
+            _ = await ctx.poll(timeout: 2, interval: 0.02) {
+              raf = (try? await ctx.js(b, "(window.__result.shown||[]).filter(s => s.visibleEpoch >= \(upEpoch - 5)).map(s => s.rafEpoch)[0]"))?.double
+              return raf != nil
             }
+            if let raf { pageMs.append(raf - upEpoch) }
           }
           previous = id
         }
@@ -133,33 +167,6 @@ final class PerfSuites: E2ESuiteProvider {
         let (_, closeMs) = await ctx.measure("tabs.close_200", record: false) { await d.e2eCloseTabs(ids: ids) }
         ctx.metric("tabs.close_200", closeMs)
         ctx.expect(ctx.order(d, ws).allSatisfy { !ids.contains($0) }, "all 200 closed")
-        await d.e2eDeleteWorkspace(id: ws)
-      }
-
-      s.test("memory: RSS + footprint of app and helpers at 1/10/50 displayed tabs", timeout: 300, requires: shell) { ctx in
-        let (d, w) = try await ctx.shell()
-        let ws = await d.e2eCreateWorkspace(title: "E2E Perf Memory")
-        await d.e2eSelectWorkspace(id: ws)
-        let urls = try (0..<50).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
-        let ids = await d.e2eCreateTabs(urls: urls, parents: Array(repeating: nil, count: 50), workspaceID: ws)
-        let base = E2EProcess.snapshot()
-        ctx.metric("memory.rss_mb_0", Double(base.residentBytes) / 1_048_576, unit: "MB")
-        var shown = 0
-        for level in [1, 10, 50] {
-          while shown < level {
-            await d.e2eSelectTab(id: ids[shown])
-            _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, ids[shown]) }
-            if let b = d.e2eBrowser(tabID: ids[shown]) { _ = await ctx.poll(timeout: 10) { !b.state.isLoading } }
-            shown += 1
-          }
-          await ctx.sleep(2)
-          let snap = E2EProcess.snapshot()
-          ctx.metric("memory.rss_mb_\(level)", Double(snap.residentBytes) / 1_048_576, unit: "MB")
-          ctx.metric("memory.footprint_mb_\(level)", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
-          ctx.metric("memory.helpers_\(level)", Double(snap.helperCount), unit: "count")
-          if let live = d.e2eLiveBrowserCount() { ctx.metric("memory.live_browsers_\(level)", Double(live), unit: "count") }
-          ctx.metric("memory.nswindows_\(level)", Double(NSApp.windows.count), unit: "count")
-        }
         await d.e2eDeleteWorkspace(id: ws)
       }
 
