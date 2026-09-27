@@ -2509,6 +2509,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 static NSData* DewPNGData(NSData* data);
 static id DewFindAcceptButton(NSWindow* dialog);
 static BOOL DewAXPress(id node);
+static NSString* DewAXString(id node, NSString* attribute);
 
 - (void)webStoreInstallRequested:(NSString*)json {
   NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -2596,6 +2597,7 @@ static NSData* DewPNGData(NSData* data) {
   __weak DewBrowser* weakSelf = self;
   __block NSWindow* dialog = nil;
   __block NSDate* seenAt = nil;
+  __block BOOL loggedButton = NO;
   __block NSWindow* previousKey = NSApp.keyWindow;
   __block void (^tick)(void);
   void (^finish)(BOOL) = ^(BOOL accepted) {
@@ -2642,8 +2644,12 @@ static NSData* DewPNGData(NSData* data) {
       }
       if (-seenAt.timeIntervalSinceNow > 0.3) {
         id button = DewFindAcceptButton(dialog);
-        if (button) {
-          DewAXPress(button);
+        BOOL pressed = button ? DewAXPress(button) : NO;
+        if (!loggedButton) {
+          loggedButton = YES;
+          Log("chrome dialog: key=%d accept button=%s pressed=%d", dialog.isKeyWindow,
+              [(DewAXString(button, NSAccessibilityTitleAttribute) ?: DewAXString(button, NSAccessibilityDescriptionAttribute) ?: @"(none)") UTF8String],
+              pressed);
         }
       }
     }

@@ -7,7 +7,7 @@ import DewEngine
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
   static let harnessOnlySwitches: Set<String> = ["engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
-                                                  "engine-quit-test"]
+                                                  "engine-quit-test", "engine-webstore-test"]
 
   private static var liveEngine: (any BrowserEngine)?
   private static let introspection = EngineIntrospection()
@@ -42,6 +42,7 @@ enum EngineWiring {
         }
       }
       if case let .some(.some(spec)) = options.passthroughSwitches["engine-quit-test"] { scheduleQuitTest(spec, output: options.e2eOutput) }
+      if options.passthroughSwitches["engine-webstore-test"] != nil { scheduleWebStoreTest(output: options.e2eOutput) }
       return engine
     }
     let reason = DewEngineBootstrap.lastStartFailure ?? "unknown"
@@ -90,6 +91,67 @@ enum EngineWiring {
         try? "browsers=\(d["browsers"] ?? "?") liveCef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") windows=\(NSApp.windows.count) fds=\(d["openFds"] ?? "?")\n\(exercised.joined(separator: " "))".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
       }
       NSApp.terminate(nil)
+    }
+  }
+}
+
+extension EngineWiring {
+  static func waitFor(_ seconds: Double, _ cond: @MainActor () -> Bool) async -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end {
+      if cond() { return true }
+      try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    return cond()
+  }
+
+  /// `--engine-webstore-test`: a real Chrome Web Store install through the app UI. Opens uBlock Origin Lite's store
+  /// page as an app tab, presses "Add to Chrome" (user-gesture JS), expects the Dew install prompt
+  /// (ExtensionsSystem.pendingInstall + its modal), approves it as the prompt's Add button would, and waits for the
+  /// extension to be listed by the engine and the ExtensionsSystem model; writes webstore-test.json and quits.
+  static func scheduleWebStoreTest(output: URL?) {
+    let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+    Task { @MainActor in
+      var r: [String: Any] = ["pid": Int(ProcessInfo.processInfo.processIdentifier)]
+      func finish() {
+        if let output, let data = try? JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]) {
+          try? data.write(to: output.appendingPathComponent("webstore-test.json"))
+          try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8)
+        }
+        NSApp.terminate(nil)
+      }
+      try? await Task.sleep(nanoseconds: 4_000_000_000)
+      guard let engine = liveEngine, let app = (NSApp.delegate as? AppDelegate)?.appState, let ext = app.extensions else {
+        r["error"] = "no engine / app state / ExtensionsSystem"; finish(); return
+      }
+      NSApp.delegate?.application?(NSApp, open: [URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!])
+      var click: String?
+      let t0 = Date()
+      while Date().timeIntervalSince(t0) < 30, click == nil || click?.hasPrefix("\"no-button") == true || click?.hasPrefix("err") == true {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        click = await DewEngineBootstrap.evaluateInPage(engine, host: "chromewebstore.google.com", script: """
+          (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''));
+                   if (!b) return 'no-button'; b.click(); return 'clicked'; })()
+          """)
+      }
+      r["click"] = click ?? "nil"
+      let prompted = await waitFor(15) { ext.pendingInstall != nil }
+      r["promptShown"] = prompted
+      r["modals"] = app.modals.stack.map(\.id)
+      if let req = ext.pendingInstall {
+        r["prompt"] = ["id": req.extensionID, "name": req.name, "permissions": req.permissions, "iconBytes": req.iconPNG?.count ?? 0]
+        let t1 = Date()
+        req.respond(install: true)
+        let listed = await waitFor(90) { ext.controller.installed.contains { $0.id == uBOL } }
+        let inModel = await waitFor(10) { ext.model.installed.contains { $0.id == uBOL } }
+        r["installedByEngine"] = listed
+        r["installedInExtensionsModel"] = inModel
+        r["installMs"] = Int(Date().timeIntervalSince(t1) * 1000)
+        r["installed"] = ext.controller.installed.map { "\($0.name)@\($0.version) enabled=\($0.isEnabled)" }
+      }
+      try? await Task.sleep(nanoseconds: 2_000_000_000)
+      r["windows"] = NSApp.windows.filter(\.isVisible).map { "\($0.className) \(Int($0.frame.width))x\(Int($0.frame.height)) alpha=\($0.alphaValue)" }
+      finish()
     }
   }
 }

@@ -129,6 +129,15 @@ public enum DewEngineBootstrap {
     return out
   }
 
+  /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.
+  @MainActor public static func evaluateInPage(_ engine: any BrowserEngine, host: String, script: String) async -> String? {
+    guard let e = engine as? CEFBrowserEngine,
+          let b = e.core.allBrowsers().first(where: { !$0.isInternal && !$0.isClosed && $0.url?.host == host }) else { return nil }
+    return await withCheckedContinuation { c in
+      b.evaluateJavaScript(script, userGesture: true) { json, err in c.resume(returning: json ?? "err:\(err ?? "?")") }
+    }
+  }
+
   /// The engine's hidden ghost windows (tests: a ghost must never become key).
   @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
 
