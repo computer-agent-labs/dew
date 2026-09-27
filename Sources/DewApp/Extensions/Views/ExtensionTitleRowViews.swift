@@ -67,7 +67,7 @@ struct ExtensionIconButton: View {
     .frame(width: 29)
     .help(info.name)
     if interactive {
-      button.contextMenu {
+      button.e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {
         Button {} label: {
           if let icon = system.icon(info.id) { Image(nsImage: icon.resized(to: 16)) }
           Text(info.name)

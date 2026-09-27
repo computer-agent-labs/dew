@@ -39,6 +39,12 @@ enum E2EHooks {
 
   static func install(options: LaunchOptions, appDelegate: AppDelegate) {
     guard options.e2eSuite != nil else { return }
+    // All dev builds share one bundle id: after any of them crashed or was killed, AppKit asks "reopen windows?" at the
+    // next launch — a modal that blocks the runner until the launch times out. E2E launches never restore windows
+    // (same as passing `-ApplePersistenceIgnoreState YES`, which Chromium would read as a switch + a URL).
+    UserDefaults.standard.setVolatileDomain(
+      UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).merging(["ApplePersistenceIgnoreState": true]) { _, new in new },
+      forName: UserDefaults.argumentDomain)
     let timeline = E2ELaunchTimeline()
     timeline.mark("hooksInstalled")
     if options.passthroughSwitches["e2e-delivery"].flatMap({ $0 }) == "send" { E2EInput.delivery = .send }

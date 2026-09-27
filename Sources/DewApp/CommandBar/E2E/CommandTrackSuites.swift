@@ -138,14 +138,28 @@ final class CommandTrackSuites: E2ESuiteProvider {
         await d.e2eCloseTab(id: tabID)
       }
 
-      s.test("extensions: pinned icon, manager, docked popup reports the Dew tab", timeout: 90, requires: web) { ctx in
+      s.test("extensions: manager tile, pin / unpin round trip, clicking the pinned icon docks the popup on the page's tab", timeout: 90,
+             requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+        let model = extensions.model
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
         let probe = try await ctx.probeExtension()
-        try await ctx.waitUntil("probe in the extensions model", timeout: 10) { extensions.model.info(probe.id) != nil }
+        try await ctx.waitUntil("probe in the extensions model", timeout: 10) { model.info(probe.id) != nil }
+        let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
+        let tileID = "extension.tile.\(probe.id)", pinID = "extension.tile.pin.\(probe.id)"
+        let pinnedIconID = "extension.pinned.\(workspace.uuidString).\(probe.id)"
+        @MainActor func pinnedIconShown() -> Bool { E2EViewFrames.frame(pinnedIconID, in: w) != nil }
+
+        // A leak from an earlier test would show up here (the probe disabled in Chrome) rather than as a content-script timeout.
+        try ctx.require(model.isActive(probe.id, in: workspace), "probe active in this workspace at the start",
+                        "scope \(model.scope(of: probe.id, in: workspace))")
+        try await ctx.waitUntil("probe enabled in Chrome", timeout: 10) {
+          await extensions.controller.refresh()
+          return extensions.controller.installed.first { $0.id == probe.id }?.isEnabled == true
+        }
 
         let tabID = await d.e2eCreateTab(url: try ctx.fixture("/extension/page.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
@@ -153,28 +167,61 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let pageResult = try await ctx.waitForJS(browser, "window.__result && window.__result.csRan && window.__result.csResponse && window.__result", timeout: 15)
         let pageTabID = pageResult["csResponse"]["tabId"].int
 
-        try await ctx.step("pinned icon in the workspace title row") {
-          let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
-          extensions.model.move(probe.id, to: .workspace(workspace), from: workspace)
-          extensions.model.setPinned(probe.id, in: workspace, pinned: true)
+        try await ctx.step("manager: the probe's tile in \"Active in <workspace>\", not pinned") {
+          // Scope the probe to this workspace (the manager's drag & drop), unpinned; the state restore puts it back.
+          model.move(probe.id, to: .workspace(workspace), from: workspace)
+          model.setPinned(probe.id, in: workspace, pinned: false)
+          await model.syncChromeEnabledState(for: workspace)
           if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
-          await ctx.sleep(0.6)
-          ctx.expect(extensions.model.isPinned(probe.id, in: workspace), "probe pinned in the workspace")
+          if !(app.rightPanel.showing && app.rightPanel.sideViewType == .extensions) { system.env.context.toggleSideView(.extensions) }
+          try await ctx.waitUntil("probe tile laid out in the manager", timeout: 5) {
+            E2EViewFrames.frame(tileID, in: w) != nil && E2EViewFrames.frame(pinID, in: w) != nil
+          }
+          let tile = try ctx.unwrap(E2EViewFrames.frame(tileID, in: w), "tile frame")
+          let section = try ctx.unwrap(E2EViewFrames.frame("extension.section.workspace", in: w), "\"Active in\" section frame")
+          ctx.expect(section.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is in the \"Active in <workspace>\" section",
+                     "tile \(tile), section \(section)")
+          if let global = E2EViewFrames.frame("extension.section.global", in: w) {
+            ctx.expect(!global.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is not in \"Active everywhere\"")
+          }
+          ctx.expectEqual(model.scope(of: probe.id, in: workspace), .workspace(workspace), "model scope = this workspace")
+          ctx.expect(!model.isPinned(probe.id, in: workspace), "not pinned yet")
+          ctx.expect(!pinnedIconShown(), "no pinned icon in the workspace title row yet")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "extensions-manager")
+        }
+
+        /// A real click on a tagged control (API fallback when the app isn't in front).
+        @MainActor func click(_ id: String, _ fallback: () -> Void) async throws {
+          let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(id) on screen")
+          if ctx.canUseRealInput(w) {
+            await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+          } else {
+            fallback()
+          }
+        }
+
+        try await ctx.step("pin / unpin / pin with the tile's pin button → title-row icon follows") {
+          for pinned in [true, false, true] {
+            try await click(pinID) { model.setPinned(probe.id, in: workspace, pinned: pinned) }
+            try await ctx.waitUntil("\(pinned ? "pinned" : "unpinned") (model + title row)", timeout: 5) {
+              model.isPinned(probe.id, in: workspace) == pinned && pinnedIconShown() == pinned
+            }
+            if pinned, let icon = E2EViewFrames.frame(pinnedIconID, in: w), let sidebar = w.contentView?.bounds {
+              ctx.expect(icon.minX < sidebar.width / 2, "pinned icon sits in the left panel's title row", "\(icon)")
+            }
+          }
+          await ctx.sleep(0.4)
           ctx.capture(w, "extensions-pinned-icon")
         }
 
-        try await ctx.step("manager side view") {
-          system.env.context.toggleSideView(.extensions)
-          await ctx.sleep(0.8)
-          ctx.capture(w, "extensions-manager")
-          system.env.context.toggleSideView(.extensions)
-          await ctx.sleep(0.4)
-        }
-
-        try await ctx.step("docked popup → chrome.tabs.query({active, currentWindow}) = this tab") {
+        try await ctx.step("click the pinned icon → docked popup; chrome.tabs.query({active, currentWindow}) = this tab") {
+          system.env.context.toggleSideView(.extensions)   // close the manager
+          try await ctx.waitUntil("manager closed", timeout: 5) { !app.rightPanel.showing }
           await f.clearReport("ext.popup")
-          extensions.togglePopup(probe.id)
+          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
           try await ctx.waitUntil("popup docked in the right panel", timeout: 10) { extensions.sidePopupExtensionID == probe.id }
+          ctx.expect(app.rightPanel.showing, "right panel shows the popup")
           try await ctx.waitUntil("popup reported", timeout: 20) { await f.report("ext.popup") != .null }
           let r = await f.report("ext.popup")
           ctx.expectEqual(r["cur"].array?.first?["id"].int, pageTabID, "popup's active tab is the page's tab (same id as the content script's sender.tab.id)")
@@ -182,10 +229,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "active tab url", r.brief())
           await ctx.sleep(0.6)
           ctx.capture(w, "extensions-popup-docked")
-          extensions.togglePopup(probe.id)
-          await ctx.sleep(0.3)
+          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+          try await ctx.waitUntil("second click closes the popup", timeout: 5) { extensions.popup == nil }
         }
-        await d.e2eCloseTab(id: tabID)
       }
 
       s.test("import: fixture Chrome profile → history, Favorites workspace, extension offer", timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
@@ -282,10 +328,15 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
 extension E2EContext {
   /// Like `shell()`, but reports whether the app could be brought to the front instead of stopping when it can't.
+  /// Also snapshots the app state the command track touches and restores it when the test ends (`CommandTrackState`).
   func commandTrackShell() async throws -> (any E2EShellDriving, NSWindow, Bool) {
     guard let d = E2EDrivers.shell else { try skip("E2EShellDriving not registered") }
     await d.e2eWaitUntilReady()
     let w = try unwrap(d.e2eMainWindow, "main window")
+    if let app = (NSApp.delegate as? AppDelegate)?.appState, let system = E2ECommandDriver.system {
+      let state = CommandTrackState.capture(app: app, system: system, shell: d)
+      onCleanup { await state.restore(self, shell: d) }
+    }
     let foreground = (try? await env.ensureForeground(w)) != nil
     if !foreground { log("app not frontmost (\(env.frontmostAppDescription)): programmatic fallbacks for clicks / keys") }
     return (d, w, foreground)
