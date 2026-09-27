@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import DewCore
 
 /// Options for starting the Chromium engine.
@@ -61,7 +62,23 @@ public enum DewEngineBootstrap {
       core.shutdown()
       return nil
     }
+    CEFMediaCaptureRequest.usesFakeDevices = options.extraSwitches["use-fake-device-for-media-stream"] != nil
     return CEFBrowserEngine(core: core)
+  }
+
+  /// macOS privacy status for the app's microphone / camera ("authorized", "denied", "notDetermined", "restricted").
+  @MainActor public static func systemMediaPermissions() -> [String: String] {
+    func name(_ s: AVAuthorizationStatus) -> String {
+      switch s {
+      case .authorized: return "authorized"
+      case .denied: return "denied"
+      case .restricted: return "restricted"
+      case .notDetermined: return "notDetermined"
+      @unknown default: return "unknown"
+      }
+    }
+    return ["microphone": name(AVCaptureDevice.authorizationStatus(for: .audio)),
+            "camera": name(AVCaptureDevice.authorizationStatus(for: .video))]
   }
 
   /// Synchronous engine teardown for `applicationWillTerminate` (closes browsers, CefShutdown).

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import DewCore
 
 // Swift wrappers conforming Dew* request objects to the engine contract protocols.
@@ -117,13 +118,37 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   init(core: DewPromptRequest) { self.core = core }
   var origin: URL? { core.origin }
   var kinds: Set<MediaCaptureKind> { Self.kinds(core.mediaKinds) }
+  /// Chromium's fake capture devices (tests) never need the macOS permission.
+  static var usesFakeDevices = false
+
+  /// The site is allowed by Dew; macOS must allow the app too. Chromium's audio service queries CoreAudio's input
+  /// device as soon as capture starts, and that call blocks until the user answers the system microphone prompt
+  /// (measured: gUM audio stalled 2×10 s in unattended runs). So ask macOS first — the same order Chrome uses — and
+  /// drop kinds macOS denies (the page gets NotAllowedError instead of a hung stream).
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
     var k: DewMediaKinds = []
     if allowed.contains(.camera) { k.insert(.camera) }
     if allowed.contains(.microphone) { k.insert(.microphone) }
     if allowed.contains(.screenVideo) { k.insert(.screenVideo) }
     if allowed.contains(.screenAudio) { k.insert(.screenAudio) }
-    core.respondMediaAllowed(k, remember: remember)
+    if Self.usesFakeDevices || (!k.contains(.microphone) && !k.contains(.camera)) {
+      core.respondMediaAllowed(k, remember: remember)
+      return
+    }
+    let core = self.core
+    Task { @MainActor in
+      if k.contains(.microphone), !(await Self.systemAccess(.audio)) { k.remove(.microphone) }
+      if k.contains(.camera), !(await Self.systemAccess(.video)) { k.remove(.camera) }
+      core.respondMediaAllowed(k, remember: remember)
+    }
+  }
+
+  static func systemAccess(_ type: AVMediaType) async -> Bool {
+    switch AVCaptureDevice.authorizationStatus(for: type) {
+    case .authorized: return true
+    case .notDetermined: return await AVCaptureDevice.requestAccess(for: type)
+    default: return false
+    }
   }
   static func kinds(_ k: DewMediaKinds) -> Set<MediaCaptureKind> {
     var s = Set<MediaCaptureKind>()

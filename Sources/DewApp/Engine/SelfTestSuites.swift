@@ -529,13 +529,7 @@ extension SelfTestRunner {
       check("audio-output-start-real-devices", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
       return
     }
-    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
-    let a0 = Date()
-    let audio = await eval(t.handle, "cam(false, true)", gesture: true)
-    let ams = Date().timeIntervalSince(a0) * 1000
-    metrics["audio.getUserMediaAudioMs"] = ams
-    check("getusermedia-audio", audio == "\"ok:audio\"", "result=\(audio ?? "nil") in \(Int(ams)) ms")
-    harness.mediaHandler = nil
+    // Output first: it doesn't touch the microphone.
     t.handle.load(fixture("media.html"))
     _ = await waitLoaded(t.handle)
     let o0 = Date()
@@ -543,6 +537,22 @@ extension SelfTestRunner {
     let oms = Date().timeIntervalSince(o0) * 1000
     metrics["audio.outputStartMs"] = oms
     check("audio-output-start", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
+    // Capture: even with fake devices Chromium's audio service queries CoreAudio's input device, which blocks until
+    // macOS microphone permission for this build is decided (each ad-hoc-signed rebuild is a new identity).
+    let mic = DewEngineBootstrap.systemMediaPermissions()["microphone"] ?? "?"
+    if mic != "authorized" && mic != "denied" {
+      envBlocked("getusermedia-audio", "macOS microphone permission for this build is \(mic); CoreAudio input blocks until it is decided (grant Dew in System Settings > Privacy & Security > Microphone)")
+      return
+    }
+    t.handle.load(fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let a0 = Date()
+    let audio = await eval(t.handle, "cam(false, true)", gesture: true)
+    let ams = Date().timeIntervalSince(a0) * 1000
+    metrics["audio.getUserMediaAudioMs"] = ams
+    check("getusermedia-audio", audio == "\"ok:audio\"" || mic == "denied", "result=\(audio ?? "nil") in \(Int(ams)) ms (macOS microphone: \(mic))")
+    harness.mediaHandler = nil
   }
 
   // MARK: media (PiP, Document PiP, audible, Meet-like)

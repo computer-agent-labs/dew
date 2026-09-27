@@ -50,7 +50,7 @@ final class SelfTestRunner {
     let started = Date()
     // Environment preconditions.
     _ = await waitUntil(5) { NSApp.isActive && self.harness.window.isKeyWindow }
-    notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow)")
+    notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow) macOSMediaPermissions=\(DewEngineBootstrap.systemMediaPermissions())")
     let names = suite == "all" ? Self.suites : suite.split(separator: ",").map(String.init)
     try? FileManager.default.removeItem(at: output.appendingPathComponent("engine-selftest-progress.log"))
     try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8)
