@@ -104,7 +104,34 @@ static BOOL GhostKeyAllowed(NSWindow* w) {
 // screen, key or clickable (measured before: key after ~50 ms, then visible at alpha 1 over the host window).
 @interface DewBrowser (ForeignAdoption)
 - (BOOL)claimForeignWindow:(NSWindow*)w;
+- (BOOL)hasForeignWindow;
 @end
+
+// Our own browsers disable Chrome's status bubble (and zoom bubble) through CefBrowserSettings, but
+// Chrome-created ones get default settings (no CEF API to change them), so hovering a link showed Chrome's status
+// bubble — a separate, non-interactive child widget window of the adopted Chrome window — over Dew. Such overlays
+// of adopted Chrome windows are kept transparent; the app gets the hovered URL through didHoverLink as for its own
+// tabs. Interactive child windows (autofill, pickers, dialogs) are left alone.
+static const void* kSuppressedOverlayKey = &kSuppressedOverlayKey;
+
+static BOOL IsSuppressedOverlay(NSWindow* w) {
+  return [objc_getAssociatedObject(w, kSuppressedOverlayKey) boolValue];
+}
+
+static BOOL ShouldSuppressOverlay(NSWindow* child) {
+  if (IsSuppressedOverlay(child)) {
+    return YES;
+  }
+  NSWindow* parent = child.parentWindow;
+  if (!parent || !IsGhost(parent) || IsGhost(child) || !child.ignoresMouseEvents ||
+      ![NSStringFromClass(child.class) containsString:@"NativeWidget"] || ![GhostOwner(parent) hasForeignWindow]) {
+    return NO;
+  }
+  objc_setAssociatedObject(child, kSuppressedOverlayKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  Log("adopted Chrome window: hiding its non-interactive overlay %s %s", NSStringFromClass(child.class).UTF8String,
+      NSStringFromRect(child.frame).UTF8String);
+  return YES;
+}
 
 static NSHashTable<DewBrowser*>* PendingForeignAdoptions() {
   static NSHashTable* t = [NSHashTable weakObjectsHashTable];
@@ -216,10 +243,20 @@ static void InstallGhostWindowHooks(Class cls) {
       ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))orig)(self, @selector(orderWindow:relativeTo:), place, other);
     };
   });
-  // A ghost is always fully transparent, whatever Chromium restores (e.g. its pending alpha after the first frame).
+  // A ghost is always fully transparent, whatever Chromium restores (e.g. its pending alpha after the first frame);
+  // so are the non-interactive overlays of adopted Chrome windows (the status bubble).
   Hook(cls, @selector(setAlphaValue:), ^id(IMP orig) {
     return ^(NSWindow* self, CGFloat alpha) {
-      ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), IsGhost(self) ? 0.0 : alpha);
+      const BOOL hide = IsGhost(self) || ShouldSuppressOverlay(self);
+      ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), hide ? 0.0 : alpha);
+    };
+  });
+  Hook(cls, @selector(addChildWindow:ordered:), ^id(IMP orig) {
+    return ^(NSWindow* self, NSWindow* child, NSWindowOrderingMode place) {
+      ((void (*)(id, SEL, NSWindow*, NSWindowOrderingMode))orig)(self, @selector(addChildWindow:ordered:), child, place);
+      if (IsGhost(self) && child && ShouldSuppressOverlay(child)) {
+        child.alphaValue = 0.0;
+      }
     };
   });
   for (NSString* name in @[ @"orderFront:", @"orderFrontRegardless" ]) {
@@ -490,6 +527,7 @@ struct PendingPopup {
   BOOL _loggedOversize;
   BOOL _topSampleInFlight;
   NSInteger _fillCorrections;
+  BOOL _foreignWindow;  // lives in a Chrome-created (adopted) window, not our own CefWindow
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -772,7 +810,12 @@ struct PendingPopup {
   [self runAfterCreate];
 }
 
+- (BOOL)hasForeignWindow {
+  return _foreignWindow;
+}
+
 - (void)beginForeignWindowAdoption {
+  _foreignWindow = YES;
   if (!getenv("DEW_ENGINE_NO_EARLY_ADOPT")) {  // kill switch: adopt only by polling (window shown by Chrome first)
     if (Class widgetWindow = NSClassFromString(@"NativeWidgetMacNSWindow")) {
       InstallGhostWindowHooks(widgetWindow);

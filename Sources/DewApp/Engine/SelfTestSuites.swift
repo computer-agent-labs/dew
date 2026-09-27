@@ -1787,6 +1787,30 @@ extension SelfTestRunner {
     return r
   }
 
+  /// Moves the mouse onto `selector` (CDP input, no real pointer) for 1.5 s and back off: no Chromium window may become
+  /// visible (Chrome's status bubble is a separate widget window), and the app must get didHoverLink(url) then nil.
+  func hoverLinkCheck(_ h: any BrowserHandle, selector: String) async -> (ok: Bool, detail: String) {
+    let pos = await eval(h, "(() => { const r = document.querySelector(\(jsString(selector))).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    let xy = (pos ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: ",").compactMap { Double($0) }
+    guard xy.count == 2 else { return (false, "no element \(selector): \(pos ?? "nil")") }
+    let hrefJSON = await eval(h, "document.querySelector(\(jsString(selector))).href") ?? "null"
+    let href = (try? JSONSerialization.jsonObject(with: Data(hrefJSON.utf8), options: .fragmentsAllowed) as? String) ?? hrefJSON
+    let before = harness.hoveredLinks.count
+    let sampler = ForeignWindowSampler(exclude: [harness.window])
+    sampler.start()
+    _ = await DewEngineBootstrap.devTools(h, method: "Input.dispatchMouseEvent", params: "{\"type\":\"mouseMoved\",\"x\":\(xy[0]),\"y\":\(xy[1])}")
+    let hovered = await waitUntil(3) { self.harness.hoveredLinks.dropFirst(before).contains { $0 != nil } }
+    await sleepSeconds(1.5)
+    _ = await DewEngineBootstrap.devTools(h, method: "Input.dispatchMouseEvent", params: "{\"type\":\"mouseMoved\",\"x\":3,\"y\":3}")
+    let left = await waitUntil(3) { self.harness.hoveredLinks.last.map { $0 == nil } ?? false }
+    await sleepSeconds(0.5)
+    sampler.stop()
+    let links = harness.hoveredLinks.dropFirst(before).map { $0?.absoluteString ?? "nil" }
+    let urlOK = links.contains { $0 == href }
+    return (hovered && left && urlOK && sampler.problems.isEmpty,
+            "didHoverLink=\(links.prefix(4)) (href \(href)) left=\(left) samples=\(sampler.samples) chromeWindow=\(sampler.problems.prefix(3))")
+  }
+
   func closeChromeTab(_ r: ChromeTabResult, control: HarnessTab) async -> Bool {
     guard let u = r.handle else { return true }
     u.close(force: true)
@@ -1813,6 +1837,13 @@ extension SelfTestRunner {
       check("tabs-probe-control", false, "tabs-probe extension / control page not available")
       return
     }
+    // Baseline: link hover in a Dew tab.
+    let native = harness.newTab(url: fixture("popups.html"))
+    _ = await waitLoaded(native.handle)
+    let nativeHover = await hoverLinkCheck(native.handle, selector: "#plain")
+    check("dew-tab-link-hover", nativeHover.ok, nativeHover.detail)
+    native.handle.close(force: true)
+    harness.selectTab(control)
     let page = fixture("basic2.html").absoluteString
     let cases: [(String, String, String)] = [
       ("tabs-create-active", "chrome.tabs.create({url: \(jsString(page + "?c=active")), active: true}).then(t => t.id)", "?c=active"),
@@ -1846,6 +1877,9 @@ extension SelfTestRunner {
       return
     }
     harness.selectTab(harness.tab(for: u) ?? control)
+    // Link hover: no Chrome status bubble window; the app gets didHoverLink like for Dew tabs.
+    let hover = await hoverLinkCheck(u, selector: "#plain")
+    check("chrometab-link-hover", hover.ok, hover.detail)
     // Sized cross-origin OAuth popup: popup modal via the app, keeps window.opener, posts back, closes itself.
     var sampler = ForeignWindowSampler(exclude: [harness.window])
     sampler.start()
