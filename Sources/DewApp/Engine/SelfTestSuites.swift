@@ -1277,13 +1277,17 @@ extension SelfTestRunner {
       metrics["gpumem.\(label)MB"] = g
       steps.append("\(label)=\(Int(g))")
     }
+    if ProcessInfo.processInfo.environment["SELFTEST_GPU_BIG"] != nil {
+      harness.window.setContentSize(NSSize(width: 1800, height: 1130))  // the real-world run's main window
+    }
     let first = harness.newTab(url: fixture("basic.html"))
     _ = await waitLoaded(first.handle)
+    mark("oneVisibleAt0s")
     await sleepSeconds(5)
     mark("oneVisible")
     var tabs: [HarnessTab] = []
     let page = ProcessInfo.processInfo.environment["SELFTEST_GPU_PAGE"] ?? "colors.html"
-    for i in 0..<n { tabs.append(harness.newTab(url: fixture("\(page)?g=\(i)"), select: false)) }
+    for i in 0..<n { tabs.append(harness.newTab(url: fixture(page.contains("?") ? "\(page)&g=\(i)" : "\(page)?g=\(i)"), select: false)) }
     for t in tabs { _ = await waitLoaded(t.handle) }
     await sleepSeconds(3)
     mark("plus\(n)NeverShown")
