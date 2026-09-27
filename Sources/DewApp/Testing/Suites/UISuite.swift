@@ -291,6 +291,8 @@ final class UISuites: E2ESuiteProvider {
           try await ctx.clickMockLink(d, w, tabID: opener, index: 0, modifiers: .command)
         } else {
           let b = d.e2eBrowser(tabID: opener)!
+          // Shown again after the child was active: wait until the page is really visible before clicking into it.
+          try await ctx.waitForJS(b, "document.visibilityState === 'visible'", timeout: 5)
           await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: b), in: w, modifiers: .command)
         }
         try await ctx.waitUntil("background sub-page created", timeout: 4) { ctx.children(d, ws, of: opener).count == 2 }
