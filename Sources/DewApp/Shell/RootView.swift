@@ -24,7 +24,11 @@ struct RootView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .transition(.opacity)
         }
+        // Modal layers stay hit-testable only while a modal is presented. A dismissed modal fades out (the command
+        // layer's backdrop animates its removal): SwiftUI still hit-tests views in a removal transition, so the
+        // fading backdrop swallowed the first click into the page for ~150 ms after Esc / ⏎ / auto-dismiss.
         ModalLayer(geometry: geo)
+          .allowsHitTesting(app.modals.current != nil)
         if let commands = app.commandSystem {
           if app.focus.inInsertMode, let hole = app.currentWorkspace?.liveState.focusedOn == .secondary ? geo.sideHole : geo.mainHole {
             InsertModeToastView(primary: app.currentWorkspace?.liveState.focusedOn != .secondary) { commands.env.exitInsertMode() }
@@ -33,6 +37,7 @@ struct RootView: View {
               .offset(x: hole.minX, y: hole.minY)
           }
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.input.topBarVisible ? geo.topBar.height : 0)
+            .allowsHitTesting(commands.env.modals.modal != nil)
         }
         ToastStackView()
           .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
@@ -77,15 +82,18 @@ struct RootView: View {
     if let sideHole = geo.sideHole, let sideContent = geo.sideContent {
       SidePaneCard(hole: sideHole, content: sideContent, cornerRadius: geo.cornerRadius, isOverlay: app.rightPanel.showHover)
     }
-    // Override key / Insert mode dim over each web area.
+    // Override key / Insert mode dim over each web area; like the modal layers, the fading dim
+    // must not take clicks once the override key is released.
     if let env = app.commandSystem?.env {
       OverrideDimView(env: env, area: .main)
         .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
         .placed(in: geo.mainHole)
+        .allowsHitTesting(env.keyboard.overrideMode)
       if let sideHole = geo.sideHole {
         OverrideDimView(env: env, area: .side)
           .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
           .placed(in: sideHole)
+          .allowsHitTesting(env.keyboard.overrideMode)
       }
     }
 

@@ -324,14 +324,21 @@ extension E2EContext {
       let p = try await windowPoint(for: selector, in: b)
       if let w = guardWindow { try env.checkForeground(w, context: "before clicking \(selector)") }
       let before = (try? await js(b.handle, "window.__last_mousedown ? window.__last_mousedown.t : -1"))?.double ?? -1
+      // A click into an iframe fires its mousedown in the frame's document, which the top document's recorder never
+      // sees (such clicks were counted as lost); for a frame, delivery = focus moved into it.
+      let frameFocus = "(function(){const e=document.querySelector(\(jsString(selector)));return !e||e.tagName!=='IFRAME'?null:document.activeElement===e})()"
+      let frameWasFocused = (try? await js(b.handle, frameFocus))?.bool
       await E2EInput.click(at: p, in: b.window, button: button, modifiers: modifiers)
       var seen: JSONValue = .null
+      var focusedFrame = false
       let delivered = await poll(timeout: 0.6, interval: 0.03) {
         seen = (try? await self.js(b.handle, "window.__last_mousedown || null")) ?? .null
-        return (seen["t"].double ?? -1) > before
+        if frameWasFocused == false { focusedFrame = (try? await self.js(b.handle, frameFocus).bool) == true }
+        return (seen["t"].double ?? -1) > before || focusedFrame
       }
       if delivered {
-        log("click \(selector) → page mousedown on \(seen["target"].string ?? "?") trusted=\(seen["trusted"].brief())\(attempt > 0 ? " (after retry)" : "")")
+        let what = focusedFrame ? "focus moved into the frame" : "page mousedown on \(seen["target"].string ?? "?") trusted=\(seen["trusted"].brief())"
+        log("click \(selector) → \(what)\(attempt > 0 ? " (after retry)" : "")")
         return
       }
       // The page may have navigated away because of the click (links): then nothing to verify.
