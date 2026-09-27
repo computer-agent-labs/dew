@@ -1,72 +1,110 @@
 import AppKit
+import QuartzCore
 import DewCore
 
-/// UI track: sidebar rows move on the render server (layer slides, not frame-by-frame view moves). A reordered row must
-/// be drawn between its old and new places while the 0.1 s slide runs, and at its new place afterwards — a wrong sign
-/// or coordinate space would show it beyond the new place, or jumping. Checked on the screen image (the highlighted
-/// active row), so it covers what the user sees.
+/// UI track: sidebar rows and the hover-mode drop target animate on the render server (layer animations, not
+/// frame-by-frame view changes). The tests are independent of machine load: they check the animations the app
+/// scheduled (start offset / opacities, duration), sample the layers' presentation state over time (the row is always
+/// drawn between its old and new places and moves monotonically toward the new one; the drop target's opacity rises /
+/// falls monotonically) and wait a bounded time for the final state, which is also checked on the screen image.
 extension UISuites {
   func addSidebarAnimationTests(_ s: E2ESuite) {
     s.test("sidebar: a reordered row slides from its old place to its new one", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       let t = try await ctx.workspace(d, "Slide", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", [])])
       // The first row moves below the fourth (three rows down).
       let movedID = t.order[0], belowID = t.order[3]
-      let a = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: movedID)!), "moved tab")
-      let dTab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: belowID)!), "target tab")
+      let moved = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: movedID)!), "moved tab")
+      let below = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: belowID)!), "target tab")
       try await ctx.clickRow(d, w, movedID)
       try await ctx.waitUntil("moved tab active", timeout: 3) { d.e2eActiveTabID() == movedID }
-      await ctx.sleep(0.4)
+      // The pointer leaves the list (a hovered row is tinted like a highlighted one).
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.move(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
       let old = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: movedID), "moved row")
       let target = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: belowID), "target row")
-      // Window coordinates (bottom-left origin) → top-left for the captured image.
       let height = w.frame.height
       let x = old.minX + old.width * 0.6
       @MainActor func topY(_ r: NSRect) -> CGFloat { height - r.midY }
-      guard let before = E2ECapture.windowImage(w) else { try ctx.skip("window capture unavailable") }
-      let scale = CGFloat(before.width) / w.frame.width
-      let active = try ctx.unwrap(E2ECapture.pixel(before, atTopLeftPoint: CGPoint(x: x, y: topY(old)), scale: scale), "active pixel")
-      let normal = try ctx.unwrap(E2ECapture.pixel(before, atTopLeftPoint: CGPoint(x: x, y: topY(target)), scale: scale), "normal pixel")
-      try ctx.require(!active.close(to: normal, tolerance: 6), "the active row is distinguishable", "\(active) vs \(normal)")
-      /// Top-left y of the highlighted row's centre in `image`, scanning the column from above the old row to well
-      /// below the new one (nil when not found).
+      // Reference colours once the list has settled (two identical captures).
+      var active: E2ECapture.Pixel?, normal: E2ECapture.Pixel?, scale: CGFloat = 2
+      let settled = await ctx.poll(timeout: 3, interval: 0.1) {
+        guard let image = E2ECapture.windowImage(w) else { return false }
+        scale = CGFloat(image.width) / w.frame.width
+        let a = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: topY(old)), scale: scale)
+        let n = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: topY(target)), scale: scale)
+        defer { active = a; normal = n }
+        guard let a, let n, let pa = active, let pn = normal else { return false }
+        return a.close(to: pa, tolerance: 2) && n.close(to: pn, tolerance: 2) && !a.close(to: n, tolerance: 6)
+      }
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      try ctx.require(settled, "the highlighted row is distinguishable and stable", "\(String(describing: active)) vs \(String(describing: normal))")
+      let activeColour = active!
+      /// Top-left y of the highlighted row's centre in `image` (pixels matching the highlight colour), or nil.
       @MainActor func highlightCentre(_ image: CGImage) -> CGFloat? {
         var hits: [CGFloat] = []
         var y = topY(old) - 30
         while y < topY(target) + 160 {
-          if let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale) {
-            let da = abs(p.r - active.r) + abs(p.g - active.g) + abs(p.b - active.b)
-            let dn = abs(p.r - normal.r) + abs(p.g - normal.g) + abs(p.b - normal.b)
-            if da < dn { hits.append(y) }
-          }
+          if let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale), p.close(to: activeColour, tolerance: 8) { hits.append(y) }
           y += 2
         }
-        guard !hits.isEmpty else { return nil }
-        return hits.reduce(0, +) / CGFloat(hits.count)
+        return hits.isEmpty ? nil : hits.reduce(0, +) / CGFloat(hits.count)
       }
-      // Move "a" below "d" (3 rows down) through the normal use case; the list animates the change.
-      app.actions.moveTab(a, relativeTo: dTab, isAbove: false)
-      try await ctx.waitUntil("list shows the new order", timeout: 2, poll: 0.002) {
+
+      // Move the row through the normal use case; the list animates the change.
+      app.actions.moveTab(moved, relativeTo: below, isAbove: false)
+      try await ctx.waitUntil("list shows the new order", timeout: 3, poll: 0.002) {
         (d.e2eSidebarRowFrame(tabID: movedID)?.minY ?? .greatestFiniteMagnitude) < old.minY - 1
       }
-      let t0 = CACurrentMediaTime()
-      let first = try ctx.unwrap(E2ECapture.windowImage(w), "capture at the start of the slide")
-      await ctx.sleep(max(0, 0.045 - (CACurrentMediaTime() - t0)))
-      let during = try ctx.unwrap(E2ECapture.windowImage(w), "capture during the slide")
-      let tDuring = (CACurrentMediaTime() - t0) * 1000
-      await ctx.sleep(0.3)
-      let after = try ctx.unwrap(E2ECapture.windowImage(w), "capture after the slide")
       let now = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: movedID), "moved row after the move")
-      let yFirst = highlightCentre(first), yDuring = highlightCentre(during), yAfter = highlightCentre(after)
-      ctx.log("moved row: old centre y \(topY(old)), new \(topY(now)); highlight at start \(yFirst.map { "\($0)" } ?? "-"), at \(Int(tDuring)) ms \(yDuring.map { "\($0)" } ?? "-"), after \(yAfter.map { "\($0)" } ?? "-")")
-      ctx.expect(yFirst.map { $0 >= topY(old) - 4 && $0 <= topY(now) + 4 } ?? false,
-                 "at the start of the slide the row is drawn between its old and new places", "\(String(describing: yFirst))")
-      ctx.expect(yDuring.map { $0 >= topY(old) - 4 && $0 <= topY(now) + 4 } ?? false,
-                 "during the slide the row is drawn between its old and new places", "\(String(describing: yDuring))")
-      ctx.expect(yAfter.map { abs($0 - topY(now)) <= 6 } ?? false, "after the slide the row is at its new place", "\(String(describing: yAfter))")
-      if let yDuring { ctx.metric("ui.slide_progress_at_first_capture", Double((yDuring - topY(old)) / max(1, topY(now) - topY(old))), unit: "ratio") }
+      let distance = topY(now) - topY(old)   // points downwards (top-left space)
+      // 1. The slide the list scheduled: from the old place (table space is flipped: a row moving down starts above).
+      let rowIndex = try ctx.unwrap(list.rowIndex(ofTab: moved.id), "moved row index")
+      let rowID = try ctx.unwrap(list.row(at: rowIndex)?.id, "moved row id")
+      let start = list.lastSlides[rowID]
+      ctx.expect(start.map { abs($0 + distance) <= 1 } ?? false, "the row's slide starts at its old place",
+                 "start offset \(String(describing: start)), expected \(-distance)")
+
+      // 2. Presentation-layer samples until the slide ends: always between the old and new places, monotonic.
+      let table = try ctx.unwrap(list.table, "table")
+      let index = rowIndex
+      // Samples start once the slide is committed to the render server (before that the presentation layer still
+      // shows the row at rest), and end when it is back at rest.
+      var offsets: [CGFloat] = []
+      var committed = false
+      let t0 = CACurrentMediaTime()
+      while CACurrentMediaTime() - t0 < 1.5 {
+        guard let layer = table.rowView(atRow: index, makeIfNecessary: false)?.layer else { break }
+        let sliding = layer.animation(forKey: "dew.slide") != nil
+        if let shown = layer.presentation() {
+          let offset = shown.position.y - layer.position.y
+          if offset != 0 { committed = true }
+          if committed { offsets.append(offset) }
+          if committed && offset == 0 && !sliding { break }
+        }
+        if !sliding && !committed && CACurrentMediaTime() - t0 > 0.5 { break }   // slide already over before the first sample
+        await ctx.sleep(0.004)
+      }
+      if offsets.isEmpty { offsets = [0] }
+      let within = offsets.allSatisfy { $0 >= -distance - 1 && $0 <= 1 }
+      let monotonic = zip(offsets, offsets.dropFirst()).allSatisfy { abs($1) <= abs($0) + 0.5 }
+      ctx.log("moved row: old y \(topY(old)), new \(topY(now)), scheduled start \(String(describing: start)); \(offsets.count) presentation samples: \(offsets.prefix(12).map { String(format: "%.0f", $0) }.joined(separator: " "))")
+      ctx.expect(within, "the row is always drawn between its old and new places", "\(offsets)")
+      ctx.expect(monotonic, "the row moves monotonically toward its new place", "\(offsets)")
+      ctx.expect(offsets.last == 0, "the slide ends at the new place within 1.5 s", "\(String(describing: offsets.last))")
+      ctx.metric("ui.slide_samples_in_flight", Double(offsets.filter { $0 != 0 }.count), unit: "count")
+
+      // 3. On screen: the highlight settles at the new place (bounded wait; the capture reads what the window shows).
+      var yAfter: CGFloat?
+      let atNewPlace = await ctx.poll(timeout: 2, interval: 0.05) {
+        guard let image = E2ECapture.windowImage(w) else { return false }
+        yAfter = highlightCentre(image)
+        return yAfter.map { abs($0 - topY(now)) <= 6 } ?? false
+      }
+      ctx.expect(atNewPlace, "on screen the row ends at its new place", "highlight centre \(String(describing: yAfter)), expected \(topY(now))")
     }
 
     s.test("drag: the split-screen drop target fades in over the main card and fades out after the drop", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
@@ -75,34 +113,89 @@ extension UISuites {
       try ctx.require(!app.rightPanel.showing, "split screen closed (hover mode)")
       let t = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", []), ("c", [])])
       try await ctx.clickRow(d, w, t.order[0])
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("page shown", timeout: 5) { ctx.isDisplayed(d, w, t.order[0]) }
       let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t.order[1]), "row")
       let height = w.frame.height
-      guard let before = E2ECapture.windowImage(w) else { try ctx.skip("window capture unavailable") }
-      let scale = CGFloat(before.width) / w.frame.width
+      // Where the drop target will be (the side area over the main card): sample a point in the main card's right part.
+      let content = try ctx.unwrap(w.contentView, "content view")
+      /// The drop target's content (its own hosting view), wherever it is in the window.
+      @MainActor func dropTargetView() -> NSView? {
+        var stack: [NSView] = [content]
+        while let v = stack.popLast() {
+          if String(describing: type(of: v)) == "PassiveHostingView" { return v }
+          stack.append(contentsOf: v.subviews)
+        }
+        return nil
+      }
+      try ctx.require(dropTargetView() == nil, "no drop target before the drag")
+      // The page and window colours have settled: two identical captures at the sample point.
+      var point: CGPoint?, reference: E2ECapture.Pixel?, scale: CGFloat = 2
+      let bounds = content.bounds
+      point = CGPoint(x: bounds.maxX - 150, y: bounds.height * 0.3)
+      let stable = await ctx.poll(timeout: 5, interval: 0.15) {
+        guard let image = E2ECapture.windowImage(w), let point else { return false }
+        scale = CGFloat(image.width) / w.frame.width
+        let p = E2ECapture.pixel(image, atTopLeftPoint: point, scale: scale)
+        defer { reference = p }
+        guard let p, let previous = reference else { return false }
+        return p.close(to: previous, tolerance: 2)
+      }
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      try ctx.require(stable, "the window is settled before the drag")
+      let before = reference!
+      let fadesBefore = FadingDropTargetView.fadeCount
+
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.06)
-      try await ctx.waitUntil("drag started", timeout: 2) { d.e2eDragProjection() != nil }
-      let target = try await { () async throws -> NSRect in
-        try await ctx.waitUntil("drop target registered", timeout: 2) { d.e2eSplitDropTargetFrame() != nil }
-        return try ctx.unwrap(d.e2eSplitDropTargetFrame(), "drop target frame")
-      }()
-      await ctx.sleep(0.35)   // fade-in done
-      let shown = try ctx.unwrap(E2ECapture.windowImage(w), "capture during the drag")
-      ctx.attach(E2ECapture.pngData(shown) ?? Data(), name: "hover-drop-target.png")
+      try await ctx.waitUntil("drag started", timeout: 3) { d.e2eDragProjection() != nil }
+      try await ctx.waitUntil("drop target shown", timeout: 3, poll: 0.005) { dropTargetView() != nil }
+      let frame = try ctx.unwrap(d.e2eSplitDropTargetFrame(), "drop target frame")
+      ctx.expect(frame.contains(NSPoint(x: point!.x, y: height - point!.y)), "the sample point is inside the drop target", "\(frame)")
+      // Fade in: scheduled 0 → 1 over 0.2 s; presentation opacity rises monotonically to 1.
+      let fadeIn = FadingDropTargetView.fadeCount == fadesBefore + 1 ? FadingDropTargetView.lastFade : nil
+      ctx.expect(fadeIn.map { $0.from == 0 && $0.to == 1 && abs($0.duration - 0.2) < 0.001 } ?? false, "a 0.2 s fade-in was scheduled", "\(String(describing: fadeIn))")
+      var rising: [Float] = []
+      let tIn = CACurrentMediaTime()
+      while CACurrentMediaTime() - tIn < 2, let layer = dropTargetView()?.layer {
+        rising.append(layer.presentation()?.opacity ?? layer.opacity)
+        if rising.last! >= 1 { break }
+        await ctx.sleep(0.01)
+      }
+      ctx.expect(zip(rising, rising.dropFirst()).allSatisfy { $1 >= $0 - 0.01 } && rising.last == 1, "the drop target fades in monotonically to full opacity",
+                 "\(rising.map { String(format: "%.2f", $0) })")
+      var shownPixel: E2ECapture.Pixel?
+      let drawn = await ctx.poll(timeout: 2, interval: 0.05) {
+        guard let image = E2ECapture.windowImage(w) else { return false }
+        shownPixel = E2ECapture.pixel(image, atTopLeftPoint: point!, scale: scale)
+        return shownPixel.map { !$0.close(to: before, tolerance: 4) } ?? false
+      }
+      if let image = E2ECapture.windowImage(w) { ctx.attach(E2ECapture.pngData(image) ?? Data(), name: "hover-drop-target.png") }
+      ctx.expect(drawn, "on screen the drop target covers the main card during the drag", "before \(before), during \(String(describing: shownPixel))")
+
+      let fadesBeforeDrop = FadingDropTargetView.fadeCount
       await g.release()
-      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
-      await ctx.sleep(0.4)   // fade-out done
-      let after = try ctx.unwrap(E2ECapture.windowImage(w), "capture after the drop")
-      // Sample the drop target's middle (between the icon and the edges) in the three captures.
-      let p = CGPoint(x: target.midX, y: height - (target.minY + target.height * 0.3))
-      let b = E2ECapture.pixel(before, atTopLeftPoint: p, scale: scale), s1 = E2ECapture.pixel(shown, atTopLeftPoint: p, scale: scale)
-      let a = E2ECapture.pixel(after, atTopLeftPoint: p, scale: scale)
-      ctx.log("drop target \(target): before \(b.map(\.description) ?? "-"), during \(s1.map(\.description) ?? "-"), after \(a.map(\.description) ?? "-")")
-      ctx.expect(b != nil && s1 != nil && !(b!.close(to: s1!, tolerance: 4)), "the drop target is drawn during the drag")
-      ctx.expect(b != nil && a != nil && b!.close(to: a!, tolerance: 6), "the drop target is gone after the drop")
-      ctx.expect(w.contentView?.subviews.contains { String(describing: type(of: $0)).contains("PassiveHostingView") } == false,
-                 "the faded-out drop target was removed from the window")
+      try await ctx.waitUntil("drag ended", timeout: 3) { d.e2eDragProjection() == nil }
+      // Fade out: scheduled 1 → 0 over 0.2 s; presentation opacity falls monotonically; then the view is removed.
+      var falling: [Float] = []
+      let tOut = CACurrentMediaTime()
+      while CACurrentMediaTime() - tOut < 3 {
+        guard let layer = dropTargetView()?.layer else { break }
+        falling.append(layer.presentation()?.opacity ?? layer.opacity)
+        await ctx.sleep(0.01)
+      }
+      let fadeOut = FadingDropTargetView.fadeCount == fadesBeforeDrop + 1 ? FadingDropTargetView.lastFade : nil
+      ctx.expect(fadeOut.map { $0.from == 1 && $0.to == 0 && abs($0.duration - 0.2) < 0.001 } ?? false, "a 0.2 s fade-out was scheduled", "\(String(describing: fadeOut))")
+      ctx.expect(zip(falling, falling.dropFirst()).allSatisfy { $1 <= $0 + 0.01 }, "the drop target fades out monotonically",
+                 "\(falling.map { String(format: "%.2f", $0) })")
+      ctx.expect(dropTargetView() == nil, "the faded-out drop target was removed from the window within 3 s")
+      var afterPixel: E2ECapture.Pixel?
+      let gone = await ctx.poll(timeout: 2, interval: 0.05) {
+        guard let image = E2ECapture.windowImage(w) else { return false }
+        afterPixel = E2ECapture.pixel(image, atTopLeftPoint: point!, scale: scale)
+        return afterPixel.map { $0.close(to: before, tolerance: 6) } ?? false
+      }
+      ctx.log("drop target \(frame): before \(before), during \(String(describing: shownPixel)), after \(String(describing: afterPixel)); fade-in samples \(rising.count), fade-out samples \(falling.count)")
+      ctx.expect(gone, "on screen the main card is uncovered after the drop", "before \(before), after \(String(describing: afterPixel))")
     }
   }
 }

@@ -345,8 +345,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// the row was drawn, fade in inserted rows. Row-view layers are positioned in the table's flipped view space
   /// (position = frame origin), so a view-space offset is the layer-space offset (checked on screen captures by the
   /// ui test "sidebar: a reordered row slides from its old place to its new one").
+  /// The slides started by the last row update (row → start offset in points; tests check them load-independently).
+  private(set) var lastSlides: [SidebarRow.RowID: CGFloat] = [:]
+
   private func animateRowLayers(_ newRows: [SidebarRow], from origins: [SidebarRow.RowID: CGFloat], only: IndexSet?,
                                 inserted: IndexSet, in table: NSTableView) {
+    lastSlides = [:]
     let visible = table.rows(in: table.visibleRect)
     guard visible.length > 0 else { return }
     let timing = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -365,6 +369,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         slide.duration = 0.1
         slide.timingFunction = timing
         layer.add(slide, forKey: "dew.slide")
+        lastSlides[newRows[i].id] = dy
       } else if isNew {
         layer.removeAnimation(forKey: "dew.slide")
         let fade = CABasicAnimation(keyPath: "opacity")

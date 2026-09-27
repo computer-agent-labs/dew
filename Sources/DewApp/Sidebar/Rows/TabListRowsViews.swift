@@ -93,13 +93,12 @@ struct EmptyTabsDropAreaView: View {
 
 /// "New Page" / "New Side Page" (`CreatePageButton`, TabRow.swift): opacity 0.4 → 1 on hover, hover bg icon@0.1, r10,
 /// easeInOut 0.2; invisible during any drag (but still a drop target); hidden when the section already holds a fresh New
-/// Page. `section == nil` is the empty-workspace button that fades in after 2 s.
+/// Page. `section == nil` is the empty-workspace button; it is always there.
 struct CreatePageButtonView: View {
   let section: TabListSection?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hovering = false
-  @State private var appeared = false
 
   private var inSide: Bool { section == .side }
   private var hasFreshNewPage: Bool {
@@ -137,9 +136,6 @@ struct CreatePageButtonView: View {
         .accessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
       }
     }
-    .opacity(section == nil ? (appeared ? 1 : 0) : 1)
-    .animationWrapper(.easeInOut(duration: 0.2).delay(2), value: appeared)
-    .onAppear { appeared = true }
   }
 }
 

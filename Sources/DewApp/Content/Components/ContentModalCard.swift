@@ -35,11 +35,14 @@ struct ContentModalCard<Content: View>: View {
   var text: String?
   var keyboardShortcuts: [String] = []
   var buttons: [ContentModalButton] = []
+  /// Old `ModalContent.horizontalFlipIcon`.
+  var iconFlipped = false
   @ViewBuilder var content: () -> Content
 
   var body: some View {
     VStack(spacing: 20) {
-      ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts)
+      ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
+                              iconFlipped: iconFlipped)
       content()
       if !buttons.isEmpty {
         VStack(spacing: 8) {
@@ -60,8 +63,9 @@ struct ContentModalCard<Content: View>: View {
 
 extension ContentModalCard where Content == EmptyView {
   init(title: String? = nil, icon: ContentModalIcon? = nil, iconColor: Color? = nil, text: String? = nil,
-       keyboardShortcuts: [String] = [], buttons: [ContentModalButton] = []) {
-    self.init(title: title, icon: icon, iconColor: iconColor, text: text, keyboardShortcuts: keyboardShortcuts, buttons: buttons) { EmptyView() }
+       keyboardShortcuts: [String] = [], buttons: [ContentModalButton] = [], iconFlipped: Bool = false) {
+    self.init(title: title, icon: icon, iconColor: iconColor, text: text, keyboardShortcuts: keyboardShortcuts, buttons: buttons,
+              iconFlipped: iconFlipped) { EmptyView() }
   }
 }
 
@@ -74,6 +78,7 @@ struct ContentModalPageContent: View {
   let title: String?
   let text: String?
   var keyboardShortcuts: [String] = []
+  var iconFlipped = false
 
   private var keyCapStyle: ContentKeyCapView.Style {
     if keyboardShortcuts == ["command", ";"] { return .plain }
@@ -85,6 +90,7 @@ struct ContentModalPageContent: View {
       ZStack(alignment: .top) {
         if let icon {
           ContentIconPrime(icon: icon, color: iconColor ?? palette.accent, font: .system(size: 30, weight: .semibold), size: 30)
+            .scaleEffect(x: iconFlipped ? -1 : 1, y: 1)
             .padding(.top, 10)
         }
       }

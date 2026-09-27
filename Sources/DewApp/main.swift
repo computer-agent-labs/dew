@@ -8,7 +8,16 @@ import DewEngine
 //   E2E track     → E2EHooks.install                              (Sources/DewApp/Testing)
 
 @objc(DewApplication)
-final class DewApplication: DewEngineApplication {}
+final class DewApplication: DewEngineApplication {
+  /// Called after a key-up was dispatched (a missed one still releases the keyboard pipeline's hold state; see
+  /// `KeyboardMonitor.keyUpDispatched`).
+  @MainActor var keyUpDispatched: ((NSEvent) -> Void)?
+
+  override func sendEvent(_ event: NSEvent) {
+    super.sendEvent(event)
+    if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
+  }
+}
 
 let launchOptions = LaunchOptions.parse(CommandLine.arguments)
 let app = DewApplication.shared

@@ -477,7 +477,7 @@ extension AppState: CommandContext {
   func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
   func insertModeDidChange(_ on: Bool, area: FocusArea) { focus.inInsertMode = on }
 
-  var isShowingUIModal: Bool { modals.current != nil }
+  var isShowingUIModal: Bool { modals.current != nil || effects.miniWindows.isPrompting }
 
   var popupModalTabID: UUID? {
     if case .popup(let handle, _) = modals.current { return Self.popupModalID(handle.id) }

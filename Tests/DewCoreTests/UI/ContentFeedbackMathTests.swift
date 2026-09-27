@@ -60,6 +60,21 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertNil(DailyWallpaper.pick(from: [], on: jan1, calendar: calendar))
   }
 
+  func testWallpaperDecodeSizeCoversScaledToFill() {
+    let square = CGSize(width: 6016, height: 6016)
+    // Square image: the screen's long edge.
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 3024, height: 1964)]), 3024)
+    // Largest of several screens; never more than the image.
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 3024, height: 1964), CGSize(width: 5120, height: 2880)]), 5120)
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 12288, height: 6912)]), 6016)
+    // 16:10 landscape image in a window as tall as a 3024×1964 screen: 1964 × 1.6 = 3142.4 → 3143.
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: CGSize(width: 6400, height: 4000), screens: [CGSize(width: 3024, height: 1964)]), 3143)
+    // Portrait image: max(h, w·a) = max(1964, 3024 × 1.5).
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: CGSize(width: 4000, height: 6000), screens: [CGSize(width: 3024, height: 1964)]), 4536)
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: []), 3840)
+    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: .zero, screens: [CGSize(width: 100, height: 100)]), 0)
+  }
+
   func testWallpaperCandidatesAreTopLevelImagesSorted() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wallpapers-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir.appendingPathComponent("Solid Colors"), withIntermediateDirectories: true)

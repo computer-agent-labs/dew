@@ -11,6 +11,10 @@ public protocol TabRuntimeHost: AnyObject {
   func popupDidClose(_ popup: any BrowserHandle)
   /// Document PiP window (documentPictureInPicture.requestWindow()).
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?)
+  /// A link in `source` wants a new tab while `source` is popped out in its mini-window ("Open subpage?").
+  /// Return true when the host asks the user; it then calls `decide(true)` once the
+  /// mini-window is closed (open the subpage in the main window) or `decide(false)` (drop it). False: open as usual.
+  func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?)
@@ -29,6 +33,7 @@ public extension TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
   func popupDidClose(_ popup: any BrowserHandle) {}
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
+  func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
@@ -66,6 +71,8 @@ public final class TabRuntime {
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:]
+  /// Engine-created children waiting for the "Open subpage?" answer (mini-window links), by identity.
+  private var pendingSubpages: [ObjectIdentifier: any BrowserHandle] = [:]
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
   public private(set) var visibleTabIDs: Set<UUID> = []
   private var lastRecordedURL: [UUID: URL] = [:]
@@ -380,16 +387,50 @@ public final class TabRuntime {
         tab.liveState.opener = source
       }
     case .newBackgroundTab, .newForegroundTab, .offTheRecord, .other, .currentTab, .saveToDisk:
-      let foreground = disposition != .newBackgroundTab
-      let workspace = source?.workspace ?? library.currentWorkspace
-      if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground, displayInSideView: source?.displayInSideView ?? false,
-                                     parent: source) {
-        attach(child, to: tab)
-        tab.liveState.opener = source
-        if foreground { actions.goToTab(tab, userInitiated: false) }
-      }
+      if let source, source.liveState.miniWindowID != nil, disposition == .newForegroundTab || disposition == .newBackgroundTab,
+         askBeforeOpeningSubpage(child, from: source) { return }
+      openChildTab(child, from: source, url: url, foreground: disposition != .newBackgroundTab)
     }
   }
+
+  private func openChildTab(_ child: any BrowserHandle, from source: BrowserTab?, url: URL, foreground: Bool) {
+    let workspace = source?.workspace ?? library.currentWorkspace
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground, displayInSideView: source?.displayInSideView ?? false,
+                                   parent: source) {
+      attach(child, to: tab)
+      tab.liveState.opener = source
+      if foreground { actions.goToTab(tab, userInitiated: false) }
+    }
+  }
+
+  /// A ⌘-click / target=_blank in a popped-out page: the host asks "Open subpage?" in the
+  /// mini-window. Yes → the host returns the mini-window, then the subpage opens as a switched-to child tab of `source`
+  /// in the main window — keeping Chromium's child browser, so `window.opener` survives (not reloaded from the URL).
+  /// No → the child is closed. A child that closed itself meanwhile is reopened by URL.
+  private func askBeforeOpeningSubpage(_ child: any BrowserHandle, from source: BrowserTab) -> Bool {
+    guard let host else { return false }
+    let key = ObjectIdentifier(child as AnyObject)
+    let requestedURL = child.state.url
+    pendingSubpages[key] = child
+    child.delegate = delegateProxy
+    let asked = host.confirmSubpage(from: source) { [weak self, weak source] open in
+      guard let self else { child.close(force: true); return }
+      let pending = self.pendingSubpages.removeValue(forKey: key)
+      guard open, let source else { pending?.close(force: true); return }
+      let url = pending?.state.url ?? child.state.url ?? requestedURL ?? URL(string: "about:blank")!
+      if let pending {
+        self.openChildTab(pending, from: source, url: url, foreground: true)
+      } else if let tab = self.actions.createTab(in: source.workspace ?? self.library.currentWorkspace, url: url, switchToTab: true,
+                                                 displayInSideView: source.displayInSideView, parent: source) {
+        self.actions.goToTab(tab, userInitiated: false)
+      }
+    }
+    if !asked { pendingSubpages[key] = nil }
+    return asked
+  }
+
+  /// Engine-created children still waiting for the "Open subpage?" answer.
+  public var pendingSubpageCount: Int { pendingSubpages.count }
 
   fileprivate func requestClose(_ browser: any BrowserHandle) {
     if popups[registeredID(of: browser)] != nil {
@@ -404,6 +445,7 @@ public final class TabRuntime {
 
   fileprivate func didClose(_ browser: any BrowserHandle) {
     lastActivatedHandle = nil
+    pendingSubpages[ObjectIdentifier(browser as AnyObject)] = nil
     let registered = registeredID(of: browser)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil

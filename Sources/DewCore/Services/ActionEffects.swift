@@ -41,8 +41,10 @@ public struct ConfirmationRequest: Sendable {
   /// SF Symbol name or emoji.
   public var icon: String
   public var buttons: [Button]
-  public init(title: String, message: String, icon: String, buttons: [Button]) {
-    self.title = title; self.message = message; self.icon = icon; self.buttons = buttons
+  /// Mirror the icon.
+  public var flipsIcon: Bool
+  public init(title: String, message: String, icon: String, flipsIcon: Bool = false, buttons: [Button]) {
+    self.title = title; self.message = message; self.icon = icon; self.flipsIcon = flipsIcon; self.buttons = buttons
   }
 }
 

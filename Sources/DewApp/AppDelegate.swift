@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
+    WallpaperCache.prewarm()   // decoded off the main actor while the window is built: new pages show it at once
     do {
       let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
       let app = try AppState(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
@@ -51,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.commandHold.install()
       commands.install(mainWindow: controller.window)
+      (controller.window as? MainWindow)?.keyEventFallback = { [weak commands] event in commands?.monitor.handleWindowKeyEvent(event) ?? event }
+      (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
       if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
       controller.showAndRestoreFullScreen()
       NSApp.activate()

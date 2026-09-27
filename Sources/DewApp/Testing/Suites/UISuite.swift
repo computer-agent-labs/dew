@@ -352,6 +352,15 @@ final class UISuites: E2ESuiteProvider {
         let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
         let hole = b.view.convert(b.view.bounds, to: nil)
         let wasFullScreen = w.styleMask.contains(.fullScreen)
+        // The window's full-screen transitions end with didEnter / didExit: key events posted while the window is
+        // still animating are dropped by AppKit (or dispatched without the local monitors), so keys wait for them.
+        var entered = false, exited = false
+        let center = NotificationCenter.default
+        let observers = [
+          center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: w, queue: .main) { _ in MainActor.assumeIsolated { entered = true } },
+          center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { _ in MainActor.assumeIsolated { exited = true } },
+        ]
+        ctx.onCleanup { observers.forEach(center.removeObserver) }
         if let mock = b as? MockBrowserHandle {
           mock.simulateHTMLFullscreen(true)
         } else {
@@ -367,10 +376,12 @@ final class UISuites: E2ESuiteProvider {
         }
         try await ctx.waitUntil("window in full screen", timeout: 5) { w.styleMask.contains(.fullScreen) }
         _ = ctx.capture(w, "html-fullscreen")
-        await ctx.sleep(0.8)  // let the full-screen transition settle before sending keys
+        if !wasFullScreen { try await ctx.waitUntil("window finished entering full screen", timeout: 5) { entered } }
+        await ctx.sleep(0.3)
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc leaves page fullscreen", timeout: 5) { !b.state.isFullscreen }
         try await ctx.waitUntil("window back out of full screen", timeout: 6) { w.styleMask.contains(.fullScreen) == wasFullScreen }
+        if !wasFullScreen { try await ctx.waitUntil("window finished leaving full screen", timeout: 6) { exited } }
         try await ctx.waitUntil("page back in its content hole", timeout: 5) {
           let f = b.view.convert(b.view.bounds, to: nil)
           return b.view.window === w && abs(f.width - hole.width) < 1 && abs(f.height - hole.height) < 1
@@ -386,9 +397,14 @@ final class UISuites: E2ESuiteProvider {
 
       s.test("quit guard: a single ⌘Q shows \"Quitting Dew?\" and keeps running", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
-        ctx.log("before ⌘Q: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") modals=\(d.e2ePresentedModalIDs())")
+        let monitor = E2ECommandDriver.system?.monitor
+        let missedBefore = monitor?.missedByMonitors ?? 0
+        ctx.log("before ⌘Q: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") modals=\(d.e2ePresentedModalIDs()) onActiveSpace=\(w.isOnActiveSpace) fullScreen=\(w.styleMask.contains(.fullScreen))")
         await E2EInput.press("q", modifiers: .command, in: w)
         try await ctx.waitUntil("quit confirmation shown", timeout: 2) { d.e2ePresentedModalIDs().contains { $0.contains("Quitting") } }
+        if let monitor, monitor.missedByMonitors != missedBefore {
+          ctx.log("⌘Q: \(monitor.missedByMonitors - missedBefore) key event(s) reached the pipeline through a fallback (AppKit skipped the monitors)")
+        }
         await ctx.sleep(1.3)
         ctx.expect(!d.e2ePresentedModalIDs().contains { $0.contains("Quitting") }, "confirmation auto-dismissed after 1 s")
         ctx.expect(w.isVisible, "app still running")
@@ -447,6 +463,12 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
+
+      // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
+      addEmptyWorkspaceTests(s)
+
+      // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
+      addMiniWindowSubpageTests(s)
     }
   }
 

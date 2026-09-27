@@ -156,7 +156,7 @@ enum UIScenarios {
         }
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
-        try? await Task.sleep(for: .seconds(2.6))  // the empty-workspace "New Page" fades in after 2 s
+        try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
       case .htmlfullscreen:
         // Page asks for element fullscreen (mock: state flip; real engine: element.requestFullscreen()).
         if let tab = app.displayedPrimaryTab, let browser = app.runtime.browser(for: tab) {
