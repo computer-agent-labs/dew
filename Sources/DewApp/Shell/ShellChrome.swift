@@ -214,8 +214,14 @@ final class FadingDropTargetView: NSView {
     CATransaction.commit()
   }
 
+  /// Fades started so far and the last one (tests check them load-independently).
+  private(set) static var fadeCount = 0
+  private(set) static var lastFade: (from: Float, to: Float, duration: CFTimeInterval)?
+
   private static func fade(_ layer: CALayer?, from: Float, to: Float) {
     guard let layer else { return }
+    fadeCount += 1
+    lastFade = (from, to, duration)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = to
