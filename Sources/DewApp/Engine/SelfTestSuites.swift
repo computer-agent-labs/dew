@@ -1143,4 +1143,47 @@ extension SelfTestRunner {
     let js2 = await eval(again.handle, "6 * 7")
     check("stress-after-close-all", closed && loaded2 && js2 == "42", "closed=\(closed) loaded=\(loaded2) js=\(js2 ?? "nil") \(diag())")
   }
+  // MARK: memory (per-process footprint)
+
+  /// Footprint per process type at idle (1 tab), 10 and 50 tabs. Run with SELFTEST_NO_INPROC_GPU=1 for the
+  /// production process model (GPU process separate).
+  func suiteMemory() async {
+    func classify(_ p: E2EProcess.Sample) -> String {
+      if p.pid == getpid() { return "main" }
+      let n = p.name.lowercased()
+      if n.contains("gpu") { return "gpu" }
+      if n.contains("renderer") { return "renderer" }
+      if n.contains("plugin") { return "plugin" }
+      if n.contains("alerts") { return "alerts" }
+      return "utility"
+    }
+    func breakdown(_ label: String) -> String {
+      let snap = E2EProcess.snapshot()
+      var byType: [String: (count: Int, mb: Double)] = [:]
+      for p in snap.processes {
+        let k = classify(p)
+        let cur = byType[k] ?? (0, 0)
+        byType[k] = (cur.count + 1, cur.mb + Double(p.footprintBytes) / 1_048_576)
+      }
+      for (k, v) in byType { metrics["memory.\(label).\(k).footprintMB"] = v.mb; metrics["memory.\(label).\(k).count"] = Double(v.count) }
+      metrics["memory.\(label).totalFootprintMB"] = Double(snap.footprintBytes) / 1_048_576
+      let rendererMBs = snap.processes.filter { classify($0) == "renderer" }.map { Double($0.footprintBytes) / 1_048_576 }.sorted()
+      let text = byType.sorted { $0.value.mb > $1.value.mb }.map { "\($0.key)×\($0.value.count)=\(Int($0.value.mb))MB" }.joined(separator: " ")
+      return "\(label): total \(Int(Double(snap.footprintBytes) / 1_048_576)) MB [\(text)] renderers min/max \(Int(rendererMBs.first ?? 0))/\(Int(rendererMBs.last ?? 0)) MB"
+    }
+    let first = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(first.handle)
+    await sleepSeconds(6)  // extension management page warm-up + settle
+    notes.append("memory " + breakdown("tabs1"))
+    var tabs = [first]
+    for i in 0..<9 { tabs.append(harness.newTab(url: fixture("basic2.html?m=\(i)"), select: false)) }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    await sleepSeconds(3)
+    notes.append("memory " + breakdown("tabs10"))
+    for i in 0..<40 { tabs.append(harness.newTab(url: fixture("basic2.html?n=\(i)"), select: false)) }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    await sleepSeconds(3)
+    notes.append("memory " + breakdown("tabs50"))
+    check("memory-measured", true, notes.filter { $0.hasPrefix("memory ") }.joined(separator: " | "))
+  }
 }
