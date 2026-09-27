@@ -68,5 +68,41 @@ extension UISuites {
       ctx.expect(yAfter.map { abs($0 - topY(now)) <= 6 } ?? false, "after the slide the row is at its new place", "\(String(describing: yAfter))")
       if let yDuring { ctx.metric("ui.slide_progress_at_first_capture", Double((yDuring - topY(old)) / max(1, topY(now) - topY(old))), unit: "ratio") }
     }
+
+    s.test("drag: the split-screen drop target fades in over the main card and fades out after the drop", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try ctx.require(!app.rightPanel.showing, "split screen closed (hover mode)")
+      let t = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", []), ("c", [])])
+      try await ctx.clickRow(d, w, t.order[0])
+      await ctx.sleep(0.4)
+      let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t.order[1]), "row")
+      let height = w.frame.height
+      guard let before = E2ECapture.windowImage(w) else { try ctx.skip("window capture unavailable") }
+      let scale = CGFloat(before.width) / w.frame.width
+      let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.06)
+      try await ctx.waitUntil("drag started", timeout: 2) { d.e2eDragProjection() != nil }
+      let target = try await { () async throws -> NSRect in
+        try await ctx.waitUntil("drop target registered", timeout: 2) { d.e2eSplitDropTargetFrame() != nil }
+        return try ctx.unwrap(d.e2eSplitDropTargetFrame(), "drop target frame")
+      }()
+      await ctx.sleep(0.35)   // fade-in done
+      let shown = try ctx.unwrap(E2ECapture.windowImage(w), "capture during the drag")
+      ctx.attach(E2ECapture.pngData(shown) ?? Data(), name: "hover-drop-target.png")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      await ctx.sleep(0.4)   // fade-out done
+      let after = try ctx.unwrap(E2ECapture.windowImage(w), "capture after the drop")
+      // Sample the drop target's middle (between the icon and the edges) in the three captures.
+      let p = CGPoint(x: target.midX, y: height - (target.minY + target.height * 0.3))
+      let b = E2ECapture.pixel(before, atTopLeftPoint: p, scale: scale), s1 = E2ECapture.pixel(shown, atTopLeftPoint: p, scale: scale)
+      let a = E2ECapture.pixel(after, atTopLeftPoint: p, scale: scale)
+      ctx.log("drop target \(target): before \(b.map(\.description) ?? "-"), during \(s1.map(\.description) ?? "-"), after \(a.map(\.description) ?? "-")")
+      ctx.expect(b != nil && s1 != nil && !(b!.close(to: s1!, tolerance: 4)), "the drop target is drawn during the drag")
+      ctx.expect(b != nil && a != nil && b!.close(to: a!, tolerance: 6), "the drop target is gone after the drop")
+      ctx.expect(w.contentView?.subviews.contains { String(describing: type(of: $0)).contains("PassiveHostingView") } == false,
+                 "the faded-out drop target was removed from the window")
+    }
   }
 }

@@ -56,13 +56,12 @@ struct SidePaneCard: View {
 
   var body: some View {
     if isOverlay {
-      // Hover mode (a main page dragged while the panel was closed): the side content is hidden (opacity 0)
-      // and only the drop target shows, blurring the main card under it (0.2 s fade).
-      SplitScreenDropTargets(hole: hole)
+      // Hover mode (a main page dragged while the panel was closed): the side content is hidden
+      // and only the drop target shows, blurring the main card under it (0.2 s fade — run
+      // by Core Animation in `SplitScreenDropTargetOverlay`).
+      SplitScreenDropTargetOverlay(cornerRadius: cornerRadius)
         .frame(width: max(0, hole.width), height: max(0, hole.height))
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .circular))
         .offset(x: hole.minX, y: hole.minY)
-        .transition(.opacity.animation(.easeInOut(duration: 0.2)))
     } else {
       sideContent
     }

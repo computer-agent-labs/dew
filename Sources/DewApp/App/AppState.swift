@@ -146,8 +146,11 @@ final class AppState {
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
       let ws = self.currentWorkspace
-      self.displayedPrimaryTab = ws?.primaryTab
-      self.displayedSecondaryTab = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
+      // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
+      let primary = ws?.primaryTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
+      if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       self.syncEngineVisibility()
     }
     if immediately {
