@@ -2038,6 +2038,15 @@ static NSColor* ParseCSSColor(NSString* s) {
   if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
     return nil;
   }
+  // CDP screenshots carry the display's colour space (Display P3 here): #ffcc00 read raw as (249, 207, 69).
+  // Sample in sRGB, the space CSS colours and Dew themes use.
+  if (rep.colorSpace && ![rep.colorSpace isEqual:NSColorSpace.sRGBColorSpace]) {
+    NSBitmapImageRep* srgb = [rep bitmapImageRepByConvertingToColorSpace:NSColorSpace.sRGBColorSpace
+                                                         renderingIntent:NSColorRenderingIntentDefault];
+    if (srgb) {
+      rep = srgb;
+    }
+  }
   std::map<uint32_t, int> hist;
   int total = 0;
   for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
