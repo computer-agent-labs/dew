@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 
 /// A cancellable delay that **drops** its action on cancellation (a bare `try? await Task.sleep`
 /// would run cancelled actions immediately).
@@ -61,6 +62,9 @@ public final class CommandEnvironment {
   public var focusSnapshotProvider: (() -> KeyboardFocusSnapshot)?
   /// Called when the app should quit (defaults to `context.terminateApp()`).
   public var terminate: (() -> Void)?
+  /// Called right after a modal is presented, with its `modalID` (the app builds the Lazy Search model here, outside
+  /// view updates: its snapshot reads the whole app state and must not become a view's dependency).
+  public var modalPresented: ((Modal, UUID) -> Void)?
 
 
   public init(context: any CommandContext, settingsPersistence: any CommandSettingsPersistence, keyboardLayoutID: String? = nil) {
@@ -321,6 +325,7 @@ extension CommandEnvironment: ModalCenterDelegate {
   public func modalCenterDidChange(from oldValue: Modal?, to newValue: Modal?) {
     extensions?.modalDidChange(from: oldValue, to: newValue)
     if (oldValue == nil) != (newValue == nil) { context.modalPresentationDidChange(isPresented: newValue != nil) }
+    if let newValue { modalPresented?(newValue, modals.modalID) }
   }
 }
 
@@ -352,8 +357,15 @@ public enum PageFocusScripts {
 }
 
 public enum IconText {
+  /// Answers by name (a symbol lookup creates an image; icon views ask on every render).
+  private static let symbolNames = Mutex<[String: Bool]>([:])
+
   public static func isSFSymbol(_ name: String) -> Bool {
-    !name.isEmpty && NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+    guard !name.isEmpty else { return false }
+    if let known = symbolNames.withLock({ $0[name] }) { return known }
+    let isSymbol = NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+    symbolNames.withLock { $0[name] = isSymbol }
+    return isSymbol
   }
 
   public static func titleWithIcon(_ workspace: WorkspaceSummary, prefix: String? = nil, titleFirst: Bool = true) -> String {

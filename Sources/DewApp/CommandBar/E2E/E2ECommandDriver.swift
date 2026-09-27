@@ -49,12 +49,19 @@ final class E2ECommandDriver: E2ECommandDriving {
     let hosts = ["github.com", "docs.google.com", "notion.so", "linear.app", "figma.com", "developer.apple.com", "stackoverflow.com",
                  "news.ycombinator.com", "youtube.com", "medium.com"]
     let now = Date()
-    env.syntheticHistory = (0..<count).map { i in
+    let entries = (0..<count).map { i in
       let title = (0..<4).map { words[(i &* 7 &+ $0 &* 13) % words.count] }.joined(separator: " ") + " \(i)"
       return HistoryEntry(url: URL(string: "https://\(hosts[i % hosts.count])/e2e/\(i)")!, lastVisitTitle: title,
                           visitScore: Double((i &* 7919) % 5000 + 100), lastVisit: now.addingTimeInterval(-Double(i) * 60))
     }
-    await env.lazySearchCache.prewarm(env.syntheticHistory)
+    // Pre-sorted (stable, by score) like the app's history index, so snapshots merge instead of sorting; the merged
+    // order equals a stable sort of `app history + entries`.
+    env.syntheticHistory = entries.enumerated().sorted { a, b in
+      a.element.visitScore != b.element.visitScore ? a.element.visitScore > b.element.visitScore : a.offset < b.offset
+    }.map(\.element)
+    // Like the app some time after launch: history indexed, command bar views warmed.
+    await LazySearchSnapshot.prewarm(env)
+    system?.warmUpLazySearchViews()
   }
 }
 

@@ -198,6 +198,31 @@ public enum LazySearchRanking {
       return a.offset < b.offset
     }.map(\.element)
   }
+
+  static func isSortedByScore(_ list: [HistoryEntry]) -> Bool {
+    // Index loop: reads only the scores (no copies of whole entries).
+    var index = 1
+    while index < list.count {
+      if !(list[index - 1].visitScore >= list[index].visitScore) { return false }
+      index += 1
+    }
+    return true
+  }
+
+  /// `a + b` stably sorted by `visitScore` descending: an O(n) merge when both lists are already sorted (ties keep
+  /// `a`'s entries first, like the stable sort), else a stable sort of the concatenation.
+  static func stableMergedByScore(_ a: [HistoryEntry], _ b: [HistoryEntry]) -> [HistoryEntry] {
+    guard isSortedByScore(a), isSortedByScore(b) else { return stableSorted(a + b) { $0.visitScore > $1.visitScore } }
+    var merged: [HistoryEntry] = []
+    merged.reserveCapacity(a.count + b.count)
+    var i = 0, j = 0
+    while i < a.count, j < b.count {
+      if b[j].visitScore > a[i].visitScore { merged.append(b[j]); j += 1 } else { merged.append(a[i]); i += 1 }
+    }
+    merged.append(contentsOf: a[i...])
+    merged.append(contentsOf: b[j...])
+    return merged
+  }
 }
 
 /// Relative times in full ("2 hours ago"), and History's day headers and times.

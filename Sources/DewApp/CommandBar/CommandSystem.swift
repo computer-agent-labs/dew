@@ -44,6 +44,13 @@ final class CommandSystem {
     env.focusSnapshotProvider = { [weak resolver] in
       resolver?.snapshot(for: NSApp.keyWindow) ?? KeyboardFocusSnapshot()
     }
+    // Build the Lazy Search model (snapshot of tabs, history, commands) when the bar is presented, not inside the
+    // modal layer's body: there, every model property read would become an observation dependency of the view.
+    env.modalPresented = { [weak self] modal, modalID in
+      guard let self, case .lazySearch(let request) = modal else { return }
+      self.lazySearchViewsWarm = true
+      _ = self.lazySearchModel(modalID: modalID, request: request)
+    }
   }
 
   /// Install the NSEvent monitors. `mainWindow` identifies the Dew window (other windows get only ⌘W/PiP).
@@ -52,24 +59,43 @@ final class CommandSystem {
     monitor.install()
     prewarmLazySearch(after: 1)
     registerE2EDriverIfNeeded()
-    if CmdPerfTrace.enabled {
-      nonisolated(unsafe) var start = 0.0
-      let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
-        if activity == .afterWaiting { start = CmdPerfTrace.now } else if start > 0 {
-          let d = CmdPerfTrace.now - start
-          if d > 3 { CmdPerfTrace.log(String(format: "runloop busy %.1fms", d)) }
-        }
-      }
-      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  /// Tokenise / index history off the main actor so the first Lazy Search opens fast (call again after large history
+  /// imports).
+  func prewarmLazySearch(after delay: TimeInterval = 0) {
+    Task { @MainActor [weak self, env] in
+      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+      await LazySearchSnapshot.prewarm(env)
+      // Views once, a little later (launch / restore work first).
+      self?.viewWarmUp.schedule(after: 3) { [weak self] in self?.warmUpLazySearchViews() }
     }
   }
 
-  /// Tokenise history off the main actor so the first Lazy Search opens fast (call again after large history imports).
-  func prewarmLazySearch(after delay: TimeInterval = 0) {
-    Task { @MainActor [env] in
-      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-      await env.lazySearchCache.prewarm(env.context.historyEntries())
-    }
+  private let viewWarmUp = DelayedAction()
+  /// Set by the first Lazy Search presentation or warm-up.
+  private var lazySearchViewsWarm = false
+
+  /// Lays the command bar out once, detached from any window, so the first real presentation doesn't pay AppKit's
+  /// first-use costs (view metadata, fonts, symbol images, text field) on top of its own (~15 ms at launch scale).
+  /// Skipped once a Lazy Search was presented.
+  func warmUpLazySearchViews() {
+    guard !lazySearchViewsWarm, env.modals.modal == nil else { return }
+    lazySearchViewsWarm = true
+    let model = LazySearchModel(env: env, request: LazySearchRequest())
+    let host = NSHostingView(rootView: LazySearchView(model: model, isWarmUp: true)
+      .environment(\.commandImageCache, imageCache)
+      .frame(width: ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822))
+    host.frame = CGRect(x: 0, y: 0, width: 822, height: 600)
+    host.layoutSubtreeIfNeeded()
+  }
+
+  private let historyRewarm = DelayedAction()
+
+  /// History changed (visit recorded, reload): re-index it for Lazy Search once browsing settles, off the main actor, so
+  /// the next presentation doesn't rebuild the history-derived lists itself.
+  func historyDidChange() {
+    historyRewarm.schedule(after: 2) { [weak self] in self?.prewarmLazySearch() }
   }
 
   /// Forward `BrowserHandleDelegate.browser(_:handleKeyEvent:isPreDispatch:)` here.
@@ -81,9 +107,10 @@ final class CommandSystem {
 
   // MARK: Modals
 
-  /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …).
+  /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …), in its own hosting
+  /// view (`CommandModalLayerHost`).
   func modalLayer(windowSize: CGSize, topBarHeight: CGFloat) -> some View {
-    CommandModalLayer(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
+    CommandModalLayerHost(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
   }
 
   /// Right-panel "Shortcuts cheat sheet" (`SideViewKind.cheatSheet`); needs `Palette` in the environment.

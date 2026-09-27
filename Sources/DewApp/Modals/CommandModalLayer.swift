@@ -9,10 +9,16 @@ struct CommandModalLayer: View {
   let windowSize: CGSize
   var topBarHeight: CGFloat = 0
 
+  /// Whether the layer shows a modal (popups are the shell's; mini-window modals show in the mini-window).
+  static func showsContent(_ modals: ModalCenter) -> Bool {
+    guard let modal = modals.modal else { return false }
+    return !modal.isPopup && !modals.showingInMiniWindow
+  }
+
   var body: some View {
     let modals = system.env.modals
     ZStack(alignment: .top) {
-      if let modal = modals.modal, !modal.isPopup, !modals.showingInMiniWindow {
+      if let modal = modals.modal, Self.showsContent(modals) {
         ModalBackdrop(blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
           modals.clickOut(keyboardShortcut: false)
         }
@@ -31,6 +37,68 @@ struct CommandModalLayer: View {
     .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
     .environment(\.commandEnvironment, system.env)
     .environment(\.commandImageCache, system.imageCache)
+  }
+}
+
+/// Hosts `CommandModalLayer` in its own `NSHostingView`, placed where the layer sits in the window's root view.
+///
+/// The command bar re-renders on every keystroke. Inside the window's root hosting view each of those updates also ran
+/// the root's layout, hover hit-testing and display-list passes over the whole shell (sidebar, top bar, pages); its own
+/// hosting view keeps that work proportional to the modal. While no command modal shows, the view is transparent to
+/// clicks and hover. The environment the modals read (palette, colour scheme, animation policy) is forwarded.
+struct CommandModalLayerHost: NSViewRepresentable {
+  let system: CommandSystem
+  let windowSize: CGSize
+  var topBarHeight: CGFloat = 0
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.animationPolicy) private var animationPolicy
+
+  private var root: CommandModalLayerRoot {
+    CommandModalLayerRoot(system: system, windowSize: windowSize, topBarHeight: topBarHeight, palette: palette, colorScheme: colorScheme,
+                          animationPolicy: animationPolicy)
+  }
+
+  func makeNSView(context: Context) -> CommandModalHostingView {
+    let view = CommandModalHostingView(rootView: root)
+    view.sizingOptions = []
+    view.safeAreaRegions = []
+    let modals = system.env.modals
+    view.receivesEvents = { [weak modals] in modals.map(CommandModalLayer.showsContent) ?? false }
+    return view
+  }
+
+  func updateNSView(_ view: CommandModalHostingView, context: Context) {
+    view.rootView = root
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: CommandModalHostingView, context: Context) -> CGSize? { windowSize }
+}
+
+/// `CommandModalLayerHost`'s root view.
+struct CommandModalLayerRoot: View {
+  let system: CommandSystem
+  let windowSize: CGSize
+  let topBarHeight: CGFloat
+  let palette: Palette?
+  let colorScheme: ColorScheme
+  let animationPolicy: AnimationPolicy
+
+  var body: some View {
+    CommandModalLayer(system: system, windowSize: windowSize, topBarHeight: topBarHeight)
+      .environment(palette)
+      .environment(\.colorScheme, colorScheme)
+      .environment(\.animationPolicy, animationPolicy)
+      .ignoresSafeArea()
+  }
+}
+
+/// Passes clicks / hover through to the window's content while no command modal shows.
+final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
+  var receivesEvents: () -> Bool = { false }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    receivesEvents() ? super.hitTest(point) : nil
   }
 }
 

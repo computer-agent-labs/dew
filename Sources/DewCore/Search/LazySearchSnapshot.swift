@@ -17,6 +17,19 @@ public struct LazySearchSnapshot: Sendable {
       tokens = SearchTokens(row.searchText)
       titleTokens = SearchTokens(row.title.lowercased())
     }
+
+    /// Reuses `previous`'s tokens when the row's title and keywords are unchanged.
+    init(id: CommandID, row: CommandRow, keycaps: [String], previous: CommandRowSnapshot?) {
+      if let previous, previous.row.title == row.title, previous.row.keywords == row.keywords {
+        self.init(id: id, row: row, keycaps: keycaps, tokens: previous.tokens, titleTokens: previous.titleTokens)
+      } else {
+        self.init(id: id, row: row, keycaps: keycaps)
+      }
+    }
+
+    private init(id: CommandID, row: CommandRow, keycaps: [String], tokens: SearchTokens, titleTokens: SearchTokens) {
+      self.id = id; self.row = row; self.keycaps = keycaps; self.tokens = tokens; self.titleTokens = titleTokens
+    }
   }
 
   /// A top-hit candidate mapped back to its page (and open tab).
@@ -62,40 +75,93 @@ public struct LazySearchSnapshot: Sendable {
               currentWorkspaceTopHits: [HistoryEntry] = [], commands: [CommandRowSnapshot] = [], extensions: [ExtensionSummary] = [],
               searchEngine: SearchEngine = .google, walkthroughOnPagesStep: Bool = false,
               now: Date = Date(), historyTokens: [UUID: LazySearchIndexCache.Cached] = [:], domains: [String]? = nil) {
-    self.workspaces = workspaces; self.currentWorkspaceID = currentWorkspaceID; self.tabs = tabs; self.recentlyClosedTabs = recentlyClosedTabs
-    self.primaryTabID = primaryTabID; self.secondaryTabID = secondaryTabID
-    // `historyEntries()` is expected sorted by score already; only sort when it isn't.
-    let sorted = zip(history, history.dropFirst()).allSatisfy { $0.visitScore >= $1.visitScore }
-    self.history = sorted ? history : LazySearchRanking.stableSorted(history) { $0.visitScore > $1.visitScore }
-    self.currentWorkspaceTopHits = currentWorkspaceTopHits; self.commands = commands; self.extensions = extensions
-    self.searchEngine = searchEngine; self.walkthroughOnPagesStep = walkthroughOnPagesStep
-    buildIndexes(now: now, historyTokens: historyTokens, domains: domains)
+    self.init(workspaces: workspaces, currentWorkspaceID: currentWorkspaceID, tabs: tabs, recentlyClosedTabs: recentlyClosedTabs,
+              primaryTabID: primaryTabID, secondaryTabID: secondaryTabID, history: history,
+              currentWorkspaceTopHits: currentWorkspaceTopHits, commands: commands, extensions: extensions, searchEngine: searchEngine,
+              walkthroughOnPagesStep: walkthroughOnPagesStep, now: now, historyTokens: historyTokens,
+              domains: domains, precomputed: nil)
   }
 
-  /// Captures the app state for a new Lazy Search presentation.
+  /// History-derived lists taken from the cross-presentation cache (`LazySearchIndexCache`); they must have been built
+  /// for this exact (sorted) history array and `pendingTabIDs(tabs:recentlyClosedTabs:)`.
+  struct Precomputed {
+    var positions: HistoryPositions
+    var candidates: HistoryCandidates
+    /// Tokens of tab candidates from the previous presentation (retitled / new tabs are tokenised).
+    var tabTokens: [UUID: TabTokens] = [:]
+  }
+
+  /// A tab candidate's tokenised title / URL.
+  struct TabTokens: Sendable {
+    var title: String
+    var url: URL
+    var tokens: LazySearchRanking.CandidateTokens
+  }
+
+  /// The tab candidates' tokens by tab id (the cache keeps them for the next presentation).
+  private(set) var tabTokens: [UUID: TabTokens] = [:]
+
+  init(workspaces: [WorkspaceSummary], currentWorkspaceID: UUID?, tabs: [TabSummary], recentlyClosedTabs: [TabSummary],
+       primaryTabID: UUID?, secondaryTabID: UUID?, history: [HistoryEntry], currentWorkspaceTopHits: [HistoryEntry],
+       commands: [CommandRowSnapshot], extensions: [ExtensionSummary], searchEngine: SearchEngine,
+       walkthroughOnPagesStep: Bool, now: Date, historyTokens: [UUID: LazySearchIndexCache.Cached], domains: [String]?,
+       precomputed: Precomputed?) {
+    self.workspaces = workspaces; self.currentWorkspaceID = currentWorkspaceID; self.tabs = tabs; self.recentlyClosedTabs = recentlyClosedTabs
+    self.primaryTabID = primaryTabID; self.secondaryTabID = secondaryTabID
+    self.history = Self.sortedByScore(history)
+    self.currentWorkspaceTopHits = currentWorkspaceTopHits; self.commands = commands; self.extensions = extensions
+    self.searchEngine = searchEngine; self.walkthroughOnPagesStep = walkthroughOnPagesStep
+    buildIndexes(now: now, historyTokens: historyTokens, domains: domains, precomputed: precomputed)
+  }
+
+  /// Tabs that are recently closed or pending deletion.
+  static func pendingTabIDs(tabs: [TabSummary], recentlyClosedTabs: [TabSummary]) -> Set<UUID> {
+    Set(tabs.filter(\.isPendingDeletion).map(\.id)).union(recentlyClosedTabs.map(\.id))
+  }
+
+  /// `historyEntries()` is expected sorted by score already; only sort when it isn't (the same array is returned then).
+  static func sortedByScore(_ history: [HistoryEntry]) -> [HistoryEntry] {
+    LazySearchRanking.isSortedByScore(history) ? history : LazySearchRanking.stableSorted(history) { $0.visitScore > $1.visitScore }
+  }
+
+  /// Fills the caches `capture` reads from history (tokens, ranked domains, positions, candidates), computing them off
+  /// the main actor. Call once history is loaded, after large imports, and after E2E history seeding.
+  @MainActor
+  public static func prewarm(_ env: CommandEnvironment) async {
+    let ctx = env.context
+    let history = sortedByScore(env.lazySearchCache.history(ctx.historyEntries(), merging: env.syntheticHistory))
+    let pending = pendingTabIDs(tabs: ctx.tabs, recentlyClosedTabs: ctx.recentlyClosedTabs)
+    await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now())
+  }
+
+  /// Captures the app state for a new Lazy Search presentation. What only depends on history (tokens, ranked domains,
+  /// positions, candidates) and the tokens of unchanged tabs / command rows come from `env.lazySearchCache`.
   @MainActor
   public static func capture(_ env: CommandEnvironment) -> LazySearchSnapshot {
     let ctx = env.context
-    let t0 = CmdPerfTrace.now
-    let commands = CmdPerfTrace.time("cap.commands") { env.paletteCommands().map { CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings) } }
-    let history = CmdPerfTrace.time("cap.history") { env.syntheticHistory.isEmpty ? ctx.historyEntries()
-      : (ctx.historyEntries() + env.syntheticHistory).sorted { $0.visitScore > $1.visitScore } }
-    CmdPerfTrace.time("cap.cacheUpdate") { env.lazySearchCache.update(history) }
-    let workspaces = CmdPerfTrace.time("cap.workspaces") { ctx.workspaces }
-    let tabs = CmdPerfTrace.time("cap.tabs") { ctx.tabs }
-    let closed = CmdPerfTrace.time("cap.closed") { ctx.recentlyClosedTabs }
-    let top = CmdPerfTrace.time("cap.topHits") { ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [] }
-    let domains = CmdPerfTrace.time("cap.domains") { env.lazySearchCache.rankedDomains(history, now: env.now()) }
-    let exts = CmdPerfTrace.time("cap.exts") { env.activeExtensions }
-    let r = CmdPerfTrace.time("cap.init") { LazySearchSnapshot(
-      workspaces: workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
+    let cache = env.lazySearchCache
+    let previousCommands = cache.commandRows
+    let commands = env.paletteCommands().map {
+      CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings, previous: previousCommands[$0.id])
+    }
+    cache.commandRows = Dictionary(commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let history = sortedByScore(cache.history(ctx.historyEntries(), merging: env.syntheticHistory))
+    cache.update(history)
+    let tabs = ctx.tabs
+    let closed = ctx.recentlyClosedTabs
+    let now = env.now()
+    let precomputed = Precomputed(positions: cache.historyPositions(history),
+                                  candidates: cache.historyCandidates(history, pendingTabIDs: pendingTabIDs(tabs: tabs, recentlyClosedTabs: closed)),
+                                  tabTokens: cache.tabTokens)
+    let snapshot = LazySearchSnapshot(
+      workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
       primaryTabID: ctx.primaryTabID, secondaryTabID: ctx.secondaryTabID, history: history,
-      currentWorkspaceTopHits: top, commands: commands,
-      extensions: exts, searchEngine: env.settings.settings.preferredSearchEngine,
+      currentWorkspaceTopHits: ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [], commands: commands,
+      extensions: env.activeExtensions, searchEngine: env.settings.settings.preferredSearchEngine,
       walkthroughOnPagesStep: ctx.chrome.walkthroughOnPagesStep,
-      now: env.now(), historyTokens: env.lazySearchCache.table, domains: domains) }
-    CmdPerfTrace.log(String(format: "cap.total %.2fms tabs=%d history=%d", CmdPerfTrace.now - t0, tabs.count, history.count))
-    return r
+      now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed)
+    cache.tabTokens = snapshot.tabTokens
+    return snapshot
   }
 
   public var currentWorkspace: WorkspaceSummary? { currentWorkspaceID.flatMap { workspaceByID[$0] } }
@@ -140,44 +206,81 @@ public struct LazySearchSnapshot: Sendable {
     }
   }
 
-  private mutating func buildIndexes(now: Date, historyTokens: [UUID: LazySearchIndexCache.Cached], domains precomputedDomains: [String]?) {
+  /// History items that aren't open, as ranking candidates (`h<i>` keys).
+  public struct HistoryCandidates: Sendable {
+    public var pages: [LazySearchRanking.SearchCandidate] = []
+
+    public init(history: [HistoryEntry], pendingTabIDs: Set<UUID>, historyTokens: [UUID: LazySearchIndexCache.Cached]) {
+      pages.reserveCapacity(history.count)
+      for (index, entry) in history.enumerated() where !entry.linkedTabIDs.contains(where: { !pendingTabIDs.contains($0) }) {
+        let title = entry.displayTitle
+        let cached = historyTokens[entry.id].flatMap { $0.title == title ? $0.tokens : nil }
+        let candidate = LazySearchRanking.SearchCandidate(
+          url: entry.url, title: title, visitCountScore: entry.visitScore,
+          hasOverriddenTitle: entry.overriddenTitle != nil, isInCurrentWorkspace: false, isOpenTab: false, key: "h\(index)", tokens: cached)
+        pages.append(candidate)
+      }
+    }
+  }
+
+  /// Positions in the history list: of each id (last occurrence) and of each URL (first occurrence).
+  public struct HistoryPositions: Sendable {
+    public var byID: [UUID: Int] = [:]
+    public var byURL: [URL: Int] = [:]
+
+    public init(history: [HistoryEntry]) {
+      byID.reserveCapacity(history.count)
+      byURL.reserveCapacity(history.count)
+      for (index, entry) in history.enumerated() {
+        byID[entry.id] = index
+        if byURL[entry.url] == nil { byURL[entry.url] = index }
+      }
+    }
+  }
+
+  private mutating func buildIndexes(now: Date, historyTokens: [UUID: LazySearchIndexCache.Cached], domains precomputedDomains: [String]?,
+                                     precomputed: Precomputed?) {
     tabByID = Dictionary((tabs + recentlyClosedTabs).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     workspaceByID = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    pendingTabIDs = Set(tabs.filter(\.isPendingDeletion).map(\.id)).union(recentlyClosedTabs.map(\.id))
+    pendingTabIDs = Self.pendingTabIDs(tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
 
-    // History item of each tab: its linked entry, else (tabs the app didn't link) the first entry with its URL.
-    let linkedIDs = Set(tabs.compactMap(\.historyEntryID))
-    let unlinkedURLs = Set(tabs.filter { $0.historyEntryID == nil }.compactMap(\.url))
-    var indexByID: [UUID: Int] = [:]
-    var indexByURL: [URL: Int] = [:]
-    for (index, entry) in history.enumerated() {
-      if linkedIDs.contains(entry.id) { indexByID[entry.id] = index }
-      if !unlinkedURLs.isEmpty, indexByURL[entry.url] == nil, unlinkedURLs.contains(entry.url) { indexByURL[entry.url] = index }
+    // History item of each tab: its linked entry, else (tabs the app didn't link) the first entry with its URL. A linked
+    // tab whose entry is missing falls back to the URL only when an unlinked tab has that URL (rare: built on demand).
+    let positions = precomputed?.positions ?? HistoryPositions(history: history)
+    var unlinkedURLs: Set<URL>?
+    tabEntryIndex = tabs.map { tab in
+      guard let url = tab.url else { return tab.historyEntryID.flatMap { positions.byID[$0] } }
+      guard let entryID = tab.historyEntryID else { return positions.byURL[url] }
+      if let index = positions.byID[entryID] { return index }
+      if unlinkedURLs == nil { unlinkedURLs = Set(tabs.filter { $0.historyEntryID == nil }.compactMap(\.url)) }
+      return unlinkedURLs!.contains(url) ? positions.byURL[url] : nil
     }
-    tabEntryIndex = tabs.map { tab in tab.historyEntryID.flatMap { indexByID[$0] } ?? tab.url.flatMap { indexByURL[$0] } }
 
     // New pages never match.
+    let knownTokens = precomputed?.tabTokens ?? [:]
+    var usedTokens: [UUID: TabTokens] = [:]
+    usedTokens.reserveCapacity(tabs.count)
     tabCandidates = tabs.indices.compactMap { index in
       let tab = tabs[index]
       guard !tab.isNewPage else { return nil }
       let entry = tabEntryIndex[index].map { history[$0] }
       guard let url = entry?.url ?? tab.url else { return nil }
+      let title = Self.title(tab: tab, entry: entry)
+      let tokens: LazySearchRanking.CandidateTokens
+      if let known = knownTokens[tab.id], known.title == title, known.url == url {
+        tokens = known.tokens
+      } else {
+        tokens = LazySearchRanking.CandidateTokens(title: title, url: url)
+      }
+      usedTokens[tab.id] = TabTokens(title: title, url: url, tokens: tokens)
       return LazySearchRanking.SearchCandidate(
-        url: url, title: Self.title(tab: tab, entry: entry), visitCountScore: entry?.visitScore ?? 0,
+        url: url, title: title, visitCountScore: entry?.visitScore ?? 0,
         hasOverriddenTitle: tab.overriddenTitle != nil, isInCurrentWorkspace: tab.workspaceID == currentWorkspaceID, isOpenTab: true,
-        key: "t\(index)")
+        key: "t\(index)", tokens: tokens)
     }
-    var pages: [LazySearchRanking.SearchCandidate] = []
-    pages.reserveCapacity(history.count)
-    for (index, entry) in history.enumerated() where !isOpen(entry) {
-      let title = entry.displayTitle
-      let cached = historyTokens[entry.id].flatMap { $0.title == title ? $0.tokens : nil }
-      let candidate = LazySearchRanking.SearchCandidate(
-        url: entry.url, title: title, visitCountScore: entry.visitScore,
-        hasOverriddenTitle: entry.overriddenTitle != nil, isInCurrentWorkspace: false, isOpenTab: false, key: "h\(index)", tokens: cached)
-      pages.append(candidate)
-    }
-    historyCandidates = pages
+    tabTokens = usedTokens
+    let candidates = precomputed?.candidates ?? HistoryCandidates(history: history, pendingTabIDs: pendingTabIDs, historyTokens: historyTokens)
+    historyCandidates = candidates.pages
 
     domains = precomputedDomains
       ?? LazySearchRanking.rankDomains(history: LazySearchRanking.domainInputs(from: history), defaults: LazySearchRanking.defaultDomains, now: now)

@@ -4,53 +4,116 @@ import DewCore
 import SwiftUI
 
 /// Remote image cache for favicons / extension icons (loads through `CommandContext.image(for:)`, then URLSession).
+///
+/// Each URL has its own observable entry, so a finished load only invalidates the views showing that URL. Accent
+/// colours (Magic colour scheme) are extracted off the main actor; views only read cached values. URLs requested with
+/// `wantsAccent` get their accent extracted before the image is published, so a row never shows its favicon without
+/// its accent.
 @MainActor
-@Observable
 final class CommandImageCache {
-  private var images: [URL: NSImage] = [:]
-  @ObservationIgnored private var inFlight: Set<URL> = []
-  @ObservationIgnored private var failed: Set<URL> = []
-  @ObservationIgnored var loader: ((URL) async -> NSImage?)?
+  @MainActor
+  @Observable
+  final class Entry {
+    fileprivate(set) var image: NSImage?
+    /// `nil` = not extracted yet; `.some(nil)` = the image has no accent.
+    fileprivate(set) var accent: Color??
+    @ObservationIgnored fileprivate var loading = false
+    @ObservationIgnored fileprivate var failed = false
+    @ObservationIgnored fileprivate var wantsAccent = false
+    @ObservationIgnored fileprivate var extracting = false
+  }
+
+  private var entries: [URL: Entry] = [:]
+  var loader: ((URL) async -> NSImage?)?
   /// Allow direct network loads (favicons from Google's s2 service); disabled for snapshots/tests.
-  @ObservationIgnored var allowsNetwork = true
+  var allowsNetwork = true
 
   init(loader: ((URL) async -> NSImage?)? = nil) { self.loader = loader }
 
-  func image(for url: URL) -> NSImage? {
-    if let image = images[url] { return image }
-    load(url)
+  private func entry(_ url: URL) -> Entry {
+    if let entry = entries[url] { return entry }
+    let entry = Entry()
+    entries[url] = entry
+    return entry
+  }
+
+  /// The loaded image (starts loading it otherwise). `wantsAccent`: also extract its accent (Magic highlight colour)
+  /// as soon as it is available.
+  func image(for url: URL, wantsAccent: Bool = false) -> NSImage? {
+    let entry = entry(url)
+    if wantsAccent && !entry.wantsAccent {
+      entry.wantsAccent = true
+      if let image = entry.image, entry.accent == nil { extractAccent(of: image, into: entry) }
+    }
+    if let image = entry.image { return image }
+    load(url, into: entry)
     return nil
   }
 
-  func store(_ image: NSImage, for url: URL) { images[url] = image }
-
-  @ObservationIgnored private var accents: [URL: Color?] = [:]
-
-  /// Accent key colour of a loaded image, used by the Magic colour scheme.
-  func accentColor(for url: URL) -> Color? {
-    guard let image = image(for: url) else { return nil }
-    if let cached = accents[url] { return cached }
-    let accent = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-      .flatMap { KeyColorExtraction.colors(of: $0, precision: .low).accent }
-      .map { Color(rgba: $0) }
-    accents[url] = accent
-    return accent
+  func store(_ image: NSImage, for url: URL) {
+    let entry = entry(url)
+    entry.image = image
+    entry.accent = nil
+    if entry.wantsAccent { extractAccent(of: image, into: entry) }
   }
 
-  private func load(_ url: URL) {
-    guard !inFlight.contains(url), !failed.contains(url) else { return }
-    inFlight.insert(url)
+  /// Accent key colour of a loaded image, used by the Magic colour scheme. `nil`
+  /// until the image is loaded and its accent extracted (off the main actor).
+  func accentColor(for url: URL) -> Color? {
+    let entry = entry(url)
+    if !entry.wantsAccent { entry.wantsAccent = true }
+    guard let image = entry.image else {
+      load(url, into: entry)
+      return nil
+    }
+    if let accent = entry.accent { return accent }
+    extractAccent(of: image, into: entry)
+    return nil
+  }
+
+  /// `KeyColorExtraction` (CIKMeans) off the main actor.
+  nonisolated static func accent(of image: CGImage) async -> RGBA? {
+    await Task.detached(priority: .userInitiated) { KeyColorExtraction.colors(of: image, precision: .low).accent }.value
+  }
+
+  private func extractAccent(of image: NSImage, into entry: Entry) {
+    guard !entry.extracting else { return }
+    guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+      entry.accent = .some(nil)
+      return
+    }
+    entry.extracting = true
     Task { @MainActor [weak self] in
-      guard let self else { return }
+      let accent = await Self.accent(of: cgImage)
+      entry.extracting = false
+      guard entry.image === image else {
+        // `store` replaced the image meanwhile: extract the new one.
+        if let current = entry.image, entry.accent == nil { self?.extractAccent(of: current, into: entry) }
+        return
+      }
+      entry.accent = .some(accent.map { Color(rgba: $0) })
+    }
+  }
+
+  private func load(_ url: URL, into entry: Entry) {
+    guard !entry.loading, !entry.failed else { return }
+    entry.loading = true
+    Task { @MainActor [weak self] in
       var image = url.isFileURL ? NSImage(contentsOf: url) : nil
-      if image == nil { image = await self.loader?(url) }
-      if image == nil, self.allowsNetwork, url.scheme == "https" || url.scheme == "http" {
+      if image == nil { image = await self?.loader?(url) }
+      if image == nil, self?.allowsNetwork == true, url.scheme == "https" || url.scheme == "http" {
         if let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200 {
           image = NSImage(data: data)
         }
       }
-      self.inFlight.remove(url)
-      if let image { self.images[url] = image } else { self.failed.insert(url) }
+      entry.loading = false
+      guard let image else { entry.failed = true; return }
+      // Publish the image together with its accent when a highlight colour needs it.
+      if entry.wantsAccent, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        let accent = await Self.accent(of: cgImage)
+        if entry.image == nil { entry.accent = .some(accent.map { Color(rgba: $0) }) }
+      }
+      if entry.image == nil { entry.image = image }
     }
   }
 }
@@ -105,6 +168,8 @@ struct IconGlyph: View {
   var overrideHeight: CGFloat?
   var applyCircleMask = false
   var templateRendering = false
+  /// Extract the image's accent colour as soon as it loads (rows whose highlight uses it in Magic).
+  var wantsAccent = false
 
   var body: some View {
     Group {
@@ -152,7 +217,7 @@ struct IconGlyph: View {
   }
 
   @ViewBuilder private func remote(_ url: URL?, fallback: String) -> some View {
-    if let url, let image = cache?.image(for: url) {
+    if let url, let image = cache?.image(for: url, wantsAccent: wantsAccent) {
       Image(nsImage: image)
         .resizable()
         .aspectRatio(contentMode: .fill)

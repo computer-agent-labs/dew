@@ -81,7 +81,6 @@ final class KeyboardMonitor {
     guard monitors.isEmpty else { return }
     // Monitors run on the main thread; events are boxed to cross the (nominal) isolation boundary.
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-      CmdPerfTrace.log(String(format: "keyDown %@ age %.1fms", event.charactersIgnoringModifiers ?? "?", CmdPerfTrace.now - event.timestamp * 1000))
       let box = EventBox(event)
       // `self?.keyDown(_:)` flattens to `NSEvent?`, so `?? event` would resurrect consumed events: unwrap self first.
       return MainActor.assumeIsolated { () -> EventBox in

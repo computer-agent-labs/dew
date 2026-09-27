@@ -22,6 +22,8 @@ public protocol CommandContext: AnyObject {
   /// Recently closed ("limbo") tabs that can still be undone, most recent first.
   var recentlyClosedTabs: [TabSummary] { get }
   func tab(_ id: UUID) -> TabSummary?
+  /// `tabs.filter { $0.workspaceID == workspaceID }` (default); apps with many tabs should avoid summarising them all.
+  func tabs(inWorkspace workspaceID: UUID) -> [TabSummary]
 
   /// Main-area tab of the current workspace.
   var primaryTabID: UUID? { get }

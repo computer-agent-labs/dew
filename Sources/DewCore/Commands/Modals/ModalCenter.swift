@@ -36,8 +36,6 @@ public final class ModalCenter {
   /// Present (replacing any current modal) or dismiss with `nil`.
   public func present(_ newValue: Modal?, keyboardShortcut: Bool? = nil) {
     let oldValue = modal
-    CmdPerfTrace.log("present \(newValue.map { String(String(describing: $0).prefix(20)) } ?? "nil") begin")
-    defer { CmdPerfTrace.log("present end") }
     modalID = UUID()
     modal = newValue
     blurBackground = false

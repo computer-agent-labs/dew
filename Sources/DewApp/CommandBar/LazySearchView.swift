@@ -9,8 +9,10 @@ struct LazySearchView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
 
   let model: LazySearchModel
+  /// Off-screen warm-up layout (`CommandSystem.warmUpLazySearchViews`): the field neither registers as the command
+  /// bar's nor takes focus.
+  var isWarmUp = false
   @State private var highlight = HighlightState()
-  @State private var contentHeight: CGFloat = 0
 
   static let maxContentHeight: CGFloat = 430
 
@@ -34,13 +36,11 @@ struct LazySearchView: View {
   // MARK: Body
 
   var body: some View {
-    let _ = CmdPerfTrace.log("view.body rows=\(model.flatOptions.count)")
     let options = model.flatOptions
     let selectedColor = highlightColor(for: model.selectedOption)
     VStack(alignment: .leading, spacing: 0) {
       header(selectedColor: selectedColor, optionCount: options.count)
       list
-        .frame(height: min(contentHeight, Self.maxContentHeight))
       if model.filter == .history && !model.allMatchingHistoryFound {
         HStack {
           Spacer()
@@ -103,7 +103,7 @@ struct LazySearchView: View {
       prefixChips
       HStack(spacing: 10) {
         NavigableTextField(
-          isCommandBar: true,
+          isCommandBar: !isWarmUp,
           placeholder: model.placeholder,
           text: Binding(get: { model.searchText }, set: { model.searchText = $0 }),
           fontSize: 18,
@@ -119,7 +119,8 @@ struct LazySearchView: View {
           onSuggestionChange: { model.setAutocompleteSuggestion($0) },
           cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
           disabled: model.disabled,
-          selectTextOnSubmit: true)
+          selectTextOnSubmit: true,
+          autoFocus: !isWarmUp)
         .background(alignment: .leading) {
           Text("\(Text(verbatim: ghost.typed).foregroundColor(.clear))\(Text(verbatim: ghost.completion + (hint ?? "")).foregroundColor(Color.secondary.opacity(0.5)))")
             .font(.system(size: 18))
@@ -152,15 +153,15 @@ struct LazySearchView: View {
     let sections = model.sections
     let lazy = model.flatOptions.count > 20
     return ScrollViewReader { proxy in
-      ScrollView(.vertical, showsIndicators: false) {
-        Group {
+      // As tall as the rows, up to `maxContentHeight`, sized in the same layout pass as the rows.
+      ContentHeightCappedLayout(maxHeight: Self.maxContentHeight) {
+        ScrollView(.vertical, showsIndicators: false) {
           if lazy {
             LazyVStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
           } else {
             VStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
           }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
       .onAppear { highlight.blockHoverBriefly() }
       .onChange(of: model.highlightedIndex) { previous, index in
@@ -187,7 +188,8 @@ struct LazySearchView: View {
         let isHighlighted = index == highlighted
         LazySearchRow(model: model, option: option, highlighted: isHighlighted,
                       highlightColor: isHighlighted ? highlightColor(for: option) : .clear, actionText: isHighlighted ? actionText : "",
-                      highlight: highlight)
+                      highlight: highlight, wantsAccent: theme.isMagic)
+          .equatable()
           .id(option.id)
           .onTapGesture { if !option.disabled { model.choose(at: index) } }
           .onHover { hovering in
@@ -198,5 +200,22 @@ struct LazySearchView: View {
       }
     }
     Spacer().frame(height: sections.isEmpty ? 0 : 8)
+  }
+}
+
+/// Sizes its single child (a vertical `ScrollView`) to the child's content height, capped at `maxHeight`: a scroll view
+/// proposed no height reports its content's height. One layout pass, unlike measuring the content and feeding the
+/// height back through state.
+struct ContentHeightCappedLayout: Layout {
+  var maxHeight: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let child = subviews.first else { return .zero }
+    let content = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+    return CGSize(width: proposal.width ?? content.width, height: min(content.height, maxHeight))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }
