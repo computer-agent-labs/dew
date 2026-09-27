@@ -1,0 +1,557 @@
+import AppKit
+import DewCore
+
+/// Real-world scale and heavy-web-app performance.
+/// Run by `scripts/run-perf.sh --realworld` (Release, real engine, no --in-process-gpu), three launches on one profile:
+///   perf-rw-seed        → fresh profile: 25 workspaces / 1,131 pages (sub-pages, locked, side), public URLs
+///   perf-realworld      → cold launch restoring that session; sidebar scroll/drag in the 150-page and the largest
+///                         workspace; workspace switching (first visit + 100 random); command bar with 10k history;
+///                         live browsers bounded by the suspension policy
+///   perf-realworld-web  → 22 heavy public web apps loaded live (load/FCP/LCP), footprint per process class at 5/10/20
+///                         live apps, switch latency, in-page scroll smoothness, CPU, churn + responsiveness afterwards
+/// A site that fails or times out is recorded with its status and never fails the run. Only public URLs are used.
+final class RealWorldSuites: E2ESuiteProvider {
+  /// Popular sites for the scale profile (lazily restored: only each workspace's active page loads when visited).
+  static let scaleSites: [String] = [
+    "https://github.com/pulls", "https://github.com/notifications", "https://github.com/apple/swift/issues",
+    "https://github.com/chromium/chromium", "https://mail.google.com/mail/u/0/#inbox", "https://calendar.google.com/calendar/r/week",
+    "https://drive.google.com/drive/my-drive", "https://docs.google.com/document/u/0/", "https://www.notion.so/",
+    "https://linear.app/", "https://www.figma.com/files/recents-and-sharing", "https://slack.com/",
+    "https://discord.com/", "https://www.youtube.com/feed/subscriptions", "https://news.ycombinator.com/",
+    "https://www.reddit.com/r/swift/", "https://stackoverflow.com/questions/tagged/swiftui", "https://developer.apple.com/documentation/swiftui",
+    "https://developer.mozilla.org/en-US/docs/Web/API", "https://en.wikipedia.org/wiki/Special:Random", "https://www.nytimes.com/section/technology",
+    "https://www.theverge.com/tech", "https://arstechnica.com/", "https://x.com/home", "https://www.linkedin.com/feed/",
+    "https://www.amazon.com/gp/css/order-history", "https://www.airbnb.com/trips", "https://www.booking.com/", "https://maps.google.com/",
+    "https://www.spotify.com/", "https://www.netflix.com/browse", "https://vercel.com/dashboard",
+    "https://console.aws.amazon.com/", "https://console.cloud.google.com/", "https://dashboard.stripe.com/", "https://app.hubspot.com/",
+    "https://trello.com/", "https://www.atlassian.com/software/jira", "https://www.dropbox.com/home", "https://www.canva.com/",
+    "https://chatgpt.com/", "https://claude.ai/", "https://www.producthunt.com/", "https://medium.com/", "https://substack.com/inbox",
+    "https://www.coursera.org/", "https://www.duolingo.com/learn", "https://www.bbc.com/news", "https://www.cnn.com/", "https://www.espn.com/",
+    "https://www.imdb.com/", "https://www.zillow.com/", "https://www.etsy.com/", "https://www.ebay.com/", "https://www.walmart.com/",
+    "https://www.target.com/", "https://www.wsj.com/", "https://www.bloomberg.com/", "https://www.ft.com/", "https://www.economist.com/",
+    "https://www.nature.com/", "https://arxiv.org/list/cs.AI/recent", "https://scholar.google.com/", "https://www.kaggle.com/",
+    "https://colab.research.google.com/", "https://huggingface.co/models", "https://pypi.org/", "https://www.npmjs.com/",
+    "https://crates.io/", "https://pkg.go.dev/", "https://hub.docker.com/", "https://www.postgresql.org/docs/", "https://redis.io/docs/",
+    "https://kubernetes.io/docs/home/", "https://www.terraform.io/", "https://grafana.com/", "https://sentry.io/", "https://www.datadoghq.com/",
+    "https://www.twitch.tv/", "https://www.instagram.com/", "https://www.facebook.com/", "https://www.pinterest.com/",
+    "https://www.quora.com/", "https://www.goodreads.com/", "https://www.apple.com/", "https://www.microsoft.com/", "https://www.google.com/search?q=dew+browser",
+    "https://translate.google.com/", "https://photos.google.com/", "https://keep.google.com/", "https://www.icloud.com/", "https://outlook.office.com/mail/",
+    "https://www.loom.com/", "https://miro.com/", "https://www.airtable.com/", "https://coda.io/", "https://asana.com/", "https://monday.com/",
+    "https://clickup.com/", "https://www.intercom.com/", "https://www.zendesk.com/", "https://www.salesforce.com/", "https://www.shopify.com/",
+    "https://wordpress.com/", "https://www.squarespace.com/",
+  ]
+
+  /// Heavy public web apps (no login), in load order. The first 5/10/20 that display are the footprint checkpoints.
+  static let heavyApps: [(name: String, url: String)] = [
+    ("youtube-watch", "https://www.youtube.com/watch?v=aqz-KE-bpKQ&mute=1"),
+    ("google-maps", "https://www.google.com/maps/@37.7749,-122.4194,12z"),
+    ("google-earth", "https://earth.google.com/web/"),
+    ("vscode-dev", "https://vscode.dev/"),
+    ("photopea", "https://www.photopea.com/"),
+    ("excalidraw", "https://excalidraw.com/"),
+    ("tldraw", "https://www.tldraw.com/"),
+    ("figma-community", "https://www.figma.com/community"),
+    ("github-large-pr", "https://github.com/microsoft/TypeScript/pull/51387/files"),
+    ("github-large-file", "https://github.com/torvalds/linux/blob/master/MAINTAINERS"),
+    ("notion-public", "https://notion.notion.site/Notion-Official-83715d7703ee4b8699b5e659a4712dd8"),
+    ("google-sheet-public", "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"),
+    ("reddit", "https://www.reddit.com/r/programming/"),
+    ("nytimes", "https://www.nytimes.com/"),
+    ("cnn", "https://www.cnn.com/"),
+    ("wikipedia-large", "https://en.wikipedia.org/wiki/United_States"),
+    ("twitch", "https://www.twitch.tv/directory"),
+    ("stackblitz", "https://stackblitz.com/edit/vitejs-vite"),
+    ("codesandbox", "https://codesandbox.io/p/sandbox/react-new"),
+    ("threejs-heavy", "https://threejs.org/examples/webgl_animation_skinning_morph.html"),
+    ("bbc-news", "https://www.bbc.com/news"),
+    ("amazon", "https://www.amazon.com/"),
+  ]
+
+  /// 25 workspaces, 1,130 seeded pages (+1 restore page in the largest). The largest (300) and the 150-page one are measured.
+  static let workspaceSizes = [300, 150, 80, 60, 50, 50, 40, 40, 40, 30, 30, 30, 30, 25, 25, 25, 20, 20, 20, 15, 15, 10, 10, 10, 5]
+  static let largest = "RW 01 Largest"
+  static let ws150 = "RW 02 150 pages"
+  static let restoreURL = "https://en.wikipedia.org/wiki/Web_browser"
+
+  override func suites() -> [E2ESuite] { [seed(), scale(), web()] }
+
+  // MARK: - Seed
+
+  private func seed() -> E2ESuite {
+    E2ESuite("perf-rw-seed", explicitOnly: true) { s in
+      s.summary = "Scale profile: 25 workspaces, 1,131 pages (sub-pages, locked, side), public URLs, persisted."
+      s.test("seed 25 workspaces / 1,131 pages", timeout: 600, requires: [.shellDriver]) { ctx in
+        guard let d = E2EDrivers.shell, let app = (d as? E2EShellAdapter)?.app else { try ctx.skip("needs the AppState shell adapter") }
+        await d.e2eWaitUntilReady()
+        var counts = (tabs: 0, sub: 0, locked: 0, side: 0)
+        var siteIndex = 0
+        var restore: (Workspace, BrowserTab)?
+        let (_, ms) = await ctx.measure("rw.seed_build_ms", record: false) {
+          for (w, size) in RealWorldSuites.workspaceSizes.enumerated() {
+            let title = w == 0 ? RealWorldSuites.largest : (w == 1 ? RealWorldSuites.ws150 : String(format: "RW %02d", w + 1))
+            let ws = app.actions.createWorkspace(title: title, icon: ["star", "folder", "briefcase", "book", "globe"][w % 5], goTo: false)
+            var lastTop: BrowserTab?
+            var firstNormal: BrowserTab?
+            for i in 0..<size {
+              let base = RealWorldSuites.scaleSites[siteIndex % RealWorldSuites.scaleSites.count]
+              siteIndex += 1
+              let url = URL(string: base.contains("#") || base.contains("?") ? base : "\(base)?ref=rw\(siteIndex)")!
+              let parent = (i % 4 == 3) ? lastTop : nil
+              guard let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, createLastTab: parent == nil,
+                                                  title: url.host ?? "") else { continue }
+              counts.tabs += 1
+              if parent != nil { counts.sub += 1; continue }
+              if i % 17 == 5 { app.actions.toggleLock(t, notify: false); counts.locked += 1 }
+              else if i % 23 == 7 { app.actions.toggleTabInSideView(t, userInitiated: false); counts.side += 1; continue }
+              lastTop = t
+              if firstNormal == nil, !t.locked { firstNormal = t }
+            }
+            if w == 0, let t = app.actions.createTab(in: ws, url: URL(string: RealWorldSuites.restoreURL)!, switchToTab: false, createLastTab: true) {
+              counts.tabs += 1
+              restore = (ws, t)
+            } else if let t = firstNormal {
+              // Each workspace remembers an active page (loaded when the workspace is first visited).
+              app.actions.goToWorkspace(ws, userInitiated: false)
+              app.actions.goToTab(t, userInitiated: false)
+            }
+          }
+          if let (ws, t) = restore {
+            app.actions.goToWorkspace(ws, userInitiated: false)
+            app.actions.goToTab(t, userInitiated: false)
+          }
+        }
+        ctx.metric("rw.seed_build", ms)
+        await ctx.sleep(1)
+        await d.e2eFlushPersistence()
+        let disk = await d.e2eReloadPersistedWorkspaces() ?? []
+        let persistedTabs = disk.filter { $0.title.hasPrefix("RW ") }.reduce(0) { $0 + $1.tabs.count }
+        ctx.metric("rw.workspaces", Double(d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }.count), unit: "count")
+        ctx.metric("rw.pages", Double(counts.tabs), unit: "count")
+        ctx.metric("rw.subpages", Double(counts.sub), unit: "count")
+        ctx.metric("rw.locked", Double(counts.locked), unit: "count")
+        ctx.metric("rw.side", Double(counts.side), unit: "count")
+        ctx.metric("rw.persisted_pages", Double(persistedTabs), unit: "count")
+        ctx.expect(persistedTabs >= 1100, "≥1,100 pages persisted", "\(persistedTabs)")
+        ctx.expect(disk.first { $0.title == RealWorldSuites.largest }?.primaryTabID == restore?.1.id.uuidString, "restore page is the persisted active page")
+        ctx.checkTree(d, "after seeding")
+      }
+    }
+  }
+
+  // MARK: - Scale
+
+  private func scale() -> E2ESuite {
+    E2ESuite("perf-realworld", explicitOnly: true) { s in
+      s.summary = "Cold launch restoring 25 workspaces / 1,131 pages; sidebar at 150 and 301 pages; 100 workspace switches; command bar; suspension bound."
+      let shell: Set<E2ERequirement> = [.shellDriver, .foreground]
+
+      s.test("launch: restore 1,131 pages → window key → first page painted", timeout: 120, requires: [.shellDriver]) { ctx in
+        guard let d = E2EDrivers.shell else { try ctx.skip("no shell") }
+        await d.e2eWaitUntilReady()
+        _ = await ctx.poll(timeout: 20) { ctx.runner.timeline.marks["firstPageDisplayed"] != nil }
+        let rel = ctx.runner.timeline.relative()
+        for key in ["appStateReady", "didFinishLaunching", "firstWindowKey", "firstPageDisplayed"] { if let v = rel[key] { ctx.metric("rw.launch.process_to_\(key)", v) } }
+        let processStart = ctx.runner.timeline.processStart
+        let t0 = ctx.runner.options.passthroughSwitches["e2e-launch-t0"].flatMap({ $0 }).flatMap(Double.init)
+        if let t0 { ctx.metric("rw.launch.open_to_process_start", processStart * 1000 - t0) }
+        let pages = d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }.reduce(0) { $0 + $1.tabs.count }
+        ctx.metric("rw.launch.restored_pages", Double(pages), unit: "count")
+        ctx.expect(pages >= 1100, "≥1,100 pages restored", "\(pages)")
+        if let id = d.e2eActiveTabID(), let b = d.e2eBrowser(tabID: id) {
+          let fcpJS = "(function(){const e=performance.getEntriesByName('first-contentful-paint')[0]; return e ? performance.timeOrigin + e.startTime : 0})()"
+          var epoch = 0.0
+          _ = await ctx.poll(timeout: 30, interval: 0.1) { epoch = (try? await ctx.js(b, fcpJS, timeout: 3))?.double ?? 0; return epoch > 0 }
+          if epoch > 0 {
+            ctx.metric("rw.launch.process_to_first_contentful_paint", epoch - processStart * 1000)
+            if let t0 { ctx.metric("rw.launch.open_to_first_contentful_paint", epoch - t0) }
+          } else { ctx.log("restored page did not paint within 30 s (network?)") }
+          ctx.log("restored page: \(b.state.url?.host() ?? "?")")
+        }
+        ctx.metric("rw.launch.live_browsers", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
+        let snap = E2EProcess.snapshot()
+        ctx.metric("rw.launch.footprint_mb", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(snap, prefix: "rw.launch")
+      }
+
+      s.test("sidebar at scale: 150-page and largest workspace — scroll + drag frame times, invariants", timeout: 600, requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        for title in [RealWorldSuites.ws150, RealWorldSuites.largest] {
+          guard let ws = d.e2eWorkspaces().first(where: { $0.title == title }) else { ctx.log("no workspace \(title)"); continue }
+          let tag = title == RealWorldSuites.ws150 ? "ws150" : "wsLargest"
+          ctx.metric("rw.\(tag).pages", Double(ws.tabs.count), unit: "count")
+          await d.e2eSelectWorkspace(id: ws.id)
+          try await ctx.waitUntil("\(title) current", timeout: 5) { d.e2eCurrentWorkspaceID() == ws.id }
+          await E2EInput.settle(0.8)
+          ctx.metric("rw.\(tag).rendered_rows", Double(d.e2eTreeContext().renderedTabRows?.count ?? -1), unit: "count")
+          let scroll = try ctx.unwrap(d.e2eSidebarScrollView(), "sidebar scroll view")
+          let at = scroll.convert(NSPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), to: nil)
+          let timer = E2EFrameTimer()
+          timer.start(on: w.contentView!)
+          for _ in 0..<2 {
+            await E2EInput.smoothScroll(dy: -9000, at: at, in: w, duration: 1.5)
+            await E2EInput.smoothScroll(dy: 9000, at: at, in: w, duration: 1.5)
+          }
+          timer.stop()
+          timer.record(into: ctx, prefix: "rw.\(tag).scroll")
+          var rng = SeededRandom(seed: UInt64(ws.tabs.count))
+          let dragTimer = E2EFrameTimer()
+          dragTimer.start(on: w.contentView!)
+          var done = 0
+          for _ in 0..<12 {
+            let tabs = d.e2eWorkspaces().first { $0.id == ws.id }?.tabs.filter { $0.area == .main } ?? []
+            guard tabs.count > 2 else { break }
+            let src = tabs[Int(rng.next() % UInt64(tabs.count))]
+            await d.e2eRevealTab(id: src.id)
+            let visible = tabs.filter { $0.id != src.id && $0.parentID != src.id && d.e2eSidebarRowFrame(tabID: $0.id) != nil }
+            guard !visible.isEmpty else { continue }
+            let dst = visible[Int(rng.next() % UInt64(visible.count))]
+            let before = d.e2eWorkspaces()
+            if (try? await ctx.drag(d, w, src.id, onto: dst.id, above: rng.next() % 2 == 0, indent: false, duration: 0.3, quiet: true)) != nil {
+              done += 1
+              let p = E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces())
+              ctx.expect(p.isEmpty, "\(tag) drag: no page lost or duplicated", p.joined(separator: "; "))
+            }
+          }
+          dragTimer.stop()
+          dragTimer.record(into: ctx, prefix: "rw.\(tag).drag")
+          ctx.metric("rw.\(tag).drags", Double(done), unit: "count")
+          ctx.checkTree(d, "after drags in \(title)")
+        }
+      }
+
+      s.test("workspace switching at scale: first visit of every workspace + 100 random switches", timeout: 900, requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let spaces = d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }
+        try ctx.require(spaces.count >= 25, "25 scale workspaces present", "\(spaces.count)")
+        var first: [Double] = [], warm: [Double] = []
+        var viaTile = 0, viaAction = 0, misclicks = 0, maxLive = 0
+        let content = w.contentView!.bounds
+        @MainActor func switchTo(_ ws: E2EWorkspaceSnapshot) async -> Double? {
+          let t0 = e2eNowNs()
+          var clicked = false
+          if let tile = d.e2eWorkspaceTileFrame(workspaceID: ws.id), content.insetBy(dx: 2, dy: 2).contains(NSPoint(x: tile.midX, y: tile.midY)) {
+            await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w, holdFor: 0.02)
+            clicked = await ctx.poll(timeout: 1.5, interval: 0.002) { d.e2eCurrentWorkspaceID() == ws.id }
+            if clicked { viaTile += 1 } else { misclicks += 1 }
+          }
+          let start = clicked ? t0 : e2eNowNs()
+          if !clicked { await d.e2eSelectWorkspace(id: ws.id); viaAction += 1 }
+          let ok = await ctx.poll(timeout: 10, interval: 0.002) {
+            guard d.e2eCurrentWorkspaceID() == ws.id else { return false }
+            guard let active = d.e2eActiveTabID() else { return true }
+            return ctx.isDisplayed(d, w, active)
+          }
+          maxLive = max(maxLive, d.e2eLiveBrowserCount() ?? 0)
+          return ok ? Double(e2eNowNs() - start) / 1e6 : nil
+        }
+        for ws in spaces where ws.id != d.e2eCurrentWorkspaceID() { if let ms = await switchTo(ws) { first.append(ms) } }
+        var rng = SeededRandom(seed: 0x5A5A)
+        var attempts = 0
+        while warm.count < 100 && attempts < 140 {
+          attempts += 1
+          let ws = spaces[Int(rng.next() % UInt64(spaces.count))]
+          guard ws.id != d.e2eCurrentWorkspaceID() else { continue }
+          if let ms = await switchTo(ws) { warm.append(ms) }
+        }
+        ctx.metric("rw.workspace_switch_first_visit", samples: first, keepSamples: false)
+        ctx.metric("rw.workspace_switch", samples: warm, keepSamples: false)
+        ctx.metric("rw.workspace_switch_via_tile_click", Double(viaTile), unit: "count")
+        ctx.metric("rw.workspace_switch_via_action", Double(viaAction), unit: "count")
+        ctx.metric("rw.workspace_switch_tile_misclicks", Double(misclicks), unit: "count")
+        ctx.metric("rw.live_browsers_max_during_switching", Double(maxLive), unit: "count")
+        ctx.expect(warm.count >= 95, "≥95 of 100 workspace switches displayed", "\(warm.count)")
+        // Suspension bound: the periodic pass (every 60 s) keeps at most the 10 most recent hidden pages alive.
+        let before = d.e2eLiveBrowserCount() ?? -1
+        (d as? E2EShellAdapter)?.app?.runtime.runSuspensionPass()
+        await ctx.sleep(2)
+        let after = d.e2eLiveBrowserCount() ?? -1
+        ctx.metric("rw.live_browsers_before_suspension_pass", Double(before), unit: "count")
+        ctx.metric("rw.live_browsers_after_suspension_pass", Double(after), unit: "count")
+        ctx.expect(after <= SuspensionPolicy.keepRecent + 2, "live browsers bounded by the suspension policy (≤ 10 recent + visible)", "\(after)")
+        let snap = E2EProcess.snapshot()
+        ctx.metric("rw.after_switching.footprint_mb", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(snap, prefix: "rw.after_switching")
+      }
+
+      s.test("command bar: keystroke → results with 1,131 open pages + 10k history rows", timeout: 300, requires: shell.union([.commandDriver])) { ctx in
+        let (_, w) = try await ctx.shell()
+        let c = E2EDrivers.commands!
+        await c.e2eSeedHistory(count: 10_000)
+        await E2EInput.click(at: NSPoint(x: w.contentView!.bounds.midX, y: w.contentView!.bounds.midY), in: w)
+        var open: [Double] = []
+        var ms: [Double] = []
+        for word in ["github pull", "notion docs", "wikipedia"] {
+          let t0 = e2eNowNs()
+          await E2EInput.press(.space, in: w)
+          if await ctx.poll(timeout: 3, interval: 0.001, { c.e2eIsCommandBarOpen }) { open.append(Double(e2eNowNs() - t0) / 1e6) } else { continue }
+          for ch in word {
+            guard let key = E2EInput.Key.character(ch) else { continue }
+            let v0 = c.e2eCommandBarResultsVersion, t1 = e2eNowNs()
+            if let e = E2EInput.keyEvent(.keyDown, key: key, modifiers: [], in: w) { E2EInput.dispatch(e) }
+            if await ctx.poll(timeout: 2, interval: 0.001, { c.e2eCommandBarResultsVersion > v0 }) { ms.append(Double(e2eNowNs() - t1) / 1e6) }
+            if let e = E2EInput.keyEvent(.keyUp, key: key, modifiers: [], in: w) { E2EInput.dispatch(e) }
+            await E2EInput.settle(0.05)
+          }
+          await E2EInput.press(.escape, in: w)
+          _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
+        }
+        ctx.metric("rw.commandbar.open", samples: open)
+        ctx.metric("rw.commandbar.keystroke_to_results", samples: ms, keepSamples: false)
+        ctx.expect(ms.count >= 20, "command bar answered keystrokes", "\(ms.count)")
+      }
+    }
+  }
+
+  // MARK: - Heavy web apps
+
+  private func web() -> E2ESuite {
+    E2ESuite("perf-realworld-web", explicitOnly: true) { s in
+      s.summary = "22 heavy public web apps live on top of the 1,131-page profile: load/FCP/LCP, footprint at 5/10/20, switching, scrolling, CPU, churn."
+      let shell: Set<E2ERequirement> = [.shellDriver, .foreground]
+
+      s.test("heavy web apps: load live (load/FCP/LCP), footprint at 5/10/20, switching, scrolling, CPU", timeout: 1800, requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        guard let app = (d as? E2EShellAdapter)?.app else { try ctx.skip("needs the AppState shell adapter") }
+        // Keep all apps live while measuring footprint at 5/10/20 (the per-profile preference; restored below).
+        let suspensionWas = app.preferences.enableAutomaticPageSuspension
+        app.preferences.enableAutomaticPageSuspension = false
+        defer { app.preferences.enableAutomaticPageSuspension = suspensionWas }
+        let wsID = await d.e2eCreateWorkspace(title: "RWH Heavy apps")
+        await d.e2eSelectWorkspace(id: wsID)
+        let base = E2EProcess.snapshot()
+        ctx.metric("rw.heavy.footprint_mb_0_apps", Double(base.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(base, prefix: "rw.heavy.at_0")
+        var siteRows: [[String: Any]] = []
+        var live: [(name: String, id: String)] = []
+        for site in RealWorldSuites.heavyApps {
+          let t0 = e2eNowNs()
+          let id = await d.e2eCreateTab(url: URL(string: site.url)!, workspaceID: wsID, parentID: nil, select: true)
+          var row: [String: Any] = ["name": site.name, "url": site.url]
+          if site.name.hasPrefix("youtube") {   // mute as soon as the browser exists (before autoplay starts)
+            _ = await ctx.poll(timeout: 5, interval: 0.005) { d.e2eBrowser(tabID: id) != nil }
+            d.e2eBrowser(tabID: id)?.setAudioMuted(true)
+          }
+          let shown = await ctx.poll(timeout: 10) { ctx.isDisplayed(d, w, id) }
+          guard shown, let b = d.e2eBrowser(tabID: id) else { row["status"] = "not displayed"; siteRows.append(row); continue }
+          let loaded = await ctx.poll(timeout: 30, interval: 0.05) { !b.state.isLoading && b.state.url != nil }
+          row["wallCreateToLoadedMs"] = (Double(e2eNowNs() - t0) / 1e5).rounded() / 10
+          if let e = b.state.lastError { row["status"] = "error \(e.code) \(e.description)" }
+          else { row["status"] = loaded ? "loaded" : "still loading after 30 s" }
+          row["finalHost"] = b.state.url?.host() ?? ""
+          let perf = (try? await ctx.js(b, RealWorldSuites.pageMetricsJS, timeout: 8)) ?? .null
+          for key in ["ttfb", "dcl", "load", "fcp", "lcp", "transferKB", "resources", "domNodes", "jsHeapMB"] {
+            if let v = perf[key].double, v > 0 { row[key] = (v * 10).rounded() / 10 }
+          }
+          if perf == .null { row["perfAPI"] = "unavailable (JS timed out)" }
+          for key in ["fcp", "lcp", "load"] { if let v = row[key] as? Double { ctx.metric("rw.heavy.site.\(site.name).\(key)", v) } }
+          _ = try? await ctx.js(b, RealWorldSuites.switchProbeJS, timeout: 5)
+          siteRows.append(row)
+          live.append((site.name, id))
+          ctx.log("\(site.name): \(row["status"] ?? "?") fcp=\(row["fcp"] ?? "-") lcp=\(row["lcp"] ?? "-") load=\(row["load"] ?? "-")")
+          if [5, 10, 20].contains(live.count) {
+            await ctx.sleep(3)
+            let snap = E2EProcess.snapshot()
+            ctx.metric("rw.heavy.footprint_mb_\(live.count)_apps", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+            ctx.recordFootprintByClass(snap, prefix: "rw.heavy.at_\(live.count)")
+            ctx.metric("rw.heavy.live_browsers_\(live.count)_apps", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
+          }
+        }
+        ctx.attachJSON(["sites": siteRows], name: "realworld-sites.json")
+        ctx.metric("rw.heavy.sites_displayed", Double(live.count), unit: "of \(siteRows.count)")
+        ctx.metric("rw.heavy.sites_loaded", Double(siteRows.filter { ($0["status"] as? String) == "loaded" }.count), unit: "of \(siteRows.count)")
+        let all = E2EProcess.snapshot()
+        ctx.metric("rw.heavy.footprint_mb_all_apps", Double(all.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(all, prefix: "rw.heavy.at_all")
+
+        // Switch latency between live heavy apps (sidebar row clicks), incl. the page's first frame once visible.
+        var sel: [Double] = [], disp: [Double] = [], frame: [Double] = []
+        var rng = SeededRandom(seed: 0xA11CE)
+        for _ in 0..<40 where live.count > 1 {
+          let target = live[Int(rng.next() % UInt64(live.count))].id
+          guard target != d.e2eActiveTabID() else { continue }
+          await d.e2eRevealTab(id: target)
+          guard let f = d.e2eSidebarRowFrame(tabID: target) else { continue }
+          let p = NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY)
+          await E2EInput.move(to: p, in: w)
+          if let e = E2EInput.mouseEvent(.leftMouseDown, at: p, in: w) { E2EInput.dispatch(e) }
+          await E2EInput.settle(0.03)
+          let t0 = e2eNowNs(), upEpoch = Date().timeIntervalSince1970 * 1000
+          if let e = E2EInput.mouseEvent(.leftMouseUp, at: p, in: w, pressure: 0) { E2EInput.dispatch(e) }
+          var s: Double?
+          let ok = await ctx.poll(timeout: 3, interval: 0.001) {
+            if s == nil, d.e2eActiveTabID() == target { s = Double(e2eNowNs() - t0) / 1e6 }
+            return ctx.isDisplayed(d, w, target)
+          }
+          if let s { sel.append(s) }
+          if ok { disp.append(Double(e2eNowNs() - t0) / 1e6) }
+          if ok, let b = d.e2eBrowser(tabID: target) {
+            var raf: Double?
+            _ = await ctx.poll(timeout: 2, interval: 0.02) {
+              raf = (try? await ctx.js(b, "(window.__rw_shown||[]).filter(s => s.visibleEpoch >= \(upEpoch - 5)).map(s => s.rafEpoch)[0]", timeout: 2))?.double
+              return raf != nil
+            }
+            if let raf { frame.append(raf - upEpoch) }
+          }
+        }
+        ctx.metric("rw.heavy.switch_mouseup_to_selected", samples: sel, keepSamples: false)
+        ctx.metric("rw.heavy.switch_mouseup_to_displayed", samples: disp, keepSamples: false)
+        if !frame.isEmpty { ctx.metric("rw.heavy.switch_mouseup_to_page_frame", samples: frame, keepSamples: false) }
+
+        // In-page scroll smoothness on three heavy pages: rAF intervals in the page while real wheel events scroll it.
+        for name in ["wikipedia-large", "reddit", "github-large-pr"] {
+          guard let id = live.first(where: { $0.name == name })?.id else { continue }
+          await d.e2eSelectTab(id: id)
+          guard await ctx.poll(timeout: 5, { ctx.isDisplayed(d, w, id) }), let b = d.e2eBrowser(tabID: id) else { continue }
+          await ctx.sleep(1)
+          let start = "(window.scrollTo(0,0), window.__rw_frames=[], (function(){let last=performance.now();function f(t){window.__rw_frames.push(t-last);last=t;if(window.__rw_frames.length<5000)requestAnimationFrame(f)}requestAnimationFrame(f)})(), true)"
+          _ = try? await ctx.js(b, start)
+          let v = b.view
+          let at = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+          await E2EInput.move(to: at, in: w)
+          await E2EInput.smoothScroll(dy: -8000, at: at, in: w, duration: 3.0)
+          await E2EInput.smoothScroll(dy: 4000, at: at, in: w, duration: 1.5)
+          var method = "wheel"
+          var scrolled = (try? await ctx.js(b, "Math.max(scrollY, document.scrollingElement ? document.scrollingElement.scrollTop : 0)"))?.double ?? 0
+          if scrolled < 200 {
+            // The page scrolls an inner element or ignored the wheel: drive a scripted scroll of the same length instead.
+            method = "scripted"
+            _ = try? await ctx.js(b, start)
+            _ = try? await ctx.js(b, "(async()=>{const el=[...document.querySelectorAll('*')].find(e=>e.scrollHeight>e.clientHeight+500&&/(auto|scroll)/.test(getComputedStyle(e).overflowY))||document.scrollingElement;const t0=performance.now();await new Promise(r=>{function f(t){const p=Math.min(1,(t-t0)/4500);el.scrollTop=8000*Math.sin(p*Math.PI/2)*(p<0.67?1:1.5-0.75*p);if(p<1)requestAnimationFrame(f);else r()}requestAnimationFrame(f)});return true})()", timeout: 10)
+            scrolled = 8000
+          }
+          let frames = ((try? await ctx.js(b, "(window.__rw_frames||[]).slice(2)", timeout: 5))?.array ?? []).compactMap(\.double)
+          if !frames.isEmpty {
+            ctx.metric("rw.heavy.scroll.\(name).frame_ms", samples: frames, keepSamples: false)
+            let refresh = 1000.0 / Double(max(30, w.screen?.maximumFramesPerSecond ?? 60))
+            ctx.metric("rw.heavy.scroll.\(name).hitch_ratio", Double(frames.filter { $0 > refresh * 1.5 }.count) / Double(frames.count), unit: "ratio")
+          }
+          ctx.log("\(name): \(method) scroll to y≈\(Int(scrolled)), \(frames.count) page frames")
+        }
+
+        // CPU (all processes) with every app hidden but one: a static page visible, then a busy WebGL page visible.
+        @MainActor func cpuPercent(_ seconds: TimeInterval) async -> Double {
+          let a = E2EProcess.snapshot(); let t0 = e2eNowNs()
+          await ctx.sleep(seconds)
+          let b = E2EProcess.snapshot()
+          return Double(b.cpuNs &- a.cpuNs) / Double(e2eNowNs() - t0) * 100
+        }
+        for (name, label) in [("wikipedia-large", "static_page_visible"), ("threejs-heavy", "webgl_page_visible")] {
+          guard let id = live.first(where: { $0.name == name })?.id else { continue }
+          await d.e2eSelectTab(id: id); await ctx.sleep(4)
+          ctx.metric("rw.heavy.cpu_\(live.count - 1)_hidden_\(label)_percent", await cpuPercent(10), unit: "%")
+        }
+        // Suspension bound once re-enabled: hidden pages beyond the 10 most recent are unloaded.
+        app.preferences.enableAutomaticPageSuspension = true
+        let liveBefore = d.e2eLiveBrowserCount() ?? -1
+        app.runtime.runSuspensionPass()
+        await ctx.sleep(4)
+        let liveAfter = d.e2eLiveBrowserCount() ?? -1
+        ctx.metric("rw.heavy.live_before_suspension_pass", Double(liveBefore), unit: "count")
+        ctx.metric("rw.heavy.live_after_suspension_pass", Double(liveAfter), unit: "count")
+        let after = E2EProcess.snapshot()
+        ctx.metric("rw.heavy.footprint_mb_after_suspension_pass", Double(after.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(after, prefix: "rw.heavy.after_suspension")
+        ctx.expect(liveAfter <= SuspensionPolicy.keepRecent + 2, "suspension bounds live browsers (≤ 10 recent + visible)", "\(liveAfter)")
+      }
+
+      s.test("churn: ≥300 open/switch/close operations (≈25 min of use), then everything still responds", timeout: 1500, requires: shell.union([.fixtures])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let seconds = ctx.runner.options.passthroughSwitches["e2e-rw-churn-seconds"].flatMap { $0 }.flatMap(Double.init) ?? 420
+        let targetOps = 300
+        let wsID = await d.e2eCreateWorkspace(title: "RWH Churn")
+        await d.e2eSelectWorkspace(id: wsID)
+        var rng = SeededRandom(seed: 0xC4A2)
+        var opens = 0, closes = 0, switches = 0, failures = 0, maxLive = 0
+        var open: [String] = []
+        var probeMs: [Double] = [], openMs: [Double] = []
+        let deadline = Date().addingTimeInterval(seconds)
+        @MainActor func probe() async throws {
+          // Responsiveness: a new local page is created, displayed and answers JS.
+          let n = 90_000 + opens + closes + switches
+          let t0 = e2eNowNs()
+          let url = try ctx.fixture("/tab", ["n": "\(n)"])
+          let id = await d.e2eCreateTab(url: url, workspaceID: wsID, parentID: nil, select: true)
+          let ok = await ctx.poll(timeout: 15, interval: 0.01) {
+            guard let b = d.e2eBrowser(tabID: id) else { return false }
+            return ((try? await ctx.js(b, "window.__result && window.__result.n", timeout: 3))?.int) == n
+          }
+          if ok { probeMs.append(Double(e2eNowNs() - t0) / 1e6) } else { failures += 1 }
+          await d.e2eCloseTab(id: id)
+        }
+        while Date() < deadline && opens + closes + switches < targetOps {
+          let r = rng.next() % 10
+          if r < 4 || open.count < 3 {
+            let heavy = rng.next() % 3 == 0
+            let url = try heavy ? URL(string: RealWorldSuites.heavyApps[Int(rng.next() % UInt64(RealWorldSuites.heavyApps.count))].url)!
+                                : ctx.fixture("/tab", ["n": "\(opens)"])
+            let t0 = e2eNowNs()
+            let id = await d.e2eCreateTab(url: url, workspaceID: wsID, parentID: nil, select: true)
+            open.append(id); opens += 1
+            if await ctx.poll(timeout: 8, { ctx.isDisplayed(d, w, id) }) { openMs.append(Double(e2eNowNs() - t0) / 1e6) }
+            d.e2eBrowser(tabID: id)?.setAudioMuted(true)
+          } else if r < 7, let id = open.randomElement() {
+            await d.e2eSelectTab(id: id); switches += 1
+            _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
+          } else if open.count > 3 {
+            await d.e2eCloseTab(id: open.remove(at: Int(rng.next() % UInt64(open.count)))); closes += 1
+          }
+          maxLive = max(maxLive, d.e2eLiveBrowserCount() ?? 0)
+          if (opens + closes + switches) % 30 == 0 { try await probe() }
+        }
+        ctx.metric("rw.churn.operations", Double(opens + closes + switches), unit: "count")
+        ctx.metric("rw.churn.opens", Double(opens), unit: "count")
+        ctx.metric("rw.churn.closes", Double(closes), unit: "count")
+        ctx.metric("rw.churn.switches", Double(switches), unit: "count")
+        ctx.metric("rw.churn.open_to_displayed", samples: openMs, keepSamples: false)
+        ctx.metric("rw.churn.probe_page_load_and_js", samples: probeMs)
+        ctx.metric("rw.churn.probe_failures", Double(failures), unit: "count")
+        ctx.metric("rw.churn.live_browsers_max", Double(maxLive), unit: "count")
+        // After the churn: switching and a fresh page still respond like before.
+        var after: [Double] = []
+        let lastOpen = Array(open.suffix(15))
+        for id in lastOpen {
+          let t0 = e2eNowNs()
+          await d.e2eSelectTab(id: id)
+          if await ctx.poll(timeout: 5, interval: 0.002, { ctx.isDisplayed(d, w, id) }) { after.append(Double(e2eNowNs() - t0) / 1e6) }
+        }
+        ctx.metric("rw.churn.after.switch_to_displayed", samples: after)
+        let probesBefore = probeMs.count
+        try await probe()
+        if probeMs.count > probesBefore, let p = probeMs.last { ctx.metric("rw.churn.after.probe_page_load_and_js", p) }
+        ctx.metric("rw.churn.after.live_browsers", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
+        let snap = E2EProcess.snapshot()
+        ctx.metric("rw.churn.after.footprint_mb", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(snap, prefix: "rw.churn.after")
+        ctx.expectEqual(failures, 0, "a new page loads and answers JS throughout and after the churn")
+        ctx.expect(after.count >= lastOpen.count - 1, "pages still switch after the churn", "\(after.count)/\(lastOpen.count)")
+      }
+    }
+  }
+
+  /// Performance API summary of the current document (ms from navigation start).
+  static let pageMetricsJS = """
+  (async () => {
+    const nav = performance.getEntriesByType('navigation')[0] || {};
+    const fcp = performance.getEntriesByName('first-contentful-paint')[0];
+    const lcp = await new Promise(r => { let last = null; try { new PerformanceObserver(l => { const e = l.getEntries(); if (e.length) last = e[e.length - 1].startTime; }).observe({type: 'largest-contentful-paint', buffered: true}); } catch (e) {} setTimeout(() => r(last), 400); });
+    return {ttfb: nav.responseStart || null, dcl: nav.domContentLoadedEventEnd || null, load: nav.loadEventEnd || null,
+            fcp: fcp ? fcp.startTime : null, lcp: lcp, transferKB: nav.transferSize ? nav.transferSize / 1024 : null,
+            resources: performance.getEntriesByType('resource').length, domNodes: document.getElementsByTagName('*').length,
+            jsHeapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null};
+  })()
+  """
+
+  /// Records the epoch of each visibility→visible transition and the first animation frame after it.
+  static let switchProbeJS = """
+  (function(){ if (window.__rw_probe) return true; window.__rw_probe = true; window.__rw_shown = [];
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { const t = performance.timeOrigin + performance.now();
+      requestAnimationFrame(function () { window.__rw_shown.push({visibleEpoch: t, rafEpoch: performance.timeOrigin + performance.now()}); if (window.__rw_shown.length > 50) window.__rw_shown.shift(); }); } });
+    return true; })()
+  """
+}
+
+extension E2EContext {
+  func attachJSON(_ object: Any, name: String) {
+    if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) { attach(data, name: name) }
+  }
+}
