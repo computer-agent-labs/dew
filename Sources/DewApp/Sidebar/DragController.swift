@@ -36,6 +36,7 @@ final class DragController {
   func beginTabDrag(_ tab: BrowserTab) {
     guard app.sidebar.tabDrag == nil, app.sidebar.workspaceDrag == nil, let window, tab.workspace != nil else { return }
     let session = TabDragSession(draggingTab: tab)
+    tab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     app.layout.isDraggingSidebarItem = true
     // Open the split-screen drop target in hover mode for main tabs (restored at the end).
@@ -60,7 +61,13 @@ final class DragController {
   }
 
   private func installMonitor() {
-    if !cursorPushed { NSCursor.closedHand.push(); cursorPushed = true }
+    if !cursorPushed {
+      NSCursor.closedHand.push()
+      cursorPushed = true
+      // The closed hand stays for the whole drag; without this AppKit re-resolved the cursor on every display cycle
+      // by hit-testing the whole window (~0.7 ms per frame while rows move).
+      window?.disableCursorRects()
+    }
     guard monitor == nil else { return }
     // No Esc-cancel: while the button is held AppKit's mouse tracking loop only dequeues mouse
     // events, so a key press can't reach any monitor until mouse-up anyway.
@@ -120,6 +127,7 @@ final class DragController {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       guard !outside else {
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        highlightTile(nil)
         return
       }
       var haptic = false
@@ -149,6 +157,7 @@ final class DragController {
         session.hoveredTarget = nil
       }
       if haptic { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+      highlightTile(session.hoveredTarget)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       for (id, frame) in app.sidebar.dropFrames.workspaces where frame.contains(point) {
@@ -159,6 +168,17 @@ final class DragController {
         break
       }
     }
+  }
+
+  /// The workspace tile under a dragged page (per-workspace flag: only the tiles that change re-render).
+  private weak var highlightedTile: Workspace?
+  private func highlightTile(_ target: SidebarDropTarget?) {
+    var workspace: Workspace?
+    if case .workspace(let id)? = target { workspace = app.library.workspace(withID: id) }
+    guard workspace !== highlightedTile else { return }
+    highlightedTile?.liveState.isTabDropTarget = false
+    workspace?.liveState.isTabDropTarget = true
+    highlightedTile = workspace
   }
 
   private struct ListHit {
@@ -229,21 +249,30 @@ final class DragController {
   func finish() {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
-    if cursorPushed { NSCursor.pop(); cursorPushed = false }
+    if cursorPushed {
+      NSCursor.pop()
+      cursorPushed = false
+      window?.enableCursorRects()
+      window?.resetCursorRects()
+    }
     panel?.orderOut(nil)
     panel?.clear()
     panel = nil
+    // Observation notifies on every set, even of an unchanged value: only write what changes (a `workspaceDrag = nil`
+    // after a page drag re-rendered every workspace tile and the root view).
     if let session = app.sidebar.tabDrag {
-      app.rightPanel.showHover = false
+      if app.rightPanel.showHover { app.rightPanel.showHover = false }
       if session.draggingTab.displayInSideView {
-        app.rightPanel.sideViewType = .sideWebView
+        if app.rightPanel.sideViewType != .sideWebView { app.rightPanel.sideViewType = .sideWebView }
       } else if session.openedSplitScreenForDrag {
         app.rightPanel.showing = false
       }
     }
-    app.sidebar.tabDrag = nil
-    app.sidebar.workspaceDrag = nil
-    app.layout.isDraggingSidebarItem = false
+    highlightTile(nil)
+    app.sidebar.tabDrag?.draggingTab.liveState.isDraggedInSidebar = false
+    if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
+    if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
+    if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
     app.refreshDisplayedTabs()
   }
 
@@ -275,7 +304,7 @@ final class DragController {
   /// Window (top-left) frame of the row showing `tabID`, scrolling it into view first.
   func rowFrame(tabID: UUID) -> CGRect? {
     guard let window, let content = window.contentView, let tabList, let table = tabList.table,
-          let i = tabList.rows.firstIndex(where: { $0.tab?.id == tabID }) else { return nil }
+          let i = tabList.rowIndex(ofTab: tabID) else { return nil }
     table.scrollRowToVisible(i)
     let r = table.convert(table.rect(ofRow: i), to: nil)
     return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)

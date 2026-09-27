@@ -49,7 +49,9 @@ struct RootView: View {
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
       .animationWrapper(.fastSnap, value: geo.input.sidebarVisible)
-      .animationWrapper(.fastSnap, value: geo.input.rightPanelWidth)
+      // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
+      // overlays the main card and the drop target fades in/out on its own (0.2 s).
+      .animationWrapper(.fastSnap, value: app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth)
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
     }
     .ignoresSafeArea()

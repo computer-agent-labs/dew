@@ -32,7 +32,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       .environment(app.palette)
       .environment(app.library)
       .environment(\.animationPolicy, AnimationPolicy(enabled: app.preferences.enableAnimations))
-    let hosting = NSHostingView(rootView: root)
+    let hosting = RootHostingView(rootView: root)
     hosting.sizingOptions = []
     window.contentView = hosting
     super.init(window: window)
@@ -135,5 +135,16 @@ final class MainWindow: NSWindow {
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
       standardWindowButton(kind)?.isHidden = hidden
     }
+  }
+}
+
+/// The window's root SwiftUI host; counts its layout passes for the perf harness (`SidebarCellCounters`).
+final class RootHostingView<Content: View>: NSHostingView<Content> {
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    SidebarCellCounters.rootLayouts += 1
+    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
   }
 }

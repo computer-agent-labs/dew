@@ -202,8 +202,9 @@ public final class WorkspaceLiveState {
   public var editingAttribute: EditingAttribute?
   public var hoveringTab: BrowserTab?
   public var lastAccessed: Date?
-  public var isAdmin = false
-  public var members: [String] = []
+  /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop
+  /// doesn't re-render every tile.
+  public var isTabDropTarget = false
   public init() {}
 }
 

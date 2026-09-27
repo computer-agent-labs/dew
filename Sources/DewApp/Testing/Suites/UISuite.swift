@@ -447,6 +447,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: First click into the page after a reload / command bar / modal (UIFirstClickTests.swift)
       addFirstClickTests(s)
+
+      // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
+      addSidebarAnimationTests(s)
     }
   }
 

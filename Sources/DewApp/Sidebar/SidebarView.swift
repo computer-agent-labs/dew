@@ -98,7 +98,7 @@ struct WorkspaceTileButton: View {
 
   var body: some View {
     let drag = app.sidebar.workspaceDrag
-    let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .workspace(workspace.id)
+    let isDropTarget = workspace.liveState.isTabDropTarget
     Button {
       app.actions.goToWorkspace(workspace)
     } label: {

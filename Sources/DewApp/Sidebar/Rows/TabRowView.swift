@@ -95,7 +95,8 @@ struct TabRowView: View {
       }
     }
     .frame(height: Metrics.tabRowPitch)
-    .onChange(of: app.sidebar.isDragging) { _, dragging in
+    // Only a hovered row observes the drag state (a drag start would otherwise re-render every row).
+    .onChange(of: isHovered && app.sidebar.isDragging) { _, dragging in
       if dragging { endHover() }
     }
   }

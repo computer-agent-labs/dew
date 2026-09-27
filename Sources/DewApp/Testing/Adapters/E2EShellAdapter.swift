@@ -179,8 +179,10 @@ final class E2EShellAdapter: E2EShellDriving {
   }
 
   private func rowIndex(_ tabID: String) -> Int? {
-    guard let list = app?.dragController.tabList, let table = list.table else { return nil }
-    return (0..<table.numberOfRows).first { list.row(at: $0)?.tab?.id.uuidString == tabID }
+    // O(1): scans of every row per lookup (O(n²) when a test asks for all rows' frames) ran inside the frame-timed
+    // perf loops and were measured as sidebar hitches.
+    guard let list = app?.dragController.tabList, list.table != nil, let id = UUID(uuidString: tabID) else { return nil }
+    return list.rowIndex(ofTab: id)
   }
 
   func e2eSidebarRowFrame(tabID: String) -> NSRect? {

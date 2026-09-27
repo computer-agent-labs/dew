@@ -127,12 +127,15 @@ final class AppState {
   /// Page shown in the focused pane (top bar title, shortcuts).
   var focusedTab: BrowserTab? {
     guard let ws = currentWorkspace else { return nil }
-    if ws.liveState.focusedOn == .secondary, rightPanel.showing, let s = ws.secondaryTab { return s }
+    if ws.liveState.focusedOn == .secondary, rightPanel.showing, !rightPanel.showHover, let s = ws.secondaryTab { return s }
     return ws.primaryTab
   }
 
+  /// The split screen shows the workspace's side page. Not in drag "hover mode" (the panel opened as a drop target
+  /// while a main page is dragged): the side content is kept at opacity 0 there, so the side page is neither
+  /// displayed nor made visible to the engine for the length of a drag.
   var splitScreenShowsSideTab: Bool {
-    rightPanel.showing && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
+    rightPanel.showing && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
   }
 
   // MARK: Displayed tabs (debounced) + engine visibility

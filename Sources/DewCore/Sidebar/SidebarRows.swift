@@ -54,21 +54,46 @@ public struct SidebarRow: Identifiable, Equatable {
 /// Builds the visible rows for a workspace, applying the drag projection.
 @MainActor
 public enum SidebarRowsBuilder {
+  /// Everything the rows depend on in the MODEL (the section lists with collapsed sub-pages removed). A drag never
+  /// mutates the model, so the list keeps one `Base` for a whole drag and only re-projects it per move.
+  public struct Base {
+    public var primary: [BrowserTab] = []
+    public var secondary: [BrowserTab] = []
+    public var hasPrimaryTabs = false
+    public var hasSecondaryTabs = false
+  }
+
+  public static func base(for workspace: Workspace) -> Base {
+    var base = Base()
+    func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
+    let primary = workspace.primaryTabs
+    let secondary = workspace.secondaryTabs
+    base.primary = expanded(primary)
+    base.secondary = expanded(secondary)
+    base.hasPrimaryTabs = !primary.isEmpty
+    base.hasSecondaryTabs = !secondary.isEmpty
+    return base
+  }
+
   public static func rows(for workspace: Workspace, drag: TabDragSession?) -> [SidebarRow] {
+    rows(from: base(for: workspace), drag: drag)
+  }
+
+  /// The rows of `base` with the drag projection applied (reads only the drag session).
+  public static func rows(from base: Base, drag: TabDragSession?) -> [SidebarRow] {
     let dragging = drag != nil
 
-    func project(_ list: [BrowserTab], checkCollapse: Bool) -> [BrowserTab] {
+    func project(_ list: [BrowserTab]) -> [BrowserTab] {
+      guard let drag else { return list }
       var out: [BrowserTab] = []
       out.reserveCapacity(list.count + 1)
+      let position = drag.draggedPosition
       for tab in list {
-        if checkCollapse, tab.parent?.collapseChildren == true { continue }
-        if let drag {
-          let visible = !drag.isSelected(tab) || (drag.draggedPosition == nil && tab === drag.draggingTab)
-          guard visible else { continue }
-          if let pos = drag.draggedPosition, pos.tab === tab {
-            if pos.above { out.append(drag.draggingTab); out.append(tab) } else { out.append(tab); out.append(drag.draggingTab) }
-            continue
-          }
+        let visible = !drag.isSelected(tab) || (position == nil && tab === drag.draggingTab)
+        guard visible else { continue }
+        if let pos = position, pos.tab === tab {
+          if pos.above { out.append(drag.draggingTab); out.append(tab) } else { out.append(tab); out.append(drag.draggingTab) }
+          continue
         }
         out.append(tab)
       }
@@ -76,13 +101,14 @@ public enum SidebarRowsBuilder {
     }
 
     var rows: [SidebarRow] = []
-    let primary = project(workspace.primaryTabs, checkCollapse: true)
-    let secondary = project(workspace.secondaryTabs, checkCollapse: true)
+
+    let primary = project(base.primary)
+    let secondary = project(base.secondary)
 
     if primary.isEmpty {
       rows.append(.init(kind: .createPage(nil)))
     }
-    if (!workspace.secondaryTabs.isEmpty && !workspace.primaryTabs.isEmpty) || dragging {
+    if (base.hasSecondaryTabs && base.hasPrimaryTabs) || dragging {
       rows.append(.init(kind: .header(.main)))
     }
     if primary.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.main))) }

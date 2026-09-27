@@ -72,6 +72,11 @@ public final class TabLiveState {
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.
   public weak var opener: BrowserTab?
 
+  // Sidebar
+  /// The page is being dragged in the sidebar: only its row observes the drag session (the other rows would all
+  /// re-render at every drag start and drop).
+  public var isDraggedInSidebar = false
+
   // Find in page
   public var findQuery: String = ""
   public var findResult: FindResult?
