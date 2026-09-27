@@ -127,12 +127,15 @@ final class AppState {
   /// Page shown in the focused pane (top bar title, shortcuts).
   var focusedTab: BrowserTab? {
     guard let ws = currentWorkspace else { return nil }
-    if ws.liveState.focusedOn == .secondary, rightPanel.showing, let s = ws.secondaryTab { return s }
+    if ws.liveState.focusedOn == .secondary, rightPanel.showing, !rightPanel.showHover, let s = ws.secondaryTab { return s }
     return ws.primaryTab
   }
 
+  /// The split screen shows the workspace's side page. Not in drag "hover mode" (the panel opened as a drop target
+  /// while a main page is dragged): the side content is kept at opacity 0 there, so the side page is neither
+  /// displayed nor made visible to the engine for the length of a drag.
   var splitScreenShowsSideTab: Bool {
-    rightPanel.showing && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
+    rightPanel.showing && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
   }
 
   // MARK: Displayed tabs (debounced) + engine visibility
@@ -143,8 +146,11 @@ final class AppState {
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
       let ws = self.currentWorkspace
-      self.displayedPrimaryTab = ws?.primaryTab
-      self.displayedSecondaryTab = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
+      // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
+      let primary = ws?.primaryTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
+      if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       self.syncEngineVisibility()
     }
     if immediately {
@@ -271,9 +277,30 @@ final class SidebarUIState {
 
 /// O(k) registry of the few non-row drop targets (workspace tiles, "+", split-screen target).
 struct SidebarDropFrames {
+  /// Tile frames as laid out (a scrolled-out tile keeps a frame inside the window).
   var workspaces: [UUID: CGRect] = [:]
+  /// Tiles in the scrolling column (the others are pinned below it).
+  var scrollingWorkspaceIDs: Set<UUID> = []
+  /// Visible part of the scrolling workspace column.
+  var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
   var splitScreen: CGRect?
+
+  /// The part of a tile that is on screen (nil when scrolled out of the column).
+  func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
+    guard let frame = workspaces[id] else { return nil }
+    guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
+    let visible = frame.intersection(viewport)
+    return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// Tiles under `point`, only where they are visible.
+  func workspace(at point: CGPoint) -> (id: UUID, frame: CGRect)? {
+    for id in workspaces.keys {
+      if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
+    }
+    return nil
+  }
 }
 
 /// Scripts injected into every page (typing detection feeds `isEditableFocused` through the engine).

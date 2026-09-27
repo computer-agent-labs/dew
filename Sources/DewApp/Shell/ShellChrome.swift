@@ -104,9 +104,9 @@ struct SplitHandleView: View {
   }
 }
 
-/// Drop targets over the side area while dragging a main tab ("hover mode").
+/// Drop targets over the side area while dragging a main tab ("hover mode"). Visual only: the drop
+/// frame is registered by `SplitScreenDropTargetOverlay`.
 struct SplitScreenDropTargets: View {
-  let hole: CGRect
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -121,11 +121,108 @@ struct SplitScreenDropTargets: View {
         .padding(15)
     }
     .animation(.easeInOut(duration: 0.1), value: hovered)
-    .background(GeometryReader { g in
-      Color.clear.onAppear { app.sidebar.dropFrames.splitScreen = g.frame(in: .global) }
-        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.splitScreen = f }
-    })
-    .onDisappear { app.sidebar.dropFrames.splitScreen = nil }
+    .allowsHitTesting(false)
+  }
+}
+
+/// The hover-mode drop target in its own hosting view, faded in and out (0.2 s ease-in-out, the old
+/// `TabDropDestination` transition) by Core Animation: a SwiftUI opacity transition re-rendered the window's root view
+/// on every frame of both fades, i.e. at every drag start and drop. Registers the drop frame for the drag engine.
+struct SplitScreenDropTargetOverlay: View {
+  let cornerRadius: CGFloat
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    FadingDropTargetHost(content: AnyView(SplitScreenDropTargets().environment(app).environment(palette)), cornerRadius: cornerRadius)
+      .background(GeometryReader { g in
+        Color.clear.onAppear { app.sidebar.dropFrames.splitScreen = g.frame(in: .global) }
+          .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.splitScreen = f }
+      })
+      .onDisappear { app.sidebar.dropFrames.splitScreen = nil }
+  }
+}
+
+private struct FadingDropTargetHost: NSViewRepresentable {
+  let content: AnyView
+  let cornerRadius: CGFloat
+  func makeNSView(context: Context) -> FadingDropTargetView { FadingDropTargetView(content: content) }
+  func updateNSView(_ view: FadingDropTargetView, context: Context) { view.update(content, cornerRadius: cornerRadius) }
+  static func dismantleNSView(_ view: FadingDropTargetView, coordinator: ()) { view.fadeOutAndRemove() }
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: FadingDropTargetView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+}
+
+/// Never takes clicks or hover (the drop target is hit-tested by frame in the drag engine).
+private final class PassiveHostingView: NSHostingView<AnyView> {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+final class FadingDropTargetView: NSView {
+  private let content: PassiveHostingView
+  private var fadedIn = false
+  private static let duration: CFTimeInterval = 0.2
+
+  init(content root: AnyView) {
+    content = PassiveHostingView(rootView: root)
+    super.init(frame: .zero)
+    wantsLayer = true
+    content.sizingOptions = []
+    content.safeAreaRegions = []
+    content.wantsLayer = true
+    content.layer?.masksToBounds = true
+    content.layer?.cornerCurve = .circular
+    content.autoresizingMask = [.width, .height]
+    addSubview(content)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func update(_ root: AnyView, cornerRadius: CGFloat) {
+    content.rootView = root
+    content.layer?.cornerRadius = cornerRadius
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    if content.superview === self { content.frame = bounds }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil, !fadedIn, content.superview === self else { return }
+    fadedIn = true
+    Self.fade(content.layer, from: 0, to: 1)
+  }
+
+  /// SwiftUI removes this view when hover mode ends: the content moves to the window's content view for its fade-out.
+  func fadeOutAndRemove() {
+    guard let host = window?.contentView, content.superview === self else { content.removeFromSuperview(); return }
+    let frame = convert(bounds, to: host)
+    content.removeFromSuperview()
+    content.autoresizingMask = []
+    content.frame = frame
+    host.addSubview(content)
+    let content = self.content
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { MainActor.assumeIsolated { content.removeFromSuperview() } }
+    Self.fade(content.layer, from: 1, to: 0)
+    CATransaction.commit()
+  }
+
+  private static func fade(_ layer: CALayer?, from: Float, to: Float) {
+    guard let layer else { return }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = from
+    fade.toValue = to
+    fade.duration = duration
+    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer.opacity = to
+    layer.add(fade, forKey: "dew.fade")
   }
 }
 

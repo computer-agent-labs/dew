@@ -79,10 +79,17 @@ struct WorkspaceListView: View {
         .animation(.easeInOut(duration: 0.1), value: projected.map(\.id))
       }
       .padding(.horizontal, -3)
+      // The visible part of the scrolling column: tiles scrolled out of it keep frames inside the window (under the
+      // special tiles / below the column) but can't be clicked or dropped on.
+      .background(GeometryReader { g in
+        Color.clear
+          .onAppear { app.sidebar.dropFrames.workspaceListViewport = g.frame(in: .global) }
+          .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.workspaceListViewport = f }
+      })
       Spacer(minLength: 0)
       VStack(spacing: 0) {
         ForEach(special) { ws in
-          WorkspaceTileButton(workspace: ws, number: nil)
+          WorkspaceTileButton(workspace: ws, number: nil, inScrollingList: false)
         }
       }
     }
@@ -94,11 +101,13 @@ struct WorkspaceListView: View {
 struct WorkspaceTileButton: View {
   let workspace: Workspace
   let number: Int?
+  /// Regular tiles scroll with the column (their frames are clipped to its viewport); special tiles are pinned.
+  var inScrollingList = true
   @Environment(AppState.self) private var app
 
   var body: some View {
     let drag = app.sidebar.workspaceDrag
-    let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .workspace(workspace.id)
+    let isDropTarget = workspace.liveState.isTabDropTarget
     Button {
       app.actions.goToWorkspace(workspace)
     } label: {
@@ -120,10 +129,18 @@ struct WorkspaceTileButton: View {
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .background(GeometryReader { g in
       Color.clear
-        .onAppear { app.sidebar.dropFrames.workspaces[workspace.id] = g.frame(in: .global).insetBy(dx: 3, dy: 3) }
-        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.workspaces[workspace.id] = f.insetBy(dx: 3, dy: 3) }
+        .onAppear { register(g.frame(in: .global)) }
+        .onChange(of: g.frame(in: .global)) { _, f in register(f) }
     })
-    .onDisappear { app.sidebar.dropFrames.workspaces[workspace.id] = nil }
+    .onDisappear {
+      app.sidebar.dropFrames.workspaces[workspace.id] = nil
+      app.sidebar.dropFrames.scrollingWorkspaceIDs.remove(workspace.id)
+    }
+  }
+
+  private func register(_ frame: CGRect) {
+    app.sidebar.dropFrames.workspaces[workspace.id] = frame.insetBy(dx: 3, dy: 3)
+    if inScrollingList { app.sidebar.dropFrames.scrollingWorkspaceIDs.insert(workspace.id) }
   }
 
   private var tooltip: String {

@@ -131,6 +131,7 @@ public final class TabRuntime {
 
   /// Adopts an engine-created browser (popup child, unparented) for `tab`.
   public func attach(_ handle: any BrowserHandle, to tab: BrowserTab) {
+    lastActivatedHandle = nil
     handle.delegate = delegateProxy
     browsers[tab.id] = handle
     tabIDByBrowser[handle.id] = tab.id
@@ -172,12 +173,20 @@ public final class TabRuntime {
     visibleTabIDs = ids
   }
 
-  /// The active page of the focused pane: `activate()` on every switch (extension active-tab semantics).
+  /// The browser `activate` last made current, until the engine creates or hands over another browser (which Chrome
+  /// may treat as its last active one).
+  private weak var lastActivatedHandle: AnyObject?
+
+  /// The active page of the focused pane: `activate()` on every switch (extension active-tab semantics). Asking the
+  /// current browser again (every display refresh — e.g. twice per sidebar drag) re-ran Chromium's widget activation
+  /// (focus, paint-as-active, a burst of UI-thread work) for nothing.
   public func activate(_ tab: BrowserTab) {
     guard let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
-    handle.activate()
     tab.lastAccessed = Date()
+    guard lastActivatedHandle !== (handle as AnyObject) else { return }
+    handle.activate()
+    lastActivatedHandle = handle as AnyObject
   }
 
   // MARK: Navigation
@@ -215,6 +224,7 @@ public final class TabRuntime {
   }
 
   public func closePopup(_ popup: any BrowserHandle) {
+    lastActivatedHandle = nil
     let id = registeredID(of: popup)
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
@@ -348,6 +358,7 @@ public final class TabRuntime {
   }
 
   fileprivate func didOpenChild(_ browser: any BrowserHandle, child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
+    lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
     let url = child.state.url ?? URL(string: "about:blank")!
     switch disposition {
@@ -392,6 +403,7 @@ public final class TabRuntime {
   }
 
   fileprivate func didClose(_ browser: any BrowserHandle) {
+    lastActivatedHandle = nil
     let registered = registeredID(of: browser)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil

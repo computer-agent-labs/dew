@@ -24,7 +24,13 @@ struct RootView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .transition(.opacity)
         }
+        // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
+        // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
+        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer is gated here; the command layer lives in its own
+        // hosting view, which is click- and hover-transparent while no command modal shows
+        // (`CommandModalHostingView.hitTest`).
         ModalLayer(geometry: geo)
+          .allowsHitTesting(app.modals.current != nil)
         if let commands = app.commandSystem {
           if app.focus.inInsertMode, let hole = app.currentWorkspace?.liveState.focusedOn == .secondary ? geo.sideHole : geo.mainHole {
             InsertModeToastView(primary: app.currentWorkspace?.liveState.focusedOn != .secondary) { commands.env.exitInsertMode() }
@@ -44,7 +50,9 @@ struct RootView: View {
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
       .animationWrapper(.fastSnap, value: geo.input.sidebarVisible)
-      .animationWrapper(.fastSnap, value: geo.input.rightPanelWidth)
+      // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
+      // overlays the main card and the drop target fades in/out on its own (0.2 s).
+      .animationWrapper(.fastSnap, value: app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth)
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
     }
     .ignoresSafeArea()
@@ -77,15 +85,18 @@ struct RootView: View {
     if let sideHole = geo.sideHole, let sideContent = geo.sideContent {
       SidePaneCard(hole: sideHole, content: sideContent, cornerRadius: geo.cornerRadius, isOverlay: app.rightPanel.showHover)
     }
-    // Override key / Insert mode dim over each web area.
+    // Override key / Insert mode dim over each web area; like the modal layers, the fading dim
+    // must not take clicks once the override key is released.
     if let env = app.commandSystem?.env {
       OverrideDimView(env: env, area: .main)
         .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
         .placed(in: geo.mainHole)
+        .allowsHitTesting(env.keyboard.overrideMode)
       if let sideHole = geo.sideHole {
         OverrideDimView(env: env, area: .side)
           .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
           .placed(in: sideHole)
+          .allowsHitTesting(env.keyboard.overrideMode)
       }
     }
 

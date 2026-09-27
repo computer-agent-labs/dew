@@ -457,7 +457,8 @@ public final class BrowserActions {
   public func moveTab(_ tab: BrowserTab, to index: Int) {
     guard let workspace = tab.workspace else { return }
     let i = min(max(0, index), workspace.tabsArray.count - 1)
-    workspace.removeFromTabs(tab)
+    // `insertIntoTabs` moves a tab that is already in the list (same index semantics as remove + insert) without
+    // taking it out of its workspace in between, which notified everything observing `tab.workspace` twice.
     workspace.insertIntoTabs(tab, at: i)
   }
 

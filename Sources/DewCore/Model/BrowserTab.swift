@@ -107,7 +107,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated static let newPageURL = URL(string: "dew://newpage")!
 
   // MARK: Internal (used by Workspace)
-  func _setWorkspace(_ workspace: Workspace?) { self.workspace = workspace }
+  /// Observation notifies on every set; a reorder re-inserts tabs into their own workspace, which re-rendered every
+  /// moved row (and everything else reading `workspace`) for nothing.
+  func _setWorkspace(_ workspace: Workspace?) {
+    if self.workspace !== workspace { self.workspace = workspace }
+  }
 }
 
 /// Search-result URL → search terms (for row titles), matching `SearchEngine`'s prefix rule.

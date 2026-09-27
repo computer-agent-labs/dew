@@ -265,10 +265,40 @@ final class RealWorldSuites: E2ESuiteProvider {
         var first: [Double] = [], warm: [Double] = []
         var viaTile = 0, viaAction = 0, misclicks = 0, maxLive = 0
         let content = w.contentView!.bounds
+        let adapter = d as? E2EShellAdapter
+        var scrolledIntoView = 0
+        /// Like a user: a tile outside the visible part of the scrolling workspace column (27 tiles don't fit) is
+        /// scrolled into view with the wheel before it is clicked. (Clicking its laid-out frame — inside the window but
+        /// clipped, under the pinned tiles — was counted as a misclick.)
+        @MainActor func revealTile(_ ws: E2EWorkspaceSnapshot) async {
+          guard let adapter, let viewport = adapter.e2eWorkspaceListViewport() else { return }
+          for _ in 0..<8 {
+            guard let tile = d.e2eWorkspaceTileFrame(workspaceID: ws.id), !viewport.insetBy(dx: 0, dy: -1).contains(tile) else { return }
+            // Window coordinates: a tile below the viewport has a smaller y. Negative wheel deltas scroll further down.
+            let dy = tile.minY < viewport.minY ? -(viewport.minY - tile.minY + 12) : (tile.maxY - viewport.maxY + 12)
+            E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+            scrolledIntoView += 1
+            await ctx.sleep(0.12)
+          }
+        }
+        var hiddenInWindow = 0
         @MainActor func switchTo(_ ws: E2EWorkspaceSnapshot) async -> Double? {
+          // Evidence for the old misclicks: the laid-out tile centre is inside the window, but the tile isn't
+          // (fully) in the visible part of the column.
+          if let full = d.e2eWorkspaceTileFrame(workspaceID: ws.id), let viewport = adapter?.e2eWorkspaceListViewport(),
+             content.insetBy(dx: 2, dy: 2).contains(NSPoint(x: full.midX, y: full.midY)), !viewport.contains(NSPoint(x: full.midX, y: full.midY)) {
+            hiddenInWindow += 1
+            if hiddenInWindow <= 3 {
+              let p = NSPoint(x: full.midX, y: full.midY)
+              let hit = w.contentView?.superview?.hitTest(p).map { String(NSStringFromClass(type(of: $0)).prefix(50)) } ?? "nil"
+              ctx.log("tile \(ws.title) centre \(p) outside the column's visible part \(viewport) (would hit \(hit)); scrolling it into view")
+            }
+          }
+          await revealTile(ws)
           let t0 = e2eNowNs()
           var clicked = false
-          if let tile = d.e2eWorkspaceTileFrame(workspaceID: ws.id), content.insetBy(dx: 2, dy: 2).contains(NSPoint(x: tile.midX, y: tile.midY)) {
+          let tileFrame = adapter.map { $0.e2eVisibleWorkspaceTileFrame(workspaceID: ws.id) } ?? d.e2eWorkspaceTileFrame(workspaceID: ws.id)
+          if let tile = tileFrame, content.insetBy(dx: 2, dy: 2).contains(NSPoint(x: tile.midX, y: tile.midY)) {
             await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w, holdFor: 0.02)
             clicked = await ctx.poll(timeout: 1.5, interval: 0.002) { d.e2eCurrentWorkspaceID() == ws.id }
             if clicked { viaTile += 1 } else { misclicks += 1 }
@@ -297,6 +327,8 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.workspace_switch_via_tile_click", Double(viaTile), unit: "count")
         ctx.metric("rw.workspace_switch_via_action", Double(viaAction), unit: "count")
         ctx.metric("rw.workspace_switch_tile_misclicks", Double(misclicks), unit: "count")
+        ctx.metric("rw.workspace_tile_scrolls", Double(scrolledIntoView), unit: "count")
+        ctx.metric("rw.workspace_tiles_clipped_in_window", Double(hiddenInWindow), unit: "count")
         ctx.metric("rw.live_browsers_max_during_switching", Double(maxLive), unit: "count")
         ctx.expect(warm.count >= 95, "≥95 of 100 workspace switches displayed", "\(warm.count)")
         // Suspension bound: the periodic pass (every 60 s) keeps at most the 10 most recent hidden pages alive.
