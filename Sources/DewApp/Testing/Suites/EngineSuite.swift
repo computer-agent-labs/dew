@@ -403,6 +403,14 @@ final class EngineSuites: E2ESuiteProvider {
       s.test("media: WebRTC loopback (canvas source) — frames + getStats bytes", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/webrtc.html"))
         let r = try await ctx.waitForJS(br.handle, "window.__result.pass !== undefined && window.__result", timeout: 25)
+        if r["pass"] != .bool(true) {
+          // If not even a data-channel-only loopback connects, ICE over the host's mDNS candidates is
+          // blocked (macOS Local Network permission for this app identity) — ENV, not an engine failure.
+          let dc = try? await ctx.js(br.handle, SelfTestRunner.dataChannelLoopbackJS, timeout: 10)
+          if dc != .string("ping") {
+            try ctx.envBlocked("WebRTC: a data-channel-only loopback doesn't connect either (\(dc?.brief() ?? "nil")); macOS Local Network permission for this app identity?")
+          }
+        }
         ctx.expect(r["pass"] == .bool(true), "media flowed", r["stats"].brief())
         ctx.metric("webrtc.bytes_received", r["stats"]["bytesReceived"].double ?? .nan, unit: "bytes")
         ctx.metric("webrtc.frames_decoded", r["stats"]["framesDecoded"].double ?? .nan, unit: "frames")
