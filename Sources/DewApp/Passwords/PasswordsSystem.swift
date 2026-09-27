@@ -47,14 +47,22 @@ final class PasswordsSystem {
   var env: CommandEnvironment { commands.env }
   var context: any CommandContext { commands.env.context }
 
-  init(commands: CommandSystem, store: any PasswordStore? = nil, authenticator: any PasswordsAuthenticating = LocalAuthenticator(),
+  /// E2E runs (`--e2e…`) and `--passwords-test-store`: an in-memory store (the Keychain is never touched) and no Touch
+  /// ID prompt.
+  static var usesTestStore: Bool {
+    ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0 == "--passwords-test-store" }
+  }
+
+  init(commands: CommandSystem, store: any PasswordStore? = nil,
+       authenticator: any PasswordsAuthenticating = PasswordsSystem.usesTestStore ? AllowingAuthenticator() : LocalAuthenticator(),
        userDataDirectory: URL) {
     self.commands = commands
     self.authenticator = authenticator
     self.settingsURL = userDataDirectory.appendingPathComponent("passwords.json")
     let settings = Self.loadSettings(settingsURL)
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
-    let store = store ?? KeychainPasswordStore(configuration: .init(synchronizable: { true }))
+    let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
+                                             : KeychainPasswordStore(configuration: .init(synchronizable: { true })))
     self.controller = PasswordsController(store: store, importedPasswords: settings.importedPasswords)
     commands.passwords = self
     controller.isActive = isBuiltInDefault

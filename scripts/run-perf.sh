@@ -4,7 +4,15 @@
 # metric into artifacts/perf/<ts>.json + <ts>.md (and artifacts/perf/latest.*).
 #
 # Usage: scripts/run-perf.sh [--runs N] [--no-build] [--debug] [--mock] [--timeout SEC] [--only "glob"]
-#   --only  restrict the perf suite to matching tests, e.g. --only "switch*"
+#        scripts/run-perf.sh --realworld [--runs N] [--churn-seconds S] [--no-build] …
+#   --only       restrict the perf suite to matching tests, e.g. --only "switch*"
+#   --realworld  large profile + heavy-web-app suite (RealWorldSuite.swift): per run, a fresh profile seeded with 25
+#                workspaces / 1,131 pages (perf-rw-seed), then two cold launches of it: perf-realworld (launch with
+#                restore, sidebar at 150/301 pages, 100 workspace switches, command bar, suspension bound) and
+#                perf-realworld-web (22 heavy public web apps live: load/FCP/LCP, footprint per process class at
+#                5/10/20, switching, scrolling, CPU, churn). Needs the network. Default 1 run. Each launch takes the
+#                GUI lock separately (other GUI runs get the screen in between).
+#                → artifacts/perf/realworld-<ts>.{json,md}
 # Measurements (see Sources/DewApp/Testing/Suites/PerfSuite.swift):
 #   cold launch (open → process start → window key → first page displayed → first contentful paint [Chromium]),
 #   200 warm tab switches, create/close 200 tabs, memory at 1/10/50 tabs, sidebar scroll/drag frame times at
@@ -17,7 +25,7 @@ cd "$ROOT"
 
 log() { print -r -- "[run-perf $(date +%H:%M:%S)] $*" }
 
-RUNS=3; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=1200; ONLY=""; PHASE=""
+RUNS=""; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""
 while (( $# )); do
   case "$1" in
     --runs) RUNS="$2"; shift ;;
@@ -27,11 +35,16 @@ while (( $# )); do
     --timeout) TIMEOUT="$2"; shift ;;
     --only) ONLY="$2"; shift ;;
     --inner) PHASE=inner ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --inner-one) PHASE=inner-one; ONE_SPEC="$2"; ONE_OUT="$3"; ONE_PROFILE="$4"; ONE_RESET="$5"; shift 4 ;;
+    --realworld) REALWORLD=1 ;;
+    --churn-seconds) CHURN="$2"; shift ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift
 done
+(( REALWORLD )) && { : ${RUNS:=1}; : ${TIMEOUT:=2400}; }
+: ${RUNS:=3}; : ${TIMEOUT:=1200}
 
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
@@ -48,6 +61,7 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   local -a args
   args=(--use-mock-keychain "--user-data-dir=$profile" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$PERF_FX_URL"
         --disable-backgrounding-occluded-windows "--e2e-launch-t0=$t0")
+  [[ -n "${PERF_EXTRA:-}" ]] && args+=(${=PERF_EXTRA})
   (( reset )) && args+=(--reset-state)
   (( PERF_MOCK )) && args+=(--mock-engine)
   print -r -- "${args[*]}" > "$out/arguments.txt"
@@ -56,8 +70,11 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
   [[ -n "$pid" ]] || { log "no pid for $spec"; return 4; }
-  local start=$SECONDS
+  local start=$SECONDS last_refresh=$SECONDS
   while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS - last_refresh >= 60 )) && [[ -f "$LOCK/owner" ]]; then   # long runs: keep the GUI lock fresh
+      echo "$$ $(date +%s) run-perf $spec" > "$LOCK/owner"; last_refresh=$SECONDS
+    fi
     if (( SECONDS - start > PERF_TIMEOUT )); then
       log "TIMEOUT $spec — terminating $pid"
       kill -TERM "$pid" 2>/dev/null; sleep 3; kill -KILL "$pid" 2>/dev/null
@@ -93,6 +110,16 @@ pause_build() {
   done
   log "paused ${#PAUSED} CEF build process(es)${PAUSED:+: ${PAUSED[*]}}"
 }
+
+if [[ "$PHASE" == inner-one ]]; then   # one launch under the GUI lock (realworld mode)
+  trap resume_build EXIT
+  trap 'resume_build; exit 130' INT TERM HUP
+  pause_build
+  echo "${#PAUSED}" >> "$PERF_WORK/paused-count"
+  log "launch $ONE_SPEC"
+  launch_once "$ONE_SPEC" "$ONE_OUT" "$ONE_PROFILE" "$ONE_RESET"
+  exit $?
+fi
 
 if [[ "$PHASE" == inner ]]; then
   trap resume_build EXIT
@@ -142,6 +169,35 @@ OTHER_APPS="$(ps -axo pid=,command= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | 
 LOAD="$(sysctl -n vm.loadavg)"
 
 export PERF_WORK="$WORK" PERF_FX_URL="$FX_URL" PERF_RUNS="$RUNS" PERF_MOCK="$MOCK" PERF_TIMEOUT="$TIMEOUT" PERF_ONLY="$ONLY" PERF_APP="$APP"
+
+if (( REALWORLD )); then
+  # Long launches: foreground loss (other apps' windows) makes a test ENV instead of aborting the measurement.
+  export PERF_EXTRA="--e2e-allow-inactive${CHURN:+ --e2e-rw-churn-seconds=$CHURN}"
+  log "realworld: $RUNS run(s), $CONFIG, fixtures $FX_URL, load $LOAD"
+  RC=0
+  for r in $(seq 1 "$RUNS"); do
+    profile="/tmp/dew-bench-rw-profile-$$-$r"
+    for step in "perf-rw-seed seed 1" "perf-realworld scale 0" "perf-realworld-web web 0"; do
+      set -- ${=step}
+      log "run $r/$RUNS: $1"
+      "$ROOT/scripts/with-gui-lock.sh" "$0" --inner-one "$1" "$WORK/run$r-$2" "$profile" "$3"; lrc=$?
+      (( lrc > RC )) && RC=$lrc
+      [[ "$2" == seed && ! -s "$WORK/run$r-seed/results.json" ]] && { log "seed failed (rc $lrc) — skipping run $r"; break; }
+    done
+    rm -rf "$profile"
+  done
+  PAUSED_COUNT="$(awk '{s+=$1} END {print s+0}' "$WORK/paused-count" 2>/dev/null || echo 0)"
+  OUT="$ROOT/artifacts/perf/realworld-$TS"
+  node "$ROOT/Tests/E2E/tools/realworld-report.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
+    --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)" \
+    --profile-data "${RW_PROFILE_DATA_NOTE:-not used}"
+  ARC=$?
+  mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
+  log "results: $OUT.json / $OUT.md (launch rc $RC, report rc $ARC)"
+  rm -rf "$WORK"
+  (( RC > 1 )) && exit $RC
+  exit $ARC
+fi
 log "measuring: $RUNS run(s), $CONFIG, $( (( MOCK )) && echo mock || echo default) engine, fixtures $FX_URL, load $LOAD"
 "$ROOT/scripts/with-gui-lock.sh" "$0" --inner; RC=$?
 PAUSED_COUNT="$(cat "$WORK/paused-count" 2>/dev/null || echo 0)"

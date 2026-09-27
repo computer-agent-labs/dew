@@ -59,9 +59,9 @@ final class PerfSuites: E2ESuiteProvider {
           }
         }
         let snap = E2EProcess.snapshot()
-        ctx.metric("launch.rss_mb", Double(snap.residentBytes) / 1_048_576, unit: "MB")
         ctx.metric("launch.footprint_mb", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
         ctx.metric("launch.helpers", Double(snap.helperCount), unit: "count")
+        ctx.recordFootprintByClass(snap, prefix: "launch")
       }
 
       s.test("memory: RSS + footprint of app and helpers at 1/10/50 displayed tabs", timeout: 300, requires: shell) { ctx in
@@ -71,7 +71,8 @@ final class PerfSuites: E2ESuiteProvider {
         let urls = try (0..<50).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
         let ids = await d.e2eCreateTabs(urls: urls, parents: Array(repeating: nil, count: 50), workspaceID: ws)
         let base = E2EProcess.snapshot()
-        ctx.metric("memory.rss_mb_0", Double(base.residentBytes) / 1_048_576, unit: "MB")
+        ctx.metric("memory.footprint_mb_0", Double(base.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(base, prefix: "memory.at_0")
         var shown = 0
         var footprint1: Double?
         for level in [1, 10, 50] {
@@ -83,8 +84,8 @@ final class PerfSuites: E2ESuiteProvider {
           }
           await ctx.sleep(2)
           let snap = E2EProcess.snapshot()
-          ctx.metric("memory.rss_mb_\(level)", Double(snap.residentBytes) / 1_048_576, unit: "MB")
           ctx.metric("memory.footprint_mb_\(level)", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+          ctx.recordFootprintByClass(snap, prefix: "memory.at_\(level)")
           ctx.metric("memory.helpers_\(level)", Double(snap.helperCount), unit: "count")
           if let live = d.e2eLiveBrowserCount() { ctx.metric("memory.live_browsers_\(level)", Double(live), unit: "count") }
           if level > 1, let f1 = footprint1 { ctx.metric("memory.footprint_mb_per_tab_1_to_\(level)", (Double(snap.footprintBytes) / 1_048_576 - f1) / Double(level - 1), unit: "MB") }
@@ -271,6 +272,18 @@ final class PerfSuites: E2ESuiteProvider {
         await E2EInput.press(.escape, in: w)
         _ = d
       }
+    }
+  }
+}
+
+extension E2EContext {
+  /// memory metrics per process class (phys_footprint, MB) + process counts.
+  func recordFootprintByClass(_ snap: E2EProcess.Snapshot, prefix: String) {
+    let by = snap.footprintByClass()
+    for cls in ["main", "gpu", "renderer", "utility", "other"] {
+      let v = by[cls] ?? (0, 0)
+      metric("\(prefix).\(cls)_footprint_mb", v.mb, unit: "MB")
+      if cls != "main" { metric("\(prefix).\(cls)_processes", Double(v.count), unit: "count") }
     }
   }
 }

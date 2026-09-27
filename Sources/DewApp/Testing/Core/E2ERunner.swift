@@ -235,6 +235,8 @@ final class E2ERunner {
     try? (lines + "\n").write(to: outputDirectory.appendingPathComponent("acknowledged-crash-windows.txt"), atomically: true, encoding: .utf8)
   }
   private func isAcknowledged(_ url: URL) -> Bool {
+    // A renderer crash caused on purpose (chrome://crash → CrashIntentionally) is never a finding.
+    if url.lastPathComponent.contains("Renderer"), let text = try? String(contentsOf: url, encoding: .utf8), text.contains("CrashIntentionally") { return true }
     guard url.lastPathComponent.contains("Renderer"),
           let m = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
     return rendererCrashWindows.contains { m >= $0.0 && m <= $0.1 }

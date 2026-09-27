@@ -180,6 +180,10 @@ enum E2EProcess {
   struct Sample: Codable, Sendable {
     var pid: Int32
     var name: String
+    /// Chromium process type from `--type=` (gpu-process, renderer, utility…); "" for the browser process.
+    var type: String = ""
+    /// `--utility-sub-type=` (e.g. network.mojom.NetworkService) for utility processes.
+    var subType: String = ""
     var residentBytes: UInt64
     var footprintBytes: UInt64
     var cpuNs: UInt64
@@ -192,6 +196,23 @@ enum E2EProcess {
     var footprintBytes: UInt64 { processes.reduce(0) { $0 + $1.footprintBytes } }
     var cpuNs: UInt64 { processes.reduce(0) { $0 + $1.cpuNs } }
     var helperCount: Int { max(0, processes.count - 1) }
+
+    /// phys_footprint (MB) and count per process class: main, gpu, renderer, utility (network/storage/audio…), other.
+    /// Footprint is not double-counted across processes the way RSS (shared pages) is.
+    func footprintByClass(mainPID: Int32 = getpid()) -> [String: (mb: Double, count: Int)] {
+      var out: [String: (mb: Double, count: Int)] = [:]
+      for p in processes {
+        let cls: String
+        if p.pid == mainPID { cls = "main" }
+        else if p.type == "gpu-process" { cls = "gpu" }
+        else if p.type == "renderer" { cls = "renderer" }
+        else if p.type == "utility" { cls = "utility" }
+        else { cls = "other" }
+        let cur = out[cls] ?? (0, 0)
+        out[cls] = (cur.mb + Double(p.footprintBytes) / 1_048_576, cur.count + 1)
+      }
+      return out
+    }
   }
 
   private static let timebase: mach_timebase_info_data_t = {
@@ -222,7 +243,31 @@ enum E2EProcess {
     guard rc == 0 else { return nil }
     let ticks = info.ri_user_time + info.ri_system_time
     let ns = ticks * UInt64(timebase.numer) / UInt64(max(1, timebase.denom))
-    return Sample(pid: pid, name: name(of: pid), residentBytes: info.ri_resident_size, footprintBytes: info.ri_phys_footprint, cpuNs: ns)
+    let args = arguments(of: pid)
+    func value(_ key: String) -> String { args.first { $0.hasPrefix(key) }.map { String($0.dropFirst(key.count)) } ?? "" }
+    return Sample(pid: pid, name: name(of: pid), type: value("--type="), subType: value("--utility-sub-type="),
+                  residentBytes: info.ri_resident_size, footprintBytes: info.ri_phys_footprint, cpuNs: ns)
+  }
+
+  /// argv of a same-user process via sysctl(KERN_PROCARGS2).
+  static func arguments(of pid: pid_t) -> [String] {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+    var buf = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return [] }
+    let argc = buf.withUnsafeBytes { $0.load(as: Int32.self) }
+    var i = MemoryLayout<Int32>.size
+    while i < size && buf[i] != 0 { i += 1 }        // executable path
+    while i < size && buf[i] == 0 { i += 1 }        // padding
+    var out: [String] = []
+    while out.count < Int(argc) && i < size {
+      let start = i
+      while i < size && buf[i] != 0 { i += 1 }
+      out.append(String(decoding: buf[start..<i], as: UTF8.self))
+      i += 1
+    }
+    return out
   }
 
   /// This process plus all descendants (Chromium helpers are children of the browser process).

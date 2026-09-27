@@ -1,0 +1,30 @@
+<!doctype html>
+<html data-fixture="passwords.login">
+<head>
+<meta charset="utf-8">
+<title>Sign in — Passwords fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: flex; flex-direction: column; gap: 10px; width: 320px; margin-top: 20px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  button { font: 15px system-ui; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>Sign in</h1>
+<p>Login form for the built-in password manager E2E (content script → save prompt → suggestions → fill).</p>
+<form id="login" action="/passwords/login.html?submitted=1" method="get" onsubmit="event.preventDefault(); F.report('submitted', {u: this.username.value, n: (window.__result.submitted ? window.__result.submitted.n : 0) + 1});">
+  <input id="u" name="username" autocomplete="username" placeholder="Username">
+  <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">
+  <button id="go" type="submit">Sign in</button>
+</form>
+<script>
+['u', 'p'].forEach(function (id) {
+  document.getElementById(id).addEventListener('input', function (e) { F.report('input.' + id, e.target.value.length); });
+});
+F.ready();
+</script>
+</body>
+</html>

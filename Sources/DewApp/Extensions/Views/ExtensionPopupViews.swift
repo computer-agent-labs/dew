@@ -121,7 +121,7 @@ struct ExtensionSidePopupView: View {
           ExtensionBrowserHost(handle: handle)
             .frame(width: min(proxy.size.width, session.contentSize.width), height: min(proxy.size.height, session.contentSize.height))
             .smoothCornerRadius(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
       }
       .padding(.vertical, 15)
