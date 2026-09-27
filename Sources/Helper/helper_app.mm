@@ -1,4 +1,5 @@
-// Renderer-side CefApp for Dew helper processes.
+// Renderer-side CefApp for Dew helper processes. Everything below is installed in each frame's main world only
+// (never in extensions' isolated worlds).
 //
 // - window.dew.postMessage(name, body) → "dew.msg" process message → BrowserHandleDelegate.didReceiveScriptMessage
 // - Dew user scripts (document start / end, all frames, Chrome match patterns) from the browser process
@@ -421,6 +422,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
   void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override { browsers_.erase(browser->GetIdentifier()); }
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
+    // CEF calls this for every script context of a frame: the page's main world and each isolated world (extension
+    // content scripts, DevTools / CDP worlds), which share the DOM but have their own globals. The bridge, observers
+    // and Dew user scripts belong to the page's main world only: an isolated-world copy would expose
+    // window.dew to extensions and duplicate every script (e.g. two password scripts on one form).
+    if (!IsMainWorld(frame, context)) {
+      return;
+    }
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     const std::string url = frame->GetURL().ToString();
     const bool is_main = frame->IsMain();
@@ -521,6 +529,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
   }
 
  private:
+  // CefFrame::GetV8Context() is the frame's main-world context (blink MainWorldScriptContext); CEF exposes no world
+  // id, so a context is the main world iff it is that context. During the main world's own creation the context is
+  // already registered, so the comparison holds there too.
+  static bool IsMainWorld(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    if (!frame || !context) {
+      return false;
+    }
+    CefRefPtr<CefV8Context> main = frame->GetV8Context();
+    return main && main->IsValid() && main->IsSame(context);
+  }
+
   static void RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {
     CefRefPtr<CefV8Value> f;
     CefRefPtr<CefV8Exception> exc;

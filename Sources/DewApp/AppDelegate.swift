@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  networkSuggestions: !options.mockEngine)
     commandSystem = commands
     app.commandSystem = commands
+    app.historyIndex.didChange = { [weak commands] in commands?.historyDidChange() }
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     commands.resolver.webArea = { [weak app] responder in app?.webArea(containing: responder) }

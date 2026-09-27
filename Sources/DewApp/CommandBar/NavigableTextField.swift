@@ -283,6 +283,12 @@ final class NavigableNSTextField: NSTextField {
     return result
   }
 
+  // No key-view neighbours: ⇥ / ⇧⇥ are handled by the delegate (option navigation / ghost completion). Resolving the
+  // window's key-view loop walks the shell's whole view tree, and AppKit's password AutoFill heuristic asks for both
+  // neighbours every time the field is focused.
+  override var nextValidKeyView: NSView? { nil }
+  override var previousValidKeyView: NSView? { nil }
+
   func applyInsertionColor() {
     guard let color = insertionColor, let editor = currentEditor() as? NSTextView else { return }
     editor.insertionPointColor = color

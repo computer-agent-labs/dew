@@ -72,6 +72,29 @@ final class RealWorldSuites: E2ESuiteProvider {
   static let largest = "RW 01 Largest"
   static let ws150 = "RW 02 150 pages"
   static let restoreURL = "https://en.wikipedia.org/wiki/Web_browser"
+  /// The launch footprint is sampled again this long after the first paint (rw.launch_settled.*).
+  static let settledDelay: TimeInterval = 15
+  /// Above the engine's own DevTools timeout (20 s), so a stuck evaluation is logged by the engine first.
+  static let evaluateTimeout: TimeInterval = 25
+
+  /// Evaluates `expression`; if it fails or times out, copies the engine log (Chromium/dew-engine.log, which records
+  /// "DevTools Runtime.evaluate timed out" after 20 s) into this test's artifacts as engine-log-<label>.log.
+  static func evaluateKeepingEngineLog(_ ctx: E2EContext, _ b: any BrowserHandle, _ expression: String, label: String) async -> JSONValue {
+    let t0 = e2eNowNs()
+    do {
+      return try await ctx.js(b, expression, timeout: evaluateTimeout)
+    } catch {
+      let ms = Double(e2eNowNs() - t0) / 1e6
+      let log = ctx.runner.options.resolvedUserDataDirectory.appendingPathComponent("Chromium/dew-engine.log")
+      let name = "engine-log-\(E2EContext.slug(label)).log"
+      if let data = try? Data(contentsOf: log), let url = ctx.attach(data, name: name) {
+        ctx.log("\(label): JS evaluation failed after \(Int(ms)) ms (\(error)); engine log kept: \(url.path)")
+      } else {
+        ctx.log("\(label): JS evaluation failed after \(Int(ms)) ms (\(error)); engine log not found at \(log.path)")
+      }
+      return .null
+    }
+  }
 
   override func suites() -> [E2ESuite] { [seed(), scale(), web()] }
 
@@ -157,10 +180,12 @@ final class RealWorldSuites: E2ESuiteProvider {
         let pages = d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }.reduce(0) { $0 + $1.tabs.count }
         ctx.metric("rw.launch.restored_pages", Double(pages), unit: "count")
         ctx.expect(pages >= 1100, "≥1,100 pages restored", "\(pages)")
+        var fcpEpochMs = 0.0
         if let id = d.e2eActiveTabID(), let b = d.e2eBrowser(tabID: id) {
           let fcpJS = "(function(){const e=performance.getEntriesByName('first-contentful-paint')[0]; return e ? performance.timeOrigin + e.startTime : 0})()"
           var epoch = 0.0
           _ = await ctx.poll(timeout: 30, interval: 0.1) { epoch = (try? await ctx.js(b, fcpJS, timeout: 3))?.double ?? 0; return epoch > 0 }
+          fcpEpochMs = epoch
           if epoch > 0 {
             ctx.metric("rw.launch.process_to_first_contentful_paint", epoch - processStart * 1000)
             if let t0 { ctx.metric("rw.launch.open_to_first_contentful_paint", epoch - t0) }
@@ -168,9 +193,23 @@ final class RealWorldSuites: E2ESuiteProvider {
           ctx.log("restored page: \(b.state.url?.host() ?? "?")")
         }
         ctx.metric("rw.launch.live_browsers", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
+        // t≈0 sample (right after the first paint): keeps the historical rw.launch.* names.
         let snap = E2EProcess.snapshot()
         ctx.metric("rw.launch.footprint_mb", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
         ctx.recordFootprintByClass(snap, prefix: "rw.launch")
+        // Settled sample ≥ 15 s after the first paint (the GPU process peaks for 1–2 s after the first frame and
+        // settles within 10–15 s) → rw.launch_settled.*.
+        let firstPaint = max(ctx.runner.timeline.marks["firstPageDisplayed"] ?? 0, fcpEpochMs / 1000)
+        let reference = firstPaint > 0 ? firstPaint : Date().timeIntervalSince1970
+        let wait = reference + RealWorldSuites.settledDelay - Date().timeIntervalSince1970
+        if wait > 0 { await ctx.sleep(wait) }
+        let settled = E2EProcess.snapshot()
+        ctx.metric("rw.launch_settled.seconds_after_first_paint", Date().timeIntervalSince1970 - reference, unit: "s")
+        ctx.metric("rw.launch_settled.footprint_mb", Double(settled.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.recordFootprintByClass(settled, prefix: "rw.launch_settled")
+        ctx.metric("rw.launch_settled.live_browsers", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
+        let gpu0 = snap.footprintByClass()["gpu"]?.mb ?? -1, gpu1 = settled.footprintByClass()["gpu"]?.mb ?? -1
+        ctx.log("launch footprint: t≈0 \(Int(Double(snap.footprintBytes) / 1_048_576)) MB (gpu \(Int(gpu0))) → +\(Int(Date().timeIntervalSince1970 - reference)) s \(Int(Double(settled.footprintBytes) / 1_048_576)) MB (gpu \(Int(gpu1)))")
       }
 
       s.test("sidebar at scale: 150-page and largest workspace — scroll + drag frame times, invariants", timeout: 600, requires: shell) { ctx in
@@ -370,12 +409,12 @@ final class RealWorldSuites: E2ESuiteProvider {
           if let e = b.state.lastError { row["status"] = "error \(e.code) \(e.description)" }
           else { row["status"] = loaded ? "loaded" : "still loading after 30 s" }
           row["finalHost"] = b.state.url?.host() ?? ""
-          let perf = (try? await ctx.js(b, RealWorldSuites.pageMetricsJS, timeout: 15)) ?? .null
+          let perf = await RealWorldSuites.evaluateKeepingEngineLog(ctx, b, RealWorldSuites.pageMetricsJS, label: site.name)
           for key in ["ttfb", "dcl", "load", "fp", "fcp", "lcp", "firstVisible", "transferKB", "resources", "domNodes", "jsHeapMB"] {
             if let v = perf[key].double, v >= 0 { row[key] = (v * 10).rounded() / 10 }
           }
           if let v = perf["initialVisibility"].string { row["initialVisibility"] = v }
-          if perf == .null { row["perfAPI"] = "unavailable (JS evaluation timed out after 15 s)" }
+          if perf == .null { row["perfAPI"] = "unavailable (JS evaluation failed or timed out; engine log kept)" }
           for key in ["fcp", "lcp", "load"] { if let v = row[key] as? Double { ctx.metric("rw.heavy.site.\(site.name).\(key)", v) } }
           _ = try? await ctx.js(b, RealWorldSuites.switchProbeJS, timeout: 5)
           siteRows.append(row)

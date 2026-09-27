@@ -741,18 +741,29 @@ extension SelfTestRunner {
       _ = capture("popup", window: pw)
 
       // Browser created by the extension (chrome.tabs.create) → adopted as an unparented Dew browser.
+      // Chrome shows its own tabbed window for it (makeKeyAndOrderFront) before the engine adopts it; a sampler records
+      // whether that window is ever visible with alpha > 0, accepts mouse events, or takes key from the host window.
       let before = harness.unparented.count
+      let sampler = ForeignWindowSampler(exclude: [pw, harness.window])
+      sampler.start()
       _ = await eval(p, "chrome.tabs.create({url: '\(fixture("basic2.html").absoluteString)'}).then(t => t.id)")
       let adopted = await waitUntil(8) { self.harness.unparented.count > before }
       if adopted, let u = harness.unparented.last {
         _ = await waitLoaded(u)
+        // Reparenting finishes shortly after Chrome shows its window (bounded wait; not a single read).
+        let reparented = await waitUntil(3) { (DewEngineBootstrap.diagnostics(u)["reparented"] as? Bool) == true }
+        await sleepSeconds(0.3)
+        sampler.stop()
         let ud = DewEngineBootstrap.diagnostics(u)
-        let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") && $0 !== pw }
-        check("tabs-create-adopted", u.state.url?.lastPathComponent == "basic2.html" && (ud["reparented"] as? Bool) == true && stray.isEmpty,
-              "url=\(u.state.url?.absoluteString ?? "nil") reparented=\(ud["reparented"] ?? "?") stray=\(stray.map { $0.className })")
+        let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidget") && $0 !== pw }
+        check("tabs-create-adopted", u.state.url?.lastPathComponent == "basic2.html" && reparented && stray.isEmpty,
+              "url=\(u.state.url?.absoluteString ?? "nil") reparented=\(reparented) after \(ud["reparentMs"] ?? "?") ms stray=\(stray.map { $0.className })")
+        check("tabs-create-no-flash-or-key-steal", sampler.problems.isEmpty,
+              sampler.problems.isEmpty ? "samples=\(sampler.samples), foreign window never visible with alpha>0 / mouse-enabled / key" : sampler.problems.prefix(6).joined(separator: "; "))
         let paint = await waitPixel(u, x: 600, y: 300, timeout: 4) { self.isGreen($0) }
         check("tabs-create-renders", paint != nil, "paint=\(paint ?? -1)")
       } else {
+        sampler.stop()
         check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
       }
       p.close(force: true)
@@ -783,6 +794,136 @@ extension SelfTestRunner {
     check("uninstall", gone, "installed=\(ext.installed.map(\.id)) error=\(uninstallError)")
     ext.onChange = nil
   }
+
+  // MARK: worlds (Dew scripts live in each frame's main world only)
+
+  var worldProbeExtensionURL: URL { EngineHarness.fixturesRoot(harness.options).appendingPathComponent("world-probe") }
+
+  /// `window.dew` and Dew user scripts must exist in the page's main world and nowhere else: not in the
+  /// isolated worlds of extension content scripts (the E2E probe and the world probe, which reports what its world
+  /// sees), not in a DevTools-created isolated world. Uses extensions already loaded with --load-extension, else
+  /// loads them unpacked.
+  func suiteWorlds() async {
+    let ext = engine.extensions
+    var ids: [String: String] = [:]
+    for (name, url) in [("Dew E2E Probe", probeExtensionURL), ("Dew World Probe", worldProbeExtensionURL)] {
+      if let e = ext.installed.first(where: { $0.name == name && $0.isEnabled }) {
+        ids[name] = e.id
+      } else {
+        do { ids[name] = try await ext.loadUnpacked(at: url) } catch { notes.append("loadUnpacked \(name): \(error)") }
+      }
+    }
+    check("extensions-loaded", ids.count == 2, "\(ids)")
+    // Each script appends its kind to a world-local global and, once the DOM exists, "<world>;" to a shared DOM
+    // attribute (world = "ext:<id>" where extension bindings exist, else "main").
+    func marker(_ kind: String) -> String {
+      """
+      (function () {
+        window.__dewWorldUS = (window.__dewWorldUS || '') + '\(kind);';
+        var mark = function () {
+          var w = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) ? 'ext:' + chrome.runtime.id : 'main';
+          var r = document.documentElement;
+          r.setAttribute('data-sgworld-\(kind)', (r.getAttribute('data-sgworld-\(kind)') || '') + w + ';');
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mark, {once: true}); else setTimeout(mark, 0);
+      })();
+      """
+    }
+    engine.setUserScripts([UserScript(name: "world-start", source: marker("start"), injectionTime: .documentStart),
+                           UserScript(name: "world-end", source: marker("end"), injectionTime: .documentEnd)])
+    defer { engine.setUserScripts([]) }
+    let tab = harness.newTab(url: fixture("basic.html?worlds"))
+    _ = await waitLoaded(tab.handle)
+    let h = tab.handle
+    // Both extensions' content scripts ran (their isolated worlds exist).
+    let probeRan = await evalWait(h, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 6)
+    let csRaw = await evalWait(h, "document.documentElement.hasAttribute('data-sgworld-cs')", equals: "true", timeout: 6)
+    let cs = await eval(h, "document.documentElement.getAttribute('data-sgworld-cs')")
+    check("extension-worlds-exist", probeRan == "\"cs-ran\"" && csRaw == "true", "e2eProbe=\(probeRan ?? "nil") worldProbe=\(cs ?? "nil")")
+
+    // Main world: bridge + both scripts, once.
+    let main = await eval(h, "typeof window.dew + '|' + typeof (window.dew && window.dew.postMessage) + '|' + (window.__dewWorldUS || '')")
+    check("main-world-has-bridge-and-scripts", main == "\"object|function|start;end;\"", "main=\(main ?? "nil")")
+    let marks = await eval(h, "(document.documentElement.getAttribute('data-sgworld-start') || '') + ' ' + (document.documentElement.getAttribute('data-sgworld-end') || '')")
+    check("user-scripts-main-world-only", marks == "\"main; main;\"", "start/end worlds=\(marks ?? "nil") (ext:<id> = ran in that extension's isolated world)")
+
+    // The world probe's isolated world sees neither the bridge nor the scripts.
+    var csBridge = "?", csUS = "?"
+    if let cs, let outer = try? JSONSerialization.jsonObject(with: Data(cs.utf8), options: .fragmentsAllowed) as? String,
+       let o = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] {
+      csBridge = o["bridge"] as? String ?? "?"
+      csUS = o["us"] as? String ?? "?"
+    }
+    check("extension-world-has-no-bridge", csBridge == "undefined", "typeof window.dew in the world probe's isolated world = \(csBridge)")
+    check("extension-world-has-no-user-scripts", csUS == "", "window.__dewWorldUS in the world probe's isolated world = '\(csUS)'")
+
+    // A DevTools isolated world (Page.createIsolatedWorld) is not the main world either.
+    var devtoolsWorld = "?"
+    let (tree, treeErr) = await DewEngineBootstrap.devTools(h, method: "Page.getFrameTree", params: nil)
+    if let tree, let t = try? JSONSerialization.jsonObject(with: Data(tree.utf8)) as? [String: Any],
+       let frameID = ((t["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String {
+      let (world, _) = await DewEngineBootstrap.devTools(h, method: "Page.createIsolatedWorld", params: "{\"frameId\":\"\(frameID)\",\"worldName\":\"dew-selftest\"}")
+      if let world, let w = try? JSONSerialization.jsonObject(with: Data(world.utf8)) as? [String: Any], let ctx = w["executionContextId"] as? Int {
+        let expr = "typeof window.dew + '|' + (window.__dewWorldUS || '')"
+        let (r, e) = await DewEngineBootstrap.devTools(h, method: "Runtime.evaluate", params: "{\"expression\":\"\(expr)\",\"contextId\":\(ctx),\"returnByValue\":true}")
+        if let r, let o = try? JSONSerialization.jsonObject(with: Data(r.utf8)) as? [String: Any] {
+          devtoolsWorld = ((o["result"] as? [String: Any])?["value"] as? String) ?? r
+        } else {
+          devtoolsWorld = "error \(e ?? "?")"
+        }
+      } else {
+        devtoolsWorld = "createIsolatedWorld: \(world ?? "nil")"
+      }
+    } else {
+      devtoolsWorld = "getFrameTree: \(tree ?? "nil") \(treeErr ?? "")"
+    }
+    check("devtools-world-has-no-bridge", devtoolsWorld == "undefined|", "devtools isolated world: \(devtoolsWorld)")
+
+    // The bridge still reaches the app from the main world.
+    let before = harness.scriptMessages.count
+    _ = await eval(h, "window.dew.postMessage('dew.worlds', 'main'); true")
+    let got = await waitUntil(3) { self.harness.scriptMessages.dropFirst(before).contains { $0.name == "dew.worlds" } }
+    let msgs = harness.scriptMessages.dropFirst(before).filter { $0.name == "dew.worlds" }
+    check("main-world-bridge-posts-once", got && msgs.count == 1 && msgs.first?.body == "main", "messages=\(msgs.map { "\($0.name):\($0.body) main=\($0.main)" })")
+    tab.handle.close(force: true)
+  }
+  // MARK: evalbusy (network): why evaluateJavaScript right after load can take seconds on heavy sites
+
+  /// For each URL (SELFTEST_EVAL_URLS, comma-separated): load it visible, then time evaluations right after the load
+  /// finishes — a plain expression (CDP round trip; V8 can interrupt running JS for it), a 0 ms and a 400 ms timer
+  /// promise (need the page's event loop), the realworld suite's metrics script, and the page's long tasks so far.
+  /// Three rounds, 2 s apart.
+  func suiteEvalBusy() async {
+    let env = ProcessInfo.processInfo.environment
+    let urls = (env["SELFTEST_EVAL_URLS"] ?? "https://www.youtube.com/watch?v=aqz-KE-bpKQ,https://www.figma.com/community")
+      .split(separator: ",").compactMap { URL(string: String($0)) }
+    let longTasks = "new Promise(r => { let tot = 0, n = 0; try { new PerformanceObserver(l => { for (const e of l.getEntries()) { tot += e.duration; n++; } }).observe({type: 'longtask', buffered: true}); } catch (e) {} setTimeout(() => r(n + ' long tasks ' + Math.round(tot) + ' ms'), 0); })"
+    let metrics = "(async () => { const lcp = await new Promise(r => { let last = null; try { new PerformanceObserver(l => { const e = l.getEntries(); if (e.length) last = e[e.length - 1].startTime; }).observe({type: 'largest-contentful-paint', buffered: true}); } catch (e) {} setTimeout(() => r(last), 400); }); return {lcp, nodes: document.getElementsByTagName('*').length}; })()"
+    for url in urls {
+      let t0 = Date()
+      let tab = harness.newTab(url: url)
+      let loaded = await waitLoaded(tab.handle, timeout: 45)
+      let loadMs = Date().timeIntervalSince(t0) * 1000
+      var rows: [String] = []
+      for round in 0..<3 {
+        if round > 0 { await sleepSeconds(2) }
+        var parts: [String] = []
+        for (label, js) in [("expr", "1"), ("timer0", "new Promise(r => { const t = performance.now(); setTimeout(() => r(Math.round(performance.now() - t)), 0); })"),
+                            ("timer400", "new Promise(r => setTimeout(() => r(1), 400))"), ("metrics", metrics), ("longtasks", longTasks),
+                            ("state", "document.visibilityState + ' ' + document.readyState + ' ' + location.host")] {
+          let s = Date()
+          let r = await eval(tab.handle, js)
+          parts.append("\(label) \(Int(Date().timeIntervalSince(s) * 1000)) ms → \(String((r ?? "nil").prefix(60)))")
+        }
+        rows.append("round \(round): " + parts.joined(separator: "; "))
+      }
+      progress("evalbusy \(url.host ?? "?"): " + rows.joined(separator: " | "))
+      check("evalbusy-\(url.host ?? "?")", loaded, "loaded=\(loaded) in \(Int(loadMs)) ms | " + rows.joined(separator: " | "))
+      tab.handle.close(force: true)
+      await sleepSeconds(1)
+    }
+  }
+
   // MARK: Chrome Web Store install (network)
 
   /// uBlock Origin Lite through the real Chrome Web Store: "Add to Chrome" → onInstallRequest (decline, then approve)
@@ -1246,5 +1387,183 @@ extension SelfTestRunner {
     }
     record("resize.latencyMs", latencies)
     check("resize-\(n)x-reaches-page", failures.isEmpty, failures.isEmpty ? "\(latencies.count) resizes, p50 \(Int(stats(latencies)["p50"] ?? -1)) ms max \(Int(stats(latencies)["max"] ?? -1)) ms" : "\(failures.count) failures: " + failures.prefix(4).joined(separator: " || "))
+  }
+  // MARK: gpumem (GPU process footprint per live browser; run with SELFTEST_NO_INPROC_GPU=1)
+
+  func gpuProcessFootprintMB() -> Double {
+    guard let pid = gpuProcessPID() else { return -1 }
+    return Double(E2EProcess.sample(pid)?.footprintBytes ?? 0) / 1_048_576
+  }
+
+  func gpuProcessPID() -> Int32? {
+    let ps = Process()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-ax", "-o", "pid=,ppid=,command="]
+    let pipe = Pipe()
+    ps.standardOutput = pipe
+    try? ps.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    ps.waitUntilExit()
+    let me = getpid()
+    for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("--type=gpu-process") {
+      let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+      guard parts.count > 2, let pid = Int32(parts[0]), let ppid = Int32(parts[1]), ppid == me else { continue }
+      return pid
+    }
+    return nil
+  }
+
+  /// SELFTEST_GPU_VMMAP=1: `vmmap -summary` of the GPU process (IOSurface / IOAccelerator regions) at a mark.
+  func dumpGPUVMMap(_ label: String) {
+    guard ProcessInfo.processInfo.environment["SELFTEST_GPU_VMMAP"] != nil, let pid = gpuProcessPID() else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/vmmap")
+    p.arguments = ["\(pid)"]
+    let out = output.appendingPathComponent("gpumem-vmmap-\(label).txt")
+    FileManager.default.createFile(atPath: out.path, contents: nil)
+    if let h = try? FileHandle(forWritingTo: out) {
+      p.standardOutput = h
+      p.standardError = h
+      try? p.run()
+      p.waitUntilExit()
+      let vm = Process()
+      vm.executableURL = URL(fileURLWithPath: "/usr/bin/vm_stat")
+      vm.standardOutput = h
+      try? vm.run()
+      vm.waitUntilExit()
+      try? h.close()
+    }
+  }
+
+  /// GPU footprint: 1 visible tab; + N background tabs never shown; after showing each once; after idling; with two
+  /// pages visible at once. N = SELFTEST_GPU_N (default 10).
+  func suiteGPUMemory() async {
+    let n = Int(ProcessInfo.processInfo.environment["SELFTEST_GPU_N"] ?? "") ?? 10
+    var steps: [String] = []
+    func mark(_ label: String) {
+      let g = gpuProcessFootprintMB()
+      metrics["gpumem.\(label)MB"] = g
+      steps.append("\(label)=\(Int(g))")
+      dumpGPUVMMap(label)
+    }
+    if ProcessInfo.processInfo.environment["SELFTEST_GPU_BIG"] != nil {
+      harness.window.setContentSize(NSSize(width: 1800, height: 1130))  // the real-world run's main window
+    }
+    let env = ProcessInfo.processInfo.environment
+    if let launchPage = env["SELFTEST_GPU_LAUNCH"] {
+      // Launch transient: footprint of one page over time, from its first frame (double rAF after load).
+      let tab = harness.newTab(url: fixture(launchPage == "1" ? "basic.html" : launchPage))
+      _ = await waitLoaded(tab.handle, timeout: 30)
+      _ = await eval(tab.handle, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))")
+      let t0 = Date()
+      for s in [0.0, 1, 2, 5, 10, 15, 30, 60] {
+        let wait = s - Date().timeIntervalSince(t0)
+        if wait > 0 { await sleepSeconds(wait) }
+        mark("launchAt\(Int(s))s")
+      }
+      check("gpumem-launch", true, steps.joined(separator: " ") + " page=\(tab.handle.state.url?.absoluteString ?? "?") view=\(tab.handle.view.bounds.size)")
+      return
+    }
+    let first = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(first.handle)
+    mark("oneVisibleAt0s")
+    await sleepSeconds(5)
+    mark("oneVisible")
+    var tabs: [HarnessTab] = []
+    let page = ProcessInfo.processInfo.environment["SELFTEST_GPU_PAGE"] ?? "colors.html"
+    for i in 0..<n { tabs.append(harness.newTab(url: fixture(page.contains("?") ? "\(page)&g=\(i)" : "\(page)?g=\(i)"), select: false)) }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    await sleepSeconds(3)
+    mark("plus\(n)NeverShown")
+    for t in tabs {
+      harness.selectTab(t)
+      _ = await waitPixel(t.handle, x: 200, y: 50, timeout: 3) { _ in true }
+      await sleepSeconds(0.3)
+    }
+    mark("lastShownVisible")
+    harness.selectTab(first)
+    await sleepSeconds(3)
+    mark("allShownThenHidden")
+    await sleepSeconds(15)
+    mark("hiddenAfter15s")
+    if let long = Double(env["SELFTEST_GPU_LONG"] ?? "") {
+      // FrameEvictionManager culls hidden frames older than 5 minutes every 5 minutes.
+      await sleepSeconds(long)
+      mark("hiddenAfter\(Int(long) + 15)s")
+    }
+    if ProcessInfo.processInfo.environment["SELFTEST_GPU_PRESSURE"] != nil {
+      _ = await DewEngineBootstrap.devTools(first.handle, method: "Memory.simulatePressureNotification", params: "{\"level\":\"critical\"}")
+      await sleepSeconds(3)
+      mark("afterCriticalPressure")
+    }
+    // Second visible page in its own window (mini-window).
+    let mini = NSWindow(contentRect: NSRect(x: 240, y: 200, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    mini.isReleasedWhenClosed = false
+    let t2 = tabs[0]
+    t2.handle.view.removeFromSuperview()
+    t2.handle.view.frame = mini.contentView!.bounds
+    mini.contentView!.addSubview(t2.handle.view)
+    mini.orderFront(nil)
+    t2.handle.setVisible(true)
+    await sleepSeconds(3)
+    mark("twoVisible")
+    t2.handle.setVisible(false)
+    mini.orderOut(nil)
+    for t in tabs { t.handle.close(force: true) }
+    await sleepSeconds(4)
+    mark("afterClosingN")
+    let d = DewEngineBootstrap.diagnostics(first.handle)
+    check("gpumem-measured", true, steps.joined(separator: " ") + " ghostFrame=\(d["ghostFrame"] ?? "?")")
+  }
+}
+
+/// Samples every AppKit window each ~1 ms (main run loop, common modes) and records any Chromium window that is not
+/// one of `exclude` while it is on screen with alpha > 0, on screen accepting mouse events, or key — i.e. a window
+/// the user could see or click or type into. Also records the host window losing key.
+@MainActor
+final class ForeignWindowSampler {
+  private let exclude: [NSWindow]
+  private var timer: Timer?
+  private var observers: [NSObjectProtocol] = []
+  private(set) var problems: [String] = []
+  private(set) var samples = 0
+  private let t0 = Date()
+  init(exclude: [NSWindow]) { self.exclude = exclude }
+
+  func start() {
+    let t = Timer(timeInterval: 0.001, repeats: true) { _ in MainActor.assumeIsolated { self.sample() } }
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+    let nc = NotificationCenter.default
+    observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { n in
+      let id = n.object.map { ObjectIdentifier($0 as AnyObject) }
+      MainActor.assumeIsolated {
+        guard let id, let w = NSApp.windows.first(where: { ObjectIdentifier($0) == id }), !self.exclude.contains(where: { $0 === w }) else { return }
+        self.note("became key: \(w.className)")
+      }
+    })
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+    for o in observers { NotificationCenter.default.removeObserver(o) }
+    observers = []
+  }
+
+  private func note(_ s: String) {
+    let line = String(format: "+%.0f ms ", Date().timeIntervalSince(t0) * 1000) + s
+    if problems.last?.hasSuffix(s) != true { problems.append(line) }
+  }
+
+  private func sample() {
+    samples += 1
+    // Chromium's widget windows (NativeWidgetMacNSWindow and subclasses such as BrowserNativeWidgetWindow) and ghosts.
+    for w in NSApp.windows where w.isVisible && !exclude.contains(where: { $0 === w }) &&
+      (w.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(w)) {
+      if w.alphaValue > 0.01 { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if !w.ignoresMouseEvents { note("visible, accepts mouse \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) alpha=\(w.alphaValue)") }
+      if w.isKeyWindow { note("key \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w))") }
+    }
   }
 }
