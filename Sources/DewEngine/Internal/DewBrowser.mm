@@ -1998,13 +1998,17 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColor {
+  [self sampleTopColorFromSurface:YES];
+}
+
+- (void)sampleTopColorFromSurface:(BOOL)fromSurface {
   if (!_cefBrowser || !_active || !_ghostVisible || _closed) {
     return;
   }
   NSSize size = _hostView.bounds.size;
   NSString* params = [NSString
-      stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
-                       (int)MAX(8, size.width)];
+      stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":%@,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
+                       fromSurface ? @"true" : @"false", (int)MAX(8, size.width)];
   __weak DewBrowser* weakSelf = self;
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
@@ -2019,6 +2023,10 @@ static NSColor* ParseCSSColor(NSString* s) {
                      NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
                      NSBitmapImageRep* rep = png.length ? [NSBitmapImageRep imageRepWithData:png] : nil;
                      NSColor* c = [DewBrowser dominantColorIn:rep];
+                     if (!c && rep && fromSurface) {
+                       [s sampleTopColorFromSurface:NO];  // surface not painted yet: render the strip instead
+                       return;
+                     }
                      if (![c isEqual:s->_pageTopColor]) {
                        s->_pageTopColor = c;
                        [s notify:DewStateFieldColors];
@@ -2036,6 +2044,10 @@ static NSColor* ParseCSSColor(NSString* s) {
     for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
       NSUInteger p[4] = {0, 0, 0, 255};
       [rep getPixel:p atX:x y:y];
+      if (rep.hasAlpha && p[3] < 128) {
+        total++;  // not painted yet: counts against dominance, never as a colour
+        continue;
+      }
       // Quantise to 5-level tolerance like WebKit's "max difference 5".
       uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
       hist[key]++;
