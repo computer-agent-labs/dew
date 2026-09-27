@@ -87,6 +87,11 @@ enum EngineWiring {
       }
       try? await Task.sleep(nanoseconds: 3_000_000_000)
       if let output, let e = liveEngine {
+        let snap = E2EProcess.snapshot()
+        let perProcess = snap.processes.sorted { $0.footprintBytes > $1.footprintBytes }
+          .map { "\($0.pid == getpid() ? "main" : $0.name):\($0.footprintBytes / 1_048_576)MB" }.joined(separator: " ")
+        try? "total \(snap.footprintBytes / 1_048_576) MB footprint, main RSS \((snap.processes.first { $0.pid == getpid() }?.residentBytes ?? 0) / 1_048_576) MB: \(perProcess)"
+          .write(to: output.appendingPathComponent("memory.txt"), atomically: true, encoding: .utf8)
         let d = DewEngineBootstrap.diagnostics(e)
         try? "browsers=\(d["browsers"] ?? "?") liveCef=\(d["liveCefBrowsers"] ?? "?") ghosts=\(d["liveGhostCefWindows"] ?? "?") windows=\(NSApp.windows.count) fds=\(d["openFds"] ?? "?")\n\(exercised.joined(separator: " "))".write(to: output.appendingPathComponent("quit-test.txt"), atomically: true, encoding: .utf8)
       }

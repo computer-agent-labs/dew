@@ -1737,11 +1737,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
-  // The first frame of the new page may not be on the surface yet at 0.25 s (then the previous page's colour was
-  // sampled and kept): sample again once it has certainly painted.
+  // The first frame of the new page may not be on the surface yet at 0.25 s: sample again once it has painted.
+  // (A rendered-strip fallback, fromSurface:false, hit a CHECK in CefDevToolsController with DevTools open.)
   [self scheduleTopColorSample:0.25];
-  [self scheduleTopColorSample:0.9];
-  [self scheduleTopColorSample:2.0];
+  [self scheduleTopColorSample:1.2];
   if (_webContentsView.superview != _container || _compositorView.superview != _container) {
     [self tryReparent];
   }
@@ -2023,9 +2022,8 @@ static NSColor* ParseCSSColor(NSString* s) {
                      NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
                      NSBitmapImageRep* rep = png.length ? [NSBitmapImageRep imageRepWithData:png] : nil;
                      NSColor* c = [DewBrowser dominantColorIn:rep];
-                     if (!c && rep && fromSurface) {
-                       [s sampleTopColorFromSurface:NO];  // surface not painted yet: render the strip instead
-                       return;
+                     if (!c && rep) {
+                       return;  // surface not painted yet: keep the previous value; a later sample retries
                      }
                      if (![c isEqual:s->_pageTopColor]) {
                        s->_pageTopColor = c;
