@@ -277,8 +277,7 @@ final class UISuites: E2ESuiteProvider {
           try await ctx.clickMockLink(d, w, tabID: opener, index: 1)
         } else {
           let b = try await ctx.readyBrowser(d, w, opener, fixtureReady: false)
-          b.load(try ctx.fixture("/popup/links.html"))
-          try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
+          try await ctx.loadFixture(b, "/popup/links.html")
           await E2EInput.click(at: try await ctx.windowPoint(for: "#blank-opener", handle: b), in: w)
         }
         try await ctx.waitUntil("child sub-page created under the opener", timeout: 4) { ctx.children(d, ws, of: opener).count == 1 }
@@ -312,8 +311,7 @@ final class UISuites: E2ESuiteProvider {
           try await ctx.clickMockLink(d, w, tabID: ids[0], index: 2)
         } else {
           let b = try await ctx.readyBrowser(d, w, ids[0], fixtureReady: false)
-          b.load(try ctx.fixture("/popup/opener.html"))
-          try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
+          try await ctx.loadFixture(b, "/popup/opener.html")
           await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
         }
         try await ctx.waitUntil("popup modal presented", timeout: 4) { d.e2ePresentedPopupTabID() != nil }
@@ -358,8 +356,7 @@ final class UISuites: E2ESuiteProvider {
           mock.simulateHTMLFullscreen(true)
         } else {
           // Real click on the fixture's button (transient user activation, like a video's fullscreen control).
-          b.load(try ctx.fixture("/media/fullscreen.html"))
-          try await ctx.waitForJS(b, "window.__ready === true || !!document.querySelector('#enter')", timeout: 10)
+          try await ctx.loadFixture(b, "/media/fullscreen.html", ready: "window.__ready === true || !!document.querySelector('#enter')")
           await E2EInput.click(at: try await ctx.windowPoint(for: "#enter", handle: b), in: w)
         }
         try await ctx.waitUntil("page reports fullscreen", timeout: 5) { b.state.isFullscreen }
@@ -575,6 +572,15 @@ extension E2EContext {
     try await waitUntil("page of \(name(d, id)) loaded", timeout: timeout) { !b.state.isLoading && b.state.url != nil }
     if fixtureReady, !runner.engineIsMock { try await waitForJS(b, "window.__ready === true", timeout: timeout) }
     return b
+  }
+
+  /// Loads fixture `path` into `b` and waits for that document to be ready. The tab's previous fixture page also reports
+  /// `window.__ready`, so waiting on it alone can pass before the navigation commits (the next evaluation then lands
+  /// mid-navigation: "F is not defined" / "Cannot find default execution context").
+  func loadFixture(_ b: any BrowserHandle, _ path: String, ready: String = "window.__ready === true", timeout: TimeInterval = 10) async throws {
+    let url = try fixture(path)
+    b.load(url)
+    try await waitForJS(b, "location.pathname === \(jsString(url.path)) && (\(ready))", timeout: timeout)
   }
 
   func tab(_ d: any E2EShellDriving, _ id: String) -> E2ETabSnapshot? { d.e2eWorkspaces().flatMap(\.tabs).first { $0.id == id } }
