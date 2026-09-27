@@ -192,6 +192,24 @@ enum E2EProcess {
     var footprintBytes: UInt64 { processes.reduce(0) { $0 + $1.footprintBytes } }
     var cpuNs: UInt64 { processes.reduce(0) { $0 + $1.cpuNs } }
     var helperCount: Int { max(0, processes.count - 1) }
+
+    /// phys_footprint (MB) and count per process class: main, gpu, renderer, utility (network/storage/audio…), other.
+    /// Footprint is not double-counted across processes the way RSS (shared pages) is.
+    func footprintByClass(mainPID: Int32 = getpid()) -> [String: (mb: Double, count: Int)] {
+      var out: [String: (mb: Double, count: Int)] = [:]
+      for p in processes {
+        let cls: String
+        if p.pid == mainPID { cls = "main" }
+        else if p.name.contains("(GPU)") { cls = "gpu" }
+        else if p.name.contains("(Renderer)") { cls = "renderer" }
+        else if p.name.contains("(Plugin)") || p.name.contains("(Alerts)") { cls = "other" }
+        else if p.name.contains("Helper") { cls = "utility" }
+        else { cls = "other" }
+        let cur = out[cls] ?? (0, 0)
+        out[cls] = (cur.mb + Double(p.footprintBytes) / 1_048_576, cur.count + 1)
+      }
+      return out
+    }
   }
 
   private static let timebase: mach_timebase_info_data_t = {

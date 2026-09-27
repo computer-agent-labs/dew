@@ -676,16 +676,22 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Extensions (probe loaded via --load-extension by scripts/run-e2e.sh)
-      s.test("extensions: probe installed, content script + messaging with tabId == BrowserID", requires: web) { ctx in
+      s.test("extensions: probe installed, content script + messaging; extension tab maps to our browser", requires: web) { ctx in
         let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
         let r = try await ctx.waitForJS(br.handle, "window.__result.csRan && window.__result.csResponse && window.__result", timeout: 10)
-        ctx.expectEqual(r["csResponse"]["tabId"].int, br.handle.id.rawValue, "sender.tab.id == BrowserID.rawValue (contract v2)")
+        // BrowserID is the engine id, not the extension tabId (Chrome SessionID; contract note 61efa95): the mapping is
+        // checked through the tab the extension sees — same URL, active in its window, and tabs.sendMessage reaches our page.
+        let tabId = try ctx.unwrap(r["csResponse"]["tabId"].int, "sender.tab.id reported to the service worker")
+        ctx.log("extension tabId \(tabId) ↔ BrowserID \(br.handle.id.rawValue)")
         try await ctx.click("#probe", in: br)
-        let p = try await ctx.waitForJS(br.handle, "window.__result.probe", timeout: 15)
-        ctx.expect(p["all"].array?.contains { $0["id"].int == br.handle.id.rawValue } ?? false, "tabs.query({}) lists our tab", p["all"].brief())
+        let p = try await ctx.waitForJS(br.handle, "window.__result.probe", timeout: 25)
+        let ours = p["all"].array?.first { $0["id"].int == tabId }
+        ctx.expect(ours != nil, "tabs.query({}) lists the sender tab", p["all"].brief())
+        ctx.expect(ours?["url"].string == br.state.url?.absoluteString, "the extension's tab has our page URL", "\(ours?["url"].brief() ?? "nil") vs \(br.state.url?.absoluteString ?? "nil")")
+        ctx.expect(ours?["active"] == .bool(true), "the extension sees our tab as active", ours?.brief() ?? "nil")
         ctx.expect(p["exec"].array?.first == .string("Extension test page"), "scripting.executeScript works", p["exec"].brief())
-        ctx.expect(p["sendToTab"]["pong"].string?.contains("/extension/page.html") ?? false, "tabs.sendMessage works", p["sendToTab"].brief())
+        ctx.expect(p["sendToTab"]["pong"].string?.contains("/extension/page.html") ?? false, "tabs.sendMessage reaches our page", p["sendToTab"].brief())
         ctx.log("extension via ExtensionsController: \(ext.map { "\($0.name) \($0.id)" } ?? "unavailable (management API failed)")")
       }
 
@@ -707,10 +713,12 @@ final class EngineSuites: E2ESuiteProvider {
             _ = try await ctx.js(shown.handle, "delete window.__result.probe, true")
             try await ctx.click("#probe", in: shown)
             let p = try await ctx.waitForJS(shown.handle, "window.__result.probe", timeout: 25)   // SW guards each query with 2–3 s timeouts
-            let lastFocused = p["lastFocused"].array?.first?["id"].int
-            let current = p["cur"].array?.first?["id"].int
-            ctx.expectEqual(lastFocused, shown.handle.id.rawValue, "tabs.query({active,lastFocusedWindow}) = shown tab after switch to \(label)")
-            ctx.expectEqual(current, shown.handle.id.rawValue, "tabs.query({active,currentWindow}) = shown tab")
+            // Compare by URL (each browser loads a distinct ?tab= query); BrowserID ≠ extension tabId by contract.
+            let want = shown.handle.state.url?.absoluteString
+            let lastFocused = p["lastFocused"].array?.first?["url"].string
+            let current = p["cur"].array?.first?["url"].string
+            ctx.expectEqual(lastFocused, want, "tabs.query({active,lastFocusedWindow}) = shown tab after switch to \(label)")
+            ctx.expectEqual(current, want, "tabs.query({active,currentWindow}) = shown tab")
           }
         }
       }
