@@ -122,7 +122,7 @@ extension SelfTestRunner {
     _ = capture("mini-window", window: mini)
     let d3 = DewEngineBootstrap.diagnostics(a.handle)
     check("mini-window-move-live", miniSize == "\"640x480\"" && marker == "\"kept\"" && miniPaint != nil && (d3["ghostParentIsHost"] as? Bool) == true,
-          "size=\(miniSize ?? "nil") marker=\(marker ?? "nil") paintMs=\(miniPaint ?? -1) parentIsHost=\(d3["ghostParentIsHost"] ?? "?")")
+          "size=\(miniSize ?? "nil") marker=\(marker ?? "nil") paintMs=\(miniPaint ?? -1) parentIsHost=\(d3["ghostParentIsHost"] ?? "?") ghostFrame=\(d3["ghostFrame"] ?? "?") hostScreenFrame=\(d3["hostScreenFrame"] ?? "?") wcv=\(d3["wcvFrame"] ?? "?")")
     harness.window.makeKeyAndOrderFront(nil)
     harness.selectTab(b)
     harness.selectTab(a)  // re-embeds a in the main window
