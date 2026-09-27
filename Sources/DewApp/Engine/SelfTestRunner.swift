@@ -167,6 +167,7 @@ final class SelfTestRunner {
     case "memory": await suiteMemory()
     case "resize": await suiteResize()
     case "gpumem": await suiteGPUMemory()
+    case "evalbusy": await suiteEvalBusy()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }

@@ -876,6 +876,43 @@ extension SelfTestRunner {
     check("main-world-bridge-posts-once", got && msgs.count == 1 && msgs.first?.body == "main", "messages=\(msgs.map { "\($0.name):\($0.body) main=\($0.main)" })")
     tab.handle.close(force: true)
   }
+  // MARK: evalbusy (network): why evaluateJavaScript right after load can take seconds on heavy sites
+
+  /// For each URL (SELFTEST_EVAL_URLS, comma-separated): load it visible, then time evaluations right after the load
+  /// finishes — a plain expression (CDP round trip; V8 can interrupt running JS for it), a 0 ms and a 400 ms timer
+  /// promise (need the page's event loop), the realworld suite's metrics script, and the page's long tasks so far.
+  /// Three rounds, 2 s apart.
+  func suiteEvalBusy() async {
+    let env = ProcessInfo.processInfo.environment
+    let urls = (env["SELFTEST_EVAL_URLS"] ?? "https://www.youtube.com/watch?v=aqz-KE-bpKQ,https://www.figma.com/community")
+      .split(separator: ",").compactMap { URL(string: String($0)) }
+    let longTasks = "new Promise(r => { let tot = 0, n = 0; try { new PerformanceObserver(l => { for (const e of l.getEntries()) { tot += e.duration; n++; } }).observe({type: 'longtask', buffered: true}); } catch (e) {} setTimeout(() => r(n + ' long tasks ' + Math.round(tot) + ' ms'), 0); })"
+    let metrics = "(async () => { const lcp = await new Promise(r => { let last = null; try { new PerformanceObserver(l => { const e = l.getEntries(); if (e.length) last = e[e.length - 1].startTime; }).observe({type: 'largest-contentful-paint', buffered: true}); } catch (e) {} setTimeout(() => r(last), 400); }); return {lcp, nodes: document.getElementsByTagName('*').length}; })()"
+    for url in urls {
+      let t0 = Date()
+      let tab = harness.newTab(url: url)
+      let loaded = await waitLoaded(tab.handle, timeout: 45)
+      let loadMs = Date().timeIntervalSince(t0) * 1000
+      var rows: [String] = []
+      for round in 0..<3 {
+        if round > 0 { await sleepSeconds(2) }
+        var parts: [String] = []
+        for (label, js) in [("expr", "1"), ("timer0", "new Promise(r => { const t = performance.now(); setTimeout(() => r(Math.round(performance.now() - t)), 0); })"),
+                            ("timer400", "new Promise(r => setTimeout(() => r(1), 400))"), ("metrics", metrics), ("longtasks", longTasks),
+                            ("state", "document.visibilityState + ' ' + document.readyState + ' ' + location.host")] {
+          let s = Date()
+          let r = await eval(tab.handle, js)
+          parts.append("\(label) \(Int(Date().timeIntervalSince(s) * 1000)) ms → \(String((r ?? "nil").prefix(60)))")
+        }
+        rows.append("round \(round): " + parts.joined(separator: "; "))
+      }
+      progress("evalbusy \(url.host ?? "?"): " + rows.joined(separator: " | "))
+      check("evalbusy-\(url.host ?? "?")", loaded, "loaded=\(loaded) in \(Int(loadMs)) ms | " + rows.joined(separator: " | "))
+      tab.handle.close(force: true)
+      await sleepSeconds(1)
+    }
+  }
+
   // MARK: Chrome Web Store install (network)
 
   /// uBlock Origin Lite through the real Chrome Web Store: "Add to Chrome" → onInstallRequest (decline, then approve)
@@ -1343,6 +1380,11 @@ extension SelfTestRunner {
   // MARK: gpumem (GPU process footprint per live browser; run with SELFTEST_NO_INPROC_GPU=1)
 
   func gpuProcessFootprintMB() -> Double {
+    guard let pid = gpuProcessPID() else { return -1 }
+    return Double(E2EProcess.sample(pid)?.footprintBytes ?? 0) / 1_048_576
+  }
+
+  func gpuProcessPID() -> Int32? {
     let ps = Process()
     ps.executableURL = URL(fileURLWithPath: "/bin/ps")
     ps.arguments = ["-ax", "-o", "pid=,ppid=,command="]
@@ -1355,9 +1397,31 @@ extension SelfTestRunner {
     for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("--type=gpu-process") {
       let parts = line.split(separator: " ", omittingEmptySubsequences: true)
       guard parts.count > 2, let pid = Int32(parts[0]), let ppid = Int32(parts[1]), ppid == me else { continue }
-      return Double(E2EProcess.sample(pid)?.footprintBytes ?? 0) / 1_048_576
+      return pid
     }
-    return -1
+    return nil
+  }
+
+  /// SELFTEST_GPU_VMMAP=1: `vmmap -summary` of the GPU process (IOSurface / IOAccelerator regions) at a mark.
+  func dumpGPUVMMap(_ label: String) {
+    guard ProcessInfo.processInfo.environment["SELFTEST_GPU_VMMAP"] != nil, let pid = gpuProcessPID() else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/vmmap")
+    p.arguments = ["\(pid)"]
+    let out = output.appendingPathComponent("gpumem-vmmap-\(label).txt")
+    FileManager.default.createFile(atPath: out.path, contents: nil)
+    if let h = try? FileHandle(forWritingTo: out) {
+      p.standardOutput = h
+      p.standardError = h
+      try? p.run()
+      p.waitUntilExit()
+      let vm = Process()
+      vm.executableURL = URL(fileURLWithPath: "/usr/bin/vm_stat")
+      vm.standardOutput = h
+      try? vm.run()
+      vm.waitUntilExit()
+      try? h.close()
+    }
   }
 
   /// GPU footprint: 1 visible tab; + N background tabs never shown; after showing each once; after idling; with two
@@ -1369,9 +1433,25 @@ extension SelfTestRunner {
       let g = gpuProcessFootprintMB()
       metrics["gpumem.\(label)MB"] = g
       steps.append("\(label)=\(Int(g))")
+      dumpGPUVMMap(label)
     }
     if ProcessInfo.processInfo.environment["SELFTEST_GPU_BIG"] != nil {
       harness.window.setContentSize(NSSize(width: 1800, height: 1130))  // the real-world run's main window
+    }
+    let env = ProcessInfo.processInfo.environment
+    if let launchPage = env["SELFTEST_GPU_LAUNCH"] {
+      // Launch transient: footprint of one page over time, from its first frame (double rAF after load).
+      let tab = harness.newTab(url: fixture(launchPage == "1" ? "basic.html" : launchPage))
+      _ = await waitLoaded(tab.handle, timeout: 30)
+      _ = await eval(tab.handle, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))")
+      let t0 = Date()
+      for s in [0.0, 1, 2, 5, 10, 15, 30, 60] {
+        let wait = s - Date().timeIntervalSince(t0)
+        if wait > 0 { await sleepSeconds(wait) }
+        mark("launchAt\(Int(s))s")
+      }
+      check("gpumem-launch", true, steps.joined(separator: " ") + " page=\(tab.handle.state.url?.absoluteString ?? "?") view=\(tab.handle.view.bounds.size)")
+      return
     }
     let first = harness.newTab(url: fixture("basic.html"))
     _ = await waitLoaded(first.handle)
@@ -1395,6 +1475,11 @@ extension SelfTestRunner {
     mark("allShownThenHidden")
     await sleepSeconds(15)
     mark("hiddenAfter15s")
+    if let long = Double(env["SELFTEST_GPU_LONG"] ?? "") {
+      // FrameEvictionManager culls hidden frames older than 5 minutes every 5 minutes.
+      await sleepSeconds(long)
+      mark("hiddenAfter\(Int(long) + 15)s")
+    }
     if ProcessInfo.processInfo.environment["SELFTEST_GPU_PRESSURE"] != nil {
       _ = await DewEngineBootstrap.devTools(first.handle, method: "Memory.simulatePressureNotification", params: "{\"level\":\"critical\"}")
       await sleepSeconds(3)
