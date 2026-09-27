@@ -1282,7 +1282,8 @@ extension SelfTestRunner {
     await sleepSeconds(5)
     mark("oneVisible")
     var tabs: [HarnessTab] = []
-    for i in 0..<n { tabs.append(harness.newTab(url: fixture("colors.html?g=\(i)"), select: false)) }
+    let page = ProcessInfo.processInfo.environment["SELFTEST_GPU_PAGE"] ?? "colors.html"
+    for i in 0..<n { tabs.append(harness.newTab(url: fixture("\(page)?g=\(i)"), select: false)) }
     for t in tabs { _ = await waitLoaded(t.handle) }
     await sleepSeconds(3)
     mark("plus\(n)NeverShown")
@@ -1297,6 +1298,11 @@ extension SelfTestRunner {
     mark("allShownThenHidden")
     await sleepSeconds(15)
     mark("hiddenAfter15s")
+    if ProcessInfo.processInfo.environment["SELFTEST_GPU_PRESSURE"] != nil {
+      _ = await DewEngineBootstrap.devTools(first.handle, method: "Memory.simulatePressureNotification", params: "{\"level\":\"critical\"}")
+      await sleepSeconds(3)
+      mark("afterCriticalPressure")
+    }
     // Second visible page in its own window (mini-window).
     let mini = NSWindow(contentRect: NSRect(x: 240, y: 200, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     mini.isReleasedWhenClosed = false

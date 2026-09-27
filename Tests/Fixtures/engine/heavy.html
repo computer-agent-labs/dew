@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Heavy page</title>
+<style>html,body{margin:0} .b{height:900px;background:linear-gradient(135deg,#f06,#48f,#0c9,#fc0)} canvas{display:block;width:100%;height:900px}</style>
+</head><body>
+<canvas id="c1"></canvas><div class="b"></div><canvas id="c2"></canvas><div class="b"></div>
+<script>
+for (const id of ['c1','c2']) { const c = document.getElementById(id); c.width = innerWidth * devicePixelRatio; c.height = 900 * devicePixelRatio;
+  const x = c.getContext('2d'); for (let i = 0; i < 400; i++) { x.fillStyle = `hsl(${i*7%360},70%,50%)`; x.beginPath(); x.arc(Math.random()*c.width, Math.random()*c.height, 20+Math.random()*120, 0, 7); x.fill(); } }
+const gl = document.createElement('canvas'); gl.width = 1600; gl.height = 1000; gl.style.width='100%'; gl.style.height='500px'; document.body.appendChild(gl);
+const g = gl.getContext('webgl'); if (g) { g.clearColor(0.2,0.6,0.3,1); g.clear(g.COLOR_BUFFER_BIT); }
+</script></body></html>
