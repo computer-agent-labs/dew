@@ -39,6 +39,10 @@ final class E2EContext {
   var guardWindow: NSWindow?
   /// Things to clean up when the test ends (browsers, windows, observers).
   private var cleanups: [@MainActor () async -> Void] = []
+  /// The step running now (a step cut short by the test timeout never gets a record).
+  private(set) var openStep: (name: String, startMs: Double)?
+  /// Set when the test body returns or throws (the timeout doesn't cancel it).
+  var bodyEndedMs: Double?
 
   init(runner: E2ERunner, suiteContext: E2ESuiteContext, test: String) {
     self.runner = runner
@@ -100,7 +104,9 @@ final class E2EContext {
   @discardableResult
   func expect(_ condition: Bool, _ description: String, _ detail: @autoclosure () -> String? = nil) -> Bool {
     let d = condition ? nil : detail()
-    assertions.append(E2EAssertion(description: description, passed: condition, detail: d, atMs: elapsedMs))
+    // App-level focus only: our own windows taking key (mini-windows, engine windows) are product behaviour, not ENV.
+    let active: Bool? = condition ? nil : NSApp.isActive
+    assertions.append(E2EAssertion(description: description, passed: condition, detail: d, atMs: elapsedMs, appActive: active))
     if !condition { log("✗ \(description)\(d.map { " — \($0)" } ?? "")") }
     return condition
   }
@@ -139,6 +145,9 @@ final class E2EContext {
     let failuresBefore = assertions.filter { !$0.passed }.count
     let state = e2eSignposter.beginInterval("step", id: e2eSignposter.makeSignpostID(), "\(self.test, privacy: .public): \(name, privacy: .public)")
     log("▶ \(name)")
+    let outer = openStep
+    openStep = (name, s0)
+    defer { openStep = outer }
     do {
       let r = try await body()
       e2eSignposter.endInterval("step", state)

@@ -18,6 +18,32 @@ struct E2EAssertion: Codable, Sendable {
   var passed: Bool
   var detail: String?
   var atMs: Double
+  /// Failed assertions: whether the app was active (frontmost) at that moment.
+  var appActive: Bool? = nil
+}
+
+/// Why a failure was (or wasn't) attributed to a focus loss (`status` env-blocked only when the failing step sent real
+/// input or ran under the inactive-app guard AND the app was inactive around it).
+struct E2EFocusEvidence: Codable, Sendable {
+  /// Where the test failed (first failed assertion, or the timeout / thrown error).
+  var failureAtMs: Double
+  /// The failing step, when the failure happened inside one.
+  var step: String?
+  /// Window examined: the failing step (or the stretch since the previous step), ±250 ms.
+  var windowMs: [Double]
+  /// Real input the window dispatched.
+  var keyEvents: Int
+  var mouseEvents: Int
+  /// Per-step foreground guard passes while the app was inactive (`--e2e-allow-inactive`) in the window.
+  var inactiveGuardRuns: Int
+  /// App-inactive intervals overlapping the window ("1234–1650 ms → Finder (com.apple.finder, pid 1)"; "…" = still inactive).
+  var focusLosses: [String]
+  /// App active + window key when the first assertion failed (nil when the failure wasn't an assertion).
+  var appActiveAtFailure: Bool?
+  var neededForeground: Bool
+  var focusLost: Bool
+  /// "env-blocked: …" or "kept: …".
+  var verdict: String
 }
 
 struct E2EStepRecord: Codable, Sendable {
@@ -52,6 +78,8 @@ struct E2ETestResult: Codable, Sendable {
   var artifacts: [String]
   var log: [String]
   var tags: [String]
+  /// Present when the test failed while focus signals were seen (see `E2EFocusEvidence`).
+  var focusEvidence: E2EFocusEvidence? = nil
 }
 
 struct E2EEnvironmentInfo: Codable, Sendable {

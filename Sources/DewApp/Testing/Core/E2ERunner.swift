@@ -157,10 +157,14 @@ final class E2ERunner {
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
     let ghostBefore = environment.ghostKeyEvents.count
     let lostBefore = lostClicks
-    let focusBefore = environment.focusLosses.count
+    let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
-    let outcome = await withTimeout(test.timeout, { try await test.body(ctx) })
+    let outcome = await withTimeout(test.timeout, {
+      defer { ctx.bodyEndedMs = ctx.elapsedMs }
+      try await test.body(ctx)
+    })
+    let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
     e2eSignposter.endInterval("test", signpost)
     _ = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
@@ -182,27 +186,42 @@ final class E2ERunner {
     case .threw(let e): status = .error; reason = "\(type(of: e)): \(e)"
     }
     if status == .failed && reason == nil { reason = ctx.assertions.first { !$0.passed }.map { $0.description + ($0.detail.map { " — \($0)" } ?? "") } }
-    // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere).
+    // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere) — but only
+    // for the input that was actually in flight: a failure becomes ENV only when the failing step sent real input (or
+    // ran under the inactive-app guard) and the app was inactive around it. The evidence goes into the result.
     if environment.ranInactive > inactiveBefore {
       let alerts = Set(E2EEnvironment.systemAlertsOnScreen()).sorted().joined(separator: ",")
-      let front = environment.frontmostAppDescription
-      ctx.log("⚠︎ ran while the app was inactive (frontmost \(front); alerts: \(alerts.isEmpty ? "none" : alerts)) — --e2e-allow-inactive")
-      if status == .failed || status == .error {
-        status = .envBlocked
-        reason = "ran inactive (frontmost \(front)); failure not attributable — \(reason ?? "")"
-      }
+      ctx.log("⚠︎ ran while the app was inactive (frontmost \(environment.frontmostAppDescription); alerts: \(alerts.isEmpty ? "none" : alerts)) — --e2e-allow-inactive")
     }
-    let losses = environment.focusLosses.dropFirst(focusBefore)
-    if (status == .failed || status == .error), let loss = losses.first, test.requirements.contains(.foreground) {
-      status = .envBlocked
-      reason = "app lost focus during the test (frontmost: \(loss.frontmost)); failure not attributable — \(reason ?? "")"
+    var focusEvidence: E2EFocusEvidence?
+    let focusSignals = environment.focusIntervals.count > focusBefore || environment.focusIntervals.last?.endNs == nil && !environment.focusIntervals.isEmpty
+      || environment.ranInactive > inactiveBefore || ctx.assertions.contains { $0.appActive == false }
+    if status == .failed || status == .error, focusSignals {
+      let failAt = outcome.isTimeout ? test.timeout * 1000 : outcomeAtMs
+      let evidence = focusAttribution(ctx, fallbackFailureMs: failAt)
+      focusEvidence = evidence
+      ctx.log("focus evidence: \(evidence.verdict)")
+      if evidence.neededForeground && evidence.focusLost {
+        status = .envBlocked
+        reason = "\(evidence.verdict); failure not attributable — \(reason ?? "")"
+      }
     }
     if (status == .failed || status == .error), let w = ctx.guardWindow ?? NSApp.keyWindow {
       ctx.capture(w, "failure")
     }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
-                         artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags)
+                         artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
+  }
+
+  private func focusAttribution(_ ctx: E2EContext, fallbackFailureMs: Double) -> E2EFocusEvidence {
+    func ms(_ ns: UInt64) -> Double { (Double(ns) - Double(ctx.startNs)) / 1e6 }
+    let now = ctx.elapsedMs
+    return E2EFocusAttribution.evaluate(
+      assertions: ctx.assertions, steps: ctx.steps, openStep: ctx.openStep, fallbackFailureMs: fallbackFailureMs,
+      inputs: E2EInput.dispatchLog.map { (ms($0.ns), $0.keyboard) },
+      inactiveGuardRuns: environment.inactiveGuardRuns.map(ms),
+      focusLosses: environment.focusIntervals.map { (ms($0.startNs), $0.endNs.map(ms) ?? now, $0.endNs == nil, $0.frontmost) })
   }
 
   // MARK: Ghost-key summary (engine windows must never become key)
@@ -374,7 +393,55 @@ final class E2ERunner {
 
 // MARK: - Timeout helper
 
-enum E2EOutcome { case finished, threw(Error), timedOut }
+/// The narrow ENV rule: a failure is attributed to the environment only when the failing step depended on
+/// the foreground (it sent real key / mouse input, or the per-step guard let it run while the app was inactive) AND the
+/// app was inactive around it (a resign-active interval overlapping the step, a guard pass while inactive, or the app
+/// inactive when the assertion failed). Times are ms since the test started.
+enum E2EFocusAttribution {
+  static let margin: Double = 250
+
+  static func evaluate(assertions: [E2EAssertion], steps: [E2EStepRecord], openStep: (name: String, startMs: Double)?,
+                       fallbackFailureMs: Double, inputs: [(atMs: Double, keyboard: Bool)], inactiveGuardRuns: [Double],
+                       focusLosses: [(startMs: Double, endMs: Double, ongoing: Bool, frontmost: String)]) -> E2EFocusEvidence {
+    let failed = assertions.first { !$0.passed }
+    let failAt = failed?.atMs ?? fallbackFailureMs
+    var stepName: String?
+    var start: Double
+    if let step = steps.first(where: { !$0.passed && $0.startMs <= failAt + 1 && failAt <= $0.startMs + $0.durationMs + 1 }) {
+      stepName = step.name
+      start = step.startMs
+    } else if let openStep, openStep.startMs <= failAt {
+      stepName = openStep.name
+      start = openStep.startMs
+    } else {
+      // Outside steps: the stretch since the previous step ended.
+      start = steps.map { $0.startMs + $0.durationMs }.filter { $0 <= failAt }.max() ?? 0
+    }
+    let lo = max(0, start - margin), hi = failAt + margin
+    let window = inputs.filter { (lo...hi).contains($0.atMs) }
+    let keys = window.filter(\.keyboard).count
+    let guards = inactiveGuardRuns.filter { (lo...hi).contains($0) }.count
+    let losses = focusLosses.filter { $0.startMs <= hi && $0.endMs >= lo }
+    let lossText = losses.map { String(format: "%.0f–%@ ms → %@", $0.startMs, $0.ongoing ? "…" : String(format: "%.0f", $0.endMs), $0.frontmost) }
+    let needed = !window.isEmpty || guards > 0
+    let lost = !losses.isEmpty || guards > 0 || failed?.appActive == false
+    let place = stepName.map { "step '\($0)'" } ?? String(format: "%.0f–%.0f ms", start, failAt)
+    let input = "\(keys) key / \(window.count - keys) mouse events, \(guards) inactive guard passes"
+    let focus = lossText.isEmpty ? (failed?.appActive == false ? "app inactive at the failure" : "no focus loss in it")
+      : "app inactive " + lossText.joined(separator: "; ")
+    let verdict = needed && lost
+      ? "env-blocked: \(place) sent \(input); \(focus)"
+      : "kept: \(place) — \(needed ? input : "no real input / guard passes") and \(lost ? focus : "no focus loss around it")"
+    return E2EFocusEvidence(failureAtMs: failAt, step: stepName, windowMs: [lo, hi], keyEvents: keys, mouseEvents: window.count - keys,
+                            inactiveGuardRuns: guards, focusLosses: lossText, appActiveAtFailure: failed?.appActive, neededForeground: needed,
+                            focusLost: lost, verdict: verdict)
+  }
+}
+
+enum E2EOutcome {
+  case finished, threw(Error), timedOut
+  var isTimeout: Bool { if case .timedOut = self { return true }; return false }
+}
 
 @MainActor
 private final class E2EOnce {
