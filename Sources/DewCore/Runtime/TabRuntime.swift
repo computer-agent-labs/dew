@@ -54,6 +54,12 @@ public final class TabRuntime {
   public weak var host: (any TabRuntimeHost)?
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
+  /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
+  public var onScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool, _ tabID: UUID) -> Void)?
+  /// A tab's page started loading a new document (main frame).
+  public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
+  /// A tab's browser went away (unloaded, closed by the page or the engine).
+  public var onBrowserGone: (@MainActor (UUID) -> Void)?
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
@@ -124,6 +130,7 @@ public final class TabRuntime {
   /// Drops the tab's browser (done, snooze, suspension, archive). The tab keeps its URL (URL-only restore).
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
+    onBrowserGone?(tab.id)
     tabIDByBrowser[handle.id] = nil
     pendingTabs[tab.id] = nil
     visibleTabIDs.remove(tab.id)
@@ -267,6 +274,7 @@ public final class TabRuntime {
       if let error = state.lastError, error.code != -3 {
         live.loadState = .loaded(error)
       } else if state.isLoading {
+        if !live.loadState.isLoading { onDocumentLoadStarted?(tab.id) }
         live.loadState = .loading(state.progress)
         live.startedFirstLoad = live.startedFirstLoad || state.progress > 0.1
       } else {
@@ -374,7 +382,10 @@ public final class TabRuntime {
       host?.popupDidClose(browser)
     }
     guard let id = tabIDByBrowser.removeValue(forKey: browser.id) else { return }
-    if browsers[id]?.id == browser.id { browsers[id] = nil }
+    if browsers[id]?.id == browser.id {
+      browsers[id] = nil
+      onBrowserGone?(id)
+    }
     if let tab = findTab(id) { tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded }
     pendingTabs[id] = nil
   }
@@ -436,6 +447,10 @@ public final class TabRuntime {
     }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }
+    func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {
+      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      runtime.onScriptMessage?(name, body, origin, isMainFrame, tab.id)
+    }
     func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
       if let host = runtime?.host { host.present(permission: request, for: runtime?.tab(for: browser)) } else { request.respond(.deny, remember: false) }
     }

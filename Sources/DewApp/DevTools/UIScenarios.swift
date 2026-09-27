@@ -82,7 +82,7 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -147,6 +147,13 @@ enum UIScenarios {
         UIScenarios.postKey("k", modifiers: .command, window: window)
       case .cheatsheet:
         app.toggleSideView(.cheatSheet)
+      case .onboarding:
+        if let onboarding = (NSApp.delegate as? AppDelegate)?.onboarding {
+          onboarding.skipsIntro = true
+          onboarding.allowsDefaultBrowserChange = false
+          app.onboarding = onboarding
+          try? await Task.sleep(for: .milliseconds(1200))
+        }
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .seconds(2.6))  // the empty-workspace "New Page" fades in after 2 s
@@ -209,6 +216,8 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(app.htmlFullscreenTab != nil) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
+      case .onboarding:
+        app.onboarding = nil
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
       case .split, .downloads, .extensions, .cheatsheet:

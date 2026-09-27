@@ -19,6 +19,11 @@ struct RootView: View {
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
+        if let onboarding = app.onboarding {
+          onboarding.view()
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .transition(.opacity)
+        }
         ModalLayer(geometry: geo)
         if let commands = app.commandSystem {
           if app.focus.inInsertMode, let hole = app.currentWorkspace?.liveState.focusedOn == .secondary ? geo.sideHole : geo.mainHole {

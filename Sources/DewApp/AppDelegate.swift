@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var menuBar: MenuBarBuilder?
   /// Import from other browsers (`CommandSystem.importer` is weak).
   private(set) var importer: ImportSystem?
+  private(set) var onboarding: OnboardingSystem?
+  private(set) var passwords: PasswordsSystem?
   private var isTerminating = false
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
@@ -49,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.commandHold.install()
       commands.install(mainWindow: controller.window)
+      if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
       controller.showAndRestoreFullScreen()
       NSApp.activate()
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
@@ -102,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     importer.importLegacySigmaOS = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
     self.importer = importer
+    installPasswords(app: app, commands: commands)
+    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
+    self.onboarding = onboarding
+    if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
@@ -109,6 +116,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       },
       engine: app.engine)
     return commands
+  }
+
+  /// Built-in password manager: page script, script messages, navigation / close
+  /// notifications; the shell shows its suggestions over pages and the title-bar key button.
+  private func installPasswords(app: AppState, commands: CommandSystem) {
+    let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.resolvedUserDataDirectory)
+    self.passwords = passwords
+    app.passwords = passwords
+    passwords.browserForTab = { [weak app] id in app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } }
+    let engine = app.engine
+    passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
+    engine.setUserScripts(PageScripts.all + passwords.userScripts)
+    app.runtime.onScriptMessage = { [weak passwords] name, body, origin, isMainFrame, tabID in
+      passwords?.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
+    }
+    app.runtime.onDocumentLoadStarted = { [weak passwords] id in passwords?.tabDidNavigate(id) }
+    app.runtime.onBrowserGone = { [weak passwords] id in passwords?.tabDidClose(id) }
+  }
+
+  /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
+  static var isAutomatedRun: Bool {
+    ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
+  }
+
+  /// First launch: a 1000×750 centred window showing the onboarding over the browser UI; on the last page the window
+  /// grows to the screen's visible frame, then the onboarding view is removed.
+  private func presentOnboarding(_ onboarding: OnboardingSystem, app: AppState, window: NSWindow) {
+    window.setContentSize(Metrics.onboardingWindowMinSize)
+    window.center()
+    window.isMovableByWindowBackground = true
+    onboarding.onWillFinish = { [weak window] in
+      guard let window, let screen = window.screen ?? NSScreen.main else { return }
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0.5
+        ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        window.animator().setFrame(screen.visibleFrame, display: true)
+      }
+    }
+    onboarding.onFinished = { [weak app, weak window] in
+      window?.isMovableByWindowBackground = false
+      withAnimation(.slowSmooth) { app?.onboarding = nil }
+      app?.refreshDisplayedTabs(immediately: true)
+    }
   }
 
   /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.

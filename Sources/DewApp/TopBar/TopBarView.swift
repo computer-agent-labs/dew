@@ -292,11 +292,12 @@ struct TitleBarPill: View {
     var b: [TitleButton] = []
     if hoveringButtons { b.append(.reload) }
     if tab.liveState.hasVideo { b.append(.pip) }
+    if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
     b.append(.copyLink)
     return b
   }
 
-  enum TitleButton: Hashable { case reload, pip, copyLink }
+  enum TitleButton: Hashable { case reload, pip, passwords, copyLink }
 
   var body: some View {
     ZStack {
@@ -394,6 +395,9 @@ struct TitleBarPill: View {
         return (tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter",
                 TopBarToolTip("Toggle Picture-in-Picture", shortcut: side ? TopBarShortcut.togglePipSidePage : TopBarShortcut.togglePipMainPage),
                 { app.runtime.browser(for: tab)?.togglePictureInPicture() })
+      case .passwords:
+        return ("key.fill", TopBarToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
+                { app.passwords?.keyButtonAction(tabID: tab.id) })
       case .copyLink:
         return ("link", TopBarToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? TopBarShortcut.copyLinkSidePage : TopBarShortcut.copyLinkMainPage),
                 { copyLink() })
