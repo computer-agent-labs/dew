@@ -62,8 +62,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
             system.env.modals.dismiss()
           }
           try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
-          let saved = try passwords.controller.store.password(host: url.host ?? "", username: "e2e-user")
-          ctx.expectEqual(saved, "e2e-pass-1", "⏎ saved the login under the page's host")
+          try await ctx.waitUntil("⏎ saved the login under the page's host", timeout: 5) {
+            (try? passwords.controller.store.password(host: url.host ?? "", username: "e2e-user")) == "e2e-pass-1"
+          }
         }
 
         try await ctx.step("reload → focus the password field → suggestions") {
@@ -123,7 +124,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             "document.getElementById('u').value === 'e2e-user' && document.getElementById('p').value === 'e2e-pass-1' && window.__result['input.p']",
             timeout: 10)
           ctx.expect(filled.truthy, "username + password filled; the page saw input events")
-          ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "list hidden after the fill")
+          try await ctx.waitUntil("list hidden after the fill", timeout: 5) { passwords.controller.suggestions[tab]?.visible != true }
           await ctx.sleep(0.3)
           ctx.capture(w, "passwords-filled")
         }
@@ -185,13 +186,16 @@ final class CommandTrackSuites: E2ESuiteProvider {
             ctx.expect(!global.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is not in \"Active everywhere\"")
           }
           ctx.expectEqual(model.scope(of: probe.id, in: workspace), .workspace(workspace), "model scope = this workspace")
-          ctx.expect(!model.isPinned(probe.id, in: workspace), "not pinned yet")
-          ctx.expect(!pinnedIconShown(), "no pinned icon in the workspace title row yet")
+          // Observable outcomes are awaited (bounded), never sampled once: renders can lag while the app isn't frontmost.
+          try await ctx.waitUntil("not pinned yet: model + no icon in the workspace title row", timeout: 5) {
+            !model.isPinned(probe.id, in: workspace) && !pinnedIconShown()
+          }
           await ctx.sleep(0.4)
           ctx.capture(w, "extensions-manager")
         }
 
-        /// A real click on a tagged control (API fallback when the app isn't in front).
+        /// A real click on a tagged control, or — when the app isn't in front — the action the control performs. Callers
+        /// then wait (bounded) for the same observable outcome on both paths.
         @MainActor func click(_ id: String, _ fallback: () -> Void) async throws {
           let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(id) on screen")
           if ctx.canUseRealInput(w) {
@@ -221,7 +225,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await f.clearReport("ext.popup")
           try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
           try await ctx.waitUntil("popup docked in the right panel", timeout: 10) { extensions.sidePopupExtensionID == probe.id }
-          ctx.expect(app.rightPanel.showing, "right panel shows the popup")
+          // The panel opens in two steps (content width, then the card 10 ms later): wait for it on both input paths.
+          try await ctx.waitUntil("right panel shows the popup", timeout: 5) { app.rightPanel.showing }
           try await ctx.waitUntil("popup reported", timeout: 20) { await f.report("ext.popup") != .null }
           let r = await f.report("ext.popup")
           ctx.expectEqual(r["cur"].array?.first?["id"].int, pageTabID, "popup's active tab is the page's tab (same id as the content script's sender.tab.id)")
@@ -300,9 +305,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
             system.env.presentLazySearch()
           }
           try await ctx.waitUntil("command bar open", timeout: 3) { c.e2eIsCommandBarOpen }
+          try await ctx.waitUntil("default sections shown", timeout: 5) { !c.e2eCommandBarResults().isEmpty }
           await ctx.sleep(1)
           ctx.capture(w, "command-bar-open")
-          ctx.expect(!c.e2eCommandBarResults().isEmpty, "default sections shown")
         }
 
         try await ctx.step("typed query: ranked results, favicons") {
@@ -314,12 +319,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           try await ctx.waitUntil("results for the query", timeout: 3) { c.e2eCommandBarText == query && !c.e2eCommandBarResults().isEmpty }
           await ctx.sleep(2)   // favicons from the network, then their accent colours
+          try await ctx.waitUntil("history rows match the query", timeout: 5) {
+            c.e2eCommandBarResults().contains { $0.title.lowercased().contains("github") }
+          }
           ctx.capture(w, "command-bar-typed")
-          ctx.expect(c.e2eCommandBarResults().contains { $0.title.lowercased().contains("github") }, "history rows match the query")
         }
 
         if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.dismiss() }
-        _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
         await d.e2eCloseTab(id: tabID)
       }
     }]
