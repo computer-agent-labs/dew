@@ -1247,4 +1247,73 @@ extension SelfTestRunner {
     record("resize.latencyMs", latencies)
     check("resize-\(n)x-reaches-page", failures.isEmpty, failures.isEmpty ? "\(latencies.count) resizes, p50 \(Int(stats(latencies)["p50"] ?? -1)) ms max \(Int(stats(latencies)["max"] ?? -1)) ms" : "\(failures.count) failures: " + failures.prefix(4).joined(separator: " || "))
   }
+  // MARK: gpumem (GPU process footprint per live browser; run with SELFTEST_NO_INPROC_GPU=1)
+
+  func gpuProcessFootprintMB() -> Double {
+    let ps = Process()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-ax", "-o", "pid=,ppid=,command="]
+    let pipe = Pipe()
+    ps.standardOutput = pipe
+    try? ps.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    ps.waitUntilExit()
+    let me = getpid()
+    for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("--type=gpu-process") {
+      let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+      guard parts.count > 2, let pid = Int32(parts[0]), let ppid = Int32(parts[1]), ppid == me else { continue }
+      return Double(E2EProcess.sample(pid)?.footprintBytes ?? 0) / 1_048_576
+    }
+    return -1
+  }
+
+  /// GPU footprint: 1 visible tab; + N background tabs never shown; after showing each once; after idling; with two
+  /// pages visible at once. N = SELFTEST_GPU_N (default 10).
+  func suiteGPUMemory() async {
+    let n = Int(ProcessInfo.processInfo.environment["SELFTEST_GPU_N"] ?? "") ?? 10
+    var steps: [String] = []
+    func mark(_ label: String) {
+      let g = gpuProcessFootprintMB()
+      metrics["gpumem.\(label)MB"] = g
+      steps.append("\(label)=\(Int(g))")
+    }
+    let first = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(first.handle)
+    await sleepSeconds(5)
+    mark("oneVisible")
+    var tabs: [HarnessTab] = []
+    for i in 0..<n { tabs.append(harness.newTab(url: fixture("colors.html?g=\(i)"), select: false)) }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    await sleepSeconds(3)
+    mark("plus\(n)NeverShown")
+    for t in tabs {
+      harness.selectTab(t)
+      _ = await waitPixel(t.handle, x: 200, y: 50, timeout: 3) { _ in true }
+      await sleepSeconds(0.3)
+    }
+    mark("lastShownVisible")
+    harness.selectTab(first)
+    await sleepSeconds(3)
+    mark("allShownThenHidden")
+    await sleepSeconds(15)
+    mark("hiddenAfter15s")
+    // Second visible page in its own window (mini-window).
+    let mini = NSWindow(contentRect: NSRect(x: 240, y: 200, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    mini.isReleasedWhenClosed = false
+    let t2 = tabs[0]
+    t2.handle.view.removeFromSuperview()
+    t2.handle.view.frame = mini.contentView!.bounds
+    mini.contentView!.addSubview(t2.handle.view)
+    mini.orderFront(nil)
+    t2.handle.setVisible(true)
+    await sleepSeconds(3)
+    mark("twoVisible")
+    t2.handle.setVisible(false)
+    mini.orderOut(nil)
+    for t in tabs { t.handle.close(force: true) }
+    await sleepSeconds(4)
+    mark("afterClosingN")
+    let d = DewEngineBootstrap.diagnostics(first.handle)
+    check("gpumem-measured", true, steps.joined(separator: " ") + " ghostFrame=\(d["ghostFrame"] ?? "?")")
+  }
 }
