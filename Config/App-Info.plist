@@ -22,6 +22,7 @@
 	<key>NSLocationUsageDescription</key><string>Websites you visit in Dew can ask for your location.</string>
 	<key>NSLocationWhenInUseUsageDescription</key><string>Websites you visit in Dew can ask for your location.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Websites you visit in Dew can ask to connect to Bluetooth devices.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Websites you visit in Dew can connect to devices on your local network, for example for video calls.</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Websites you visit in Dew can ask to capture system audio while screen sharing.</string>
 	<key>CFBundleURLTypes</key>
 	<array>

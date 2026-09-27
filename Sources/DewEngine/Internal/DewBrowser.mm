@@ -490,6 +490,8 @@ struct PendingPopup {
   BOOL _loggedOversize;
   BOOL _topSampleInFlight;
   NSInteger _fillCorrections;
+  NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
+  double _popupAwaitSinceMs;
   BOOL _fillScheduled;
   NSMutableArray* _fillObservers;
   int _findCount, _findOrdinal;
@@ -765,6 +767,12 @@ struct PendingPopup {
   // window usually doesn't exist yet: claim it when Chrome first shows it (window hooks, see IsOrClaimGhost), with a
   // polling fallback.
   _cefBrowser = browser;
+  [self beginForeignWindowAdoption];
+  [self registerDevToolsObserver];
+  [self runAfterCreate];
+}
+
+- (void)beginForeignWindowAdoption {
   if (!getenv("DEW_ENGINE_NO_EARLY_ADOPT")) {  // kill switch: adopt only by polling (window shown by Chrome first)
     if (Class widgetWindow = NSClassFromString(@"NativeWidgetMacNSWindow")) {
       InstallGhostWindowHooks(widgetWindow);
@@ -772,8 +780,10 @@ struct PendingPopup {
     [PendingForeignAdoptions() addObject:self];
   }
   [self adoptForeignWindowAttempt:0];
-  [self registerDevToolsObserver];
-  [self runAfterCreate];
+}
+
+- (BOOL)isViewsHosted {
+  return _browserView != nullptr;
 }
 
 - (BOOL)claimForeignWindow:(NSWindow*)w {
@@ -783,8 +793,15 @@ struct PendingPopup {
   }
   NSView* handle = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_cefBrowser->GetHost()->GetWindowHandle());
   if (handle.window != w) {
-    return NO;
+    // A popup's Chrome window is created and shown before its WebContents is inserted (CEF AddNewContents), so it
+    // can't be matched by the browser's view yet: take the first new, empty, top-level Chromium widget window.
+    if (!_popupWindowsBefore || [_popupWindowsBefore containsObject:[NSValue valueWithNonretainedObject:w]] ||
+        w.parentWindow || w.isVisible || ![NSStringFromClass(w.class) containsString:@"NativeWidget"] ||
+        FindSubviewOfClass(w.contentView, @"WebContentsViewCocoa", 0) || NowMs() - _popupAwaitSinceMs > 3000) {
+      return NO;
+    }
   }
+  _popupWindowsBefore = nil;
   // Called from inside Chromium's show / activate: make it a ghost now (never key, transparent, ignores the mouse),
   // reparent on the next turn, once Chromium has finished showing (and laying out) the window.
   [PendingForeignAdoptions() removeObject:self];
@@ -1411,6 +1428,30 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self runAfterCreate];
   if (_pendingClose) {
     [self close:_pendingCloseForce];
+    return;
+  }
+  // A popup / new tab opened by a Chrome-created tab (its opener lives in a Chrome window, not a CefBrowserView):
+  // CEF never calls OnPopupBrowserViewCreated for it and shows it in Chrome's default window instead (a visible
+  // raw Chrome window, no sub-page). Adopt that window like a Chrome-created tab and hand the child to
+  // the opener's delegate like any other popup.
+  DewBrowser* opener = self.opener;
+  if (opener && !_browserView && !_ghostWindow && ![opener isViewsHosted]) {
+    Log("browser %ld: popup of Chrome-created browser %ld → adopting its Chrome window", (long)_handleIdentifier,
+        (long)opener.handleIdentifier);
+    NSMutableSet* existing = [NSMutableSet set];
+    for (NSWindow* w in NSApp.windows) {
+      [existing addObject:[NSValue valueWithNonretainedObject:w]];
+    }
+    _popupWindowsBefore = existing;
+    _popupAwaitSinceMs = NowMs();
+    [self beginForeignWindowAdoption];
+    __weak DewBrowser* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      DewBrowser* child = weakSelf;
+      if (child && !child.isClosed) {
+        [opener popupChildReady:child];
+      }
+    });
   }
 }
 

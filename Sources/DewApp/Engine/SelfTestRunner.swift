@@ -36,7 +36,7 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "worlds", "cookies"]
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "worlds", "chrometabs", "cookies"]
   /// Suites that need the network; run only when named explicitly.
   static let networkSuites: [String] = ["webstore"]
   /// M-E4 measurements (metrics only; run explicitly).
@@ -159,6 +159,9 @@ final class SelfTestRunner {
     case "audio": await suiteAudio()
     case "extensions": await suiteExtensions()
     case "worlds": await suiteWorlds()
+    case "hostloop": await suiteHostLoop()
+    case "chrometabs": await suiteChromeTabs()
+    case "chrometabs-multi": await suiteChromeTabsMulti()
     case "webstore": await suiteWebStore()
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()
@@ -221,7 +224,8 @@ final class SelfTestRunner {
   func layerBackedHostChecks() async {
     // "layer-backed" = the E2E runner's window (view added before the window is shown); the two extra modes split
     // that into "added before show" vs "layer-backed" to locate the fault.
-    for mode in ["layer-backed", "swiftui", "plain-before-show", "layer-backed-after-show", "layer-backed-e2e"] {
+    // "swiftui-late-attach": SwiftUI puts the host view into the (visible) window only after the page has loaded.
+    for mode in ["layer-backed", "swiftui", "swiftui-late-attach", "plain-before-show", "layer-backed-after-show", "layer-backed-e2e"] {
       let e2eLike = mode == "layer-backed-e2e"
       let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: e2eLike ? 1100 : 700, height: e2eLike ? 760 : 460),
                        styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
@@ -232,8 +236,11 @@ final class SelfTestRunner {
       let probe = HarnessProbeDelegate()
       handle.delegate = probe
       var addAfterShow: (() -> Void)?
+      var attachAfterLoad: (() -> Void)?
       if mode == "swiftui" {
         w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view))
+      } else if mode == "swiftui-late-attach" {
+        attachAfterLoad = { w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view)) }
       } else {
         let container = NSView(frame: NSRect(origin: .zero, size: w.contentLayoutRect.size))
         if mode.hasPrefix("layer-backed") {
@@ -256,6 +263,10 @@ final class SelfTestRunner {
       handle.activate()
       handle.load(fixture("basic.html"))
       var loaded = await waitLoaded(handle)
+      if let attachAfterLoad {
+        await sleepSeconds(0.2)
+        attachAfterLoad()
+      }
       if e2eLike {  // E2E render test: a second page, then the resize
         _ = await waitPixel(handle, x: 40, y: 40, timeout: 3) { self.isBlue($0) }
         handle.load(fixture("basic2.html"))

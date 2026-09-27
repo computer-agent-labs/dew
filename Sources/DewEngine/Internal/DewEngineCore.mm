@@ -2,6 +2,7 @@
 #import "DewInternal.h"
 #import "DewClient.h"
 
+#import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <libproc.h>
 #include <sys/resource.h>
@@ -65,6 +66,39 @@ namespace {
 
 CefScopedLibraryLoader* g_library_loader = nullptr;
 
+// Uninstalling any extension makes Chromium's AppShortcutManager delete the extension's (nonexistent)
+// app shims, which creates ~/Applications/Chromium Apps.localized and sets its folder icon through IconServices (a
+// simulated-fault report per uninstall). There is no switch for it; at least never let Chromium set that icon.
+void InstallAppsFolderIconGuard() {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    SEL sel = @selector(setIcon:forFile:options:);
+    Method m = class_getInstanceMethod(NSWorkspace.class, sel);
+    if (!m) {
+      return;
+    }
+    IMP original = method_getImplementation(m);
+    IMP replacement = imp_implementationWithBlock(^BOOL(NSWorkspace* ws, NSImage* image, NSString* path,
+                                                        NSWorkspaceIconCreationOptions options) {
+      if ([path.lastPathComponent hasSuffix:@"Apps.localized"]) {
+        dew::Log("not setting Chromium's apps-folder icon on %s", path.UTF8String);
+        return NO;
+      }
+      return ((BOOL(*)(id, SEL, NSImage*, NSString*, NSWorkspaceIconCreationOptions))original)(ws, sel, image, path,
+                                                                                              options);
+    });
+    method_setImplementation(m, replacement);
+  });
+}
+
+// Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
+NSArray<NSString*>* ChromiumPatches() {
+  NSString* path = [NSBundle.mainBundle.privateFrameworksPath
+      stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
+  id v = [NSBundle bundleWithPath:path].infoDictionary[@"DewChromiumPatches"];
+  return [v isKindOfClass:NSArray.class] ? v : @[];
+}
+
 // Browser-process CefApp.
 class App : public CefApp, public CefBrowserProcessHandler {
  public:
@@ -99,6 +133,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // HTTP auth goes to CefRequestHandler::GetAuthCredentials (→ app prompt) instead of Chrome's login dialog.
     command_line->AppendSwitch("disable-chrome-login-prompt");
     command_line->AppendSwitch("no-first-run");
+    // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored
+    // by a stock framework). Every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
+    command_line->AppendSwitch("single-tab-browser-windows");
     command_line->AppendSwitch("no-default-browser-check");
     if (settings_.unpackedExtensions.count) {
       NSMutableArray* paths = [NSMutableArray array];
@@ -338,6 +375,10 @@ static DewEngineCore* g_engine = nil;
     dew::Log("file descriptor limit %llu -> %llu", (unsigned long long)before, (unsigned long long)rl.rlim_cur);
   }
 
+  dew::InstallAppsFolderIconGuard();
+  NSArray* patches = dew::ChromiumPatches();
+  dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String
+                                                                      : "none (stock CEF: a second Chrome-created tab can crash)");
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
@@ -972,6 +1013,7 @@ static NSInteger DewFileDescriptorLimit() {
   NSInteger ghosts = DewGhostWindowCount();
   return @{
     @"browsers" : @(_browsers.count),
+    @"chromiumPatches" : dew::ChromiumPatches(),
     @"ghostWindows" : @(ghosts),
     @"appWindows" : @(NSApp.windows.count),
     @"pumpWorkCount" : @(dew::PumpWorkCount()),
