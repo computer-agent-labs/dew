@@ -416,6 +416,7 @@ struct PendingPopup {
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
+  BOOL _topSampleInFlight;
   int _findCount, _findOrdinal;
   BOOL _findIsNext, _findForward, _findFinalDelivered;
   NSString* _findText;
@@ -1737,7 +1738,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
+  // The first frame of the new page may not be on the surface yet at 0.25 s: sample again once it has painted.
+  // (A rendered-strip fallback, fromSurface:false, hit a CHECK in CefDevToolsController with DevTools open.)
   [self scheduleTopColorSample:0.25];
+  [self scheduleTopColorSample:1.2];
   if (_webContentsView.superview != _container || _compositorView.superview != _container) {
     [self tryReparent];
   }
@@ -1994,18 +1998,26 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColor {
-  if (!_cefBrowser || !_active || !_ghostVisible || _closed) {
+  [self sampleTopColorFromSurface:YES];
+}
+
+- (void)sampleTopColorFromSurface:(BOOL)fromSurface {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed || _topSampleInFlight) {
     return;
   }
+  _topSampleInFlight = YES;  // one screenshot at a time per browser
   NSSize size = _hostView.bounds.size;
   NSString* params = [NSString
-      stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
-                       (int)MAX(8, size.width)];
+      stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":%@,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
+                       fromSurface ? @"true" : @"false", (int)MAX(8, size.width)];
   __weak DewBrowser* weakSelf = self;
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
                    completion:^(NSString* json, NSString* error) {
                      DewBrowser* s = weakSelf;
+                     if (s) {
+                       s->_topSampleInFlight = NO;
+                     }
                      if (!s || !json) {
                        return;
                      }
@@ -2015,6 +2027,9 @@ static NSColor* ParseCSSColor(NSString* s) {
                      NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
                      NSBitmapImageRep* rep = png.length ? [NSBitmapImageRep imageRepWithData:png] : nil;
                      NSColor* c = [DewBrowser dominantColorIn:rep];
+                     if (!c && rep) {
+                       return;  // surface not painted yet: keep the previous value; a later sample retries
+                     }
                      if (![c isEqual:s->_pageTopColor]) {
                        s->_pageTopColor = c;
                        [s notify:DewStateFieldColors];
@@ -2026,12 +2041,25 @@ static NSColor* ParseCSSColor(NSString* s) {
   if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
     return nil;
   }
+  // CDP screenshots carry the display's colour space (Display P3 here): #ffcc00 read raw as (249, 207, 69).
+  // Sample in sRGB, the space CSS colours and Dew themes use.
+  if (rep.colorSpace && ![rep.colorSpace isEqual:NSColorSpace.sRGBColorSpace]) {
+    NSBitmapImageRep* srgb = [rep bitmapImageRepByConvertingToColorSpace:NSColorSpace.sRGBColorSpace
+                                                         renderingIntent:NSColorRenderingIntentDefault];
+    if (srgb) {
+      rep = srgb;
+    }
+  }
   std::map<uint32_t, int> hist;
   int total = 0;
   for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
     for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
       NSUInteger p[4] = {0, 0, 0, 255};
       [rep getPixel:p atX:x y:y];
+      if (rep.hasAlpha && p[3] < 128) {
+        total++;  // not painted yet: counts against dominance, never as a colour
+        continue;
+      }
       // Quantise to 5-level tolerance like WebKit's "max difference 5".
       uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
       hist[key]++;
@@ -2509,6 +2537,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 static NSData* DewPNGData(NSData* data);
 static id DewFindAcceptButton(NSWindow* dialog);
 static BOOL DewAXPress(id node);
+static NSString* DewAXString(id node, NSString* attribute);
 
 - (void)webStoreInstallRequested:(NSString*)json {
   NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -2596,6 +2625,7 @@ static NSData* DewPNGData(NSData* data) {
   __weak DewBrowser* weakSelf = self;
   __block NSWindow* dialog = nil;
   __block NSDate* seenAt = nil;
+  __block int loggedButton = 0;
   __block NSWindow* previousKey = NSApp.keyWindow;
   __block void (^tick)(void);
   void (^finish)(BOOL) = ^(BOOL accepted) {
@@ -2629,7 +2659,9 @@ static NSData* DewPNGData(NSData* data) {
               parent ? NSStringFromClass(parent.class).UTF8String : "none", NSStringFromRect(w.frame).UTF8String);
           dialog = w;
           seenAt = [NSDate date];
-          dialog.alphaValue = 0;
+          // Nearly invisible but not fully transparent: Chrome ignores presses on dialogs it considers occluded or
+          // shown less than a double-click interval ago (InputEventActivationProtector).
+          dialog.alphaValue = 0.02;
           break;
         }
       }
@@ -2640,10 +2672,14 @@ static NSData* DewPNGData(NSData* data) {
       if (!dialog.isKeyWindow) {
         [dialog makeKeyWindow];
       }
-      if (-seenAt.timeIntervalSinceNow > 0.3) {
+      if (-seenAt.timeIntervalSinceNow > 0.65) {
         id button = DewFindAcceptButton(dialog);
-        if (button) {
-          DewAXPress(button);
+        BOOL pressed = button ? DewAXPress(button) : NO;
+        if (!loggedButton || (pressed && loggedButton == 1)) {
+          loggedButton = pressed ? 2 : 1;
+          Log("chrome dialog: key=%d accept button=%s pressed=%d", dialog.isKeyWindow,
+              [(DewAXString(button, NSAccessibilityTitleAttribute) ?: DewAXString(button, NSAccessibilityDescriptionAttribute) ?: @"(none)") UTF8String],
+              pressed);
         }
       }
     }
@@ -2694,16 +2730,15 @@ static NSString* DewAXString(id node, NSString* attribute) {
 
 static BOOL DewAXPress(id node) {
   @try {
-    NSNumber* enabled = DewAXAttribute(node, NSAccessibilityEnabledAttribute);
-    if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) {
-      return NO;
+    if ([node respondsToSelector:@selector(isAccessibilityEnabled)] && ![node isAccessibilityEnabled]) {
+      return NO;  // e.g. Chrome's install button during its anti-clickjacking delay
+    }
+    if ([node respondsToSelector:@selector(accessibilityPerformPress)]) {
+      return [node accessibilityPerformPress];
     }
     if ([node respondsToSelector:@selector(accessibilityPerformAction:)]) {
       [node accessibilityPerformAction:NSAccessibilityPressAction];
       return YES;
-    }
-    if ([node respondsToSelector:@selector(accessibilityPerformPress)]) {
-      return [node accessibilityPerformPress];
     }
   } @catch (NSException*) {
   }

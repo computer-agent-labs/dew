@@ -554,8 +554,9 @@ static DewEngineCore* g_engine = nil;
 // with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
 // install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
 static NSString* const kWebStoreInterceptScript =
-    @"(() => { const wp = window.chrome && chrome.webstorePrivate;"
-     "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function' || wp.beginInstallWithManifest3.__dew) return;"
+    @"(() => { let tries = 0; const install = () => { const wp = window.chrome && chrome.webstorePrivate;"
+     "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function') { if (++tries < 400) setTimeout(install, 25); return; }"
+     "if (wp.beginInstallWithManifest3.__dew) return;"
      "const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map();"
      "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
      "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
@@ -572,7 +573,7 @@ static NSString* const kWebStoreInterceptScript =
      "      icon: details.iconUrl || '', permissions: perms })); }); };"
      "wrapped.__dew = true; try { wp.beginInstallWithManifest3 = wrapped; } catch (e) {}"
      "if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }"
-     "})();";
+     "}; install(); })();";
 
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame {
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
@@ -588,7 +589,7 @@ static NSString* const kWebStoreInterceptScript =
     CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
     d->SetString("name", "dew-webstore");
     d->SetString("source", dew::ToStd(kWebStoreInterceptScript));
-    d->SetBool("start", false);
+    d->SetBool("start", true);  // before the store's own scripts; waits for the webstorePrivate binding
     d->SetBool("allFrames", false);
     CefRefPtr<CefListValue> matches = CefListValue::Create();
     matches->SetString(0, "https://chromewebstore.google.com/*");

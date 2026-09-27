@@ -50,7 +50,7 @@ final class SelfTestRunner {
     let started = Date()
     // Environment preconditions.
     _ = await waitUntil(5) { NSApp.isActive && self.harness.window.isKeyWindow }
-    notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow)")
+    notes.append("appActive=\(NSApp.isActive) hostKey=\(harness.window.isKeyWindow) macOSMediaPermissions=\(DewEngineBootstrap.systemMediaPermissions())")
     let names = suite == "all" ? Self.suites : suite.split(separator: ",").map(String.init)
     try? FileManager.default.removeItem(at: output.appendingPathComponent("engine-selftest-progress.log"))
     try? "\(ProcessInfo.processInfo.processIdentifier)".write(to: output.appendingPathComponent("app.pid"), atomically: true, encoding: .utf8)
@@ -163,6 +163,7 @@ final class SelfTestRunner {
     case "cookies": await suiteCookies()
     case "perf": await suitePerf()
     case "stress": await suiteStress()
+    case "memory": await suiteMemory()
     default:
       checks.append(Check(suite: name, name: "unknown-suite", status: "skip", detail: "no suite named \(name)", ms: 0))
     }
@@ -216,9 +217,11 @@ final class SelfTestRunner {
   func layerBackedHostChecks() async {
     // "layer-backed" = the E2E runner's window (view added before the window is shown); the two extra modes split
     // that into "added before show" vs "layer-backed" to locate the fault.
-    for mode in ["layer-backed", "swiftui", "plain-before-show", "layer-backed-after-show"] {
-      let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: 700, height: 460), styleMask: [.titled, .closable, .resizable],
-                       backing: .buffered, defer: false)
+    for mode in ["layer-backed", "swiftui", "plain-before-show", "layer-backed-after-show", "layer-backed-e2e"] {
+      let e2eLike = mode == "layer-backed-e2e"
+      let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: e2eLike ? 1100 : 700, height: e2eLike ? 760 : 460),
+                       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+      if e2eLike { w.collectionBehavior.insert(.fullScreenPrimary); w.center() }
       w.isReleasedWhenClosed = false
       w.title = "Self-test \(mode) host"
       let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
@@ -228,7 +231,7 @@ final class SelfTestRunner {
       if mode == "swiftui" {
         w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view))
       } else {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 460))
+        let container = NSView(frame: NSRect(origin: .zero, size: w.contentLayoutRect.size))
         if mode.hasPrefix("layer-backed") {
           container.wantsLayer = true
           container.layer?.backgroundColor = NSColor(white: 0.85, alpha: 1).cgColor
@@ -248,7 +251,14 @@ final class SelfTestRunner {
       handle.setVisible(true)
       handle.activate()
       handle.load(fixture("basic.html"))
-      let loaded = await waitLoaded(handle)
+      var loaded = await waitLoaded(handle)
+      if e2eLike {  // E2E render test: a second page, then the resize
+        _ = await waitPixel(handle, x: 40, y: 40, timeout: 3) { self.isBlue($0) }
+        handle.load(fixture("basic2.html"))
+        _ = await waitLoaded(handle)
+        handle.load(fixture("basic.html"))
+        loaded = await waitLoaded(handle)
+      }
       let paint = await waitPixel(handle, x: 40, y: 40, timeout: 6) { self.isBlue($0) }
       let d = DewEngineBootstrap.diagnostics(handle)
       _ = capture("host-\(mode)", window: w)
@@ -262,10 +272,11 @@ final class SelfTestRunner {
       check("host-\(mode)-renders", loaded && paint != nil,
             "loaded=\(loaded) paint=\(paint.map { "\(Int($0)) ms" } ?? "none") reparented=\(d["reparented"] ?? "?") ghostVisible=\(d["ghostWindowVisible"] ?? "?") view=\(handle.view.frame) window=\(handle.view.window?.title ?? "nil")")
       let w0 = Double(await eval(handle, "innerWidth") ?? "") ?? 0
-      w.setContentSize(NSSize(width: 520, height: 400))
+      w.setContentSize(e2eLike ? NSSize(width: 820, height: 600) : NSSize(width: 520, height: 400))
       let resized = await evalWait(handle, "innerWidth < \(Int(w0) - 100)", equals: "true", timeout: 4) == "true"
       let w1 = await eval(handle, "innerWidth") ?? "nil"
-      check("host-\(mode)-resize", resized, "innerWidth before=\(Int(w0)) after=\(w1)")
+      let dr = DewEngineBootstrap.diagnostics(handle)
+      check("host-\(mode)-resize", resized, "innerWidth before=\(Int(w0)) after=\(w1) ghostFrame=\(dr["ghostFrame"] ?? "?") hostScreenFrame=\(dr["hostScreenFrame"] ?? "?") view=\(handle.view.frame.size)")
       handle.close(force: true)
       w.orderOut(nil)
       w.close()

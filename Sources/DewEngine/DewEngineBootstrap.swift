@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import DewCore
 
 /// Options for starting the Chromium engine.
@@ -61,7 +62,26 @@ public enum DewEngineBootstrap {
       core.shutdown()
       return nil
     }
+    CEFMediaCaptureRequest.usesFakeDevices = options.extraSwitches["use-fake-device-for-media-stream"] != nil
     return CEFBrowserEngine(core: core)
+  }
+
+  /// Why the engine last refused a capture kind on macOS-permission grounds in automation (nil if never).
+  @MainActor public static var lastSystemMediaDenial: String? { CEFMediaCaptureRequest.lastSystemMediaDenial }
+
+  /// macOS privacy status for the app's microphone / camera ("authorized", "denied", "notDetermined", "restricted").
+  @MainActor public static func systemMediaPermissions() -> [String: String] {
+    func name(_ s: AVAuthorizationStatus) -> String {
+      switch s {
+      case .authorized: return "authorized"
+      case .denied: return "denied"
+      case .restricted: return "restricted"
+      case .notDetermined: return "notDetermined"
+      @unknown default: return "unknown"
+      }
+    }
+    return ["microphone": name(AVCaptureDevice.authorizationStatus(for: .audio)),
+            "camera": name(AVCaptureDevice.authorizationStatus(for: .video))]
   }
 
   /// Synchronous engine teardown for `applicationWillTerminate` (closes browsers, CefShutdown).
@@ -110,6 +130,15 @@ public enum DewEngineBootstrap {
       if !devtools, b.url?.scheme == "file" { b.showDevTools(); devtools = true }
     }
     return out
+  }
+
+  /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.
+  @MainActor public static func evaluateInPage(_ engine: any BrowserEngine, host: String, script: String) async -> String? {
+    guard let e = engine as? CEFBrowserEngine,
+          let b = e.core.allBrowsers().first(where: { !$0.isInternal && !$0.isClosed && $0.url?.host == host }) else { return nil }
+    return await withCheckedContinuation { c in
+      b.evaluateJavaScript(script, userGesture: true) { json, err in c.resume(returning: json ?? "err:\(err ?? "?")") }
+    }
   }
 
   /// The engine's hidden ghost windows (tests: a ghost must never become key).

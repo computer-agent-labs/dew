@@ -1,0 +1,7 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Title 0</title></head>
+<body><h1>Title changes every 300 ms (5×)</h1>
+<script>
+let i = 0;
+const iv = setInterval(function () { i++; document.title = 'Title ' + i; if (i >= 5) clearInterval(iv); }, 300);
+</script></body></html>

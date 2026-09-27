@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Web Audio</title></head>
+<body><button id="go">tone</button>
+<script>
+window.startOsc = () => { const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain();
+  g.gain.value = 0.2; o.connect(g); g.connect(ctx.destination); o.start(); window.osc = o; window.actx = ctx; return ctx.resume().then(() => ctx.state); };
+window.stopOsc = () => { window.osc && window.osc.stop(); return true; };
+document.getElementById('go').onclick = () => startOsc();
+</script></body></html>

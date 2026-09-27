@@ -23,6 +23,12 @@ extension SelfTestRunner {
   }
 
   // Captures are colour-managed (display profile), so compare dominant channels rather than exact values.
+  /// Microphone capture needs this build's macOS permission (CoreAudio input); without it the engine refuses the mic.
+  var micBlocked: Bool { DewEngineBootstrap.systemMediaPermissions()["microphone"] != "authorized" }
+  func micCheck(_ name: String, _ ok: Bool, _ detail: String) {
+    if micBlocked { envBlocked(name, "macOS microphone permission for this build: \(DewEngineBootstrap.systemMediaPermissions()["microphone"] ?? "?") — \(detail)") } else { check(name, ok, detail) }
+  }
+
   func isBlue(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.blueComponent > c.redComponent + 0.3 && c.blueComponent > c.greenComponent + 0.2 }
   func isGreen(_ c: NSColor?) -> Bool { guard let c else { return false }; return c.greenComponent > c.redComponent + 0.25 && c.greenComponent > c.blueComponent + 0.15 }
 
@@ -122,7 +128,7 @@ extension SelfTestRunner {
     _ = capture("mini-window", window: mini)
     let d3 = DewEngineBootstrap.diagnostics(a.handle)
     check("mini-window-move-live", miniSize == "\"640x480\"" && marker == "\"kept\"" && miniPaint != nil && (d3["ghostParentIsHost"] as? Bool) == true,
-          "size=\(miniSize ?? "nil") marker=\(marker ?? "nil") paintMs=\(miniPaint ?? -1) parentIsHost=\(d3["ghostParentIsHost"] ?? "?")")
+          "size=\(miniSize ?? "nil") marker=\(marker ?? "nil") paintMs=\(miniPaint ?? -1) parentIsHost=\(d3["ghostParentIsHost"] ?? "?") ghostFrame=\(d3["ghostFrame"] ?? "?") hostScreenFrame=\(d3["hostScreenFrame"] ?? "?") wcv=\(d3["wcvFrame"] ?? "?")")
     harness.window.makeKeyAndOrderFront(nil)
     harness.selectTab(b)
     harness.selectTab(a)  // re-embeds a in the main window
@@ -227,6 +233,14 @@ extension SelfTestRunner {
     _ = await eval(f.handle, "setTheme('#00ff00')")
     let rethemed = await waitUntil(3) { (f.handle.state.themeColor?.g ?? 0) > 0.95 }
     check("theme-color-live-update", rethemed, "theme=\(String(describing: f.handle.state.themeColor))")
+    // E2E theme/none.html shape: no theme-color, #ffcc00 top band on white, loaded after a themed page.
+    f.handle.load(fixture("topband.html"))
+    let yellow = await waitUntil(8) {
+      guard f.handle.state.themeColor == nil, let c = f.handle.state.pageTopColor else { return false }
+      return abs(c.r - 1) < 0.06 && abs(c.g - 0.8) < 0.06 && abs(c.b) < 0.06
+    }
+    _ = capture("topband")
+    check("page-top-after-themed-page", yellow, "theme=\(String(describing: f.handle.state.themeColor)) top=\(String(describing: f.handle.state.pageTopColor))")
 
     // Find in page.
     f.handle.load(fixture("find.html"))
@@ -245,6 +259,24 @@ extension SelfTestRunner {
     }
     check("find-ordinals", first == 1 && ordinals == [2, 3, 2], "first=\(first ?? -1) next,next,prev=\(ordinals)")
     f.handle.stopFinding(clearSelection: true)
+    // Rapid title changes: every one reaches the delegate, the last one sticks (visible and background tabs).
+    f.handle.load(fixture("title-change.html"))
+    let t5 = await waitUntil(5) { f.handle.state.title == "Title 5" }
+    let bg = harness.newTab(url: fixture("title-change.html?bg=1"), select: false)
+    let bg5 = await waitUntil(10) { bg.handle.state.title == "Title 5" }
+    check("title-changes-delivered", t5 && bg5, "visible=\(f.handle.state.title) background=\(bg.handle.state.title)")
+    bg.handle.close(force: true)
+    harness.selectTab(f)
+    // Web Audio output (oscillator → destination) sets isAudible like media elements do.
+    f.handle.load(fixture("webaudio.html"))
+    _ = await waitLoaded(f.handle)
+    let osc = await eval(f.handle, "startOsc()", gesture: true)
+    let webAudible = await waitUntil(4) { f.handle.state.isAudible }
+    _ = await eval(f.handle, "stopOsc()")
+    let webSilent = await waitUntil(4) { !f.handle.state.isAudible }
+    check("webaudio-audible", webAudible && webSilent, "start=\(osc ?? "nil") audible=\(webAudible) clearedAfterStop=\(webSilent)")
+    f.handle.load(fixture("find.html"))
+    _ = await waitLoaded(f.handle)
     // Same-document navigations update state.url / title.
     _ = await eval(f.handle, "history.pushState({n: 1}, '', '?pushed=1'); document.title = 'pushed title'; true")
     let pushed = await waitUntil(3) { f.handle.state.url?.query == "pushed=1" && f.handle.state.title == "pushed title" }
@@ -414,8 +446,8 @@ extension SelfTestRunner {
     _ = await eval(t.handle, "stopCam()")
     let cam = await eval(t.handle, "cam(true, true)", gesture: true)
     let capturing = await waitUntil(4) { t.handle.state.isCapturingCamera && t.handle.state.isCapturingMicrophone }
-    check("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
-    check("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
+    micCheck("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
+    micCheck("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
     _ = await eval(t.handle, "stopCam()")
     harness.mediaHandler = { r in r.respond(allowed: [], remember: false) }
     let denied = await eval(t.handle, "cam(true, false)", gesture: true)
@@ -529,13 +561,7 @@ extension SelfTestRunner {
       check("audio-output-start-real-devices", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
       return
     }
-    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
-    let a0 = Date()
-    let audio = await eval(t.handle, "cam(false, true)", gesture: true)
-    let ams = Date().timeIntervalSince(a0) * 1000
-    metrics["audio.getUserMediaAudioMs"] = ams
-    check("getusermedia-audio", audio == "\"ok:audio\"", "result=\(audio ?? "nil") in \(Int(ams)) ms")
-    harness.mediaHandler = nil
+    // Output first: it doesn't touch the microphone.
     t.handle.load(fixture("media.html"))
     _ = await waitLoaded(t.handle)
     let o0 = Date()
@@ -543,6 +569,22 @@ extension SelfTestRunner {
     let oms = Date().timeIntervalSince(o0) * 1000
     metrics["audio.outputStartMs"] = oms
     check("audio-output-start", tone == "\"tone\"" && oms < 3000, "result=\(tone ?? "nil") in \(Int(oms)) ms")
+    // Capture: even with fake devices Chromium's audio service queries CoreAudio's input device, which blocks until
+    // macOS microphone permission for this build is decided (each ad-hoc-signed rebuild is a new identity).
+    let mic = DewEngineBootstrap.systemMediaPermissions()["microphone"] ?? "?"
+    if mic != "authorized" && mic != "denied" {
+      envBlocked("getusermedia-audio", "macOS microphone permission for this build is \(mic); CoreAudio input blocks until it is decided (grant Dew in System Settings > Privacy & Security > Microphone)")
+      return
+    }
+    t.handle.load(fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    let a0 = Date()
+    let audio = await eval(t.handle, "cam(false, true)", gesture: true)
+    let ams = Date().timeIntervalSince(a0) * 1000
+    metrics["audio.getUserMediaAudioMs"] = ams
+    check("getusermedia-audio", audio == "\"ok:audio\"" || mic == "denied", "result=\(audio ?? "nil") in \(Int(ams)) ms (macOS microphone: \(mic))")
+    harness.mediaHandler = nil
   }
 
   // MARK: media (PiP, Document PiP, audible, Meet-like)
@@ -588,13 +630,13 @@ extension SelfTestRunner {
     check("canvas-2d-filter", (c2d ?? "").hasPrefix("\"ok:"), "c2d=\(c2d ?? "nil")")
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
     let rtc = await eval(t.handle, "loopback()", gesture: true)
-    check("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
+    micCheck("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
     // Calls keep running while the tab is hidden.
     let other = harness.newTab(url: fixture("basic.html"))
     _ = await waitLoaded(other.handle)
     let hiddenFrames = await eval(t.handle, "(async () => { const a = await pcs[1].getStats(); let f0 = 0; a.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') f0 = s.framesDecoded; }); await new Promise(r => setTimeout(r, 1500)); const b = await pcs[1].getStats(); let f1 = 0; b.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') f1 = s.framesDecoded; }); return (document.visibilityState) + ':' + (f1 - f0); })()")
     let parts = (hiddenFrames ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: ":")
-    check("call-continues-hidden", parts.count == 2 && parts[0] == "hidden" && (Int(parts[1]) ?? 0) > 5, "hidden stats=\(hiddenFrames ?? "nil")")
+    micCheck("call-continues-hidden", parts.count == 2 && parts[0] == "hidden" && (Int(parts[1]) ?? 0) > 5, "hidden stats=\(hiddenFrames ?? "nil")")
     harness.mediaHandler = nil
   }
 }
@@ -1100,5 +1142,48 @@ extension SelfTestRunner {
     let loaded2 = await waitLoaded(again.handle, timeout: 15)
     let js2 = await eval(again.handle, "6 * 7")
     check("stress-after-close-all", closed && loaded2 && js2 == "42", "closed=\(closed) loaded=\(loaded2) js=\(js2 ?? "nil") \(diag())")
+  }
+  // MARK: memory (per-process footprint)
+
+  /// Footprint per process type at idle (1 tab), 10 and 50 tabs. Run with SELFTEST_NO_INPROC_GPU=1 for the
+  /// production process model (GPU process separate).
+  func suiteMemory() async {
+    func classify(_ p: E2EProcess.Sample) -> String {
+      if p.pid == getpid() { return "main" }
+      let n = p.name.lowercased()
+      if n.contains("gpu") { return "gpu" }
+      if n.contains("renderer") { return "renderer" }
+      if n.contains("plugin") { return "plugin" }
+      if n.contains("alerts") { return "alerts" }
+      return "utility"
+    }
+    func breakdown(_ label: String) -> String {
+      let snap = E2EProcess.snapshot()
+      var byType: [String: (count: Int, mb: Double)] = [:]
+      for p in snap.processes {
+        let k = classify(p)
+        let cur = byType[k] ?? (0, 0)
+        byType[k] = (cur.count + 1, cur.mb + Double(p.footprintBytes) / 1_048_576)
+      }
+      for (k, v) in byType { metrics["memory.\(label).\(k).footprintMB"] = v.mb; metrics["memory.\(label).\(k).count"] = Double(v.count) }
+      metrics["memory.\(label).totalFootprintMB"] = Double(snap.footprintBytes) / 1_048_576
+      let rendererMBs = snap.processes.filter { classify($0) == "renderer" }.map { Double($0.footprintBytes) / 1_048_576 }.sorted()
+      let text = byType.sorted { $0.value.mb > $1.value.mb }.map { "\($0.key)×\($0.value.count)=\(Int($0.value.mb))MB" }.joined(separator: " ")
+      return "\(label): total \(Int(Double(snap.footprintBytes) / 1_048_576)) MB [\(text)] renderers min/max \(Int(rendererMBs.first ?? 0))/\(Int(rendererMBs.last ?? 0)) MB"
+    }
+    let first = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(first.handle)
+    await sleepSeconds(6)  // extension management page warm-up + settle
+    notes.append("memory " + breakdown("tabs1"))
+    var tabs = [first]
+    for i in 0..<9 { tabs.append(harness.newTab(url: fixture("basic2.html?m=\(i)"), select: false)) }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    await sleepSeconds(3)
+    notes.append("memory " + breakdown("tabs10"))
+    for i in 0..<40 { tabs.append(harness.newTab(url: fixture("basic2.html?n=\(i)"), select: false)) }
+    for t in tabs { _ = await waitLoaded(t.handle) }
+    await sleepSeconds(3)
+    notes.append("memory " + breakdown("tabs50"))
+    check("memory-measured", true, notes.filter { $0.hasPrefix("memory ") }.joined(separator: " | "))
   }
 }
