@@ -417,6 +417,9 @@ struct PendingPopup {
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
   BOOL _topSampleInFlight;
+  NSInteger _fillCorrections;
+  BOOL _fillScheduled;
+  NSMutableArray* _fillObservers;
   int _findCount, _findOrdinal;
   BOOL _findIsNext, _findForward, _findFinalDelivered;
   NSString* _findText;
@@ -1021,11 +1024,14 @@ struct PendingPopup {
     _container.frame = containerFrame;
   }
   if (NSEqualRects(frameInScreen, _lastGhostFrame) && NSEqualRects(_ghostNSWindow.frame, frameInScreen)) {
+    [self scheduleContentFill];
     return;
   }
   _lastGhostFrame = frameInScreen;
   NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
   [_ghostNSWindow setFrame:windowFrame display:NO];
+  [self enforceContentFill];
+  [self scheduleContentFill];
 }
 
 - (void)hostViewGeometryChanged {
@@ -1103,7 +1109,74 @@ struct PendingPopup {
   [self instrumentRenderWidgetView];
 }
 
+// Root cause of "the host resized but the page kept its old size" (E2E render, mini-window move):
+// after the reparented WebContentsViewCocoa is resized, its RenderWidgetHostViewCocoa can keep the previous size
+// (measured: wcv 1100x760, RWHV {{0,58},{1184,702}}) — Chromium sizes the RWHV from its own model of the contents
+// bounds, which can be applied before/after our geometry change in either order. The page size follows the RWHV,
+// so it stayed stale until the next resize. We own the reparented wcv: its RWHV always fills it (except for
+// auto-resizing extension popups, whose size Chromium picks). Checked after every geometry change and whenever
+// either view's frame changes (coalesced to the next run-loop turn).
+- (void)enforceContentFill {
+  if (_closed || _autoResize || !_webContentsView) {
+    return;
+  }
+  NSRect bounds = _webContentsView.bounds;
+  for (NSView* sub in _webContentsView.subviews) {
+    if ([NSStringFromClass(sub.class) isEqualToString:@"RenderWidgetHostViewCocoa"] && !NSEqualRects(sub.frame, bounds)) {
+      _fillCorrections++;
+      if (_fillCorrections <= 3 || _fillCorrections % 50 == 0) {
+        Log("browser %ld: RWHV %s != web contents %s; resizing (correction %ld)", (long)_handleIdentifier,
+            NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(bounds).UTF8String, (long)_fillCorrections);
+      }
+      sub.frame = bounds;
+    }
+  }
+}
+
+- (void)scheduleContentFill {
+  if (_fillScheduled) {
+    return;
+  }
+  _fillScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+    DewBrowser* s = weakSelf;
+    if (s) {
+      s->_fillScheduled = NO;
+      [s enforceContentFill];
+    }
+  });
+  CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+- (void)observeContentFrames {
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  for (id o in _fillObservers) {
+    [nc removeObserver:o];
+  }
+  _fillObservers = [NSMutableArray array];
+  __weak DewBrowser* weakSelf = self;
+  NSMutableArray* views = [NSMutableArray array];
+  if (_webContentsView) {
+    [views addObject:_webContentsView];
+  }
+  if (NSView* rwhv = [self renderWidgetView]) {
+    [views addObject:rwhv];
+  }
+  for (NSView* v in views) {
+    v.postsFrameChangedNotifications = YES;
+    [_fillObservers addObject:[nc addObserverForName:NSViewFrameDidChangeNotification
+                                              object:v
+                                               queue:nil
+                                          usingBlock:^(NSNotification*) {
+                                            [weakSelf scheduleContentFill];
+                                          }]];
+  }
+}
+
 - (void)instrumentRenderWidgetView {
+  [self observeContentFrames];
+  [self scheduleContentFill];
   NSView* rwhv = [self renderWidgetView];
   if (!rwhv) {
     return;
@@ -1272,6 +1345,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [NSNotificationCenter.defaultCenter removeObserver:o];
   }
   _hostOcclusionObserver = nil;
+  for (id o in _fillObservers) {
+    [NSNotificationCenter.defaultCenter removeObserver:o];
+  }
+  _fillObservers = nil;
   [self detachGhostFromParent];
   [_compositorView removeFromSuperview];
   [_webContentsView removeFromSuperview];
@@ -1738,6 +1815,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
+  [self observeContentFrames];  // a cross-process navigation brings a new RWHV
+  [self scheduleContentFill];
   // The first frame of the new page may not be on the surface yet at 0.25 s: sample again once it has painted.
   // (A rendered-strip fallback, fromSurface:false, hit a CHECK in CefDevToolsController with DevTools open.)
   [self scheduleTopColorSample:0.25];
@@ -2886,6 +2965,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
     d[@"wcvSubviews"] = @(_webContentsView.subviews.count);
   }
   d[@"containerFrame"] = NSStringFromRect(_container.frame);
+  d[@"fillCorrections"] = @(_fillCorrections);
   d[@"hostViewFrame"] = NSStringFromRect(_hostView.frame);
   d[@"wcvHidden"] = @(_webContentsView.isHiddenOrHasHiddenAncestor);
   d[@"firstResponderInside"] = @(_hasFocus);
