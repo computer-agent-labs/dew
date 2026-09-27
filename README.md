@@ -12,13 +12,20 @@ make try      # launches it with a throwaway profile in /tmp/dew-try
 ```
 
 `make` breaks down into three steps:
-- `scripts/bootstrap-cef.sh`: adopts `ThirdParty/cef/…_codecs` if present, otherwise downloads the pinned stock CEF build, then builds `libcef_dll_wrapper.a`.
+- `scripts/bootstrap-cef.sh`: picks a CEF build, then builds `libcef_dll_wrapper.a`. It prefers, in order:
+  1. `ThirdParty/cef/…_codecs_patched` (local source build with H.264/AAC and the Dew Chromium patches);
+  2. `…_codecs`;
+  3. the pinned stock CEF download.
 - `xcodegen generate`.
 - `xcodebuild … build`.
 
 The app lands at `build/DerivedData/Build/Products/Debug/Dew.app`. `make CONFIG=Release` builds Release instead.
 
-**Codecs.** The stock CEF has no H.264/AAC. `scripts/build-codec-cef.sh` rebuilds CEF from source with proprietary codecs (about 4 h). The bootstrap prefers that build when it's present.
+**Patched, codec-enabled CEF.** `scripts/build-codec-cef.sh` rebuilds CEF 154 from source (about 4 h the first time):
+- with proprietary codecs (H.264/AAC);
+- with the patches in `docs/engine-cef-patches/`.
+
+Without the patch, a second tab that Chrome itself creates while an earlier one is open (e.g. an extension's `chrome.tabs.create`) crashes the app. The engine logs a warning at startup when the patch is missing.
 
 **Launching by hand.** Always launch through LaunchServices (`open -n`), or Chromium treats the window as occluded:
 
