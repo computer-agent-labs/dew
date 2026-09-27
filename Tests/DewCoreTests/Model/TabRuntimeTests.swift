@@ -5,8 +5,10 @@ import XCTest
 final class TabRuntimeTests: XCTestCase {
   private final class Host: TabRuntimeHost {
     var popups: [(any BrowserHandle, BrowserTab)] = []
+    var closedPopups: [any BrowserHandle] = []
     var dialogs: [any JSDialogRequest] = []
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { popups.append((popup, source)) }
+    func popupDidClose(_ popup: any BrowserHandle) { closedPopups.append(popup) }
     func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { dialogs.append(jsDialog); return true }
   }
 
@@ -105,6 +107,32 @@ final class TabRuntimeTests: XCTestCase {
     popup.simulateWindowClose()
     XCTAssertNil(source.liveState.popupBrowserID)
     XCTAssertTrue(popup.isClosed)
+  }
+
+  /// Real engine: a handle's id changes once Chromium's browser is gone, i.e. in the close notifications.
+  func testPopupClosedAfterIdentifierChangeStillDismissesAndUnlinks() async {
+    let source = openTab("https://a.com")
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let popup = host.popups[0].0 as! MockBrowserHandle
+    popup.simulateIdentifierDetached()
+    XCTAssertTrue(runtime.popupSource(of: popup) === source, "resolved by identity")
+    popup.simulateWindowClose()
+    XCTAssertEqual(host.closedPopups.count, 1, "modal dismissed")
+    XCTAssertTrue(host.closedPopups.first === popup)
+    XCTAssertNil(source.liveState.popupBrowserID, "source tab's popup link cleared")
+    XCTAssertNil(runtime.popupHandle(for: source))
+    XCTAssertTrue(popup.isClosed)
+  }
+
+  func testTabWindowCloseAfterIdentifierChangeMarksTheTabDone() async {
+    let tab = openTab("https://a.com")
+    let browser = mock(tab)
+    browser.simulateIdentifierDetached()
+    XCTAssertTrue(runtime.tab(for: browser) === tab)
+    browser.simulateWindowClose()
+    XCTAssertFalse(ws.tabs.contains(tab), "window.close() from a page marks its tab done")
   }
 
   func testPopupCanBeSentToSide() async {

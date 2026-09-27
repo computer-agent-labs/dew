@@ -291,6 +291,8 @@ final class UISuites: E2ESuiteProvider {
           try await ctx.clickMockLink(d, w, tabID: opener, index: 0, modifiers: .command)
         } else {
           let b = d.e2eBrowser(tabID: opener)!
+          // Shown again after the child was active: wait until the page is really visible before clicking into it.
+          try await ctx.waitForJS(b, "document.visibilityState === 'visible'", timeout: 5)
           await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: b), in: w, modifiers: .command)
         }
         try await ctx.waitUntil("background sub-page created", timeout: 4) { ctx.children(d, ws, of: opener).count == 2 }
@@ -349,8 +351,7 @@ final class UISuites: E2ESuiteProvider {
         let t = try await ctx.workspace(d, "Fullscreen", tree: [("A", []), ("B", [])])
         let id = t.order[0]
         try await ctx.clickRow(d, w, id)
-        try await ctx.waitUntil("A displayed", timeout: 3) { ctx.isDisplayed(d, w, id) }
-        let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "browser for A")
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
         let hole = b.view.convert(b.view.bounds, to: nil)
         let wasFullScreen = w.styleMask.contains(.fullScreen)
         if let mock = b as? MockBrowserHandle {
@@ -378,12 +379,17 @@ final class UISuites: E2ESuiteProvider {
           return b.view.window === w && abs(f.width - hole.width) < 1 && abs(f.height - hole.height) < 1
         }
         ctx.checkTree(d, "after html fullscreen")
+        // Leaving macOS full screen switches Spaces; later keyboard tests need the window key again.
+        ctx.log("after exit: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        try await ctx.env.ensureForeground(w)
+        await ctx.sleep(0.5)
       }
 
       // MARK: Quit guard
 
       s.test("quit guard: a single ⌘Q shows \"Quitting Dew?\" and keeps running", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
+        ctx.log("before ⌘Q: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") modals=\(d.e2ePresentedModalIDs())")
         await E2EInput.press("q", modifiers: .command, in: w)
         try await ctx.waitUntil("quit confirmation shown", timeout: 2) { d.e2ePresentedModalIDs().contains { $0.contains("Quitting") } }
         await ctx.sleep(1.3)
