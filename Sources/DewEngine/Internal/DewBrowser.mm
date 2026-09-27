@@ -2597,7 +2597,7 @@ static NSData* DewPNGData(NSData* data) {
   __weak DewBrowser* weakSelf = self;
   __block NSWindow* dialog = nil;
   __block NSDate* seenAt = nil;
-  __block BOOL loggedButton = NO;
+  __block int loggedButton = 0;
   __block NSWindow* previousKey = NSApp.keyWindow;
   __block void (^tick)(void);
   void (^finish)(BOOL) = ^(BOOL accepted) {
@@ -2645,8 +2645,8 @@ static NSData* DewPNGData(NSData* data) {
       if (-seenAt.timeIntervalSinceNow > 0.3) {
         id button = DewFindAcceptButton(dialog);
         BOOL pressed = button ? DewAXPress(button) : NO;
-        if (!loggedButton) {
-          loggedButton = YES;
+        if (!loggedButton || (pressed && loggedButton == 1)) {
+          loggedButton = pressed ? 2 : 1;
           Log("chrome dialog: key=%d accept button=%s pressed=%d", dialog.isKeyWindow,
               [(DewAXString(button, NSAccessibilityTitleAttribute) ?: DewAXString(button, NSAccessibilityDescriptionAttribute) ?: @"(none)") UTF8String],
               pressed);
@@ -2700,16 +2700,15 @@ static NSString* DewAXString(id node, NSString* attribute) {
 
 static BOOL DewAXPress(id node) {
   @try {
-    NSNumber* enabled = DewAXAttribute(node, NSAccessibilityEnabledAttribute);
-    if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) {
-      return NO;
+    if ([node respondsToSelector:@selector(isAccessibilityEnabled)] && ![node isAccessibilityEnabled]) {
+      return NO;  // e.g. Chrome's install button during its anti-clickjacking delay
+    }
+    if ([node respondsToSelector:@selector(accessibilityPerformPress)]) {
+      return [node accessibilityPerformPress];
     }
     if ([node respondsToSelector:@selector(accessibilityPerformAction:)]) {
       [node accessibilityPerformAction:NSAccessibilityPressAction];
       return YES;
-    }
-    if ([node respondsToSelector:@selector(accessibilityPerformPress)]) {
-      return [node accessibilityPerformPress];
     }
   } @catch (NSException*) {
   }
