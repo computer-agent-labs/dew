@@ -10,6 +10,8 @@ struct LazySearchRow: View {
   let highlightColor: Color
   let actionText: String
   let highlight: HighlightState
+  /// Magic colour scheme: the highlight uses the favicon's accent, extract it as soon as the favicon loads.
+  var wantsAccent = false
 
   private var secondarySelected: Bool { highlighted && option.secondaryAction != nil && model.useSecondaryAction }
 
@@ -34,7 +36,7 @@ struct LazySearchRow: View {
   var body: some View {
     HStack(spacing: 12) {
       IconGlyph(icon: icon, color: iconColor, font: .system(size: 16), size: 20,
-                overrideHeight: icon.isIconLike ? 17 : nil, templateRendering: true)
+                overrideHeight: icon.isIconLike ? 17 : nil, templateRendering: true, wantsAccent: wantsAccent)
         .smoothCornerRadius(option.icon.isIconLike ? 0 : 3)
         .rotationEffect(.degrees(icon == .symbol("safari") ? -90 : 0))
 
@@ -120,6 +122,17 @@ struct LazySearchRow: View {
     .compositingGroup()
     .cmdHover { model.manualUseSecondaryAction = $0 }
     .padding(.leading, 5)
+  }
+}
+
+/// Rows whose inputs are unchanged skip re-rendering when the list updates (their observed model state still updates
+/// them).
+extension LazySearchRow: Equatable {
+  nonisolated static func == (lhs: LazySearchRow, rhs: LazySearchRow) -> Bool {
+    MainActor.assumeIsolated {
+      lhs.model === rhs.model && lhs.highlight === rhs.highlight && lhs.option == rhs.option && lhs.highlighted == rhs.highlighted
+        && lhs.highlightColor == rhs.highlightColor && lhs.actionText == rhs.actionText && lhs.wantsAccent == rhs.wantsAccent
+    }
   }
 }
 

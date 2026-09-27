@@ -4,8 +4,18 @@ import Metal
 
 /// Key-colour extraction for wallpapers and favicons: Lanczos downscale to fit 200pt, `CIKMeans` (3 passes,
 /// non-perceptual), `CIAreaAverage`. Rendered components are read raw into the theme maths.
-/// Synchronous and CPU/GPU bound: call off the main actor.
+/// Synchronous and CPU/GPU bound: call off the main actor. The Core Image contexts are created once and shared
+/// (`CIContext` is thread-safe; creating one — and its Metal device — per call cost more than the extraction itself).
 public enum KeyColorExtraction {
+  /// `averageColor`'s context (no colour management).
+  private nonisolated(unsafe) static let averageContext = CIContext(options: [.workingColorSpace: NSNull()])
+  /// `keyColors`' context: Display P3 working/output space, on the system Metal device when there is one.
+  private nonisolated(unsafe) static let keyColorsContext: CIContext? = {
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+    let options: [CIContextOption: Any] = [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace]
+    return MTLCreateSystemDefaultDevice().map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options)
+  }()
+
   /// Number of k-means clusters.
   public enum Precision: Int, Sendable {
     /// Wallpapers.
@@ -59,8 +69,7 @@ public enum KeyColorExtraction {
           let output = filter.outputImage else { return nil }
 
     var bitmap = [UInt8](repeating: 0, count: 4)
-    let context = CIContext(options: [.workingColorSpace: NSNull()])
-    context.render(output, toBitmap: &bitmap, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+    averageContext.render(output, toBitmap: &bitmap, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
     let color = RGBA(bitmap)
     return rounded ? color.roundedToHPLuv() : color
   }
@@ -74,11 +83,8 @@ public enum KeyColorExtraction {
     filter.setValue(CIVector(cgRect: input.extent), forKey: kCIInputExtentKey)
     filter.setValue(3, forKey: "inputPasses")
     filter.setValue(false, forKey: "inputPerceptual")
-    guard let raw = filter.outputImage, let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+    guard let raw = filter.outputImage, let context = keyColorsContext else { return nil }
     let output = raw.settingAlphaOne(in: raw.extent)
-
-    let options: [CIContextOption: Any] = [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace]
-    let context = MTLCreateSystemDefaultDevice().map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options)
 
     var colors: [RGBA] = []
     for index in 0..<count {

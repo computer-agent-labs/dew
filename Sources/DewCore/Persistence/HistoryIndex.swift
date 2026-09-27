@@ -27,6 +27,9 @@ public final class HistoryIndex {
   private var workspaceScores: [UUID: [Int64: HistoryIndexSnapshot.WorkspaceScore]] = [:]
   /// Visits recorded before the initial load finished (applied on top of the snapshot).
   private var pending: [(AddToHistoryUseCase.Result, UUID?)] = []
+  /// Called after `entries` changed (load / reload / recorded visit); the command bar re-indexes history off the main
+  /// actor.
+  public var didChange: (() -> Void)?
 
   public init() {}
 
@@ -53,6 +56,7 @@ public final class HistoryIndex {
     let queued = pending
     pending = []
     for (result, tabID) in queued { noteVisit(result, tabID: tabID) }
+    didChange?()
   }
 
   /// History entry id for a page URL (joins open tabs with their history item).
@@ -94,6 +98,7 @@ public final class HistoryIndex {
       scores[itemID] = current
       workspaceScores[ws] = scores
     }
+    didChange?()
   }
 
   static func insertionIndex(in entries: [HistoryEntry], score: Double) -> Int {

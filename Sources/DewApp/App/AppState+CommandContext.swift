@@ -29,6 +29,14 @@ extension AppState: CommandContext {
 
   func tab(_ id: UUID) -> TabSummary? { findTab(id).map(summary(of:)) }
 
+  /// Same result as filtering `tabs` by `workspaceID` (the summary's `workspaceID` is nil while pending deletion),
+  /// but only the matching tabs are summarised (command rows call this while the command bar opens).
+  func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] {
+    (library.allTabs + library.archivedWorkspaces.flatMap(\.tabs))
+      .filter { !$0.liveState.pendingDeletion && $0.workspace?.id == workspaceID }
+      .map(summary(of:))
+  }
+
   var primaryTabID: UUID? { currentWorkspace?.primaryTab?.id }
   var secondaryTabID: UUID? { currentWorkspace?.secondaryTab?.id }
 
