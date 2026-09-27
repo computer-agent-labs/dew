@@ -3,12 +3,13 @@ import DewCore
 import SQLite3
 
 /// Command-bar track features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
-/// the built-in password manager on a local login form, the extensions UX with the probe extension, and browser import
-/// from a fixture Chrome profile. Screens are attached as PNGs (needs `--in-process-gpu` for web content).
+/// the built-in password manager on a local login form, the extensions UX with the probe extension, browser import from a
+/// fixture Chrome profile, and the command bar over a live page. Screens are attached as PNGs (needs `--in-process-gpu`
+/// for web content).
 final class CommandTrackSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("cmd") { s in
-      s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, docked popup's active tab), browser import from a fixture Chrome profile."
+      s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, docked popup's active tab), browser import from a fixture Chrome profile, command bar over a page (captures)."
       // No `.foreground`: when the app can't be brought to the front (a system alert owns it), clicks / keys fall back
       // to the same actions called directly — logged as such — and everything else still runs through the engine.
       let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
@@ -231,6 +232,49 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await ctx.sleep(0.6)
           ctx.capture(w, "import-favorites-workspace")
         }
+      }
+
+      // Visual evidence for the command bar itself: backdrop over a live page, rows, favicons, the Magic accent of the
+      // highlighted row.
+      s.test("command bar: Lazy Search over a page, typed results with favicons (captures)", timeout: 60, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+        await c.e2eSeedHistory(count: 300)
+        let url = try ctx.fixture("/passwords/login.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        await ctx.sleep(0.5)
+
+        try await ctx.step("Space opens the command bar") {
+          if ctx.canUseRealInput(w), let bounds = w.contentView?.bounds {
+            await E2EInput.click(at: NSPoint(x: bounds.midX, y: bounds.height * 0.25), in: w)
+            await E2EInput.press(.space, in: w)
+          } else {
+            system.env.presentLazySearch()
+          }
+          try await ctx.waitUntil("command bar open", timeout: 3) { c.e2eIsCommandBarOpen }
+          await ctx.sleep(1)
+          ctx.capture(w, "command-bar-open")
+          ctx.expect(!c.e2eCommandBarResults().isEmpty, "default sections shown")
+        }
+
+        try await ctx.step("typed query: ranked results, favicons") {
+          let query = "github pull"
+          if ctx.canUseRealInput(w) {
+            await E2EInput.type(query, in: w)
+          } else {
+            system.currentLazySearchModel?.searchText = query
+          }
+          try await ctx.waitUntil("results for the query", timeout: 3) { c.e2eCommandBarText == query && !c.e2eCommandBarResults().isEmpty }
+          await ctx.sleep(2)   // favicons from the network, then their accent colours
+          ctx.capture(w, "command-bar-typed")
+          ctx.expect(c.e2eCommandBarResults().contains { $0.title.lowercased().contains("github") }, "history rows match the query")
+        }
+
+        if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.dismiss() }
+        _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
+        await d.e2eCloseTab(id: tabID)
       }
     }]
   }
