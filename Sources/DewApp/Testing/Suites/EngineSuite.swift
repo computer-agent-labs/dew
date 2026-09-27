@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Contract-level E2E of the Chromium engine (BrowserEngine/BrowserHandle/delegates) in dedicated test windows,
 /// driven with real synthetic input and asserted via page state (window.__result), delegate callbacks and the
@@ -110,6 +111,8 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.step("same-document: hash + pushState") {
           try await ctx.click("#hash", in: br)
           try await ctx.waitUntil("url fragment #section", timeout: 5) { br.state.url?.fragment == "section" }
+          _ = try? await ctx.js(br.handle, "(window.scrollTo(0, 0), true)")   // #section is 1400 px down; #push is at the top
+          await ctx.sleep(0.2)
           try await ctx.click("#push", in: br)
           let pushed = await ctx.poll(timeout: 5) { br.state.url?.query == "pushed=1" && br.state.title == "Nav B pushed" }
           let page = try await ctx.js(br.handle, "({href: location.href, title: document.title, pushed: window.__result.pushed || false})")
@@ -336,6 +339,7 @@ final class EngineSuites: E2ESuiteProvider {
 
       // MARK: Media & permissions
       s.test("media: getUserMedia → requestsMediaCapture → allow → live fake camera+mic", requires: web) { ctx in
+        try ctx.requireSystemMedia(["microphone", "camera"])
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gum.html"))
         br.probe.mediaDecision = { $0 }
         try await ctx.click("#start", in: br)
@@ -406,6 +410,7 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("media: Meet-like call — camera+mic, canvas/WebGL effects, WebRTC, Document PiP pop-out", requires: web) { ctx in
+        try ctx.requireSystemMedia(["microphone", "camera"])
         let br = try await ctx.openBrowser(try ctx.fixture("/media/meet.html"))
         br.probe.mediaDecision = { $0 }
         var pip: E2EBrowser?
@@ -812,5 +817,18 @@ extension E2EContext {
     let id = try await engine.extensions.loadUnpacked(at: path)
     await engine.extensions.refresh()
     return try unwrap(engine.extensions.installed.first { $0.id == id }, "probe extension loaded (\(id))")
+  }
+}
+
+extension E2EContext {
+  /// Real camera/mic capture needs macOS privacy consent even with fake devices; the engine refuses immediately in
+  /// automation when it is not authorized (DewEngineBootstrap.systemMediaPermissions / lastSystemMediaDenial) → ENV.
+  func requireSystemMedia(_ kinds: [String]) throws {
+    guard !runner.engineIsMock else { return }
+    let perms = DewEngineBootstrap.systemMediaPermissions()
+    let missing = kinds.filter { perms[$0] != "authorized" }
+    if !missing.isEmpty {
+      try envBlocked("macOS privacy consent for \(missing.map { "\($0)=\(perms[$0] ?? "?")" }.joined(separator: ", ")) is not granted to this build (automation cannot answer TCC)\(DewEngineBootstrap.lastSystemMediaDenial.map { "; engine: \($0)" } ?? "")")
+    }
   }
 }

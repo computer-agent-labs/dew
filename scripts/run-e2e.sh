@@ -105,6 +105,7 @@ run_app() {
   done
   for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
     [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)
+    [[ "${f:t}" == *Renderer* ]] && grep -q "CrashIntentionally" "$f" 2>/dev/null && continue   # chrome://crash test
     if [[ "${f:t}" == *Renderer* && -f "$out/acknowledged-crash-windows.txt" ]]; then
       local m=$(stat -f %m "$f") ack=0
       while read -r a b; do (( m >= a && m <= b )) && ack=1; done < "$out/acknowledged-crash-windows.txt"
