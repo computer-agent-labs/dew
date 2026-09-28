@@ -1,9 +1,10 @@
 import DewCore
 import SwiftUI
 
-/// Bottom-centre toast stack, 350 wide.
-/// The shell places this full-window; only the cards and the "Clear all" capsule are hit-testable — the rest of
-/// the window must remain click-through.
+/// Bottom-centre toast stack, 350 wide. Stack
+/// chrome, depth layout, clip and shadows: DewCore `ToastStack`; this view supplies the cards and the hover / "Clear
+/// all" state. The shell places it full-window; only the cards and the "Clear all" capsule are hit-testable — the rest
+/// of the window must remain click-through.
 struct ToastStackView: View {
   @Environment(AppState.self) private var app
 
@@ -14,71 +15,17 @@ struct ToastStackView: View {
       Spacer(minLength: 0)
 
       if !toasts.isEmpty {
-        VStack(spacing: 5) {
-          HStack {
-            Spacer(minLength: 0)
-            if app.toasts.showsClearAll {
-              clearAllButton
-            }
-          }
-
-          VStack(spacing: 0) {
-            ForEach(Array(toasts.enumerated()), id: \.element.id) { index, toast in
-              ToastCardView(toast: toast)
-                .modifier(ToastDepthLayout(index: index, count: toasts.count, hovered: app.toasts.isHovered))
-            }
-          }
+        ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                   onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
+          ToastCardView(toast: toast)
         }
-        .padding(.top, 20)
-        .clipped()
-        .frame(width: 350)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 13)
-        .onHover { app.toasts.isHovered = $0 }
-        .animationWrapper(.spring(dampingFraction: toasts.count <= 1 ? 0.55 : 0.8), value: toasts.count)
+        .transition(.move(edge: .bottom))
       }
     }
+    .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .allowsHitTesting(false)
     .accessibilityIdentifier("content.toastStack")
-  }
-
-  private var clearAllButton: some View {
-    Button { app.toasts.clearAll() } label: {
-      Text("Clear all")
-        .font(.system(size: 12))
-        .foregroundStyle(Color.secondary.opacity(0.7))
-        .padding(.vertical, 4)
-        .padding(.horizontal, 8)
-    }
-    .buttonStyle(.plain)
-    .background(Capsule().fill(Color.staticBackground))
-    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
-    .allowsHitTesting(true)
-    .transition(.opacity)
-    .accessibilityIdentifier("toastStack.clearAll")
-  }
-}
-
-/// Stacking depth: older cards shrink/fade and peek above the next one at
-/// rest, and fan out with 10 pt gaps at full size while hovered (`ContentFeedbackMath.ToastStackLayout`).
-private struct ToastDepthLayout: ViewModifier {
-  let index: Int
-  let count: Int
-  let hovered: Bool
-  @State private var height: CGFloat = 0
-
-  func body(content: Content) -> some View {
-    let position = ToastStackLayout.position(index: index, count: count)
-    let scale = ToastStackLayout.scale(position: position, hovered: hovered)
-    let opacity = ToastStackLayout.opacity(position: position, hovered: hovered)
-    content
-      .transition(.move(edge: .bottom).combined(with: .opacity))
-      .scaleEffect(x: scale, y: scale, anchor: .top)
-      .opacity(opacity)
-      .readHeight { height = $0 }
-      .padding(.bottom, ToastStackLayout.bottomPadding(index: index, count: count, hovered: hovered, height: height))
-      .animationWrapper(.interactiveSpring(response: 0.5, dampingFraction: 0.55), value: hovered)
   }
 }
 
@@ -150,9 +97,7 @@ private struct ToastCardView: View {
       RoundedRectangle(cornerRadius: 7, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5)
     )
-    .shadow(color: .black.opacity(0.05), radius: 20)
-    .shadow(color: .black.opacity(0.06), radius: 10)
-    .shadow(color: .black.opacity(0.18), radius: 2)
+    // No shadow here: `ToastStack` applies it after its clip (a shadow inside the clip was cut into a grey box).
     .allowsHitTesting(true)
     .accessibilityIdentifier("toast.\(toast.id)")
   }
@@ -197,19 +142,5 @@ private struct ToastProgressBar: View {
       }
     }
     .frame(height: 3)
-  }
-}
-
-private struct ToastCardHeightKey: PreferenceKey {
-  static let defaultValue: CGFloat = 0
-  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-private extension View {
-  func readHeight(_ onChange: @escaping (CGFloat) -> Void) -> some View {
-    background(GeometryReader { proxy in
-      Color.clear.preference(key: ToastCardHeightKey.self, value: proxy.size.height)
-    })
-    .onPreferenceChange(ToastCardHeightKey.self, perform: onChange)
   }
 }

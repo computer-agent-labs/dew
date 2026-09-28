@@ -1,0 +1,136 @@
+import SwiftUI
+
+/// Bottom toast stack chrome: the "Clear all" capsule above the cards, the depth stack
+/// (`ToastDepthStack`), and the stack's clip and shadows.
+///
+/// The clip keeps a card that slides in (`.move(edge: .bottom)`) hidden below the stack's bottom edge. The three
+/// shadows come AFTER it, as in the old view: SwiftUI draws a shadow applied to a group once per card (per leaf), and
+/// outside the clip. The first port put the shadows on each card, inside the clip, so the clip cut the 20 pt shadow
+/// into a grey rectangle with hard edges behind the stack (wider than the older, scaled-down cards, and 20 pt above).
+public struct ToastStack<Item: Identifiable, Card: View>: View {
+  public static var width: CGFloat { 350 }
+  /// Old `APP_MARGIN + 5` below the stack.
+  public static var bottomMargin: CGFloat { ToastStackLayout.margin + 5 }
+  /// Transparent margin inside the clip above and beside the cards (old `.padding([.top, .horizontal], 20)`).
+  public static var clipMargin: CGFloat { 20 }
+
+  public let items: [Item]
+  public let hovered: Bool
+  public let showsClearAll: Bool
+  public let onHover: (Bool) -> Void
+  public let onClearAll: () -> Void
+  public let card: (Item) -> Card
+
+  public init(items: [Item], hovered: Bool, showsClearAll: Bool, onHover: @escaping (Bool) -> Void,
+              onClearAll: @escaping () -> Void, @ViewBuilder card: @escaping (Item) -> Card) {
+    self.items = items
+    self.hovered = hovered
+    self.showsClearAll = showsClearAll
+    self.onHover = onHover
+    self.onClearAll = onClearAll
+    self.card = card
+  }
+
+  public var body: some View {
+    VStack(spacing: 5) {
+      HStack {
+        Spacer(minLength: 0)
+        if showsClearAll {
+          ToastClearAllButton(action: onClearAll)
+            .transition(.opacity)
+        }
+      }
+      ToastDepthStack(hovered: hovered) {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+          let position = ToastStackLayout.position(index: index, count: items.count)
+          let scale = ToastStackLayout.scale(position: position, hovered: hovered)
+          card(item)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .scaleEffect(x: scale, y: scale, anchor: .top)
+            .opacity(ToastStackLayout.opacity(position: position, hovered: hovered))
+        }
+      }
+    }
+    .frame(width: Self.width)
+    .padding([.top, .horizontal], Self.clipMargin)
+    .clipped()
+    .padding(.bottom, Self.bottomMargin)
+    .onHover(perform: onHover)
+    .shadow(color: .black.opacity(0.05), radius: 20)
+    .shadow(color: .black.opacity(0.06), radius: 10)
+    .shadow(color: .black.opacity(0.18), radius: 2)
+    .animationWrapper(.interactiveSpring(response: 0.5, dampingFraction: 0.55), value: hovered)
+    .animationWrapper(.easeInOut(duration: 0.1), value: showsClearAll)
+    .animationWrapper(.spring(dampingFraction: items.count <= 1 ? 0.55 : 0.8), value: items.count)
+  }
+}
+
+/// Old `NotificationViewDepthLayout` as a layout: cards top to bottom, oldest first, the newest on top. At rest each
+/// older card peeks `peekAmount · scale` above the next one (the cards are scaled down from their top edge by the
+/// caller); hovered, they fan out with 10 pt gaps (`ToastStackLayout`).
+///
+/// Heights come from the cards themselves in the same layout pass. The old modifier (and the first port) measured
+/// each card through a preference into `@State` and applied the overlap as negative bottom padding one update later:
+/// while a card's stored height was still 0, it sat below the previous card with a gap instead of overlapping it.
+public struct ToastDepthStack: Layout {
+  public var hovered: Bool
+
+  public init(hovered: Bool) { self.hovered = hovered }
+
+  public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+    return CGSize(width: width, height: Self.frames(heights: heights(width: width, subviews: subviews), hovered: hovered).height)
+  }
+
+  public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let heights = heights(width: bounds.width, subviews: subviews)
+    let frames = Self.frames(heights: heights, hovered: hovered)
+    for (index, subview) in subviews.enumerated() {
+      subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY + frames.tops[index]), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: bounds.width, height: heights[index]))
+    }
+  }
+
+  private func heights(width: CGFloat, subviews: Subviews) -> [CGFloat] {
+    subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+  }
+
+  /// Top of each card and the stack's height. A card's slot is its height plus `ToastStackLayout.bottomPadding`,
+  /// never negative (a padded frame can't shrink below zero, so the old VStack never moved a card above the previous).
+  public static func frames(heights: [CGFloat], hovered: Bool) -> (tops: [CGFloat], height: CGFloat) {
+    var tops: [CGFloat] = []
+    var y: CGFloat = 0
+    for (index, height) in heights.enumerated() {
+      tops.append(y)
+      y += max(0, height + ToastStackLayout.bottomPadding(index: index, count: heights.count, hovered: hovered, height: height))
+    }
+    return (tops, y)
+  }
+}
+
+/// "Clear all" capsule shown after hovering the stack for 0.4 s.
+public struct ToastClearAllButton: View {
+  public let action: () -> Void
+  @Environment(Palette.self) private var palette
+  @State private var hovering = false
+
+  public init(action: @escaping () -> Void) { self.action = action }
+
+  public var body: some View {
+    Button(action: action) {
+      Text("Clear all")
+        .font(.system(size: 12))
+        .foregroundStyle(Color.secondary.opacity(hovering ? 0.9 : 0.7))
+        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .background(Capsule().fill(palette.background))
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
+    }
+    .buttonStyle(.plain)
+    .scaleEffect(hovering ? 1.02 : 1)
+    .onHover { hovering = $0 }
+    .animationWrapper(.interactiveSpring(), value: hovering)
+    .allowsHitTesting(true)
+    .accessibilityIdentifier("toastStack.clearAll")
+  }
+}

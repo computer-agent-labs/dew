@@ -125,19 +125,6 @@ extension AnyTransition {
     guard policy.enabled else { return .identity }
     return .asymmetric(insertion: insertion.animation(.easeIn(duration: time).delay(time)), removal: removal.animation(.easeOut(duration: time)))
   }
-
-  /// Old `maskedScale(x:y:anchor:)`: scale inside a clip, from `anchor`.
-  static func maskedScaleY(anchor: UnitPoint) -> AnyTransition {
-    .modifier(active: MaskedScaleY(scale: 0.0001, anchor: anchor), identity: MaskedScaleY(scale: 1, anchor: anchor))
-  }
-}
-
-struct MaskedScaleY: ViewModifier {
-  let scale: CGFloat
-  let anchor: UnitPoint
-  func body(content: Content) -> some View {
-    content.scaleEffect(x: 1, y: max(scale, 0.0001), anchor: anchor).clipped()
-  }
 }
 
 // MARK: - Shimmer (rename nudge)
