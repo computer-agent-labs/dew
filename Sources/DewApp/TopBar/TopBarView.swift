@@ -86,9 +86,11 @@ struct TopBarLeftSegment: View {
     .padding(.top, 10)
     .padding(.bottom, Metrics.appMargin)
     .frame(width: width, height: Metrics.topBarHeight, alignment: .leading)
+    // Hovering the header only keeps an already shown sidebar open. It
+    // never reveals a hidden floating sidebar: the left edge does that (EdgeRevealController), which also hides it
+    // again; a sidebar opened from here stayed open for good.
     .background(TopBarWindowChrome(onHover: { inside in
-      app.layout.hoveringLeftPanel = inside
-      if app.layout.leftPanelFloatingEnabled && inside && !app.layout.showLeftPanel { withAnimation(.fastSnap) { app.layout.showLeftPanel = true } }
+      app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
     }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
