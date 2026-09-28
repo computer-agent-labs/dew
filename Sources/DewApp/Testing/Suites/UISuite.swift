@@ -479,6 +479,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
       addSidebarHoverTests(s)
 
+      // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
+      addFocusModeResizeTests(s)
+
     }
   }
 

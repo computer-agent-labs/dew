@@ -18,11 +18,15 @@ struct PaneCard: View {
     let tab = pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab
     let inset: CGFloat = cornerRadius > 0 ? 1 : 0
     let clip = hole.insetBy(dx: inset, dy: inset)
-    let contentInClip = CGRect(x: content.minX - clip.minX, y: content.minY - clip.minY, width: content.width - 2 * inset, height: content.height - 2 * inset)
+    // The content frame in the clip's coordinates, shrunk by the outline inset on each side: exactly the clip when the
+    // page doesn't extend under a floating sidebar / top bar (it was 1 pt left / up of it, which left a 1 pt blank
+    // strip on the right and bottom edges).
+    let contentInClip = CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
+                               width: content.width - 2 * inset, height: content.height - 2 * inset)
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
     ZStack(alignment: .topLeading) {
-      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius)
+      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size)
     }
     .frame(width: max(0, clip.width), height: max(0, clip.height), alignment: .topLeading)
     .clipShape(RoundedRectangle(cornerRadius: contentRadius, style: WindowCorners.style))
@@ -99,6 +103,8 @@ struct PaneContent: View {
   let tab: BrowserTab?
   let contentFrame: CGRect
   let cornerRadius: CGFloat
+  /// Final size of the pane's clip (`contentFrame` is relative to it); nil = the content fills it.
+  var containerSize: CGSize?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -114,7 +120,7 @@ struct PaneContent: View {
           .background(palette.background)
       } else {
         ZStack(alignment: .top) {
-          BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius)
+          BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize)
           if let passwords = app.passwords {
             // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
             passwords.suggestionsOverlay(tabID: tab.id)
@@ -143,6 +149,8 @@ struct BrowserHostView: NSViewRepresentable {
   let runtime: TabRuntime
   let contentFrame: CGRect
   let cornerRadius: CGFloat
+  /// The container's final size (`contentFrame` is relative to it); nil = `contentFrame` fills the container.
+  var containerSize: CGSize?
   /// The mini-window's host: the only one that shows a popped-out page (the main pane never re-claims it).
   var isMiniWindow = false
 
@@ -159,16 +167,16 @@ struct BrowserHostView: NSViewRepresentable {
       return
     }
     if let browser = runtime.browser(for: tab) {
-      view.show(browser.view, frame: contentFrame)
+      view.show(browser.view, frame: contentFrame, containerSize: containerSize)
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
-      let runtime = self.runtime, tab = self.tab, frame = contentFrame
+      let runtime = self.runtime, tab = self.tab, frame = contentFrame, containerSize = self.containerSize
       let isMiniWindow = self.isMiniWindow
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let b = runtime.ensureBrowser(for: tab), (tab.liveState.miniWindowID != nil) == isMiniWindow else { return }
-          view.show(b.view, frame: frame)
+          view.show(b.view, frame: frame, containerSize: containerSize)
         }
       }
     }
@@ -200,7 +208,16 @@ final class BrowserContainerView: NSView {
 
   override var isFlipped: Bool { true }
 
-  func show(_ browserView: NSView?, frame: CGRect) {
+  /// The page's edges relative to this container's edges (negative = past them: under a floating sidebar / top bar).
+  /// Kept relative so the page follows the container through SwiftUI's animations: SwiftUI animates this view's frame
+  /// every display frame but calls `show` once, and a page framed for the final layout sat at its end size inside a
+  /// still-moving container (leaving focus mode flickered the right side, shrank the page, then resized it).
+  private var pageInsets = NSEdgeInsets()
+
+  /// - Parameters:
+  ///   - frame: the page's frame for the container's final size.
+  ///   - containerSize: that final size (defaults to the frame filling the container).
+  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil) {
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else { return }
     if browserView.superview !== self {
@@ -208,7 +225,23 @@ final class BrowserContainerView: NSView {
       addSubview(browserView)
     }
     browserView.autoresizingMask = []
-    if browserView.frame != frame { browserView.frame = frame }
+    let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
+    pageInsets = NSEdgeInsets(top: frame.minY, left: frame.minX, bottom: container.height - frame.maxY, right: container.width - frame.maxX)
+    placePage()
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    placePage()
+  }
+
+  /// Frames the page from the container's current bounds (flipped: y from the top).
+  private func placePage() {
+    guard let page = subviews.first else { return }
+    let frame = CGRect(x: pageInsets.left, y: pageInsets.top,
+                       width: max(0, bounds.width - pageInsets.left - pageInsets.right),
+                       height: max(0, bounds.height - pageInsets.top - pageInsets.bottom))
+    if page.frame != frame { page.frame = frame }
   }
 
   func hideAll() {
