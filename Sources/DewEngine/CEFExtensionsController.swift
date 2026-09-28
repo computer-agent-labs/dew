@@ -24,6 +24,67 @@ final class CEFExtensionsController: ExtensionsController {
     guard let core = engine?.core else { return }
     installed = core.installedExtensions.map(Self.info)
     onChange?()
+    scheduleIsolatedSync()  // installs / uninstalls reach the isolated profiles even without a scope change
+  }
+
+  // MARK: Isolated profiles (workspaces with separate cookies)
+
+  var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
+    didSet { scheduleIsolatedSync() }
+  }
+
+  /// Last sync report per isolated profile id, and the number of finished syncs (diagnostics / tests).
+  private(set) var isolatedSyncReports: [String: [String]] = [:]
+  private(set) var isolatedSyncCount = 0
+  /// What was last sent per profile (active ids + shared ids): identical requests are skipped.
+  private var lastIsolatedRequest: [String: (active: Set<String>, shared: Set<String>)] = [:]
+  private var isolatedSyncScheduled = false
+  private var forcedIsolatedProfiles: Set<String> = []
+
+  func isolatedProfileExtensionsDidChange() { scheduleIsolatedSync() }
+
+  /// The profile's Chromium profile loaded (first page of that workspace, or launch): always sync it once.
+  func isolatedProfileDidLoad(_ id: String) {
+    forcedIsolatedProfiles.insert(id)
+    scheduleIsolatedSync()
+  }
+
+  private func scheduleIsolatedSync() {
+    guard !isolatedSyncScheduled else { return }
+    isolatedSyncScheduled = true
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 400_000_000)  // coalesce bursts (install + scope + settings save)
+      self?.isolatedSyncScheduled = false
+      self?.runIsolatedSyncs()
+    }
+  }
+
+  private func runIsolatedSyncs() {
+    guard let core = engine?.core, let desired = isolatedProfileExtensions else { return }
+    let sharedIDs = Set(core.installedExtensions.map(\.identifier))
+    for id in core.loadedIsolatedProfileIDs {
+      let active = desired(id)
+      let forced = forcedIsolatedProfiles.remove(id) != nil
+      if !forced, let last = lastIsolatedRequest[id], last.active == active, last.shared == sharedIDs { continue }
+      lastIsolatedRequest[id] = (active, sharedIDs)
+      core.syncExtensions(ofIsolatedProfile: id, activeIDs: active) { [weak self] report in
+        guard let self else { return }
+        self.isolatedSyncReports[id] = report
+        self.isolatedSyncCount += 1
+        // Retry on the next trigger when something didn't work (network, page not ready).
+        let failed = report.contains { $0.contains("failed") || $0.contains("FAILED") || $0.contains("unavailable") || $0.contains("not ready")
+          || $0.contains("not installed") || $0.contains("STILL INSTALLED") }
+        if failed { self.lastIsolatedRequest[id] = nil }
+      }
+    }
+  }
+
+  /// Extensions installed in an isolated profile (tests / diagnostics).
+  func extensions(inIsolatedProfile id: String) async -> [ExtensionInfo]? {
+    guard let core = engine?.core else { return nil }
+    return await withCheckedContinuation { (c: CheckedContinuation<[ExtensionInfo]?, Never>) in
+      core.extensions(ofIsolatedProfile: id) { list, _ in c.resume(returning: list?.map(Self.info)) }
+    }
   }
 
   func deliverInstallRequest(_ request: DewExtensionInstallRequest) {

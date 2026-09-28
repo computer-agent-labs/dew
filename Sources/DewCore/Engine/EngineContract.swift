@@ -465,6 +465,15 @@ public enum ExtensionPopupPresentation: Sendable {
   /// Opens the extension's action for `tab`. `.hosted` returns a handle to embed (popup page), `.native` returns nil.
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)?
   var webStoreURL: URL { get }
+  /// Extensions a workspace with separate cookies should have active, by its isolated profile id
+  /// (`ProfileKind.isolated(id:)`). The engine installs them into that profile from the shared profile's copies
+  /// (a Web Store install for store extensions, the same directory for unpacked ones), enables them, disables the
+  /// other shared extensions there and removes extensions the shared profile no longer has — when the profile loads
+  /// and after `isolatedProfileExtensionsDidChange()`. Extension data (e.g. a password manager's login) stays per
+  /// profile. Unset → isolated profiles get no extensions.
+  var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? { get set }
+  /// Re-applies `isolatedProfileExtensions` to the loaded isolated profiles (scope / install changes).
+  func isolatedProfileExtensionsDidChange()
 }
 
 public enum ContentSettingKind: String, Sendable, CaseIterable {

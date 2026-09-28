@@ -109,7 +109,8 @@ class BrowserPipe {
 - (nullable DewBrowser*)browserForCefIdentifier:(int)identifier;
 - (void)browserCreated:(DewBrowser*)browser;
 - (NSInteger)nextHandleIdentifier;
-- (void)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
+/// NO: not ours (Chrome's default handling, e.g. a Web Store install's CRX).
+- (BOOL)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
                         item:(CefRefPtr<CefDownloadItem>)item
                    suggested:(const CefString&)suggestedName
                     callback:(CefRefPtr<CefBeforeDownloadCallback>)callback;
@@ -124,7 +125,38 @@ class BrowserPipe {
                    completion:(void (^)(void))completion;
 - (void)extensionsStarted;
 @property(nonatomic) BOOL allowChromeCommands;
+/// Runs `block` once the profile's request context is initialized (immediately for the shared profile).
+- (void)whenProfileReady:(DewProfileKind)kind profileID:(nullable NSString*)profileID run:(void (^)(void))block;
+- (void)profileContextDidInitialize:(NSString*)key;
+// Extensions in isolated profiles (DewProfileExtensions.mm).
+/// Called when an isolated profile's Chromium profile finished initializing.
+- (void)isolatedProfileDidInitialize:(NSString*)profileID;
+/// (kind, id) of the profile a Chromium request context belongs to (Chrome-created browsers).
+- (DewProfileKind)profileKindForRequestContext:(CefRefPtr<CefRequestContext>)context
+                                    profileID:(NSString* _Nullable* _Nonnull)profileID;
+/// Chrome-created browsers of this isolated profile are closed while its extension sync runs (welcome tabs).
+- (BOOL)isIsolatedProfileSyncQuiet:(NSString*)profileID;
+/// Web Store install approved in an isolated profile: install it into the shared profile too (queued).
+- (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier
+                                    manifest:(NSString*)manifest
+                                        name:(NSString*)name
+                                 fromProfile:(NSString*)profileID;
+// Shared-profile extension data (DewExtensions.mm).
+@property(nonatomic, readonly) BOOL sharedExtensionListValid;
+- (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;
+- (nullable NSString*)installLocationOfExtension:(NSString*)identifier;
+- (nullable DewExtensionInfo*)extensionWithIdentifier:(NSString*)identifier;
 @end
+
+/// Key of a profile's request context: "shared", "incognito", "isolated:<id>".
+NSString* DewProfileContextKey(DewProfileKind kind, NSString* _Nullable profileID);
+/// Number of -acceptChromeDialogWithin: runs in progress (dialog operations are serialized against them).
+extern NSInteger DewActiveDialogAcceptors;
+/// JSON string literal for `s` (for scripts).
+NSString* DewJSONStringLiteral(NSString* s);
+/// chrome://extensions script: loads the unpacked extension at `path` (file chooser answered by the engine),
+/// returns JSON {id, err}.
+NSString* DewLoadUnpackedScript(NSString* path);
 
 /// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
 NSInteger DewUnintendedGhostKeyCount(void);
@@ -169,6 +201,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)acceptChromeDialogWithin:(NSTimeInterval)budget;
 /// Orders the (invisible) ghost in so Chrome can show dialogs parented to it (internal browsers).
 - (void)setGhostOnScreenForDialogs:(BOOL)on;
+/// Engine-internal Web Store page (extension sync): webstorePrivate installs proceed without asking the app.
+@property(nonatomic) BOOL autoApproveStoreInstalls;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
 
 // Called by dew::Client (UI thread).

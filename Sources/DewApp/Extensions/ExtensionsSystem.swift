@@ -66,6 +66,13 @@ final class ExtensionsSystem {
     commands.env.extensions = self
     controller.onChange = { [weak self] in self?.installedDidChange() }
     controller.onInstallRequest = { [weak self] request in self?.presentInstallPrompt(request) }
+    // Workspaces with separate cookies have their own Chromium profile: the engine installs the extensions active
+    // there (global ∪ workspace scope) into it and keeps it in sync (profile id == workspace id).
+    controller.isolatedProfileExtensions = { [weak self] profileID in
+      guard let self, let workspace = UUID(uuidString: profileID) else { return [] }
+      return self.model.isolatedProfileExtensionIDs(for: workspace)
+    }
+    model.onSettingsChange = { [weak controller] in controller?.isolatedProfileExtensionsDidChange() }
     writeIcons()
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
@@ -96,6 +103,7 @@ final class ExtensionsSystem {
   private func installedDidChange() {
     let previousNew = model.newlyInstalledID
     model.reloadInstalled()
+    controller.isolatedProfileExtensionsDidChange()
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
     guard let id = model.newlyInstalledID, id != previousNew else { return }

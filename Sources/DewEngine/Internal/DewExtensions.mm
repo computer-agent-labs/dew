@@ -16,6 +16,8 @@ using namespace dew;
 static NSArray<DewExtensionInfo*>* g_extensions = @[];
 static NSMutableDictionary<NSString*, NSDictionary*>* g_manifests = nil;  // id -> manifest
 static NSMutableDictionary<NSString*, NSString*>* g_paths = nil;          // id -> directory
+static NSMutableDictionary<NSString*, NSString*>* g_locations = nil;      // id -> developerPrivate location
+static BOOL g_listValid = NO;                                             // last listing succeeded
 static DewBrowser* g_manager = nil;
 static BOOL g_managerReady = NO;
 // Alloy-style chrome://extensions lacks chrome.developerPrivate (measured on CEF 154), so internal browsers are
@@ -267,7 +269,8 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
                     NSArray* items = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
                                                                      options:0
                                                                        error:nil];
-                    [s applyExtensionItems:[items isKindOfClass:NSArray.class] ? items : @[]];
+                    g_listValid = [items isKindOfClass:NSArray.class];
+                    [s applyExtensionItems:g_listValid ? items : @[]];
                     completion();
                   }];
   }];
@@ -277,6 +280,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   if (!g_manifests) {
     g_manifests = [NSMutableDictionary dictionary];
     g_paths = [NSMutableDictionary dictionary];
+    g_locations = [NSMutableDictionary dictionary];
   }
   NSMutableArray* list = [NSMutableArray array];
   for (NSDictionary* i in items) {
@@ -291,6 +295,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     info.extensionDescription = i[@"description"] ?: @"";
     info.enabled = [i[@"state"] isEqualToString:@"ENABLED"];
     info.unpacked = [i[@"location"] isEqualToString:@"UNPACKED"];
+    g_locations[identifier] = [i[@"location"] isKindOfClass:NSString.class] ? i[@"location"] : @"";
     info.permissions = [i[@"perms"] isKindOfClass:NSArray.class] ? i[@"perms"] : @[];
     NSString* options = i[@"options"];
     info.optionsURL = options.length ? [NSURL URLWithString:options] : nil;
@@ -319,6 +324,18 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     return [a.name localizedCaseInsensitiveCompare:b.name];
   }];
   g_extensions = list;
+}
+
+- (BOOL)sharedExtensionListValid {
+  return g_listValid;
+}
+
+- (NSString*)installedDirectoryOfExtension:(NSString*)identifier {
+  return g_paths[identifier];
+}
+
+- (NSString*)installLocationOfExtension:(NSString*)identifier {
+  return g_locations[identifier];
 }
 
 - (DewExtensionInfo*)extensionWithIdentifier:(NSString*)identifier {
@@ -362,10 +379,28 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   }];
 }
 
-static NSString* JSString(NSString* s) {
+NSString* DewJSONStringLiteral(NSString* s) {
   NSData* d = [NSJSONSerialization dataWithJSONObject:@[ s ?: @"" ] options:0 error:nil];
   NSString* a = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
   return [a substringWithRange:NSMakeRange(1, a.length - 2)];
+}
+
+static NSString* JSString(NSString* s) {
+  return DewJSONStringLiteral(s);
+}
+
+NSString* DewLoadUnpackedScript(NSString* path) {
+  return [NSString
+      stringWithFormat:@"(async () => { const before = new Set((await chrome.developerPrivate.getExtensionsInfo({includeDisabled: "
+                        "true})).map(i => i.id)); let err = null; try { const cfg = await chrome.developerPrivate.getProfileConfiguration(); "
+                        "if (!cfg.inDeveloperMode) await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true}); "
+                        "await chrome.developerPrivate.loadUnpacked({failQuietly: "
+                        "true, populateError: true}); } catch (e) { err = String(e); } const after = await "
+                        "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true}); const target = %@; const added = "
+                        "after.filter(i => !before.has(i.id)).map(i => i.id); const byPath = after.filter(i => i.prettifiedPath && "
+                        "(i.prettifiedPath === target || target.endsWith(i.prettifiedPath.replace(/^~/, '')))).map(i => i.id); "
+                        "return JSON.stringify({id: added[0] || byPath[0] || null, err}); })()",
+                       JSString(path)];
 }
 
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString*))completion {
@@ -400,17 +435,7 @@ static NSString* JSString(NSString* s) {
       return;
     }
     [page setPendingFileChooserPath:path];
-    NSString* script = [NSString
-        stringWithFormat:@"(async () => { const before = new Set((await chrome.developerPrivate.getExtensionsInfo({includeDisabled: "
-                          "true})).map(i => i.id)); let err = null; try { const cfg = await chrome.developerPrivate.getProfileConfiguration(); "
-                          "if (!cfg.inDeveloperMode) await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true}); "
-                          "await chrome.developerPrivate.loadUnpacked({failQuietly: "
-                          "true, populateError: true}); } catch (e) { err = String(e); } const after = await "
-                          "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true}); const target = %@; const added = "
-                          "after.filter(i => !before.has(i.id)).map(i => i.id); const byPath = after.filter(i => i.prettifiedPath && "
-                          "(i.prettifiedPath === target || target.endsWith(i.prettifiedPath.replace(/^~/, '')))).map(i => i.id); "
-                          "return JSON.stringify({id: added[0] || byPath[0] || null, err}); })()",
-                         JSString(path)];
+    NSString* script = DewLoadUnpackedScript(path);
     [page evaluateJavaScript:script
                  userGesture:YES
                   completion:^(NSString* json, NSString* error) {
@@ -481,10 +506,14 @@ static NSString* JSString(NSString* s) {
     }
     NSString* path = [e.popupPath hasPrefix:@"/"] ? [e.popupPath substringFromIndex:1] : e.popupPath;
     NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/%@", identifier, path]];
+    // The popup runs in the tab's profile: a workspace with separate cookies has its own copy of the extension
+    // (installed by the extension sync) with its own state and login.
+    DewProfileKind kind = tab.profileKind == DewProfileKindIsolated ? DewProfileKindIsolated : DewProfileKindShared;
+    NSString* profileID = kind == DewProfileKindIsolated ? tab.profileIdentifier : nil;
     DewBrowser* popup = [[DewBrowser alloc] initWithEngine:s
-                                             profileKind:DewProfileKindShared
-                                               profileID:nil
-                                          requestContext:[s requestContextForKind:DewProfileKindShared profileID:nil]
+                                             profileKind:kind
+                                               profileID:profileID
+                                          requestContext:[s requestContextForKind:kind profileID:profileID]
                                          backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];

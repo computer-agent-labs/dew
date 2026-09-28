@@ -23,6 +23,26 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.activeExtensions(in: work).map(\.name), ["1Password – Password Manager", "uBlock Origin Lite"])
   }
 
+  func testIsolatedProfileGetsGlobalAndWorkspaceScopedExtensions() {
+    // A separate-cookies workspace's profile gets what is active there: global ∪ its own workspace scope.
+    model.move(grammar, to: .workspace(work), from: work)
+    model.move(ubol, to: .workspace(home), from: home)
+    XCTAssertEqual(model.isolatedProfileExtensionIDs(for: work), [onePassword, grammar])
+    XCTAssertEqual(model.isolatedProfileExtensionIDs(for: home), [onePassword, ubol])
+    model.move(onePassword, to: .disabled, from: work)
+    XCTAssertEqual(model.isolatedProfileExtensionIDs(for: work), [grammar])
+  }
+
+  func testSettingsChangesNotifyForIsolatedProfileSync() {
+    var calls = 0
+    model.onSettingsChange = { calls += 1 }
+    model.move(grammar, to: .workspace(work), from: work)
+    XCTAssertGreaterThan(calls, 0, "scope change → re-sync of separate-cookies workspaces")
+    let afterMove = calls
+    model.setPinned(grammar, in: work, pinned: true)
+    XCTAssertGreaterThan(calls, afterMove)
+  }
+
   func testPinRuleFollowsScope() {
     model.setPinned(onePassword, in: work, pinned: true)
     XCTAssertTrue(model.isPinned(onePassword, in: home), "globally active → pinned in every workspace")

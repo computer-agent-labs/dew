@@ -48,6 +48,8 @@ public final class ExtensionsModel {
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
   /// Apply workspace scoping to Chrome's enable state (faithful mapping).
   @ObservationIgnored public var mapsWorkspaceScopeToChrome = true
+  /// Called after every settings change (scope, pins, defaults) — e.g. to re-sync separate-cookies workspaces.
+  @ObservationIgnored public var onSettingsChange: (@MainActor () -> Void)?
 
   public init(controller: any ExtensionsController, persistence: any ExtensionSettingsPersistence) {
     self.controller = controller
@@ -56,7 +58,10 @@ public final class ExtensionsModel {
     reloadInstalled()
   }
 
-  private func save() { persistence.save(settings) }
+  private func save() {
+    persistence.save(settings)
+    onSettingsChange?()
+  }
 
   /// Re-reads `controller.installed` (call from `controller.onChange`).
   public func reloadInstalled() {
@@ -110,6 +115,11 @@ public final class ExtensionsModel {
       let pa = isPinned(a.id, in: workspace) ? 1 : 0, pb = isPinned(b.id, in: workspace) ? 1 : 0
       return pa != pb ? pa < pb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
+  }
+
+  /// Ids a workspace with separate cookies should have in its own profile: global ∪ that workspace's scope.
+  public func isolatedProfileExtensionIDs(for workspace: UUID) -> Set<String> {
+    Set(installed.map(\.id).filter { isActive($0, in: workspace) })
   }
 
   /// Pinned extensions of a workspace, alphabetical.

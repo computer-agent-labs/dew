@@ -236,11 +236,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
 
 class RequestContextHandler : public CefRequestContextHandler {
  public:
+  // `key`: DewProfileContextKey of the profile (isolated id or the incognito key).
+  explicit RequestContextHandler(NSString* key) : key_([key copy]) {}
   void OnRequestContextInitialized(CefRefPtr<CefRequestContext> request_context) override {
     Log("request context initialized: %s", request_context->GetCachePath().ToString().c_str());
+    [[DewEngineCore current] profileContextDidInitialize:key_];
   }
 
  private:
+  NSString* key_ = nil;
   IMPLEMENT_REFCOUNTING(RequestContextHandler);
 };
 
@@ -279,6 +283,17 @@ NSString* SafeProfileDirName(NSString* identifier) {
 
 }  // namespace
 }  // namespace dew
+
+NSString* DewProfileContextKey(DewProfileKind kind, NSString* profileID) {
+  switch (kind) {
+    case DewProfileKindIsolated:
+      return [@"isolated:" stringByAppendingString:profileID ?: @"default"];
+    case DewProfileKindIncognito:
+      return @"incognito";
+    default:
+      return @"shared";
+  }
+}
 
 // MARK: - DewEngineSettings
 
@@ -367,6 +382,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _forcedWidgetClose;
   double _widgetsSeenSinceMs;
   double _suppressPostInstallTabsUntilMs;
+  NSMutableSet<NSString*>* _initializedIsolatedProfiles;
+  NSMutableSet<NSString*>* _initializedContextKeys;                            // DewProfileContextKey
+  NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* _whenContextReady;
   NSArray<DewExtensionInfo*>* _extensions;
 }
 
@@ -528,7 +546,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     case DewProfileKindIncognito: {
       if (!_incognito) {
         CefRequestContextSettings rs;  // empty cache_path == off-the-record
-        _incognito = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler());
+        _incognito = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, nil)));
       }
       return _incognito;
     }
@@ -546,12 +564,102 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
       CefRequestContextSettings rs;
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;
-      CefRefPtr<CefRequestContext> ctx = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler());
+      CefRefPtr<CefRequestContext> ctx =
+          CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, profileID)));
       _contexts[key] = ctx;
       return ctx;
     }
   }
   return CefRequestContext::GetGlobalContext();
+}
+
+- (NSArray<NSString*>*)loadedIsolatedProfileIDs {
+  NSMutableArray* ids = [NSMutableArray array];
+  for (const auto& it : _contexts) {
+    NSString* profileID = dew::ToNS(it.first);
+    if ([_initializedIsolatedProfiles containsObject:profileID]) {
+      [ids addObject:profileID];
+    }
+  }
+  return ids;
+}
+
+// A request context created with CefRequestContext::CreateContext initializes asynchronously (Chrome creates the
+// profile on disk / loads it) and CefBrowserView::CreateBrowserView returns null until then ("Uninitialized
+// context"): the first page of a separate-cookies (or private) workspace used to be a browser that never existed.
+// Creations wait for OnRequestContextInitialized instead.
+- (void)whenProfileReady:(DewProfileKind)kind profileID:(NSString*)profileID run:(void (^)(void))block {
+  if (kind == DewProfileKindShared) {
+    block();
+    return;
+  }
+  NSString* key = DewProfileContextKey(kind, profileID);
+  [self requestContextForKind:kind profileID:profileID];  // creates it if needed
+  if ([_initializedContextKeys containsObject:key]) {
+    block();
+    return;
+  }
+  if (!_whenContextReady) {
+    _whenContextReady = [NSMutableDictionary dictionary];
+  }
+  if (!_whenContextReady[key]) {
+    _whenContextReady[key] = [NSMutableArray array];
+  }
+  [_whenContextReady[key] addObject:[block copy]];
+}
+
+- (void)profileContextDidInitialize:(NSString*)key {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self profileContextDidInitialize:key];
+    });
+    return;
+  }
+  if (!_initializedContextKeys) {
+    _initializedContextKeys = [NSMutableSet set];
+  }
+  [_initializedContextKeys addObject:key];
+  NSArray* pending = _whenContextReady[key];
+  [_whenContextReady removeObjectForKey:key];
+  if (pending.count) {
+    dew::Log("profile %s ready: creating %lu waiting browser(s)", key.UTF8String, (unsigned long)pending.count);
+  }
+  for (void (^block)(void) in pending) {
+    block();
+  }
+  if ([key hasPrefix:@"isolated:"]) {
+    [self isolatedProfileDidInitialize:[key substringFromIndex:9]];
+  }
+}
+
+- (void)isolatedProfileDidInitialize:(NSString*)profileID {
+  if (!_initializedIsolatedProfiles) {
+    _initializedIsolatedProfiles = [NSMutableSet set];
+  }
+  [_initializedIsolatedProfiles addObject:profileID];
+  dew::Log("isolated profile %s initialized", profileID.UTF8String);
+  id<DewEngineDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(engine:isolatedProfileDidLoad:)]) {
+    [delegate engine:self isolatedProfileDidLoad:profileID];
+  }
+}
+
+- (DewProfileKind)profileKindForRequestContext:(CefRefPtr<CefRequestContext>)context profileID:(NSString**)profileID {
+  *profileID = nil;
+  if (!context || context->IsGlobal()) {
+    return DewProfileKindShared;
+  }
+  std::string path = context->GetCachePath().ToString();
+  for (const auto& it : _contexts) {
+    if (context->IsSame(it.second) || (!path.empty() && path == it.second->GetCachePath().ToString())) {
+      *profileID = dew::ToNS(it.first);
+      return DewProfileKindIsolated;
+    }
+  }
+  if (_incognito && (context->IsSame(_incognito) || path.empty())) {
+    return DewProfileKindIncognito;
+  }
+  return DewProfileKindShared;
 }
 
 // MARK: Browsers
@@ -573,7 +681,16 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     return browser;
   }
   [self registerBrowser:browser];
-  [browser createWithURL:url extraInfo:[self makeExtraInfo]];
+  __weak DewEngineCore* weakSelf = self;
+  [self whenProfileReady:kind
+               profileID:profileID
+                     run:^{
+                       DewEngineCore* s = weakSelf;
+                       if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
+                         return;
+                       }
+                       [browser createWithURL:url extraInfo:[s makeExtraInfo]];
+                     }];
   return browser;
 }
 
@@ -633,17 +750,27 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
     cefBrowser->GetHost()->CloseBrowser(true);
     return;
   }
+  // Chrome creates tabs in the profile of the extension / page that asked: label the handle with that profile
+  // (a workspace with separate cookies has its own copies of the extensions).
+  CefRefPtr<CefRequestContext> context = cefBrowser->GetHost()->GetRequestContext();
+  NSString* profileID = nil;
+  DewProfileKind kind = [self profileKindForRequestContext:context profileID:&profileID];
+  // Extension sync into this isolated profile: welcome / onboarding tabs of the (re)installed extensions are closed
+  // (after adoption, like Chrome's post-install tab: closing a Chrome-created browser right away crashes Chromium).
+  BOOL syncQuiet = kind == DewProfileKindIsolated && [self isIsolatedProfileSyncQuiet:profileID];
   DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
-                                             profileKind:DewProfileKindShared
-                                               profileID:nil
-                                          requestContext:cefBrowser->GetHost()->GetRequestContext()
+                                             profileKind:kind
+                                               profileID:profileID
+                                          requestContext:context
                                          backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];
   [self registerBrowser:browser];
   [browser adoptForeignBrowser:cefBrowser];
-  dew::Log("adopted unparented browser %d -> handle %ld", cefBrowser->GetIdentifier(), (long)browser.handleIdentifier);
-  if (dew::NowMs() < _suppressPostInstallTabsUntilMs) {
+  dew::Log("adopted unparented browser %d -> handle %ld (profile %s%s%s)", cefBrowser->GetIdentifier(),
+          (long)browser.handleIdentifier, kind == DewProfileKindIsolated ? "isolated " : (kind == DewProfileKindIncognito ? "incognito" : "shared"),
+          profileID.UTF8String ?: "", "");
+  if (syncQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
     // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
     // bubble (our windows have no toolbar). Dew shows its own confirmation: drop that tab silently.
     __weak DewEngineCore* weakSelf = self;
@@ -656,6 +783,12 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
       CefRefPtr<CefBrowser> cb = browser.cefBrowser;
       if (cb && cb->GetMainFrame()) {
         url = dew::ToNS(cb->GetMainFrame()->GetURL()) ?: url;
+      }
+      if (syncQuiet) {
+        dew::Log("closing Chrome-created tab (%s) in isolated profile %s during its extension sync", url.UTF8String,
+                profileID.UTF8String);
+        [browser close:YES];
+        return;
       }
       if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
           [url hasPrefix:@"chrome-search://"]) {
@@ -732,7 +865,7 @@ static NSString* const kWebStoreInterceptScript =
      "    perms = [...(m.permissions || []), ...hp, ...cs].filter(x => typeof x === 'string'); perms = [...new Set(perms)]; } catch (e) {}"
      "  return new Promise((resolve, reject) => { pending.set(n, { args: [details, ...rest], resolve, reject });"
      "    window.dew.postMessage('__dew.install', JSON.stringify({ seq: n, id: details.id, name: details.localizedName || details.id,"
-     "      icon: details.iconUrl || '', permissions: perms })); }); };"
+     "      icon: details.iconUrl || '', permissions: perms, manifest: details.manifest || '' })); }); };"
      "wrapped.__dew = true; try { wp.beginInstallWithManifest3 = wrapped; } catch (e) {}"
      "if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }"
      "}; install(); })();";
@@ -1044,10 +1177,18 @@ static NSString* const kWebStoreInterceptScript =
 
 // MARK: Downloads
 
-- (void)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
+- (BOOL)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
                         item:(CefRefPtr<CefDownloadItem>)item
                    suggested:(const CefString&)suggestedName
                     callback:(CefRefPtr<CefBeforeDownloadCallback>)callback {
+  // A Web Store install downloads the CRX through Chrome's WebstoreInstaller (update URL on clients2.google.com):
+  // not a user download. Chrome's default handling keeps it in the profile's temp directory and installs it; taking
+  // it over put the CRX into ~/Downloads and the app's download list (and could stall the install).
+  NSURL* original = [NSURL URLWithString:dew::ToNS(item->GetOriginalUrl()) ?: @""];
+  if ([original.host isEqualToString:@"clients2.google.com"] && [original.path hasPrefix:@"/service/update2/crx"]) {
+    dew::Log("download %u: Web Store extension package, left to Chrome's installer", item->GetId());
+    return NO;
+  }
   DewDownload* d = [[DewDownload alloc] initWithIdentifier:item->GetId()];
   d.browserIdentifier = browser ? browser->GetIdentifier() : 0;
   NSString* name = dew::ToNS(suggestedName);
@@ -1069,6 +1210,7 @@ static NSString* const kWebStoreInterceptScript =
   callback->Continue(dew::ToStd(dest.path), false);
   dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);
   [self.delegate engine:self didStartDownload:d];
+  return YES;
 }
 
 - (NSURL*)uniqueDestinationIn:(NSURL*)dir name:(NSString*)name {
@@ -1098,6 +1240,17 @@ static NSString* const kWebStoreInterceptScript =
                      callback:(CefRefPtr<CefDownloadItemCallback>)callback {
   DewDownload* d = _downloads[@(item->GetId())];
   if (!d) {
+    // Web Store packages are Chrome's (see handleDownloadBefore): log their progress for diagnostics.
+    NSURL* original = [NSURL URLWithString:dew::ToNS(item->GetOriginalUrl()) ?: @""];
+    if ([original.host isEqualToString:@"clients2.google.com"]) {
+      int pct = item->GetPercentComplete();
+      if (item->IsComplete() || item->IsCanceled() || item->IsInterrupted() || pct == 0 || pct == 100) {
+        dew::Log("download %u (Web Store package): %s %d%% %lld bytes%s", item->GetId(),
+                item->IsComplete() ? "complete" : item->IsCanceled() ? "cancelled" : item->IsInterrupted() ? "interrupted" : "in progress",
+                pct, item->GetReceivedBytes(),
+                item->IsInterrupted() ? [NSString stringWithFormat:@" reason=%d", (int)item->GetInterruptReason()].UTF8String : "");
+      }
+    }
     return;
   }
   d.itemCallback = callback;

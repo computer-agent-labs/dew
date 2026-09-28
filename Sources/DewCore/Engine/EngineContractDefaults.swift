@@ -44,3 +44,11 @@ public extension BrowserEngine {
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
   func flushCookies(profile: ProfileKind) async {}
 }
+
+public extension ExtensionsController {
+  var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
+    get { nil }
+    set {}
+  }
+  func isolatedProfileExtensionsDidChange() {}
+}
