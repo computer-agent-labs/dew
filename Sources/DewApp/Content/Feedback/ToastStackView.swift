@@ -4,7 +4,9 @@ import SwiftUI
 /// Bottom-centre toast stack, 350 wide. Stack
 /// chrome, depth layout, clip and shadows: DewCore `ToastStack`; this view supplies the cards and the hover / "Clear
 /// all" state. The shell places it full-window; only the cards and the "Clear all" capsule are hit-testable — the rest
-/// of the window must remain click-through.
+/// of the window stays click-through because the spacer and the empty frame have no content shape. No
+/// `.allowsHitTesting(false)` here: on a container it also switches off the cards' ✕, action pills, hover fan-out and
+/// "Clear all", and a descendant's `.allowsHitTesting(true)` can't turn it back on.
 struct ToastStackView: View {
   @Environment(AppState.self) private var app
 
@@ -24,7 +26,6 @@ struct ToastStackView: View {
     }
     .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .allowsHitTesting(false)
     .accessibilityIdentifier("content.toastStack")
   }
 }

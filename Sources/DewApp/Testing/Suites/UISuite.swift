@@ -472,6 +472,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
+
+      // MARK: Toasts take hover and clicks (UIToastTests.swift)
+      addToastTests(s)
     }
   }
 
