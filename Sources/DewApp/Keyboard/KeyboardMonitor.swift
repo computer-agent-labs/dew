@@ -16,8 +16,11 @@ final class KeyboardFocusResolver {
   var webArea: (NSResponder) -> FocusArea? = { _ in nil }
   /// Responder is a DevTools view.
   var isDevTools: (NSResponder) -> Bool = { _ in false }
-  /// Responder belongs to an extension popup hosted in the side panel.
+  /// Responder belongs to an extension popup hosted by Dew (docked in the right panel or centered).
   var isExtensionPopup: (NSResponder) -> Bool = { _ in false }
+  /// Engine browser whose view contains the responder — any page (main, split, pop-out, popup modal) or an extension
+  /// popup. Its editable-focus state is the one that counts for this key (not the workspace's focused tab).
+  var browserContaining: (NSResponder) -> (any BrowserHandle)? = { _ in nil }
 
   init(context: any CommandContext) { self.context = context }
 
@@ -35,7 +38,16 @@ final class KeyboardFocusResolver {
     } else {
       kind = .other(htmlFullscreenTabID: htmlFullscreenTabID(window))
     }
-    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window), editableFocused: context.isEditableFocused)
+    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window), editableFocused: editableFocused(in: window))
+  }
+
+  /// Editable focus of the browser holding the first responder; the focused tab's when no browser holds it (window /
+  /// native views, or right after focus moved to a page: the engine moves focus asynchronously).
+  private func editableFocused(in window: NSWindow) -> Bool {
+    if let firstResponder = window.firstResponder, firstResponder !== window, let browser = browserContaining(firstResponder) {
+      return browser.state.isEditableFocused
+    }
+    return context.isEditableFocused
   }
 
   private func responder(in window: NSWindow) -> KeyboardFocusSnapshot.Responder {
@@ -132,6 +144,10 @@ final class KeyboardMonitor {
   private var recentlyHandled: [(type: NSEvent.EventType, timestamp: TimeInterval)] = []
   /// Key events handled through a fallback because the monitors missed them (diagnostics / E2E).
   private(set) var missedByMonitors = 0
+  /// Chromium re-dispatches of keys the page already got, not dispatched again (`ChromiumKeyRedispatch`; E2E).
+  private(set) var droppedRedispatches = 0
+  /// Timestamps of key-downs whose "page didn't handle it" second pass already ran (engine or re-dispatch path).
+  private var secondPassDone: [TimeInterval] = []
 
   private func noteHandled(_ event: NSEvent) {
     recentlyHandled.append((event.type, event.timestamp))
@@ -142,8 +158,30 @@ final class KeyboardMonitor {
     recentlyHandled.contains { $0.type == event.type && $0.timestamp == event.timestamp }
   }
 
+  /// Chromium re-dispatching a key event the page already got (`ChromiumKeyRedispatch`). Call before the application
+  /// dispatches a key event (`DewApplication.sendEvent`): true = drop it. A dropped key-down gets the "page
+  /// didn't handle it" second pass (layer-behind / ⌘ shortcuts) unless the engine already ran it.
+  func dropsChromiumRedispatch(_ event: NSEvent) -> Bool {
+    guard ChromiumKeyRedispatch.isRedispatch(type: event.type, eventWindow: event.window, keyWindow: NSApp.keyWindow,
+                                              alreadyDelivered: wasHandled(event)) else { return false }
+    droppedRedispatches += 1
+    if event.type == .keyDown, !secondPassDone.contains(event.timestamp) {
+      noteSecondPass(event)
+      let target = NSApp.keyWindow ?? NSApp.mainWindow
+      _ = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: target))
+    }
+    return true
+  }
+
+  private func noteSecondPass(_ event: NSEvent) {
+    secondPassDone.append(event.timestamp)
+    if secondPassDone.count > 16 { secondPassDone.removeFirst(secondPassDone.count - 16) }
+  }
+
   /// A key event reached a Dew window (native first responder). Returns the event to deliver (nil = consumed).
   func handleWindowKeyEvent(_ event: NSEvent) -> NSEvent? {
+    // Also here: AppKit may route a re-dispatch retargeted to a Chrome window to the key (Dew) window.
+    if dropsChromiumRedispatch(event) { return nil }
     guard event.type == .keyDown || event.type == .keyUp, !wasHandled(event) else { return event }
     missedByMonitors += 1
     return event.type == .keyDown ? keyDown(event) : keyUp(event)
@@ -202,6 +240,7 @@ final class KeyboardMonitor {
       return keyDown(event) == nil
     }
     guard !isPreDispatch, event.type == .keyDown else { return false }
+    noteSecondPass(event)
     return pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: event.window ?? NSApp.keyWindow))
   }
 }

@@ -79,6 +79,11 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     sendResponse({tabId: sender.tab && sender.tab.id, windowId: sender.tab && sender.tab.windowId});
     return false;
   }
+  if (msg.type === 'open-tab' && typeof msg.url === 'string') {
+    // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs).
+    chrome.tabs.create({url: msg.url}).then(function (t) { sendResponse({tabId: t.id}); }, function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
   if (msg.type === 'probe-request') {
     (async function () {
       const p = await probe();

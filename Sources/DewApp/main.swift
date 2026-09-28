@@ -12,8 +12,12 @@ final class DewApplication: DewEngineApplication {
   /// Called after a key-up was dispatched (a missed one still releases the keyboard pipeline's hold state; see
   /// `KeyboardMonitor.keyUpDispatched`).
   @MainActor var keyUpDispatched: ((NSEvent) -> Void)?
+  /// Returns true for a key event that must not be dispatched: Chromium re-dispatching a key the page already got
+  /// (`KeyboardMonitor.dropsChromiumRedispatch`).
+  @MainActor var dropsKeyEvent: ((NSEvent) -> Bool)?
 
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
     super.sendEvent(event)
     if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
   }

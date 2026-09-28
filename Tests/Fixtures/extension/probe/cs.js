@@ -20,6 +20,10 @@
   // Page → extension requests: window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*')
   window.addEventListener('message', function (e) {
     if (e.source !== window || !e.data || e.data.type !== 'dewprobe-request') return;
+    if (e.data.what === 'open-tab') {
+      chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
+      return;
+    }
     chrome.runtime.sendMessage({type: 'probe-request', what: e.data.what || 'probe'}, function (resp) {
       publish('probe', resp || null);
     });

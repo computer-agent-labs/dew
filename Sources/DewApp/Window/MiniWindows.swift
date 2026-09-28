@@ -102,7 +102,11 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     window.contentMinSize = Metrics.miniWindowMin
     window.tabbingMode = .disallowed
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(kind)?.isHidden = true }
-    window.keyEventFallback = { [weak app] event in app?.commandSystem?.monitor.handleWindowKeyEvent(event) ?? event }
+    // Unwrap first: `…?.handleWindowKeyEvent(event) ?? event` would turn a consumed key (nil) back into the event.
+    window.keyEventFallback = { [weak app] event in
+      guard let monitor = app?.commandSystem?.monitor else { return event }
+      return monitor.handleWindowKeyEvent(event)
+    }
     super.init(window: window)
     window.delegate = self
     let root = MiniWindowRootView(tab: tab, prompt: prompt, close: { [weak self] in self?.close() },

@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Typing fixture</title>
+<style>
+  body { font: 14px -apple-system, sans-serif; margin: 24px; }
+  label { display: block; margin: 10px 0 4px; color: #555; }
+  input, textarea, .editor { width: 360px; font: 16px -apple-system, sans-serif; padding: 6px; border: 1px solid #aaa; border-radius: 4px; }
+  .editor { min-height: 24px; }
+  pre { font: 11px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h3>Typing fixture</h3>
+<p>Each field records the DOM keyboard / input events it receives (<code>window.__typing</code>); the exact text typed must appear once.</p>
+
+<label for="plain">Plain input</label>
+<input id="plain" type="text" autocomplete="off">
+
+<label for="email">Login-style email field (autocomplete=username, like a sign-in form)</label>
+<form id="login" onsubmit="return false"><input id="email" type="email" name="email" autocomplete="username"><input id="pw" type="password" name="password" autocomplete="current-password"></form>
+
+<label for="area">Textarea</label>
+<textarea id="area" rows="2"></textarea>
+
+<label>contenteditable</label>
+<div id="ce" class="editor" contenteditable="true"></div>
+
+<label for="custom">Custom input: keydown is cancelled and the page inserts the character itself</label>
+<input id="custom" type="text" autocomplete="off">
+
+<label for="redispatch">Input whose keydown handler re-dispatches a synthetic copy of the event (page-level re-dispatch)</label>
+<input id="redispatch" type="text" autocomplete="off">
+
+<label for="beforeinput">Editor-style input: beforeinput is cancelled and the text inserted with setRangeText (IME-style handling)</label>
+<input id="beforeinput" type="text" autocomplete="off">
+
+<label for="controlled">Controlled input (React-style: value re-set from state on every input event)</label>
+<input id="controlled" type="text" autocomplete="off">
+
+<pre id="log"></pre>
+<script>
+  window.__typing = {};
+  var ids = ['plain', 'email', 'pw', 'area', 'ce', 'custom', 'redispatch', 'beforeinput', 'controlled'];
+  function rec(id) { return window.__typing[id] || (window.__typing[id] = { keydown: 0, keypress: 0, keyup: 0, beforeinput: 0, input: 0, composition: 0, trustedKeydowns: 0, keys: [] }); }
+  ids.forEach(function (id) {
+    var el = document.getElementById(id);
+    rec(id);
+    el.addEventListener('keydown', function (e) {
+      var r = rec(id); r.keydown++; if (e.isTrusted) { r.trustedKeydowns++; r.keys.push(e.key); }
+    }, true);
+    el.addEventListener('keypress', function () { rec(id).keypress++; }, true);
+    el.addEventListener('keyup', function () { rec(id).keyup++; }, true);
+    el.addEventListener('beforeinput', function () { rec(id).beforeinput++; }, true);
+    el.addEventListener('input', function () { rec(id).input++; }, true);
+    ['compositionstart', 'compositionupdate', 'compositionend'].forEach(function (t) { el.addEventListener(t, function () { rec(id).composition++; }, true); });
+  });
+
+  // Custom input: the page owns insertion (keydown cancelled for printable keys).
+  document.getElementById('custom').addEventListener('keydown', function (e) {
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      var el = e.target, s = el.selectionStart, t = el.selectionEnd;
+      el.value = el.value.slice(0, s) + e.key + el.value.slice(t);
+      el.setSelectionRange(s + 1, s + 1);
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      var v = e.target.value; e.target.value = v.slice(0, -1);
+    }
+  });
+
+  // Page-level re-dispatch: a synthetic copy of every trusted keydown (synthetic events never insert text).
+  document.getElementById('redispatch').addEventListener('keydown', function (e) {
+    if (!e.isTrusted) return;
+    e.target.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, bubbles: true, cancelable: true }));
+  });
+
+  // Editor-style: beforeinput cancelled, text inserted by the page.
+  document.getElementById('beforeinput').addEventListener('beforeinput', function (e) {
+    if (e.inputType === 'insertText' && e.data) {
+      e.preventDefault();
+      var el = e.target, s = el.selectionStart, t = el.selectionEnd;
+      el.setRangeText(e.data, s, t, 'end');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+
+  // Controlled input.
+  (function () {
+    var state = '';
+    var el = document.getElementById('controlled');
+    el.addEventListener('input', function () { state = el.value; Promise.resolve().then(function () { el.value = state; }); });
+  })();
+
+  window.__fieldValue = function (id) {
+    var el = document.getElementById(id);
+    return el.isContentEditable ? el.textContent : el.value;
+  };
+  window.__resetTyping = function () {
+    ids.forEach(function (id) { var el = document.getElementById(id); if (el.isContentEditable) el.textContent = ''; else el.value = ''; delete window.__typing[id]; rec(id); });
+  };
+  window.__ready = true;
+</script>
+</body>
+</html>

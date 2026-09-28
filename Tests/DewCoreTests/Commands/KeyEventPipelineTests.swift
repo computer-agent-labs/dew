@@ -94,6 +94,45 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0)
   }
 
+  // MARK: Extension popups, pop-outs and popup modals (report: shortcuts fired while typing in an extension popup)
+
+  private func popup(editable: Bool) -> KeyboardFocusSnapshot {
+    KeyboardFocusSnapshot(window: .main, responder: .extensionPopup, editableFocused: editable)
+  }
+
+  func testTypingInAnExtensionPopupFieldIsTyping() {
+    let result = press("d", [], popup(editable: true))
+    XCTAssertEqual(result.down, .passThrough, "a focused field in the popup gets the key")
+    XCTAssertEqual(result.up, .passThrough)
+    XCTAssertEqual(closedTabs(), 0)
+    XCTAssertNil(env.strictMappingState(popup(editable: true)))
+    // Nothing in the page consumed it either: the post-dispatch pass must not run the single key.
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("d"), snapshot: popup(editable: true)))
+    XCTAssertEqual(closedTabs(), 0)
+  }
+
+  func testExtensionPopupWithoutAFocusedFieldKeepsAppShortcuts() {
+    XCTAssertEqual(env.strictMappingState(popup(editable: false)), .app, "old rule: Dew shortcuts work over a popup")
+    XCTAssertEqual(press("d", [], popup(editable: false)).down, .consume)
+    XCTAssertEqual(closedTabs(), 1)
+  }
+
+  func testOverrideKeyStillRunsShortcutsWhileTypingInAPopup() {
+    flags(.function)
+    XCTAssertEqual(pipeline.handleKeyDown(down("d", .function), snapshot: popup(editable: true)), .consume)
+    XCTAssertEqual(closedTabs(), 1)
+    flags([])
+  }
+
+  func testTypingInAPopOutPageIsTyping() {
+    let tab = context.tabs[1].id
+    let typing = KeyboardFocusSnapshot(window: .miniWindow(tabID: tab), responder: .webContent(.primary), editableFocused: true)
+    XCTAssertNil(env.strictMappingState(typing))
+    XCTAssertEqual(press("d", [], typing).down, .passThrough)
+    let idle = KeyboardFocusSnapshot(window: .miniWindow(tabID: tab), responder: .webContent(.primary), editableFocused: false)
+    XCTAssertEqual(env.strictMappingState(idle), .popout)
+  }
+
   func testOverrideKeyInvertsWhileTyping() {
     flags(.function)
     XCTAssertTrue(env.keyboard.overrideMode)

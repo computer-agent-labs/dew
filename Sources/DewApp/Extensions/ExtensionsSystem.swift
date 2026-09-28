@@ -148,6 +148,18 @@ final class ExtensionsSystem {
     }
   }
 
+  /// The popup's browser when `responder` is (inside) its web view (keyboard focus: typing in a popup's field is typing,
+  /// not shortcuts).
+  func popupBrowser(containing responder: NSResponder) -> (any BrowserHandle)? {
+    guard let handle = popup?.handle, var view = responder as? NSView else { return nil }
+    let root = handle.view
+    while true {
+      if view === root { return handle }
+      guard let parent = view.superview else { return nil }
+      view = parent
+    }
+  }
+
   /// Send the popup between the right panel and the centered card.
   func movePopup(to placement: Placement) {
     guard var session = popup, session.placement != placement else { return }

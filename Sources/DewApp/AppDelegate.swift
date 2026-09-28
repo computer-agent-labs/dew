@@ -54,8 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.commandHold.install()
       commands.install(mainWindow: controller.window)
-      (controller.window as? MainWindow)?.keyEventFallback = { [weak commands] event in commands?.monitor.handleWindowKeyEvent(event) ?? event }
+      // Unwrap first: `commands?.monitor.handleWindowKeyEvent(event) ?? event` flattens a consumed key (nil) back into the event.
+      (controller.window as? MainWindow)?.keyEventFallback = { [weak commands] event in
+        guard let commands else { return event }
+        return commands.monitor.handleWindowKeyEvent(event)
+      }
       (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
+      (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
       controller.showAndRestoreFullScreen()
       if !E2EBackground.enabled { NSApp.activate() }
@@ -84,6 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     commands.resolver.webArea = { [weak app] responder in app?.webArea(containing: responder) }
+    commands.resolver.browserContaining = { [weak app] responder in
+      app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
+    }
+    commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak app] window in window is MainWindow ? app?.htmlFullscreenTab?.id : nil }
     app.focus.shortcutModeProvider = { [weak env] in env?.currentShortcutMode ?? .preferDew }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in
