@@ -35,3 +35,11 @@ public extension BrowserEngineDelegate {
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) {}
   func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {}
 }
+
+public extension ExtensionsController {
+  var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
+    get { nil }
+    set {}
+  }
+  func isolatedProfileExtensionsDidChange() {}
+}

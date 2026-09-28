@@ -601,6 +601,10 @@ public final class MockExtensionsController: ExtensionsController {
   public var onChange: (@MainActor () -> Void)?
   public var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
   public private(set) var openedActions: [String] = []
+  public var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)?
+  /// Number of `isolatedProfileExtensionsDidChange()` calls (tests).
+  public private(set) var isolatedProfileExtensionsChangeCount = 0
+  public func isolatedProfileExtensionsDidChange() { isolatedProfileExtensionsChangeCount += 1 }
 
   public init(sample: Bool = true) {
     installed = sample ? [
