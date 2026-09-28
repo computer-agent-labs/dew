@@ -13,6 +13,16 @@
 #                5/10/20, switching, scrolling, CPU, churn). Needs the network. Default 1 run. Each launch takes the
 #                GUI lock separately (other GUI runs get the screen in between).
 #                → artifacts/perf/realworld-<ts>.{json,md}
+#   --profile DIR  (with --realworld) real-profile mode: instead of the seed, each run measures a PRIVATE COPY of the
+#                real profile DIR (Dew.sqlite): a consistent SQLite snapshot (`.backup`, read-only on DIR, which may
+#                be open in another Dew) into a mkdir -m 700 temp dir, deleted after the run with the defaults
+#                suite the app created for it. The Chromium dir isn't copied (cookies aren't needed). The app runs with
+#                --rw-real-profile --e2e-private: measured workspaces picked by size (largest, closest to 150 pages),
+#                the real history, no captures, and only counts / sizes / timings in results and the report — never
+#                titles, URLs or history text. → artifacts/perf/realworld-profile-<ts>.{json,md}
+#   --scale-only   (with --realworld) skip the heavy-web-app launch.
+#   --functional   allowed in background mode (.e2e-background): checks the logic end to end; the report is marked
+#                  FUNCTIONAL and its timings are not meaningful (hidden desktop). → …-functional-<ts>.{json,md}
 # Measurements (see Sources/DewApp/Testing/Suites/PerfSuite.swift):
 #   cold launch (open → process start → window key → first page displayed → first contentful paint [Chromium]),
 #   200 warm tab switches, create/close 200 tabs, memory at 1/10/50 tabs, sidebar scroll/drag frame times at
@@ -23,14 +33,14 @@ zmodload zsh/datetime zsh/mathfunc
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 source "$ROOT/scripts/e2e-background.sh"
-if (( DEW_BG )) && [[ "${1:-}" != --inner-one ]]; then
-  echo "run-perf: background mode is on (${DEW_BG_MARKER} / DEW_E2E_BACKGROUND) — timings on a hidden desktop aren't meaningful; run it when the Mac is free." >&2
+if (( DEW_BG )) && [[ "${1:-}" != --inner-one ]] && (( ! ${argv[(Ie)--functional]} )); then
+  echo "run-perf: background mode is on (${DEW_BG_MARKER} / DEW_E2E_BACKGROUND) — timings on a hidden desktop aren't meaningful; run it when the Mac is free (or pass --functional to check the logic only)." >&2
   exit 3
 fi
 
 log() { print -r -- "[run-perf $(date +%H:%M:%S)] $*" }
 
-RUNS=""; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""
+RUNS=""; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; RW_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
 while (( $# )); do
   case "$1" in
     --runs) RUNS="$2"; shift ;;
@@ -43,11 +53,18 @@ while (( $# )); do
     --inner-one) PHASE=inner-one; ONE_SPEC="$2"; ONE_OUT="$3"; ONE_PROFILE="$4"; ONE_RESET="$5"; shift 4 ;;
     --realworld) REALWORLD=1 ;;
     --churn-seconds) CHURN="$2"; shift ;;
+    --profile) RW_PROFILE="${2:A}"; shift ;;
+    --scale-only) SCALE_ONLY=1 ;;
+    --functional) FUNCTIONAL=1 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift
 done
+if [[ -n "$RW_PROFILE" ]]; then
+  (( REALWORLD )) || { echo "--profile needs --realworld" >&2; exit 2; }
+  [[ -f "$RW_PROFILE/Dew.sqlite" ]] || { echo "--profile: no Dew.sqlite in the given directory" >&2; exit 2; }
+fi
 (( REALWORLD )) && { : ${RUNS:=1}; : ${TIMEOUT:=2400}; }
 : ${RUNS:=3}; : ${TIMEOUT:=1200}
 
@@ -168,34 +185,101 @@ trap 'cleanup; exit 130' INT TERM
 for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
 
-# Environment facts recorded with the results.
+# Environment facts recorded with the results (real-profile mode: executable paths only, no arguments).
 OTHER_APPS="$(ps -axo pid=,command= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | grep -v grep | grep -v "$ROOT/build" | grep -v 'Helper' | sed 's/^ *//' | cut -c1-160)"
+[[ -n "$RW_PROFILE" && -n "$OTHER_APPS" ]] && OTHER_APPS="$(print -r -- "$OTHER_APPS" | sed -E 's/ --.*$//')"
 [[ -n "$OTHER_APPS" ]] && log "WARNING: other Dew apps running (numbers may be noisy):"$'\n'"$OTHER_APPS"
 LOAD="$(sysctl -n vm.loadavg)"
 
 export PERF_WORK="$WORK" PERF_FX_URL="$FX_URL" PERF_RUNS="$RUNS" PERF_MOCK="$MOCK" PERF_TIMEOUT="$TIMEOUT" PERF_ONLY="$ONLY" PERF_APP="$APP"
 
+# ---- real-profile mode: private per-run copies of the real profile ----
+RW_TMP=""
+rw_suite_cleanup() {   # the defaults suite the app keyed by the copy's path (AppDelegate.defaultsSuiteName)
+  local p suite
+  for p in "$1" "/private$1"; do
+    suite="com.dewbrowser.macos.profile.$(print -rn -- "$p" | shasum -a 256 | cut -c1-24)"
+    defaults delete "$suite" >/dev/null 2>&1
+    rm -f "$HOME/Library/Preferences/$suite.plist"
+  done
+}
+rw_copy() {   # $1 = destination: a consistent snapshot of the database only (SQLite backup API; the source is opened
+                 # read-only — it may be open in the installed Dew, whose WAL is included)
+  mkdir -m 700 "$1" || return 1
+  ( umask 077; python3 -c '
+import sqlite3, sys, urllib.parse
+src = sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro", uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+ok = dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+dst.close(); src.close()
+sys.exit(0 if ok else 1)' "$RW_PROFILE/Dew.sqlite" "$1/Dew.sqlite" )
+}
+rw_cleanup_all() {
+  [[ -n "$RW_TMP" && -d "$RW_TMP" ]] || return 0
+  local d
+  for d in "$RW_TMP"/run*(N/); do rw_suite_cleanup "$d"; done
+  rm -rf "$RW_TMP"
+}
+
 if (( REALWORLD )); then
   # Long launches: foreground loss (other apps' windows) makes a test ENV instead of aborting the measurement.
   export PERF_EXTRA="--e2e-allow-inactive${CHURN:+ --e2e-rw-churn-seconds=$CHURN}"
-  log "realworld: $RUNS run(s), $CONFIG, fixtures $FX_URL, load $LOAD"
+  STEPS=("perf-rw-seed seed 1" "perf-realworld scale 0" "perf-realworld-web web 0")
+  KIND=realworld
+  if [[ -n "$RW_PROFILE" ]]; then
+    PERF_EXTRA+=" --rw-real-profile --e2e-private"
+    STEPS=("perf-realworld scale 0")
+    (( SCALE_ONLY )) || STEPS+=("perf-realworld-web web 0")
+    KIND=realworld-profile
+    tmpbase="${TMPDIR:-/tmp}"
+    RW_TMP="$(mktemp -d "${tmpbase%/}/dew-rw-profile.XXXXXX")" || { log "cannot create a private temp dir"; exit 2; }
+    chmod 700 "$RW_TMP" || exit 2
+    trap 'cleanup; rw_cleanup_all' EXIT
+    trap 'cleanup; rw_cleanup_all; exit 130' INT TERM HUP
+  elif (( SCALE_ONLY )); then
+    STEPS=("perf-rw-seed seed 1" "perf-realworld scale 0")
+  fi
+  (( FUNCTIONAL )) && KIND+=-functional
+  PHASES=(); for st in "${STEPS[@]}"; do PHASES+=("${${(s: :)st}[2]}"); done
+  log "realworld: $RUNS run(s), $CONFIG, fixtures $FX_URL, load $LOAD${RW_PROFILE:+, real profile (private copies)}$( (( FUNCTIONAL )) && echo ', FUNCTIONAL (timings not meaningful)')"
   RC=0
   for r in $(seq 1 "$RUNS"); do
-    profile="/tmp/dew-bench-rw-profile-$$-$r"
-    for step in "perf-rw-seed seed 1" "perf-realworld scale 0" "perf-realworld-web web 0"; do
+    if [[ -n "$RW_PROFILE" ]]; then
+      profile="$RW_TMP/run$r"
+      rw_copy "$profile" || { log "run $r: could not snapshot the profile — skipping"; RC=4; rm -rf "$profile"; continue; }
+    else
+      profile="/tmp/dew-bench-rw-profile-$$-$r"
+    fi
+    for step in "${STEPS[@]}"; do
       set -- ${=step}
       log "run $r/$RUNS: $1"
       "$ROOT/scripts/with-gui-lock.sh" "$0" --inner-one "$1" "$WORK/run$r-$2" "$profile" "$3"; lrc=$?
       (( lrc > RC )) && RC=$lrc
       [[ "$2" == seed && ! -s "$WORK/run$r-seed/results.json" ]] && { log "seed failed (rc $lrc) — skipping run $r"; break; }
     done
+    if [[ -n "$RW_PROFILE" ]]; then
+      # Privacy gate: no title / URL / host of the copy may appear in this run's outputs (counts printed, never strings).
+      outs=("$WORK"/run$r-*(N/))
+      lcrc=0
+      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" "$profile/Dew.sqlite" "${outs[@]}"; lcrc=$?; }
+      if (( lcrc )); then
+        log "run $r: privacy gate failed (rc $lcrc) — discarding this run's outputs"
+        rm -rf "$WORK"/run$r-*(N/); RC=4
+      fi
+      rw_suite_cleanup "$profile"
+    fi
     rm -rf "$profile"
   done
+  rw_cleanup_all
   PAUSED_COUNT="$(awk '{s+=$1} END {print s+0}' "$WORK/paused-count" 2>/dev/null || echo 0)"
-  OUT="$ROOT/artifacts/perf/realworld-$TS"
+  OUT="$ROOT/artifacts/perf/$KIND-$TS"
+  RW_NOTE="${RW_PROFILE_DATA_NOTE:-not used}"
+  [[ -n "$RW_PROFILE" ]] && RW_NOTE="a real profile: a private copy per run (deleted afterwards); counts, sizes and timings only"
   node "$ROOT/Tests/E2E/tools/realworld-report.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
     --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)" \
-    --profile-data "${RW_PROFILE_DATA_NOTE:-not used}"
+    --profile-data "$RW_NOTE" \
+    --phases "${(j:,:)PHASES}" ${RW_PROFILE:+--profile-mode} $( (( FUNCTIONAL )) && echo --functional )
   ARC=$?
   mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
   log "results: $OUT.json / $OUT.md (launch rc $RC, report rc $ARC)"

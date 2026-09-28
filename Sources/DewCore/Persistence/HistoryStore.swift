@@ -119,6 +119,10 @@ public actor HistoryStore {
     try database.writer.read { db in try HistoryItemRecord.fetchCount(db) }
   }
 
+  public func visitCount() throws -> Int {
+    try database.writer.read { db in try HistoryVisitRecord.fetchCount(db) }
+  }
+
   public func item(for url: URL) throws -> HistoryItemRecord? {
     try database.writer.read { db in try HistoryItemRecord.filter(Column("url") == url.absoluteString).fetchOne(db) }
   }
@@ -129,7 +133,6 @@ public actor HistoryStore {
       return try HistoryVisitRecord.filter(Column("itemId") == id).order(Column("visitedAt")).fetchAll(db)
     }
   }
-
 
   /// Clears history, keeping tagged items (old "Clear history" semantics).
   public func clear(since: Date? = nil) throws {

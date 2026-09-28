@@ -44,6 +44,7 @@ final class E2ERunner {
     self.engine = appDelegate.engine
     self.engineIsMock = appDelegate.engine is MockBrowserEngine
     self.timeline = timeline
+    E2EPrivacy.configure(options)
     let pid = ProcessInfo.processInfo.processIdentifier
     self.outputDirectory = options.e2eOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew-e2e-\(pid)")
     self.fixtures = options.fixturesURL.map { E2EFixtures(baseURL: $0) }
@@ -123,7 +124,11 @@ final class E2ERunner {
           r = await runTest(test, suite: suite, suiteCtx: suiteCtx)
         }
         results.append(r)
-        e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .public)")
+        if E2EPrivacy.enabled {
+          e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .private)")
+        } else {
+          e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .public)")
+        }
         writeResults(complete: false)
       }
       if let tearDown = suite.tearDown { _ = await withTimeout(60, { await tearDown(suiteCtx) }) }
@@ -273,8 +278,12 @@ final class E2ERunner {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var copied: [String] = []
     for r in reports where !crashReports.contains(r.lastPathComponent) && !acknowledgedCrashReports.contains(r.lastPathComponent) && !isAcknowledged(r) {
-      try? FileManager.default.copyItem(at: r, to: dir.appendingPathComponent(r.lastPathComponent))
-      copied.append("crash/" + r.lastPathComponent)
+      if E2EPrivacy.enabled {
+        copied.append(r.lastPathComponent + " (not copied: private run)")   // stays in ~/Library/Logs/DiagnosticReports
+      } else {
+        try? FileManager.default.copyItem(at: r, to: dir.appendingPathComponent(r.lastPathComponent))
+        copied.append("crash/" + r.lastPathComponent)
+      }
       crashReports.append(r.lastPathComponent)
     }
     guard !copied.isEmpty else { return }
@@ -282,7 +291,7 @@ final class E2ERunner {
                                  reason: "\(copied.count) new Dew crash/hang report(s) during suite", startedAt: Date(), durationMs: 0,
                                  assertions: [E2EAssertion(description: "no new ~/Library/Logs/DiagnosticReports/Dew*", passed: false,
                                                            detail: copied.joined(separator: ", "), atMs: 0)],
-                                 steps: [], metrics: [], artifacts: copied, log: [], tags: ["crash"]))
+                                 steps: [], metrics: [], artifacts: E2EPrivacy.enabled ? [] : copied, log: [], tags: ["crash"]))
   }
 
   // MARK: Output
@@ -314,10 +323,11 @@ final class E2ERunner {
   }
 
   private func writeResults(complete: Bool, exitCode code: Int32? = nil) {
-    let run = E2ERunResult(requested: spec, startedAt: runStart, finishedAt: complete ? Date() : nil,
+    var run = E2ERunResult(requested: spec, startedAt: runStart, finishedAt: complete ? Date() : nil,
                            durationMs: Double(e2eNowNs() - runStartNs) / 1e6, environment: environmentInfo(), tests: results,
                            crashReports: crashReports, launch: timeline.relative(), summary: summary(), exitCode: code ?? exitCode(),
                            complete: complete)
+    if E2EPrivacy.enabled { run = E2EPrivacy.scrub(run, library: appDelegate?.appState?.library) }
     let enc = JSONEncoder()
     enc.outputFormatting = [.prettyPrinted, .sortedKeys]
     enc.dateEncodingStrategy = .iso8601

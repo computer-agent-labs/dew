@@ -24,13 +24,19 @@ enum E2ETabInvariants {
     var description: String { "[\(workspace)] \(rule): \(detail)" }
   }
 
+  /// Workspace name in violations: its title, or its position in private runs (`E2EPrivacy`).
+  private static func label(_ ws: E2EWorkspaceSnapshot) -> String {
+    if E2EPrivacy.enabled { return "workspace #\(ws.index + 1)" }
+    return ws.title.isEmpty ? String(ws.id.prefix(8)) : ws.title
+  }
+
   static func check(_ workspaces: [E2EWorkspaceSnapshot], context: E2ETreeContext = E2ETreeContext()) -> [Violation] {
     var out: [Violation] = []
     var owner: [String: String] = [:]
     var seenSpecial = false
     var seenShared = false
     for ws in workspaces.sorted(by: { $0.index < $1.index }) {
-      func v(_ rule: String, _ detail: String) { out.append(Violation(workspace: ws.title.isEmpty ? String(ws.id.prefix(8)) : ws.title, rule: rule, detail: detail)) }
+      func v(_ rule: String, _ detail: String) { out.append(Violation(workspace: label(ws), rule: rule, detail: detail)) }
       let tabs = ws.tabs
       var index: [String: Int] = [:]
       for (i, t) in tabs.enumerated() {
@@ -114,7 +120,7 @@ enum E2ETabInvariants {
     var out: [Violation] = []
     let diskByID = Dictionary(disk.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     for ws in live {
-      func v(_ detail: String) { out.append(Violation(workspace: ws.title.isEmpty ? String(ws.id.prefix(8)) : ws.title, rule: "11-persistence", detail: detail)) }
+      func v(_ detail: String) { out.append(Violation(workspace: label(ws), rule: "11-persistence", detail: detail)) }
       guard let d = diskByID[ws.id] else { v("workspace missing on disk"); continue }
       let sameIDs = d.tabs.map(\.id) == ws.tabs.map(\.id)
       if !sameIDs { v("tab order differs (live \(ws.tabs.count), disk \(d.tabs.count))") }

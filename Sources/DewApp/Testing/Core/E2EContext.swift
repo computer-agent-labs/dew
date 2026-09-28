@@ -60,7 +60,11 @@ final class E2EContext {
   func log(_ message: String) {
     let line = String(format: "%8.1fms ", elapsedMs) + message
     logLines.append(line)
-    e2eLog.info("[\(self.suite, privacy: .public)/\(self.test, privacy: .public)] \(message, privacy: .public)")
+    if E2EPrivacy.enabled {
+      e2eLog.info("[\(self.suite, privacy: .public)/\(self.test, privacy: .public)] \(message, privacy: .private)")
+    } else {
+      e2eLog.info("[\(self.suite, privacy: .public)/\(self.test, privacy: .public)] \(message, privacy: .public)")
+    }
   }
 
   /// Directory for this test's artifacts (created lazily).
@@ -71,8 +75,14 @@ final class E2EContext {
     return dir
   }
 
+  /// `allowedWhenPrivate`: the data holds nothing from the profile (e.g. public URLs the test chose); otherwise private
+  /// runs (`E2EPrivacy`) drop the attachment.
   @discardableResult
-  func attach(_ data: Data, name: String) -> URL? {
+  func attach(_ data: Data, name: String, allowedWhenPrivate: Bool = false) -> URL? {
+    if E2EPrivacy.enabled && !allowedWhenPrivate {
+      log("attachment \(name) not kept (private run)")
+      return nil
+    }
     let url = artifactDirectory.appendingPathComponent(name)
     do {
       try data.write(to: url)
@@ -87,6 +97,10 @@ final class E2EContext {
   /// Captures `window` (including web content when Chromium runs with --in-process-gpu) to a PNG artifact.
   @discardableResult
   func capture(_ window: NSWindow, _ name: String) -> CGImage? {
+    if E2EPrivacy.enabled {
+      log("capture \(name) suppressed (private run)")
+      return nil
+    }
     guard let image = E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png") }
     return image
