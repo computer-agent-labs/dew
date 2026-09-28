@@ -228,6 +228,9 @@ public final class Palette {
     systemIsDark = ColorMath.isDark(appearance)
   }
 
+  /// The page colours last fed with `apply(page:)` (diagnostics / E2E).
+  public var appliedPage: PageColors? { page }
+
   /// Feed the active page's colours. `nil` = no active tab or a new page: clears the page colours
   /// *and* the previous-page memory. A page with no colours yet keeps showing the previous
   /// page's colours until its own arrive.

@@ -62,7 +62,7 @@ struct RootView: View {
     .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
     .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
     .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
-    .onChange(of: app.displayedPrimaryTab?.liveState.themeColor) { _, _ in app.updatePalette() }
+    .onChange(of: app.displayedPageColors) { _, _ in app.updatePalette() }
     .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
