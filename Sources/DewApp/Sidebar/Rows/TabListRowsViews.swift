@@ -139,86 +139,22 @@ struct CreatePageButtonView: View {
   }
 }
 
-/// Floating drag preview (`TabDragPreview.swift`): row card (36 pt, ≤ 250 wide, palette background, r10 continuous,
-/// shadow primary@0.2 r3), stacked second card + count badge for multi-drags; outside the window it morphs into a
-/// mini-window mock (170×165, r5, three 7 pt lights, 30 pt favicon, title) with `.spring()`.
+/// Floating drag preview: the page's row card, with a stacked card and the count badge for
+/// multi-drags, morphing into a mini-window mock outside the window. Drawing and geometry: DewCore `TabDragPreview`
+/// / `TabDragPreviewLayout`; this view feeds it the session and animates the stack in one run loop after appearing.
 struct TabDragPreviewView: View {
   let session: TabDragSession
   let width: CGFloat
   @Environment(Palette.self) private var palette
   @State private var showStack = false
 
-  private var count: Int { session.roots.count + session.selectedTabs.filter { $0.parent.map(session.isSelected) ?? false }.count }
-
   var body: some View {
     let tab = session.draggingTab
-    let multi = session.selectedTabs.count > 1
-    ZStack(alignment: .top) {
-      if !session.isOutsideWindow {
-        ZStack(alignment: .topTrailing) {
-          if multi && showStack {
-            card(tab).offset(x: 5, y: 5).opacity(0.8)
-          }
-          card(tab)
-          if multi && showStack {
-            badge.offset(x: 8, y: -8)
-              .transition(.scale.animation(.spring(response: 0.1, blendDuration: 0.2)))
-          }
-        }
-        .frame(width: width, height: Metrics.tabPillHeight)
-        .transition(.maskedScaleY(anchor: .top).combined(with: .opacity))
-      } else {
-        ZStack(alignment: .topTrailing) {
-          if multi && showStack { miniWindow(tab).offset(x: 8, y: 8).opacity(0.8) }
-          miniWindow(tab)
-          if multi && showStack { badge.offset(x: 8, y: -8) }
-        }
-        .transition(.scale(scale: 0.3, anchor: .top).combined(with: .opacity))
-      }
+    TabDragPreview(title: tab.titleForTabRow, rowWidth: width, count: session.selectedTabs.count,
+                   isOutsideWindow: session.isOutsideWindow, showsStack: showStack) { size in
+      TabFaviconView(tab: tab, size: size)
     }
-    .padding(.top, 0)
-    .animation(.spring(), value: session.isOutsideWindow)
     .environment(\.colorScheme, palette.preferredColorScheme ?? .light)
     .onAppear { DispatchQueue.main.async { withAnimation(.interactiveSpring()) { showStack = true } } }
-  }
-
-  private func card(_ tab: BrowserTab) -> some View {
-    HStack(spacing: 0) {
-      TabFaviconView(tab: tab).frame(width: Metrics.leftIconWidth)
-      Text(tab.titleForTabRow).lineLimit(1).truncationMode(.tail).font(.body)
-      Spacer(minLength: 0)
-    }
-    .padding(.leading, 5)
-    .padding(.trailing, 10)
-    .frame(height: Metrics.tabPillHeight)
-    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.background)
-      .shadow(color: .primary.opacity(0.2), radius: 3))
-  }
-
-  private var badge: some View {
-    Text("\(session.roots.count)")
-      .font(.system(size: 14))
-      .foregroundColor(palette.background)
-      .frame(width: 20, height: 20)
-      .background(Circle().fill(palette.accent))
-  }
-
-  private func miniWindow(_ tab: BrowserTab) -> some View {
-    VStack(spacing: 10) {
-      HStack(spacing: 4) {
-        Circle().fill(Color.accentComplement).frame(width: 7, height: 7)
-        Circle().fill(Color.accentMain).frame(width: 7, height: 7)
-        Circle().fill(Color.accentSide).frame(width: 7, height: 7)
-        Spacer()
-      }
-      .padding(8)
-      Spacer(minLength: 0)
-      TabFaviconView(tab: tab, size: 30)
-      Text(tab.titleForTabRow).font(.caption).lineLimit(2).multilineTextAlignment(.center).padding(.horizontal, 10)
-      Spacer(minLength: 0)
-    }
-    .frame(width: 170, height: 165)
-    .background(RoundedRectangle(cornerRadius: 5).fill(Color.staticBackground.darken(by: 0.2)))
-    .shadow(color: .primary.opacity(0.2), radius: 3)
   }
 }

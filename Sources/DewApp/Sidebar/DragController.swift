@@ -7,8 +7,9 @@ import SwiftUI
 /// tracking then comes from a local `NSEvent` monitor (`leftMouseDragged` / `leftMouseUp`) so it
 /// survives row re-creation and continues outside the window. The model is not mutated until mouse-up; the list
 /// renders the projection. Hit-testing: `NSTableView.row(at:)` for rows (O(log n)) + a small frame registry
-/// (workspace tiles, "+", split-screen target). The preview is a borderless non-activating `NSPanel` at
-/// `(mouse.x − w/2, mouse.y − h + 18)`.
+/// (workspace tiles, "+", split-screen target). The preview is a borderless non-activating `NSPanel` centred on the
+/// cursor horizontally and hanging down from it: its top edge sits `cursorOffsetFromTop` above the cursor (the tab
+/// row's vertical midpoint, `TabDragPreviewLayout`; 18 pt for a workspace tile).
 ///
 /// Everything is derived from the events themselves (never `NSEvent.mouseLocation`/`pressedMouseButtons`) so
 /// synthetic events posted by E2E drive exactly the same path; `simulateDrag` feeds such events.
@@ -279,20 +280,25 @@ final class DragController {
   private enum PreviewSubject { case tab(TabDragSession), workspace(Workspace) }
 
   private func showPanel(for subject: PreviewSubject, in window: NSWindow) {
-    let width: CGFloat
+    let size: CGSize
+    let cursorOffsetFromTop: CGFloat
     let view: AnyView
     switch subject {
     case .tab(let session):
-      width = min(250, max(120, app.layout.savedLeftPanelWidth - 58))
-      view = AnyView(TabDragPreviewView(session: session, width: width))
+      // Sized by the preview's layout so the badge, the stacked card and the shadows stay inside the panel.
+      let rowWidth = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
+      size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
+      cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
+      view = AnyView(TabDragPreviewView(session: session, width: rowWidth))
     case .workspace(let ws):
-      width = Metrics.workspaceTileSize + 20
+      size = CGSize(width: max(Metrics.workspaceTileSize + 20, 190), height: 175)
+      cursorOffsetFromTop = 18
       view = AnyView(WorkspaceDragPreviewView(workspace: ws))
     }
     // One panel for the app's lifetime: creating a window per drag cost several ms at drag start.
     let panel = reusablePanel ?? DragPreviewPanel()
     reusablePanel = panel
-    panel.show(AnyView(view.environment(app).environment(app.palette)), size: NSSize(width: max(width, 190), height: 175))
+    panel.show(AnyView(view.environment(app).environment(app.palette)), size: size, cursorOffsetFromTop: cursorOffsetFromTop)
     panel.orderFront(nil)
     self.panel = panel
   }
@@ -374,7 +380,11 @@ final class DragPreviewPanel: NSPanel {
     contentView = hosting
   }
 
-  func show(_ content: AnyView, size: NSSize) {
+  /// Distance from the panel's top edge down to the cursor (see `follow`).
+  private var cursorOffsetFromTop: CGFloat = 18
+
+  func show(_ content: AnyView, size: NSSize, cursorOffsetFromTop: CGFloat) {
+    self.cursorOffsetFromTop = cursorOffsetFromTop
     if frame.size != size { setContentSize(size) }
     hosting.rootView = AnyView(content.frame(width: size.width, height: size.height, alignment: .top))
   }
@@ -384,9 +394,10 @@ final class DragPreviewPanel: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 
-  /// Row centred horizontally on the cursor, its vertical midpoint on the cursor (origin = mouse − (w/2, h − 18)).
+  /// Preview centred horizontally on the cursor, hanging down from it: the panel's top edge is `cursorOffsetFromTop`
+  /// above the cursor (a tab row's vertical midpoint on the cursor).
   func follow(_ screenPoint: CGPoint) {
-    setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + 18))
+    setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))
   }
 }
 
