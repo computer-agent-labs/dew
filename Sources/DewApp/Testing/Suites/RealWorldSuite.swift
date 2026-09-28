@@ -312,7 +312,9 @@ final class RealWorldSuites: E2ESuiteProvider {
           dragTimer.start(on: w.contentView!)
           var done = 0
           for _ in 0..<12 {
-            let tabs = d.e2eWorkspaces().first { $0.id == ws.id }?.tabs.filter { $0.area == .main } ?? []
+            // Pages with a sidebar row (sub-pages of a collapsed page have none — real profiles have collapsed pages).
+            let rendered = Set(d.e2eTreeContext().renderedTabRows ?? [])
+            let tabs = d.e2eWorkspaces().first { $0.id == ws.id }?.tabs.filter { $0.area == .main && (rendered.isEmpty || rendered.contains($0.id)) } ?? []
             guard tabs.count > 2 else { break }
             let src = tabs[Int(rng.next() % UInt64(tabs.count))]
             await d.e2eRevealTab(id: src.id)

@@ -52,11 +52,27 @@ enum E2EPrivacy {
   /// Hex runs of ≥ 6 characters with at least one digit and one letter (tab / workspace id prefixes).
   private static let identifierPattern = try! NSRegularExpression(pattern: "(?=[0-9A-Fa-f]*[A-Fa-f])(?=[0-9A-Fa-f]*[0-9])\\b[0-9A-Fa-f]{6,}(-[0-9A-Fa-f]{2,})*\\b")
 
+  /// Replaces the secrets in `text`. Short ones (< 12 characters: single words, hosts) only as whole tokens, so a title
+  /// such as "sett" doesn't cut "rw.launch_settled" in half; long ones anywhere.
   static func scrub(_ text: String, _ secrets: [String]) -> String {
     var s = text
-    for secret in secrets where s.contains(secret) { s = s.replacingOccurrences(of: secret, with: redacted) }
+    for secret in secrets where s.contains(secret) {
+      guard secret.count < 12 else { s = s.replacingOccurrences(of: secret, with: redacted); continue }
+      var out = "", rest = s[...]
+      while let r = rest.range(of: secret) {
+        let before = r.lowerBound > rest.startIndex ? rest[rest.index(before: r.lowerBound)] : nil
+        let after = r.upperBound < rest.endIndex ? rest[r.upperBound] : nil
+        let bounded = !(before.map(isWordCharacter) ?? false) && !(after.map(isWordCharacter) ?? false)
+        out += rest[..<r.lowerBound]
+        out += bounded ? redacted : String(rest[r])
+        rest = rest[r.upperBound...]
+      }
+      s = out + rest
+    }
     return identifierPattern.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "‹id›")
   }
+
+  private static func isWordCharacter(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
 
   static func scrub(_ run: E2ERunResult, library: BrowserLibrary?) -> E2ERunResult {
     let secrets = secrets(from: library)
