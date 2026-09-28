@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
       if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
       controller.showAndRestoreFullScreen()
-      NSApp.activate()
+      if !E2EBackground.enabled { NSApp.activate() }
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
@@ -290,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else {
       app.effects.openMiniWindows(for: [tab])
     }
-    NSApp.activate()
+    if !E2EBackground.enabled { NSApp.activate() }
   }
 
   // MARK: Menu actions (first-responder chain fallbacks)

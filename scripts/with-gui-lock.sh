@@ -2,6 +2,11 @@
 # Serialises GUI-driving runs across checkouts (one app on screen at a time).
 # Usage: scripts/with-gui-lock.sh <command...>   (waits up to 20 min for the lock)
 LOCK="$HOME/Developer/dew-gui/.gui.lock"
+# Someone is using the Mac: no GUI runs at all (remove the marker to allow them again).
+if [[ -e "$HOME/Developer/dew-gui/.gui-paused" ]]; then
+  echo "GUI runs are paused (~/Developer/dew-gui/.gui-paused): someone is using the Mac" >&2
+  exit 75
+fi
 mkdir -p "${LOCK:h}"
 for i in {1..1200}; do
   if mkdir "$LOCK" 2>/dev/null; then

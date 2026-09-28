@@ -10,11 +10,12 @@ OUT=${2:-/tmp/dew-ui-snapshots}
 (( $# >= 2 )) && shift 2 || shift $#
 # A run on another Mac names its app in DEW_APP.
 APP=${APP:-${DEW_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}}
+source "$ROOT/scripts/e2e-background.sh"
 PROFILE=/tmp/dew-ui-profile-$$
 rm -rf "$OUT"; mkdir -p "$OUT"
 cat > /tmp/dew-ui-run-$$.sh <<INNER
 #!/bin/zsh
-open -n '$APP' --args --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-scenario=$SCEN --ui-snapshot-dir=$OUT $*
+open -n $BG_OPEN_STR '$APP' --args $BG_ARGS_STR --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-scenario=$SCEN --ui-snapshot-dir=$OUT $*
 for i in {1..360}; do
   sleep 0.5
   pgrep -f 'Contents/MacOS/Dew --mock-engine --user-data-dir=$PROFILE' >/dev/null || break

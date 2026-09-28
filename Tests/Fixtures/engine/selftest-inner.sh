@@ -4,12 +4,13 @@ set -u
 ROOT="${0:A:h:h:h:h}"
 SUITE="$1"; OUT="$2"; DATA="$3"; shift 3
 APP="$ROOT/build/DerivedData/Build/Products/Debug/Dew.app"
+source "$ROOT/scripts/e2e-background.sh"
 GPU=(--in-process-gpu)
 [[ "${SELFTEST_NO_INPROC_GPU:-0}" == "1" ]] && GPU=()
 # SELFTEST_ENV="A=1 B=2": environment for the app (e.g. DEW_ENGINE_TOOLBAR=1 to compare).
 ENVARGS=()
 for kv in ${=SELFTEST_ENV:-}; do ENVARGS+=(--env "$kv"); done
-open -n -W $ENVARGS "$APP" --args -ApplePersistenceIgnoreState YES --use-mock-keychain $GPU --user-data-dir="$DATA" --reset-state \
+open -n -W "${BG_OPEN[@]}" $ENVARGS "$APP" --args "${BG_ARGS[@]}" -ApplePersistenceIgnoreState YES --use-mock-keychain $GPU --user-data-dir="$DATA" --reset-state \
   --engine-harness --engine-selftest="$SUITE" --e2e-output="$OUT" "$@" &
 pid=$!
 t=0

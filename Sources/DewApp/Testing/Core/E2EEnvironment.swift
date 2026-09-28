@@ -94,6 +94,12 @@ final class E2EEnvironment {
   /// (another app / SecurityAgent frontmost); FAIL if an engine-owned window holds key instead.
   func ensureForeground(_ window: NSWindow, timeout: TimeInterval = 3) async throws {
     registerOwnWindow(window)
+    if E2EBackground.enabled {
+      // Never activate or pull the user to our Space: run inactive (failures count as ENV, like --e2e-allow-inactive).
+      if !window.isVisible { window.orderFront(nil) }
+      try checkForeground(window, context: "in background mode (never activated)")
+      return
+    }
     let deadline = Date().addingTimeInterval(timeout)
     var attempt = 0
     while Date() < deadline {

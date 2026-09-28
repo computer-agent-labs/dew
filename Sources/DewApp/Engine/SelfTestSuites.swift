@@ -604,15 +604,21 @@ extension SelfTestRunner {
     let started = await eval(t.handle, "startVideo()", gesture: true)
     let hasVideo = await waitUntil(4) { t.handle.state.hasVideo }
     check("video-detected", started == "\"playing\"" && hasVideo, "start=\(started ?? "nil") hasVideo=\(t.handle.state.hasVideo)")
-    let windowsBefore = NSApp.windows.filter(\.isVisible).count
-    t.handle.togglePictureInPicture()
-    let pipOn = await waitUntil(5) { t.handle.state.isInPictureInPicture }
-    let pipEvents = await eval(t.handle, "pipEvents.join(',')")
-    let windowsDuring = NSApp.windows.filter(\.isVisible).count
-    check("video-pip-enter", pipOn && pipEvents == "\"enter\"", "state=\(t.handle.state.isInPictureInPicture) events=\(pipEvents ?? "nil") windows \(windowsBefore)->\(windowsDuring)")
-    t.handle.togglePictureInPicture()
-    let pipOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
-    check("video-pip-exit", pipOff, "")
+    if E2EBackground.enabled {
+      // Chrome's video PiP window joins every Space: it would appear on the user's desktop.
+      envBlocked("video-pip-enter", "background mode (--e2e-background): Picture-in-Picture windows appear on every desktop")
+      envBlocked("video-pip-exit", "background mode (--e2e-background)")
+    } else {
+      let windowsBefore = NSApp.windows.filter(\.isVisible).count
+      t.handle.togglePictureInPicture()
+      let pipOn = await waitUntil(5) { t.handle.state.isInPictureInPicture }
+      let pipEvents = await eval(t.handle, "pipEvents.join(',')")
+      let windowsDuring = NSApp.windows.filter(\.isVisible).count
+      check("video-pip-enter", pipOn && pipEvents == "\"enter\"", "state=\(t.handle.state.isInPictureInPicture) events=\(pipEvents ?? "nil") windows \(windowsBefore)->\(windowsDuring)")
+      t.handle.togglePictureInPicture()
+      let pipOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
+      check("video-pip-exit", pipOff, "")
+    }
 
     let tone = await eval(t.handle, "startTone()", gesture: true)
     let audible = await waitUntil(4) { t.handle.state.isAudible }

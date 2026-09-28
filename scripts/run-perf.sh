@@ -22,6 +22,11 @@ setopt no_nomatch
 zmodload zsh/datetime zsh/mathfunc
 ROOT="${0:A:h:h}"
 cd "$ROOT"
+source "$ROOT/scripts/e2e-background.sh"
+if (( DEW_BG )) && [[ "${1:-}" != --inner-one ]]; then
+  echo "run-perf: background mode is on (${DEW_BG_MARKER} / DEW_E2E_BACKGROUND) — timings on a hidden desktop aren't meaningful; run it when the Mac is free." >&2
+  exit 3
+fi
 
 log() { print -r -- "[run-perf $(date +%H:%M:%S)] $*" }
 
@@ -66,7 +71,7 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   (( PERF_MOCK )) && args+=(--mock-engine)
   print -r -- "${args[*]}" > "$out/arguments.txt"
   [[ -f "$LOCK/owner" ]] && echo "$$ $(date +%s) run-perf $spec" > "$LOCK/owner"   # keep the lock fresh (stale after 15 min)
-  open -n "$PERF_APP" --args "${args[@]}" || return 4
+  open -n "${BG_OPEN[@]}" "$PERF_APP" --args "${args[@]}" "${BG_ARGS[@]}" || return 4
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
   [[ -n "$pid" ]] || { log "no pid for $spec"; return 4; }

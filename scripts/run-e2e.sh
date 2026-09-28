@@ -22,6 +22,7 @@ setopt no_nomatch
 zmodload zsh/datetime zsh/mathfunc
 ROOT="${0:A:h:h}"
 cd "$ROOT"
+source "$ROOT/scripts/e2e-background.sh"
 
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
@@ -67,7 +68,7 @@ run_app() {
   local marker="$out/.launch-marker"; : > "$marker"
   [[ -f "$LOCK_OWNER" ]] && log "GUI lock: $(cat "$LOCK_OWNER")"
   log "launch: --e2e=$spec"
-  open -n "$APP" --args "${args[@]}" || { log "open failed"; return 4; }
+  open -n "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done

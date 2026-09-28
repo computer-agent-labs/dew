@@ -7,11 +7,12 @@ ROOT=${0:A:h:h}
 OUT=${1:-$ROOT/artifacts/perf/ui-sidebar-500.json}
 (( $# >= 1 )) && shift 1
 APP=${APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}
+source "$ROOT/scripts/e2e-background.sh"
 PROFILE=/tmp/dew-ui-perf-$$
 mkdir -p "${OUT:h}"; rm -f "$OUT"
 cat > /tmp/dew-ui-perf-run-$$.sh <<INNER
 #!/bin/zsh
-open -n '$APP' --args --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-demo-tabs=490 --ui-perf=$OUT $*
+open -n $BG_OPEN_STR '$APP' --args $BG_ARGS_STR --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-demo-tabs=490 --ui-perf=$OUT $*
 for i in {1..600}; do
   sleep 0.5
   pgrep -f 'Contents/MacOS/Dew --mock-engine --user-data-dir=$PROFILE' >/dev/null || break
