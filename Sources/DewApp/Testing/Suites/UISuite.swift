@@ -478,6 +478,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
       addSidebarHoverTests(s)
+
     }
   }
 

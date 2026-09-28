@@ -204,7 +204,9 @@ final class DragController {
     let frames = app.sidebar.dropFrames
     if let f = frames.splitScreen, f.contains(point) { return .splitScreen(toSide: true) }
     if let f = frames.newWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
-    if let (id, _) = frames.workspace(at: point), id != app.currentWorkspace?.id, app.library.workspace(withID: id) != nil {
+    // Any tile but the dragged page's own workspace.
+    let source = app.sidebar.tabDrag?.draggingTab.workspace ?? app.currentWorkspace
+    if let (id, _) = frames.workspace(at: point), id != source?.id, app.library.workspace(withID: id) != nil {
       return .workspace(id)
     }
     return nil
