@@ -21,6 +21,11 @@ make try      # launches it with a throwaway profile in /tmp/dew-try
 
 The app lands at `build/DerivedData/Build/Products/Debug/Dew.app`. `make CONFIG=Release` builds Release instead.
 
+**Name and signing:**
+- The app is called **Dew** in the menu bar, the Dock and macOS privacy lists. Change it in one place: `DEW_APP_NAME` in `project.yml`.
+- The bundle id `com.dewbrowser.macos` and the executable name `Dew` stay fixed; CEF finds its helpers by the executable's name.
+- Local builds are signed ad hoc unless `Config/signing.local` (not committed) names a code-signing identity (`security find-identity -v -p codesigning`). With a stable identity, macOS keeps camera, microphone, screen-recording and local-network permissions across rebuilds.
+
 **Patched, codec-enabled CEF.** `scripts/build-codec-cef.sh` rebuilds CEF 154 from source (about 4 h the first time):
 - with proprietary codecs (H.264/AAC);
 - with the patches in `docs/engine-cef-patches/`.
@@ -30,7 +35,7 @@ Without the patch, a second tab that Chrome itself creates while an earlier one 
 **Launching by hand.** Always launch through LaunchServices (`open -n`), or Chromium treats the window as occluded:
 
 ```
-open -n build/DerivedData/Build/Products/Debug/Dew.app --args --use-mock-keychain --user-data-dir=/tmp/dew-try
+open -n "build/DerivedData/Build/Products/Debug/Dew.app" --args --use-mock-keychain --user-data-dir=/tmp/dew-try
 ```
 
 The flags:

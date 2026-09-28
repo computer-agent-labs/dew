@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Embeds CEF (as a versioned framework) and the helper apps into Dew.app, then re-signs everything.
+# Embeds CEF (as a versioned framework) and the helper apps into the app (Dew.app), then re-signs everything.
 # Signing: ad hoc by default. A stable identity — DEW_SIGN_IDENTITY, or the first line of the uncommitted
 # Config/signing.local (an identity SHA-1 or name from `security find-identity -v -p codesigning`) — keeps macOS privacy
 # grants (camera, microphone, screen recording, local network) and Keychain access across rebuilds; ad hoc builds
 # are a new app to macOS after every rebuild.
 # Called from the "Dew Package" aggregate target (env from Xcode) or manually: embed-cef.sh <app> <products-dir>
 set -euo pipefail
-APP="${1:-$BUILT_PRODUCTS_DIR/Dew.app}"
+APP="${1:-$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app}"
 PRODUCTS="${2:-$BUILT_PRODUCTS_DIR}"
 ROOT="${0:A:h:h}"
 CEF_SRC="$ROOT/ThirdParty/cef/current/Release/Chromium Embedded Framework.framework"
