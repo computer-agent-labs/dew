@@ -1102,6 +1102,154 @@ extension SelfTestRunner {
             && bs?.isHTTPOnly == true && bs?.sameSitePolicy == .sameSiteStrict && bs?.isSessionOnly == false,
           back.map { "\($0.name)@\($0.domain) s=\($0.isSecure) h=\($0.isHTTPOnly) ss=\($0.sameSitePolicy?.rawValue ?? "-") sess=\($0.isSessionOnly)" }.joined(separator: "; "))
   }
+  // MARK: cookieimport (docs/cookies.md: WebKit store → model → Chromium, shared + isolated profile, read back)
+
+  /// Synthetic SigmaOS container (one account store + one separate-cookies workspace store, written with
+  /// `BinaryCookiesWriter`, the format WebKit reads) imported with the app's own `LegacyCookieImporter`; then pages on
+  /// the fixture hosts must receive exactly the right cookies per profile, and `allCookies` must return them with
+  /// their attributes.
+  func suiteCookieImport() async {
+    let now = Date()
+    let day: TimeInterval = 86_400
+    let ip = fixtures.host ?? "127.0.0.1"
+    let alt = altFixtures.host ?? "localhost"
+    let user = UUID()
+    let workspace = UUID()
+    let isolated = ProfileKind.isolated(id: workspace.uuidString)
+    let oldCreation = now - 730 * day
+    func record(_ name: String, _ domain: String, path: String = "/", secure: Bool = false, httpOnly: Bool = false,
+                sameSite: CookieRecord.SameSite = .lax, expires: Date? = nil, created: Date? = nil, priority: CookieRecord.Priority = .medium) -> CookieRecord {
+      CookieRecord(domain: domain, name: name, path: path, value: "v-\(name)", isSecure: secure, isHTTPOnly: httpOnly, sameSite: sameSite,
+                   expiresDate: expires ?? now + day, creationDate: created ?? now - 3600, lastAccessDate: now - 60, priority: priority)
+    }
+    let sharedStore = [
+      record("s-host", ip),
+      record("s-httponly", ip, httpOnly: true),
+      record("s-path", ip, path: "/echo"),
+      record("s-otherpath", ip, path: "/nope"),
+      record("s-none-insecure", ip, sameSite: .none),
+      record("s-unspecified", ip, sameSite: .unspecified),
+      record("s-strict", ip, sameSite: .strict, priority: .high),
+      record("s-old", ip, expires: now + 30 * day, created: oldCreation),
+      record("s-expired", ip, expires: now - 3600),
+      record("s-secure", ip, secure: true),
+      record("__Host-s", ip, secure: true),
+      record("s-alt", alt),
+      record("s-domain", ".dew-import.test"),
+      record("s-hostonly", "dew-import.test"),
+      { var c = record("s-semicolon", ip); c.value = "a;b"; return c }(),
+    ]
+    let workspaceStore = [record("i-host", ip), record("i-alt", alt, httpOnly: true)]
+    let container = output.appendingPathComponent("cookieimport-container/Data", isDirectory: true)
+    try? FileManager.default.removeItem(at: container)
+    func install(_ cookies: [CookieRecord], _ url: URL) {
+      try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? BinaryCookiesWriter().encode(cookies, now: now).data.write(to: url)
+    }
+    install(sharedStore, LegacyStoreLocator.defaultCookieFileURL(containerDataDirectory: container, userID: user))
+    install(workspaceStore, LegacyStoreLocator.workspaceCookieFileURL(containerDataDirectory: container, userID: user, workspaceID: workspace))
+
+    let plan = LegacyCookieImportPlan.make(containerDataDirectory: container, userID: user,
+                                           legacyWorkspaces: [LegacyWorkspace(id: workspace, separateCookies: true)],
+                                           libraryProfiles: [workspace: isolated])
+    check("plan-profiles", plan.sources.map(\.profile) == [.shared, isolated], "\(plan.sources.map(\.profile))")
+    let importStart = Date()
+    let summary = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    let importEnd = Date()
+    let shared = summary.stores.first, iso = summary.stores.dropFirst().first
+    check("import-counts", shared?.found == 15 && shared?.conversion.skippedExpired == 1 && shared?.conversion.skippedInvalid == 1
+            && shared?.imported == 13 && shared?.rejectedByEngine == 0 && iso?.imported == 2 && summary.unreadableStores == 0,
+          summary.description + " rejected=\(shared?.rejectedByEngine ?? -1)/\(iso?.rejectedByEngine ?? -1)")
+
+    // What pages send and see: /echo returns the request head.
+    func cookieNames(_ url: URL, profile: ProfileKind) async -> (header: Set<String>, document: Set<String>) {
+      let tab = harness.newTab(url: url, profile: profile)
+      _ = await waitLoaded(tab.handle)
+      // evaluateJavaScript returns JSON: decode the strings.
+      func decoded(_ json: String?) -> String {
+        json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) as? String } ?? ""
+      }
+      let head = decoded(await eval(tab.handle, "document.body.innerText"))
+      let doc = decoded(await eval(tab.handle, "document.cookie"))
+      tab.handle.close(force: true)
+      func names(_ line: String) -> Set<String> {
+        Set(line.split(separator: ";").compactMap { $0.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } }.filter { !$0.isEmpty })
+      }
+      let cookieLine = head.components(separatedBy: "\n").first { $0.lowercased().hasPrefix("cookie:") }.map { String($0.dropFirst(7)) } ?? ""
+      return (names(cookieLine), names(doc))
+    }
+    // Only this suite's cookies (the `cookies` suite shares the profile). Chromium treats loopback as a secure context:
+    // Secure cookies are sent to http://127.0.0.1 too.
+    func ours(_ names: Set<String>) -> Set<String> { names.filter { $0.hasPrefix("s-") || $0.hasPrefix("__Host-s") } }
+    let secureNames: Set<String> = ["s-secure", "__Host-s"]
+    let sharedIP = await cookieNames(fixture("echo"), profile: .shared)
+    let expectedIP: Set<String> = ["s-host", "s-httponly", "s-path", "s-none-insecure", "s-unspecified", "s-strict", "s-old"]
+    check("shared-ip-header", ours(sharedIP.header) == expectedIP.union(secureNames), "got \(ours(sharedIP.header).sorted())")
+    check("shared-ip-document", ours(sharedIP.document) == expectedIP.union(secureNames).subtracting(["s-httponly"]), "got \(ours(sharedIP.document).sorted())")
+    let sharedAlt = await cookieNames(altFixture("echo"), profile: .shared)
+    check("shared-alt-header", sharedAlt.header == ["s-alt"], "got \(sharedAlt.header.sorted())")
+    let isoIP = await cookieNames(fixture("echo"), profile: isolated)
+    check("isolated-ip-header", isoIP.header == ["i-host"], "got \(isoIP.header.sorted())")
+    let isoAlt = await cookieNames(altFixture("echo"), profile: isolated)
+    check("isolated-alt-header", isoAlt.header == ["i-alt"] && isoAlt.document.isEmpty, "got \(isoAlt.header.sorted()) doc=\(isoAlt.document.sorted())")
+
+    // Chromium → model: every attribute comes back.
+    let back = await engine.allCookies(profile: .shared)
+    let byName = Dictionary(back.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+    func near(_ a: Date?, _ b: Date?, _ tolerance: TimeInterval = 0.001) -> Bool {
+      guard let a, let b else { return a == nil && b == nil }
+      return abs(a.timeIntervalSince(b)) <= tolerance
+    }
+    let source = Dictionary(sharedStore.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+    var mismatches: [String] = []
+    for name in expectedIP.union(["s-otherpath", "s-alt", "s-domain", "s-hostonly"]).union(secureNames) {
+      guard let got = byName[name], let want = source[name] else { mismatches.append("\(name): missing"); continue }
+      let wantSameSite: CookieRecord.SameSite = want.sameSite == .none && !want.isSecure ? .unspecified : want.sameSite
+      var problems: [String] = []
+      if got.domain != want.domain { problems.append("domain \(got.domain)") }
+      if got.path != want.path { problems.append("path \(got.path)") }
+      if got.value != want.value { problems.append("value") }
+      if got.isSecure != want.isSecure || got.isHTTPOnly != want.isHTTPOnly { problems.append("secure/httpOnly") }
+      if got.sameSite != wantSameSite { problems.append("sameSite \(got.sameSite)") }
+      if !near(got.expiresDate, want.expiresDate) { problems.append("expires Δ\(got.expiresDate.map { $0.timeIntervalSince(want.expiresDate!) } ?? .nan)") }
+      // CEF's SetCookie passes no creation / last-access time to Chromium: they become the import time.
+      if let created = got.creationDate, created < importStart - 1 || created > importEnd + 1 { problems.append("creation \(created.timeIntervalSince(importStart))") }
+      if got.creationDate == nil { problems.append("no creation") }
+      if !problems.isEmpty { mismatches.append("\(name): \(problems.joined(separator: ", "))") }
+    }
+    check("readback-attributes", mismatches.isEmpty, mismatches.isEmpty ? "\(back.count) cookies" : mismatches.joined(separator: "; "))
+    let old = byName["s-old"]
+    check("readback-lifetime", near(old?.expiresDate, now + 30 * day),
+          "cookie created 730 days ago: expires in \(old?.expiresDate.map { $0.timeIntervalSince(now) / day } ?? .nan) days")
+    notes.append("cookieimport: priority kept by CEF: \(byName["s-strict"]?.priority == .high) (CEF 154 stores medium)")
+    let isoBack = Set(await engine.allCookies(profile: isolated).map(\.name))
+    check("readback-no-leak", !back.contains { $0.name.hasPrefix("i-") } && isoBack == ["i-host", "i-alt"], "shared=\(back.count) isolated=\(isoBack.count)")
+    // Domain vs host-only without a network: the cookies Chromium would send to a subdomain.
+    let sub = await DewEngineBootstrap.cookies(engine, for: URL(string: "https://www.dew-import.test/")!).map(\.name)
+    let apex = await DewEngineBootstrap.cookies(engine, for: URL(string: "https://dew-import.test/")!).map(\.name)
+    check("domain-vs-host-only", Set(sub) == ["s-domain"] && Set(apex) == ["s-domain", "s-hostonly"], "sub=\(sub.sorted()) apex=\(apex.sorted())")
+
+    // Idempotent: a second run keeps the profiles' cookies.
+    let again = await LegacyCookieImporter(engine: engine).run(plan, now: now)
+    check("reimport-skips-existing", again.imported == 0 && again.stores.first?.conversion.skippedExisting == 13, again.description)
+
+    // Source scheme: which scheme the import URL uses matters only if Chromium binds cookies to it.
+    let schemeProbe = [record("scheme-https", ip)]
+    _ = await DewEngineBootstrap.importCookies(engine, schemeProbe, profile: .shared, scheme: "https")
+    let probe = await cookieNames(fixture("echo"), profile: .shared)
+    notes.append("cookieimport: non-Secure cookie imported via an https URL is sent to http://\(ip): \(probe.header.contains("scheme-https")) (false = scheme-bound cookies)")
+
+    // Partitioned cookies: does CEF's cookie visitor report them (it has no partition key field)?
+    let tab = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(tab.handle)
+    let (_, err) = await DewEngineBootstrap.devTools(tab.handle, method: "Network.setCookie", params: """
+      {"name":"p-partitioned","value":"1","url":"https://\(ip)/","secure":true,"sameSite":"None","partitionKey":{"topLevelSite":"https://example.com","hasCrossSiteAncestor":true}}
+      """)
+    let visible = await engine.allCookies(profile: .shared).contains { $0.name == "p-partitioned" }
+    notes.append("cookieimport: CDP partitioned cookie set=\(err == nil) visibleToCEFVisitor=\(visible) (partition key not reported)")
+    tab.handle.close(force: true)
+  }
+
   // MARK: perf (M-E4)
 
   private func stats(_ xs: [Double]) -> [String: Double] {

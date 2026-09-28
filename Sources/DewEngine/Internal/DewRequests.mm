@@ -35,6 +35,18 @@ using namespace dew;
 }
 @end
 
+@implementation DewCookie
+- (instancetype)init {
+  if ((self = [super init])) {
+    _name = @"";
+    _value = @"";
+    _domain = @"";
+    _path = @"/";
+  }
+  return self;
+}
+@end
+
 @implementation DewExtensionInfo
 @end
 

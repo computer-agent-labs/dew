@@ -62,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
+      } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
+        LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
+                                        app: app, userDataDirectory: options.resolvedUserDataDirectory,
+                                        quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
       }
       for url in pendingURLs { open(url) }
       pendingURLs = []

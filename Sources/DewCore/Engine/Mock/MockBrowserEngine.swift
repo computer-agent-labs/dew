@@ -43,6 +43,22 @@ public final class MockBrowserEngine: BrowserEngine {
   public func setUserScripts(_ scripts: [UserScript]) { userScripts = scripts }
   public func clearBrowsingData(profile: ProfileKind, since: Date?) async {}
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
+  /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
+  public private(set) var cookieStores: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
+  /// Cookies `importCookies` refuses (tests of engine rejections).
+  public var rejectCookie: (@MainActor (CookieRecord) -> Bool)?
+  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    var stored = 0
+    for cookie in cookies where rejectCookie?(cookie) != true {
+      cookieStores[profile, default: [:]][cookie.key] = cookie
+      stored += 1
+    }
+    return stored
+  }
+  public func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+    Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
+  }
+  public func flushCookies(profile: ProfileKind) async {}
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
   }
