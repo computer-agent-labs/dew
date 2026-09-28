@@ -8,3 +8,5 @@ xcuserdata/
 .build/
 artifacts/tmp/
 experiments/**/node_modules/
+# Local code-signing identity for dev builds (scripts/embed-cef.sh)
+Config/signing.local

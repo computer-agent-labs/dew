@@ -1,5 +1,9 @@
 #!/bin/zsh
-# Embeds CEF (as a versioned framework) and the helper apps into Dew.app, then re-signs ad hoc.
+# Embeds CEF (as a versioned framework) and the helper apps into Dew.app, then re-signs everything.
+# Signing: ad hoc by default. A stable identity — DEW_SIGN_IDENTITY, or the first line of the uncommitted
+# Config/signing.local (an identity SHA-1 or name from `security find-identity -v -p codesigning`) — keeps macOS privacy
+# grants (camera, microphone, screen recording, local network) and Keychain access across rebuilds; ad hoc builds
+# are a new app to macOS after every rebuild.
 # Called from the "Dew Package" aggregate target (env from Xcode) or manually: embed-cef.sh <app> <products-dir>
 set -euo pipefail
 APP="${1:-$BUILT_PRODUCTS_DIR/Dew.app}"
@@ -10,8 +14,14 @@ FW_DIR="$APP/Contents/Frameworks"
 DEST="$FW_DIR/Chromium Embedded Framework.framework"
 mkdir -p "$FW_DIR"
 
+IDENTITY="${DEW_SIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" && -f "$ROOT/Config/signing.local" ]]; then
+  IDENTITY="$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ROOT/Config/signing.local")"
+fi
+IDENTITY="${IDENTITY:--}"
+
 STAMP="$PRODUCTS/.cef-embedded-stamp"
-SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")"
+SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")|$IDENTITY"
 if [[ ! -d "$DEST" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$SRC_ID" ]]; then
   rm -rf "$DEST"
   mkdir -p "$DEST/Versions/A"
@@ -21,12 +31,15 @@ if [[ ! -d "$DEST" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$SRC_ID" ]]; then
   ln -sfn Versions/Current/Resources "$DEST/Resources"
   ln -sfn Versions/Current/Libraries "$DEST/Libraries"
   echo "$SRC_ID" > "$STAMP"
-  codesign --force --sign - --timestamp=none "$DEST/Versions/A/Libraries/"*.dylib >/dev/null
-  codesign --force --sign - --timestamp=none "$DEST" >/dev/null
+  codesign --force --sign "$IDENTITY" --timestamp=none "$DEST/Versions/A/Libraries/"*.dylib >/dev/null
+  codesign --force --sign "$IDENTITY" --timestamp=none "$DEST" >/dev/null
 fi
 
 for H in "Dew Helper" "Dew Helper (GPU)" "Dew Helper (Renderer)" "Dew Helper (Plugin)" "Dew Helper (Alerts)"; do
   rsync -a --delete "$PRODUCTS/$H.app" "$FW_DIR/"
-  codesign --force --sign - --timestamp=none "$FW_DIR/$H.app" >/dev/null
+  codesign --force --sign "$IDENTITY" --timestamp=none "$FW_DIR/$H.app" >/dev/null
 done
-codesign --force --sign - --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" "$APP" >/dev/null
+if [[ "$IDENTITY" != "-" ]]; then
+  for fw in "$FW_DIR"/Dew*.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
+fi
+codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" "$APP" >/dev/null
