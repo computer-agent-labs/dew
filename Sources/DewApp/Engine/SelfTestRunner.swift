@@ -163,6 +163,7 @@ final class SelfTestRunner {
     case "flicker": await suiteFlicker()
     case "gumloop": await suiteGumLoop()
     case "isoext": await suiteIsolatedExtensions()
+    case "dashlane": await suiteDashlane()
     case "restore-write": await suiteRestoreWrite()
     case "restore-verify": await suiteRestoreVerify()
     case "chrometabs": await suiteChromeTabs()

@@ -2554,3 +2554,87 @@ extension SelfTestRunner {
     t.handle.close(force: true)
   }
 }
+
+// MARK: dashlane — a password manager extension's in-page menu (Dashlane's dropdown missing on Bookface)
+
+extension SelfTestRunner {
+  /// Teal pixels of Dashlane's webcard button ("Log in now", ~rgb(13,125,140)) in a capture.
+  func tealPixelCount(_ image: CGImage?) -> Int {
+    guard let image, let data = image.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return 0 }
+    let bpp = image.bitsPerPixel / 8, row = image.bytesPerRow
+    let bgra = image.bitmapInfo.contains(.byteOrder32Little)
+    var n = 0
+    for y in stride(from: 0, to: image.height, by: 2) {
+      for x in stride(from: 0, to: image.width, by: 2) {
+        let o = y * row + x * bpp
+        let (r, g, b) = bgra ? (Int(p[o + 2]), Int(p[o + 1]), Int(p[o])) : (Int(p[o]), Int(p[o + 1]), Int(p[o + 2]))
+        if r < 45 && g > 100 && g < 150 && b > 115 && b < 170 { n += 1 }
+      }
+    }
+    return n
+  }
+
+  /// Dashlane (Web Store, or SELFTEST_DASHLANE_DIR unpacked) on login pages: after a trusted click into the email
+  /// field, Chrome shows Dashlane's webcard (logged out: "Unlock Dashlane to log in") — a chrome-extension:// frame in
+  /// a page-level host. Checks the content script ran (fields classified), the click reached the page as trusted
+  /// focus, the webcard frame exists and paints (teal button pixels). Without a key host window (background mode)
+  /// the page has no focus: then a missing webcard is ENV.
+  func suiteDashlane() async {
+    let env = ProcessInfo.processInfo.environment
+    let ext = engine.extensions
+    let dashlaneStoreID = "fdjamakpfbbddfjaooikfcpapjohcfmg"
+    var dashID: String?
+    if let dir = env["SELFTEST_DASHLANE_DIR"] {
+      dashID = try? await ext.loadUnpacked(at: URL(fileURLWithPath: dir))
+    } else {
+      let r = await installSharedFromWebStore(dashlaneStoreID)
+      dashID = r.ok ? dashlaneStoreID : nil
+      notes.append("Dashlane from the Web Store: \(r.detail)")
+    }
+    check("dashlane-installed", dashID != nil, "id=\(dashID ?? "nil") installed=\(ext.installed.map { "\($0.name)@\($0.version)" })")
+    guard let dashID else { return }
+    await sleepSeconds(3)  // service worker start
+    var pages: [(String, URL)] = [("fixture", fixture("login.html"))]
+    for u in (env["SELFTEST_DASHLANE_URLS"] ?? "https://account.ycombinator.com/").split(separator: ",") {
+      if let url = URL(string: String(u)) { pages.append((url.host ?? "page", url)) }
+    }
+    let stateJS = "JSON.stringify({classified: document.querySelectorAll('[data-kwimpalastatus]').length, hosts: [...document.querySelectorAll('[data-dashlanecreated]')].map(e => { const r = e.getBoundingClientRect(); return e.tagName + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top); }), hasFocus: document.hasFocus(), active: document.activeElement ? document.activeElement.tagName + '#' + document.activeElement.id : null, focus: window.__focus || null})"
+    let fieldJS = "(() => { const sel = 'input[type=email],input[autocomplete~=username],input[autocomplete~=email],input[name*=email i],input[name*=user i],input[id*=email i],input[type=text]'; const el = [...document.querySelectorAll(sel)].find(e => e.offsetWidth > 0 && e.offsetHeight > 0); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"
+    let focusJS = "window.__focus = window.__focus || (() => { const f = {focusin: 0, trusted: 0, pointerdown: 0}; document.addEventListener('focusin', e => { f.focusin++; if (e.isTrusted) f.trusted++; }, true); document.addEventListener('pointerdown', () => f.pointerdown++, true); return f; })(); true"
+    for (name, url) in pages {
+      let t = harness.newTab(url: url)
+      let loaded = await waitLoaded(t.handle, timeout: 30)
+      await sleepSeconds(3)  // content scripts run at document_end, then classify fields
+      _ = await eval(t.handle, focusJS)
+      let pos = await eval(t.handle, fieldJS)
+      let xy = (pos ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: ",").compactMap { Double($0) }
+      if xy.count == 2 {
+        for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
+          _ = await DewEngineBootstrap.devTools(t.handle, method: "Input.dispatchMouseEvent",
+                                                  params: "{\"type\":\"\(type)\",\"x\":\(xy[0]),\"y\":\(xy[1]),\"button\":\"left\",\"clickCount\":1}")
+        }
+      }
+      await sleepSeconds(4)
+      let state = await eval(t.handle, stateJS) ?? "nil"
+      let (tree, _) = await DewEngineBootstrap.devTools(t.handle, method: "Page.getFrameTree", params: nil)
+      let webcard = tree?.contains("content/webui/index.html") ?? false
+      let extFrames = (tree ?? "").components(separatedBy: "chrome-extension://").count - 1
+      let teal = tealPixelCount(capture("dashlane-\(name)"))
+      let decoded = (try? JSONSerialization.jsonObject(with: Data(state.utf8), options: .fragmentsAllowed) as? String)
+        .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+      let hasFocus = decoded?["hasFocus"] as? Bool ?? false
+      let detail = "loaded=\(loaded) field=\(pos ?? "nil") state=\(state) webcardFrame=\(webcard) extensionFrames=\(extFrames) tealPixels=\(teal) keyWindow=\(harness.window.isKeyWindow) appActive=\(NSApp.isActive)"
+      if webcard && teal > 150 {
+        check("dashlane-webcard-\(name)", true, detail)
+      } else if !hasFocus && !harness.window.isKeyWindow {
+        envBlocked("dashlane-webcard-\(name)", "page not focused (host window not key): " + detail)
+      } else {
+        check("dashlane-webcard-\(name)", false, detail)
+      }
+      let classified = (decoded?["classified"] as? Int ?? 0) > 0
+      check("dashlane-content-script-\(name)", classified, "fields classified by Dashlane's content script: \(decoded?["classified"] ?? "nil")")
+      t.handle.close(force: true)
+    }
+    if env["SELFTEST_DASHLANE_KEEP"] == nil { try? await ext.uninstall(dashID) }
+  }
+}
