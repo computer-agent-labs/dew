@@ -2406,3 +2406,125 @@ extension SelfTestRunner {
     }
   }
 }
+
+// MARK: isoext — extensions in a workspace with separate cookies (isolated profile)
+
+extension SelfTestRunner {
+  /// Installs `id` into the shared profile through the real Chrome Web Store page (network): "Add to Chrome" →
+  /// onInstallRequest (approved) → Chrome's flow with its dialog accepted by the engine.
+  func installSharedFromWebStore(_ id: String) async -> (ok: Bool, detail: String) {
+    let ext = engine.extensions
+    if ext.installed.contains(where: { $0.id == id }) { return (true, "already installed") }
+    var requests: [any ExtensionInstallRequest] = []
+    ext.onInstallRequest = { requests.append($0); $0.respond(install: true) }
+    defer { ext.onInstallRequest = nil }
+    let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(id)")!)
+    defer { tab.handle.close(force: true) }
+    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                       equals: "true", timeout: 15)
+    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    let installed = await waitUntil(60) { ext.installed.contains { $0.id == id } }
+    return (installed, "loaded=\(loaded) click=\(click ?? "nil") requests=\(requests.count)")
+  }
+
+  /// Waits until the engine finished `count` isolated-profile syncs; returns the profile's last report.
+  func waitIsolatedSync(after count: Int, profileID: String, timeout: TimeInterval) async -> [String]? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      let s = DewEngineBootstrap.isolatedExtensionSyncState(engine)
+      if s.count > count { return s.reports[profileID] }
+      await sleepSeconds(0.25)
+    }
+    return nil
+  }
+
+  /// A workspace with separate cookies gets the extensions active there: the probe (unpacked) and uBlock Origin Lite
+  /// (Web Store, network) are installed into its isolated profile when the profile loads, the probe's content script
+  /// runs in its pages, its popup runs in that profile, Chrome-created tabs carry that profile, a scope change
+  /// disables the copy, and uninstalling from the shared profile removes it.
+  func suiteIsolatedExtensions() async {
+    let ext = engine.extensions
+    let profileID = UUID().uuidString  // a workspace id
+    let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+    var probeID: String?
+    do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
+    let store = await installSharedFromWebStore(uBOL)
+    check("isoext-shared-setup", probeID != nil && store.ok, "probe=\(probeID ?? "nil") uBOL: \(store.detail) shared=\(ext.installed.map { "\($0.name)@\($0.version)" })")
+    guard let probeID else { return }
+    let storeID: String? = store.ok ? uBOL : nil
+    var desired: Set<String> = Set([probeID] + (storeID.map { [$0] } ?? []))
+    ext.isolatedProfileExtensions = { id in id == profileID ? desired : [] }
+    defer { ext.isolatedProfileExtensions = nil }
+
+    // 1. The workspace's first page loads its profile → the engine syncs on its own.
+    let before = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+    let t0 = Date()
+    let t = harness.newTab(url: fixture("basic.html?iso=1"), profile: .isolated(id: profileID))
+    _ = await waitLoaded(t.handle)
+    let report = await waitIsolatedSync(after: before, profileID: profileID, timeout: 180)
+    metrics["isoext.firstSyncMs"] = Date().timeIntervalSince(t0) * 1000
+    var list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+    let probeCopy = list.first { $0.id == probeID }
+    let storeCopy = list.first { $0.id == uBOL }
+    check("isoext-installed-on-profile-load", report != nil && probeCopy?.isEnabled == true && (storeID == nil || storeCopy?.isEnabled == true),
+          "in \(Int(Date().timeIntervalSince(t0) * 1000)) ms; isolated=\(list.map { "\($0.name)@\($0.version) en=\($0.isEnabled) unpacked=\($0.isUnpacked)" }) report=\(report ?? [])")
+
+    // 2. Content script of the copy runs in the workspace's pages (and messages its own service worker).
+    t.handle.load(fixture("basic.html?iso=2"))
+    _ = await waitLoaded(t.handle)
+    let cs = await evalWait(t.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 8)
+    let resp = await evalWait(t.handle, "!!document.documentElement.getAttribute('data-dewprobe-resp')", equals: "true", timeout: 8)
+    check("isoext-content-script-runs", cs == "\"cs-ran\"" && resp == "true", "cs=\(cs ?? "nil") resp=\(resp ?? "nil")")
+
+    // 3. The action popup runs in the tab's profile: its storage write reaches the isolated tab's content script.
+    var popupProfile = "nil"
+    var popupReached = "nil"
+    if let p = try? await ext.openAction(probeID, for: t.handle, presentation: .hosted) {
+      let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+      pw.isReleasedWhenClosed = false
+      p.view.frame = pw.contentView!.bounds
+      pw.contentView!.addSubview(p.view)
+      pw.orderFront(nil)
+      p.setVisible(true)
+      popupProfile = "\(p.profile)"
+      popupReached = await evalWait(t.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 8) ?? "nil"
+      // 4. A tab the extension creates is labelled with the workspace's profile (after the post-install quiet time).
+      await sleepSeconds(9)
+      let n = harness.unparented.count
+      _ = await eval(p, "chrome.tabs.create({url: \(jsString(fixture("basic2.html?iso=created").absoluteString))}).then(t => t.id)")
+      let created = await waitUntil(8) { self.harness.unparented.count > n }
+      let createdProfile = created ? "\(harness.unparented.last!.profile)" : "none"
+      check("isoext-chrome-created-tab-profile", created && createdProfile == "\(ProfileKind.isolated(id: profileID))", "created=\(created) profile=\(createdProfile)")
+      if created { harness.unparented.last?.close(force: true) }
+      p.close(force: true)
+      pw.orderOut(nil)
+    }
+    check("isoext-popup-in-tab-profile", popupProfile == "\(ProfileKind.isolated(id: profileID))" && popupReached == "true",
+          "popup profile=\(popupProfile) storage write seen by the isolated tab=\(popupReached)")
+
+    // 5. Scope change: only the probe stays active in the workspace → the store copy is disabled, not removed.
+    if let storeID {
+      desired = [probeID]
+      let c = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+      ext.isolatedProfileExtensionsDidChange()
+      let r = await waitIsolatedSync(after: c, profileID: profileID, timeout: 60)
+      list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+      let copy = list.first { $0.id == storeID }
+      check("isoext-scope-disables-copy", copy != nil && copy?.isEnabled == false, "copy=\(copy.map { "en=\($0.isEnabled)" } ?? "nil") report=\(r ?? [])")
+
+      // 6. Uninstalled from the shared profile → removed from the workspace's profile.
+      let c2 = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+      try? await ext.uninstall(storeID)
+      let r2 = await waitIsolatedSync(after: c2, profileID: profileID, timeout: 60)
+      list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+      check("isoext-uninstall-propagates", !ext.installed.contains { $0.id == storeID } && !list.contains { $0.id == storeID },
+            "shared has it=\(ext.installed.contains { $0.id == storeID }) isolated=\(list.map(\.name)) report=\(r2 ?? [])")
+    }
+    let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
+    check("isoext-no-visible-chrome-dialog", stray.isEmpty, "stray=\(stray.map { "\($0.className) \($0.frame)" })")
+    try? await ext.uninstall(probeID)
+    t.handle.close(force: true)
+  }
+}

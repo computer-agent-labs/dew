@@ -162,6 +162,7 @@ final class SelfTestRunner {
     case "hostloop": await suiteHostLoop()
     case "flicker": await suiteFlicker()
     case "gumloop": await suiteGumLoop()
+    case "isoext": await suiteIsolatedExtensions()
     case "restore-write": await suiteRestoreWrite()
     case "restore-verify": await suiteRestoreVerify()
     case "chrometabs": await suiteChromeTabs()
