@@ -4,6 +4,11 @@ import CoreGraphics
 ///
 /// "Hole" = the rounded clip through which a page shows; "content" = the page view's frame. They differ in the
 /// floating modes: a revealed floating sidebar / top bar covers part of the page without resizing it.
+///
+/// The top bar strip (y = shift … shift + 48) is always laid out: hiding the top bar (auto-hide / focus mode) only
+/// fades out its URL row and lets the page start at the top margin. The left segment (stoplights, sidebar toggle,
+/// clean-up, Lazy Search) stays over a visible sidebar, which keeps starting below the strip; with the sidebar hidden
+/// too, the page hole masks it out, so nothing shows until the top-edge reveal.
 public struct ShellGeometry: Equatable, Sendable {
   public struct Input: Equatable, Sendable {
     public var windowSize: CGSize
@@ -15,7 +20,7 @@ public struct ShellGeometry: Equatable, Sendable {
     public var sidebarVisible: Bool
     /// Top bar docked (content starts below it) vs floating (focus mode / auto-hide).
     public var topBarDocked: Bool
-    /// Floating top bar currently revealed.
+    /// Top bar currently shown (`LayoutState.currentShowTopBar`): always when docked, while revealed when floating.
     public var topBarVisible: Bool
     /// Split-screen/side-view width (0 = closed).
     public var rightPanelWidth: CGFloat
@@ -42,10 +47,19 @@ public struct ShellGeometry: Equatable, Sendable {
   public var input: Input
   public var margin: CGFloat
   public var cornerRadius: CGFloat
-  /// Top bar strip (always full width; hidden when floating and not revealed).
+  /// Top bar strip (always full width, always laid out; what shows in it: `showsTopBarLeftSegment`,
+  /// `showsTopBarMainSegment`).
   public var topBar: CGRect
-  /// Width of the top bar's left segment (sidebar width when the sidebar is visible).
+  /// Width of the top bar's left segment (sidebar width when the sidebar is visible, else its intrinsic width).
   public var topBarLeftSegmentWidth: CGFloat?
+  /// The left segment (stoplights, sidebar toggle, clean-up, Lazy Search) shows: with the top bar, and over a visible
+  /// sidebar while the top bar is hidden (it heads the sidebar column).
+  public var showsTopBarLeftSegment: Bool
+  /// The URL row (back/forward, title pill, focus mode, Dew Agent, downloads, split screen) shows: only with the top bar.
+  public var showsTopBarMainSegment: Bool
+  /// The shown top bar floats over the page (revealed from auto-hide / focus mode), so the strip paints the frame colour.
+  public var topBarOverlaysPage: Bool
+  /// Sidebar column: always starts below the top bar strip (its left segment heads it).
   public var sidebar: CGRect
   public var mainHole: CGRect
   public var mainContent: CGRect
@@ -65,9 +79,13 @@ public struct ShellGeometry: Equatable, Sendable {
     let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)
     topBar = CGRect(x: 0, y: input.topBarShift, width: w, height: barH)
     topBarLeftSegmentWidth = input.sidebarVisible ? input.sidebarWidth : nil
+    let topBarShown = input.topBarDocked || input.topBarVisible
+    showsTopBarMainSegment = topBarShown
+    showsTopBarLeftSegment = topBarShown || input.sidebarVisible
+    topBarOverlaysPage = !input.topBarDocked && input.topBarVisible
 
     let sidebarW = input.sidebarWidth
-    let sidebarTop = input.topBarDocked || input.topBarVisible ? barH + input.topBarShift : m
+    let sidebarTop = topBar.maxY
     sidebar = CGRect(x: 0, y: sidebarTop, width: sidebarW, height: max(0, h - sidebarTop))
 
     let contentLeft: CGFloat = (input.sidebarDocked && input.sidebarVisible) ? sidebarW : m
@@ -93,5 +111,28 @@ public struct ShellGeometry: Equatable, Sendable {
     let handleX = gutterX + 2
     let midY = mainHole.midY
     handle = CGRect(x: handleX, y: midY - 20, width: 4, height: 40)
+  }
+}
+
+extension ShellGeometry.Input {
+  /// The main window's input from the layout state (`RootView`): sidebar shown when `showLeftPanel` or held open by a
+  /// drag / popover; top bar docked unless floating (focus mode / "Always show top bar" off), shown per
+  /// `currentShowTopBar`.
+  /// - Parameters:
+  ///   - sidebarWidth: live resize width, if a resize drag is in progress (else `savedLeftPanelWidth`).
+  ///   - hasNotch: the screen has a notch (menu-bar shift amount).
+  @MainActor
+  public init(layout: LayoutState, windowSize: CGSize, sidebarWidth: CGFloat? = nil, rightPanelWidth: CGFloat = 0,
+              rightPanelOverlay: Bool = false, edgeToEdge: Bool = false, hasNotch: Bool = false) {
+    self.init(windowSize: windowSize,
+              sidebarWidth: sidebarWidth ?? layout.savedLeftPanelWidth,
+              sidebarDocked: !layout.leftPanelFloatingEnabled,
+              sidebarVisible: layout.showLeftPanel || layout.keepsFloatingSidebarOpen,
+              topBarDocked: !layout.topBarFloating,
+              topBarVisible: layout.currentShowTopBar,
+              rightPanelWidth: rightPanelWidth,
+              rightPanelOverlay: rightPanelOverlay,
+              edgeToEdge: edgeToEdge,
+              topBarShift: layout.shiftTopBarAmount(hasNotch: hasNotch))
   }
 }

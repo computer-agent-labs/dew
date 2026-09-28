@@ -39,6 +39,56 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(revealed.mainContent.minY, 8, "revealed floating top bar overlays the page")
   }
 
+  /// E. "Always show top bar" off, docked sidebar (report: hiding the top bar also took the stoplights and the
+  /// sidebar header with it). Only the URL row fades; the header row stays over the sidebar, which keeps
+  /// starting below it; the page starts at the top margin.
+  func testAutoHiddenTopBar_E_hidesOnlyTheURLRow() {
+    let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true,
+                                topBarDocked: false, topBarVisible: false))
+    XCTAssertTrue(g.showsTopBarLeftSegment, "stoplights, sidebar toggle, clean-up and search stay")
+    XCTAssertEqual(g.topBarLeftSegmentWidth, 315)
+    XCTAssertEqual(g.topBar, CGRect(x: 0, y: 0, width: 1440, height: 48))
+    XCTAssertFalse(g.showsTopBarMainSegment, "URL row hidden")
+    XCTAssertFalse(g.topBarOverlaysPage)
+    XCTAssertEqual(g.sidebar, CGRect(x: 0, y: 48, width: 315, height: 852), "sidebar still starts below the header row")
+    XCTAssertEqual(g.mainHole, CGRect(x: 315, y: 8, width: 1440 - 315 - 8, height: 900 - 16), "page starts at the top margin")
+    XCTAssertEqual(g.mainContent, g.mainHole)
+  }
+
+  /// Every sidebar state × top bar state: what shows in the top bar strip, where the sidebar and the page start.
+  func testTopBarVisibilityMatrix() {
+    enum Sidebar: CaseIterable { case docked, floatingHidden, floatingRevealed }
+    enum TopBar: CaseIterable { case docked, hidden, revealed }
+    for sidebar in Sidebar.allCases {
+      for topBar in TopBar.allCases {
+        let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: sidebar == .docked,
+                                    sidebarVisible: sidebar != .floatingHidden, topBarDocked: topBar == .docked,
+                                    topBarVisible: topBar != .hidden))
+        let label = "\(sidebar) sidebar, \(topBar) top bar"
+        let sidebarShown = sidebar != .floatingHidden
+        let barShown = topBar != .hidden
+        XCTAssertEqual(g.showsTopBarMainSegment, barShown, "URL row — \(label)")
+        XCTAssertEqual(g.showsTopBarLeftSegment, barShown || sidebarShown, "left segment — \(label)")
+        XCTAssertEqual(g.topBarOverlaysPage, topBar == .revealed, "strip paints the frame colour — \(label)")
+        XCTAssertEqual(g.topBarLeftSegmentWidth, sidebarShown ? 315 : nil, "left segment width — \(label)")
+        XCTAssertEqual(g.topBar, CGRect(x: 0, y: 0, width: 1440, height: 48), "strip always laid out — \(label)")
+        XCTAssertEqual(g.sidebar.minY, 48, "sidebar below the strip — \(label)")
+        XCTAssertEqual(g.mainHole.minY, barShown ? 48 : 8, "visible page top — \(label)")
+        XCTAssertEqual(g.mainContent.minY, topBar == .docked ? 48 : 8, "page frame top (not resized by a floating bar) — \(label)")
+        XCTAssertEqual(g.mainHole.minX, sidebarShown ? 315 : 8, "visible page left — \(label)")
+        XCTAssertEqual(g.mainContent.minX, sidebar == .docked ? 315 : 8, "page frame left — \(label)")
+      }
+    }
+  }
+
+  func testHiddenTopBarWithMenuBarShift_stripAndSidebarShiftTogether() {
+    let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true,
+                                topBarDocked: false, topBarVisible: false, topBarShift: 52))
+    XCTAssertEqual(g.topBar.minY, 52)
+    XCTAssertEqual(g.sidebar.minY, 100)
+    XCTAssertEqual(g.mainHole.minY, 8)
+  }
+
   func testEdgeToEdge_F() {
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
                                 topBarDocked: false, topBarVisible: false, edgeToEdge: true))

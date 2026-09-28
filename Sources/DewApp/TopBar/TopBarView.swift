@@ -4,22 +4,37 @@ import SwiftUI
 
 /// Top bar: 48 pt (10 top,
 /// 30 row, 8 bottom). Left segment = sidebar width when the sidebar is visible (stoplights, sidebar toggle, clean-up,
-/// Lazy Search), then back/forward, the title pill, and the right cluster (focus mode, Dew Agent, downloads, split screen).
+/// Lazy Search), then the URL row: back/forward, the title pill, and the right cluster (focus mode, Dew Agent, downloads,
+/// split screen).
+///
+/// Hidden top bar (auto-hide / focus mode, not revealed): only the URL row goes (old `:228-230`: opacity 0, no hits);
+/// the left segment stays over a visible sidebar and comes and goes with it (`ShellGeometry.showsTopBarLeftSegment`).
+/// Hidden parts are left out rather than faded: their AppKit chrome (window drag, hover tracking) would otherwise
+/// still react over the page.
 struct TopBarView: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
 
   var body: some View {
     HStack(spacing: 0) {
-      TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth)
-      TopBarMainSegment()
-        .padding(.trailing, 15)
-        .padding(.top, 10)
-        .padding(.bottom, Metrics.appMargin)
-        .background(chrome)
+      if geometry.showsTopBarLeftSegment {
+        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth)
+          // A floating sidebar is an opaque panel over the page; its header is part of it.
+          .background(geometry.input.sidebarDocked ? Color.clear : palette.background)
+          // Heading a sidebar shown without the top bar, it slides with the sidebar; otherwise it fades with the bar.
+          .transition(geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading))
+      }
+      if geometry.showsTopBarMainSegment {
+        TopBarMainSegment()
+          .padding(.trailing, 15)
+          .padding(.top, 10)
+          .padding(.bottom, Metrics.appMargin)
+          .background(chrome)
+          .transition(.opacity)
+      }
     }
-    .frame(maxWidth: .infinity)
-    .allowsHitTesting(app.layout.currentShowTopBar || geometry.input.sidebarVisible)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var chrome: some View {
