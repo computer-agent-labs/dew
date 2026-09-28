@@ -91,6 +91,35 @@ void InstallAppsFolderIconGuard() {
   });
 }
 
+// Dew owns tab persistence, but Chrome keeps its own session (<profile>/Sessions) and CEF sets "continue where you
+// left off" (session.restore_on_startup = LAST) whenever persist_session_cookies is on — which Dew needs so that
+// session cookies survive restarts (Chrome restores them only with that pref or after a crash). After an unclean exit
+// (crash, force quit, SIGTERM/SIGKILL) the last session still had open windows, and Chrome's SessionService restored
+// them as soon as the first browser opened on the next launch: Chrome-created duplicates of Dew's pages, plus the
+// engine's internal chrome://extensions page. Without Chrome's session files there is
+// nothing to restore; the session cookies are unaffected (they live in the cookie store).
+void DropChromiumSessions(NSString* root) {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSArray* legacy = @[ @"Current Session", @"Last Session", @"Current Tabs", @"Last Tabs" ];
+  for (NSString* entry in [fm contentsOfDirectoryAtPath:root error:nil]) {
+    NSString* profile = [root stringByAppendingPathComponent:entry];
+    if (![fm fileExistsAtPath:[profile stringByAppendingPathComponent:@"Preferences"]]) {
+      continue;  // not a profile directory
+    }
+    NSMutableArray* removed = [NSMutableArray array];
+    for (NSString* name in [@[ @"Sessions" ] arrayByAddingObjectsFromArray:legacy]) {
+      NSString* path = [profile stringByAppendingPathComponent:name];
+      if ([fm fileExistsAtPath:path] && [fm removeItemAtPath:path error:nil]) {
+        [removed addObject:name];
+      }
+    }
+    if (removed.count) {
+      dew::Log("dropped Chromium's own session data in %s: %s", entry.UTF8String,
+              [removed componentsJoinedByString:@", "].UTF8String);
+    }
+  }
+}
+
 // Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
 NSArray<NSString*>* ChromiumPatches() {
   NSString* path = [NSBundle.mainBundle.privateFrameworksPath
@@ -136,6 +165,17 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored
     // by a stock framework). Every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
     command_line->AppendSwitch("single-tab-browser-windows");
+    // Dew owns tab persistence: Chrome must never record or restore a session of its own (needs the Chromium patch
+    // docs/engine-cef-patches/0002-no-session-restore.patch; ignored by a framework without it — the session files are
+    // then removed before CefInitialize instead, see DropChromiumSessions).
+    command_line->AppendSwitch("no-session-restore");
+    if (getenv("DEW_ENGINE_MEDIA_LOG")) {
+      // Diagnostics for media capture failures (getUserMedia AbortError): every MediaStreamRequestResult and device
+      // start/stop in chromium.log.
+      command_line->AppendSwitchWithValue(
+          "vmodule", "media_stream_manager=2,media_stream_dispatcher_host=1,user_media_processor=1,video_capture_manager=1,"
+                     "audio_input_device_manager=1,media_stream_ui_proxy=1,media_access_query=1");
+    }
     command_line->AppendSwitch("no-default-browser-check");
     if (settings_.unpackedExtensions.count) {
       NSMutableArray* paths = [NSMutableArray array];
@@ -351,7 +391,9 @@ static DewEngineCore* g_engine = nil;
   CefString(&cs.locale) = dew::ToStd([[NSLocale preferredLanguages] firstObject] ?: @"en-US");
   CefString(&cs.accept_language_list) = dew::ToStd(dew::LanguageList());
   CefString(&cs.log_file) = dew::ToStd([root stringByAppendingPathComponent:@"chromium.log"]);
-  cs.log_severity = getenv("DEW_ENGINE_VERBOSE") ? LOGSEVERITY_INFO : LOGSEVERITY_WARNING;
+  cs.log_severity = getenv("DEW_ENGINE_MEDIA_LOG") ? LOGSEVERITY_VERBOSE
+                    : getenv("DEW_ENGINE_VERBOSE")  ? LOGSEVERITY_INFO
+                                                       : LOGSEVERITY_WARNING;
   cs.background_color = CefColorSetARGB(255, 255, 255, 255);
   if (settings.remoteDebuggingPort > 0) {
     cs.remote_debugging_port = (int)settings.remoteDebuggingPort;
@@ -376,6 +418,7 @@ static DewEngineCore* g_engine = nil;
   }
 
   dew::InstallAppsFolderIconGuard();
+  dew::DropChromiumSessions(root);
   NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String
                                                                       : "none (stock CEF: a second Chrome-created tab can crash)");
@@ -514,8 +557,33 @@ static DewEngineCore* g_engine = nil;
   }];
 }
 
+// The URL Chrome is loading in a browser it created (visible entry: set before the first commit).
+static NSString* DewChromeBrowserURL(CefRefPtr<CefBrowser> b) {
+  if (!b) {
+    return @"";
+  }
+  if (CefRefPtr<CefNavigationEntry> e = b->GetHost()->GetVisibleNavigationEntry()) {
+    if (e->IsValid() && !e->GetURL().empty()) {
+      return dew::ToNS(e->GetURL());
+    }
+  }
+  CefRefPtr<CefFrame> f = b->GetMainFrame();
+  return f ? dew::ToNS(f->GetURL()) : @"";
+}
+
+// The engine's internal extension management page (DewExtensions): never a user tab, even if Chrome recreates it.
+static BOOL DewIsInternalManagementURL(NSString* url) {
+  return [url isEqualToString:@"chrome://extensions/"] || [url isEqualToString:@"chrome://extensions"];
+}
+
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
   if (_shutDown || _quitting) {
+    cefBrowser->GetHost()->CloseBrowser(true);
+    return;
+  }
+  if (DewIsInternalManagementURL(DewChromeBrowserURL(cefBrowser))) {
+    dew::Log("Chrome created browser %d on the internal extensions page: closing it (never a user tab)",
+            cefBrowser->GetIdentifier());
     cefBrowser->GetHost()->CloseBrowser(true);
     return;
   }
@@ -554,9 +622,16 @@ static DewEngineCore* g_engine = nil;
     return;
   }
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (!browser.isClosed) {
-      [self.delegate engine:self didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
+    if (browser.isClosed) {
+      return;
     }
+    if (DewIsInternalManagementURL(DewChromeBrowserURL(browser.cefBrowser))) {
+      dew::Log("Chrome-created browser %ld is the internal extensions page: closing it (never a user tab)",
+              (long)browser.handleIdentifier);
+      [browser close:YES];
+      return;
+    }
+    [self.delegate engine:self didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
   });
 }
 

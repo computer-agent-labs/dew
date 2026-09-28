@@ -1,0 +1,31 @@
+diff -ru a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
+--- a/chrome/browser/sessions/session_service_base.cc	2026-09-27 20:30:59
++++ b/chrome/browser/sessions/session_service_base.cc	2026-09-27 20:30:59
+@@ -19,6 +19,7 @@
+ #include "base/strings/to_string.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -843,6 +844,19 @@
+   if (browser->GetProfile() != profile()) {
+     return false;
+   }
++
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: the embedder owns tab persistence. With --no-session-restore no
++  // window is ever recorded, so Chrome never restores (or reopens on the next
++  // window) a session of its own: after a crash / force quit, with
++  // "continue where you left off" (CEF sets it for persist_session_cookies),
++  // or when the last window closes and a new one opens (macOS).
++  static const bool no_session_restore =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("no-session-restore");
++  if (no_session_restore) {
++    return false;
++  }
++#endif
+ 
+   if (BrowserInitState::From(browser)->omit_from_session_restore()) {
+     return false;
