@@ -1,0 +1,177 @@
+import AppKit
+import ObjectiveC
+import DewCore
+
+/// Keyboard delivery end to end (part of the `cmd` suite): every typed key reaches a page field exactly once — in tabs
+/// Dew creates and in tabs Chrome creates itself (`chrome.tabs.create`: Chromium re-dispatches the keys those pages
+/// leave unhandled; report: Dashlane's web app typed every character twice) — and typing into an extension popup's
+/// field is text, not Dew single-key shortcuts.
+///
+/// Input: real posted key events when the app is in front. Otherwise (background test mode, another app in front) the
+/// same events go straight to the main window while it reports itself key, so Chromium re-dispatches exactly as it
+/// does in the foreground; the log says which path ran.
+extension CommandTrackSuites {
+  static func keyboardTests(_ s: E2ESuite) {
+    let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
+
+    s.test("typing: each key reaches the page once — Dew tab and Chrome-created tab (plain, login, custom, re-dispatching, beforeinput, IME)",
+           timeout: 120, requires: web) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let monitor = system.monitor
+      _ = try await ctx.probeExtension()
+      let url = try ctx.fixture("/keyboard/typing.html")
+      let dewTab = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("Dew tab displayed", timeout: 10) { ctx.isDisplayed(d, w, dewTab) }
+      let dew = try ctx.unwrap(d.e2eBrowser(tabID: dewTab), "Dew tab browser")
+      try await ctx.waitForJS(dew, "window.__ready === true && document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+
+      // A tab Chrome creates itself: the probe extension's chrome.tabs.create (page → content script → service worker).
+      let chromeURL = try ctx.fixture("/keyboard/typing.html", ["via": "chrome-tabs-create"])
+      let before = Set(d.e2eWorkspaces().flatMap(\.tabs).map(\.id))
+      _ = try await ctx.js(dew, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: '\(chromeURL.absoluteString)'}, '*'), true)")
+      try await ctx.waitUntil("Chrome-created tab adopted as a Dew tab", timeout: 15) {
+        d.e2eWorkspaces().flatMap(\.tabs).contains { !before.contains($0.id) && $0.url?.query?.contains("chrome-tabs-create") == true }
+      }
+      let chromeTab = try ctx.unwrap(d.e2eWorkspaces().flatMap(\.tabs).first { !before.contains($0.id) && $0.url?.query?.contains("chrome-tabs-create") == true }?.id,
+                                     "Chrome-created tab")
+
+      let fields: [(id: String, text: String)] = [("plain", "hello"), ("email", "owner@dashlane.test"), ("area", "two words"),
+                                                  ("ce", "editable"), ("custom", "custom"), ("redispatch", "again"),
+                                                  ("beforeinput", "editor"), ("controlled", "react")]
+      for (label, tabID) in [("Dew tab", dewTab), ("Chrome-created tab", chromeTab)] {
+        try await ctx.step("\(label): exact text in every field") {
+          await d.e2eSelectTab(id: tabID)
+          try await ctx.waitUntil("\(label) displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+          let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "\(label) browser")
+          try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
+          let dropsBefore = monitor.droppedRedispatches
+          for field in fields {
+            try await ctx.focusField(field.id, in: b, window: w)
+            await ctx.typeKeys(field.text, in: w)
+            let value = try await ctx.waitForJS(b, "window.__fieldValue('\(field.id)') === '\(field.text)' || window.__fieldValue('\(field.id)').length >= \(field.text.count * 2) ? window.__fieldValue('\(field.id)') : null", timeout: 5)
+            let events = try await ctx.js(b, "window.__typing['\(field.id)']")
+            ctx.expectEqual(value.string, field.text, "\(label) #\(field.id): exact text")
+            ctx.expectEqual(events["trustedKeydowns"].int, field.text.count, "\(label) #\(field.id): each key reached the page once")
+          }
+          let drops = monitor.droppedRedispatches - dropsBefore
+          ctx.log("\(label): Chromium re-dispatches dropped: \(drops)")
+          if tabID == dewTab { ctx.expectEqual(drops, 0, "Dew tabs are never re-dispatched") }
+          else { ctx.expect(drops > 0, "the Chrome-created tab's unhandled keys were re-dispatched (and dropped)", "\(drops)") }
+
+          // IME-style input: marked text then a commit, through the page view's NSTextInputClient (as an input method does).
+          // Chromium routes IME text to the focused widget only, which needs the window really key: foreground only.
+          guard NSApp.isActive && w.isKeyWindow else {
+            ctx.log("\(label): IME composition check skipped (needs the app in front)")
+            return
+          }
+          try await ctx.focusField("plain", in: b, window: w)
+          _ = try await ctx.js(b, "(document.getElementById('plain').value = '', window.__typing.plain.composition = 0, true)")
+          let view = try ctx.unwrap(ctx.pageView(in: b.view) as? NSTextInputClient, "page view (NSTextInputClient)")
+          view.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+          view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+          view.insertText("日本", replacementRange: NSRange(location: NSNotFound, length: 0))
+          _ = await ctx.poll(timeout: 5) { (try? await ctx.js(b, "window.__fieldValue('plain')").string) == "日本" }
+          let ime = try await ctx.js(b, "({ value: window.__fieldValue('plain'), composition: window.__typing.plain.composition, input: window.__typing.plain.input })")
+          ctx.expectEqual(ime["value"].string, "日本", "\(label): IME composition committed once")
+          ctx.expect((ime["composition"].int ?? 0) > 0, "\(label): the page saw the composition", ime.brief())
+        }
+      }
+    }
+
+    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts", timeout: 90, requires: web) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("probe in the extensions model", timeout: 10) { extensions.model.info(probe.id) != nil }
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let tabsBefore = d.e2eWorkspaces().flatMap(\.tabs).count
+
+      try await ctx.step("open the docked popup, focus its field") {
+        extensions.togglePopup(probe.id)
+        try await ctx.waitUntil("popup docked", timeout: 15) { extensions.popup?.handle != nil }
+        let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+        try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
+        try await ctx.focusField("q", in: popup, window: w)
+        try await ctx.waitUntil("engine reports the popup's field focused", timeout: 5) { popup.state.isEditableFocused }
+        let snapshot = system.resolver.snapshot(for: w)
+        ctx.expectEqual(snapshot.responder, .extensionPopup, "keyboard focus: the extension popup")
+        ctx.expect(snapshot.editableFocused, "keyboard focus: its field is being edited")
+        ctx.expect(system.env.strictMappingState(snapshot) == nil, "no Dew shortcut mapping while typing in the popup")
+      }
+
+      try await ctx.step("type single-key shortcut letters (d = mark as done, t, x…) into the popup") {
+        let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+        let lastCommand = system.env.lastExecutedCommandID
+        await ctx.typeKeys("dtxz", in: w)
+        let value = try await ctx.waitForJS(popup, "document.getElementById('q').value.length >= 4 ? document.getElementById('q').value : null", timeout: 5)
+        ctx.expectEqual(value.string, "dtxz", "the popup's field got the text")
+        ctx.expect(system.env.lastExecutedCommandID == lastCommand, "no Dew command ran",
+                   system.env.lastExecutedCommandID?.rawValue ?? "nil")
+        ctx.expectEqual(d.e2eWorkspaces().flatMap(\.tabs).count, tabsBefore, "no page was closed / opened")
+        ctx.capture(w, "popup-typing")
+      }
+    }
+  }
+}
+
+extension E2EContext {
+  /// The page's `RenderWidgetHostViewCocoa` inside a browser's view.
+  func pageView(in view: NSView) -> NSView? {
+    if NSStringFromClass(type(of: view)).contains("RenderWidgetHostViewCocoa") { return view }
+    for sub in view.subviews { if let found = pageView(in: sub) { return found } }
+    return nil
+  }
+
+  /// Focuses a field of a page / popup and makes its view the window's first responder.
+  func focusField(_ id: String, in browser: any BrowserHandle, window w: NSWindow) async throws {
+    _ = try await js(browser, "(function(){ var el = document.getElementById('\(id)'); el.focus(); return document.activeElement === el; })()")
+    if let view = pageView(in: browser.view), w.firstResponder !== view { w.makeFirstResponder(view) }
+    await sleep(0.15)
+  }
+
+  /// Types `text`: real posted key events when the app is in front; otherwise straight to the window while it reports
+  /// itself key (so Chromium handles and re-dispatches the keys as in the foreground).
+  func typeKeys(_ text: String, in w: NSWindow) async {
+    if NSApp.isActive && w.isKeyWindow {
+      await E2EInput.type(text, in: w, interval: 0.03)
+      await sleep(0.2)
+      return
+    }
+    log("app not frontmost: keys sent to the window directly (window reports key)")
+    E2EKeyWindowOverride.install()
+    E2EKeyWindowOverride.forced = w
+    defer { E2EKeyWindowOverride.forced = nil }
+    for character in text {
+      guard let key = E2EInput.Key.character(character) else { continue }
+      if let e = E2EInput.keyEvent(.keyDown, key: key, modifiers: [], in: w) { w.sendEvent(e) }
+      await sleep(0.03)
+      if let e = E2EInput.keyEvent(.keyUp, key: key, modifiers: [], in: w) { w.sendEvent(e) }
+      await sleep(0.04)
+    }
+    await sleep(0.2)
+  }
+}
+
+/// Test-only: makes one window answer `isKeyWindow == true` while keys are sent to it in background runs (Chromium only
+/// re-dispatches unhandled keys of a key window).
+@MainActor
+enum E2EKeyWindowOverride {
+  static weak var forced: NSWindow?
+  private static var installed = false
+
+  static func install() {
+    guard !installed else { return }
+    installed = true
+    let selector = #selector(getter: NSWindow.isKeyWindow)
+    guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
+    typealias Getter = @convention(c) (NSWindow, Selector) -> Bool
+    let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
+    let replacement: @convention(block) (NSWindow) -> Bool = { window in
+      MainActor.assumeIsolated { window === forced } || original(window, selector)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(replacement))
+  }
+}

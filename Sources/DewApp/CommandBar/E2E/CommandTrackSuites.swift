@@ -285,6 +285,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      Self.keyboardTests(s)
+
       // Visual evidence for the command bar itself: backdrop over a live page, rows, favicons, the Magic accent of the
       // highlighted row.
       s.test("command bar: Lazy Search over a page, typed results with favicons (captures)", timeout: 60, requires: web) { ctx in
