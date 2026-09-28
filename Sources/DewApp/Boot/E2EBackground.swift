@@ -32,15 +32,34 @@ enum E2EBackground {
 
   // MARK: Keeping every window on the test desktop
 
+  /// Diagnostics: /tmp/dew-e2e-background-<pid>.log (every hide / move / restore).
+  nonisolated(unsafe) private static var logHandle: FileHandle? = {
+    let path = "/tmp/dew-e2e-background-\(ProcessInfo.processInfo.processIdentifier).log"
+    FileManager.default.createFile(atPath: path, contents: nil)
+    return FileHandle(forWritingAtPath: path)
+  }()
+  static func log(_ s: @autoclosure () -> String) {
+    guard enabled, let h = logHandle else { return }
+    h.write((String(format: "%.3f ", Date().timeIntervalSince1970) + s() + "\n").data(using: .utf8)!)
+  }
+  private static func describe(_ w: NSWindow) -> String {
+    "#\(w.windowNumber) \(NSStringFromClass(type(of: w))) \(Int(w.frame.width))x\(Int(w.frame.height)) alpha=\(w.alphaValue) visible=\(w.isVisible) onActive=\(w.isOnActiveSpace) spaces=\(spacesOf?(w.windowNumber) ?? []) active=\(activeSpace?() ?? 0)"
+  }
+
   private typealias MainConnection = @convention(c) () -> Int32
   private typealias MoveWindowsToSpace = @convention(c) (Int32, CFArray, UInt64) -> Void
   private typealias ActiveSpace = @convention(c) (Int32) -> UInt64
+  private typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+  nonisolated(unsafe) private static var spacesOf: ((Int) -> [UInt64])?
+  /// Original opacity / mouse handling of windows kept invisible until they are on the test desktop.
+  nonisolated(unsafe) private static var hidden: [ObjectIdentifier: (alpha: CGFloat, ignoresMouse: Bool)] = [:]
   nonisolated(unsafe) private static var move: ((Int) -> Void)?
   nonisolated(unsafe) private static var activeSpace: (() -> UInt64)?
   nonisolated(unsafe) private static var moved = Set<Int>()
 
   /// Call first thing in main (before any window exists, and before the engine hooks NSWindow subclasses).
   @MainActor static func install() {
+    log("install enabled=\(enabled) spaceID=\(spaceID.map(String.init) ?? "nil") args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
     guard enabled, let space = spaceID else { return }
     guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
           let connSym = dlsym(sky, "SLSMainConnectionID"), let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {
@@ -54,6 +73,14 @@ enum E2EBackground {
       let active = unsafeBitCast(activeSym, to: ActiveSpace.self)
       activeSpace = { active(connection) }
     }
+    guard let spacesSym = dlsym(sky, "SLSCopySpacesForWindows") else {
+      NSLog("E2EBackground: SLSCopySpacesForWindows unavailable; windows can't be verified on space %llu", space)
+      return
+    }
+    let copySpaces = unsafeBitCast(spacesSym, to: CopySpacesForWindows.self)
+    spacesOf = { number in
+      ((copySpaces(connection, 0x7, [NSNumber(value: number)] as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
+    }
     move = { number in
       guard number > 0 else { return }
       moveFn(connection, [NSNumber(value: number)] as CFArray, space)
@@ -64,63 +91,80 @@ enum E2EBackground {
     swizzle(#selector(NSWindow.orderFront(_:)), with: #selector(NSWindow.e2eBackground_orderFront(_:)))
     swizzle(#selector(NSWindow.makeKeyAndOrderFront(_:)), with: #selector(NSWindow.e2eBackground_makeKeyAndOrderFront(_:)))
     swizzle(#selector(NSWindow.orderFrontRegardless), with: #selector(NSWindow.e2eBackground_orderFrontRegardless))
-    // Sweep: windows ordered in by paths that bypass the hooks.
+    // A window ordered out loses its Space: ordered in again it lands on the current desktop, so it must be moved again.
+    swizzle(#selector(NSWindow.orderOut(_:)), with: #selector(NSWindow.e2eBackground_orderOut(_:)))
+    // Invariant, every 50 ms: no visible window of this process on any desktop but the test desktop. Catches windows
+    // ordered in by paths that bypass the hooks, and any window AppKit / the window server put back elsewhere.
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
-        for w in NSApp.windows where w.isVisible && !moved.contains(w.windowNumber) && !restoring.contains(ObjectIdentifier(w)) {
-          let alpha = w.alphaValue, ignores = w.ignoresMouseEvents
-          w.alphaValue = 0
-          w.ignoresMouseEvents = true
+        for w in NSApp.windows where w.isVisible && w.windowNumber > 0 && w.alphaValue > 0 {  // transparent ones are invisible anyway
+          let id = ObjectIdentifier(w)
+          if hidden[id] != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
+          if onTestDesktop(w) { moved.insert(w.windowNumber); continue }
+          log("sweep: visible off the test desktop → hide+move \(describe(w))")
+          hide(w)
           move?(w.windowNumber)
-          restoreWhenMoved(w, alpha: alpha, ignoresMouse: ignores, attempt: 0)
+          restoreWhenOnTestDesktop(w, attempt: 0)
         }
       }
     }
   }
 
-  nonisolated(unsafe) private static var ordering = Set<ObjectIdentifier>()
+  fileprivate static func orderedOut(_ window: NSWindow) {
+    moved.remove(window.windowNumber)
+  }
 
-  nonisolated(unsafe) private static var restoring = Set<ObjectIdentifier>()
+  private static func onTestDesktop(_ window: NSWindow) -> Bool {
+    guard let spacesOf, let spaceID else { return false }
+    let spaces = spacesOf(window.windowNumber)
+    return !spaces.isEmpty && spaces.allSatisfy { $0 == spaceID }
+  }
+
+  private static func hide(_ window: NSWindow) {
+    let id = ObjectIdentifier(window)
+    if hidden[id] == nil { hidden[id] = (window.alphaValue, window.ignoresMouseEvents) }
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+  }
+
+  nonisolated(unsafe) private static var ordering = Set<ObjectIdentifier>()
 
   /// Orders `window` in fully transparent and click-through, commits that (a window only reaches the window server
   /// when the transaction is flushed — before that it has no Space to move), moves it to the test desktop, and makes
-  /// it visible again only once it has left the desktop the user is looking at.
+  /// it visible again only once the window server reports it on that desktop.
   fileprivate static func showOnTestDesktop(_ window: NSWindow, _ orderIn: () -> Void) {
     let id = ObjectIdentifier(window)
     guard let move, !ordering.contains(id), !moved.contains(window.windowNumber) else { return orderIn() }
     ordering.insert(id)
     defer { ordering.remove(id) }
-    let alpha = window.alphaValue, ignores = window.ignoresMouseEvents
-    window.alphaValue = 0
-    window.ignoresMouseEvents = true
+    log("show: before \(describe(window))")
+    hide(window)
     orderIn()
     CATransaction.flush()
     move(window.windowNumber)
-    restoreWhenMoved(window, alpha: alpha, ignoresMouse: ignores, attempt: 0)
+    log("show: after order-in+move \(describe(window))")
+    restoreWhenOnTestDesktop(window, attempt: 0)
   }
 
-  /// Restores opacity / mouse handling once the window is on the test desktop or the user is looking at that desktop.
-  /// A window that doesn't leave the user's desktop stays invisible and click-through (the sweep retries the move).
-  private static func restoreWhenMoved(_ window: NSWindow, alpha: CGFloat, ignoresMouse: Bool, attempt: Int) {
+  /// Restores opacity / mouse handling once the window is on the test desktop (checked with the window server). Until
+  /// then it stays invisible and click-through; the move is retried every 100 ms.
+  private static func restoreWhenOnTestDesktop(_ window: NSWindow, attempt: Int) {
     let id = ObjectIdentifier(window)
-    restoring.insert(id)
-    let userOnTestDesktop = activeSpace?() == spaceID
-    if !window.isOnActiveSpace || userOnTestDesktop {
-      window.alphaValue = alpha
-      window.ignoresMouseEvents = ignoresMouse
-      restoring.remove(id)
+    guard let saved = hidden[id] else { return }
+    if window.windowNumber > 0, onTestDesktop(window) {
+      log("restore (attempt \(attempt)) alpha→\(saved.alpha): \(describe(window))")
+      moved.insert(window.windowNumber)
+      window.alphaValue = saved.alpha
+      window.ignoresMouseEvents = saved.ignoresMouse
+      hidden[id] = nil
       return
     }
     if attempt % 10 == 9 { move?(window.windowNumber) }
-    if attempt > 300 {  // ~3 s: give up on showing it; it stays invisible on the user's desktop
-      NSLog("E2EBackground: window %ld didn't leave the user's desktop; left invisible", window.windowNumber)
-      restoring.remove(id)
-      return
-    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak window] in
       MainActor.assumeIsolated {
-        guard let window else { restoring.remove(id); return }
-        restoreWhenMoved(window, alpha: alpha, ignoresMouse: ignoresMouse, attempt: attempt + 1)
+        guard let window else { hidden[id] = nil; return }
+        if !window.isVisible { return }  // ordered out meanwhile: the next order-in handles it (still hidden)
+        restoreWhenOnTestDesktop(window, attempt: attempt + 1)
       }
     }
   }
@@ -134,7 +178,10 @@ enum E2EBackground {
 extension NSWindow {
   // Each replacement calls the original implementation (the selectors were exchanged).
   @objc fileprivate func e2eBackground_order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
-    if place == .out { return e2eBackground_order(place, relativeTo: otherWin) }
+    if place == .out {
+      E2EBackground.orderedOut(self)
+      return e2eBackground_order(place, relativeTo: otherWin)
+    }
     E2EBackground.showOnTestDesktop(self) { e2eBackground_order(place, relativeTo: otherWin) }
   }
 
@@ -144,6 +191,11 @@ extension NSWindow {
 
   @objc fileprivate func e2eBackground_makeKeyAndOrderFront(_ sender: Any?) {
     E2EBackground.showOnTestDesktop(self) { e2eBackground_makeKeyAndOrderFront(sender) }
+  }
+
+  @objc fileprivate func e2eBackground_orderOut(_ sender: Any?) {
+    E2EBackground.orderedOut(self)
+    e2eBackground_orderOut(sender)
   }
 
   @objc fileprivate func e2eBackground_orderFrontRegardless() {
