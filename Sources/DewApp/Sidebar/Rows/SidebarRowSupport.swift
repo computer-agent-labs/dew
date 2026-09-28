@@ -370,73 +370,32 @@ final class SidebarNSTextField: NSTextField {
 
 // MARK: - Icons (`IconView` + `IconViewPrime`)
 
-/// Resolves an icon string: a single emoji renders as text, a single letter/digit becomes
-/// `<x>.circle.fill`, a valid SF Symbol name renders as the symbol, anything else falls back to `circle.dashed`.
-enum SidebarGlyph: Equatable {
-  case emoji(String)
-  case symbol(String)
-
-  static func resolve(_ icon: String) -> SidebarGlyph {
-    if icon.isSingleEmoji { return .emoji(icon) }
-    if icon.count == 1, let c = icon.first, c.isLetter || c.isNumber { return .symbol("\(c.lowercased()).circle.fill") }
-    if !icon.isEmpty, NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil { return .symbol(icon) }
-    return .symbol("circle.dashed")
-  }
-
-  var isSymbol: Bool { if case .symbol = self { return true } else { return false } }
-}
-
-struct SidebarGlyphView: View {
-  let icon: String
-  var color: Color?
-
-  var body: some View {
-    switch SidebarGlyph.resolve(icon) {
-    case .emoji(let e):
-      Text(e)
-    case .symbol(let name):
-      Image(systemName: name)
-        .applyingIf(color != nil) { $0.foregroundStyle(color ?? .primary) }
-    }
-  }
-}
-
-/// `IconViewPrime` for workspace icons (emoji / SF Symbol / "<letter>.circle.fill" / image URL / site favicon).
+/// `IconViewPrime` for workspace icons: resolves the loaded image through the environment's `FaviconLoader`, then
+/// draws `WorkspaceIconGlyph` (DewCore).
 struct SidebarIconView: View {
   let icon: WorkspaceIcon
   var color: Color?
   var font: Font?
   var size: CGFloat = 40
   var ignoreSizeForIcons = false
+  /// Round a loaded image's corners (glyphs are never clipped; see `WorkspaceIconGlyph`).
+  var imageCornerRadius: CGFloat?
+  /// Scale symbols wider than this down to fit it (slots that clip).
+  var maxGlyphWidth: CGFloat?
   @Environment(\.faviconLoader) private var loader
 
-  var body: some View {
+  private var imageURL: URL? {
     switch icon {
-    case .symbolOrEmoji(let s):
-      glyph(s)
-    case .image(let url, let fallback):
-      remote(url, fallback: fallback)
-    case .favicon(let site, let fallback):
-      if let url = FaviconLoader.faviconURL(forSite: site) { remote(url, fallback: fallback) } else { glyph(fallback) }
+    case .symbolOrEmoji: return nil
+    case .image(let url, _): return url
+    case .favicon(let site, _): return FaviconLoader.faviconURL(forSite: site)
     }
   }
 
-  @ViewBuilder
-  private func remote(_ url: URL, fallback: String) -> some View {
-    if let image = loader.entry(for: url).image {
-      Image(nsImage: image)
-        .resizable()
-        .aspectRatio(contentMode: .fill)
-        .frame(width: size, height: size)
-    } else {
-      glyph(fallback)
-    }
-  }
-
-  private func glyph(_ s: String) -> some View {
-    SidebarGlyphView(icon: s, color: color)
-      .applyingIf(font != nil) { $0.font(font) }
-      .applyingIf(!ignoreSizeForIcons) { $0.aspectRatio(contentMode: .fit).frame(width: size, height: size) }
+  var body: some View {
+    WorkspaceIconGlyph(icon: icon, image: imageURL.flatMap { loader.entry(for: $0).image }, color: color, font: font,
+                       size: size, ignoreSizeForIcons: ignoreSizeForIcons, imageCornerRadius: imageCornerRadius,
+                       maxGlyphWidth: maxGlyphWidth)
   }
 }
 

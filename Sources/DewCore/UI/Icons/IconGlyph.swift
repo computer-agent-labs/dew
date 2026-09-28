@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import DewCore
 import SwiftUI
 
 /// Remote image cache for favicons / extension icons (loads through `CommandContext.image(for:)`, then URLSession).
@@ -10,7 +9,7 @@ import SwiftUI
 /// `wantsAccent` get their accent extracted before the image is published, so a row never shows its favicon without
 /// its accent.
 @MainActor
-final class CommandImageCache {
+public final class CommandImageCache {
   @MainActor
   @Observable
   final class Entry {
@@ -24,11 +23,11 @@ final class CommandImageCache {
   }
 
   private var entries: [URL: Entry] = [:]
-  var loader: ((URL) async -> NSImage?)?
+  public var loader: ((URL) async -> NSImage?)?
   /// Allow direct network loads (favicons from Google's s2 service); disabled for snapshots/tests.
-  var allowsNetwork = true
+  public var allowsNetwork = true
 
-  init(loader: ((URL) async -> NSImage?)? = nil) { self.loader = loader }
+  public init(loader: ((URL) async -> NSImage?)? = nil) { self.loader = loader }
 
   private func entry(_ url: URL) -> Entry {
     if let entry = entries[url] { return entry }
@@ -39,7 +38,7 @@ final class CommandImageCache {
 
   /// The loaded image (starts loading it otherwise). `wantsAccent`: also extract its accent (Magic highlight colour)
   /// as soon as it is available.
-  func image(for url: URL, wantsAccent: Bool = false) -> NSImage? {
+  public func image(for url: URL, wantsAccent: Bool = false) -> NSImage? {
     let entry = entry(url)
     if wantsAccent && !entry.wantsAccent {
       entry.wantsAccent = true
@@ -50,7 +49,7 @@ final class CommandImageCache {
     return nil
   }
 
-  func store(_ image: NSImage, for url: URL) {
+  public func store(_ image: NSImage, for url: URL) {
     let entry = entry(url)
     entry.image = image
     entry.accent = nil
@@ -59,7 +58,7 @@ final class CommandImageCache {
 
   /// Accent key colour of a loaded image, used by the Magic colour scheme. `nil`
   /// until the image is loaded and its accent extracted (off the main actor).
-  func accentColor(for url: URL) -> Color? {
+  public func accentColor(for url: URL) -> Color? {
     let entry = entry(url)
     if !entry.wantsAccent { entry.wantsAccent = true }
     guard let image = entry.image else {
@@ -122,14 +121,14 @@ private struct CommandImageCacheKey: EnvironmentKey {
   static let defaultValue: CommandImageCache? = nil
 }
 
-extension EnvironmentValues {
+public extension EnvironmentValues {
   var commandImageCache: CommandImageCache? {
     get { self[CommandImageCacheKey.self] }
     set { self[CommandImageCacheKey.self] = newValue }
   }
 }
 
-extension IconSpec {
+public extension IconSpec {
   /// URL of the remote image this icon shows, if any.
   var imageURL: URL? {
     switch self {
@@ -141,62 +140,89 @@ extension IconSpec {
 }
 
 /// Old `IconView` rules for a string icon.
-enum IconTextKind: Equatable {
+public enum IconTextKind: Equatable {
   case emoji(String)
   case symbol(String)
 
-  static func classify(_ icon: String) -> IconTextKind {
+  public static func classify(_ icon: String) -> IconTextKind {
     if isSingleEmoji(icon) { return .emoji(icon) }
     if icon.count == 1, let c = icon.first, c.isLetter || c.isNumber { return .symbol("\(icon.lowercased()).circle.fill") }
     if IconText.isSFSymbol(icon) { return .symbol(icon) }
     return .symbol("circle.dashed")
   }
 
-  static func isSingleEmoji(_ s: String) -> Bool {
+  public static func isSingleEmoji(_ s: String) -> Bool {
     guard s.count == 1, let character = s.first else { return false }
     return character.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
   }
 }
 
 /// Renders an `IconSpec`.
-struct IconGlyph: View {
+///
+/// Glyphs (SF Symbols, custom symbols, emoji) are laid out in a `size` × (`overrideHeight` ?? `size`) box and are never
+/// clipped to it: a symbol drawn with a font keeps its natural width, which for badge / wide symbols
+/// (`folder.badge.minus`, `plus.rectangle.on.folder`, …) is wider than the box. The first port clipped every icon kind
+/// to the box, which cut those symbols' right edge. Only a loaded remote image is clipped: to its box (it is drawn
+/// `.fill`, which overflows for non-square images), to `imageCornerRadius`, or to a circle (`applyCircleMask`,
+/// avatars). An image icon's fallback glyph (not loaded yet, or no image) is drawn like any glyph, never masked.
+public struct IconGlyph: View {
   @Environment(\.commandImageCache) private var cache
-  let icon: IconSpec
-  var color: Color?
-  var font: Font?
-  var size: CGFloat? = 40
-  var overrideHeight: CGFloat?
-  var applyCircleMask = false
-  var templateRendering = false
+  public let icon: IconSpec
+  public var color: Color?
+  public var font: Font?
+  public var size: CGFloat?
+  public var overrideHeight: CGFloat?
+  /// Mask a loaded image with a circle.
+  public var applyCircleMask: Bool
+  /// Round a loaded image's corners (the callers' old `smoothCornerRadius(isIconLike ? 0 : r)`, which also clipped
+  /// the fallback glyph and, at radius 0, every glyph).
+  public var imageCornerRadius: CGFloat?
+  /// Old `renderModeOverride: .template` (command-bar rows): SF Symbols are drawn as resizable template images scaled
+  /// to fit the box (`.resizable()` with `.aspectRatio(.fit)`), so
+  /// every row glyph fills its 20 × 17 slot and none overflows it.
+  public var templateRendering: Bool
   /// Extract the image's accent colour as soon as it loads (rows whose highlight uses it in Magic).
-  var wantsAccent = false
+  public var wantsAccent: Bool
 
-  var body: some View {
-    Group {
-      switch icon {
-      case .symbol(let name):
-        textIcon(name)
-      case .custom(let name):
-        // Custom symbol assets (`dew.sparkle`, `dew.sparkle.filled`, `dew.logo.fill`) from the design-system catalog.
-        DewImage.symbol(name)
-          .font(font ?? .system(size: 30))
-          .foregroundColor(color)
-          .frame(width: size, height: overrideHeight ?? size, alignment: .center)
-      case .favicon(let page, let fallback):
-        remote(FaviconURL.forPage(page), fallback: fallback)
-      case .image(let url, let fallback):
-        remote(url, fallback: fallback)
-      case .shortcuts(let keys, let changedTo):
-        shortcuts(keys, changedTo: changedTo)
-      }
+  public init(icon: IconSpec, color: Color? = nil, font: Font? = nil, size: CGFloat? = 40, overrideHeight: CGFloat? = nil,
+              applyCircleMask: Bool = false, imageCornerRadius: CGFloat? = nil, templateRendering: Bool = false,
+              wantsAccent: Bool = false) {
+    self.icon = icon
+    self.color = color
+    self.font = font
+    self.size = size
+    self.overrideHeight = overrideHeight
+    self.applyCircleMask = applyCircleMask
+    self.imageCornerRadius = imageCornerRadius
+    self.templateRendering = templateRendering
+    self.wantsAccent = wantsAccent
+  }
+
+  private var height: CGFloat? { overrideHeight ?? size }
+
+  public var body: some View {
+    switch icon {
+    case .symbol(let name):
+      textIcon(name)
+    case .custom(let name):
+      // Custom symbol assets (`dew.sparkle`, `dew.sparkle.filled`, `dew.logo.fill`) from the design-system catalog.
+      DewImage.symbol(name)
+        .font(font ?? .system(size: 30))
+        .foregroundColor(color)
+        .frame(width: size, height: height, alignment: .center)
+    case .favicon(let page, let fallback):
+      remote(FaviconURL.forPage(page), fallback: fallback)
+    case .image(let url, let fallback):
+      remote(url, fallback: fallback)
+    case .shortcuts(let keys, let changedTo):
+      shortcuts(keys, changedTo: changedTo)
     }
-    .clipShape(applyCircleMask ? AnyShape(Circle()) : AnyShape(Rectangle()))
   }
 
   @ViewBuilder private func textIcon(_ name: String) -> some View {
     if name.isEmpty {
       // Old `.icon("")`: an empty slot.
-      Color.clear.frame(width: size, height: overrideHeight ?? size)
+      Color.clear.frame(width: size, height: height)
     } else {
       classifiedTextIcon(name)
     }
@@ -207,13 +233,29 @@ struct IconGlyph: View {
     case .emoji(let emoji):
       Text(emoji)
         .font(font)
-        .frame(width: size, height: overrideHeight ?? size)
+        .frame(width: size, height: height)
     case .symbol(let symbol):
-      Image(systemName: symbol)
-        .font(font)
-        .foregroundColor(color)
-        .frame(width: size, height: overrideHeight ?? size, alignment: .center)
+      if templateRendering {
+        Image(systemName: symbol)
+          .renderingMode(.template)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+          .font(font)
+          .foregroundColor(color)
+          .frame(width: size, height: height, alignment: .center)
+      } else {
+        Image(systemName: symbol)
+          .font(font)
+          .foregroundColor(color)
+          .frame(width: size, height: height, alignment: .center)
+      }
     }
+  }
+
+  private var imageShape: AnyShape {
+    if applyCircleMask { return AnyShape(Circle()) }
+    if let imageCornerRadius { return AnyShape(RoundedRectangle(cornerRadius: imageCornerRadius, style: .circular)) }
+    return AnyShape(Rectangle())
   }
 
   @ViewBuilder private func remote(_ url: URL?, fallback: String) -> some View {
@@ -221,7 +263,8 @@ struct IconGlyph: View {
       Image(nsImage: image)
         .resizable()
         .aspectRatio(contentMode: .fill)
-        .frame(width: size, height: overrideHeight ?? size)
+        .frame(width: size, height: height)
+        .clipShape(imageShape)
     } else {
       textIcon(fallback)
     }
@@ -240,5 +283,32 @@ struct IconGlyph: View {
       }
     }
     .padding(.vertical, keySize / 6)
+  }
+}
+
+/// Command-bar row glyph: SF Symbols as template images fitted into a 20 × 17 box, favicons / images 20 × 20 with
+/// 3 pt rounded corners. Only images are clipped. The
+/// first version drew symbols at their natural 16 pt size (it ignored `templateRendering`) and clipped them to the box
+/// twice (`IconGlyph`'s rectangle, then the row's `smoothCornerRadius(0)`), so `folder.badge.minus` (archive / delete
+/// workspace), 22 pt wide, lost the right of its badge.
+public struct CommandRowIcon: View {
+  public static let size: CGFloat = 20
+  public static let glyphHeight: CGFloat = 17
+
+  public let icon: IconSpec
+  public var color: Color?
+  public var wantsAccent: Bool
+
+  public init(icon: IconSpec, color: Color? = nil, wantsAccent: Bool = false) {
+    self.icon = icon
+    self.color = color
+    self.wantsAccent = wantsAccent
+  }
+
+  public var body: some View {
+    IconGlyph(icon: icon, color: color, font: .system(size: 16), size: Self.size,
+              overrideHeight: icon.isIconLike ? Self.glyphHeight : nil, imageCornerRadius: 3, templateRendering: true,
+              wantsAccent: wantsAccent)
+      .rotationEffect(.degrees(icon == .symbol("safari") ? -90 : 0))
   }
 }
