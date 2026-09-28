@@ -24,7 +24,6 @@ case "${1:-show}" in
     killall Dock
     echo "bound $BUNDLE to desktop $n ($uuid)" ;;
   unbind)
-    defaults delete com.apple.spaces app-bindings "$BUNDLE" 2>/dev/null || true
     python3 - <<'PY'
 import plistlib, subprocess
 d = plistlib.loads(subprocess.run(["defaults", "export", "com.apple.spaces", "-"], capture_output=True).stdout)
