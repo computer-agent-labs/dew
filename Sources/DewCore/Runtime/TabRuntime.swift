@@ -494,7 +494,12 @@ public final class TabRuntime {
 
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
     let url = browser.state.url ?? URL(string: "about:blank")!
-    if let tab = actions.createTab(in: library.currentWorkspace, url: url, switchToTab: disposition != .newBackgroundTab) {
+    // A tab Chrome created in a separate-cookies workspace's profile (its extensions) belongs to that workspace.
+    var workspace = library.currentWorkspace
+    if case .isolated(let id) = browser.profile, let uuid = UUID(uuidString: id), let owner = library.workspace(withID: uuid) {
+      workspace = owner
+    }
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: disposition != .newBackgroundTab) {
       attach(browser, to: tab)
     }
   }
