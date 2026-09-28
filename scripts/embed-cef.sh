@@ -21,7 +21,9 @@ fi
 IDENTITY="${IDENTITY:--}"
 
 STAMP="$PRODUCTS/.cef-embedded-stamp"
-SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")|$IDENTITY"
+# Dist path + binary mtime + patch list: a dist rebuilt in place (new Chromium patch) must be re-embedded too.
+# A stock dist has no patch list: that's an empty list, not an error (pipefail would end the script here, silently).
+SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")|$(stat -f %m "$CEF_SRC/Chromium Embedded Framework")|$(/usr/libexec/PlistBuddy -c 'Print :DewChromiumPatches' "$CEF_SRC/Resources/Info.plist" 2>/dev/null | tr -d ' \n' || true)|$IDENTITY"
 if [[ ! -d "$DEST" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$SRC_ID" ]]; then
   rm -rf "$DEST"
   mkdir -p "$DEST/Versions/A"
