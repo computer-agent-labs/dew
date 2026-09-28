@@ -149,7 +149,7 @@ final class KeyboardMonitor {
   /// Key-downs whose "page didn't handle it" second pass already ran (engine or re-dispatch path), and whether it
   /// consumed the key.
   private var secondPassDone: [(timestamp: TimeInterval, consumed: Bool)] = []
-  /// Re-dispatched key-downs handed to the main menu (⌘C / ⌘V / … in pages; E2E).
+  /// Unhandled key-downs handed to the main menu (⌘C / ⌘V / … in pages; E2E).
   private(set) var menuKeyEquivalents = 0
 
   private func noteHandled(_ event: NSEvent) {
@@ -262,7 +262,19 @@ final class KeyboardMonitor {
       return keyDown(event) == nil
     }
     guard !isPreDispatch, event.type == .keyDown else { return false }
-    let consumed = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: event.window ?? NSApp.keyWindow))
+    let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
+    // Chromium hands a key the page didn't handle to the menus by re-dispatching it through the Chromium window the
+    // event arrived in (`UnhandledKeyboardEventHandler` → `NativeWidgetMacNSWindowHost::RedispatchKeyEvent`). A page
+    // shown in a Dew window has no such window, so nothing re-dispatched it and ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z never reached
+    // the Edit menu (X's post editor). Do what that re-dispatch would. Chromium windows (DevTools, Chrome's own)
+    // still re-dispatch themselves.
+    let chromiumRedispatches = event.window.map(ChromiumKeyRedispatch.isCommandDispatchingWindow) ?? false
+    if !chromiumRedispatches, snapshot.editableFocused, performMenuKeyEquivalent(event) {
+      noteSecondPass(event, consumed: true)
+      return true
+    }
+    var consumed = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot)
+    if !consumed, !chromiumRedispatches, !snapshot.editableFocused { consumed = performMenuKeyEquivalent(event) }
     noteSecondPass(event, consumed: consumed)
     return consumed
   }
