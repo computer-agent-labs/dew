@@ -6,7 +6,7 @@ import DewEngine
 @MainActor
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
-  static let harnessOnlySwitches: Set<String> = ["e2e-background", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
+  static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
                                                   "engine-quit-test", "engine-webstore-test"]
 
   private static var liveEngine: (any BrowserEngine)?

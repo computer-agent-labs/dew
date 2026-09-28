@@ -23,6 +23,7 @@ let launchOptions = LaunchOptions.parse(CommandLine.arguments)
 let app = DewApplication.shared
 
 MainActor.assumeIsolated {
+  E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
   if launchOptions.resetState, launchOptions.userDataDirectory != nil {
     try? FileManager.default.removeItem(at: launchOptions.resolvedUserDataDirectory)
   }
