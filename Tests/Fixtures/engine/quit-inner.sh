@@ -4,10 +4,11 @@ set -u
 ROOT="${0:A:h:h:h:h}"
 OUT="$1"; RUNS="$2"; URLS="$3"
 APP="$ROOT/build/DerivedData/Build/Products/Debug/Dew.app"
+source "$ROOT/scripts/e2e-background.sh"
 for i in $(seq 1 $RUNS); do
   D="$OUT/run$i"; rm -rf "$D"; mkdir -p "$D"
   DATA="/tmp/dew-engine-data-quit-$$-$i"
-  open -n -W "$APP" --args -ApplePersistenceIgnoreState YES --use-mock-keychain ${=QUIT_GPU_FLAG---in-process-gpu} --user-data-dir="$DATA" \
+  open -n -W "${BG_OPEN[@]}" "$APP" --args "${BG_ARGS[@]}" -ApplePersistenceIgnoreState YES --use-mock-keychain ${=QUIT_GPU_FLAG---in-process-gpu} --user-data-dir="$DATA" \
     --reset-state --e2e-output="$D" --skip-onboarding --engine-quit-test="$URLS" &
   pid=$!
   t=0

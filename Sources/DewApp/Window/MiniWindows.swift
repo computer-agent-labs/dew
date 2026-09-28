@@ -221,7 +221,8 @@ enum PictureInPictureWindowController {
                         styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.isFloatingPanel = true
     panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    // Follows the user across Spaces — except in background test runs, where it stays on the app's own desktop.
+    panel.collectionBehavior = E2EBackground.enabled ? [.fullScreenAuxiliary] : [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.title = browser.state.title.isEmpty ? "Picture in Picture" : browser.state.title
     let container = BrowserContainerView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     container.autoresizingMask = [.width, .height]

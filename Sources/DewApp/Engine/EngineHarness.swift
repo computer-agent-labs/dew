@@ -102,7 +102,7 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     } catch {
       record("fixture server failed: \(error)")
     }
-    NSApp.activate(ignoringOtherApps: true)
+    if !E2EBackground.enabled { NSApp.activate(ignoringOtherApps: true) }
     window.makeKeyAndOrderFront(nil)
     if case let .some(.some(name)) = options.passthroughSwitches["engine-selftest"] {
       let runner = SelfTestRunner(harness: self, suite: name, output: options.e2eOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()))

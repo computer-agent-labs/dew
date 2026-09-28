@@ -113,7 +113,10 @@ final class E2ERunner {
         index += 1
         writeProgress(current: "\(suite.name)/\(test.name)", index: index, total: total)
         let r: E2ETestResult
-        if let (status, reason) = suiteBlock {
+        if suiteBlock == nil, let reason = E2EBackground.skipReason(testName: test.name) {
+          r = E2ETestResult(suite: suite.name, name: test.name, status: .envBlocked, reason: reason, startedAt: Date(), durationMs: 0,
+                            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
+        } else if let (status, reason) = suiteBlock {
           r = E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: Date(), durationMs: 0,
                             assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
         } else {
