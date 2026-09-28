@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import DewCore
 
-/// Off-screen renders (SwiftUI `ImageRenderer`, no window) of the tab-drag preview: whatever it draws past its card
-/// (count badge, stacked card, shadow) must be whole, and everything else fully transparent.
+/// Off-screen renders (SwiftUI `ImageRenderer`, no window) of the tab-drag preview and the toast stack: whatever they
+/// draw past their cards (count badge, stacked card, shadows) must be whole, and everything else fully transparent.
 ///
 /// Set `DEW_RENDER_DIR` (xcodebuild: `TEST_RUNNER_DEW_RENDER_DIR=/tmp`) to also write the renders as PNGs into
-/// `<dir>/drag-preview/`.
+/// `<dir>/drag-preview/` and `<dir>/toast-shadow/`.
 @MainActor
 final class FloatingChromeRenderTests: XCTestCase {
   private typealias L = TabDragPreviewLayout
@@ -109,12 +109,125 @@ final class FloatingChromeRenderTests: XCTestCase {
     XCTAssertEqual(red.height, 20, accuracy: 1)
   }
 
+  // MARK: Toast stack
+
+  func testToastDepthStackOverlapsAtRestAndFansOutWhenHovered() {
+    let rest = ToastDepthStack.frames(heights: [70, 70, 70], hovered: false)
+    XCTAssertEqual(rest.tops[0], 0)
+    XCTAssertEqual(rest.tops[1], 4 * 0.9, accuracy: 1e-9)
+    XCTAssertEqual(rest.tops[2], 4 * 0.9 + 8 * 0.95, accuracy: 1e-9)
+    XCTAssertEqual(rest.height, 4 * 0.9 + 8 * 0.95 + 70, accuracy: 1e-9)
+    let hovered = ToastDepthStack.frames(heights: [70, 60, 80], hovered: true)
+    XCTAssertEqual(hovered.tops, [0, 80, 150])
+    XCTAssertEqual(hovered.height, 230)
+    // Cards past the third step never move above the previous one.
+    let five = ToastDepthStack.frames(heights: [70, 70, 70, 70, 70], hovered: false)
+    XCTAssertEqual(five.tops[0], five.tops[1])
+    XCTAssertEqual(five.tops[1], five.tops[2])
+  }
+
+  func testToastStackShadowIsPerCardAndNotClipped() throws {
+    let palette = Palette(setting: .light)
+    let size = CGSize(width: 500, height: 460)
+    for hovered in [false, true] {
+      let name = hovered ? "hovered" : "rest"
+      let image = try render(toastStack(count: 3, hovered: hovered), size: size, palette: palette,
+                             save: "toast-shadow/toast-stack-\(name).png")
+      let cards = toastCardFrames(count: 3, hovered: hovered, size: size)
+      let front = try XCTUnwrap(cards.last)
+      let top = try XCTUnwrap(cards.first)
+
+      // The shadow reaches past every side of the stack (the old clip cut it at the widest card's sides, at its
+      // bottom edge and 20 pt above the top card) ...
+      XCTAssertGreaterThan(image.pixel(at: CGPoint(x: front.minX - 1, y: front.midY)).alpha, 0.03, name)
+      XCTAssertGreaterThan(image.pixel(at: CGPoint(x: front.maxX + 1, y: front.midY)).alpha, 0.03, name)
+      XCTAssertGreaterThan(image.pixel(at: CGPoint(x: front.midX, y: front.maxY + 1)).alpha, 0.03, name)
+      XCTAssertGreaterThan(image.pixel(at: CGPoint(x: top.midX, y: top.minY - 1)).alpha, 0.03, name)
+      // ... and fades out to nothing without a step (a clip edge drops a visible shadow straight to 0), also beside
+      // the older, scaled-down cards, where the old clip left a band as wide as the front card.
+      var scans = [("left", CGPoint(x: front.minX - 1, y: front.midY), CGVector(dx: -0.5, dy: 0)),
+                   ("right", CGPoint(x: front.maxX + 1, y: front.midY), CGVector(dx: 0.5, dy: 0)),
+                   ("up", CGPoint(x: top.midX, y: top.minY - 1), CGVector(dx: 0, dy: -0.5)),
+                   ("down", CGPoint(x: front.midX, y: front.maxY + 1), CGVector(dx: 0, dy: 0.5))]
+      if !hovered {
+        scans.append(("left of the oldest card", CGPoint(x: top.minX - 1, y: top.minY + 1.5), CGVector(dx: -0.5, dy: 0)))
+      }
+      for (label, start, step) in scans {
+        try assertFadesOut(image, from: start, step: step, "\(name) \(label)")
+      }
+      // ... and nothing but the cards and their shadow falloff is drawn.
+      let union = cards.reduce(cards[0]) { $0.union($1) }
+      try assertTransparentOutside([union.insetBy(dx: -40, dy: -40)], in: image)
+      if !hovered {
+        // At rest the older cards peek 3.6 / 7.6 pt above the front one (no gaps between them).
+        XCTAssertEqual(front.minY - top.minY, 4 * 0.9 + 8 * 0.95, accuracy: 0.5)
+        XCTAssertGreaterThan(image.pixel(at: CGPoint(x: front.midX, y: front.minY - 2)).alpha, 0.9, "older card behind")
+      }
+    }
+  }
+
   // MARK: Fixtures
 
   private func preview(count: Int, outside: Bool) -> some View {
     TabDragPreview(title: "Synthetic page title for a drag preview", rowWidth: rowWidth, count: count,
                    isOutsideWindow: outside, showsStack: true) { size in
       RoundedRectangle(cornerRadius: 3.2).fill(Color(red: 0.2, green: 0.4, blue: 0.9)).frame(width: size, height: size)
+    }
+  }
+
+  private struct SyntheticToast: Identifiable {
+    let id: Int
+  }
+
+  /// Same chrome as the app's `ToastCardView`: 15 / 18 / 15 padding, palette background, r7, 0.5 pt border.
+  private struct SyntheticToastCard: View {
+    let index: Int
+    @Environment(Palette.self) private var palette
+    var body: some View {
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 0) {
+          Circle().fill(palette.accent).frame(width: 18, height: 18).frame(width: 30, alignment: .leading)
+          Text("Synthetic toast \(index + 1)").font(.body.weight(.medium)).lineLimit(1)
+          Spacer(minLength: 8)
+        }
+        Text("Synthetic toast body text.").font(.body).foregroundStyle(.secondary).padding(.leading, 30)
+      }
+      .padding(.top, 15)
+      .padding(.horizontal, 18)
+      .padding(.bottom, 15)
+      .frame(height: Self.height)
+      .background(palette.background)
+      .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
+    }
+    static let height: CGFloat = 72
+  }
+
+  /// Placement like the app's `ToastStackView` (bottom-centred), with `toastRoomBelow` extra points under the stack so
+  /// the render shows the whole shadow (in the app the window's bottom edge is 13 pt below the cards).
+  private func toastStack(count: Int, hovered: Bool) -> some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      ToastStack(items: (0..<count).map(SyntheticToast.init), hovered: hovered, showsClearAll: false,
+                 onHover: { _ in }, onClearAll: {}) { toast in
+        SyntheticToastCard(index: toast.id)
+      }
+    }
+    .padding(.bottom, toastRoomBelow)
+  }
+
+  private let toastRoomBelow: CGFloat = 40
+
+  /// Visible card frames (after the top-anchored scale), oldest first, in a `size` canvas.
+  private func toastCardFrames(count: Int, hovered: Bool, size: CGSize) -> [CGRect] {
+    let heights = Array(repeating: SyntheticToastCard.height, count: count)
+    let frames = ToastDepthStack.frames(heights: heights, hovered: hovered)
+    let stackTop = size.height - toastRoomBelow - ToastStack<SyntheticToast, SyntheticToastCard>.bottomMargin - frames.height
+    let midX = size.width / 2
+    return frames.tops.enumerated().map { index, top in
+      let scale = ToastStackLayout.scale(position: ToastStackLayout.position(index: index, count: count), hovered: hovered)
+      let width = ToastStack<SyntheticToast, SyntheticToastCard>.width * scale
+      return CGRect(x: midX - width / 2, y: stackTop + top, width: width, height: heights[index] * scale)
     }
   }
 
@@ -142,6 +255,25 @@ final class FloatingChromeRenderTests: XCTestCase {
       try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
     }
     return try XCTUnwrap(RenderedImage(image, scale: 2))
+  }
+
+  /// Walking from `start` in `step`s, alpha never rises (beyond rounding) and reaches 0 from at most 2.5 / 255: a
+  /// shadow's tail, not a clip edge.
+  private func assertFadesOut(_ image: RenderedImage, from start: CGPoint, step: CGVector, _ label: String,
+                              file: StaticString = #filePath, line: UInt = #line) throws {
+    var previous = image.pixel(at: start).alpha
+    for i in 1...200 {
+      let p = CGPoint(x: start.x + step.dx * CGFloat(i), y: start.y + step.dy * CGFloat(i))
+      guard image.bounds.contains(p) else { return XCTFail("\(label): still \(previous) at the image edge", file: file, line: line) }
+      let alpha = image.pixel(at: p).alpha
+      XCTAssertLessThanOrEqual(alpha, previous + 1.5 / 255, "\(label): shadow grows again at \(p)", file: file, line: line)
+      if alpha == 0 {
+        XCTAssertLessThanOrEqual(previous, 2.5 / 255, "\(label): hard edge at \(p) (\(previous) → 0)", file: file, line: line)
+        return
+      }
+      previous = alpha
+    }
+    XCTFail("\(label): shadow never fades out", file: file, line: line)
   }
 
   /// Every pixel outside `keep` (point rects) is fully transparent.

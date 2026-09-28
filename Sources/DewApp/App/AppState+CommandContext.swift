@@ -364,9 +364,12 @@ extension AppState: CommandContext {
     case .positive: role = .success
     case .default: role = toast.primary ? .accent : .accentAlt
     }
+    // `importance` never makes a toast sticky (only an explicit `sticky:` argument would, and requests carry none),
+    // and every toast can be dismissed, so the ✕ shows whenever there is no main action. `showDismiss` would only swap
+    // in a caller's dismissable main action, which requests don't have. (Mapping critical → sticky and showDismiss → ✕ left e.g. the focus-mode toasts without
+    // a ✕ and never auto-dismissed.)
     toasts.post(Toast(id: toast.id ?? UUID().uuidString, title: toast.title, text: toast.subtitle ?? "",
-                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role, sticky: toast.importance == .critical,
-                      showsDismissButton: toast.showDismiss))
+                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role))
   }
 
   func terminateApp() { NSApp.terminate(nil) }
