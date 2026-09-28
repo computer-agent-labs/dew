@@ -38,7 +38,8 @@ struct RootView: View {
               .frame(width: hole.width, height: hole.height, alignment: .bottomTrailing)
               .offset(x: hole.minX, y: hole.minY)
           }
-          commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.input.topBarVisible ? geo.topBar.height : 0)
+          // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
+          commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
         ToastStackView()
           .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
@@ -62,7 +63,7 @@ struct RootView: View {
     .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
     .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
     .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
-    .onChange(of: app.displayedPrimaryTab?.liveState.themeColor) { _, _ in app.updatePalette() }
+    .onChange(of: app.displayedPageColors) { _, _ in app.updatePalette() }
     .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
@@ -100,13 +101,14 @@ struct RootView: View {
       }
     }
 
-    // Chrome layer (drawn on the frame colour)
-    if geo.input.topBarDocked || geo.input.topBarVisible {
-      TopBarView(geometry: geo)
-        .frame(width: geo.topBar.width, height: geo.topBar.height)
-        .background(geo.input.topBarDocked ? Color.clear : palette.background)
-        .offset(y: geo.topBar.minY)
-    }
+    // Chrome layer (drawn on the frame colour). The top bar strip is always there: hiding the top bar hides its URL
+    // row only; the stoplights / sidebar header stay over a visible sidebar (`ShellGeometry`, `TopBarView`).
+    TopBarView(geometry: geo)
+      .frame(width: geo.topBar.width, height: geo.topBar.height)
+      .background {
+        if geo.topBarOverlaysPage { palette.background }
+      }
+      .offset(y: geo.topBar.minY)
     if geo.input.sidebarVisible {
       SidebarView()
         .frame(width: geo.sidebar.width, height: geo.sidebar.height)
@@ -129,20 +131,14 @@ struct RootView: View {
   }
 
   private func input(size: CGSize) -> ShellGeometry.Input {
-    let layout = app.layout
-    let sidebarVisible = layout.showLeftPanel || layout.keepsFloatingSidebarOpen
-    let rightWidth: CGFloat = app.rightPanel.showing ? app.rightPanel.width : 0
-    return ShellGeometry.Input(
+    ShellGeometry.Input(
+      layout: app.layout,
       windowSize: size,
-      sidebarWidth: app.sidebar.liveResizeWidth ?? layout.savedLeftPanelWidth,
-      sidebarDocked: !layout.leftPanelFloatingEnabled,
-      sidebarVisible: sidebarVisible,
-      topBarDocked: !layout.topBarFloating,
-      topBarVisible: layout.currentShowTopBar,
-      rightPanelWidth: rightWidth,
+      sidebarWidth: app.sidebar.liveResizeWidth,
+      rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
-      topBarShift: layout.shiftTopBarAmount(hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0))
+      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
   }
 }
 
