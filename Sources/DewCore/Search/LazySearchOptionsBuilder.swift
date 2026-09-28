@@ -167,11 +167,20 @@ struct LazySearchOptionsBuilder {
       let ranked = LazySearchRanking.rankCandidates(tabs: tabs, saved: [], history: history, searchTerms: terms)
       hits = ranked.compactMap { snapshot.topHit(forKey: $0.key) }
     }
+    hits = Self.oneRowPerDestination(hits)
 
-    if isBlank, let workspaceHits = workspaceTopHits(), workspaceHits.count > 1 {
+    if isBlank, let workspaceHits = workspaceTopHits().map(Self.oneRowPerDestination), workspaceHits.count > 1 {
       hits = Array(workspaceHits.prefix(3))
     }
     return ("Top Hits", Array(hits.prefix(3)))
+  }
+
+  /// One row per destination, best first: several history items (URL variants, redirects) can resolve to the same open
+  /// tab, whose row is keyed by that tab, so the tab was listed up to three times sharing one selection highlight.
+  /// One row per tab is kept deliberately.
+  static func oneRowPerDestination(_ hits: [LazySearchSnapshot.TopHit]) -> [LazySearchSnapshot.TopHit] {
+    var seen = Set<String>()
+    return hits.filter { seen.insert($0.tab.map { "tab:\($0.id.uuidString)" } ?? $0.url.absoluteString).inserted }
   }
 
   /// Current workspace's top hits (its visits grouped per item, by summed score) with the item's latest tab.
