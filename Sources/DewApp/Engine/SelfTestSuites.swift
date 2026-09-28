@@ -1843,11 +1843,13 @@ extension SelfTestRunner {
       check("tabs-probe-control", false, "tabs-probe extension / control page not available")
       return
     }
-    // Baseline: link hover in a Dew tab.
+    // Baseline: link hover and media capture in a Dew tab.
     let native = harness.newTab(url: fixture("popups.html"))
     _ = await waitLoaded(native.handle)
     let nativeHover = await hoverLinkCheck(native.handle, selector: "#plain")
     check("dew-tab-link-hover", nativeHover.ok, nativeHover.detail)
+    let nativeMedia = await mediaCaptureCheck(native.handle, answerAfter: 2)
+    check("dew-tab-getusermedia-2s", nativeMedia.ok, nativeMedia.detail)
     native.handle.close(force: true)
     harness.selectTab(control)
     let page = fixture("basic2.html").absoluteString
@@ -1886,6 +1888,14 @@ extension SelfTestRunner {
     // Link hover: no Chrome status bubble window; the app gets didHoverLink like for Dew tabs.
     let hover = await hoverLinkCheck(u, selector: "#plain")
     check("chrometab-link-hover", hover.ok, hover.detail)
+    // Media capture (gUM AbortError in a Chrome-created tab): the request reaches the app like for Dew tabs
+    // and the granted stream stays live — answered at once and after 2 s (a person answering the prompt).
+    for delay in [0.0, 2.0] {
+      let r = await mediaCaptureCheck(u, answerAfter: delay)
+      check("chrometab-getusermedia-\(Int(delay))s", r.ok, r.detail)
+    }
+    let screen = await screenCaptureRequestCheck(u)
+    check("chrometab-getdisplaymedia-request", screen.ok, screen.detail)
     // Sized cross-origin OAuth popup: popup modal via the app, keeps window.opener, posts back, closes itself.
     var sampler = ForeignWindowSampler(exclude: [harness.window])
     sampler.start()
@@ -2217,30 +2227,23 @@ extension SelfTestRunner {
     await sleepSeconds(120)
   }
 
-  /// Phase 2: relaunch on the same profile. Chromium must not have created any browser by itself.
+  /// Phase 2: relaunch on the same profile. Chromium must not create any browser by itself — neither at startup nor
+  /// when the first page opens (that is when Chrome's SessionService used to restore its last session).
   func suiteRestoreVerify() async {
-    await sleepSeconds(6)
-    let d = DewEngineBootstrap.diagnostics(engine)
-    let unparented = harness.unparented.map { "\($0.state.url?.absoluteString ?? "nil")" }
-    check("restore-no-chrome-created-browsers", harness.unparented.isEmpty,
-          "Chrome-created browsers at startup: \(unparented.count) \(unparented.prefix(6)); harness tabs=\(harness.tabs.count) liveCefBrowsers=\(d["liveCefBrowsers"] ?? "?") browsers=\(d["browsers"] ?? "?")")
-    let internalAsTab = harness.tabs.contains { ($0.handle.state.url?.absoluteString ?? "").hasPrefix("chrome://extensions") }
-    check("restore-no-internal-page-as-tab", !internalAsTab, "tabs=\(harness.tabs.map { $0.handle.state.url?.absoluteString ?? "nil" })")
-    // The engine still works on the relaunched profile.
+    await sleepSeconds(4)
+    let startup = harness.unparented.map { $0.state.url?.absoluteString ?? "nil" }
     let t = harness.newTab(url: fixture("basic.html?after-restore"))
     let loaded = await waitLoaded(t.handle)
-    await sleepSeconds(3)  // Chromium's own session restore used to run when the first tabbed browser opened
-    check("restore-relaunch-loads", loaded && harness.unparented.isEmpty, "loaded=\(loaded) unparented=\(harness.unparented.count) \(harness.unparented.map { $0.state.url?.absoluteString ?? "nil" })")
-    // DIAG: getUserMedia (fake devices) in a Chrome-restored tab, if any.
-    if let r = harness.unparented.first(where: { ($0.state.url?.scheme ?? "") == "http" }) {
-      r.load(fixture("basic.html?gum"))
-      _ = await waitLoaded(r)
-      harness.mediaHandler = { req in req.respond(allowed: req.kinds, remember: false) }
-      let res = await eval(r, gumJS, gesture: true)
-      harness.mediaHandler = nil
-      notes.append("DIAG gUM in restored tab \(r.state.url?.absoluteString ?? "?"): \(res ?? "nil")")
-      progress("DIAG gUM in restored tab: \(res ?? "nil")")
-    }
+    await sleepSeconds(4)
+    let all = harness.unparented.map { $0.state.url?.absoluteString ?? "nil" }
+    let d = DewEngineBootstrap.diagnostics(engine)
+    check("restore-no-chrome-created-browsers", all.isEmpty,
+          "Chrome-created browsers: \(all.count) (\(startup.count) before the first page) \(all.prefix(6)); liveCefBrowsers=\(d["liveCefBrowsers"] ?? "?")")
+    let internalAsTab = harness.tabs.contains { ($0.handle.state.url?.absoluteString ?? "").hasPrefix("chrome://extensions") }
+    check("restore-no-internal-page-as-tab", !internalAsTab, "tabs=\(harness.tabs.map { $0.handle.state.url?.absoluteString ?? "nil" })")
+    check("restore-relaunch-loads", loaded, "loaded=\(loaded) url=\(t.handle.state.url?.absoluteString ?? "nil")")
+    let log = (try? String(contentsOf: harness.options.resolvedUserDataDirectory.appendingPathComponent("Chromium/dew-engine.log"), encoding: .utf8)) ?? ""
+    notes.append("session data: " + (log.components(separatedBy: "\n").filter { $0.contains("dropped Chromium's own session data") }.last ?? "none dropped at this launch"))
   }
 }
 
@@ -2249,5 +2252,51 @@ extension SelfTestRunner {
   /// "ok:<video tracks>/<audio tracks>/<all still live after 1.5 s>" or "err:<name>: <message>".
   var gumJS: String {
     "navigator.mediaDevices.getUserMedia({video: true}).then(s => new Promise(res => setTimeout(() => { const r = 'ok:' + s.getVideoTracks().length + '/' + s.getAudioTracks().length + '/' + s.getTracks().every(t => t.readyState === 'live'); s.getTracks().forEach(t => t.stop()); res(r); }, 1500)), e => 'err:' + e.name + ': ' + e.message)"
+  }
+}
+
+extension SelfTestRunner {
+  /// getUserMedia (fake camera) in `h`: the app's media handler must see the request (camera), grant it after
+  /// `answerAfter` seconds; the stream must be live 1.5 s later and the capture state must follow (on, then off).
+  func mediaCaptureCheck(_ h: any BrowserHandle, answerAfter: Double) async -> (ok: Bool, detail: String) {
+    var seen: [String] = []
+    harness.mediaHandler = { req in
+      seen.append(req.kinds.map { "\($0)" }.sorted().joined(separator: "+"))
+      if answerAfter <= 0 {
+        req.respond(allowed: req.kinds, remember: false)
+      } else {
+        Task { @MainActor in
+          try? await Task.sleep(nanoseconds: UInt64(answerAfter * 1_000_000_000))
+          req.respond(allowed: req.kinds, remember: false)
+        }
+      }
+    }
+    defer { harness.mediaHandler = nil }
+    var cameraOn = false
+    let watch = Task { @MainActor in
+      while !Task.isCancelled {
+        if h.state.isCapturingCamera { cameraOn = true }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+      }
+    }
+    let res = await eval(h, gumJS, gesture: true)
+    watch.cancel()
+    let off = await waitUntil(3) { !h.state.isCapturingCamera }
+    let ok = seen == ["camera"] && res == "\"ok:1/0/true\"" && cameraOn && off
+    return (ok, "request kinds=\(seen) answered after \(answerAfter) s → \(res ?? "nil"); capturing camera seen=\(cameraOn), off after stop=\(off)")
+  }
+
+  /// getDisplayMedia in `h`: the request reaches the app's handler as screen video (the same respond path, incl. the
+  /// macOS Screen Recording request, as Dew tabs); denied here → NotAllowedError.
+  func screenCaptureRequestCheck(_ h: any BrowserHandle) async -> (ok: Bool, detail: String) {
+    var seen: [String] = []
+    harness.mediaHandler = { req in
+      seen.append(req.kinds.map { "\($0)" }.sorted().joined(separator: "+"))
+      req.respond(allowed: [], remember: false)
+    }
+    defer { harness.mediaHandler = nil }
+    let res = await eval(h, "navigator.mediaDevices.getDisplayMedia({video: true}).then(s => { s.getTracks().forEach(t => t.stop()); return 'ok'; }, e => 'err:' + e.name)", gesture: true)
+    let ok = seen.first?.contains("screenVideo") == true && res == "\"err:NotAllowedError\""
+    return (ok, "request kinds=\(seen) → \(res ?? "nil")")
   }
 }
