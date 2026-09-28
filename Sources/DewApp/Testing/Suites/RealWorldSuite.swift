@@ -10,7 +10,63 @@ import DewCore
 ///   perf-realworld-web  → 22 heavy public web apps loaded live (load/FCP/LCP), footprint per process class at 5/10/20
 ///                         live apps, switch latency, in-page scroll smoothness, CPU, churn + responsiveness afterwards
 /// A site that fails or times out is recorded with its status and never fails the run. Only public URLs are used.
+///
+/// Profile mode (`--rw-real-profile`, `scripts/run-perf.sh --realworld --profile <dir>`): perf-realworld (and maybe
+/// perf-realworld-web) run on a private per-run copy of a real profile instead of the seed. The measured workspaces are
+/// picked by size (the largest active one, and the active one closest to 150 pages), expectations use the profile's
+/// own counts, the command bar uses its real history (no synthetic rows), and the run is private (`E2EPrivacy`): no
+/// captures, and no titles, URLs or history text in any output — only counts, sizes and timings.
 final class RealWorldSuites: E2ESuiteProvider {
+  /// Real-profile mode, decided at launch (test names depend on it).
+  static let realProfileMode = ProcessInfo.processInfo.arguments.contains { $0 == "--rw-real-profile" || $0.hasPrefix("--rw-real-profile=") }
+
+  /// The workspaces the scale test measures, by metric tag: synthetic → the seeded "RW 02 150 pages" / "RW 01 Largest";
+  /// real profile → the active workspace closest to 150 pages and the largest one (by page count; never by title).
+  @MainActor static func measuredWorkspaces(_ d: any E2EShellDriving) -> [(tag: String, ws: E2EWorkspaceSnapshot)] {
+    let all = d.e2eWorkspaces()
+    guard realProfileMode else {
+      return [("ws150", ws150), ("wsLargest", largest)].compactMap { tag, title in all.first { $0.title == title }.map { (tag, $0) } }
+    }
+    let regular = all.filter { !$0.isSpecial }
+    guard let big = regular.max(by: { $0.tabs.count < $1.tabs.count }) else { return [] }
+    let near150 = regular.filter { $0.id != big.id }.min { abs($0.tabs.count - 150) < abs($1.tabs.count - 150) }
+    return [near150.map { ("ws150", $0) }, ("wsLargest", big)].compactMap { $0 }
+  }
+
+  /// The workspaces the scale phase restores and switches between.
+  @MainActor static func scaleWorkspaces(_ d: any E2EShellDriving) -> [E2EWorkspaceSnapshot] {
+    realProfileMode ? d.e2eWorkspaces().filter { !$0.isSpecial } : d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }
+  }
+
+  /// Real-profile mode: the profile's shape (counts only) → rw.* metrics, logged as one line of numbers.
+  @MainActor static func recordRealProfileShape(_ ctx: E2EContext, _ app: AppState) async {
+    let library = app.library
+    let active = library.workspaces.filter { !$0.isSpecial }
+    let all = library.workspaces + library.archivedWorkspaces
+    let tabs = all.flatMap(\.tabs)
+    let sizes = active.map(\.tabs.count).sorted(by: >)
+    let items = (try? await app.history.itemCount()) ?? -1
+    let visits = (try? await app.history.visitCount()) ?? -1
+    let activePages = active.reduce(0) { $0 + $1.tabs.count }
+    let archivedPages = library.archivedWorkspaces.reduce(0) { $0 + $1.tabs.count }
+    var shape: [(String, Int)] = []
+    shape.append(("rw.real_profile", 1))
+    shape.append(("rw.workspaces", active.count))
+    shape.append(("rw.special_workspaces", library.workspaces.count - active.count))
+    shape.append(("rw.archived_workspaces", library.archivedWorkspaces.count))
+    shape.append(("rw.pages", activePages))
+    shape.append(("rw.archived_pages", archivedPages))
+    shape.append(("rw.pages_total", tabs.count))
+    shape.append(("rw.subpages", tabs.filter { $0.parent != nil }.count))
+    shape.append(("rw.locked", tabs.filter { $0.locked }.count))
+    shape.append(("rw.side", tabs.filter { $0.displayInSideView }.count))
+    shape.append(("rw.history_items", items))
+    shape.append(("rw.history_visits", visits))
+    for (rank, size) in sizes.prefix(5).enumerated() { shape.append(("rw.ws_size_rank\(rank + 1)", size)) }
+    for (name, value) in shape { ctx.metric(name, Double(value), unit: "count") }
+    ctx.log("real profile shape: " + shape.map { "\($0.0.replacingOccurrences(of: "rw.", with: "")) \($0.1)" }.joined(separator: ", "))
+  }
+
   /// Popular sites for the scale profile (lazily restored: only each workspace's active page loads when visited).
   static let scaleSites: [String] = [
     "https://github.com/pulls", "https://github.com/notifications", "https://github.com/apple/swift/issues",
@@ -165,10 +221,14 @@ final class RealWorldSuites: E2ESuiteProvider {
 
   private func scale() -> E2ESuite {
     E2ESuite("perf-realworld", explicitOnly: true) { s in
-      s.summary = "Cold launch restoring 25 workspaces / 1,131 pages; sidebar at 150 and 301 pages; 100 workspace switches; command bar; suspension bound."
+      let real = RealWorldSuites.realProfileMode
+      s.summary = real
+        ? "Real profile (private copy): cold launch with restore; sidebar in the largest and the ~150-page workspace; first visit + 100 workspace switches; command bar with the real history; suspension bound."
+        : "Cold launch restoring 25 workspaces / 1,131 pages; sidebar at 150 and 301 pages; 100 workspace switches; command bar; suspension bound."
       let shell: Set<E2ERequirement> = [.shellDriver, .foreground]
 
-      s.test("launch: restore 1,131 pages → window key → first page painted", timeout: 120, requires: [.shellDriver]) { ctx in
+      s.test(real ? "launch: restore the real profile → window key → first page painted" : "launch: restore 1,131 pages → window key → first page painted",
+             timeout: 180, requires: [.shellDriver]) { ctx in
         guard let d = E2EDrivers.shell else { try ctx.skip("no shell") }
         await d.e2eWaitUntilReady()
         _ = await ctx.poll(timeout: 20) { ctx.runner.timeline.marks["firstPageDisplayed"] != nil }
@@ -177,10 +237,13 @@ final class RealWorldSuites: E2ESuiteProvider {
         let processStart = ctx.runner.timeline.processStart
         let t0 = ctx.runner.options.passthroughSwitches["e2e-launch-t0"].flatMap({ $0 }).flatMap(Double.init)
         if let t0 { ctx.metric("rw.launch.open_to_process_start", processStart * 1000 - t0) }
-        let pages = d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }.reduce(0) { $0 + $1.tabs.count }
+        let pages = RealWorldSuites.scaleWorkspaces(d).reduce(0) { $0 + $1.tabs.count }
         ctx.metric("rw.launch.restored_pages", Double(pages), unit: "count")
-        ctx.expect(pages >= 1100, "≥1,100 pages restored", "\(pages)")
+        if !real { ctx.expect(pages >= 1100, "≥1,100 pages restored", "\(pages)") }   // else checked against the database below
         var fcpEpochMs = 0.0
+        if real, let id = d.e2eActiveTabID(), d.e2eBrowser(tabID: id) == nil {
+          ctx.log("the restored active page has no browser (a new page): no first contentful paint to measure")
+        }
         if let id = d.e2eActiveTabID(), let b = d.e2eBrowser(tabID: id) {
           let fcpJS = "(function(){const e=performance.getEntriesByName('first-contentful-paint')[0]; return e ? performance.timeOrigin + e.startTime : 0})()"
           var epoch = 0.0
@@ -190,7 +253,7 @@ final class RealWorldSuites: E2ESuiteProvider {
             ctx.metric("rw.launch.process_to_first_contentful_paint", epoch - processStart * 1000)
             if let t0 { ctx.metric("rw.launch.open_to_first_contentful_paint", epoch - t0) }
           } else { ctx.log("restored page did not paint within 30 s (network?)") }
-          ctx.log("restored page: \(b.state.url?.host() ?? "?")")
+          if !real { ctx.log("restored page: \(b.state.url?.host() ?? "?")") }
         }
         ctx.metric("rw.launch.live_browsers", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
         // t≈0 sample (right after the first paint): keeps the historical rw.launch.* names.
@@ -210,16 +273,28 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.launch_settled.live_browsers", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
         let gpu0 = snap.footprintByClass()["gpu"]?.mb ?? -1, gpu1 = settled.footprintByClass()["gpu"]?.mb ?? -1
         ctx.log("launch footprint: t≈0 \(Int(Double(snap.footprintBytes) / 1_048_576)) MB (gpu \(Int(gpu0))) → +\(Int(Date().timeIntervalSince1970 - reference)) s \(Int(Double(settled.footprintBytes) / 1_048_576)) MB (gpu \(Int(gpu1)))")
+        if real, let app = (d as? E2EShellAdapter)?.app {
+          // After the launch samples: the profile's shape, and every persisted page restored (the copy's own counts).
+          await RealWorldSuites.recordRealProfileShape(ctx, app)
+          let disk = await d.e2eReloadPersistedWorkspaces() ?? []
+          let persisted = disk.filter { !$0.isSpecial }.reduce(0) { $0 + $1.tabs.count }
+          ctx.metric("rw.persisted_pages", Double(persisted), unit: "count")
+          ctx.expect(persisted > 0 && pages == persisted, "every persisted page restored", "restored \(pages) of \(persisted)")
+          ctx.checkTree(d, "after restoring the real profile")
+        }
       }
 
-      s.test("sidebar at scale: 150-page and largest workspace — scroll + drag frame times, invariants", timeout: 600, requires: shell) { ctx in
+      s.test(real ? "sidebar at scale: ~150-page and largest real workspace — scroll + drag frame times, invariants"
+                   : "sidebar at scale: 150-page and largest workspace — scroll + drag frame times, invariants", timeout: 600, requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
-        for title in [RealWorldSuites.ws150, RealWorldSuites.largest] {
-          guard let ws = d.e2eWorkspaces().first(where: { $0.title == title }) else { ctx.log("no workspace \(title)"); continue }
-          let tag = title == RealWorldSuites.ws150 ? "ws150" : "wsLargest"
+        let measured = RealWorldSuites.measuredWorkspaces(d)
+        if measured.count < 2 { ctx.log("measured workspaces found: \(measured.map(\.tag))") }
+        // Real mode: the drags reorder pages in the private copy only (deleted after the run); conservation and the tree
+        // invariants are checked after every drag / workspace, as in the synthetic run.
+        for (tag, ws) in measured {
           ctx.metric("rw.\(tag).pages", Double(ws.tabs.count), unit: "count")
           await d.e2eSelectWorkspace(id: ws.id)
-          try await ctx.waitUntil("\(title) current", timeout: 5) { d.e2eCurrentWorkspaceID() == ws.id }
+          try await ctx.waitUntil("\(tag) workspace current", timeout: 5) { d.e2eCurrentWorkspaceID() == ws.id }
           await E2EInput.settle(0.8)
           ctx.metric("rw.\(tag).rendered_rows", Double(d.e2eTreeContext().renderedTabRows?.count ?? -1), unit: "count")
           let scroll = try ctx.unwrap(d.e2eSidebarScrollView(), "sidebar scroll view")
@@ -254,14 +329,19 @@ final class RealWorldSuites: E2ESuiteProvider {
           dragTimer.stop()
           dragTimer.record(into: ctx, prefix: "rw.\(tag).drag")
           ctx.metric("rw.\(tag).drags", Double(done), unit: "count")
-          ctx.checkTree(d, "after drags in \(title)")
+          ctx.checkTree(d, "after drags in the \(tag) workspace")
         }
       }
 
       s.test("workspace switching at scale: first visit of every workspace + 100 random switches", timeout: 900, requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
-        let spaces = d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }
-        try ctx.require(spaces.count >= 25, "25 scale workspaces present", "\(spaces.count)")
+        let spaces = RealWorldSuites.scaleWorkspaces(d)
+        if real {
+          try ctx.require(spaces.count >= 2, "at least 2 active workspaces", "\(spaces.count)")
+          ctx.metric("rw.switch_workspaces", Double(spaces.count), unit: "count")
+        } else {
+          try ctx.require(spaces.count >= 25, "25 scale workspaces present", "\(spaces.count)")
+        }
         var first: [Double] = [], warm: [Double] = []
         var viaTile = 0, viaAction = 0, misclicks = 0, maxLive = 0
         let content = w.contentView!.bounds
@@ -291,7 +371,8 @@ final class RealWorldSuites: E2ESuiteProvider {
             if hiddenInWindow <= 3 {
               let p = NSPoint(x: full.midX, y: full.midY)
               let hit = w.contentView?.superview?.hitTest(p).map { String(NSStringFromClass(type(of: $0)).prefix(50)) } ?? "nil"
-              ctx.log("tile \(ws.title) centre \(p) outside the column's visible part \(viewport) (would hit \(hit)); scrolling it into view")
+              let label = real ? "#\(ws.index + 1)" : ws.title
+              ctx.log("tile \(label) centre \(p) outside the column's visible part \(viewport) (would hit \(hit)); scrolling it into view")
             }
           }
           await revealTile(ws)
@@ -344,10 +425,19 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.recordFootprintByClass(snap, prefix: "rw.after_switching")
       }
 
-      s.test("command bar: keystroke → results with 1,131 open pages + 10k history rows", timeout: 300, requires: shell.union([.commandDriver])) { ctx in
-        let (_, w) = try await ctx.shell()
+      s.test(real ? "command bar: keystroke → results with the real profile's open pages and history"
+                   : "command bar: keystroke → results with 1,131 open pages + 10k history rows", timeout: 300, requires: shell.union([.commandDriver])) { ctx in
+        let (d, w) = try await ctx.shell()
         let c = E2EDrivers.commands!
-        await c.e2eSeedHistory(count: 10_000)
+        if real, let app = (d as? E2EShellAdapter)?.app {
+          // The profile's own history (no synthetic rows): measured once the search index has loaded it.
+          let loaded = await ctx.poll(timeout: 60, interval: 0.1) { app.historyIndex.isLoaded }
+          ctx.expect(loaded, "history index loaded")
+          ctx.metric("rw.commandbar.history_entries", Double(app.historyIndex.entries.count), unit: "count")
+          ctx.metric("rw.commandbar.open_pages", Double(RealWorldSuites.scaleWorkspaces(d).reduce(0) { $0 + $1.tabs.count }), unit: "count")
+        } else {
+          await c.e2eSeedHistory(count: 10_000)
+        }
         await E2EInput.click(at: NSPoint(x: w.contentView!.bounds.midX, y: w.contentView!.bounds.midY), in: w)
         var open: [Double] = []
         var ms: [Double] = []
@@ -428,7 +518,7 @@ final class RealWorldSuites: E2ESuiteProvider {
             ctx.metric("rw.heavy.live_browsers_\(live.count)_apps", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
           }
         }
-        ctx.attachJSON(["sites": siteRows], name: "realworld-sites.json")
+        ctx.attachJSON(["sites": siteRows], name: "realworld-sites.json", allowedWhenPrivate: true)   // public URLs chosen by the test
         ctx.metric("rw.heavy.sites_displayed", Double(live.count), unit: "of \(siteRows.count)")
         ctx.metric("rw.heavy.sites_loaded", Double(siteRows.filter { ($0["status"] as? String) == "loaded" }.count), unit: "of \(siteRows.count)")
         let all = E2EProcess.snapshot()
@@ -665,7 +755,9 @@ extension E2EProcess {
 }
 
 extension E2EContext {
-  func attachJSON(_ object: Any, name: String) {
-    if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) { attach(data, name: name) }
+  func attachJSON(_ object: Any, name: String, allowedWhenPrivate: Bool = false) {
+    if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) {
+      attach(data, name: name, allowedWhenPrivate: allowedWhenPrivate)
+    }
   }
 }

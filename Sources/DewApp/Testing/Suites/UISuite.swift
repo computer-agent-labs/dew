@@ -614,6 +614,10 @@ extension E2EContext {
 
   /// Short label for a tab (the `n=` of its fixture URL) for logs.
   func name(_ d: any E2EShellDriving, _ id: String) -> String {
+    if E2EPrivacy.enabled {   // private runs: a position, never a title / URL / id
+      let index = d.e2eWorkspaces().lazy.compactMap { $0.tabs.firstIndex { $0.id == id } }.first
+      return index.map { "row #\($0 + 1)" } ?? "row"
+    }
     guard let t = tab(d, id) else { return String(id.prefix(6)) }
     return t.url?.query?.replacingOccurrences(of: "n=", with: "") ?? t.title
   }
