@@ -163,12 +163,22 @@ extension HistoryStore {
 
       var entries: [HistoryEntry] = []
       var itemIDs: [Int64] = []
+      entries.reserveCapacity(try HistoryItemRecord.fetchCount(db))
+      // One URL per distinct favicon: a site's pages share it (a URL is a reference, so copies share its storage).
+      var favicons: [String: URL] = [:]
+      func favicon(_ string: String?) -> URL? {
+        guard let string else { return nil }
+        if let url = favicons[string] { return url }
+        let url = URL(string: string)
+        favicons[string] = url
+        return url
+      }
       let items = try HistoryItemRecord.order(Column("visitCountScore").desc, Column("id")).fetchCursor(db)
       while let item = try items.next() {
         guard let id = item.id, let url = URL(string: item.url) else { continue }
         entries.append(HistoryEntry(id: HistoryIndex.uuid(forItemID: id), url: url, overriddenTitle: item.overriddenTitle,
                                     lastVisitTitle: item.title ?? "", visitScore: item.visitCountScore, lastVisit: item.lastVisitAt,
-                                    faviconURL: item.faviconURL.flatMap(URL.init(string:)),
+                                    faviconURL: favicon(item.faviconURL),
                                     linkedTabIDs: linked[id] ?? []))
         itemIDs.append(id)
       }

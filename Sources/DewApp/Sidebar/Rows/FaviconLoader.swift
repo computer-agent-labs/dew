@@ -1,9 +1,11 @@
 import AppKit
+import DewCore
 import Observation
 import SwiftUI
 
 /// Shared favicon/image cache: one observable entry per URL, decoded off the main
-/// thread, bounded (500 entries). Rows prefer the engine-provided `liveState.faviconImage`.
+/// thread at ≤ 96 px (`IconDecoding`), bounded (500 entries). Rows prefer the engine-provided
+/// `liveState.faviconImage`.
 @MainActor
 @Observable
 final class FaviconLoader {
@@ -21,11 +23,24 @@ final class FaviconLoader {
   @ObservationIgnored private let session: URLSession = {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 10
-    config.urlCache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 0)
+    config.urlCache = nil   // the decoded icons are the cache (`entries`); raw responses (some several MB) aren't kept
     return URLSession(configuration: config)
   }()
 
   nonisolated init() {}
+
+  /// The instance the environment hands out by default.
+  nonisolated static let shared = FaviconLoader()
+
+  /// Diagnostics (counts and sizes only): cached entries, entries with an image, and the pixels of those images'
+  /// largest representations.
+  var memorySummary: (entries: Int, images: Int, pixels: Int) {
+    let images = entries.values.compactMap(\.image)
+    let pixels = images.reduce(0) { sum, image in
+      sum + (image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0)
+    }
+    return (entries.count, images.count, pixels)
+  }
 
   /// The observable entry for `url`, starting a fetch the first time.
   func entry(for url: URL) -> Entry {
@@ -49,7 +64,8 @@ final class FaviconLoader {
       } else {
         data = try? await session.data(from: url).0
       }
-      let image = data.flatMap { NSImage(data: $0) }
+      // Decoded once here, off the main thread, at ≤ 96 px (IconDecoding): sites serve icons up to thousands of pixels.
+      let image = data.flatMap { IconDecoding.image(from: $0) }
       await MainActor.run {
         e.image = image
         e.failed = image == nil
@@ -66,7 +82,7 @@ final class FaviconLoader {
 }
 
 private struct FaviconLoaderKey: EnvironmentKey {
-  static let defaultValue = FaviconLoader()
+  static let defaultValue = FaviconLoader.shared
 }
 
 extension EnvironmentValues {

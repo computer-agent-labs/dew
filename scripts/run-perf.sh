@@ -21,6 +21,11 @@
 #                the real history, no captures, and only counts / sizes / timings in results and the report — never
 #                titles, URLs or history text. → artifacts/perf/realworld-profile-<ts>.{json,md}
 #   --scale-only   (with --realworld) skip the heavy-web-app launch.
+#   --steps "SUITE:PHASE,…"  (with --realworld; diagnostics) run these suites instead, one launch each (e.g.
+#                  perf-profile-memory:mem); no report is generated, the run directories are kept under …-<ts>.runs.
+#   --app-args "…" extra app arguments for every launch (e.g. --mem-wait-sampler for scripts/mem-sampler.sh).
+#   --copy-sql "…" (with --profile; diagnostics) SQL run on each private copy after the snapshot, e.g. to measure the
+#                  profile without its history ("DELETE FROM historyVisit; DELETE FROM historyItem"). Never the source.
 #   --functional   allowed in background mode (.e2e-background): checks the logic end to end; the report is marked
 #                  FUNCTIONAL and its timings are not meaningful (hidden desktop). → …-functional-<ts>.{json,md}
 # Measurements (see Sources/DewApp/Testing/Suites/PerfSuite.swift):
@@ -41,6 +46,7 @@ fi
 log() { print -r -- "[run-perf $(date +%H:%M:%S)] $*" }
 
 RUNS=""; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; RW_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
+CUSTOM_STEPS=""; APP_ARGS=""; COPY_SQL=""
 while (( $# )); do
   case "$1" in
     --runs) RUNS="$2"; shift ;;
@@ -56,6 +62,9 @@ while (( $# )); do
     --profile) RW_PROFILE="${2:A}"; shift ;;
     --scale-only) SCALE_ONLY=1 ;;
     --functional) FUNCTIONAL=1 ;;
+    --steps) CUSTOM_STEPS="$2"; shift ;;
+    --app-args) APP_ARGS="$2"; shift ;;
+    --copy-sql) COPY_SQL="$2"; shift ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
@@ -224,7 +233,7 @@ rw_cleanup_all() {
 
 if (( REALWORLD )); then
   # Long launches: foreground loss (other apps' windows) makes a test ENV instead of aborting the measurement.
-  export PERF_EXTRA="--e2e-allow-inactive${CHURN:+ --e2e-rw-churn-seconds=$CHURN}"
+  export PERF_EXTRA="--e2e-allow-inactive${CHURN:+ --e2e-rw-churn-seconds=$CHURN}${APP_ARGS:+ $APP_ARGS}"
   STEPS=("perf-rw-seed seed 1" "perf-realworld scale 0" "perf-realworld-web web 0")
   KIND=realworld
   if [[ -n "$RW_PROFILE" ]]; then
@@ -240,6 +249,10 @@ if (( REALWORLD )); then
   elif (( SCALE_ONLY )); then
     STEPS=("perf-rw-seed seed 1" "perf-realworld scale 0")
   fi
+  if [[ -n "$CUSTOM_STEPS" ]]; then
+    STEPS=(); for st in ${(s:,:)CUSTOM_STEPS}; do STEPS+=("${st%%:*} ${st#*:} 0"); done
+    KIND+=-steps
+  fi
   (( FUNCTIONAL )) && KIND+=-functional
   PHASES=(); for st in "${STEPS[@]}"; do PHASES+=("${${(s: :)st}[2]}"); done
   log "realworld: $RUNS run(s), $CONFIG, fixtures $FX_URL, load $LOAD${RW_PROFILE:+, real profile (private copies)}$( (( FUNCTIONAL )) && echo ', FUNCTIONAL (timings not meaningful)')"
@@ -248,6 +261,12 @@ if (( REALWORLD )); then
     if [[ -n "$RW_PROFILE" ]]; then
       profile="$RW_TMP/run$r"
       rw_copy "$profile" || { log "run $r: could not snapshot the profile — skipping"; RC=4; rm -rf "$profile"; continue; }
+      if [[ -n "$COPY_SQL" ]]; then
+        python3 -c 'import sqlite3, sys
+con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit(); con.execute("VACUUM"); con.close()' \
+          "$profile/Dew.sqlite" "$COPY_SQL" || { log "run $r: --copy-sql failed — skipping"; RC=4; rm -rf "$profile"; continue; }
+        log "run $r: --copy-sql applied to the private copy"
+      fi
     else
       profile="/tmp/dew-bench-rw-profile-$$-$r"
     fi
@@ -276,6 +295,12 @@ if (( REALWORLD )); then
   OUT="$ROOT/artifacts/perf/$KIND-$TS"
   RW_NOTE="${RW_PROFILE_DATA_NOTE:-not used}"
   [[ -n "$RW_PROFILE" ]] && RW_NOTE="a real profile: a private copy per run (deleted afterwards); counts, sizes and timings only"
+  if [[ -n "$CUSTOM_STEPS" ]]; then
+    mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
+    log "custom steps: no report; run directories in $OUT.runs (launch rc $RC)"
+    rm -rf "$WORK"
+    exit $RC
+  fi
   node "$ROOT/Tests/E2E/tools/realworld-report.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
     --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)" \
     --profile-data "$RW_NOTE" \
