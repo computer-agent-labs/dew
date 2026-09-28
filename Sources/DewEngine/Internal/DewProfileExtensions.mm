@@ -660,21 +660,31 @@ static BOOL StoreResultMayInstall(NSString* result) {
 
 // MARK: Mirror install into the shared profile
 
-- (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier manifest:(NSString*)manifest name:(NSString*)name {
+- (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier
+                                    manifest:(NSString*)manifest
+                                        name:(NSString*)name
+                                 fromProfile:(NSString*)profileID {
   __weak DewEngineCore* weakSelf = self;
   NSString* manifestCopy = [manifest copy];
   NSString* nameCopy = [name copy];
   EnqueueJob(^(void (^done)(void)) {
-    // Let the page's own install (in the isolated profile) and its dialog go first.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    // The page's own install (in the isolated profile, with its dialog and download) goes first: one install at a time.
+    [weakSelf waitIsolated:profileID
+                 extension:identifier
+                 installed:YES
+                  deadline:NowMs() + 120000
+                completion:^(BOOL installedThere, NSDictionary*) {
       DewEngineCore* s = weakSelf;
       if (!s || s.isQuitting || s.isShutDown) {
         done();
         return;
       }
+      Log("extensions: %s %s in isolated profile %s; mirroring into the shared profile", identifier.UTF8String,
+          installedThere ? "installed" : "not (yet) installed", profileID.UTF8String);
       [s refreshExtensionsWithCompletion:^{
         DewEngineCore* s2 = weakSelf;
         if (!s2 || [s2 extensionWithIdentifier:identifier]) {
+          [s2 closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
           done();  // already in the shared profile
           return;
         }
@@ -700,6 +710,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                                             DewEngineCore* s4 = weakSelf;
                                             [s4 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
+                                            [s4 closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
                                             [s4 refreshExtensionsWithCompletion:^{
                                               DewEngineCore* s5 = weakSelf;
                                               [s5.delegate engineExtensionsDidChange:s5];
@@ -709,7 +720,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                         }];
                            }];
       }];
-    });
+    }];
   });
 }
 

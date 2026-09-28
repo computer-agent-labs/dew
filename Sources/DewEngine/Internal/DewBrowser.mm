@@ -2891,7 +2891,10 @@ static NSString* DewAXString(id node, NSString* attribute);
       // Approved in a workspace with separate cookies: the shared profile (the source for every profile) gets it
       // too, so Dew lists it and the extension sync applies its workspace scope.
       if (s2->_profileKind == DewProfileKindIsolated && !s2->_autoApproveStoreInstalls && manifest.length) {
-        [s2->_engine mirrorWebStoreInstallToSharedProfile:identifier manifest:manifest name:name];
+        [s2->_engine mirrorWebStoreInstallToSharedProfile:identifier
+                                                  manifest:manifest
+                                                      name:name
+                                               fromProfile:s2->_profileIdentifier ?: @"default"];
       }
     }
     NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,

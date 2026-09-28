@@ -137,7 +137,10 @@ class BrowserPipe {
 /// Chrome-created browsers of this isolated profile are closed while its extension sync runs (welcome tabs).
 - (BOOL)isIsolatedProfileSyncQuiet:(NSString*)profileID;
 /// Web Store install approved in an isolated profile: install it into the shared profile too (queued).
-- (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier manifest:(NSString*)manifest name:(NSString*)name;
+- (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier
+                                    manifest:(NSString*)manifest
+                                        name:(NSString*)name
+                                 fromProfile:(NSString*)profileID;
 // Shared-profile extension data (DewExtensions.mm).
 @property(nonatomic, readonly) BOOL sharedExtensionListValid;
 - (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;
