@@ -324,8 +324,9 @@ struct TitleBarPill: View {
           if app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
             Button { withAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
-                SidebarIconView(icon: ws.workspaceIcon, font: .body.weight(.medium), size: 16, ignoreSizeForIcons: true)
-                  .smoothCornerRadius(4)
+                // Glyphs in a 20 pt box, images 16 pt with r4.
+                SidebarIconView(icon: ws.workspaceIcon, font: .body.weight(.medium), size: ws.workspaceIcon.isIconLike ? 20 : 16,
+                                imageCornerRadius: 4)
                 Text(ws.title ?? "").font(.system(.body).weight(.medium)).lineLimit(1)
                 Text("/").font(.system(size: 15, weight: .medium)).padding(.horizontal, 1)
               }

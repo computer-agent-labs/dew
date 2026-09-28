@@ -69,8 +69,9 @@ struct LazySearchView: View {
       if model.filter == .history {
         Image(systemName: "magnifyingglass").foregroundColor(.primary).font(.system(size: 20).weight(.medium))
       } else if let icon = model.headerIcon {
-        IconGlyph(icon: icon, font: .system(size: 18).weight(.medium), size: 20)
-          .smoothCornerRadius(3)
+        // Rounded corners (r3 on the 20 pt box) for images only: clipping every header icon would cut wide symbols
+        // (`folder.badge.minus` at 18 pt medium is about 25 pt wide).
+        IconGlyph(icon: icon, font: .system(size: 18).weight(.medium), size: 20, imageCornerRadius: 3)
           .rotationEffect(.degrees(icon == .symbol("safari") ? -90 : 0))
       } else {
         Image(systemName: "magnifyingglass").foregroundColor(.primary).font(.system(size: 20).weight(.medium))

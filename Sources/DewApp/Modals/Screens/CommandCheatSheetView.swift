@@ -127,8 +127,11 @@ struct CommandCheatSheetView: View {
         .frame(height: 1)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 5)
+      // A fixed column, but never narrower than the keycaps: it sits against the scroll view's trailing edge,
+      // which cut the end of wider rows (`shift option space` is 126 pt in the 110 pt column).
       keys()
-        .frame(width: keycapWidth, alignment: .leading)
+        .fixedSize()
+        .frame(minWidth: keycapWidth, alignment: .leading)
         .layoutPriority(2)
     }
   }

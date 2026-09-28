@@ -142,10 +142,12 @@ struct PrefGridTile: View {
       VStack(alignment: .center, spacing: 8) {
         HStack(spacing: 0) {
           Spacer()
-          IconGlyph(icon: icon, font: .system(size: 28), size: 28)
+          // Glyphs keep their natural size (a 28 pt emoji or `key.icloud.fill` is
+          // wider and taller than 28 pt), images are 28 × 28 with rounded corners. Putting glyphs in a
+          // 28 × 28 box and clipping it cut every emoji and symbol tile.
+          IconGlyph(icon: icon, font: .system(size: 28), size: icon.isIconLike ? nil : 28, imageCornerRadius: 3)
             .frame(height: 28)
             .rotationEffect(.degrees(icon == .symbol("safari") ? -90 : 0))
-            .smoothCornerRadius(3)
           Spacer()
         }
         Text(title)

@@ -1,8 +1,8 @@
 import DewCore
 import SwiftUI
 
-/// Command-bar row: 45 pt, 16 pt glyph in a 20 pt box, 13 pt title/subtitle, keycaps,
-/// and — when highlighted — the ⌘ secondary-action pill and the action text.
+/// Command-bar row: 45 pt, glyph fitted in a 20 × 17 box (`CommandRowIcon`), 13 pt
+/// title/subtitle, keycaps, and — when highlighted — the ⌘ secondary-action pill and the action text.
 struct LazySearchRow: View {
   let model: LazySearchModel
   let option: LazySearchOption
@@ -35,10 +35,7 @@ struct LazySearchRow: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      IconGlyph(icon: icon, color: iconColor, font: .system(size: 16), size: 20,
-                overrideHeight: icon.isIconLike ? 17 : nil, templateRendering: true, wantsAccent: wantsAccent)
-        .smoothCornerRadius(option.icon.isIconLike ? 0 : 3)
-        .rotationEffect(.degrees(icon == .symbol("safari") ? -90 : 0))
+      CommandRowIcon(icon: icon, color: iconColor, wantsAccent: wantsAccent)
 
       HStack(spacing: 5) {
         Text(verbatim: option.title)

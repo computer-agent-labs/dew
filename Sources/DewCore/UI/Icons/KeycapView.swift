@@ -1,10 +1,9 @@
-import DewCore
 import SwiftUI
 
 /// A keycap. Input is a shortcut token: modifiers `shift command control option function`,
 /// key names (`arrow.up`, `space`, `escape`, `return`, `tab`…) or a character.
-struct KeycapView: View {
-  enum Style: Equatable {
+public struct KeycapView: View {
+  public enum Style: Equatable {
     case primary, secondary, plain, text
     case actionButton(ModalButton.Style)
   }
@@ -12,15 +11,25 @@ struct KeycapView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
 
-  let token: String
-  var highlighted = false
-  var poppedOut = false
-  var size: CGFloat = 24
-  var style: Style = .primary
-  var filled = true
+  public let token: String
+  public var highlighted: Bool
+  public var poppedOut: Bool
+  public var size: CGFloat
+  public var style: Style
+  public var filled: Bool
+
+  public init(token: String, highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style = .primary,
+              filled: Bool = true) {
+    self.token = token
+    self.highlighted = highlighted
+    self.poppedOut = poppedOut
+    self.size = size
+    self.style = style
+    self.filled = filled
+  }
 
   /// Keycaps for a shortcut token list: ⇧/→ combos use the secondary (split-screen) style.
-  static func style(for tokens: [String]) -> Style {
+  public static func style(for tokens: [String]) -> Style {
     tokens.contains("shift") || tokens.contains("arrow.right") ? .secondary : .primary
   }
 
@@ -95,7 +104,7 @@ struct KeycapView: View {
     }
   }
 
-  var body: some View {
+  public var body: some View {
     ZStack {
       if !isActionButton {
         Image(systemName: "square.fill")
@@ -160,14 +169,22 @@ private struct PoppedOutShadow: ViewModifier {
 }
 
 /// A row of keycaps.
-struct KeycapRow: View {
-  let tokens: [String]
-  var size: CGFloat = 24
-  var style: KeycapView.Style?
-  var highlighted = false
-  var filled = true
+public struct KeycapRow: View {
+  public let tokens: [String]
+  public var size: CGFloat
+  public var style: KeycapView.Style?
+  public var highlighted: Bool
+  public var filled: Bool
 
-  var body: some View {
+  public init(tokens: [String], size: CGFloat = 24, style: KeycapView.Style? = nil, highlighted: Bool = false, filled: Bool = true) {
+    self.tokens = tokens
+    self.size = size
+    self.style = style
+    self.highlighted = highlighted
+    self.filled = filled
+  }
+
+  public var body: some View {
     HStack(spacing: 0) {
       ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
         KeycapView(token: token, highlighted: highlighted, size: size, style: style ?? KeycapView.style(for: tokens), filled: filled)

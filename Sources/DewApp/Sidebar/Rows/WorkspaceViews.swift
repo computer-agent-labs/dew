@@ -41,8 +41,7 @@ struct WorkspaceTileView: View {
             SidebarIconView(icon: icon,
                             color: nil,
                             font: .system(size: 18).weight(.medium),
-                            size: 24, ignoreSizeForIcons: true)
-              .smoothCornerRadius(icon.isIconLike ? 0 : 5)
+                            size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
               .frame(width: 38, height: 38)
               .animationWrapper(.slowSmooth, value: hovered || isSelected)
             if let number, number <= 9 {
@@ -243,12 +242,16 @@ struct WorkspaceTitleView: View {
     Button {
       DispatchQueue.main.async { workspace.liveState.editingAttribute = editing == .icon ? nil : .icon }
     } label: {
-      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 20), size: Metrics.workspaceTitleHeight - 10, ignoreSizeForIcons: true)
-        .smoothCornerRadius(5)
+      // Clipping the glyph (r5 on its own layout box, then the button's r10) would round off square symbols' and
+      // emoji's corners and cut badges and symbols wider than the button (`person.3.fill`). So only images are
+      // rounded, the button rounds its background only, and symbols wider than 33 pt are scaled down to fit.
+      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 20), size: Metrics.workspaceTitleHeight - 10,
+                      ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: Metrics.workspaceTitleHeight - 2)
         .frame(width: Metrics.workspaceTitleHeight, height: Metrics.workspaceTitleHeight)
     }
     .buttonStyle(.standard(color: .primary.opacity(editing == .icon ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
-                           pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0))
+                           pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0,
+                           clipsLabel: false))
     .help("Change Icon")
     .accessibilityIdentifier("workspaceTitle.icon")
   }
@@ -280,7 +283,7 @@ struct WorkspaceSettingsPopover: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 8) {
-        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 18), size: 22, ignoreSizeForIcons: true)
+        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 18), size: 22, ignoreSizeForIcons: true, imageCornerRadius: 4)
         Text("Settings for \(workspace.displayTitle)").font(.headline).lineLimit(1)
         Spacer()
       }
@@ -479,29 +482,6 @@ enum EmojiCatalog {
       if let items = grouped[i] { out.append(Section(title: name, items: items.map(\.emoji))) }
     }
     return out
-  }
-}
-
-/// A curated SF Symbols set for workspace icons.
-enum SymbolCatalog {
-  static let all = [
-    "house.fill", "briefcase.fill", "book.fill", "graduationcap.fill", "cart.fill", "creditcard.fill", "gamecontroller.fill",
-    "music.note", "film.fill", "tv.fill", "camera.fill", "photo.fill", "paintbrush.fill", "pencil", "hammer.fill",
-    "wrench.and.screwdriver.fill", "gearshape.fill", "cpu.fill", "terminal.fill", "chevron.left.forwardslash.chevron.right",
-    "globe", "airplane", "car.fill", "bicycle", "map.fill", "leaf.fill", "flame.fill", "drop.fill", "bolt.fill", "sun.max.fill",
-    "moon.fill", "cloud.fill", "snowflake", "heart.fill", "star.fill", "flag.fill", "bell.fill", "tag.fill", "bookmark.fill",
-    "folder.fill", "tray.full.fill", "archivebox.fill", "doc.text.fill", "calendar", "clock.fill", "alarm.fill", "timer",
-    "chart.bar.fill", "chart.pie.fill", "dollarsign.circle.fill", "building.2.fill", "person.fill", "person.2.fill",
-    "person.3.fill", "bubble.left.fill", "envelope.fill", "phone.fill", "video.fill", "mic.fill", "headphones", "lightbulb.fill",
-    "brain.head.profile", "stethoscope", "cross.case.fill", "pills.fill", "dumbbell.fill", "sportscourt.fill", "trophy.fill",
-    "gift.fill", "fork.knife", "cup.and.saucer.fill", "pawprint.fill", "tortoise.fill", "hare.fill", "ant.fill", "ladybug.fill",
-    "sparkles", "wand.and.stars", "puzzlepiece.fill", "lock.fill", "key.fill", "shield.fill", "atom", "function", "sum",
-    "number", "at", "link", "paperplane.fill", "tray.fill", "shippingbox.fill", "hammer.circle.fill", "scissors"
-  ]
-
-  static func symbols(matching query: String) -> [String] {
-    let q = query.lowercased().trimmingCharacters(in: .whitespaces)
-    return q.isEmpty ? all : all.filter { $0.contains(q) }
   }
 }
 

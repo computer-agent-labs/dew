@@ -169,6 +169,9 @@ public struct StandardButtonStyle: ButtonStyle {
   public var borderColor: Color?
   public var fillContainer: Bool
   public var disabled: Bool
+  /// Clip the label to the rounded shape. `false`: only the background is rounded, so a label that overflows the
+  /// button (a glyph drawn past its box) isn't cut.
+  public var clipsLabel: Bool
 
   public init(
     color: Color,
@@ -190,7 +193,8 @@ public struct StandardButtonStyle: ButtonStyle {
     borderLineWidth: CGFloat = 0,
     borderColor: Color? = nil,
     fillContainer: Bool = false,
-    disabled: Bool = false
+    disabled: Bool = false,
+    clipsLabel: Bool = true
   ) {
     self.color = color
     self.hoveredColor = hoveredColor
@@ -212,6 +216,7 @@ public struct StandardButtonStyle: ButtonStyle {
     self.borderColor = borderColor
     self.fillContainer = fillContainer
     self.disabled = disabled
+    self.clipsLabel = clipsLabel
   }
 
   func currentColor(pressed: Bool, hovered: Bool) -> Color {
@@ -243,6 +248,16 @@ private struct StandardButtonBody: View {
     return hovered ? style.hoveredForegroundColor ?? style.foregroundColor : style.foregroundColor
   }
 
+  /// The fill: a plain rectangle when the label is clipped (the clip rounds it), else the rounded shape itself.
+  @ViewBuilder
+  private func backgroundShape<S: ShapeStyle>(_ fill: S) -> some View {
+    if style.clipsLabel {
+      Rectangle().fill(fill)
+    } else {
+      RoundedRectangle(cornerRadius: style.radius, style: .circular).fill(fill)
+    }
+  }
+
   var body: some View {
     let fill = style.currentColor(pressed: animatableIsPressed, hovered: hovered)
     configuration.label
@@ -255,12 +270,14 @@ private struct StandardButtonBody: View {
       }
       .applyIf(style.fillContainer) { $0.frame(maxWidth: .infinity, maxHeight: .infinity) }
       .applyIf(style.scaleStyle == .content) { $0.scaleEffect(scale) }
-      .applyIf(!style.hollow && style.gradient.isEmpty) { $0.background(fill) }
+      .applyIf(!style.hollow && style.gradient.isEmpty) { $0.background { backgroundShape(fill) } }
       .applyIf(!style.hollow && !style.gradient.isEmpty) {
-        $0.background(LinearGradient(colors: style.gradient, startPoint: UnitPoint(x: 0.1, y: 0.5), endPoint: UnitPoint(x: 0.9, y: 0.5)))
+        $0.background {
+          backgroundShape(LinearGradient(colors: style.gradient, startPoint: UnitPoint(x: 0.1, y: 0.5), endPoint: UnitPoint(x: 0.9, y: 0.5)))
+        }
       }
       .contentShape(Rectangle())
-      .smoothCornerRadius(style.radius)
+      .applyIf(style.clipsLabel) { $0.smoothCornerRadius(style.radius) }
       .applyIf(style.borderLineWidth != 0) {
         $0.overlay(
           RoundedRectangle(cornerRadius: style.radius, style: .continuous)
@@ -280,8 +297,8 @@ private struct StandardButtonBody: View {
 }
 
 public extension ButtonStyle where Self == StandardButtonStyle {
-  static func standard(color: Color, hoveredColor: Color? = nil, pressedColor: Color? = nil, radius: CGFloat = 5, scaleAmount: CGFloat? = 0.97, scaleStyle: StandardButtonStyle.ScaleStyle = .button, animateHover: Bool = true, foregroundColor: Color = .primary, horizontalPadding: CGFloat = 10, verticalPadding: CGFloat = 8, fillContainer: Bool = false) -> StandardButtonStyle {
-    StandardButtonStyle(color: color, hoveredColor: hoveredColor, pressedColor: pressedColor, radius: radius, scaleAmount: scaleAmount, scaleStyle: scaleStyle, foregroundColor: foregroundColor, animateHover: animateHover, horizontalPadding: horizontalPadding, verticalPadding: verticalPadding, fillContainer: fillContainer)
+  static func standard(color: Color, hoveredColor: Color? = nil, pressedColor: Color? = nil, radius: CGFloat = 5, scaleAmount: CGFloat? = 0.97, scaleStyle: StandardButtonStyle.ScaleStyle = .button, animateHover: Bool = true, foregroundColor: Color = .primary, horizontalPadding: CGFloat = 10, verticalPadding: CGFloat = 8, fillContainer: Bool = false, clipsLabel: Bool = true) -> StandardButtonStyle {
+    StandardButtonStyle(color: color, hoveredColor: hoveredColor, pressedColor: pressedColor, radius: radius, scaleAmount: scaleAmount, scaleStyle: scaleStyle, foregroundColor: foregroundColor, animateHover: animateHover, horizontalPadding: horizontalPadding, verticalPadding: verticalPadding, fillContainer: fillContainer, clipsLabel: clipsLabel)
   }
 
   /// Tinted chip: accent @30%, hover @20%.
