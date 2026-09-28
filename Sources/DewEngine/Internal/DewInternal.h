@@ -125,6 +125,9 @@ class BrowserPipe {
                    completion:(void (^)(void))completion;
 - (void)extensionsStarted;
 @property(nonatomic) BOOL allowChromeCommands;
+/// Runs `block` once the profile's request context is initialized (immediately for the shared profile).
+- (void)whenProfileReady:(DewProfileKind)kind profileID:(nullable NSString*)profileID run:(void (^)(void))block;
+- (void)profileContextDidInitialize:(NSString*)key;
 // Extensions in isolated profiles (DewProfileExtensions.mm).
 /// Called when an isolated profile's Chromium profile finished initializing.
 - (void)isolatedProfileDidInitialize:(NSString*)profileID;
@@ -142,6 +145,8 @@ class BrowserPipe {
 - (nullable DewExtensionInfo*)extensionWithIdentifier:(NSString*)identifier;
 @end
 
+/// Key of a profile's request context: "shared", "incognito", "isolated:<id>".
+NSString* DewProfileContextKey(DewProfileKind kind, NSString* _Nullable profileID);
 /// Number of -acceptChromeDialogWithin: runs in progress (dialog operations are serialized against them).
 extern NSInteger DewActiveDialogAcceptors;
 /// JSON string literal for `s` (for scripts).

@@ -192,8 +192,14 @@ static NSArray<NSDictionary*>* ParseList(id value) {
   }
   st.managerReady = NO;
   st.manager = [self newInternalPageForKind:DewProfileKindIsolated profileID:profileID];
-  [st.manager createWithURL:[NSURL URLWithString:@"chrome://extensions/"] extraInfo:nullptr];
   DewBrowser* page = st.manager;
+  [self whenProfileReady:DewProfileKindIsolated
+               profileID:profileID
+                     run:^{
+                       if (!page.isClosed) {
+                         [page createWithURL:[NSURL URLWithString:@"chrome://extensions/"] extraInfo:nullptr];
+                       }
+                     }];
   PollReady(page, kManagerReadyJS, 0, 120, ^(BOOL ok) {
     if (st.manager != page) {
       return;
@@ -232,8 +238,15 @@ static NSArray<NSDictionary*>* ParseList(id value) {
   st.store = [self newInternalPageForKind:kind profileID:profileID];
   st.store.autoApproveStoreInstalls = YES;
   NSURL* url = [NSURL URLWithString:[@"https://chromewebstore.google.com/detail/" stringByAppendingString:identifier]];
-  [st.store createWithURL:url extraInfo:[self makeExtraInfo]];
   DewBrowser* page = st.store;
+  __weak DewEngineCore* weakSelf = self;
+  [self whenProfileReady:kind
+               profileID:profileID
+                     run:^{
+                       if (!page.isClosed) {
+                         [page createWithURL:url extraInfo:[weakSelf makeExtraInfo]];
+                       }
+                     }];
   PollReady(page, kStoreReadyJS, 0, 200, ^(BOOL ok) {
     if (st.store != page) {
       return;

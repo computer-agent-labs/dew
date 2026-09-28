@@ -2472,8 +2472,10 @@ extension SelfTestRunner {
           "in \(Int(Date().timeIntervalSince(t0) * 1000)) ms; isolated=\(list.map { "\($0.name)@\($0.version) en=\($0.isEnabled) unpacked=\($0.isUnpacked)" }) report=\(report ?? [])")
 
     // 2. Content script of the copy runs in the workspace's pages (and messages its own service worker).
+    progress("isoext: reload the isolated tab")
     t.handle.load(fixture("basic.html?iso=2"))
-    _ = await waitLoaded(t.handle)
+    let reloaded = await waitLoaded(t.handle)
+    progress("isoext: reloaded=\(reloaded) url=\(t.handle.state.url?.absoluteString ?? "nil")")
     let cs = await evalWait(t.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 8)
     let resp = await evalWait(t.handle, "!!document.documentElement.getAttribute('data-dewprobe-resp')", equals: "true", timeout: 8)
     check("isoext-content-script-runs", cs == "\"cs-ran\"" && resp == "true", "cs=\(cs ?? "nil") resp=\(resp ?? "nil")")
@@ -2481,7 +2483,9 @@ extension SelfTestRunner {
     // 3. The action popup runs in the tab's profile: its storage write reaches the isolated tab's content script.
     var popupProfile = "nil"
     var popupReached = "nil"
+    progress("isoext: open the probe's popup for the isolated tab")
     if let p = try? await ext.openAction(probeID, for: t.handle, presentation: .hosted) {
+      progress("isoext: popup opened")
       let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
       pw.isReleasedWhenClosed = false
       p.view.frame = pw.contentView!.bounds
@@ -2521,6 +2525,28 @@ extension SelfTestRunner {
       list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
       check("isoext-uninstall-propagates", !ext.installed.contains { $0.id == storeID } && !list.contains { $0.id == storeID },
             "shared has it=\(ext.installed.contains { $0.id == storeID }) isolated=\(list.map(\.name)) report=\(r2 ?? [])")
+    }
+    // 7. "Add to Chrome" on the Web Store inside the workspace: installed there (the page's own flow) and mirrored
+    //    into the shared profile, so Dew lists it and scopes it.
+    if storeID != nil {
+      var requests = 0
+      ext.onInstallRequest = { requests += 1; $0.respond(install: true) }
+      t.handle.load(URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!)
+      _ = await waitLoaded(t.handle, timeout: 30)
+      _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                         equals: "true", timeout: 15)
+      _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+      let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      let inShared = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
+      for _ in 0..<60 {  // the page's own install in the workspace's profile may finish after the mirror
+        list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+        if list.contains(where: { $0.id == uBOL }) { break }
+        await sleepSeconds(0.5)
+      }
+      check("isoext-install-in-workspace-mirrors-to-shared", inShared && list.contains { $0.id == uBOL } && requests == 1,
+            "click=\(click ?? "nil") requests=\(requests) shared=\(inShared) isolated=\(list.map(\.name))")
+      ext.onInstallRequest = nil
+      if inShared { try? await ext.uninstall(uBOL) }
     }
     let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
     check("isoext-no-visible-chrome-dialog", stray.isEmpty, "stray=\(stray.map { "\($0.className) \($0.frame)" })")

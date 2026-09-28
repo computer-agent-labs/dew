@@ -236,20 +236,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
 
 class RequestContextHandler : public CefRequestContextHandler {
  public:
-  RequestContextHandler() = default;
-  explicit RequestContextHandler(NSString* isolatedProfileID) : isolated_profile_id_([isolatedProfileID copy]) {}
+  // `key`: DewProfileContextKey of the profile (isolated id or the incognito key).
+  explicit RequestContextHandler(NSString* key) : key_([key copy]) {}
   void OnRequestContextInitialized(CefRefPtr<CefRequestContext> request_context) override {
     Log("request context initialized: %s", request_context->GetCachePath().ToString().c_str());
-    if (isolated_profile_id_) {
-      NSString* profileID = isolated_profile_id_;
-      dispatch_async(dispatch_get_main_queue(), ^{
-        [[DewEngineCore current] isolatedProfileDidInitialize:profileID];
-      });
-    }
+    [[DewEngineCore current] profileContextDidInitialize:key_];
   }
 
  private:
-  NSString* isolated_profile_id_ = nil;
+  NSString* key_ = nil;
   IMPLEMENT_REFCOUNTING(RequestContextHandler);
 };
 
@@ -288,6 +283,17 @@ NSString* SafeProfileDirName(NSString* identifier) {
 
 }  // namespace
 }  // namespace dew
+
+NSString* DewProfileContextKey(DewProfileKind kind, NSString* profileID) {
+  switch (kind) {
+    case DewProfileKindIsolated:
+      return [@"isolated:" stringByAppendingString:profileID ?: @"default"];
+    case DewProfileKindIncognito:
+      return @"incognito";
+    default:
+      return @"shared";
+  }
+}
 
 // MARK: - DewEngineSettings
 
@@ -331,6 +337,8 @@ static DewEngineCore* g_engine = nil;
   double _widgetsSeenSinceMs;
   double _suppressPostInstallTabsUntilMs;
   NSMutableSet<NSString*>* _initializedIsolatedProfiles;
+  NSMutableSet<NSString*>* _initializedContextKeys;                            // DewProfileContextKey
+  NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* _whenContextReady;
   NSArray<DewExtensionInfo*>* _extensions;
 }
 
@@ -492,7 +500,7 @@ static DewEngineCore* g_engine = nil;
     case DewProfileKindIncognito: {
       if (!_incognito) {
         CefRequestContextSettings rs;  // empty cache_path == off-the-record
-        _incognito = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler());
+        _incognito = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, nil)));
       }
       return _incognito;
     }
@@ -511,7 +519,7 @@ static DewEngineCore* g_engine = nil;
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;
       CefRefPtr<CefRequestContext> ctx =
-          CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(profileID ?: @"default"));
+          CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, profileID)));
       _contexts[key] = ctx;
       return ctx;
     }
@@ -528,6 +536,54 @@ static DewEngineCore* g_engine = nil;
     }
   }
   return ids;
+}
+
+// A request context created with CefRequestContext::CreateContext initializes asynchronously (Chrome creates the
+// profile on disk / loads it) and CefBrowserView::CreateBrowserView returns null until then ("Uninitialized
+// context"): the first page of a separate-cookies (or private) workspace used to be a browser that never existed.
+// Creations wait for OnRequestContextInitialized instead.
+- (void)whenProfileReady:(DewProfileKind)kind profileID:(NSString*)profileID run:(void (^)(void))block {
+  if (kind == DewProfileKindShared) {
+    block();
+    return;
+  }
+  NSString* key = DewProfileContextKey(kind, profileID);
+  [self requestContextForKind:kind profileID:profileID];  // creates it if needed
+  if ([_initializedContextKeys containsObject:key]) {
+    block();
+    return;
+  }
+  if (!_whenContextReady) {
+    _whenContextReady = [NSMutableDictionary dictionary];
+  }
+  if (!_whenContextReady[key]) {
+    _whenContextReady[key] = [NSMutableArray array];
+  }
+  [_whenContextReady[key] addObject:[block copy]];
+}
+
+- (void)profileContextDidInitialize:(NSString*)key {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self profileContextDidInitialize:key];
+    });
+    return;
+  }
+  if (!_initializedContextKeys) {
+    _initializedContextKeys = [NSMutableSet set];
+  }
+  [_initializedContextKeys addObject:key];
+  NSArray* pending = _whenContextReady[key];
+  [_whenContextReady removeObjectForKey:key];
+  if (pending.count) {
+    dew::Log("profile %s ready: creating %lu waiting browser(s)", key.UTF8String, (unsigned long)pending.count);
+  }
+  for (void (^block)(void) in pending) {
+    block();
+  }
+  if ([key hasPrefix:@"isolated:"]) {
+    [self isolatedProfileDidInitialize:[key substringFromIndex:9]];
+  }
 }
 
 - (void)isolatedProfileDidInitialize:(NSString*)profileID {
@@ -579,7 +635,16 @@ static DewEngineCore* g_engine = nil;
     return browser;
   }
   [self registerBrowser:browser];
-  [browser createWithURL:url extraInfo:[self makeExtraInfo]];
+  __weak DewEngineCore* weakSelf = self;
+  [self whenProfileReady:kind
+               profileID:profileID
+                     run:^{
+                       DewEngineCore* s = weakSelf;
+                       if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
+                         return;
+                       }
+                       [browser createWithURL:url extraInfo:[s makeExtraInfo]];
+                     }];
   return browser;
 }
 
@@ -1016,6 +1081,17 @@ static NSString* const kWebStoreInterceptScript =
                      callback:(CefRefPtr<CefDownloadItemCallback>)callback {
   DewDownload* d = _downloads[@(item->GetId())];
   if (!d) {
+    // Web Store packages are Chrome's (see handleDownloadBefore): log their progress for diagnostics.
+    NSURL* original = [NSURL URLWithString:dew::ToNS(item->GetOriginalUrl()) ?: @""];
+    if ([original.host isEqualToString:@"clients2.google.com"]) {
+      int pct = item->GetPercentComplete();
+      if (item->IsComplete() || item->IsCanceled() || item->IsInterrupted() || pct == 0 || pct == 100) {
+        dew::Log("download %u (Web Store package): %s %d%% %lld bytes%s", item->GetId(),
+                item->IsComplete() ? "complete" : item->IsCanceled() ? "cancelled" : item->IsInterrupted() ? "interrupted" : "in progress",
+                pct, item->GetReceivedBytes(),
+                item->IsInterrupted() ? [NSString stringWithFormat:@" reason=%d", (int)item->GetInterruptReason()].UTF8String : "");
+      }
+    }
     return;
   }
   d.itemCallback = callback;
