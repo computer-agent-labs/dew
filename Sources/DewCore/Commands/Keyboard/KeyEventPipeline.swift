@@ -185,10 +185,14 @@ public final class KeyEventPipeline {
     for character in [baseCharacter(event), event.characters?.first].compactMap({ $0 }) {
       for pair in pairs {
         let shortcut = pair.shortcut
-        // A page ignoring ⌘Z doesn't trigger Dew undo while the website is preferred.
-        guard preferDew || shortcut != Shortcut("z", .command) else { continue }
+        // A page ignoring ⌘Z doesn't trigger Dew undo while the website is preferred, nor while a field is being
+        // edited: there ⌘Z is the Edit menu's (undo typing), like ⌘C / ⌘V.
+        guard (preferDew && !snapshot.editableFocused) || keyboard.overrideMode || shortcut != Shortcut("z", .command) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
         guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind else { continue }
+        // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
+        // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode.
+        guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
         guard shortcutFlags == flags, character == shortcut.key.character else { continue }
         env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
         env.classicShortcutNudgeIfNeeded(for: shortcut)

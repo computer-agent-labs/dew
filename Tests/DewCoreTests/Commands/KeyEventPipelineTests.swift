@@ -192,6 +192,28 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(context.log.contains("undo"))
   }
 
+  func testTypedCharactersInAFieldNeverRunLayerBehindShortcuts() {
+    // Owner: typing ">" into a page's field made the page a subpage. Chromium reports a typed character's key-down as
+    // unhandled (WebKit counted it as handled), so it reaches the second pass.
+    let greaterThan = { self.event(.keyDown, keyCode: 47, characters: ">", flags: .shift) }
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(greaterThan(), snapshot: typingInPage))
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("makeSubtab") })
+    XCTAssertNil(env.modals.modal)
+    // Not typing: the page ignoring ⇧> still hands it to Dew (old layer-behind behaviour).
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(greaterThan(), snapshot: page))
+  }
+
+  func testCommandZWhileTypingIsTheFieldsUndo() {
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("z", .command), snapshot: typingInPage), "⌘Z in a field undoes typing (Edit menu)")
+    XCTAssertFalse(context.log.contains("undo"))
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("z", .command), snapshot: page), "outside a field: Dew undo, as before")
+  }
+
+  func testTypingKeepsCommandShortcutsButNotShiftOnes() {
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(event(.keyDown, keyCode: 43, characters: "<", flags: .shift), snapshot: typingInPage))
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("r", .command), snapshot: typingInPage), "⌘R the page ignored still reloads")
+  }
+
   // MARK: Blocked shortcuts
 
   func testBlockedDoublePressShowsShortcutsDisabledOncePerDay() {

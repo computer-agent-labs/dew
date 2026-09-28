@@ -114,6 +114,50 @@ extension CommandTrackSuites {
         ctx.capture(w, "popup-typing")
       }
     }
+
+    // Found after the re-dispatch fix: ⌘C / ⌘V did nothing in a page's field (Chromium hands a ⌘ key the page
+    // didn't handle back to the app so the Edit menu can run it; that re-dispatch was dropped), while a typed ">" / "<"
+    // ran ⇧> / ⇧< "Make / Remove subpage" (Chromium reports a typed character's key-down as unhandled).
+    s.test("typing: ⌘A / ⌘C / ⌘V / ⌘Z edit a page's field, and typed > / < stay text", timeout: 90, requires: web) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let workspace = d.e2eCurrentWorkspaceID()
+      _ = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html", ["n": "above"]), workspaceID: workspace, parentID: nil, select: false)
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: workspace, parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      // The test uses the clipboard: put the person's text back afterwards.
+      let savedClipboard = NSPasteboard.general.string(forType: .string)
+      defer { if let savedClipboard { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(savedClipboard, forType: .string) } }
+
+      try await ctx.step("> and < typed into a field are text, the page stays top level") {
+        let lastCommand = system.env.lastExecutedCommandID
+        try await ctx.focusField("plain", in: b, window: w)
+        await ctx.typeKeys("a>b<c", in: w)
+        let value = try await ctx.waitForJS(b, "window.__fieldValue('plain').length >= 5 ? window.__fieldValue('plain') : null", timeout: 5)
+        ctx.expectEqual(value.string, "a>b<c", "the field got the text")
+        ctx.expect(ctx.tab(d, tabID)?.parentID == nil, "the page wasn't made a subpage")
+        ctx.expect(system.env.lastExecutedCommandID == lastCommand, "no Dew command ran", system.env.lastExecutedCommandID?.rawValue ?? "nil")
+        ctx.expect(system.env.modals.modal == nil, "no shortcut prompt")
+      }
+
+      try await ctx.step("⌘A ⌘C in one field, ⌘V in another, ⌘Z undoes the paste") {
+        let menuBefore = system.monitor.menuKeyEquivalents
+        try await ctx.focusField("plain", in: b, window: w)
+        await E2EInput.press("a", modifiers: .command, in: w)
+        await E2EInput.press("c", modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘C copied the field's text", timeout: 3) { NSPasteboard.general.string(forType: .string) == "a>b<c" }
+        try await ctx.focusField("area", in: b, window: w)
+        await E2EInput.press("v", modifiers: .command, in: w)
+        let pasted = try await ctx.waitForJS(b, "window.__fieldValue('area').length ? window.__fieldValue('area') : null", timeout: 5)
+        ctx.expectEqual(pasted.string, "a>b<c", "⌘V pasted into the other field")
+        await E2EInput.press("z", modifiers: .command, in: w)
+        let undone = try await ctx.waitForJS(b, "window.__fieldValue('area') === '' ? 'empty' : null", timeout: 5)
+        ctx.expectEqual(undone.string, "empty", "⌘Z undid the paste (not Dew's undo)")
+        ctx.log("Edit-menu key equivalents via Chromium's re-dispatch: \(system.monitor.menuKeyEquivalents - menuBefore)")
+      }
+    }
   }
 }
 

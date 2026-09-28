@@ -146,8 +146,11 @@ final class KeyboardMonitor {
   private(set) var missedByMonitors = 0
   /// Chromium re-dispatches of keys the page already got, not dispatched again (`ChromiumKeyRedispatch`; E2E).
   private(set) var droppedRedispatches = 0
-  /// Timestamps of key-downs whose "page didn't handle it" second pass already ran (engine or re-dispatch path).
-  private var secondPassDone: [TimeInterval] = []
+  /// Key-downs whose "page didn't handle it" second pass already ran (engine or re-dispatch path), and whether it
+  /// consumed the key.
+  private var secondPassDone: [(timestamp: TimeInterval, consumed: Bool)] = []
+  /// Re-dispatched key-downs handed to the main menu (⌘C / ⌘V / … in pages; E2E).
+  private(set) var menuKeyEquivalents = 0
 
   private func noteHandled(_ event: NSEvent) {
     recentlyHandled.append((event.type, event.timestamp))
@@ -159,22 +162,41 @@ final class KeyboardMonitor {
   }
 
   /// Chromium re-dispatching a key event the page already got (`ChromiumKeyRedispatch`). Call before the application
-  /// dispatches a key event (`DewApplication.sendEvent`): true = drop it. A dropped key-down gets the "page
-  /// didn't handle it" second pass (layer-behind / ⌘ shortcuts) unless the engine already ran it.
+  /// dispatches a key event (`DewApplication.sendEvent`): true = drop it. The re-dispatch is how Chromium hands a key
+  /// the page didn't handle back to the app, so a dropped key-down still gets what the re-dispatch was for:
+  /// - the main menu: ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z in a page are Edit menu key equivalents (the renderer never handles them;
+  ///   Chromium's own CommandDispatcher offers them to the menu the same way). While a field is being edited the menu
+  ///   comes first, as in any text field (⌘Z undoes typing, not Dew's "undo last action");
+  /// - Dew's "page didn't handle it" second pass (layer-behind / ⌘ shortcuts), unless the engine already ran it,
+  ///   then the menu if the second pass left the key alone (old order).
   func dropsChromiumRedispatch(_ event: NSEvent) -> Bool {
     guard ChromiumKeyRedispatch.isRedispatch(type: event.type, eventWindow: event.window, keyWindow: NSApp.keyWindow,
                                               alreadyDelivered: wasHandled(event)) else { return false }
     droppedRedispatches += 1
-    if event.type == .keyDown, !secondPassDone.contains(event.timestamp) {
-      noteSecondPass(event)
-      let target = NSApp.keyWindow ?? NSApp.mainWindow
-      _ = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: target))
+    guard event.type == .keyDown else { return true }
+    let snapshot = resolver.snapshot(for: NSApp.keyWindow ?? NSApp.mainWindow)
+    if snapshot.editableFocused, performMenuKeyEquivalent(event) { return true }
+    let consumed: Bool
+    if let done = secondPassDone.first(where: { $0.timestamp == event.timestamp }) {
+      consumed = done.consumed
+    } else {
+      consumed = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot)
+      noteSecondPass(event, consumed: consumed)
     }
+    if !consumed, !snapshot.editableFocused { _ = performMenuKeyEquivalent(event) }
     return true
   }
 
-  private func noteSecondPass(_ event: NSEvent) {
-    secondPassDone.append(event.timestamp)
+  /// Offers a re-dispatched ⌘ key-down to the main menu (Edit ▸ Copy, Paste, …; actions go to the first responder,
+  /// the page's view).
+  private func performMenuKeyEquivalent(_ event: NSEvent) -> Bool {
+    guard event.modifierFlags.contains(.command), NSApp.mainMenu?.performKeyEquivalent(with: event) == true else { return false }
+    menuKeyEquivalents += 1
+    return true
+  }
+
+  private func noteSecondPass(_ event: NSEvent, consumed: Bool) {
+    secondPassDone.append((event.timestamp, consumed))
     if secondPassDone.count > 16 { secondPassDone.removeFirst(secondPassDone.count - 16) }
   }
 
@@ -240,7 +262,8 @@ final class KeyboardMonitor {
       return keyDown(event) == nil
     }
     guard !isPreDispatch, event.type == .keyDown else { return false }
-    noteSecondPass(event)
-    return pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: event.window ?? NSApp.keyWindow))
+    let consumed = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: resolver.snapshot(for: event.window ?? NSApp.keyWindow))
+    noteSecondPass(event, consumed: consumed)
+    return consumed
   }
 }
