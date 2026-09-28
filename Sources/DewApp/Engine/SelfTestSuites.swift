@@ -1848,6 +1848,8 @@ extension SelfTestRunner {
     _ = await waitLoaded(native.handle)
     let nativeHover = await hoverLinkCheck(native.handle, selector: "#plain")
     check("dew-tab-link-hover", nativeHover.ok, nativeHover.detail)
+    // The startup-cache race is gumloop's gum-startup-race; here the media checks test the capture paths.
+    notes.append("chrometabs media settle: " + (await settleMediaPermissionCache(native.handle)))
     let nativeMedia = await mediaCaptureCheck(native.handle, answerAfter: 2)
     check("dew-tab-getusermedia-2s", nativeMedia.ok, nativeMedia.detail)
     native.handle.close(force: true)
@@ -2257,16 +2259,19 @@ extension SelfTestRunner {
 
 extension SelfTestRunner {
   /// getUserMedia (fake camera) in `h`: the app's media handler must see the request (camera), grant it after
-  /// `answerAfter` seconds; the stream must be live 1.5 s later and the capture state must follow (on, then off).
-  func mediaCaptureCheck(_ h: any BrowserHandle, answerAfter: Double) async -> (ok: Bool, detail: String) {
+  /// `answerAfter` seconds (after `beforeAnswer`, when given); the stream must be live 1.5 s later and the capture
+  /// state must follow (on, then off).
+  func mediaCaptureCheck(_ h: any BrowserHandle, answerAfter: Double,
+                         beforeAnswer: (@MainActor () async -> Void)? = nil) async -> (ok: Bool, detail: String) {
     var seen: [String] = []
     harness.mediaHandler = { req in
       seen.append(req.kinds.map { "\($0)" }.sorted().joined(separator: "+"))
-      if answerAfter <= 0 {
+      if answerAfter <= 0 && beforeAnswer == nil {
         req.respond(allowed: req.kinds, remember: false)
       } else {
         Task { @MainActor in
-          try? await Task.sleep(nanoseconds: UInt64(answerAfter * 1_000_000_000))
+          await beforeAnswer?()
+          if answerAfter > 0 { try? await Task.sleep(nanoseconds: UInt64(answerAfter * 1_000_000_000)) }
           req.respond(allowed: req.kinds, remember: false)
         }
       }
@@ -2279,10 +2284,12 @@ extension SelfTestRunner {
         try? await Task.sleep(nanoseconds: 20_000_000)
       }
     }
-    let res = await eval(h, gumJS, gesture: true)
+    let raw = await eval(h, gumJS, gesture: true)
     watch.cancel()
     let off = await waitUntil(3) { !h.state.isCapturingCamera }
-    let ok = seen == ["camera"] && res == "\"ok:1/0/true\"" && cameraOn && off
+    // eval returns JSON ("ok:1\/0\/true" — JSON may escape '/'): decode before comparing.
+    let res = raw.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) as? String } ?? raw
+    let ok = seen == ["camera"] && res == "ok:1/0/true" && cameraOn && off
     return (ok, "request kinds=\(seen) answered after \(answerAfter) s → \(res ?? "nil"); capturing camera seen=\(cameraOn), off after stop=\(off)")
   }
 
@@ -2298,5 +2305,104 @@ extension SelfTestRunner {
     let res = await eval(h, "navigator.mediaDevices.getDisplayMedia({video: true}).then(s => { s.getTracks().forEach(t => t.stop()); return 'ok'; }, e => 'err:' + e.name)", gesture: true)
     let ok = seen.first?.contains("screenVideo") == true && res == "\"err:NotAllowedError\""
     return (ok, "request kinds=\(seen) → \(res ?? "nil")")
+  }
+}
+
+// MARK: gumloop — getUserMedia answered after a delay, repeated (the "Failed due to shutdown" AbortError)
+
+extension SelfTestRunner {
+  /// Chrome's "browser startup complete" (first visible tab loaded-idle, else a 3 min failsafe), seen through its
+  /// UMA histogram over the page's DevTools session. Chrome refreshes its macOS camera/microphone permission cache
+  /// right after it (a BEST_EFFORT task).
+  func chromeStartupComplete(_ h: any BrowserHandle) async -> Bool {
+    let (res, _) = await DewEngineBootstrap.devTools(h, method: "Browser.getHistogram",
+                                                       params: "{\"name\":\"Startup.BrowserStartupCompleteReason\"}")
+    return res != nil
+  }
+
+  var permissionReentrancyPatchApplied: Bool {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    return patches.contains { $0.contains("permission-subscription-reentrancy") }
+  }
+
+  /// Without Chromium patch 0003, the first camera (microphone) permission-status query after Chrome's macOS
+  /// media permission cache changed notifies observers re-entrantly; when that query is a new stream's permission
+  /// subscription, MediaStreamManager cancels the stream ("AbortError: Failed due to shutdown"). Checks that don't
+  /// test that race settle the cache first: wait for startup complete + the refresh, then one status query per type
+  /// takes the pending notification. Returns a detail string.
+  @discardableResult
+  func settleMediaPermissionCache(_ h: any BrowserHandle) async -> String {
+    let t0 = Date()
+    var complete = await chromeStartupComplete(h)
+    let wasComplete = complete
+    while !complete && Date().timeIntervalSince(t0) < 20 {
+      await sleepSeconds(0.25)
+      complete = await chromeStartupComplete(h)
+    }
+    if !wasComplete && complete { await sleepSeconds(1.5) }
+    let q = await eval(h, "Promise.all(['camera', 'microphone'].map(n => navigator.permissions.query({name: n}).then(s => s.state, e => 'err'))).then(a => a.join(','))")
+    return "startup complete=\(complete)\(wasComplete ? " (already)" : "") after \(Int(Date().timeIntervalSince(t0) * 1000)) ms, status query=\(q ?? "nil")"
+  }
+
+  /// SELFTEST_GUM_N (default 20) × each delay in SELFTEST_GUM_DELAYS (default "0,0.5,2,5" s): a fresh Dew tab on
+  /// popups.html, then getUserMedia (fake camera) answered after the delay. First, in a fresh app (gumloop run
+  /// alone), `gum-startup-race` forces the race: the first stream is answered once Chrome's startup completed and
+  /// its media permission cache refreshed; it passes only with patch 0003.
+  func suiteGumLoop() async {
+    let env = ProcessInfo.processInfo.environment
+    let n = Int(env["SELFTEST_GUM_N"] ?? "") ?? 20
+    let delays = (env["SELFTEST_GUM_DELAYS"] ?? "0,0.5,2,5").split(separator: ",").compactMap { Double($0) }
+    if let wait = Double(env["SELFTEST_GUM_WAIT"] ?? "") { await sleepSeconds(wait) }  // e.g. to attach a debugger
+    let patched = permissionReentrancyPatchApplied
+    notes.append("patch 0003-permission-subscription-reentrancy applied: \(patched)")
+
+    // The race (cold): the gUM request queries the camera status before the cache refresh; the answer comes after.
+    let cold = harness.newTab(url: fixture("popups.html?gum=cold"))
+    _ = await waitLoaded(cold.handle)
+    // Chrome's device status: always "allowed" with fake capture devices, else the build's macOS camera permission.
+    let fakeDevices = harness.options.passthroughSwitches["real-media"] == nil
+    let camera = DewEngineBootstrap.systemMediaPermissions()["camera"] ?? "?"
+    if await chromeStartupComplete(cold.handle) {
+      envBlocked("gum-startup-race", "Chrome startup already complete before the first getUserMedia (run gumloop alone in a fresh app)")
+    } else if !fakeDevices && camera != "authorized" {
+      envBlocked("gum-startup-race", "real devices and macOS camera permission for this build is \(camera): Chrome's cache refresh doesn't change the device status, no race")
+    } else {
+      var waited = "?"
+      let r = await mediaCaptureCheck(cold.handle, answerAfter: 0) {
+        let t0 = Date()
+        var complete = false
+        while !complete && Date().timeIntervalSince(t0) < 30 {
+          complete = await self.chromeStartupComplete(cold.handle)
+          if !complete { await sleepSeconds(0.1) }
+        }
+        await sleepSeconds(1.0)  // the cache refresh (BEST_EFFORT task) lands
+        // Control (SELFTEST_GUM_RACE_PROBE=1): a status query before answering takes the pending notification.
+        let probe = env["SELFTEST_GUM_RACE_PROBE"] == "1"
+          ? " after a status query (\(await self.eval(cold.handle, "navigator.permissions.query({name: 'camera'}).then(s => s.state)") ?? "nil"))" : ""
+        waited = "answered \(Int(Date().timeIntervalSince(t0) * 1000)) ms after the request (startup complete=\(complete))\(probe)"
+      }
+      check("gum-startup-race", r.ok, "\(waited); patch 0003 applied=\(patched); \(r.detail)")
+    }
+    cold.handle.close(force: true)
+    _ = await waitUntil(3) { self.harness.tabs.allSatisfy { $0.handle !== cold.handle } }
+
+    let warm = harness.newTab(url: fixture("popups.html?gum=settle"))
+    _ = await waitLoaded(warm.handle)
+    notes.append("settle: " + (await settleMediaPermissionCache(warm.handle)))
+    warm.handle.close(force: true)
+    _ = await waitUntil(3) { self.harness.tabs.allSatisfy { $0.handle !== warm.handle } }
+
+    for delay in delays {
+      var failures: [String] = []
+      for i in 0..<n {
+        let t = harness.newTab(url: fixture("popups.html?gum=\(i)"))
+        _ = await waitLoaded(t.handle)
+        let r = await mediaCaptureCheck(t.handle, answerAfter: delay)
+        if !r.ok { failures.append("#\(i): \(r.detail)") }
+        t.handle.close(force: true)
+        _ = await waitUntil(3) { self.harness.tabs.allSatisfy { $0.handle !== t.handle } }
+      }
+      check("gumloop-\(delay)s-\(n)x", failures.isEmpty, "\(n - failures.count)/\(n) ok" + (failures.isEmpty ? "" : " | " + failures.prefix(4).joined(separator: " || ")))
+    }
   }
 }
