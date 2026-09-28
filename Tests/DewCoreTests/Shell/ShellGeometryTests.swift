@@ -12,18 +12,18 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.sidebar, CGRect(x: 0, y: 48, width: 315, height: 852))
     XCTAssertEqual(g.topBarLeftSegmentWidth, 315)
     XCTAssertEqual(g.handle.minX, 1440 - 8 + 2, "handle lives in the right margin gutter when the split is closed")
-    XCTAssertEqual(g.cornerRadius, 8)
+    XCTAssertEqual(g.cornerRadius, 11, "16 pt window − 8 pt inset + 3 (choice)")
   }
 
-  func testCardCornersAreConcentricWithTheWindow() {
+  func testCardCornersFollowTheWindow() {
     // Apple's rule: inner radius = outer radius − inset. The cards sit 8 pt inside the window.
     func radius(window: CGFloat, edgeToEdge: Bool = false) -> CGFloat {
       ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, edgeToEdge: edgeToEdge,
                           windowCornerRadius: window)).cornerRadius
     }
-    XCTAssertEqual(radius(window: 16), 8, "macOS 26+ window (16 pt): 16 − 8")
-    XCTAssertEqual(radius(window: 26), 18, "a rounder window: the cards follow")
-    XCTAssertEqual(radius(window: 10), 8, "macOS 15 window (10 pt): the old r8 floor, not 2 pt")
+    XCTAssertEqual(radius(window: 16), 11, "macOS 26+ window (16 pt): 16 − 8, softened by 3 (choice)")
+    XCTAssertEqual(radius(window: 26), 21, "a rounder window: the cards follow")
+    XCTAssertEqual(radius(window: 10), 8, "macOS 15 window (10 pt): the old r8 floor, not 5 pt")
     XCTAssertEqual(radius(window: 16, edgeToEdge: true), 0, "full screen + focus mode: no margins, no radii")
     XCTAssertEqual(ShellGeometry.concentricRadius(outer: 20, inset: 8, minimum: 0), 12)
   }

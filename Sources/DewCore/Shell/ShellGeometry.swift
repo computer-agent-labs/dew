@@ -49,6 +49,9 @@ public struct ShellGeometry: Equatable, Sendable {
   public static let defaultWindowCornerRadius: CGFloat = 16
   /// Floor for the cards' radius: 8 pt, kept where the window's corner is small (10 pt before macOS 26).
   public static let minimumCornerRadius: CGFloat = 8
+  /// Added to the strictly concentric radius (choice, 2026-09-28: 16 − 8 = 8 pt read as too sharp next to the
+  /// window's 16 pt corner; 11 pt chosen from 8 / 11 / 14 mock-ups). The frame band thins slightly at the corner.
+  public static let cornerSoftening: CGFloat = 3
 
   /// Apple's concentric rule for a rounded shape nested in another: inner radius = outer radius − inset (the same
   /// curve), so the gap between the two stays even around the corner; `minimum` keeps small corners from vanishing.
@@ -85,8 +88,9 @@ public struct ShellGeometry: Equatable, Sendable {
     let w = input.windowSize.width, h = input.windowSize.height
     let m: CGFloat = input.edgeToEdge ? 0 : Self.margin
     margin = m
-    // Concentric with the window's corners (16 − 8 = 8 pt on macOS 26+; the r8 floor before).
-    cornerRadius = input.edgeToEdge ? 0 : Self.concentricRadius(outer: input.windowCornerRadius, inset: m)
+    // Concentric with the window's corners, softened (16 − 8 + 3 = 11 pt on macOS 26+; the r8 floor before).
+    cornerRadius = input.edgeToEdge ? 0 : max(Self.concentricRadius(outer: input.windowCornerRadius, inset: m, minimum: 0) + Self.cornerSoftening,
+                                              Self.minimumCornerRadius)
     let barH = Self.topBarHeight
     let contentTop: CGFloat = input.topBarDocked ? barH + input.topBarShift : m
     let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)
