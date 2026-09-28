@@ -54,7 +54,8 @@ public struct LegacyStoreLocator: Sendable {
 
   /// Apple binarycookies file of the user's default WebKit data store
   /// (`Documents/DataStores/<userId>/WebsiteData/cookies.cookies`). Parse it with
-  /// `LegacyCookieParser`. Private workspaces have no persisted cookies.
+  /// `BinaryCookiesReader`; `LegacyCookieImportPlan` maps the stores to profiles (docs/cookies.md). Private workspaces
+  /// have no persisted cookies.
   public static func defaultCookieFileURL(containerDataDirectory: URL, userID: UUID) -> URL {
     dataStoreDirectory(containerDataDirectory: containerDataDirectory, userID: userID)
       .appendingPathComponent("WebsiteData/cookies.cookies", isDirectory: false)

@@ -152,6 +152,21 @@ public enum DewEngineBootstrap {
     }
   }
 
+  /// Imports cookies against `scheme://host/path` instead of `ChromiumCookieRules.setURL`'s choice (tests of the
+  /// source scheme Chromium records).
+  @MainActor public static func importCookies(_ engine: any BrowserEngine, _ cookies: [CookieRecord], profile: ProfileKind, scheme: String) async -> Int {
+    guard let e = engine as? CEFBrowserEngine else { return 0 }
+    let (kind, id) = CEFBrowserEngine.coreProfile(profile)
+    let list = cookies.map { record -> DewCookie in
+      let c = CEFBrowserEngine.coreCookie(record)
+      c.sourceURL = URL(string: "\(scheme)://\(record.host)\(record.path.isEmpty ? "/" : record.path)")
+      return c
+    }
+    return await withCheckedContinuation { c in
+      e.core.importCookies(list, profile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+  }
+
   /// Test hook: Chrome's New Tab pages opened within `seconds` are dropped like Web Store post-install tabs.
   @MainActor public static func suppressPostInstallTabs(_ engine: any BrowserEngine, seconds: TimeInterval) {
     (engine as? CEFBrowserEngine)?.core.suppressPostInstallTabs(for: seconds)

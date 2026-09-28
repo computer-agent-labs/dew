@@ -68,6 +68,72 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    let (kind, id) = Self.coreProfile(profile)
+    let list = cookies.map(Self.coreCookie)
+    return await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in
+      core.importCookies(list, profile: kind, profileID: id) { n in c.resume(returning: n) }
+    }
+  }
+
+  func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+    let (kind, id) = Self.coreProfile(profile)
+    let list = await withCheckedContinuation { (c: CheckedContinuation<[DewCookie], Never>) in
+      core.allCookies(forProfile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+    return list.map(Self.cookieRecord)
+  }
+
+  func flushCookies(profile: ProfileKind) async {
+    let (kind, id) = Self.coreProfile(profile)
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      core.flushCookies(forProfile: kind, profileID: id) { c.resume() }
+    }
+  }
+
+  /// Model → engine (docs/cookies.md "Mapping"). Partition keys can't be passed to CEF (callers drop partitioned
+  /// cookies first, `ChromiumCookieRules.prepare`).
+  static func coreCookie(_ r: CookieRecord) -> DewCookie {
+    let c = DewCookie()
+    c.name = r.name
+    c.value = r.value
+    c.domain = r.domain
+    c.path = r.path.isEmpty ? "/" : r.path
+    c.secure = r.isSecure
+    c.httpOnly = r.isHTTPOnly
+    switch r.sameSite {
+    case .unspecified: c.sameSite = .unspecified
+    case .none: c.sameSite = .none
+    case .lax: c.sameSite = .lax
+    case .strict: c.sameSite = .strict
+    }
+    switch r.priority {
+    case .low: c.priority = .low
+    case .medium: c.priority = .medium
+    case .high: c.priority = .high
+    }
+    c.expires = r.expiresDate
+    c.creation = r.creationDate
+    c.lastAccess = r.lastAccessDate
+    c.sourceURL = ChromiumCookieRules.setURL(for: r)
+    return c
+  }
+
+  /// Engine → model. CEF reports no partition key: a partitioned cookie reads as unpartitioned (docs/cookies.md).
+  static func cookieRecord(_ c: DewCookie) -> CookieRecord {
+    let sameSite: CookieRecord.SameSite
+    switch c.sameSite {
+    case .none: sameSite = .none
+    case .lax: sameSite = .lax
+    case .strict: sameSite = .strict
+    default: sameSite = .unspecified
+    }
+    let priority: CookieRecord.Priority = c.priority == .low ? .low : c.priority == .high ? .high : .medium
+    return CookieRecord(domain: c.domain, name: c.name, path: c.path, value: c.value, isSecure: c.secure, isHTTPOnly: c.httpOnly,
+                        sameSite: sameSite, expiresDate: c.expires, creationDate: c.creation, lastAccessDate: c.lastAccess,
+                        priority: priority)
+  }
+
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     let (pk, id) = Self.coreProfile(profile)
     let setting: DewContentSetting

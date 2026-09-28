@@ -511,6 +511,15 @@ public struct UserScript: Sendable, Hashable {
   func clearBrowsingData(profile: ProfileKind, since: Date?) async
   /// Import cookies (SigmaOS / other browsers) into a profile.
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int
+  /// Stores engine-neutral cookies in a profile with every attribute the engine keeps and returns how many were
+  /// stored. Apply `ChromiumCookieRules.prepare` first. CEF keeps host-only vs domain, path, Secure, HttpOnly, SameSite
+  /// and expiry; creation / last-access time become the import time and priority becomes medium (docs/cookies.md).
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int
+  /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
+  /// (CHIPS) cookies without their partition key.
+  func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// Writes a profile's pending cookie changes to disk.
+  func flushCookies(profile: ProfileKind) async
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…).
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
   /// Delete an isolated profile's data on disk (workspace deleted).
