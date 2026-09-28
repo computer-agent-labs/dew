@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreGraphics
 import DewCore
 
 // Swift wrappers conforming Dew* request objects to the engine contract protocols.
@@ -132,6 +133,12 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
     if allowed.contains(.microphone) { k.insert(.microphone) }
     if allowed.contains(.screenVideo) { k.insert(.screenVideo) }
     if allowed.contains(.screenAudio) { k.insert(.screenAudio) }
+    if (k.contains(.screenVideo) || k.contains(.screenAudio)) && !Self.usesFakeDevices && !CGPreflightScreenCaptureAccess() {
+      // macOS hasn't allowed Dew to record the screen. Ask, like Chrome: the first time macOS shows its prompt
+      // ("Open System Settings") and lists Dew under Screen & System Audio Recording; a grant takes effect after the
+      // app is reopened. Without this Chromium's capture just fails with NotReadableError and nothing tells the user why.
+      _ = CGRequestScreenCaptureAccess()
+    }
     if Self.usesFakeDevices {
       // Automation: Chromium's fake audio capture still opens CoreAudio's input device, which blocks until macOS
       // microphone permission is decided for this build. Fail fast instead of hanging: the microphone is refused
