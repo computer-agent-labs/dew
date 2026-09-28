@@ -15,6 +15,19 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.cornerRadius, 8)
   }
 
+  func testCardCornersAreConcentricWithTheWindow() {
+    // Apple's rule: inner radius = outer radius − inset. The cards sit 8 pt inside the window.
+    func radius(window: CGFloat, edgeToEdge: Bool = false) -> CGFloat {
+      ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, edgeToEdge: edgeToEdge,
+                          windowCornerRadius: window)).cornerRadius
+    }
+    XCTAssertEqual(radius(window: 16), 8, "macOS 26+ window (16 pt): 16 − 8")
+    XCTAssertEqual(radius(window: 26), 18, "a rounder window: the cards follow")
+    XCTAssertEqual(radius(window: 10), 8, "macOS 15 window (10 pt): the old r8 floor, not 2 pt")
+    XCTAssertEqual(radius(window: 16, edgeToEdge: true), 0, "full screen + focus mode: no margins, no radii")
+    XCTAssertEqual(ShellGeometry.concentricRadius(outer: 20, inset: 8, minimum: 0), 12)
+  }
+
   func testFloatingHidden_B() {
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false))
     XCTAssertEqual(g.mainHole.minX, 8)

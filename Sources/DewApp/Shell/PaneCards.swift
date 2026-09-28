@@ -3,7 +3,8 @@ import DewCore
 import SwiftUI
 
 /// The main content card: the displayed page (browser view, error page, new-page wallpaper or mini-window
-/// placeholder) clipped to the rounded hole (r8 circular, 1 pt inset), 1 pt primary@5 % outline, typing ring.
+/// placeholder) clipped to the rounded hole (concentric with the window's corners, 1 pt inset), 1 pt primary@5 %
+/// outline, typing ring.
 struct PaneCard: View {
   enum Pane { case main, side }
   let pane: Pane
@@ -18,21 +19,23 @@ struct PaneCard: View {
     let inset: CGFloat = cornerRadius > 0 ? 1 : 0
     let clip = hole.insetBy(dx: inset, dy: inset)
     let contentInClip = CGRect(x: content.minX - clip.minX, y: content.minY - clip.minY, width: content.width - 2 * inset, height: content.height - 2 * inset)
+    // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
+    let contentRadius = max(0, cornerRadius - inset)
     ZStack(alignment: .topLeading) {
-      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: cornerRadius)
+      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius)
     }
     .frame(width: max(0, clip.width), height: max(0, clip.height), alignment: .topLeading)
-    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .circular))
+    .clipShape(RoundedRectangle(cornerRadius: contentRadius, style: WindowCorners.style))
     .overlay {
       let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab)
-      RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
         .inset(by: typing ? 1 : 0.5)
         .stroke(typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1)
         .shadow(color: typing ? palette.accent.opacity(0.12) : .clear, radius: 4)
         .allowsHitTesting(false)
     }
     .background {
-      RoundedRectangle(cornerRadius: cornerRadius, style: .circular)
+      RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
         .fill(Color(white: 0.1).opacity(0.03))
         .shadow(color: Color(white: 0.1).opacity(0.03), radius: 3, y: 1)
     }
@@ -85,7 +88,7 @@ struct SidePaneCard: View {
       }
       .frame(width: max(0, hole.width), height: max(0, hole.height))
       .background(palette.background)
-      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .circular))
+      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style))
       .offset(x: hole.minX, y: hole.minY)
     }
   }
@@ -189,7 +192,7 @@ final class BrowserContainerView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     layer?.masksToBounds = true
-    layer?.cornerCurve = .circular
+    layer?.cornerCurve = WindowCorners.layerCurve
   }
 
   @available(*, unavailable)

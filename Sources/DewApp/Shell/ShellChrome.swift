@@ -172,7 +172,7 @@ final class FadingDropTargetView: NSView {
     content.safeAreaRegions = []
     content.wantsLayer = true
     content.layer?.masksToBounds = true
-    content.layer?.cornerCurve = .circular
+    content.layer?.cornerCurve = WindowCorners.layerCurve
     content.autoresizingMask = [.width, .height]
     addSubview(content)
   }

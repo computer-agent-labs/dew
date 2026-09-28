@@ -127,6 +127,8 @@ public final class LayoutState {
 
   /// Pointer is over the (floating) sidebar.
   public var hoveringLeftPanel: Bool = false
+  /// The main window's corner radius (read from the window at launch; the page cards are concentric with it).
+  public var windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
 
   /// A popover anchored in the sidebar is open (keeps a floating sidebar open).
   public var showingLeftPanelPopover: Bool = false

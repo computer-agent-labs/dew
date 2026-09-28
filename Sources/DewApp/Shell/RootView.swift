@@ -90,12 +90,12 @@ struct RootView: View {
     // must not take clicks once the override key is released.
     if let env = app.commandSystem?.env {
       OverrideDimView(env: env, area: .main)
-        .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: WindowCorners.style))
         .placed(in: geo.mainHole)
         .allowsHitTesting(env.keyboard.overrideMode)
       if let sideHole = geo.sideHole {
         OverrideDimView(env: env, area: .side)
-          .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: .continuous))
+          .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: WindowCorners.style))
           .placed(in: sideHole)
           .allowsHitTesting(env.keyboard.overrideMode)
       }

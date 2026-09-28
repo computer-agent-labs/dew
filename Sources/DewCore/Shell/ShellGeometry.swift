@@ -29,20 +29,32 @@ public struct ShellGeometry: Equatable, Sendable {
     /// Full screen + focus mode: no margins, no radii.
     public var edgeToEdge: Bool
     public var topBarShift: CGFloat
+    /// The window's own corner radius (16 pt on macOS 26+, 10 pt before); the cards are concentric with it.
+    public var windowCornerRadius: CGFloat
 
     public init(windowSize: CGSize, sidebarWidth: CGFloat, sidebarDocked: Bool, sidebarVisible: Bool, topBarDocked: Bool = true,
                 topBarVisible: Bool = true, rightPanelWidth: CGFloat = 0, rightPanelOverlay: Bool = false, edgeToEdge: Bool = false,
-                topBarShift: CGFloat = 0) {
+                topBarShift: CGFloat = 0, windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius) {
       self.windowSize = windowSize; self.sidebarWidth = sidebarWidth; self.sidebarDocked = sidebarDocked
       self.sidebarVisible = sidebarVisible; self.topBarDocked = topBarDocked; self.topBarVisible = topBarVisible
       self.rightPanelWidth = rightPanelWidth; self.rightPanelOverlay = rightPanelOverlay; self.edgeToEdge = edgeToEdge
-      self.topBarShift = topBarShift
+      self.topBarShift = topBarShift; self.windowCornerRadius = windowCornerRadius
     }
   }
 
   public static let topBarHeight: CGFloat = 48
   public static let margin: CGFloat = 8
   public static let handleColumn: CGFloat = 8
+  /// macOS 26+ window corner radius (the app reads the real one, `WindowCorners`).
+  public static let defaultWindowCornerRadius: CGFloat = 16
+  /// Floor for the cards' radius: 8 pt, kept where the window's corner is small (10 pt before macOS 26).
+  public static let minimumCornerRadius: CGFloat = 8
+
+  /// Apple's concentric rule for a rounded shape nested in another: inner radius = outer radius − inset (the same
+  /// curve), so the gap between the two stays even around the corner; `minimum` keeps small corners from vanishing.
+  public static func concentricRadius(outer: CGFloat, inset: CGFloat, minimum: CGFloat = minimumCornerRadius) -> CGFloat {
+    max(outer - inset, minimum)
+  }
 
   public var input: Input
   public var margin: CGFloat
@@ -73,7 +85,8 @@ public struct ShellGeometry: Equatable, Sendable {
     let w = input.windowSize.width, h = input.windowSize.height
     let m: CGFloat = input.edgeToEdge ? 0 : Self.margin
     margin = m
-    cornerRadius = input.edgeToEdge ? 0 : 8
+    // Concentric with the window's corners (16 − 8 = 8 pt on macOS 26+; the r8 floor before).
+    cornerRadius = input.edgeToEdge ? 0 : Self.concentricRadius(outer: input.windowCornerRadius, inset: m)
     let barH = Self.topBarHeight
     let contentTop: CGFloat = input.topBarDocked ? barH + input.topBarShift : m
     let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)
@@ -133,6 +146,7 @@ extension ShellGeometry.Input {
               rightPanelWidth: rightPanelWidth,
               rightPanelOverlay: rightPanelOverlay,
               edgeToEdge: edgeToEdge,
-              topBarShift: layout.shiftTopBarAmount(hasNotch: hasNotch))
+              topBarShift: layout.shiftTopBarAmount(hasNotch: hasNotch),
+              windowCornerRadius: layout.windowCornerRadius)
   }
 }
