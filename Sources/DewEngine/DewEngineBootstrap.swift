@@ -97,6 +97,18 @@ public enum DewEngineBootstrap {
     return d
   }
 
+  /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
+  @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
+    guard let e = engine as? CEFBrowserEngine else { return nil }
+    return await e.extensionsController.extensions(inIsolatedProfile: profileID)
+  }
+
+  /// Last extension-sync report per isolated profile id and the number of finished syncs (tests).
+  @MainActor public static func isolatedExtensionSyncState(_ engine: any BrowserEngine) -> (reports: [String: [String]], count: Int) {
+    guard let e = engine as? CEFBrowserEngine else { return ([:], 0) }
+    return (e.extensionsController.isolatedSyncReports, e.extensionsController.isolatedSyncCount)
+  }
+
   /// Per-browser diagnostics (reparent state, ghost frame/visibility/key, reattach count).
   @MainActor public static func diagnostics(_ handle: any BrowserHandle) -> [String: Any] {
     (handle as? CEFBrowserHandle)?.core.debugInfo() ?? [:]

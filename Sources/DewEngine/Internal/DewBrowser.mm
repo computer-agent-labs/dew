@@ -2878,33 +2878,44 @@ static NSString* DewAXString(id node, NSString* attribute);
     }
   }
   NSString* iconString = [d[@"icon"] isKindOfClass:NSString.class] ? d[@"icon"] : @"";
+  NSString* manifest = [d[@"manifest"] isKindOfClass:NSString.class] ? d[@"manifest"] : nil;
   __weak DewBrowser* weakSelf = self;
+  void (^respond)(BOOL) = ^(BOOL install) {
+    DewBrowser* s2 = weakSelf;
+    if (!s2 || s2->_closed) {
+      return;
+    }
+    if (install) {
+      [s2 acceptChromeDialogWithin:20];
+      [s2->_engine suppressPostInstallTabsFor:60];
+      // Approved in a workspace with separate cookies: the shared profile (the source for every profile) gets it
+      // too, so Dew lists it and the extension sync applies its workspace scope.
+      if (s2->_profileKind == DewProfileKindIsolated && !s2->_autoApproveStoreInstalls && manifest.length) {
+        [s2->_engine mirrorWebStoreInstallToSharedProfile:identifier manifest:manifest name:name];
+      }
+    }
+    NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,
+                                                   install ? @"true" : @"false"];
+    [s2 evaluateJavaScript:script
+               userGesture:YES
+                completion:^(NSString*, NSString*){
+                }];
+  };
+  if (_autoApproveStoreInstalls) {
+    // Engine-internal store page (extension sync): no Dew prompt, the app already chose these extensions.
+    respond(YES);
+    return;
+  }
   void (^deliver)(NSData*) = ^(NSData* icon) {
     DewBrowser* s = weakSelf;
     if (!s || s->_closed) {
       return;
     }
-    DewExtensionInstallRequest* request = [[DewExtensionInstallRequest alloc]
-        initWithID:identifier
-              name:name
-              icon:icon
-       permissions:permissions
-           handler:^(BOOL install) {
-             DewBrowser* s2 = weakSelf;
-             if (!s2 || s2->_closed) {
-               return;
-             }
-             if (install) {
-               [s2 acceptChromeDialogWithin:20];
-               [s2->_engine suppressPostInstallTabsFor:60];
-             }
-             NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,
-                                                            install ? @"true" : @"false"];
-             [s2 evaluateJavaScript:script
-                        userGesture:YES
-                         completion:^(NSString*, NSString*){
-                         }];
-           }];
+    DewExtensionInstallRequest* request = [[DewExtensionInstallRequest alloc] initWithID:identifier
+                                                                                  name:name
+                                                                                  icon:icon
+                                                                           permissions:permissions
+                                                                               handler:respond];
     [s->_engine.delegate engine:s->_engine extensionInstallRequest:request];
   };
   NSData* inlineIcon = nil;
@@ -2940,7 +2951,10 @@ static NSData* DewPNGData(NSData* data) {
 // the internal management page) — a Views dialog window. Dew already asked the user, so the engine keeps that dialog invisible and
 // presses its accept button (the button is enabled by Chrome only while the dialog widget is active, after a short
 // delay). If that doesn't work within the budget the dialog is made visible so the user can answer it.
+NSInteger DewActiveDialogAcceptors = 0;
+
 - (void)acceptChromeDialogWithin:(NSTimeInterval)budget {
+  DewActiveDialogAcceptors++;
   NSMutableSet<NSValue*>* known = [NSMutableSet set];
   for (NSWindow* w in NSApp.windows) {
     [known addObject:[NSValue valueWithNonretainedObject:w]];
@@ -2968,6 +2982,9 @@ static NSData* DewPNGData(NSData* data) {
     DewBrowser* s = weakSelf;
     if (s) {
       s->_lastInstallDialogResult = accepted ? @"accepted" : (dialog ? @"shown-to-user" : @"no-dialog");
+    }
+    if (tick) {
+      DewActiveDialogAcceptors = MAX(0, DewActiveDialogAcceptors - 1);
     }
     tick = nil;
   };

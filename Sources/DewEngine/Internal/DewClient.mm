@@ -681,8 +681,7 @@ bool Client::OnBeforeDownload(CefRefPtr<CefBrowser> browser,
                               CefRefPtr<CefDownloadItem> download_item,
                               const CefString& suggested_name,
                               CefRefPtr<CefBeforeDownloadCallback> callback) {
-  [[DewEngineCore current] handleDownloadBefore:browser item:download_item suggested:suggested_name callback:callback];
-  return true;
+  return [[DewEngineCore current] handleDownloadBefore:browser item:download_item suggested:suggested_name callback:callback];
 }
 
 void Client::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,

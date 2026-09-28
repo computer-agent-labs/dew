@@ -16,6 +16,9 @@ NS_SWIFT_UI_ACTOR
 - (void)engine:(DewEngineCore*)engine didCreateUnparentedBrowser:(DewBrowser*)browser disposition:(DewDisposition)disposition;
 - (void)engineExtensionsDidChange:(DewEngineCore*)engine;
 - (void)engine:(DewEngineCore*)engine extensionInstallRequest:(DewExtensionInstallRequest*)request;
+@optional
+/// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
+- (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -115,6 +118,20 @@ NS_SWIFT_UI_ACTOR
 
 /// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently.
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
+
+// MARK: Extensions in isolated profiles (workspaces with separate cookies)
+/// Isolated profiles whose Chromium profile has loaded (ProfileKind.isolated ids).
+@property(nonatomic, readonly, copy) NSArray<NSString*>* loadedIsolatedProfileIDs;
+/// Makes an isolated profile's extensions follow the shared profile (the source): installs the shared extensions in
+/// `activeIDs` it lacks (Web Store ones through webstorePrivate on the store in that profile, unpacked ones from
+/// their directory), enables `activeIDs`, disables the other shared ones and uninstalls extensions the shared
+/// profile no longer has. Serialized with other syncs; `report` lists what happened (one line per action).
+- (void)syncExtensionsOfIsolatedProfile:(NSString*)profileID
+                              activeIDs:(NSSet<NSString*>*)activeIDs
+                             completion:(void (^)(NSArray<NSString*>* report))completion;
+/// Extensions installed in an isolated profile (diagnostics / tests); nil + error if its management page failed.
+- (void)extensionsOfIsolatedProfile:(NSString*)profileID
+                         completion:(void (^)(NSArray<DewExtensionInfo*>* _Nullable list, NSString* _Nullable error))completion;
 
 // MARK: Diagnostics
 - (NSDictionary<NSString*, id>*)debugInfo;
