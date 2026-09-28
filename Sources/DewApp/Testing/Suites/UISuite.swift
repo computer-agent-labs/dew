@@ -475,6 +475,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Toasts take hover and clicks (UIToastTests.swift)
       addToastTests(s)
+
+      // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
+      addSidebarHoverTests(s)
     }
   }
 

@@ -21,6 +21,7 @@ struct TabRowView: View {
   @State private var isHovered = false
   @State private var isLongHovered = false
   @State private var hoveringLeftHalf = false
+  @State private var pillWidth: CGFloat = 0
   @State private var longHoverTitle = false
   @State private var hoveringDone = false
   @State private var hoverTask: Task<Void, Never>?
@@ -151,21 +152,20 @@ struct TabRowView: View {
       .padding(.vertical, tabPadding - (isSubTab ? 0.5 : 0))
     }
     .frame(height: Metrics.tabPillHeight)
+    // Hover is tracked on the pill itself, not on a layer behind its content: SwiftUI gives hover to the frontmost
+    // view under the pointer, so a zone behind the favicon / title / buttons saw the pointer leave as soon as it
+    // reached them (no tint, no ⋯ / lock / ✓, no select box). A view's own hover isn't blocked by its descendants.
+    .contentShape(Rectangle())
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = $0 }
+    .onContinuousHover(coordinateSpace: .local) { phase in hoverChanged(phase) }
     .padding(.vertical, 2)
     .contentShape(Rectangle())
   }
 
-  // MARK: Background (TabRowBackground.swift) — hover zones + progress pill
+  // MARK: Background (TabRowBackground.swift) — progress pill
 
   private var background: some View {
     GeometryReader { proxy in
-      HStack(spacing: 0) {
-        Color.clear.contentShape(Rectangle()).onHover { hoveringLeftHalf = $0 && !app.sidebar.isDragging }
-        Color.clear
-        Color.clear
-      }
-      .contentShape(Rectangle())
-      .onHover { inside in inside && !app.sidebar.isDragging ? beginHover() : endHover() }
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
         .fill(tabColor(opaqueAccent: false))
         .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNewPage ? tab.liveState.loadState.progress : 1))
@@ -177,6 +177,19 @@ struct TabRowView: View {
 
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.
   static func acceleratedGrowth(_ x: CGFloat) -> CGFloat { (x * x + 0.3) / 1.3 }
+
+  /// Old hover zones (TabRowBackground.swift): the whole pill is the row's hover; its left third (the first of three
+  /// equal columns) is the select-box zone.
+  private func hoverChanged(_ phase: HoverPhase) {
+    switch phase {
+    case .active(let point) where !app.sidebar.isDragging:
+      beginHover()
+      let leftThird = point.x < pillWidth / 3
+      if hoveringLeftHalf != leftThird { hoveringLeftHalf = leftThird }
+    case .active, .ended:
+      if isHovered || hoveringLeftHalf { endHover() }
+    }
+  }
 
   private func beginHover() {
     guard !isHovered else { return }
