@@ -2000,3 +2000,187 @@ extension SelfTestRunner {
   })()
   """
 }
+
+// MARK: flicker — page open / tab switch / resize in a Dew-like SwiftUI host, sampled every run-loop turn
+
+/// Samples a browser's view geometry on every main run-loop turn (observer, common modes): the page's
+/// RenderWidgetHostViewCocoa must fill its WebContentsViewCocoa, which must fill the host view, once the ghost is on
+/// screen. Also samples in-process window captures (~16 ms) for the fill.html colour layout.
+@MainActor final class PageFlickerSampler {
+  let handle: any BrowserHandle
+  let window: NSWindow
+  let t0 = Date()
+  let captureFor: TimeInterval
+  let pagePoint: (CGFloat, CGFloat) -> NSPoint
+  private var observer: CFRunLoopObserver?
+  private var timer: Timer?
+  private(set) var turns = 0
+  private(set) var displayedMs: Double?
+  private(set) var wrongBeforeDisplay = 0
+  private(set) var wrongAfterDisplay: [String] = []
+  private(set) var captures = 0
+  private(set) var firstPaintMs: Double?
+  private(set) var badCaptures: [String] = []
+  init(handle: any BrowserHandle, window: NSWindow, captureFor: TimeInterval, pagePoint: @escaping (CGFloat, CGFloat) -> NSPoint) {
+    self.handle = handle; self.window = window; self.captureFor = captureFor; self.pagePoint = pagePoint
+  }
+  var ms: Double { Date().timeIntervalSince(t0) * 1000 }
+
+  func start() {
+    let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue |
+                                                 CFRunLoopActivity.beforeTimers.rawValue, true, 0) { _, _ in
+      MainActor.assumeIsolated { self.sampleFrames() }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+    observer = o
+    let t = Timer(timeInterval: 0.016, repeats: true) { _ in MainActor.assumeIsolated { self.sampleCapture() } }
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+  }
+
+  func stop() {
+    if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    observer = nil
+    timer?.invalidate()
+    timer = nil
+  }
+
+  private func find(_ root: NSView, _ cls: String) -> NSView? {
+    for v in root.subviews {
+      if NSStringFromClass(type(of: v)) == cls { return v }
+      if let f = find(v, cls) { return f }
+    }
+    return nil
+  }
+
+  private func sampleFrames() {
+    turns += 1
+    let host = handle.view
+    if displayedMs == nil, (DewEngineBootstrap.diagnostics(handle)["ghostWindowVisible"] as? Bool) == true, host.window != nil {
+      displayedMs = ms
+    }
+    guard let wcv = find(host, "WebContentsViewCocoa"), let rwhv = find(wcv, "RenderWidgetHostViewCocoa") else { return }
+    let wrongRWHV = !NSEqualRects(rwhv.frame, wcv.bounds)
+    let wrongWCV = abs(wcv.bounds.width - host.bounds.width) > 0.5 || abs(wcv.bounds.height - host.bounds.height) > 0.5
+    guard wrongRWHV || wrongWCV else { return }
+    if displayedMs == nil {
+      wrongBeforeDisplay += 1
+    } else if wrongAfterDisplay.count < 20 {
+      wrongAfterDisplay.append(String(format: "+%.0f ms rwhv=%@ wcv=%@ host=%@", ms, NSStringFromRect(rwhv.frame), NSStringFromRect(wcv.frame),
+                                      NSStringFromSize(host.bounds.size)))
+    }
+  }
+
+  private func sampleCapture() {
+    guard ms <= captureFor * 1000, let img = WindowCapture.capture(window) else { return }
+    captures += 1
+    let v = handle.view.bounds.size
+    func px(_ x: CGFloat, _ y: CGFloat) -> NSColor? { WindowCapture.pixel(img, in: window, at: pagePoint(x, y)) }
+    func rgb(_ c: NSColor?) -> String { guard let c else { return "nil" }; return String(format: "%.2f,%.2f,%.2f", c.redComponent, c.greenComponent, c.blueComponent) }
+    let top = px(40, 30), mid = px(v.width / 2, v.height / 2), br = px(v.width - 40, v.height - 40), bl = px(40, v.height - 40)
+    let blue = { (c: NSColor?) -> Bool in guard let c else { return false }; return c.blueComponent > c.redComponent + 0.3 && c.blueComponent > c.greenComponent + 0.2 }
+    let green = { (c: NSColor?) -> Bool in guard let c else { return false }; return c.greenComponent > c.redComponent + 0.25 && c.greenComponent > c.blueComponent + 0.12 }
+    let red = { (c: NSColor?) -> Bool in guard let c else { return false }; return c.redComponent > c.greenComponent + 0.35 && c.redComponent > c.blueComponent + 0.35 }
+    let yellow = { (c: NSColor?) -> Bool in guard let c else { return false }; return c.redComponent > 0.55 && c.greenComponent > 0.45 && c.blueComponent < 0.35 }
+    let painted = blue(top) && green(mid) && red(br) && yellow(bl)
+    if painted {
+      if firstPaintMs == nil { firstPaintMs = ms }
+    } else if firstPaintMs != nil, badCaptures.count < 12 {
+      badCaptures.append(String(format: "+%.0f ms top=%@ mid=%@ br=%@ bl=%@", ms, rgb(top), rgb(mid), rgb(br), rgb(bl)))
+    }
+  }
+}
+
+extension SelfTestRunner {
+  /// Pages flickering as they open. Dew-like hosting (SwiftUI NSHostingView, 1500×1100
+  /// window): N page opens (SELFTEST_FLICKER_N, default 5), a tab switch back to a hidden page and window resizes. Per
+  /// page: geometry every run-loop turn from creation to +2 s, window captures every ~16 ms for 1.6 s (covers the
+  /// engine's page-top colour samples at +0.25 / +1.2 s after load), the viewport sizes the page saw, and the engine's
+  /// content-fill corrections (must stay 0).
+  func suiteFlicker() async {
+    let n = Int(ProcessInfo.processInfo.environment["SELFTEST_FLICKER_N"] ?? "") ?? 5
+    let w = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 1500, height: 1100), styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                     backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    w.title = "Self-test flicker host"
+    var pages: [(handle: any BrowserHandle, hosting: NSView)] = []
+    let probe = HarnessProbeDelegate()
+    func observe(_ label: String, _ h: any BrowserHandle, seconds: Double, action: () async -> Void) async -> (ok: Bool, detail: String) {
+      let before = (DewEngineBootstrap.diagnostics(h)["fillCorrections"] as? Int) ?? 0
+      let s = PageFlickerSampler(handle: h, window: w, captureFor: min(seconds, 1.6)) { x, y in self.windowPoint(h, x: x, y: y) }
+      s.start()
+      await action()
+      let end = Date().addingTimeInterval(seconds)
+      while Date() < end { await sleepSeconds(0.05) }
+      s.stop()
+      let corrections = ((DewEngineBootstrap.diagnostics(h)["fillCorrections"] as? Int) ?? 0) - before
+      let v = h.view.bounds.size
+      let sizes = await eval(h, "JSON.stringify(window.sizes || [])") ?? "nil"
+      let ok = s.displayedMs != nil && s.wrongAfterDisplay.isEmpty && s.firstPaintMs != nil && s.badCaptures.isEmpty && corrections == 0
+      let detail = "displayed +\(Int(s.displayedMs ?? -1)) ms, first painted capture +\(Int(s.firstPaintMs ?? -1)) ms; \(s.turns) run-loop turns: "
+        + "\(s.wrongAfterDisplay.count) wrong after display (\(s.wrongBeforeDisplay) before); \(s.captures) captures: \(s.badCaptures.count) bad after first paint; "
+        + "corrections \(corrections); page sizes \(sizes.prefix(160)) view \(Int(v.width))x\(Int(v.height))"
+        + (s.wrongAfterDisplay.isEmpty ? "" : " | frames: " + s.wrongAfterDisplay.prefix(3).joined(separator: "; "))
+        + (s.badCaptures.isEmpty ? "" : " | captures: " + s.badCaptures.prefix(3).joined(separator: "; "))
+      progress("flicker \(label): \(detail)")
+      return (ok, detail)
+    }
+    // Page opens.
+    for i in 0..<n {
+      let h = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
+      h.delegate = probe
+      let hosting = NSHostingView(rootView: SelfTestHostedBrowser(view: h.view))
+      let r = await observe("open-\(i)", h, seconds: 2.0) {
+        if let last = pages.last { last.handle.setVisible(false) }
+        w.contentView = hosting
+        if i == 0 { w.makeKeyAndOrderFront(nil) }
+        h.setVisible(true)
+        h.activate()
+        h.load(fixture("fill.html?p=\(i)"))
+      }
+      check("flicker-page-open-\(i)", r.ok, r.detail)
+      pages.append((h, hosting))
+    }
+    // Tab switch back to the first (hidden) page.
+    if pages.count >= 2, let first = pages.first, let last = pages.last {
+      let r = await observe("tab-switch", first.handle, seconds: 1.6) {
+        last.handle.setVisible(false)
+        w.contentView = first.hosting
+        first.handle.setVisible(true)
+        first.handle.activate()
+      }
+      check("flicker-tab-switch", r.ok, r.detail)
+      // Window resizes (programmatic, 3 sizes 0.4 s apart): geometry must never be wrong for more than a turn, and
+      // the page ends at the host's size.
+      let h = first.handle
+      let before = (DewEngineBootstrap.diagnostics(h)["fillCorrections"] as? Int) ?? 0
+      let s = PageFlickerSampler(handle: h, window: w, captureFor: 0) { x, y in self.windowPoint(h, x: x, y: y) }
+      s.start()
+      var steps: [String] = []
+      for size in [NSSize(width: 1200, height: 900), NSSize(width: 1600, height: 1000), NSSize(width: 1500, height: 1100)] {
+        w.setContentSize(size)
+        // SwiftUI lays the host view out in a later pass: wait for it to take the new size first.
+        _ = await waitUntil(2) { abs(h.view.bounds.width - size.width) < 1 && abs(h.view.bounds.height - (w.contentView?.bounds.height ?? 0)) < 3 }
+        let v = h.view.bounds.size
+        let want = "\(Int(v.width))x\(Int(v.height))"
+        let reached = await evalWait(h, "innerWidth + 'x' + innerHeight", equals: "\"\(want)\"", timeout: 3)
+        steps.append("\(want)→page \(reached ?? "nil")")
+        await sleepSeconds(0.4)
+      }
+      s.stop()
+      let corrections = ((DewEngineBootstrap.diagnostics(h)["fillCorrections"] as? Int) ?? 0) - before
+      let finalOK = steps.allSatisfy { step in
+        let parts = step.components(separatedBy: "→page ")
+        return parts.count == 2 && parts[1] == "\"\(parts[0])\""
+      }
+      check("flicker-window-resize", finalOK && s.wrongAfterDisplay.count <= 3 && corrections == 0,
+            "\(steps.joined(separator: ", ")); \(s.turns) turns, \(s.wrongAfterDisplay.count) wrong (≤ 3 allowed: the resize turn itself); corrections \(corrections)"
+            + (s.wrongAfterDisplay.isEmpty ? "" : " | " + s.wrongAfterDisplay.prefix(3).joined(separator: "; ")))
+    }
+    for p in pages { p.handle.close(force: true) }
+    w.orderOut(nil)
+    w.close()
+    _ = probe
+    harness.window.makeKeyAndOrderFront(nil)
+  }
+}
