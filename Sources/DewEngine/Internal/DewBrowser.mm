@@ -12,6 +12,7 @@
 // view's screen rect (so Chromium's own bubbles, select popups and window.screenX are positioned correctly).
 // While hidden it is ordered out, which suspends its compositor.
 #import "DewInternal.h"
+#import <ImageIO/ImageIO.h>
 #import "DewClient.h"
 
 #import <objc/message.h>
@@ -2264,9 +2265,13 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 // MARK: Page top colour ("Magic" theme)
 
-// Samples the top 4 CSS pixels of the rendered page via CDP Page.captureScreenshot (a GPU readback of a
-// tiny strip, ~1-3 ms) and reports the dominant colour if the strip is (nearly) uniform, like WebKit's
-// _sampledPageTopColor (min height 2, max difference 5). Falls back to the page's computed background.
+// Samples the top 4 CSS pixels of the rendered page via CDP Page.captureScreenshot and reports the dominant colour if
+// the strip is (nearly) uniform, like WebKit's _sampledPageTopColor (min height 2, max difference 5). Falls back to
+// the page's computed background.
+// No `clip`: with a clip, Chromium's PageHandler resizes the page's view to clip × scale for the capture
+// (RenderWidgetHostView::SetSize — the page saw a W/2 × 2 viewport, relaid out and flickered on every page open and
+// tab switch, and our content-fill "corrected" the RWHV frame mid-capture: the F18 "corrections"). The whole surface
+// is captured instead (fast PNG) and the strip is cropped and analysed off the main thread.
 - (void)scheduleTopColorSample:(double)delay {
   __weak DewBrowser* weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2283,10 +2288,10 @@ static NSColor* ParseCSSColor(NSString* s) {
     return;
   }
   _topSampleInFlight = YES;  // one screenshot at a time per browser
-  NSSize size = _hostView.bounds.size;
-  NSString* params = [NSString
-      stringWithFormat:@"{\"format\":\"png\",\"fromSurface\":%@,\"clip\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":4,\"scale\":0.5}}",
-                       fromSurface ? @"true" : @"false", (int)MAX(8, size.width)];
+  NSString* params = [NSString stringWithFormat:@"{\"format\":\"png\",\"optimizeForSpeed\":true,\"fromSurface\":%@}",
+                                                fromSurface ? @"true" : @"false"];
+  NSColorSpace* screenSpace = (_hostView.window.screen ?: NSScreen.mainScreen).colorSpace;
+  const CGFloat pageHeight = MAX(1, _hostView.bounds.size.height);
   __weak DewBrowser* weakSelf = self;
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
@@ -2298,29 +2303,65 @@ static NSColor* ParseCSSColor(NSString* s) {
                      if (!s || !json) {
                        return;
                      }
-                     NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                       options:0
-                                                                         error:nil];
-                     NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
-                     NSBitmapImageRep* rep = png.length ? [NSBitmapImageRep imageRepWithData:png] : nil;
-                     NSColor* c = [DewBrowser dominantColorIn:rep];
-                     if (!c && rep) {
-                       return;  // surface not painted yet: keep the previous value; a later sample retries
-                     }
-                     if (![c isEqual:s->_pageTopColor]) {
-                       s->_pageTopColor = c;
-                       [s notify:DewStateFieldColors];
-                     }
+                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                       NSColor* c = nil;
+                       const BOOL decoded = [DewBrowser topStripColorFromScreenshotJSON:json
+                                                                            pageHeight:pageHeight
+                                                                           screenSpace:screenSpace
+                                                                                 color:&c];
+                       dispatch_async(dispatch_get_main_queue(), ^{
+                         DewBrowser* s2 = weakSelf;
+                         if (!s2 || s2->_closed || (!c && decoded)) {
+                           return;  // surface not painted yet: keep the previous value; a later sample retries
+                         }
+                         if (![c isEqual:s2->_pageTopColor]) {
+                           s2->_pageTopColor = c;
+                           [s2 notify:DewStateFieldColors];
+                         }
+                       });
+                     });
                    }];
 }
 
-+ (NSColor*)dominantColorIn:(NSBitmapImageRep*)rep {
+// Background queue: decodes a full-surface CDP screenshot and returns the dominant colour of its top 4 CSS pixels.
+// Returns NO if there was no image.
++ (BOOL)topStripColorFromScreenshotJSON:(NSString*)json
+                             pageHeight:(CGFloat)pageHeight
+                            screenSpace:(NSColorSpace*)screenSpace
+                                  color:(NSColor**)color {
+  *color = nil;
+  NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
+  if (!png.length) {
+    return NO;
+  }
+  CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)png, nullptr);
+  CGImageRef full = src ? CGImageSourceCreateImageAtIndex(src, 0, nullptr) : nullptr;
+  if (src) {
+    CFRelease(src);
+  }
+  if (!full) {
+    return NO;
+  }
+  const size_t w = CGImageGetWidth(full), h = CGImageGetHeight(full);
+  const size_t rows = MAX((size_t)2, (size_t)ceil(4.0 * (double)h / pageHeight));  // 4 CSS px at the surface's scale
+  CGImageRef strip = CGImageCreateWithImageInRect(full, CGRectMake(0, 0, w, MIN(rows, h)));
+  CGImageRelease(full);
+  if (!strip) {
+    return NO;
+  }
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:strip];
+  CGImageRelease(strip);
+  *color = [DewBrowser dominantColorIn:rep screenSpace:screenSpace];
+  return YES;
+}
+
++ (NSColor*)dominantColorIn:(NSBitmapImageRep*)rep screenSpace:(NSColorSpace*)screenSpace {
   if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
     return nil;
   }
   // CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: #ffcc00 read
   // raw as (249, 207, 69). Tag it with the screen's space, then sample in sRGB (CSS colours / Dew themes).
-  NSColorSpace* screenSpace = NSScreen.mainScreen.colorSpace;
   if (screenSpace && ![screenSpace isEqual:NSColorSpace.sRGBColorSpace]) {
     if (NSBitmapImageRep* tagged = [rep bitmapImageRepByRetaggingWithColorSpace:screenSpace]) {
       rep = tagged;
