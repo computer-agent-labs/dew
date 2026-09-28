@@ -303,6 +303,52 @@ NSString* SafeProfileDirName(NSString* identifier) {
 
 static DewEngineCore* g_engine = nil;
 
+// MARK: - Cookie conversion helpers
+
+namespace {
+// CefBaseTime: microseconds since 1601-01-01 UTC. 0 == null.
+CefBaseTime DewCookieTime(NSDate* date) {
+  CefBaseTime t;
+  t.val = (int64_t)llround((date.timeIntervalSince1970 + 11644473600.0) * 1000000.0);
+  return t;
+}
+
+NSDate* DewCookieDate(const CefBaseTime& t) {
+  return t.val == 0 ? nil : [NSDate dateWithTimeIntervalSince1970:(double)t.val / 1000000.0 - 11644473600.0];
+}
+
+DewCookie* DewCookieFromCef(const CefCookie& cookie) {
+  DewCookie* c = [[DewCookie alloc] init];
+  c.name = dew::ToNS(CefString(&cookie.name));
+  c.value = dew::ToNS(CefString(&cookie.value));
+  c.domain = dew::ToNS(CefString(&cookie.domain));
+  c.path = dew::ToNS(CefString(&cookie.path));
+  c.secure = cookie.secure != 0;
+  c.httpOnly = cookie.httponly != 0;
+  switch (cookie.same_site) {
+    case CEF_COOKIE_SAME_SITE_NO_RESTRICTION:
+      c.sameSite = DewCookieSameSiteNone;
+      break;
+    case CEF_COOKIE_SAME_SITE_LAX_MODE:
+      c.sameSite = DewCookieSameSiteLax;
+      break;
+    case CEF_COOKIE_SAME_SITE_STRICT_MODE:
+      c.sameSite = DewCookieSameSiteStrict;
+      break;
+    default:
+      c.sameSite = DewCookieSameSiteUnspecified;
+      break;
+  }
+  c.priority = cookie.priority == CEF_COOKIE_PRIORITY_LOW    ? DewCookiePriorityLow
+               : cookie.priority == CEF_COOKIE_PRIORITY_HIGH ? DewCookiePriorityHigh
+                                                             : DewCookiePriorityMedium;
+  c.expires = cookie.has_expires ? DewCookieDate(cookie.expires) : nil;
+  c.creation = DewCookieDate(cookie.creation);
+  c.lastAccess = DewCookieDate(cookie.last_access);
+  return c;
+}
+}  // namespace
+
 @implementation DewEngineCore {
   DewEngineSettings* _settings;
   CefRefPtr<dew::App> _app;
@@ -745,6 +791,31 @@ static NSString* const kWebStoreInterceptScript =
            profile:(DewProfileKind)kind
          profileID:(NSString*)profileID
         completion:(void (^)(NSInteger))completion {
+  NSMutableArray<DewCookie*>* list = [NSMutableArray arrayWithCapacity:cookies.count];
+  for (NSHTTPCookie* c in cookies) {
+    DewCookie* cookie = [[DewCookie alloc] init];
+    cookie.name = c.name;
+    cookie.value = c.value;
+    cookie.domain = c.domain;
+    cookie.path = c.path.length ? c.path : @"/";
+    cookie.secure = c.isSecure;
+    cookie.httpOnly = c.isHTTPOnly;
+    cookie.expires = c.isSessionOnly ? nil : c.expiresDate;
+    NSString* sameSite = c.sameSitePolicy.lowercaseString;
+    cookie.sameSite = [sameSite isEqualToString:@"lax"]      ? DewCookieSameSiteLax
+                      : [sameSite isEqualToString:@"strict"] ? DewCookieSameSiteStrict
+                      : [sameSite isEqualToString:@"none"]   ? DewCookieSameSiteNone
+                                                             : DewCookieSameSiteUnspecified;
+    [list addObject:cookie];
+  }
+  [self importCookies:list profile:kind profileID:profileID completion:completion];
+}
+
+
+- (void)importCookies:(NSArray<DewCookie*>*)cookies
+              profile:(DewProfileKind)kind
+            profileID:(NSString*)profileID
+           completion:(void (^)(NSInteger))completion {
   CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
   if (!manager || !cookies.count) {
     completion(0);
@@ -774,10 +845,10 @@ static NSString* const kWebStoreInterceptScript =
       completion(ok);
     }
   };
-  for (NSHTTPCookie* c in cookies) {
+  for (DewCookie* c in cookies) {
     CefCookie cc;
-    // Host-only cookies (no Domain attribute: NSHTTPCookie domain without a leading dot) must be set with an empty
-    // domain against the exact host, or Chromium turns them into domain cookies (and rejects `__Host-` ones).
+    // Host-only cookies (no Domain attribute: a domain without a leading dot) must be set with an empty domain against
+    // the exact host, or Chromium turns them into domain cookies (and rejects `__Host-` ones).
     const BOOL domainCookie = [c.domain hasPrefix:@"."];
     NSString* host = domainCookie ? [c.domain substringFromIndex:1] : c.domain;
     NSString* path = c.path.length ? c.path : @"/";
@@ -787,30 +858,111 @@ static NSString* const kWebStoreInterceptScript =
       CefString(&cc.domain) = dew::ToStd(c.domain);
     }
     CefString(&cc.path) = dew::ToStd(path);
-    cc.secure = c.isSecure;
-    cc.httponly = c.isHTTPOnly;
-    if (c.expiresDate && !c.isSessionOnly) {
+    cc.secure = c.secure;
+    cc.httponly = c.httpOnly;
+    if (c.expires) {
       cc.has_expires = 1;
-      CefBaseTime bt;
-      bt.val = (int64_t)((c.expiresDate.timeIntervalSince1970 + 11644473600.0) * 1000000.0);
-      cc.expires = bt;
+      cc.expires = DewCookieTime(c.expires);
     }
-    NSString* sameSite = c.sameSitePolicy.lowercaseString;
-    if ([sameSite isEqualToString:@"lax"]) {
-      cc.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
-    } else if ([sameSite isEqualToString:@"strict"]) {
-      cc.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
-    } else if ([sameSite isEqualToString:@"none"]) {
-      cc.same_site = CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
-    } else {
-      cc.same_site = CEF_COOKIE_SAME_SITE_UNSPECIFIED;
+    // CEF 154's SetCookie ignores creation / last-access (and priority): Chromium stamps the import time. Passed anyway
+    // (a creation time must accompany a last-access time in CreateSanitizedCookie) should a later CEF honour them.
+    if (c.creation) {
+      cc.creation = DewCookieTime(c.creation);
+      if (c.lastAccess) {
+        cc.last_access = DewCookieTime(c.lastAccess);
+      }
     }
-    // The URL decides the scheme/host checks: https for Secure cookies (and the __Secure-/__Host- prefixes).
-    NSString* url = [NSString stringWithFormat:@"%@://%@%@", c.isSecure ? @"https" : @"http", host, path];
+    switch (c.sameSite) {
+      case DewCookieSameSiteLax:
+        cc.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
+        break;
+      case DewCookieSameSiteStrict:
+        cc.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
+        break;
+      case DewCookieSameSiteNone:
+        cc.same_site = CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
+        break;
+      default:
+        cc.same_site = CEF_COOKIE_SAME_SITE_UNSPECIFIED;
+        break;
+    }
+    cc.priority = c.priority == DewCookiePriorityLow    ? CEF_COOKIE_PRIORITY_LOW
+                  : c.priority == DewCookiePriorityHigh ? CEF_COOKIE_PRIORITY_HIGH
+                                                       : CEF_COOKIE_PRIORITY_MEDIUM;
+    // The URL decides the scheme/host checks and the source scheme: https for Secure cookies (and the __Secure-/__Host-
+    // prefixes) unless the caller chose one.
+    NSString* url = c.sourceURL.absoluteString
+                        ?: [NSString stringWithFormat:@"%@://%@%@", c.secure ? @"https" : @"http", host, path];
     bool started = manager->SetCookie(dew::ToStd(url), cc, new SetCallback([done](bool s) { done(s); }));
     if (!started) {
       done(NO);
     }
+  }
+}
+
+- (void)allCookiesForProfile:(DewProfileKind)kind
+                   profileID:(NSString*)profileID
+                  completion:(void (^)(NSArray<DewCookie*>*))completion {
+  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  class Visitor : public CefCookieVisitor {
+   public:
+    explicit Visitor(void (^done)(NSArray<DewCookie*>*)) : done_(done), list_([NSMutableArray array]) {}
+    ~Visitor() override {
+      NSArray* result = [list_ copy];
+      void (^done)(NSArray<DewCookie*>*) = done_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        done(result);
+      });
+    }
+    bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
+      [list_ addObject:DewCookieFromCef(cookie)];
+      return true;
+    }
+
+   private:
+    void (^done_)(NSArray<DewCookie*>*);
+    NSMutableArray* list_;
+    IMPLEMENT_REFCOUNTING(Visitor);
+  };
+  // The visitor reports from its destructor, which also runs when VisitAllCookies refuses (it releases the visitor):
+  // make sure the completion runs exactly once either way.
+  __block BOOL called = NO;
+  void (^once)(NSArray<DewCookie*>*) = ^(NSArray<DewCookie*>* result) {
+    if (!called) {
+      called = YES;
+      completion(result);
+    }
+  };
+  if (!manager || !manager->VisitAllCookies(new Visitor(once))) {
+    once(@[]);
+  }
+}
+
+- (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(NSString*)profileID completion:(void (^)(void))completion {
+  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  class Flushed : public CefCompletionCallback {
+   public:
+    explicit Flushed(void (^done)(void)) : done_(done) {}
+    void OnComplete() override {
+      void (^done)(void) = done_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        done();
+      });
+    }
+
+   private:
+    void (^done_)(void);
+    IMPLEMENT_REFCOUNTING(Flushed);
+  };
+  __block BOOL called = NO;
+  void (^once)(void) = ^{
+    if (!called) {
+      called = YES;
+      completion();
+    }
+  };
+  if (!manager || !manager->FlushStore(new Flushed(once))) {
+    once();
   }
 }
 
@@ -871,8 +1023,15 @@ static NSString* const kWebStoreInterceptScript =
     NSMutableArray* list_;
     IMPLEMENT_REFCOUNTING(Visitor);
   };
-  if (!manager || !manager->VisitUrlCookies(dew::ToStd(url.absoluteString), true, new Visitor(completion))) {
-    completion(@[]);
+  __block BOOL called = NO;  // the visitor's destructor reports even when VisitUrlCookies refuses
+  void (^once)(NSArray<NSHTTPCookie*>*) = ^(NSArray<NSHTTPCookie*>* result) {
+    if (!called) {
+      called = YES;
+      completion(result);
+    }
+  };
+  if (!manager || !manager->VisitUrlCookies(dew::ToStd(url.absoluteString), true, new Visitor(once))) {
+    once(@[]);
   }
 }
 

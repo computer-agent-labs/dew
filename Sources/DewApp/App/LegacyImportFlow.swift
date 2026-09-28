@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 
 /// "Import from SigmaOS…": copy SigmaOS's store (+WAL/SHM) to a temp dir, read it off the main actor,
-/// merge into the library, toast a summary. Falls back to an open panel when the container isn't readable (TCC).
+/// merge into the library, then import SigmaOS's WebKit cookies into the matching Chromium profiles (docs/cookies.md),
+/// toast a summary. Falls back to an open panel when the container isn't readable (TCC).
 @MainActor
 enum LegacyImportFlow {
   static func run(app: AppState, storeURL explicit: URL? = nil) {
@@ -10,7 +11,7 @@ enum LegacyImportFlow {
     let candidates = explicit.map { [$0] } ?? locator.candidateStoreURLs()
     for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
       if let copy = try? locator.copyToTemporaryDirectory(candidate) {
-        importCopy(copy, app: app, locator: locator)
+        importCopy(copy, original: candidate, app: app, locator: locator)
         return
       }
     }
@@ -22,32 +23,98 @@ enum LegacyImportFlow {
     panel.begin { response in
       MainActor.assumeIsolated {
         guard response == .OK, let url = panel.url, let copy = try? locator.copyToTemporaryDirectory(url) else { return }
-        importCopy(copy, app: app, locator: locator)
+        importCopy(copy, original: url, app: app, locator: locator)
       }
     }
   }
 
-  private static func importCopy(_ copy: URL, app: AppState, locator: LegacyStoreLocator) {
+  private static func importCopy(_ copy: URL, original: URL, app: AppState, locator: LegacyStoreLocator) {
     app.toasts.post(Toast(id: "legacy.import", title: "Importing from SigmaOS…", text: "", icon: "square.and.arrow.down", iconColorRole: .accent, sticky: true))
     Task { @MainActor in
       let result = await Task.detached(priority: .userInitiated) { () -> Result<LegacySnapshot, Error> in
         Result { try LegacyStoreReader(storeURL: copy).read() }
       }.value
       try? locator.removeTemporaryCopy(copy)
-      app.toasts.dismiss(id: "legacy.import")
       switch result {
       case .success(let snapshot):
         do {
           let s = try LegacyImportService(library: app.library, database: app.database).apply(snapshot)
-          let title = s.alreadyImported ? "Already imported" : "Imported \(s.workspaces + s.archivedWorkspaces) workspaces, \(s.tabs) pages"
-          app.toasts.post(Toast(title: title, text: s.alreadyImported ? "" : "\(s.historyItems) history items", icon: "checkmark.circle.fill", iconColorRole: .success))
           app.refreshDisplayedTabs(immediately: true)
+          // Cookies after the workspaces: a separate-cookies workspace's store goes to that workspace's profile.
+          let cookies = await importCookies(containerDataDirectory: LegacyStoreLocator.containerDataDirectory(forStoreURL: original),
+                                            snapshot: snapshot, app: app)
+          app.toasts.dismiss(id: "legacy.import")
+          let title = s.alreadyImported ? "Already imported" : "Imported \(s.workspaces + s.archivedWorkspaces) workspaces, \(s.tabs) pages"
+          var text = s.alreadyImported ? "" : "\(s.historyItems) history items"
+          if cookies.found > 0 { text += (text.isEmpty ? "" : " · ") + "\(cookies.imported) cookies" }
+          app.toasts.post(Toast(title: title, text: text, icon: "checkmark.circle.fill", iconColorRole: .success))
         } catch {
+          app.toasts.dismiss(id: "legacy.import")
           app.toasts.post(Toast(title: "Import failed", text: String(describing: error), icon: "exclamationmark.triangle.fill", iconColorRole: .failure))
         }
       case .failure(let error):
+        app.toasts.dismiss(id: "legacy.import")
         app.toasts.post(Toast(title: "Couldn't read your SigmaOS data", text: String(describing: error), icon: "exclamationmark.triangle.fill", iconColorRole: .failure))
       }
+    }
+  }
+
+  // MARK: Cookies
+
+  /// Imports SigmaOS's cookies into this profile's Chromium profiles and logs the counts (never names, values or
+  /// domains). `snapshot` gives the account and SigmaOS's workspaces; without it both are discovered on disk.
+  @discardableResult
+  static func importCookies(containerDataDirectory: URL, snapshot: LegacySnapshot?, app: AppState) async -> LegacyCookieImporter.Summary {
+    var profiles: [UUID: ProfileKind] = [:]
+    for workspace in app.library.workspaces + app.library.archivedWorkspaces { profiles[workspace.id] = workspace.profileKind }
+    let plan = LegacyCookieImportPlan.make(containerDataDirectory: containerDataDirectory, userID: snapshot?.userID,
+                                           legacyWorkspaces: snapshot?.workspaces, libraryProfiles: profiles)
+    let summary = await LegacyCookieImporter(engine: app.engine).run(plan)
+    NSLog("Dew SigmaOS cookie import: %@ (stores=%ld skippedWorkspaceStores=%ld missingWorkspaceStores=%ld)",
+          summary.description, summary.stores.count, summary.skippedWorkspaceStores, summary.missingWorkspaceStores)
+    return summary
+  }
+
+  /// `--ui-import-legacy-cookies=<container Data dir>`: cookies only, into the current (already imported) profile.
+  /// Reads SigmaOS's Core Data store (a private copy) for the account and the separate-cookies workspaces, imports, writes
+  /// the counts to `<user data dir>/legacy-cookie-import.json` and toasts them. `quitWhenDone`
+  /// (`--ui-import-legacy-cookies-quit`): quit afterwards (the normal quit flow flushes Chromium's cookie store), so
+  /// the next launch loads every page with the imported cookies.
+  static func runCookiesOnly(containerDataDirectory: URL, app: AppState, userDataDirectory: URL, quitWhenDone: Bool = false) {
+    app.toasts.post(Toast(id: "legacy.cookies", title: "Importing cookies from SigmaOS…", text: "", icon: "square.and.arrow.down", iconColorRole: .accent, sticky: true))
+    Task { @MainActor in
+      let locator = LegacyStoreLocator()
+      let store = containerDataDirectory.appendingPathComponent("Library/Application Support/SigmaOS/Model.sqlite", isDirectory: false)
+      let snapshot = await Task.detached(priority: .userInitiated) { () -> LegacySnapshot? in
+        guard let copy = try? locator.copyToTemporaryDirectory(store) else { return nil }
+        defer { try? locator.removeTemporaryCopy(copy) }
+        return try? LegacyStoreReader(storeURL: copy).read(maxHistoryItems: 0, maxVisitsPerItem: 0)
+      }.value
+      let summary = await importCookies(containerDataDirectory: containerDataDirectory, snapshot: snapshot, app: app)
+      var report: [String: Any] = [
+        "finishedAt": ISO8601DateFormatter().string(from: Date()),
+        "oldStoreRead": snapshot != nil,
+        "found": summary.found,
+        "imported": summary.imported,
+        "skippedExpired": summary.skippedExpired,
+        "unreadableStores": summary.unreadableStores,
+        "skippedWorkspaceStores": summary.skippedWorkspaceStores,
+        "missingWorkspaceStores": summary.missingWorkspaceStores,
+        "guessedAccount": summary.guessedAccount,
+      ]
+      if let data = try? JSONEncoder().encode(summary.stores), let stores = try? JSONSerialization.jsonObject(with: data) {
+        report["stores"] = stores
+      }
+      let file = userDataDirectory.appendingPathComponent("legacy-cookie-import.json", isDirectory: false)
+      if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+        try? data.write(to: file, options: .atomic)
+      }
+      print("LEGACY-COOKIES \(summary.description) -> \(file.path)")
+      app.toasts.dismiss(id: "legacy.cookies")
+      let ok = summary.unreadableStores == 0 && !summary.stores.isEmpty
+      app.toasts.post(Toast(title: ok ? "Imported cookies from SigmaOS" : "Cookie import incomplete", text: summary.description,
+                            icon: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", iconColorRole: ok ? .success : .failure))
+      if quitWhenDone { NSApp.terminate(nil) }
     }
   }
 }

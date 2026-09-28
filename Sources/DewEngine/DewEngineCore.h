@@ -73,6 +73,19 @@ NS_SWIFT_UI_ACTOR
            profile:(DewProfileKind)kind
          profileID:(nullable NSString*)profileID
         completion:(void (^)(NSInteger imported))completion;
+/// Stores cookies (host-only vs domain, path, Secure, HttpOnly, SameSite, expiry; CEF drops creation / last-access time
+/// and priority). `completion` receives how many Chromium accepted.
+- (void)importCookies:(NSArray<DewCookie*>*)cookies
+              profile:(DewProfileKind)kind
+            profileID:(nullable NSString*)profileID
+           completion:(void (^)(NSInteger stored))completion NS_SWIFT_NAME(importCookies(_:profile:profileID:completion:));
+/// Every cookie of a profile (CefCookieManager::VisitAllCookies; expired ones are not reported). Partitioned (CHIPS)
+/// cookies are included without their partition key: CefCookie has no such field.
+- (void)allCookiesForProfile:(DewProfileKind)kind
+                   profileID:(nullable NSString*)profileID
+                  completion:(void (^)(NSArray<DewCookie*>* cookies))completion;
+/// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore).
+- (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 - (void)cookiesForURL:(NSURL*)url
               profile:(DewProfileKind)kind
             profileID:(nullable NSString*)profileID

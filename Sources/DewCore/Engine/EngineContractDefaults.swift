@@ -35,3 +35,12 @@ public extension BrowserEngineDelegate {
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) {}
   func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {}
 }
+
+// Cookie conversion layer (docs/cookies.md): engines without a native path fall back to `HTTPCookie`s.
+public extension BrowserEngine {
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
+  }
+  func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
+  func flushCookies(profile: ProfileKind) async {}
+}

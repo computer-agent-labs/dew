@@ -241,6 +241,42 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy) NSString* title;
 @end
 
+typedef NS_ENUM(NSInteger, DewCookieSameSite) {
+  DewCookieSameSiteUnspecified = 0,
+  DewCookieSameSiteNone,
+  DewCookieSameSiteLax,
+  DewCookieSameSiteStrict,
+};
+
+typedef NS_ENUM(NSInteger, DewCookiePriority) {
+  DewCookiePriorityLow = -1,
+  DewCookiePriorityMedium = 0,
+  DewCookiePriorityHigh = 1,
+};
+
+/// A cookie as Chromium stores it (CefCookie). `domain` has a leading "." for domain cookies and is the bare host for
+/// host-only cookies (docs/cookies.md).
+NS_SWIFT_UI_ACTOR
+@interface DewCookie : NSObject
+@property(nonatomic, copy) NSString* name;
+@property(nonatomic, copy) NSString* value;
+@property(nonatomic, copy) NSString* domain;
+@property(nonatomic, copy) NSString* path;
+@property(nonatomic) BOOL secure;
+@property(nonatomic) BOOL httpOnly;
+@property(nonatomic) DewCookieSameSite sameSite;
+@property(nonatomic) DewCookiePriority priority;
+/// nil = session cookie.
+@property(nonatomic, copy, nullable) NSDate* expires;
+/// Reported by Chromium. On import CEF 154 ignores `creation`, `lastAccess` and `priority` (the cookie gets the import
+/// time and medium priority; verified by the cookieimport self-test); they are passed anyway.
+@property(nonatomic, copy, nullable) NSDate* creation;
+@property(nonatomic, copy, nullable) NSDate* lastAccess;
+/// Import only: URL the cookie is set against (its scheme becomes Chromium's source scheme). nil = https for Secure
+/// cookies, http otherwise, on the cookie's host and path.
+@property(nonatomic, copy, nullable) NSURL* sourceURL;
+@end
+
 NS_SWIFT_UI_ACTOR
 @interface DewUserScript : NSObject
 @property(nonatomic, copy) NSString* name;
