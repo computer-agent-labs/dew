@@ -91,16 +91,27 @@ enum E2EBackground {
     swizzle(#selector(NSWindow.orderFront(_:)), with: #selector(NSWindow.e2eBackground_orderFront(_:)))
     swizzle(#selector(NSWindow.makeKeyAndOrderFront(_:)), with: #selector(NSWindow.e2eBackground_makeKeyAndOrderFront(_:)))
     swizzle(#selector(NSWindow.orderFrontRegardless), with: #selector(NSWindow.e2eBackground_orderFrontRegardless))
+    swizzle(#selector(NSWindow.addChildWindow(_:ordered:)), with: #selector(NSWindow.e2eBackground_addChildWindow(_:ordered:)))
+    // Chromium fades its windows in (e.g. extension dialogs) by setting the alpha itself: while a window is still off
+    // the test desktop, that value is remembered and applied only once it arrives.
+    swizzle(#selector(setter: NSWindow.alphaValue), with: #selector(NSWindow.e2eBackground_setAlphaValue(_:)))
     // A window ordered out loses its Space: ordered in again it lands on the current desktop, so it must be moved again.
     swizzle(#selector(NSWindow.orderOut(_:)), with: #selector(NSWindow.e2eBackground_orderOut(_:)))
     // Invariant, every 50 ms: no visible window of this process on any desktop but the test desktop. Catches windows
     // ordered in by paths that bypass the hooks, and any window AppKit / the window server put back elsewhere.
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
-        for w in NSApp.windows where w.isVisible && w.windowNumber > 0 && w.alphaValue > 0 {  // transparent ones are invisible anyway
+        for w in NSApp.windows where w.isVisible && w.windowNumber > 0 {
           let id = ObjectIdentifier(w)
           if hidden[id] != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
+          if moved.contains(w.windowNumber) && w.alphaValue == 0 { continue }  // transparent and already moved
           if onTestDesktop(w) { moved.insert(w.windowNumber); continue }
+          if w.alphaValue == 0 {
+            // Transparent windows (the engine's ghost / Chrome windows) are moved too: windows Chrome attaches to them
+            // (e.g. the extension install dialog) open on their parent's desktop.
+            move?(w.windowNumber)
+            continue
+          }
           log("sweep: visible off the test desktop → hide+move \(describe(w))")
           hide(w)
           move?(w.windowNumber)
@@ -120,10 +131,23 @@ enum E2EBackground {
     return !spaces.isEmpty && spaces.allSatisfy { $0 == spaceID }
   }
 
+  /// Setter hook: while `window` waits to arrive on the test desktop, remember the requested alpha instead.
+  fileprivate static func interceptAlpha(_ window: NSWindow, _ alpha: CGFloat) -> Bool {
+    let id = ObjectIdentifier(window)
+    guard !applyingSaved, var saved = hidden[id] else { return false }
+    saved.alpha = alpha
+    hidden[id] = saved
+    return true
+  }
+
+  nonisolated(unsafe) private static var applyingSaved = false
+
   private static func hide(_ window: NSWindow) {
     let id = ObjectIdentifier(window)
     if hidden[id] == nil { hidden[id] = (window.alphaValue, window.ignoresMouseEvents) }
+    applyingSaved = true  // our own 0 must not replace the remembered alpha
     window.alphaValue = 0
+    applyingSaved = false
     window.ignoresMouseEvents = true
   }
 
@@ -154,9 +178,9 @@ enum E2EBackground {
     if window.windowNumber > 0, onTestDesktop(window) {
       log("restore (attempt \(attempt)) alpha→\(saved.alpha): \(describe(window))")
       moved.insert(window.windowNumber)
+      hidden[id] = nil
       window.alphaValue = saved.alpha
       window.ignoresMouseEvents = saved.ignoresMouse
-      hidden[id] = nil
       return
     }
     if attempt % 10 == 9 { move?(window.windowNumber) }
@@ -191,6 +215,16 @@ extension NSWindow {
 
   @objc fileprivate func e2eBackground_makeKeyAndOrderFront(_ sender: Any?) {
     E2EBackground.showOnTestDesktop(self) { e2eBackground_makeKeyAndOrderFront(sender) }
+  }
+
+  @objc fileprivate func e2eBackground_addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
+    // The child is ordered in with its parent: keep it invisible until it is on the test desktop too.
+    E2EBackground.showOnTestDesktop(child) { e2eBackground_addChildWindow(child, ordered: place) }
+  }
+
+  @objc fileprivate func e2eBackground_setAlphaValue(_ alpha: CGFloat) {
+    if E2EBackground.interceptAlpha(self, alpha) { return e2eBackground_setAlphaValue(0) }
+    e2eBackground_setAlphaValue(alpha)
   }
 
   @objc fileprivate func e2eBackground_orderOut(_ sender: Any?) {
