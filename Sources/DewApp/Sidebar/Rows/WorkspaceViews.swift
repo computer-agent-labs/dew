@@ -72,7 +72,6 @@ struct WorkspaceTileView: View {
       }
     }
     .onHover { isHovered = $0 }
-    .onChange(of: isHovered) { _, h in if h { app.sidebar.hoveredWorkspaceID = workspace.id } }
     .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
   }
 }

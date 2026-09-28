@@ -9,6 +9,9 @@ struct TabListDividerView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
+  /// The listed workspace: the current one.
+  private var workspace: Workspace? { app.currentWorkspace }
+
   private var title: String {
     switch section {
     case .main: return "Main"
@@ -110,7 +113,9 @@ struct CreatePageButtonView: View {
     let iconColor = hovering ? (inSide ? palette.accentAlt : palette.accent) : Color.secondary
     VStack {
       if !hasFreshNewPage {
-        Button { app.actions.newPage(inSide: inSide) } label: {
+        Button {
+          app.actions.newPage(inSide: inSide)
+        } label: {
           HStack(spacing: 10) {
             Image(systemName: "plus")
               .font(.title3.weight(.medium))

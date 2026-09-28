@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 
 /// Left panel: workspace column (44 pt + 8) and tab column (title header, tab list with a 5 pt
-/// bottom fade, footer). Drawn directly on the frame colour.
+/// bottom fade, footer). Drawn directly on the frame colour. The tab column lists the current workspace.
 struct SidebarView: View {
   @Environment(AppState.self) private var app
 
@@ -23,6 +23,10 @@ struct SidebarView: View {
     .padding(.leading, 8)
     .padding(.top, 1)
     .onHover { app.layout.hoveringLeftPanel = $0 }
+    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { app.sidebar.frameInWindow = $0 }
+    .onDisappear {
+      app.sidebar.frameInWindow = nil
+    }
   }
 }
 
@@ -125,7 +129,7 @@ struct WorkspaceTileButton: View {
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .padding(3)
-    .help(tooltip)
+    .modifier(OptionalHelp(text: tooltip))
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .background(GeometryReader { g in
       Color.clear
@@ -147,6 +151,14 @@ struct WorkspaceTileButton: View {
     var s = workspace.displayTitle
     if let number { s += "  ⌘\(number)" }
     return s
+  }
+}
+
+/// `.help` only when there is a text.
+private struct OptionalHelp: ViewModifier {
+  let text: String?
+  func body(content: Content) -> some View {
+    if let text { content.help(text) } else { content }
   }
 }
 

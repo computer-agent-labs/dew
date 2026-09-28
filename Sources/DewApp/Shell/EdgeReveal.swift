@@ -36,7 +36,8 @@ final class EdgeRevealController {
   private var layout: LayoutState { app.layout }
 
   private func handle(_ event: NSEvent) {
-    guard let window, event.window === window, window.isKeyWindow, !app.sidebar.isDragging else { return }
+    guard let window, window.isKeyWindow, !app.sidebar.isDragging else { return }
+    guard event.window === window else { return }
     let p = event.locationInWindow
     let size = window.frame.size
     handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)

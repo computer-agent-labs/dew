@@ -308,8 +308,10 @@ struct TabRowView: View {
       app.modals.present(.popup(popup, sourceTabID: tab.id))
       return
     }
+    // A page of another workspace than the window's goes to that workspace and page.
+    let inPlace = workspace === app.currentWorkspace
     if tab.displayInSideView {
-      if workspace.secondaryTab === tab && app.rightPanel.sideViewType == .sideWebView && app.rightPanel.showing {
+      if inPlace && workspace.secondaryTab === tab && app.rightPanel.sideViewType == .sideWebView && app.rightPanel.showing {
         if workspace.liveState.focusedOn == .secondary {
           withAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
           app.refreshDisplayedTabs()
@@ -323,7 +325,7 @@ struct TabRowView: View {
       app.actions.goToTab(tab)
       return
     }
-    if tab.isPrimary {
+    if tab.isPrimary && inPlace {
       workspace.liveState.focusedOn = .primary
       app.syncEngineVisibility()
       return

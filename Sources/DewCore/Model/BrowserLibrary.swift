@@ -10,7 +10,15 @@ public final class BrowserLibrary {
   /// Ordered; invariant: regular workspaces come before special ones.
   public private(set) var workspaces: [Workspace] = []
   public private(set) var archivedWorkspaces: [Workspace] = []
-  public var currentWorkspace: Workspace? { didSet { if oldValue !== currentWorkspace { changeLog.touchLibrary() } } }
+  public var currentWorkspace: Workspace? {
+    didSet {
+      guard oldValue !== currentWorkspace else { return }
+      workspaceSwitchCount &+= 1
+      changeLog.touchLibrary()
+    }
+  }
+  /// Counts the changes of `currentWorkspace` (UI state that lasts until the next workspace switch).
+  public private(set) var workspaceSwitchCount = 0
   public private(set) var pagePreferences: [PagePreference] = []
   public var defaultPagePreference: PagePreference = .makeBaseDefault() {
     didSet {

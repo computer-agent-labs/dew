@@ -22,6 +22,11 @@ public enum TabDropResolver {
   /// Drop on a tab row / "New Page" target (uses the session's projected slot and indent state).
   @discardableResult
   public static func dropOnList(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
+    // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
+    // other workspace), so it stays where it was. The workspace's tile moves it.
+    if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
+      return .cancelled
+    }
     let roots = session.roots
     var slot = session.draggedPosition
     for (i, tab) in roots.enumerated() {

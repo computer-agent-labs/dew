@@ -254,7 +254,7 @@ struct CommandBarRequest: Sendable, Equatable {
   var mode: Mode
 }
 
-/// Sidebar-only UI state (hover, rename, fast-switching) that isn't part of the model.
+/// Sidebar-only UI state (hover, rename, drags) that isn't part of the model.
 @MainActor
 @Observable
 final class SidebarUIState {
@@ -263,7 +263,6 @@ final class SidebarUIState {
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
   var hoveringCleanUp = false
-  var hoveredWorkspaceID: UUID?
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?
   /// Holding ⌘ for 0.8 s shows workspace number badges.
