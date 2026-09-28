@@ -161,6 +161,8 @@ final class SelfTestRunner {
     case "worlds": await suiteWorlds()
     case "hostloop": await suiteHostLoop()
     case "flicker": await suiteFlicker()
+    case "restore-write": await suiteRestoreWrite()
+    case "restore-verify": await suiteRestoreVerify()
     case "chrometabs": await suiteChromeTabs()
     case "chrometabs-multi": await suiteChromeTabsMulti()
     case "webstore": await suiteWebStore()

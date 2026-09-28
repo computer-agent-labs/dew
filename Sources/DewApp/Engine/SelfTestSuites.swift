@@ -2184,3 +2184,64 @@ extension SelfTestRunner {
     harness.window.makeKeyAndOrderFront(nil)
   }
 }
+
+// MARK: restore-write / restore-verify — Chromium must never restore or open startup tabs (Dew owns sessions)
+
+extension SelfTestRunner {
+  /// Phase 1 of run-restore-test.sh: several tabs (incl. the internal extension management page), then waits to be
+  /// killed (SIGTERM / SIGKILL) by the script.
+  func suiteRestoreWrite() async {
+    let ext = engine.extensions
+    var probeID: String?
+    do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked: \(error)") }
+    var tabs: [HarnessTab] = []
+    for i in 0..<3 {
+      let t = harness.newTab(url: fixture("basic.html?restore=\(i)"))
+      _ = await waitLoaded(t.handle)
+      tabs.append(t)
+    }
+    await sleepSeconds(2)  // let Chromium write whatever it writes
+    let d = DewEngineBootstrap.diagnostics(engine)
+    check("restore-write-session-open", tabs.count == 3 && probeID != nil,
+          "tabs=\(tabs.map { $0.handle.state.url?.query ?? "?" }) probe=\(probeID ?? "nil") liveCefBrowsers=\(d["liveCefBrowsers"] ?? "?")")
+    try? "ready".write(to: output.appendingPathComponent("restore-write-ready"), atomically: true, encoding: .utf8)
+    // Written early so the killed run still leaves a report.
+    try? JSONSerialization.data(withJSONObject: ["checks": checks.map { ["name": $0.name, "status": $0.status, "detail": $0.detail] }])
+      .write(to: output.appendingPathComponent("engine-selftest-restore-write-partial.json"))
+    await sleepSeconds(120)
+  }
+
+  /// Phase 2: relaunch on the same profile. Chromium must not have created any browser by itself.
+  func suiteRestoreVerify() async {
+    await sleepSeconds(6)
+    let d = DewEngineBootstrap.diagnostics(engine)
+    let unparented = harness.unparented.map { "\($0.state.url?.absoluteString ?? "nil")" }
+    check("restore-no-chrome-created-browsers", harness.unparented.isEmpty,
+          "Chrome-created browsers at startup: \(unparented.count) \(unparented.prefix(6)); harness tabs=\(harness.tabs.count) liveCefBrowsers=\(d["liveCefBrowsers"] ?? "?") browsers=\(d["browsers"] ?? "?")")
+    let internalAsTab = harness.tabs.contains { ($0.handle.state.url?.absoluteString ?? "").hasPrefix("chrome://extensions") }
+    check("restore-no-internal-page-as-tab", !internalAsTab, "tabs=\(harness.tabs.map { $0.handle.state.url?.absoluteString ?? "nil" })")
+    // The engine still works on the relaunched profile.
+    let t = harness.newTab(url: fixture("basic.html?after-restore"))
+    let loaded = await waitLoaded(t.handle)
+    await sleepSeconds(3)  // Chromium's own session restore used to run when the first tabbed browser opened
+    check("restore-relaunch-loads", loaded && harness.unparented.isEmpty, "loaded=\(loaded) unparented=\(harness.unparented.count) \(harness.unparented.map { $0.state.url?.absoluteString ?? "nil" })")
+    // DIAG: getUserMedia (fake devices) in a Chrome-restored tab, if any.
+    if let r = harness.unparented.first(where: { ($0.state.url?.scheme ?? "") == "http" }) {
+      r.load(fixture("basic.html?gum"))
+      _ = await waitLoaded(r)
+      harness.mediaHandler = { req in req.respond(allowed: req.kinds, remember: false) }
+      let res = await eval(r, gumJS, gesture: true)
+      harness.mediaHandler = nil
+      notes.append("DIAG gUM in restored tab \(r.state.url?.absoluteString ?? "?"): \(res ?? "nil")")
+      progress("DIAG gUM in restored tab: \(res ?? "nil")")
+    }
+  }
+}
+
+extension SelfTestRunner {
+  /// getUserMedia video (fake camera; the microphone needs macOS permission for the build), kept 1.5 s:
+  /// "ok:<video tracks>/<audio tracks>/<all still live after 1.5 s>" or "err:<name>: <message>".
+  var gumJS: String {
+    "navigator.mediaDevices.getUserMedia({video: true}).then(s => new Promise(res => setTimeout(() => { const r = 'ok:' + s.getVideoTracks().length + '/' + s.getAudioTracks().length + '/' + s.getTracks().every(t => t.readyState === 'live'); s.getTracks().forEach(t => t.stop()); res(r); }, 1500)), e => 'err:' + e.name + ': ' + e.message)"
+  }
+}
