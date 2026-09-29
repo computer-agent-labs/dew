@@ -76,6 +76,7 @@ final class LinkPreviewTests: XCTestCase {
     let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: rep)
     if let dir = ProcessInfo.processInfo.environment["DEW_PREFS_RENDER_DIR"] {
+      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
       try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("link-preview.png"))
     }
     XCTAssertEqual(rep.pixelsWide, 1200)
