@@ -215,7 +215,7 @@ public struct SettingsToggle: View {
   }
 
   public var body: some View {
-    let accent = Color.accentColor
+    let accent = CommandTheme(palette).accent
     SettingsRow(title, subtitle: note.map { [subtitle, $0].compactMap { $0 }.joined(separator: " ") } ?? subtitle) {
       Toggle(isOn: Binding(get: { disabled ? disabledValue : isOn }, set: { isOn = $0 })) {}
         .toggleStyle(.switch)
@@ -297,7 +297,7 @@ public struct SettingsLinkRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .onHover { hovered = $0 }
+    .cmdHover { hovered = $0 }
     .accessibilityIdentifier("preferences.link.\(id ?? title)")
   }
 }
@@ -319,7 +319,7 @@ public struct SettingsButton: View {
 
   public var body: some View {
     Button(action: action) { Text(title).font(SettingsMetrics.titleFont).padding(.horizontal, 4) }
-      .buttonStyle(.simple(prominent ? Color.accentColor : .secondary, slim: true))
+      .buttonStyle(.simple(prominent ? CommandTheme(palette).accent : .secondary, slim: true))
       .fixedSize()
       .accessibilityIdentifier(id.map { "preferences.button.\($0)" } ?? "preferences.button.\(title)")
   }

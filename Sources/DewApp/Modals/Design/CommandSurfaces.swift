@@ -137,10 +137,3 @@ struct HoveredSurface: View {
     }
   }
 }
-
-extension View {
-  /// Old `whenHovered`: hover tracking that also reports exit when the view disappears.
-  func cmdHover(_ action: @escaping (Bool) -> Void) -> some View {
-    onHover(perform: action).onDisappear { action(false) }
-  }
-}

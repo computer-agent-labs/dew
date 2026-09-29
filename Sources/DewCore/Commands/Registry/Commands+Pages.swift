@@ -17,8 +17,8 @@ extension Commands {
         inv.context.performAIAction(.toggleAssistant, tabID: inv.context.activeTabID)
       },
 
-      CommandDefinition(.translatePage, row: { _ in
-        CommandRow(title: "Translate page", subtitle: "to English", icon: .symbol("character.bubble.fill"),
+      CommandDefinition(.translatePage, row: { env in
+        CommandRow(title: "Translate page", subtitle: "to \(env.context.preferredLanguage)", icon: .symbol("character.bubble.fill"),
                    category: .pages, keywords: "language ai gpt translation", priority: .high)
       }) { inv in
         inv.context.performAIAction(.translate, tabID: inv.tabID(.activeTab))

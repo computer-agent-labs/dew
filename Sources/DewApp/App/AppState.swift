@@ -227,6 +227,16 @@ final class AppState {
     palette.apply(page: displayedPageColors)
   }
 
+  /// Side effects of a bool preference changed through `setBoolPreference` (Preferences rows, commands, alerts).
+  func preferenceDidChange(_ key: AppPreference) {
+    switch key {
+    case .enableAutoHideTopbar:
+      layout.autoHideTopBar = preferences.enableAutoHideTopBar
+    default:
+      break
+    }
+  }
+
   private func startSuspensionTimer() {
     Task { @MainActor [weak self] in
       while true {

@@ -1,33 +1,116 @@
-import DewCore
 import SwiftUI
 
 /// What the site-settings screens need from the app: the preference rows and the engine for content settings.
 @MainActor
-struct SitePreferencesHost {
-  var store: any SitePreferenceStore
-  var engine: (any BrowserEngine)?
+public struct SitePreferencesHost {
+  public var store: any SitePreferenceStore
+  public var engine: (any BrowserEngine)?
+  public init(store: any SitePreferenceStore, engine: (any BrowserEngine)?) {
+    self.store = store
+    self.engine = engine
+  }
 }
 
-extension CommandSystem {
-  /// Page settings popover (title-bar / tab context menu "Settings for <domain>…"), 350 wide.
-  func sitePreferencesPopover(host: String?, isSideTab: Bool = false, isShared: Bool = false) -> some View {
-    Group {
-      if let sites = sitePreferences {
-        SitePreferencesView(editor: SitePreferenceEditor(host: host, store: sites.store, engine: sites.engine), workspaces: env.context.workspaces,
-                            showsWebsiteData: true, env: env)
-          .tint(isSideTab ? CommandTheme(nil).accentAlt : isShared ? .collaboration : nil)
-          .frame(width: 350)
+// MARK: - Websites tab
+
+/// Settings › Websites (settings redesign, 2026-10-30): what applies everywhere (the ad blocker, notifications, third-party
+/// cookies; the last two were in Advanced), then each website's own settings with the "Default" every site starts
+/// from, and "Website data ›", which opens the data list in place (was the second half of a "Settings and Permissions
+/// | Data" switch).
+struct WebsitePreferencesView: View {
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
+  let env: CommandEnvironment
+  let section: PreferencesCategory.WebsiteSection
+  let sites: SitePreferencesHost?
+  /// Switches the window's tab (the data sub-page is `.websiteSettings(.manageWebsiteData)`, so the tab bar's Websites
+  /// brings the settings back).
+  let navigate: (PreferencesCategory) -> Void
+  @State private var revision = 0
+
+  private var defaultsProvider: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
+
+  var body: some View {
+    switch section {
+    case .settings: settings
+    case .manageWebsiteData:
+      VStack(alignment: .leading, spacing: 8) {
+        Button { navigate(.websiteSettings(.settings)) } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+            Text("Websites").font(SettingsMetrics.titleFont)
+          }
+          .foregroundColor(.secondary)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, SettingsMetrics.rowHorizontalPadding)
+        .accessibilityIdentifier("preferences.websites.settings")
+        WebsiteDataManagerView(env: env)
+      }
+      .frame(height: SettingsMetrics.pageHeight, alignment: .top)
+    }
+  }
+
+  /// The workspace-notification choices as Settings words (the model's titles carry "(default)").
+  static func workspacesTitle(_ setting: WebNotificationSetting) -> String {
+    switch setting {
+    case .all: return "Every workspace"
+    case .currentWorkspace: return "The one you're in"
+    case .none: return "None"
+    }
+  }
+
+  private var settings: some View {
+    let ctx = env.context
+    return SettingsPage(id: "websites") {
+      SettingsGroup("Across all websites") {
+        if let provider = defaultsProvider {
+          SettingsPicker("Ad blocker", subtitle: "Blocks ads and trackers. Each website can turn it off below.",
+                         selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 })) {
+            ForEach(provider.adBlockerChoices, id: \.id) { Text($0.title).tag($0.id) }
+          }
+        }
+        SettingsPicker("Notifications from workspaces", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
+                       selection: Binding(get: { _ = revision; return ctx.notificationSetting }, set: { ctx.notificationSetting = $0; revision += 1 })) {
+          ForEach(WebNotificationSetting.allCases, id: \.self) { Text(Self.workspacesTitle($0)).tag($0) }
+        }
+        SettingsToggle("Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
+                       isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowThirdPartyCookies) }, set: { value in
+                         ctx.setBoolPreference(.allowThirdPartyCookies, value)
+                         revision += 1
+                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
+                                                        large: false))
+                       }))
+      }
+      SettingsGroup("Each website") {
+        if let sites {
+          SitePreferencesListView(sites: sites, env: env, initialSelection: .defaultRow, showsTitle: false)
+            .frame(height: 300)
+        } else {
+          SettingsRow("Per-website settings aren't available in this build yet.")
+        }
+        SettingsLinkRow("Website data", subtitle: "See and clear the cookies and storage websites keep on this Mac.", id: "websites.data") {
+          navigate(.websiteSettings(.manageWebsiteData))
+        }
       }
     }
-    .environment(\.commandEnvironment, env)
-    .environment(\.commandImageCache, imageCache)
+  }
+}
+
+extension PreferencesCategory.WebsiteSection {
+  var title: String {
+    switch self {
+    case .settings: return "Settings and Permissions"
+    case .manageWebsiteData: return "Data"
+    }
   }
 }
 
 /// Old `PagePreferencesView`: title + Reset, Preferences (Dew Ad Blocker, Zoom), Permissions (Location,
 /// Notifications, Camera, Microphone, Auto-Play), Compatibility ("Load page as"), External links (Add to workspace,
 /// Open in mini-window) and, in the popover, Website data.
-struct SitePreferencesView: View {
+public struct SitePreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let editor: SitePreferenceEditor
@@ -36,7 +119,14 @@ struct SitePreferencesView: View {
   var env: CommandEnvironment?
   @State private var resetHovered = false
 
-  var body: some View {
+  public init(editor: SitePreferenceEditor, workspaces: [WorkspaceSummary], showsWebsiteData: Bool = false, env: CommandEnvironment? = nil) {
+    self.editor = editor
+    self.workspaces = workspaces
+    self.showsWebsiteData = showsWebsiteData
+    self.env = env
+  }
+
+  public var body: some View {
     VStack(spacing: 10) {
       HStack(alignment: .top, spacing: 6) {
         if let host = editor.host, let url = URL(string: "https://\(host)") {
@@ -53,7 +143,7 @@ struct SitePreferencesView: View {
 
       sectionTitle("Preferences")
       VStack(spacing: 10) {
-        if ((env?.extensions as? ExtensionsSystem)?.model.settings.defaultAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
+        if ((env?.extensions as? any ExtensionDefaultsProviding)?.currentAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
           row(icon: "hand.raised.fill", title: "Dew Ad Blocker") {
             Toggle("", isOn: Binding(get: { editor.adBlockOn }, set: { editor.setAdBlock($0) }))
               .toggleStyle(.switch)
@@ -150,11 +240,15 @@ struct SitePreferencesListView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   let sites: SitePreferencesHost
   let env: CommandEnvironment
+  /// Preferences › Websites opens on "Default"; the Website settings modal on the first site.
+  var initialSelection: InitialSelection = .firstSite
   /// The big "All websites" title over the list (the Website settings modal); Settings › Websites names the group instead.
   var showsTitle = true
   /// Selected host ("" = Default).
   @State private var selected: String?
   @State private var revision = 0
+
+  enum InitialSelection { case firstSite, defaultRow }
 
   private var hosts: [String] {
     _ = revision
@@ -202,7 +296,7 @@ struct SitePreferencesListView: View {
       }
     }
     .onAppear {
-      if selected == nil { selected = hosts.first ?? "" }
+      if selected == nil { selected = initialSelection == .defaultRow ? "" : hosts.first ?? "" }
     }
   }
 
@@ -219,7 +313,8 @@ private struct SitePreferenceRow: View {
   @State private var hovered = false
 
   var body: some View {
-    let name = host.isEmpty ? "Default" : host
+    // Old `cleanedHost`: "www." dropped.
+    let name = host.isEmpty ? "Default" : PagePreference.normalizedHost(host) ?? host
     HStack(spacing: 10) {
       if !host.isEmpty, let url = URL(string: "https://\(host)") {
         IconGlyph(icon: .favicon(page: url, fallback: "globe"), size: 15).frame(width: 15, alignment: .leading)
@@ -256,12 +351,17 @@ private final class SitePreferenceStoreObserver: SitePreferenceStore {
 }
 
 /// `.preferencesList` modal ("Website settings", 548 wide at 0.2·H).
-struct SitePreferencesModalView: View {
+public struct SitePreferencesModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   let sites: SitePreferencesHost
   let env: CommandEnvironment
 
-  var body: some View {
+  public init(sites: SitePreferencesHost, env: CommandEnvironment) {
+    self.sites = sites
+    self.env = env
+  }
+
+  public var body: some View {
     SitePreferencesListView(sites: sites, env: env)
       .fixedSize(horizontal: false, vertical: true)
       .background(CommandTheme(palette).background)

@@ -1,4 +1,3 @@
-import DewCore
 import SwiftUI
 
 /// Preferences › Websites › Data: sites with stored data per profile (default + workspaces with
@@ -181,18 +180,6 @@ private struct WebsiteDataRow: View {
     .cmdHover { hovering in
       guard hoverEnabled else { return }
       hovered = hovering
-    }
-  }
-}
-
-/// "loading…" with the old animated ellipsis.
-struct LoadingEllipsisText: View {
-  let text: String
-  var body: some View {
-    TimelineView(.periodic(from: .now, by: 0.4)) { context in
-      let count = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 4
-      Text(text + String(repeating: ".", count: count))
-        .foregroundColor(.secondary)
     }
   }
 }

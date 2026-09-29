@@ -1,0 +1,105 @@
+import AppKit
+import SwiftUI
+
+/// Settings › Advanced (settings redesign, 2026-10-30): only what tunes speed and battery, and the experiments. The rows
+/// it used to hold now live with their families: look rows in General, website rows in Websites, the keychain in
+/// Passwords, the override modifier in Shortcuts, the translation language in Dew Agent. "Use Legacy Lazy Search" (never
+/// available in this build) is gone. "Unload unused pages" and "Fade unloaded icons" stay side by side
+/// (the fade shows what the unloading did).
+struct AdvancedPreferencesView: View {
+  let env: CommandEnvironment
+  @State private var revision = 0
+
+  private func pref(_ key: AppPreference) -> Binding<Bool> {
+    Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
+  }
+
+  var body: some View {
+    let ctx = env.context
+    SettingsPage(id: "advanced") {
+      SettingsGroup("Performance") {
+        SettingsToggle("Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
+                       isOn: pref(.enableAutomaticPageSuspension))
+        SettingsToggle("Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", isOn: pref(.onlyColorLoadedTabIcons))
+        SettingsToggle("High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
+                       isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.prefer60FPS) }, set: { value in
+                         ctx.setBoolPreference(.prefer60FPS, !value)
+                         revision += 1
+                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: nil), large: false))
+                       }))
+      }
+    }
+  }
+}
+
+/// Settings › General › "Save downloads to": the folder (or "Ask each time") in a menu with "Other…".
+struct DownloadLocationRow: View {
+  @Environment(Palette.self) private var palette: Palette?
+  @Binding var folder: URL?
+  let save: (URL?) -> Void
+
+  private enum Choice: Hashable { case folder, other, ask }
+
+  var body: some View {
+    SettingsRow("Save downloads to") {
+      Picker("", selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose)) {
+        HStack {
+          Image(systemName: "folder")
+          Text((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent)
+        }
+        .tag(Choice.folder)
+        Text("Other…").tag(Choice.other)
+        Divider()
+        Text("Ask each time").tag(Choice.ask)
+      }
+      .pickerStyle(.menu)
+      .labelsHidden()
+      .fixedSize()
+      .frame(width: SettingsMetrics.pickerWidth, alignment: .trailing)
+      .accessibilityLabel("Save downloads to")
+      .accessibilityIdentifier("preferences.advanced.downloadLocation")
+    }
+  }
+
+  private func choose(_ choice: Choice) {
+    switch choice {
+    case .folder:
+      let chosen = folder ?? Preferences.defaultDownloadsFolder
+      folder = chosen
+      save(chosen)
+    case .ask:
+      folder = nil
+      save(nil)
+    case .other:
+      // An open panel with the message "Choose a new downloads folder".
+      let panel = DownloadFolderPanel.make(message: "Choose a new downloads folder", directory: folder)
+      panel.begin { response in
+        MainActor.assumeIsolated {
+          guard response == .OK, let url = panel.url else { return }
+          folder = url
+          save(url)
+        }
+      }
+    }
+  }
+}
+
+/// A folder chooser that opens on the current download folder.
+public enum DownloadFolderPanel {
+  @MainActor
+  public static func make(message: String, directory: URL?) -> NSOpenPanel {
+    let panel = NSOpenPanel()
+    panel.message = message
+    panel.prompt = "Select"
+    panel.showsResizeIndicator = false
+    panel.showsHiddenFiles = false
+    panel.showsToolbarButton = false
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.directoryURL = directory ?? Preferences.defaultDownloadsFolder
+    panel.canCreateDirectories = true
+    panel.isFloatingPanel = true
+    return panel
+  }
+}

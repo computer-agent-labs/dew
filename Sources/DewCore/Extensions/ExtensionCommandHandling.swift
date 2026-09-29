@@ -25,3 +25,34 @@ public extension CommandEnvironment {
     if let extensions { extensions.importUnpackedExtension() } else { context.importUnpackedExtension() }
   }
 }
+
+/// A password-manager / ad-blocker choice (built-in, an extension, or none).
+public struct ExtensionDefaultChoice: Identifiable, Equatable {
+  public var id: String
+  public var title: String
+  public var subtitle: String?
+  public var icon: IconSpec
+  public var help: String?
+  public var isExtension: Bool { id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off }
+
+  public init(id: String, title: String, subtitle: String? = nil, icon: IconSpec, help: String? = nil) {
+    self.id = id
+    self.title = title
+    self.subtitle = subtitle
+    self.icon = icon
+    self.help = help
+  }
+}
+
+/// Default password manager / ad blocker choices (Preferences › Customize, onboarding), provided by the app's extensions
+/// system (installed on `CommandEnvironment.extensions`).
+@MainActor
+public protocol ExtensionDefaultsProviding: AnyObject {
+  var passwordManagerChoices: [ExtensionDefaultChoice] { get }
+  var adBlockerChoices: [ExtensionDefaultChoice] { get }
+  /// Normalised id of the default password manager (`ExtensionDefaults.builtIn`, `.off` or an extension id).
+  var currentPasswordManager: String { get }
+  var currentAdBlocker: String { get }
+  func setDefaultPasswordManager(_ id: String)
+  func setDefaultAdBlocker(_ id: String)
+}

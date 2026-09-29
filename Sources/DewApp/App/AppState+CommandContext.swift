@@ -376,39 +376,11 @@ extension AppState: CommandContext {
 
   // MARK: Preferences
 
-  func boolPreference(_ key: AppPreference) -> Bool {
-    switch key {
-    case .showLinksOnHover: return preferences.showLinksOnHover
-    case .enableAutomaticPageSuspension: return preferences.enableAutomaticPageSuspension
-    case .enableAutoHideTopbar: return preferences.enableAutoHideTopBar
-    case .enableAnimations: return preferences.enableAnimations
-    case .reduceHints: return preferences.reduceHints
-    case .orderedLockedTabList: return preferences.orderedLockedTabList
-    case .showUrlInTitleBar: return preferences.showURLInTitleBar
-    default: return defaults.object(forKey: key.rawValue) as? Bool ?? Self.defaultBoolPreference(key)
-    }
-  }
+  func boolPreference(_ key: AppPreference) -> Bool { preferences.bool(key) }
 
   func setBoolPreference(_ key: AppPreference, _ value: Bool) {
-    switch key {
-    case .showLinksOnHover: preferences.showLinksOnHover = value
-    case .enableAutomaticPageSuspension: preferences.enableAutomaticPageSuspension = value
-    case .enableAutoHideTopbar:
-      preferences.enableAutoHideTopBar = value
-      layout.autoHideTopBar = value
-    case .enableAnimations: preferences.enableAnimations = value
-    case .reduceHints: preferences.reduceHints = value
-    case .orderedLockedTabList: preferences.orderedLockedTabList = value
-    case .showUrlInTitleBar: preferences.showURLInTitleBar = value
-    default: defaults.set(value, forKey: key.rawValue)
-    }
-  }
-
-  private static func defaultBoolPreference(_ key: AppPreference) -> Bool {
-    switch key {
-    case .allowThirdPartyCookies, .enableNudges: return true
-    default: return false
-    }
+    preferences.setBool(key, value)
+    preferenceDidChange(key)
   }
 
   var colorScheme: ColorSchemeSetting {
@@ -420,9 +392,23 @@ extension AppState: CommandContext {
   }
 
   var notificationSetting: WebNotificationSetting {
-    get { defaults.string(forKey: "notificationSetting").flatMap(WebNotificationSetting.init(rawValue:)) ?? .all }
-    set { defaults.set(newValue.rawValue, forKey: "notificationSetting") }
+    get { preferences.notificationSetting }
+    set { preferences.notificationSetting = newValue }
   }
+
+  var downloadsFolder: URL? {
+    get { preferences.downloadsFolder }
+    set { preferences.downloadsFolder = newValue }
+  }
+
+  var defaultBrowserStatus: DefaultBrowserStatus { DefaultBrowser.status }
+
+  var preferredLanguage: String {
+    get { preferences.preferredLanguage }
+    set { preferences.preferredLanguage = newValue }
+  }
+
+  func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
 
   // MARK: Optional
 

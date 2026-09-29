@@ -150,6 +150,14 @@ public protocol CommandContext: AnyObject {
   func setBoolPreference(_ key: AppPreference, _ value: Bool)
   var colorScheme: ColorSchemeSetting { get set }
   var notificationSetting: WebNotificationSetting { get set }
+  /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
+  var downloadsFolder: URL? { get set }
+  /// "Preferred Language": the language pages are translated to.
+  var preferredLanguage: String { get set }
+  /// The system's default web browser (Preferences › External links).
+  var defaultBrowserStatus: DefaultBrowserStatus { get }
+  /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
+  func makeDefaultBrowser() async -> Bool
 
   // MARK: - Optional (defaults provided)
 
@@ -213,6 +221,19 @@ public enum ZoomAction: Sendable { case zoomIn, zoomOut, textIn, textOut, reset 
 
 public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
+}
+
+/// Who opens links from other apps.
+public enum DefaultBrowserStatus: Sendable, Equatable {
+  /// Dew is the default browser.
+  case dew
+  /// A link router ("Choosy", "Velja"…) is: it can hand links to Dew, so the external-link settings apply.
+  case linkRouter
+  case other
+
+  public var isDew: Bool { self == .dew }
+  /// External-link settings can take effect.
+  public var routesLinksToDew: Bool { self != .other }
 }
 
 public enum BackendAction: String, Sendable {

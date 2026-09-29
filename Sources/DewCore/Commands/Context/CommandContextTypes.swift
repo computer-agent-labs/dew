@@ -243,6 +243,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Stored inverted: the "Always show top bar" row shows `!enableAutoHideTopbar`.
   case enableAutoHideTopbar
   case enableAnimations, reduceHints, orderedLockedTabList, showUrlInTitleBar, prefer60FPS, enableNudges
+  /// Team section (Team cohort only).
+  case onlyColorLoadedTabIcons, glassBackground
 }
 
 /// Web notification preference.

@@ -1,4 +1,3 @@
-import DewCore
 import SwiftUI
 
 /// Preferences › Shortcuts: shortcut-system preferences, then every remappable command
