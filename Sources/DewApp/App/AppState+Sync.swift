@@ -1,13 +1,12 @@
 import AppKit
 import DewCore
 
-/// Cloud session sync with the Dew backend (the "Dump"). Placeholder until the sync track lands.
+/// Sync: the app's side of `SyncService`.
 extension AppState {
-  func uploadSessionToCloud() {
-    showToast(ToastRequest(title: "Not available yet", subtitle: "Cloud sync isn't in this build yet.", icon: "icloud.slash", sentiment: .negative))
-  }
-
-  func downloadSessionFromCloud() {
-    showToast(ToastRequest(title: "Not available yet", subtitle: "Cloud sync isn't in this build yet.", icon: "icloud.slash", sentiment: .negative))
+  /// Builds sync for this profile and follows the account (called by `installBackend` before the account starts).
+  func installCloudSync(backend: DewBackend, modals: ModalCenter, userDataDirectory: URL) {
+    let sync = SyncService(backend: backend, defaults: defaults, modals: modals)
+    backend.sync = sync
+    sync.start()
   }
 }

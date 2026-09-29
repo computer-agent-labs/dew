@@ -10,6 +10,8 @@ public final class DewBackend {
   public let api: DewAPIClient
   public let account: DewAccount
   public let dewAgentSettings: DewAgentSettings
+  /// Cloud session sync (session dumps), attached by the app (it owns the session it syncs).
+  public var sync: SyncService?
 
   // App hooks (set by the app target).
   /// Opens a page in a new tab of "Shared with me".

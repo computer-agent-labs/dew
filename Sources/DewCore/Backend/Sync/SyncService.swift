@@ -1,0 +1,283 @@
+import CryptoKit
+import Foundation
+import Observation
+
+/// Auto-sync selection (UserDefaults key `autoSync`): 1 = workspaces &
+/// pages, 2 = cookies, 4 = private browsing; 0 = off (the default). Sync runs iff the value isn't 0; the grid forces the
+/// session bit whenever another bit is on.
+public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
+  public let rawValue: Int
+  public init(rawValue: Int) { self.rawValue = rawValue }
+
+  public static let session = AutoSyncOptions(rawValue: 1 << 0)
+  public static let cookies = AutoSyncOptions(rawValue: 1 << 1)
+  public static let privateBrowsing = AutoSyncOptions(rawValue: 1 << 2)
+  /// The grid's tiles, in order.
+  public static let tiles: [AutoSyncOptions] = [.session, .cookies, .privateBrowsing]
+
+  /// "Session", "Cookies", "Private Browsing": the options that are on, in order.
+  public var asStringsArray: [String] {
+    var result: [String] = []
+    if contains(.session) { result.append("Session") }
+    if contains(.cookies) { result.append("Cookies") }
+    if contains(.privateBrowsing) { result.append("Private Browsing") }
+    return result
+  }
+
+  /// A tile's icon, title and text.
+  public var tile: (icon: String, title: String, text: String) {
+    switch self {
+    case .session: return ("🗂", "Workspaces & Pages", "Keep your session the same")
+    case .cookies: return ("🍪", "Cookies", "Stay logged in everywhere")
+    case .privateBrowsing: return ("✋", "Private Browsing", "For private workspaces")
+    default: return ("", "", "")
+    }
+  }
+
+  /// Tapping `option`: it toggles; turning the session
+  /// off turns everything off; turning anything on turns the session on.
+  public func toggling(_ option: AutoSyncOptions) -> AutoSyncOptions {
+    var value = self
+    if value.contains(option) { value.remove(option) } else { value.insert(option) }
+    if !value.contains(.session) {
+      if contains(.session) { value = [] } else if !value.isEmpty { value.insert(.session) }
+    }
+    return value
+  }
+}
+
+/// Sync's switches and account (`DewBackend.sync`): what auto-sync syncs, and which account it belongs to.
+///
+/// - **Auto-sync belongs to an account.** Another account signing in finds auto-sync off (the session of one account
+///   never flows into another's cloud by itself).
+/// - **Per Mac.** The switches are this Mac's: turning sync off here leaves the other Macs syncing.
+/// - **Errors are shown**: toasts for what the user started, `lastError` otherwise.
+@MainActor
+@Observable
+public final class SyncService {
+  public enum Status: Equatable, Sendable {
+    case idle, syncing
+    public var isSyncing: Bool { self != .idle }
+  }
+
+  public enum Keys {
+    /// Auto-sync's two switches (`AutoSyncOptions`).
+    public static let syncsWorkspaces = "dew.sync.workspaces"
+    public static let syncsCookies = "dew.sync.cookies"
+    /// The "Sync your session" explainer was accepted.
+    public static let explainerAccepted = "dew.sync.explainerAccepted"
+    /// Where earlier builds kept them: a bitmask (with a Private Browsing bit, never used) and a
+    /// flag. Moved at launch (`moveLegacyKeys`).
+    static let legacyAutoSync = "autoSync"
+    static let legacyPromptSyncAgreed = "promptSyncAgreed"
+    /// The account auto-sync was turned on for (its `GET /users` id).
+    public static let autoSyncAccount = "sync.autoSyncAccount"
+    /// The last account seen (an account switch resets the status).
+    public static let lastAccount = "sync.lastAccount"
+    public static let lastSync = "sync.lastSync"
+    /// What snapshot sync kept, removed at launch.
+    static let snapshotKeys = ["sync.lastUploadTime"]
+    static let snapshotPrefixes = ["sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver."]
+  }
+
+  public var status: Status { .idle }
+  public private(set) var autoSync: AutoSyncOptions
+  /// Last time a sync went through.
+  public private(set) var lastSync: Date?
+  /// The last failure (nil after a success), for Settings › Account.
+  public private(set) var lastError: String?
+  public var promptSyncAgreed: Bool { didSet { defaults.set(promptSyncAgreed, forKey: Keys.explainerAccepted) } }
+
+  public let account: DewAccount
+  public let api: DewAPIClient
+  public let config: DewBackendConfig
+  /// For its hooks only (toasts, the sign-in modal); the backend owns this service.
+  @ObservationIgnored public private(set) weak var backend: DewBackend?
+  @ObservationIgnored let defaults: UserDefaults
+  @ObservationIgnored public weak var modals: ModalCenter?
+  @ObservationIgnored public var now: () -> Date = Date.init
+  @ObservationIgnored private var started = false
+  /// The account behind a token, from the account's last `GET /v1/me` (when its profile doesn't have it).
+  @ObservationIgnored private var refreshedUser: (token: String, id: UUID)?
+
+  public init(backend: DewBackend, defaults: UserDefaults, modals: ModalCenter?) {
+    self.backend = backend
+    account = backend.account
+    api = backend.api
+    config = backend.config
+    self.defaults = defaults
+    self.modals = modals
+    Self.moveLegacyKeys(in: defaults)
+    autoSync = Self.storedAutoSync(in: defaults)
+    lastSync = (defaults.object(forKey: Keys.lastSync) as? Double).map(Date.init(timeIntervalSince1970:))
+    promptSyncAgreed = defaults.bool(forKey: Keys.explainerAccepted)
+  }
+
+  /// Follows the account (call before `DewBackend.start()`).
+  public func start() {
+    guard !started else { return }
+    started = true
+    let account = self.account
+    let previousRefreshed = account.onUserRefreshed
+    account.onUserRefreshed = { [weak self] user, afterSignIn in
+      previousRefreshed?(user, afterSignIn)
+      self?.userRefreshed(user, afterSignIn: afterSignIn)
+    }
+    let previousSignedOut = account.onSignedOut
+    account.onSignedOut = { [weak self] in
+      previousSignedOut?()
+      self?.signedOut()
+    }
+  }
+
+  /// Auto-sync as saved.
+  public static func storedAutoSync(in defaults: UserDefaults) -> AutoSyncOptions {
+    var options: AutoSyncOptions = []
+    if defaults.bool(forKey: Keys.syncsWorkspaces) { options.insert(.session) }
+    if defaults.bool(forKey: Keys.syncsCookies) { options.insert(.cookies) }
+    return options
+  }
+
+  public static func store(_ options: AutoSyncOptions, in defaults: UserDefaults) {
+    defaults.set(options.contains(.session), forKey: Keys.syncsWorkspaces)
+    defaults.set(options.contains(.cookies), forKey: Keys.syncsCookies)
+  }
+
+  /// Earlier builds' values, under their original names, move to the current ones (once: the old keys go), and what
+  /// snapshot sync kept goes.
+  static func moveLegacyKeys(in defaults: UserDefaults) {
+    if let bits = defaults.object(forKey: Keys.legacyAutoSync) as? Int {
+      if defaults.object(forKey: Keys.syncsWorkspaces) == nil { store(AutoSyncOptions(rawValue: bits).intersection([.session, .cookies]), in: defaults) }
+      defaults.removeObject(forKey: Keys.legacyAutoSync)
+    }
+    if let agreed = defaults.object(forKey: Keys.legacyPromptSyncAgreed) as? Bool {
+      if defaults.object(forKey: Keys.explainerAccepted) == nil { defaults.set(agreed, forKey: Keys.explainerAccepted) }
+      defaults.removeObject(forKey: Keys.legacyPromptSyncAgreed)
+    }
+    for key in Keys.snapshotKeys { defaults.removeObject(forKey: key) }
+    for key in defaults.dictionaryRepresentation().keys where Keys.snapshotPrefixes.contains(where: key.hasPrefix) {
+      defaults.removeObject(forKey: key)
+    }
+  }
+
+  // MARK: Preferences
+
+  /// Saves and optionally toasts "Auto-sync preferences updated!". Turned on, it belongs to the signed-in account (or
+  /// the next one to sign in).
+  public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
+    autoSync = value
+    Self.store(value, in: defaults)
+    if !value.isEmpty, let id = currentAccountID {
+      defaults.set(id.uuidString, forKey: Keys.autoSyncAccount)
+    } else {
+      // Off, or not known yet: the next account seen claims it.
+      defaults.removeObject(forKey: Keys.autoSyncAccount)
+    }
+    if showNotification {
+      let subtitle = value.isEmpty ? "Off" : value.asStringsArray.joined(separator: ", ")
+      backend?.toast?("Auto-sync preferences updated!", subtitle, "cloud.circle.fill", false)
+    }
+  }
+
+  // MARK: Account events
+
+  func userRefreshed(_ user: DewUser, afterSignIn: Bool) {
+    if let token = account.token { refreshedUser = (token, Self.accountUUID(user.id)) }
+    accountSeen(user)
+  }
+
+  /// A different account than the last one: the status is its own; auto-sync stays on only for the account it was
+  /// turned on for (a sign-in through someone else's link must never send this session to their cloud).
+  func accountSeen(_ user: DewUser) {
+    let id = Self.accountUUID(user.id).uuidString
+    let last = defaults.string(forKey: Keys.lastAccount)
+    if last != id {
+      defaults.set(id, forKey: Keys.lastAccount)
+      if last != nil {
+        lastSync = nil
+        lastError = nil
+        defaults.removeObject(forKey: Keys.lastSync)
+      }
+    }
+    guard !autoSync.isEmpty else { return }
+    guard let owner = defaults.string(forKey: Keys.autoSyncAccount) else {
+      // Turned on while signed out (or before auto-sync had an owner): it's this account's.
+      defaults.set(id, forKey: Keys.autoSyncAccount)
+      return
+    }
+    guard owner != id else { return }
+    autoSync = []
+    Self.store([], in: defaults)
+    let email = user.email.isEmpty ? (account.profile?.email ?? "this account") : user.email
+    backend?.toast?("Auto-sync is off for \(email)", "Turn it on in Settings › Account.", "icloud.slash", false)
+  }
+
+  func signedOut() {}
+
+  /// Another account's data opens in this process: no tick, offer or pending download of this one runs any more.
+  public func stop() {
+    signedOut()
+  }
+
+  // MARK: Commands
+
+  /// "Sync now" (Settings › Account). Signed out, the sign-in; with auto-sync off, a hint where to turn it on.
+  public func syncNow() async {
+    guard account.isSignedIn else { backend?.presentSignIn?(); return }
+    guard !autoSync.isEmpty else {
+      backend?.toast?("Sync is off", "Pick what to sync in Settings › Account.", "icloud.slash", false)
+      return
+    }
+  }
+
+  /// The signed-in account's id: its profile's, else the one the account's last `GET /v1/me` returned for this token.
+  var currentAccountID: UUID? {
+    guard let token = account.token else { return nil }
+    if let id = account.profile?.userID { return Self.accountUUID(id) }
+    return refreshedUser?.token == token ? refreshedUser?.id : nil
+  }
+
+  /// Dew account ids are strings; sync's state uses a UUID made from one (stable, name-based).
+  public static func accountUUID(_ id: String) -> UUID {
+    if let uuid = UUID(uuidString: id) { return uuid }
+    var b = Array(SHA256.hash(data: Data("dew-account:\(id)".utf8)).prefix(16))
+    b[6] = (b[6] & 0x0f) | 0x50
+    b[8] = (b[8] & 0x3f) | 0x80
+    return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+  }
+
+  // MARK: UI helpers
+
+  /// "Mon 29 Sep, 11:26 AM".
+  public static func format(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "E dd MMM, hh:mm a"
+    return formatter.string(from: date)
+  }
+
+  /// The sync status text: "Syncing…" while syncing, "Auto-sync off", on hover "Click to sync
+  /// now", "Last sync: 3 min. ago", "Not synced yet".
+  public static func lastSyncText(status: Status, autoSync: AutoSyncOptions, hovering: Bool, lastSync: Date?, now: Date = Date(),
+                                  ellipsis: String = "…") -> String {
+    if status.isSyncing { return "Syncing" + ellipsis }
+    if autoSync.isEmpty { return "Auto-sync off" }
+    if hovering { return "Click to sync now" }
+    if let lastSync { return "Last sync: \(relative(lastSync, now: now))" }
+    return "Not synced yet"
+  }
+
+  /// "a few seconds ago" under a minute, else the short relative form ("3 min.
+  /// ago").
+  public static func relative(_ date: Date, now: Date = Date()) -> String {
+    if abs(date.timeIntervalSince(now)) < 60 { return "a few seconds ago" }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .short
+    return formatter.localizedString(for: date, relativeTo: now.addingTimeInterval(1))
+  }
+
+  static func message(_ error: any Error) -> String {
+    if let error = error as? DewAPIError { return error.errorDescription ?? "\(error)" }
+    if let error = error as? LocalizedError, let text = error.errorDescription { return text }
+    return error.localizedDescription
+  }
+}

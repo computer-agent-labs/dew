@@ -482,7 +482,7 @@ enum EmojiCatalog {
 /// Sidebar footer: the workspace title section, its pinned extensions, then sync and
 /// ⌘. There are no gift ("Earn credits") or help buttons;
 /// the Command Line (⌘) opens on the cheat sheet and feedback instead (`LazySearchOptionsBuilder`). Sync's text is its
-/// tooltip; the buttons are 14 pt semibold secondary@0.25 → 0.7 on hover, scale 1.05.
+/// tooltip (`LastSyncView`); the buttons are 14 pt semibold secondary@0.25 → 0.7 on hover, scale 1.05.
 struct SidebarFooterView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -500,10 +500,7 @@ struct SidebarFooterView: View {
       ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width - Self.buttonsWidth,
                                 rowHovered: hovering || workspace.liveState.editingAttribute != nil)
       HStack(spacing: 6) {
-        // Sync status: sync is backend-only here, so auto-sync is off and a click opens its preferences.
-        FooterButton(icon: "arrow.triangle.2.circlepath.circle.fill", tooltip: TopBarToolTip("Auto-sync off"), id: "sync") {
-          app.commandSystem?.run(.editAutoSyncPreferences)
-        }
+        LastSyncView()
         FooterButton(icon: "command.circle.fill",
                      tooltip: TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts.displayShortcut(for: .lazySearchCommands)?.strings ?? []),
                      id: "commandLine") {
@@ -519,25 +516,41 @@ struct SidebarFooterView: View {
   }
 }
 
-private struct FooterButton: View {
+struct FooterButton: View {
   let icon: String
-  let tooltip: TopBarToolTip
+  let tooltips: [TopBarToolTip]
   let id: String
+  /// Sync turns its arrows while saving (half turns).
+  var rotation: Double = 0
   let action: () -> Void
   @State private var hovering = false
+
+  init(icon: String, tooltip: TopBarToolTip, id: String, action: @escaping () -> Void) {
+    self.init(icon: icon, tooltips: [tooltip], id: id, action: action)
+  }
+
+  init(icon: String, tooltips: [TopBarToolTip], id: String, rotation: Double = 0, action: @escaping () -> Void) {
+    self.icon = icon
+    self.tooltips = tooltips
+    self.id = id
+    self.rotation = rotation
+    self.action = action
+  }
 
   var body: some View {
     Button(action: action) {
       Image(systemName: icon)
         .font(.system(size: 14, weight: .semibold))
         .foregroundColor(Color.secondary.opacity(hovering ? 0.7 : 0.25))
+        .rotationEffect(.degrees(rotation))
+        .animationWrapper(.easeInOut(duration: 1), value: rotation)
         .scaleEffect(hovering ? 1.05 : 1)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
-    .topBarToolTip([tooltip], placement: .above)
+    .topBarToolTip(tooltips, placement: .above)
     .accessibilityIdentifier("sidebarFooter.\(id)")
     .e2eFrame("sidebarFooter.\(id)")
   }

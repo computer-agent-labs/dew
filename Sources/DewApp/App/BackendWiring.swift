@@ -77,6 +77,7 @@ extension AppDelegate {
       }
       return true
     }
+    app.installCloudSync(backend: backend, modals: env.modals, userDataDirectory: options.resolvedUserDataDirectory)
     backend.start()
   }
 

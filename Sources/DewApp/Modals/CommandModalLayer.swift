@@ -266,7 +266,7 @@ struct CommandModalContent: View {
       BackendStubModalView(title: "You found a Pro feature! 🧡", icon: .symbol("star.fill"))
 
     case .autoSyncPreferences:
-      BackendStubModalView(title: "Auto-sync preferences", icon: .symbol("arrow.clockwise.icloud.fill"))
+      AutoSyncPreferencesModalView()
 
     case .syncBrowserView(let importTypes):
       if let importer = system.importer {

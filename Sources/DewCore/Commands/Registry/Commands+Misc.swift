@@ -218,9 +218,11 @@ extension Commands {
       preferenceToggle(.toggleAutomaticPageSuspension, "Automatic Page Suspension", icon: "moon.zzz", pref: .enableAutomaticPageSuspension,
                        newFeature: true, keywords: "free active preferences ram speed tab suspend sleep hibernate"),
 
-      CommandDefinition(.editAutoSyncPreferences, row: { _ in
-        CommandRow(title: "Auto-sync preferences", subtitle: "off", rightText: "Pro feature ⚡️", icon: .symbol("arrow.clockwise.icloud.fill"),
-                   category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
+      CommandDefinition(.editAutoSyncPreferences, row: { env in
+        let autoSync = env.backend?.sync?.autoSync ?? []
+        return CommandRow(title: "Auto-sync preferences", subtitle: autoSync.isEmpty ? "off" : autoSync.asStringsArray.joined(separator: ", "),
+                          rightText: "Pro feature ⚡️", icon: .symbol("arrow.clockwise.icloud.fill"),
+                          category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.autoSyncPreferences, keyboardShortcut: inv.keyboardShortcut) },
 
       CommandDefinition(.showAccountInformation, row: { _ in
