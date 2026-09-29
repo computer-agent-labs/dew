@@ -133,6 +133,11 @@ struct PaneContent: View {
           if tab.liveState.isFinding {
             FindBarView(tab: tab).transition(.move(edge: .top))
           }
+          if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
+            PageLinkPreview(link: link, page: tab.url)
+              .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+              .offset(x: contentFrame.minX, y: contentFrame.minY)
+          }
         }
       }
     } else {
@@ -246,5 +251,29 @@ final class BrowserContainerView: NSView {
 
   func hideAll() {
     for sub in subviews { sub.removeFromSuperview() }
+  }
+}
+
+/// Preferences › Advanced "Preview URL": the hovered link's destination over the page's bottom-left corner, on the
+/// right while the pointer is in that corner; the site's icon once loaded; ⌘ / ⇧ name where it opens.
+struct PageLinkPreview: View {
+  let link: URL
+  let page: URL?
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    GeometryReader { geo in
+      let frame = geo.frame(in: .global)
+      LinkPreviewBubble(link: link, page: page, modifiers: app.commandSystem?.env.keyboard.currentModifiers ?? [],
+                        icon: FaviconURL.forPage(link).flatMap { app.commandSystem?.imageCache.image(for: $0) },
+                        movesRight: LinkPreview.movesRight(pointer: pointer(in: frame), in: frame.size))
+    }
+  }
+
+  /// The pointer in the page's coordinates (the root hosting view fills the window, top-left origin).
+  private func pointer(in frame: CGRect) -> CGPoint? {
+    guard let window = app.mainWindow, let content = window.contentView else { return nil }
+    let location = window.mouseLocationOutsideOfEventStream
+    return CGPoint(x: location.x - frame.minX, y: content.bounds.height - location.y - frame.minY)
   }
 }

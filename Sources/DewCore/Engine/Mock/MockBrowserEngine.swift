@@ -331,6 +331,8 @@ public final class MockBrowserHandle: BrowserHandle {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+  /// The pointer entered (`url`) or left (nil) a link (CEF `OnStatusMessage`).
+  public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }
 
   /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close
   /// notifications of a page that called `window.close()`.

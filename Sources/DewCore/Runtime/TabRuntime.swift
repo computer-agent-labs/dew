@@ -550,7 +550,11 @@ public final class TabRuntime {
       if let host = runtime?.host { host.present(externalProtocol: request, for: runtime?.tab(for: browser)) } else { request.respond(open: false, remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
-    func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) { runtime?.host?.linkHovered(url, in: runtime?.tab(for: browser)) }
+    func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
+      let tab = runtime?.tab(for: browser)
+      if let tab, tab.liveState.hoveredLinkURL != url { tab.liveState.hoveredLinkURL = url }
+      runtime?.host?.linkHovered(url, in: tab)
+    }
     func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { runtime?.renderProcessTerminated(browser) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
       runtime?.host?.present(jsDialog: request, for: runtime?.tab(for: browser)) ?? false
