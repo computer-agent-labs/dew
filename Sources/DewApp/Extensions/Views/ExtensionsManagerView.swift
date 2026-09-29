@@ -120,7 +120,7 @@ struct ExtensionsManagerView: View {
       VStack(alignment: .leading, spacing: 20) {
         infoRow("🧩", "Download any extension",
                 "You can download extensions directly from the Chrome Extension Store, except ad-blockers (because it's already built-in!).")
-        infoRow("👌", "Workspace-specific", "Choose which workspaces to active your extensions in.")
+        infoRow("👌", "Workspace-specific", "Choose which workspaces to active your extensions in. They're installed in every workspace; one with Separate Profiles keeps their sign-in separate.")
         infoRow("📌", "Pinned", "Pin any extension to easily access it from your left panel.")
       }
       HStack(spacing: 8) {
@@ -194,6 +194,11 @@ struct ExtensionsManagerView: View {
           dropZone(.workspace, color: theme.accent, isEmpty: inWorkspace.isEmpty,
                    idleText: "Extensions here are only active in \(workspaceLabel)", dropText: "Activate for \(workspaceLabel) only!") {
             grid(inWorkspace, scope: .workspace(workspaceID))
+          }
+          if system.workspace(workspaceID)?.hasOwnProfile == true {
+            Text(WorkspaceProfileTexts.extensionsInSeparateProfile)
+              .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+              .padding(.horizontal, 10)
           }
         }
         .cmdHover { hoveredSection = $0 ? .workspace : nil }

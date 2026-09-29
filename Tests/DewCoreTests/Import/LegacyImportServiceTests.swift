@@ -49,7 +49,7 @@ final class LegacyImportServiceTests: XCTestCase {
     let ws = try XCTUnwrap(library.workspaces.first)
     XCTAssertEqual(ws.title, "Work")
     XCTAssertEqual(ws.pinnedExtensionIds.count, 3, "pins capped at 3")
-    XCTAssertEqual(ws.profileKind, .isolated(id: ws.id.uuidString))
+    XCTAssertEqual(ws.persistentProfile, .isolated(id: ws.id.uuidString))
     XCTAssertEqual(ws.tabs.map(\.title), ["A", "A1", "S"])
     XCTAssertEqual(ws.tabs[1].parent?.title, "A")
     XCTAssertEqual(ws.primaryTab?.title, "A1")

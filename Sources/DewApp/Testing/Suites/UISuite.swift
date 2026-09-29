@@ -484,6 +484,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
+
+      // MARK: Workspace profiles: toggles move the shown page (UIWorkspaceProfileTests.swift)
+      addWorkspaceProfileTests(s)
     }
   }
 

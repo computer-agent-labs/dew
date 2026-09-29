@@ -34,10 +34,31 @@ public struct RGBA: Hashable, Sendable, Codable {
 public enum ProfileKind: Hashable, Sendable {
   /// Default persistent profile shared by all normal workspaces. Extensions are installed here.
   case shared
-  /// Separate persistent profile (workspace with "separate cookies"), keyed by a stable id.
+  /// Separate persistent profile (workspace with "separate cookies"), keyed by a stable id (the workspace id). Its
+  /// extensions are copies of the shared profile's, with their own data.
   case isolated(id: String)
-  /// Off-the-record profile (private workspace).
-  case incognito
+  /// Off-the-record context of its own, keyed by an id (a private workspace's page: its tab id). Nothing is written to
+  /// disk and two ids never share cookies or storage.
+  /// Pages it opens (popups, `window.open`, new tabs) stay in it; it is released when its last browser closes. The
+  /// shared profile's extensions run in it (they are allowed in incognito).
+  case incognito(id: String)
+
+  public var isIncognito: Bool {
+    if case .incognito = self { return true }
+    return false
+  }
+
+  /// Same cookie jar as far as a workspace is concerned: the same persistent profile, or both off the record (a
+  /// private page and the popups it opened share one context; a page's workspace can't tell them apart). A page whose
+  /// browser isn't `isSameJar` as its workspace's profile is recreated there (Separate Profiles / Incognito toggled).
+  public func isSameJar(as other: ProfileKind) -> Bool {
+    switch (self, other) {
+    case (.shared, .shared): return true
+    case (.isolated(let a), .isolated(let b)): return a == b
+    case (.incognito, .incognito): return true
+    default: return false
+    }
+  }
 }
 
 public struct BrowserConfig: Sendable {
@@ -545,7 +566,8 @@ public struct UserScript: Sendable, Hashable {
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…).
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
-  /// Delete an isolated profile's data on disk (workspace deleted).
+  /// Delete an isolated profile's data on disk (workspace deleted); an incognito context: close its browsers.
+  /// Cookie / data calls on an incognito context that doesn't exist (no open page) do nothing and never create one.
   func deleteProfileData(_ profile: ProfileKind) async
   /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party
   /// cookies"). Applied to the profiles already loaded and to every profile created later.

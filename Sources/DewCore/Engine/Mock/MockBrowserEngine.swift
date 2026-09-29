@@ -109,9 +109,9 @@ public final class MockBrowserEngine: BrowserEngine {
   /// Downloads cancelled because no folder was chosen ("Ask me first").
   public private(set) var cancelledDownloads: [MockDownloadItem] = []
 
-  /// A browser created outside any page (extension `chrome.tabs.create`).
-  public func simulateUnparentedBrowser(url: URL) {
-    let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url), engine: self)
+  /// A browser created outside any page (extension `chrome.tabs.create`), in `profile` (the extension's / page's).
+  public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared) {
+    let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: profile), engine: self)
     browsers[handle.id] = handle
     handle.start()
     delegate?.engine(self, didCreateUnparentedBrowser: handle, disposition: .newForegroundTab)

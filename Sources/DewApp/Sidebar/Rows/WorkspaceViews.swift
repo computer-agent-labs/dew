@@ -288,23 +288,31 @@ struct WorkspaceSettingsPopover: View {
         Spacer()
       }
       Text("Preferences").font(.subheadline.weight(.medium)).foregroundColor(.secondary)
-      toggle("Separate Profiles", help: "Pages in this workspace get their own cookies, logins and storage.",
-             isOn: Binding(get: { workspace.separateCookies }, set: { app.actions.editWorkspace(workspace, separateCookies: $0, userInitiated: false) }))
-        .disabled(workspace.isPrivate)
-      toggle("Incognito", help: "Nothing from this workspace is saved on disk (history, cookies, storage).",
-             isOn: Binding(get: { workspace.isPrivate }, set: { app.actions.editWorkspace(workspace, isPrivate: $0, userInitiated: false) }))
+      // "Separate Profiles" is shown on (and disabled) while Incognito is on — every private page is separate — and
+      // stays on when Incognito is turned off. A change applies at once: the workspace's open pages move to the new
+      // profile (`BrowserActions.editWorkspace`).
+      toggle("Separate Profiles", help: WorkspaceProfileTexts.separateProfilesHint, disabled: workspace.isPrivate,
+             isOn: Binding(get: { workspace.isPrivate || workspace.separateCookies }, set: { on in
+               guard !workspace.isPrivate else { return }
+               app.actions.editWorkspace(workspace, ownProfile: on, userInitiated: false)
+             }))
+      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint,
+             isOn: Binding(get: { workspace.isPrivate }, set: { on in
+               app.actions.editWorkspace(workspace, ownProfile: on ? nil : true, isPrivate: on, userInitiated: false)
+             }))
       ExtensionsSettingsSlot(workspace: workspace)
     }
     .padding(15)
     .frame(width: 310)
   }
 
-  private func toggle(_ title: String, help: String, isOn: Binding<Bool>) -> some View {
+  private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {
     HStack {
-      Text(title).fontWeight(.medium).foregroundColor(isOn.wrappedValue ? .primary : .secondary)
+      Text(title).fontWeight(.medium).foregroundColor(isOn.wrappedValue ? .primary : .secondary).opacity(disabled ? 0.5 : 1)
       Image(systemName: "questionmark.circle.fill").foregroundColor(.secondary.opacity(0.5)).help(help)
       Spacer()
       Toggle("", isOn: isOn).toggleStyle(.switch).tint(palette.accent).scaleEffect(0.8, anchor: .trailing).labelsHidden()
+        .disabled(disabled)
     }
   }
 }

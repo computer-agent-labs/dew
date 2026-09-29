@@ -198,14 +198,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     switch p {
     case .shared: return (.shared, nil)
     case .isolated(let id): return (.isolated, id)
-    case .incognito: return (.incognito, nil)
+    case .incognito(let id): return (.incognito, id)
     }
   }
 
   static func profileKind(_ kind: DewProfileKind, _ id: String?) -> ProfileKind {
     switch kind {
     case .isolated: return .isolated(id: id ?? "default")
-    case .incognito: return .incognito
+    case .incognito: return .incognito(id: id ?? "default")
     default: return .shared
     }
   }
