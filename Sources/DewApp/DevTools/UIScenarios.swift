@@ -8,9 +8,13 @@ import SwiftUI
 /// - `--ui-demo` seeds demo workspaces/tabs when the library is empty.
 /// - `--ui-demo-tabs=N` seeds N extra tabs (perf).
 /// - `--ui-scenario=a,b,…|all` runs scenarios, capturing the main window after each into
-///   `--ui-snapshot-dir=<dir>` (PNG via in-process `CGWindowListCreateImage`), then quits unless `--ui-stay`.
+///   `--ui-snapshot-dir=<dir>` (PNG via in-process `CGWindowListCreateImage`; open popovers into `<name>-popover<i>.png`),
+///   then quits unless `--ui-stay`.
 @MainActor
 enum UIScenarios {
+  /// `--ui-snapshot-dir` (scenarios that record a sequence write into it themselves).
+  static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
+
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
     if let out = flags["ui-dump-session"].flatMap({ $0 }) {
@@ -46,6 +50,7 @@ enum UIScenarios {
     guard let list = flags["ui-scenario"].flatMap({ $0 }) else { return }
     let dir = URL(fileURLWithPath: (flags["ui-snapshot-dir"].flatMap { $0 } ?? "/tmp/dew-ui-snapshots") as String)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    snapshotDir = dir
     let names = list == "all" ? Scenario.allCases.map(\.rawValue) : list.split(separator: ",").map(String.init)
     let stay = flags["ui-stay"] != nil
     Task { @MainActor in
@@ -55,6 +60,11 @@ enum UIScenarios {
         await scenario.perform(app: app, window: window)
         try? await Task.sleep(for: .milliseconds(700))
         WindowSnapshot.write(window: window, to: dir.appendingPathComponent("\(name).png"))
+        // Popovers are windows of their own (Workspace Settings, tooltips): `<name>-popover<i>.png`.
+        let popovers = NSApp.windows.filter { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        for (i, popover) in popovers.enumerated() {
+          WindowSnapshot.write(window: popover, to: dir.appendingPathComponent("\(name)-popover\(i).png"))
+        }
         await scenario.reset(app: app)
         try? await Task.sleep(for: .milliseconds(300))
       }
@@ -81,7 +91,7 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
-      wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus,
+      wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding
 
     @MainActor
@@ -184,6 +194,22 @@ enum UIScenarios {
         if let t = ws?.primaryTabs.first { app.effects.openMiniWindows(for: [t]) }
       case .wsicon:
         ws?.liveState.editingAttribute = .icon
+      case .wsiconanim:
+        // Workspace Settings, then its icon button's change: the popover every ~30 ms while the picker opens
+        // (`wsiconanim-f<NN>.png`) and its window frame (`wsiconanim-frames.txt`).
+        ws?.liveState.editingAttribute = .settings
+        try? await Task.sleep(for: .milliseconds(900))
+        ws?.liveState.editingAttribute = .icon
+        var log = ""
+        let start = Date()
+        for i in 0..<24 {
+          if let popover = NSApp.windows.first(where: { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }) {
+            WindowSnapshot.write(window: popover, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "wsiconanim-f%02d.png", i)))
+            log += String(format: "%4.0f ms  %@\n", Date().timeIntervalSince(start) * 1000, NSStringFromRect(popover.frame))
+          }
+          try? await Task.sleep(for: .milliseconds(30))
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("wsiconanim-frames.txt"), atomically: true, encoding: .utf8)
       case .wssettings:
         ws?.liveState.editingAttribute = .settings
       case .wsrename:
@@ -242,7 +268,7 @@ enum UIScenarios {
         app.focusedTab?.liveState.isFinding = false
       case .miniwindow:
         for t in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: t.id) }
-      case .wsicon, .wssettings, .wsrename:
+      case .wsicon, .wssettings, .wsrename, .wsiconanim:
         app.currentWorkspace?.liveState.editingAttribute = nil
       case .rename:
         app.sidebar.renamingTabID = nil

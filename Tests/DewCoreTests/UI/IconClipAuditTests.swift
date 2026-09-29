@@ -267,7 +267,8 @@ final class IconClipAuditTests: XCTestCase {
                                               ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)) },
            note: "`smoothCornerRadius(0)` on the glyph's own box; after: no clip, the 38 × 38 tile as the bound (symbols wider than 38 pt fitted to 32)",
            realSlot: CGSize(width: 38, height: 38)),
-      Site(id: "workspace-header", title: "Workspace header icon button", location: "Sidebar/Rows/WorkspaceViews.swift:264",
+      Site(id: "workspace-header", title: "Workspace Settings popover icon button (was the workspace header's)",
+           location: "Sidebar/Rows/WorkspaceViews.swift:230",
            icons: workspace, iconSet: workspaceSet,
            before: { _ in A.Config(style: natural(20), box: nil, clip: boxClip(.rounded(5))) },
            after: { icon in
@@ -281,6 +282,20 @@ final class IconClipAuditTests: XCTestCase {
                                               imageCornerRadius: 5, maxGlyphWidth: 33)) },
            note: "r5 on the glyph's own box, then the button's r10; after: no clip (the button rounds only its background), symbols wider than 33 pt fitted to 27 pt so they stay in the 35 pt button",
            realSlot: CGSize(width: 35, height: 35)),
+      Site(id: "workspace-footer", title: "Sidebar footer workspace title icon", location: "Sidebar/Rows/WorkspaceViews.swift:153",
+           icons: workspace, iconSet: workspaceSet,
+           before: { _ in A.Config(style: natural(14), box: nil) },
+           after: { icon in
+             // Symbols wider than 24 pt are fitted to 18 pt of ink (`maxGlyphWidth` 24); the rest keep their natural
+             // width in the 18 pt high slot. The button doesn't clip (`clipsLabel: false`).
+             let size = A.naturalSize(icon, style: natural(14))
+             guard !IconTextKind.isSingleEmoji(icon), size.width > 24 else { return A.Config(style: natural(14), box: nil) }
+             return A.Config(style: A.Style(pointSize: 14, fitted: true), box: CGSize(width: 24 - WorkspaceIconGlyph.fittedWidthInset, height: 18))
+           },
+           real: { AnyView(WorkspaceIconGlyph(icon: wsIcon($0), font: .system(size: 14), size: 18, ignoreSizeForIcons: true,
+                                              imageCornerRadius: 4, maxGlyphWidth: 24)) },
+           note: "new (2026-09-29): the workspace title section moved to the sidebar footer; no clip, symbols wider than 24 pt fitted to 18 pt",
+           realSlot: CGSize(width: 24, height: 18)),
       Site(id: "breadcrumb", title: "Title-bar workspace breadcrumb", location: "TopBar/TopBarView.swift:327",
            icons: workspace, iconSet: workspaceSet,
            before: { _ in A.Config(style: natural(13, .medium), box: nil, clip: boxClip(.rounded(4))) },

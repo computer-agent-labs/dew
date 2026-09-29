@@ -3,11 +3,10 @@ import DewCore
 import SwiftUI
 
 extension ExtensionsSystem {
-  /// Right-hand cluster of a workspace title row: `[gear or ⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]] [new-extension ghost]`.
-  /// `gear` is the shell's Workspace Settings button; it is replaced by the ⋮ menu when the row is narrow or more
-  /// than three extensions are pinned.
-  func titleRowCluster<Gear: View>(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool, @ViewBuilder gear: @escaping () -> Gear) -> some View {
-    ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered, gear: gear)
+  /// Pinned extensions of a workspace title row (the sidebar footer): `[⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]]
+  /// [new-extension ghost]`. The ⋮ menu shows when the row is narrow or more than three extensions are pinned.
+  func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool) -> some View {
+    ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered)
   }
 
   /// "Pinned Extensions" section of the Workspace Settings popover.
@@ -16,13 +15,12 @@ extension ExtensionsSystem {
   }
 }
 
-/// Old `WorkspaceTitleView` right cluster.
-struct ExtensionTitleRowCluster<Gear: View>: View {
+/// Old `WorkspaceTitleView` right cluster, without the gear (the workspace title opens Workspace Settings now).
+struct ExtensionTitleRowCluster: View {
   let system: ExtensionsSystem
   let workspaceID: UUID
   let rowWidth: CGFloat
   let rowHovered: Bool
-  @ViewBuilder let gear: () -> Gear
 
   var body: some View {
     let model = system.model
@@ -34,8 +32,6 @@ struct ExtensionTitleRowCluster<Gear: View>: View {
       if layout.showsMenu {
         ExtensionOverflowMenu(system: system, workspaceID: workspaceID, extensions: Array(pinned.dropFirst(layout.inlineCount)),
                               visible: rowHovered || layout.inlineCount == 0)
-      } else {
-        gear()
       }
       ForEach(Array(pinned.prefix(layout.inlineCount).reversed())) { info in
         ExtensionIconButton(system: system, info: info, workspaceID: workspaceID)
@@ -138,7 +134,7 @@ struct NewExtensionGhost: View {
     ExtensionIconButton(system: system, info: info, workspaceID: workspaceID, interactive: false)
       .grayscale(0.8)
       .opacity(0.5)
-      .popover(isPresented: $presented, arrowEdge: .trailing) {
+      .popover(isPresented: $presented, arrowEdge: .top) {   // above the sidebar footer, like Workspace Settings
         NewExtensionPopover(system: system, info: info, workspaceID: workspaceID) { presented = false }
       }
       .task {

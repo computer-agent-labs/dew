@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Left panel: workspace column (44 pt + 8) and tab column (title header, tab list with a 5 pt
-/// bottom fade, footer). Drawn directly on the frame colour. The tab column lists the current workspace.
+/// Left panel: workspace column (44 pt + 8) and tab column (tab list with a 5 pt bottom fade, footer
+/// with the workspace title). Drawn directly on the frame colour. The tab column lists the current workspace.
 struct SidebarView: View {
   @Environment(AppState.self) private var app
 
@@ -36,8 +36,6 @@ struct TabColumnView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      WorkspaceTitleView(workspace: workspace)
-        .padding(.vertical, 1)
       TabListTable(workspace: workspace)
         .mask(
           VStack(spacing: 0) {
@@ -54,7 +52,7 @@ struct TabColumnView: View {
           }
           return true
         }
-      SidebarFooterView()
+      SidebarFooterView(workspace: workspace)
     }
   }
 }

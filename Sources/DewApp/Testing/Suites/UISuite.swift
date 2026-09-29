@@ -493,6 +493,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Workspace profiles: toggles move the shown page (UIWorkspaceProfileTests.swift)
       addWorkspaceProfileTests(s)
+
+      // MARK: Sidebar footer: title → Workspace Settings, sync, ⌘ → Command Line (UISidebarFooterTests.swift)
+      addSidebarFooterTests(s)
     }
   }
 

@@ -4,19 +4,16 @@ import SwiftUI
 // The extensions UX (pinned icons + overflow + menus, manager, launcher, popups, install prompt) is the command-bar
 // track's `ExtensionsSystem`; the shell hosts its views here and falls back to plain chrome when it isn't installed.
 
-/// Workspace title row: the gear inside the extensions cluster (≤ 3 pinned icons, ⋮ overflow when narrow).
-struct ExtensionsTitleRowCluster<Gear: View>: View {
+/// Workspace title row (sidebar footer): the pinned extensions (≤ 3 icons, ⋮ overflow when narrow).
+struct ExtensionsTitleRowCluster: View {
   let workspace: Workspace
   let rowWidth: CGFloat
   let rowHovered: Bool
-  @ViewBuilder let gear: () -> Gear
   @Environment(AppState.self) private var app
 
   var body: some View {
     if let extensions = app.extensions {
-      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered, gear: gear)
-    } else {
-      gear()
+      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered)
     }
   }
 }

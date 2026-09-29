@@ -295,6 +295,9 @@ struct LazySearchOptionsBuilder {
 
   // MARK: - Filters
 
+  /// First rows of the empty Command Line (⌘K), in this order.
+  static let pinnedPaletteCommands: [CommandID] = [.toggleCheatSheet, .openFeedbackForm]
+
   private func paletteSections(_ filter: LazySearchFilter) -> [LazySearchSection] {
     let lowercased = text.lowercased()
     let terms = lowercased.split(separator: " ", omittingEmptySubsequences: true)
@@ -303,6 +306,11 @@ struct LazySearchOptionsBuilder {
     if openInSide { matched = matched.filter(\.row.shiftOption) }
 
     var sections: [LazySearchSection] = []
+    if filter == .command, lowercased.isEmpty, !openInSide {
+      // The sidebar footer's help buttons live here now: the Command Line opens on them.
+      let pinned = Self.pinnedPaletteCommands.compactMap { id in snapshot.commands.first { $0.id == id } }
+      if !pinned.isEmpty { sections.append(section("", pinned.map { commandOption($0, section: "") })) }
+    }
     if filter == .command {
       let newFeatures = snapshot.commands.filter { $0.row.newFeature && (lowercased.isEmpty || $0.titleTokens.matches(terms)) }
       if !newFeatures.isEmpty {

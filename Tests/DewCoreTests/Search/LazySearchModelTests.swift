@@ -220,7 +220,7 @@ final class LazySearchModelTests: XCTestCase {
 
   func testCommandPaletteCategoriesAndShowMore() {
     let model = makeModel(LazySearchRequest(filter: .command))
-    XCTAssertEqual(titles(model).first, "New Features")
+    XCTAssertEqual(Array(titles(model).prefix(2)), ["", "New Features"])
     let pages = rows(model, "Page")
     XCTAssertEqual(pages.count, 5)
     XCTAssertEqual(pages.last?.title, "Show more")
@@ -231,6 +231,15 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertGreaterThan(rows(model, "Page").count, 5)
     XCTAssertFalse(rows(model, "Page").contains { $0.title == "Show more" })
     XCTAssertEqual(model.ghostHint(fullText: "x"), nil, "no hint on empty text")
+  }
+
+  /// The sidebar footer's ⌘ button opens the Command Line on the cheat sheet and feedback (they replaced its help buttons).
+  func testCommandLineOpensOnCheatSheetAndFeedback() {
+    let model = makeModel(LazySearchRequest(filter: .command))
+    XCTAssertEqual(model.flatOptions.prefix(2).map(\.action), [.command(.toggleCheatSheet), .command(.openFeedbackForm)])
+    XCTAssertEqual(model.flatOptions.prefix(2).map(\.title), ["Shortcuts cheat sheet", "Report a problem"])
+    model.searchText = "reload"
+    XCTAssertFalse(model.sections.contains { $0.title.isEmpty }, "only on the empty Command Line")
   }
 
   func testPaletteInSplitModeKeepsShiftCommands() {

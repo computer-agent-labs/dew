@@ -58,8 +58,11 @@ public enum Metrics {
   public static let tabActionCornerRadius: CGFloat = 6
 
   // MARK: Workspaces
-  /// `WorkspaceTitleView.CONTENT_HEIGHT`.
+  /// Height of the name field and icon of the Workspace Settings popover.
   public static let workspaceTitleHeight: CGFloat = 35
+  /// Sidebar footer row: the workspace title section (at footer size), pinned extensions, sync and ⌘.
+  public static let sidebarFooterHeight: CGFloat = 30
+  public static let sidebarFooterIconSize: CGFloat = 18
   public static let workspaceTileSize: CGFloat = 38
   /// Tile + 3 padding each side.
   public static let workspaceTilePitch: CGFloat = 44

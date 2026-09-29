@@ -5,8 +5,8 @@ import SwiftUI
 // Top-bar tooltips with key-caps. The tooltip is a real `NSPopover` (system chrome and
 // arrow, `.applicationDefined`, animates = "Enable animations") anchored on a non-hit-testable view padded 5 pt
 // around the control. `.top` / `.topTrailing` tips map to `preferredEdge = .minY` on a non-flipped view, i.e. the
-// tip appears BELOW the control with the arrow on top. Show delay 0.3 s (1.5 s with
-// "Reduce hints"); hidden while a modal is up.
+// tip appears BELOW the control with the arrow on top; the sidebar footer's `.bottom` tips
+// appear above it (`placement: .above`). Show delay 0.3 s (1.5 s with "Reduce hints"); hidden while a modal is up.
 
 /// One tooltip row.
 struct TopBarToolTip: Identifiable, Equatable {
@@ -62,9 +62,20 @@ extension View {
   ///   - externalHover: hover reported by an AppKit overlay covering the control (replaces SwiftUI hover tracking).
   ///   - showWhen: extra gate replacing the hover state for showing (the title pill shows its tip only while one of
   ///     its hover zones is hovered; its own hover still drives the delay).
-  func topBarToolTip(_ tooltips: [TopBarToolTip], reversed: Bool = false, externalHover: Bool? = nil, showWhen: Bool? = nil) -> some View {
-    modifier(TopBarToolTipModifier(tooltips: reversed ? tooltips.reversed() : tooltips, externalHover: externalHover, showWhen: showWhen))
+  ///   - placement: below the control (top bar) or above it (sidebar footer).
+  func topBarToolTip(_ tooltips: [TopBarToolTip], reversed: Bool = false, externalHover: Bool? = nil, showWhen: Bool? = nil,
+                     placement: TopBarToolTipPlacement = .below) -> some View {
+    modifier(TopBarToolTipModifier(tooltips: reversed ? tooltips.reversed() : tooltips, externalHover: externalHover, showWhen: showWhen,
+                                   placement: placement))
   }
+}
+
+/// Side of the control the tooltip appears on.
+enum TopBarToolTipPlacement {
+  case below, above
+
+  /// `NSPopover` edge on the (non-flipped) anchor view.
+  var preferredEdge: NSRectEdge { self == .below ? .minY : .maxY }
 }
 
 private struct TopBarToolTipModifier: ViewModifier {
@@ -72,6 +83,7 @@ private struct TopBarToolTipModifier: ViewModifier {
   let tooltips: [TopBarToolTip]
   let externalHover: Bool?
   let showWhen: Bool?
+  let placement: TopBarToolTipPlacement
 
   @State private var hovering = false
   @State private var timeComplete = false
@@ -88,7 +100,8 @@ private struct TopBarToolTipModifier: ViewModifier {
       }
       .padding(5)
       .overlay(
-        TopBarToolTipAnchor(isPresented: shouldShow, tooltips: tooltips, palette: app.palette, animates: app.preferences.enableAnimations)
+        TopBarToolTipAnchor(isPresented: shouldShow, tooltips: tooltips, palette: app.palette, animates: app.preferences.enableAnimations,
+                            preferredEdge: placement.preferredEdge)
           .allowsHitTesting(false)
       )
       .padding(-5)
@@ -123,12 +136,13 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
   let tooltips: [TopBarToolTip]
   let palette: Palette
   let animates: Bool
+  let preferredEdge: NSRectEdge
 
   func makeNSView(context: Context) -> TopBarPassthroughView { TopBarPassthroughView() }
 
   func updateNSView(_ view: TopBarPassthroughView, context: Context) {
     let content = AnyView(TopBarToolTipView(tooltips: tooltips).environment(palette))
-    context.coordinator.update(anchor: view, isPresented: isPresented, content: content, animates: animates)
+    context.coordinator.update(anchor: view, isPresented: isPresented, content: content, animates: animates, preferredEdge: preferredEdge)
   }
 
   static func dismantleNSView(_ view: TopBarPassthroughView, coordinator: Coordinator) {
@@ -142,7 +156,7 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
     private var popover: NSPopover?
     private var controller: TopBarPopoverController?
 
-    func update(anchor: NSView, isPresented: Bool, content: AnyView, animates: Bool) {
+    func update(anchor: NSView, isPresented: Bool, content: AnyView, animates: Bool, preferredEdge: NSRectEdge) {
       guard isPresented else {
         close()
         return
@@ -157,7 +171,7 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
       popover.behavior = .applicationDefined
       popover.animates = animates
       popover.contentViewController = controller
-      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
       self.popover = popover
       self.controller = controller
     }

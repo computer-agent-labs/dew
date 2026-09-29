@@ -261,6 +261,9 @@ struct SidebarTextField: NSViewRepresentable {
   var kerning: CGFloat?
   var accent: NSColor = .controlAccentColor
   var autoFocus = true
+  /// Without `autoFocus`, take focus only from a click in the field or Tab — not when a popover opening picks its first
+  /// key view (which selected the whole text as if renaming).
+  var focusOnDemand = false
   var onSubmit: () -> Void
   var onCancel: (() -> Void)?
   var onResign: (() -> Void)?
@@ -269,6 +272,7 @@ struct SidebarTextField: NSViewRepresentable {
 
   func makeNSView(context: Context) -> SidebarNSTextField {
     let field = SidebarNSTextField(fieldFont: font, autoFocus: autoFocus, accent: accent)
+    field.focusOnDemand = focusOnDemand && !autoFocus
     field.drawsBackground = false
     field.isBezeled = false
     field.isBordered = false
@@ -334,6 +338,7 @@ final class SidebarNSTextField: NSTextField {
   private let fieldFont: NSFont
   private let autoFocus: Bool
   var accent: NSColor
+  var focusOnDemand = false
   private weak var lastWindow: NSWindow?
 
   init(fieldFont: NSFont, autoFocus: Bool, accent: NSColor) {
@@ -350,6 +355,12 @@ final class SidebarNSTextField: NSTextField {
   override var font: NSFont? {
     get { super.font }
     set { super.font = fieldFont }
+  }
+
+  override var acceptsFirstResponder: Bool {
+    guard focusOnDemand else { return super.acceptsFirstResponder }
+    guard let event = NSApp.currentEvent, event.window === window, [.leftMouseDown, .keyDown].contains(event.type) else { return false }
+    return super.acceptsFirstResponder
   }
 
   override func becomeFirstResponder() -> Bool {

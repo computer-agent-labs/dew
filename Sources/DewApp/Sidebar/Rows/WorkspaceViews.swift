@@ -107,186 +107,102 @@ struct WorkspaceCreateButtonView: View {
   }
 }
 
-/// Workspace title header (`TabList/WorkspaceTitle/WorkspaceTitleView.swift`): title button → inline
-/// rename (Save / Cancel / Surprise me / Delete), icon button → icon editor popover, gear → settings popover, then the
-/// `ExtensionsSystem` cluster (≤ 3 pinned extensions, overflow ⋮ when narrow) around the gear.
+/// Workspace title section, in the sidebar footer at footer size. One button: title + icon → Workspace Settings
+/// popover, where the name and icon are edited.
+/// ⌥W / "Rename" open the popover on the name, "Change Icon" on the icon picker.
 struct WorkspaceTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var newTitle = ""
-  @State private var hoveringArea = false
-  @State private var width: CGFloat = 250
+  /// A click on the title while the popover is open closes it (the popover's own outside-click close comes first).
+  @State private var closedAt: Date?
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
 
   var body: some View {
-    HStack(spacing: 0) {
-      HStack(spacing: 0) {
-        titleAndIcon
-        Spacer(minLength: 0)
+    Button {
+      if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
+      workspace.liveState.editingAttribute = editing == nil ? .settings : nil
+    } label: {
+      HStack(spacing: 5) {
+        Text(workspace.displayTitle)
+          .font(.system(size: 13, weight: .medium))
+          .kerning(0.1)
+          .foregroundColor(Color.primary.opacity(0.8))
+          .lineLimit(1)
+          .truncationMode(.tail)
+        // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt.
+        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.sidebarFooterIconSize,
+                        ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.sidebarFooterIconSize + 6)
+          .frame(height: Metrics.sidebarFooterIconSize)
       }
-      if editing != .title && editing != .icon {
-        ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hoveringArea || editing == .settings) {
-          settingsButton
-        }
-        .padding(.vertical, 3)
-      }
+      .frame(height: Metrics.sidebarFooterHeight - 8)
     }
-    .padding(.vertical, 1)
-    .frame(height: Metrics.workspaceTitleHeight)
-    .contentShape(Rectangle())
-    .popover(isPresented: binding(for: .icon), arrowEdge: .trailing) {
-      WorkspaceIconEditor(workspace: workspace)
-        .frame(width: 300, height: 280)
-        .background(palette.background.padding(-60))
-        .onAppear { app.layout.showingLeftPanelPopover = true }
-        .onDisappear { app.layout.showingLeftPanelPopover = false }
-    }
-    .popover(isPresented: binding(for: .settings), arrowEdge: .trailing) {
+    .buttonStyle(.standard(color: .primary.opacity(editing != nil ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
+                           pressedColor: .primary.opacity(0.05), radius: 8, scaleAmount: nil, scaleStyle: .content,
+                           horizontalPadding: 6, verticalPadding: 4, clipsLabel: false))
+    // Above the footer, arrow pointing down at the title. `.trailing` put the
+    // popover beside the window's bottom edge: AppKit pushed it up and the arrow slid into its rounded corner.
+    .popover(isPresented: Binding(get: { editing != nil }, set: { shown in
+      // Still editing: closed by a click outside, maybe on this title (Return / Esc / Delete clear the attribute first).
+      guard !shown, editing != nil else { return }
+      closedAt = Date()
+      workspace.liveState.editingAttribute = nil
+    }), arrowEdge: .top) {
       WorkspaceSettingsPopover(workspace: workspace)
         .background(palette.background.padding(-60))
         .onAppear { app.layout.showingLeftPanelPopover = true }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
     }
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
-    .animationWrapper(.interactiveSpring(), value: editing)
-    .onHover { hoveringArea = $0 }
-    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
-    .onChange(of: editing) { _, new in if new == .title { newTitle = workspace.title ?? "" } }
-    .onAppear { if editing == .title { newTitle = workspace.title ?? "" } }
-  }
-
-  private func binding(for attribute: WorkspaceLiveState.EditingAttribute) -> Binding<Bool> {
-    Binding(get: { workspace.liveState.editingAttribute == attribute },
-            set: { workspace.liveState.editingAttribute = $0 ? attribute : (workspace.liveState.editingAttribute == attribute ? nil : workspace.liveState.editingAttribute) })
-  }
-
-  private var titleAndIcon: some View {
-    HStack(spacing: 0) {
-      if editing == .title {
-        renameField
-      } else {
-        titleButton.layoutPriority(1)
-        Rectangle().fill(Color.clear).frame(maxWidth: editing == .icon ? .infinity : 0)
-        iconButton.layoutPriority(2)
-      }
-    }
-    .font(.title2)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .animationWrapper(.slowSmooth, value: editing == .icon)
-  }
-
-  private var titleButton: some View {
-    Button { workspace.liveState.editingAttribute = .title } label: {
-      Text(workspace.displayTitle)
-        .foregroundColor(Color.primary.opacity(0.8))
-        .fontWeight(.medium)
-        .kerning(0.1)
-        .lineLimit(1)
-        .minimumScaleFactor(0.75)
-        .font(.title2)
-        .frame(maxHeight: .infinity, alignment: .leading)
-    }
-    .buttonStyle(.standard(color: .primary.opacity(0), hoveredColor: .primary.opacity(0.08), pressedColor: .primary.opacity(0.05),
-                           radius: 10, scaleAmount: nil, scaleStyle: .content, horizontalPadding: 6, verticalPadding: 5))
-    .help("Rename Workspace ⌥W")
-    .padding(.leading, 4)
-    .accessibilityIdentifier("workspaceTitle.rename")
-  }
-
-  private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
-  private var showSurpriseMe: Bool { showCancel && workspace.title?.trimmingCharacters(in: .whitespaces).isEmpty != false }
-  private var showDelete: Bool { showCancel && !showSurpriseMe && workspace.tabs.isEmpty }
-
-  private var renameField: some View {
-    HStack(spacing: 5) {
-      SidebarTextField(placeholder: "Enter title…", text: $newTitle,
-                       font: .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title2).pointSize, weight: .medium), kerning: 0.1,
-                       accent: NSColor(palette.accent), onSubmit: mainAction, onCancel: exitAction)
-      SaveFromTextFieldButton(showCancelButton: showCancel, surpriseMe: showSurpriseMe, allowDelete: showDelete, action: mainAction)
-    }
-    .padding(.leading, 10)
-    .padding(.trailing, 5)
-    .frame(maxHeight: .infinity)
-    .background(palette.background.highlighted(.low))
-    .cornerRadius(10)
-  }
-
-  private func mainAction() {
-    if showDelete {
-      workspace.liveState.editingAttribute = nil
-      app.actions.deleteWorkspace(workspace)
-      return
-    }
-    var icon: String?
-    if showSurpriseMe {
-      let pick = RandomWorkspaceNames.all.randomElement() ?? ("…", "circle.fill")
-      newTitle = pick.title
-      icon = pick.icon
-    } else if showCancel {
-      workspace.liveState.editingAttribute = nil
-      newTitle = workspace.title ?? ""
-      return
-    }
-    app.actions.editWorkspace(workspace, title: newTitle, icon: icon ?? workspace.icon ?? "")
-    workspace.liveState.editingAttribute = nil
-  }
-
-  private func exitAction() {
-    workspace.liveState.editingAttribute = nil
-    if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
-  }
-
-  private var iconButton: some View {
-    Button {
-      DispatchQueue.main.async { workspace.liveState.editingAttribute = editing == .icon ? nil : .icon }
-    } label: {
-      // Clipping the glyph (r5 on its own layout box, then the button's r10) would round off square symbols' and
-      // emoji's corners and cut badges and symbols wider than the button (`person.3.fill`). So only images are
-      // rounded, the button rounds its background only, and symbols wider than 33 pt are scaled down to fit.
-      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 20), size: Metrics.workspaceTitleHeight - 10,
-                      ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: Metrics.workspaceTitleHeight - 2)
-        .frame(width: Metrics.workspaceTitleHeight, height: Metrics.workspaceTitleHeight)
-    }
-    .buttonStyle(.standard(color: .primary.opacity(editing == .icon ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
-                           pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0,
-                           clipsLabel: false))
-    .help("Change Icon")
-    .accessibilityIdentifier("workspaceTitle.icon")
-  }
-
-  private var settingsButton: some View {
-    Button { workspace.liveState.editingAttribute = .settings } label: {
-      Image(systemName: "gearshape.fill")
-        .font(.title3)
-        .frame(width: 30, height: 30)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .tabActionStyle(.text)
-    .padding(.trailing, 2)
-    .opacity(editing == .settings || hoveringArea ? 1 : 0)
-    .animationWrapper(.slowSmooth, value: hoveringArea)
-    .help("Workspace Settings")
     .accessibilityIdentifier("workspaceTitle.settings")
+    .e2eFrame("sidebarFooter.workspace")
   }
 }
 
-/// Workspace settings popover (`WorkspaceSettingsPopover.swift`, 310 wide): header, Separate Profiles / Incognito
-/// toggles (edits THIS workspace — fixes the old bug that edited `currentWorkspace`), then the extensions slot.
+/// Workspace settings popover (`WorkspaceSettingsPopover.swift`, 310 wide): icon + name (edited here, see
+/// `WorkspaceTitleView`), then Separate Profiles / Incognito toggles (edits THIS workspace — fixes the old bug that edited
+/// `currentWorkspace`) and the extensions slot. While the icon is being changed the icon picker takes that section's
+/// place (2026-09-29).
 struct WorkspaceSettingsPopover: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var newTitle = ""
+
+  private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
+  private var showsIconPicker: Bool { editing == .icon }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 8) {
-        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 18), size: 22, ignoreSizeForIcons: true, imageCornerRadius: 4)
-        Text("Settings for \(workspace.displayTitle)").font(.headline).lineLimit(1)
-        Spacer()
+        iconButton
+        nameField
       }
+      // The picker is laid over the (hidden) settings section, so the popover keeps its size and the swap is a
+      // crossfade. Growing the popover animated its window (AppKit) and its content (SwiftUI) out of step.
+      settingsSection
+        .frame(minHeight: 220, alignment: .top)
+        .opacity(showsIconPicker ? 0 : 1)
+        .allowsHitTesting(!showsIconPicker)
+        .accessibilityHidden(showsIconPicker)
+        .overlay {
+          if showsIconPicker { WorkspaceIconEditor(workspace: workspace) }
+        }
+    }
+    .padding(15)
+    .frame(width: 310)
+    .animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)
+    .onAppear { newTitle = workspace.title ?? "" }
+    // Closing the popover keeps a typed name (Esc reverts it first).
+    .onDisappear {
+      let title = newTitle.trimmingCharacters(in: .whitespaces)
+      if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
+    }
+  }
+
+  private var settingsSection: some View {
+    VStack(alignment: .leading, spacing: 12) {
       Text("Preferences").font(.subheadline.weight(.medium)).foregroundColor(.secondary)
       // "Separate Profiles" is shown on (and disabled) while Incognito is on — every private page is separate — and
       // stays on when Incognito is turned off. A change applies at once: the workspace's open pages move to the new
@@ -302,8 +218,76 @@ struct WorkspaceSettingsPopover: View {
              }))
       ExtensionsSettingsSlot(workspace: workspace)
     }
-    .padding(15)
-    .frame(width: 310)
+  }
+
+  private var iconButton: some View {
+    Button { workspace.liveState.editingAttribute = editing == .icon ? .settings : .icon } label: {
+      // Clipping the glyph (r5 on its own layout box, then the button's r10) would round off square symbols' and
+      // emoji's corners and cut badges and symbols wider than the button (`person.3.fill`). So only images are
+      // rounded, the button rounds its background only, and symbols wider than 33 pt are scaled down to fit.
+      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 20), size: Metrics.workspaceTitleHeight - 10,
+                      ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: Metrics.workspaceTitleHeight - 2)
+        .frame(width: Metrics.workspaceTitleHeight, height: Metrics.workspaceTitleHeight)
+    }
+    .buttonStyle(.standard(color: .primary.opacity(editing == .icon ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
+                           pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0, clipsLabel: false))
+    .help("Change Icon")
+    .accessibilityIdentifier("workspaceTitle.icon")
+    .e2eFrame("workspaceSettings.icon")
+  }
+
+  private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
+  private var showSurpriseMe: Bool { showCancel && workspace.title?.trimmingCharacters(in: .whitespaces).isEmpty != false }
+  private var showDelete: Bool { showCancel && !showSurpriseMe && workspace.tabs.isEmpty }
+  /// Save / Cancel / Surprise me / Delete, once there is something to do.
+  private var showsAction: Bool { newTitle != (workspace.title ?? "") || showSurpriseMe }
+
+  /// Inline rename: Return saves (or runs the button's action) and closes, Esc reverts and closes —
+  /// deleting a workspace that was never named, as when a new one is cancelled.
+  private var nameField: some View {
+    HStack(spacing: 5) {
+      SidebarTextField(placeholder: "Enter title…", text: $newTitle,
+                       font: .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium), kerning: 0.1,
+                       accent: NSColor(palette.accent), autoFocus: editing == .title, focusOnDemand: true, onSubmit: mainAction,
+                       onCancel: exitAction)
+        // Re-created (and focused) when ⌥W / "Rename" asks for the name while the popover is already open.
+        .id(editing == .title)
+      if showsAction {
+        SaveFromTextFieldButton(showCancelButton: showCancel, surpriseMe: showSurpriseMe, allowDelete: showDelete, action: mainAction)
+      }
+    }
+    .padding(.leading, 10)
+    .padding(.trailing, 5)
+    .frame(height: Metrics.workspaceTitleHeight)
+    .background(palette.background.highlighted(.low))
+    .cornerRadius(10)
+    .accessibilityIdentifier("workspaceTitle.rename")
+    .e2eFrame("workspaceSettings.name")
+  }
+
+  private func mainAction() {
+    if showDelete {
+      workspace.liveState.editingAttribute = nil
+      app.actions.deleteWorkspace(workspace)
+      return
+    }
+    var icon: String?
+    if showSurpriseMe {
+      let pick = RandomWorkspaceNames.all.randomElement() ?? ("…", "circle.fill")
+      newTitle = pick.title
+      icon = pick.icon
+    } else if showCancel {
+      newTitle = workspace.title ?? ""
+      return
+    }
+    app.actions.editWorkspace(workspace, title: newTitle, icon: icon ?? workspace.icon ?? "")
+    workspace.liveState.editingAttribute = nil
+  }
+
+  private func exitAction() {
+    newTitle = workspace.title ?? ""
+    workspace.liveState.editingAttribute = nil
+    if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
   }
 
   private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {
@@ -317,8 +301,9 @@ struct WorkspaceSettingsPopover: View {
   }
 }
 
-/// Workspace icon editor (`WorkspaceIconEditor.swift` / `IconPicker.swift`, 300×280): Emojis | Icons | Custom tabs,
-/// search field, 7-column grid (33 pt, cells 35×35 r8, hover accent@0.2, selection accent@0.5); picking applies live.
+/// Workspace icon editor (`WorkspaceIconEditor.swift` / `IconPicker.swift`, 280 wide, shown inside the Workspace Settings
+/// popover): Emojis | Icons | Custom tabs, search field, 7-column grid (33 pt, cells 35×35 r8, hover accent@0.2,
+/// selection accent@0.5); picking applies live.
 struct WorkspaceIconEditor: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -376,7 +361,7 @@ struct WorkspaceIconEditor: View {
         customTab
       }
     }
-    .padding(10)
+    .e2eFrame("workspaceSettings.iconPicker")
   }
 
   private func header(_ title: String) -> some View {
@@ -455,6 +440,7 @@ private struct IconCell: View {
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
+    .e2eFrame("workspaceSettings.iconCell.\(value)")
   }
 }
 
@@ -493,30 +479,50 @@ enum EmojiCatalog {
   }
 }
 
-/// Sidebar footer (`TabList.swift` footer): "Last save" is backend (stubbed out); action buttons gift /
-/// help / cheat sheet: 14 pt semibold secondary@0.25 → 0.7 on hover, scale 1.05.
+/// Sidebar footer: the workspace title section, its pinned extensions, then sync and
+/// ⌘. There are no gift ("Earn credits") or help buttons;
+/// the Command Line (⌘) opens on the cheat sheet and feedback instead (`LazySearchOptionsBuilder`). Sync's text is its
+/// tooltip; the buttons are 14 pt semibold secondary@0.25 → 0.7 on hover, scale 1.05.
 struct SidebarFooterView: View {
+  let workspace: Workspace
   @Environment(AppState.self) private var app
+  @State private var hovering = false
+  @State private var width: CGFloat = 250
+
+  /// Sync + ⌘ with their spacing: the pinned extensions get the rest of the row.
+  private static let buttonsWidth: CGFloat = 48
 
   var body: some View {
-    HStack(alignment: .lastTextBaseline, spacing: 0) {
-      Spacer(minLength: 10)
-      HStack(alignment: .bottom, spacing: 6) {
-        FooterButton(icon: "gift.fill", help: "Earn credits") {}
-        FooterButton(icon: "questionmark.circle.fill", help: "FAQ, Feedback, Tutorials…") {}
-        FooterButton(icon: "command.circle.fill", help: "Cheat Sheet") {
-          app.rightPanel.sideViewType = .cheatSheet
-          app.rightPanel.showing.toggle()
+    HStack(spacing: 0) {
+      WorkspaceTitleView(workspace: workspace)
+        .layoutPriority(1)
+      Spacer(minLength: 4)
+      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width - Self.buttonsWidth,
+                                rowHovered: hovering || workspace.liveState.editingAttribute != nil)
+      HStack(spacing: 6) {
+        // Sync status: sync is backend-only here, so auto-sync is off and a click opens its preferences.
+        FooterButton(icon: "arrow.triangle.2.circlepath.circle.fill", tooltip: TopBarToolTip("Auto-sync off"), id: "sync") {
+          app.commandSystem?.run(.editAutoSyncPreferences)
+        }
+        FooterButton(icon: "command.circle.fill",
+                     tooltip: TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts.displayShortcut(for: .lazySearchCommands)?.strings ?? []),
+                     id: "commandLine") {
+          app.commandSystem?.run(.lazySearchCommands)
         }
       }
+      .padding(.leading, 4)
     }
-    .padding([.trailing, .top], Metrics.appMargin)
+    .frame(height: Metrics.sidebarFooterHeight)
+    .padding(.trailing, Metrics.appMargin)
+    .onHover { hovering = $0 }
+    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
   }
 }
 
 private struct FooterButton: View {
   let icon: String
-  let help: String
+  let tooltip: TopBarToolTip
+  let id: String
   let action: () -> Void
   @State private var hovering = false
 
@@ -526,11 +532,14 @@ private struct FooterButton: View {
         .font(.system(size: 14, weight: .semibold))
         .foregroundColor(Color.secondary.opacity(hovering ? 0.7 : 0.25))
         .scaleEffect(hovering ? 1.05 : 1)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
-    .help(help)
+    .topBarToolTip([tooltip], placement: .above)
+    .accessibilityIdentifier("sidebarFooter.\(id)")
+    .e2eFrame("sidebarFooter.\(id)")
   }
 }
 
