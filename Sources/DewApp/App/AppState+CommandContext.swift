@@ -258,7 +258,7 @@ extension AppState: CommandContext {
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) {
     guard let ws = library.workspace(withID: workspaceID) else { return }
     if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }
-    if !layout.showLeftPanel { withAnimation(.fastSnap) { layout.showLeftPanel = true } }
+    if !layout.showLeftPanel { withAppAnimation(.fastSnap) { layout.showLeftPanel = true } }
     ws.liveState.editingAttribute = WorkspaceLiveState.EditingAttribute(rawValue: attribute.rawValue)
   }
 
@@ -285,7 +285,7 @@ extension AppState: CommandContext {
   // MARK: Actions: chrome
 
   func setLeftPanel(showing: Bool, floating: Bool) {
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       layout.leftPanelFloatingEnabled = floating
       layout.showLeftPanel = showing
     }
@@ -293,7 +293,7 @@ extension AppState: CommandContext {
   }
 
   func toggleSplitScreen() {
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       if !rightPanel.showing, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
       rightPanel.showing.toggle()
     }
@@ -309,7 +309,7 @@ extension AppState: CommandContext {
     case .assistant: type = .assistant
     default: return
     }
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       if rightPanel.showing && rightPanel.sideViewType == type {
         rightPanel.showing = false
       } else {
@@ -321,10 +321,10 @@ extension AppState: CommandContext {
   }
 
   func setFocusMode(_ on: Bool) {
-    withAnimation(.slowSmooth) { _ = focus.setFocusMode(on) }
+    withAppAnimation(.slowSmooth) { _ = focus.setFocusMode(on) }
   }
 
-  func setTopBarShowing(_ showing: Bool) { withAnimation(.fastSnap) { layout.showTopBar = showing } }
+  func setTopBarShowing(_ showing: Bool) { withAppAnimation(.fastSnap) { layout.showTopBar = showing } }
 
   @discardableResult
   func setKeyboardFocus(_ area: FocusArea) -> Bool {
@@ -376,39 +376,11 @@ extension AppState: CommandContext {
 
   // MARK: Preferences
 
-  func boolPreference(_ key: AppPreference) -> Bool {
-    switch key {
-    case .showLinksOnHover: return preferences.showLinksOnHover
-    case .enableAutomaticPageSuspension: return preferences.enableAutomaticPageSuspension
-    case .enableAutoHideTopbar: return preferences.enableAutoHideTopBar
-    case .enableAnimations: return preferences.enableAnimations
-    case .reduceHints: return preferences.reduceHints
-    case .orderedLockedTabList: return preferences.orderedLockedTabList
-    case .showUrlInTitleBar: return preferences.showURLInTitleBar
-    default: return defaults.object(forKey: key.rawValue) as? Bool ?? Self.defaultBoolPreference(key)
-    }
-  }
+  func boolPreference(_ key: AppPreference) -> Bool { preferences.bool(key) }
 
   func setBoolPreference(_ key: AppPreference, _ value: Bool) {
-    switch key {
-    case .showLinksOnHover: preferences.showLinksOnHover = value
-    case .enableAutomaticPageSuspension: preferences.enableAutomaticPageSuspension = value
-    case .enableAutoHideTopbar:
-      preferences.enableAutoHideTopBar = value
-      layout.autoHideTopBar = value
-    case .enableAnimations: preferences.enableAnimations = value
-    case .reduceHints: preferences.reduceHints = value
-    case .orderedLockedTabList: preferences.orderedLockedTabList = value
-    case .showUrlInTitleBar: preferences.showURLInTitleBar = value
-    default: defaults.set(value, forKey: key.rawValue)
-    }
-  }
-
-  private static func defaultBoolPreference(_ key: AppPreference) -> Bool {
-    switch key {
-    case .allowThirdPartyCookies, .enableNudges: return true
-    default: return false
-    }
+    preferences.setBool(key, value)
+    preferenceDidChange(key)
   }
 
   var colorScheme: ColorSchemeSetting {
@@ -420,9 +392,27 @@ extension AppState: CommandContext {
   }
 
   var notificationSetting: WebNotificationSetting {
-    get { defaults.string(forKey: "notificationSetting").flatMap(WebNotificationSetting.init(rawValue:)) ?? .all }
-    set { defaults.set(newValue.rawValue, forKey: "notificationSetting") }
+    get { preferences.notificationSetting }
+    set {
+      preferences.notificationSetting = newValue
+      enginePreferences.applyDefaultContentSettings()
+      updateNotificationMuting()
+    }
   }
+
+  var downloadsFolder: URL? {
+    get { preferences.downloadsFolder }
+    set { preferences.downloadsFolder = newValue }
+  }
+
+  var defaultBrowserStatus: DefaultBrowserStatus { DefaultBrowser.status }
+
+  var preferredLanguage: String {
+    get { preferences.preferredLanguage }
+    set { preferences.preferredLanguage = newValue }
+  }
+
+  func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
 
   // MARK: Optional
 
@@ -448,6 +438,29 @@ extension AppState: CommandContext {
     } else {
       refocusDisplayedPage()
     }
+  }
+
+  /// Preferences › Websites › Data: the sites with cookies in the default profile (`workspaceID` nil) or in a workspace
+  /// with its own cookies; other workspaces share the default profile and list nothing of their own.
+  func websiteDataRecords(workspaceID: UUID?) async -> [WebsiteDataRecord] {
+    guard let profile = websiteDataProfile(workspaceID) else { return [] }
+    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile))
+  }
+
+  /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
+  func clearWebsiteData(domains: [String]?, workspaceID: UUID?) async {
+    guard let profile = websiteDataProfile(workspaceID) else { return }
+    if let domains {
+      await engine.deleteWebsiteData(sites: domains, profile: profile)
+    } else {
+      await engine.clearBrowsingData(profile: profile, since: nil)
+    }
+  }
+
+  private func websiteDataProfile(_ workspaceID: UUID?) -> ProfileKind? {
+    guard let workspaceID else { return .shared }
+    guard let workspace = library.workspacesArray.first(where: { $0.id == workspaceID }), workspace.hasOwnDataStore else { return nil }
+    return workspace.profileKind
   }
 
   func clearHistory() {

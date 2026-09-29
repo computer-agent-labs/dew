@@ -1,17 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// A password-manager / ad-blocker choice (built-in, an extension, or none).
-struct ExtensionDefaultChoice: Identifiable, Equatable {
-  var id: String
-  var title: String
-  var subtitle: String?
-  var icon: IconSpec
-  var help: String?
-  var isExtension: Bool { id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off }
-}
-
-extension ExtensionsSystem {
+extension ExtensionsSystem: ExtensionDefaultsProviding {
   // MARK: Choices
 
   /// Dew Keychain, the known password-manager extensions (installed or in the Web Store), "No password manager".

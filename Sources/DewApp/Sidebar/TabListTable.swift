@@ -428,7 +428,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // row's values (indent, progress pill, hover) to this row's.
     cell.set(AnyView(content(for: row)
       .transaction(value: row.id) { $0.disablesAnimations = true }
-      .environment(app).environment(palette).environment(app.library)))
+      .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app)))
   }
 
   @ViewBuilder
@@ -459,7 +459,7 @@ struct TabRowCell: View {
     let isPlaceholder = isDragged && drag?.draggedPosition != nil
     let isSub = isPlaceholder ? (drag?.draggedIsSubTab ?? tab.isSubTab) : tab.isSubTab
     TabRowView(tab: tab, section: section, isSubTab: isSub, isDragPlaceholder: isPlaceholder)
-      .animation(app.preferences.enableAnimations ? .easeInOut(duration: 0.1) : nil, value: isSub)
+      .animationWrapper(.easeInOut(duration: 0.1), value: isSub)
   }
 }
 

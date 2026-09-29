@@ -160,6 +160,6 @@ struct TabDragPreviewView: View {
       TabFaviconView(tab: tab, size: size)
     }
     .environment(\.colorScheme, palette.preferredColorScheme ?? .light)
-    .onAppear { DispatchQueue.main.async { withAnimation(.interactiveSpring()) { showStack = true } } }
+    .onAppear { DispatchQueue.main.async { withAppAnimation(.interactiveSpring()) { showStack = true } } }
   }
 }

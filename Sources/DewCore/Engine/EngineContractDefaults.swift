@@ -31,6 +31,8 @@ public extension BrowserHandleDelegate {
 
 public extension BrowserEngineDelegate {
   func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? { nil }
+  func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
+              completion: @escaping @MainActor (URL?) -> Void) -> Bool { false }
   func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) {}
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) {}
   func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {}
@@ -43,6 +45,9 @@ public extension BrowserEngine {
   }
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
   func flushCookies(profile: ProfileKind) async {}
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {}
+  func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
+  func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
 }
 
 public extension ExtensionsController {
@@ -51,4 +56,8 @@ public extension ExtensionsController {
     set {}
   }
   func isolatedProfileExtensionsDidChange() {}
+}
+
+public extension BrowserHandle {
+  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
 }

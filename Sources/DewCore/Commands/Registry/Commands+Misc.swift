@@ -192,7 +192,8 @@ extension Commands {
       CommandDefinition(.setDefaultBrowser, row: { _ in
         CommandRow(title: "Set Dew as default browser", icon: .symbol("star.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in
-        inv.context.showToast(ToastRequest(title: "Not available yet", subtitle: "This feature needs the Dew backend.", icon: "icloud.slash", sentiment: .negative))
+        let context = inv.context
+        Task { @MainActor in _ = await context.makeDefaultBrowser() }
       },
 
       CommandDefinition(.showWebsiteSettings, row: { _ in

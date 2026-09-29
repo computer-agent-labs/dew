@@ -15,6 +15,7 @@ struct TabRowView: View {
   /// This row is the drag placeholder (dragged tab at its projected slot).
   let isDragPlaceholder: Bool
   @Environment(AppState.self) private var app
+  @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
   @Environment(\.tabRowSharedState) private var shared
 
@@ -236,7 +237,7 @@ struct TabRowView: View {
         .frame(width: 15)
         .contentShape(Rectangle())
         .onTapGesture { app.actions.toggleSelection(tab) }
-        .transition(.simplePivotY(reversed: true))
+        .transition(.simplePivotY(reversed: true, policy: animationPolicy))
     } else if showCaretIcon {
       CollapseCaret(tab: tab)
     } else {
@@ -325,7 +326,7 @@ struct TabRowView: View {
     if tab.displayInSideView {
       if inPlace && workspace.secondaryTab === tab && app.rightPanel.sideViewType == .sideWebView && app.rightPanel.showing {
         if workspace.liveState.focusedOn == .secondary {
-          withAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
+          withAppAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
           app.refreshDisplayedTabs()
         } else {
           workspace.liveState.focusedOn = .secondary
@@ -399,6 +400,7 @@ struct TabRowIcon: View {
   let isRenaming: Bool
   let hoveringLeftHalf: Bool
   @Environment(AppState.self) private var app
+  @Environment(\.animationPolicy) private var animationPolicy
   @State private var firstLoad = true
 
   private var showActive: Bool {
@@ -428,8 +430,8 @@ struct TabRowIcon: View {
         TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad)
       }
     }
-    .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf))
-                : .simplePivotY(reversed: isRenaming || hoveringLeftHalf))
+    .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
+                : .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
     .pointerStyle(.grabIdle)
     .compositingGroup()
     .opacity(showActive ? 1 : 0.35)

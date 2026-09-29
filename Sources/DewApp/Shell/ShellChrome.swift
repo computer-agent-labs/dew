@@ -31,10 +31,10 @@ struct SidebarResizeDivider: View {
       if inside {
         hoverTask = Task { @MainActor in
           do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-          withAnimation(.easeIn(duration: 0.2)) { showBar = true }
+          withAppAnimation(.easeIn(duration: 0.2)) { showBar = true }
         }
       } else {
-        withAnimation(.easeIn(duration: 0.1)) { showBar = false }
+        withAppAnimation(.easeIn(duration: 0.1)) { showBar = false }
       }
     }
     .gesture(
@@ -48,13 +48,13 @@ struct SidebarResizeDivider: View {
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           dragStartWidth = nil
           app.sidebar.liveResizeWidth = nil
-          withAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+          withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
             app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + value.translation.width)
           }
         }
     )
     .simultaneousGesture(TapGesture(count: 2).onEnded {
-      withAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
+      withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
     .offset(x: x - 4, y: top)
   }
@@ -89,17 +89,17 @@ struct SplitHandleView: View {
           }
           .onEnded { _ in
             dragStart = nil
-            withAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+            withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
               if app.rightPanel.width < Metrics.rightPanelMinWidth { app.rightPanel.showing = false }
             }
             app.refreshDisplayedTabs()
           }
       )
       .simultaneousGesture(TapGesture(count: 2).onEnded {
-        withAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
+        withAppAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
         app.refreshDisplayedTabs()
       })
-      .animation(.interactiveSpring(), value: hovering)
+      .animationWrapper(.interactiveSpring(), value: hovering)
       .offset(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20)
   }
 }
@@ -120,7 +120,7 @@ struct SplitScreenDropTargets: View {
         .foregroundStyle(hovered ? Color.accentSide : Color.secondary.opacity(0.4))
         .padding(15)
     }
-    .animation(.easeInOut(duration: 0.1), value: hovered)
+    .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .allowsHitTesting(false)
   }
 }

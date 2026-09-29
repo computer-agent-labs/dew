@@ -128,6 +128,8 @@ class BrowserPipe {
 /// Runs `block` once the profile's request context is initialized (immediately for the shared profile).
 - (void)whenProfileReady:(DewProfileKind)kind profileID:(nullable NSString*)profileID run:(void (^)(void))block;
 - (void)profileContextDidInitialize:(NSString*)key;
+/// The shared (global) request context is initialized: profile-wide settings can be applied to it.
+- (void)globalContextDidInitialize;
 // Extensions in isolated profiles (DewProfileExtensions.mm).
 /// Called when an isolated profile's Chromium profile finished initializing.
 - (void)isolatedProfileDidInitialize:(NSString*)profileID;
@@ -150,6 +152,8 @@ class BrowserPipe {
 
 /// Key of a profile's request context: "shared", "incognito", "isolated:<id>".
 NSString* DewProfileContextKey(DewProfileKind kind, NSString* _Nullable profileID);
+cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting);
+cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue value);
 /// Number of -acceptChromeDialogWithin: runs in progress (dialog operations are serialized against them).
 extern NSInteger DewActiveDialogAcceptors;
 /// JSON string literal for `s` (for scripts).
@@ -340,4 +344,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
 @property(nonatomic, readwrite) NSInteger browserIdentifier;
 @property(nonatomic, readwrite, copy, nullable) NSURL* destination;
+/// Waiting for the app to choose a folder ("Ask me first"): not reported to the delegate yet.
+@property(nonatomic) BOOL awaitingDestination;
 @end

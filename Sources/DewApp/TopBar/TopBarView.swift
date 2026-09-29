@@ -61,7 +61,7 @@ struct TopBarLeftSegment: View {
         TrafficLightsView().padding(.trailing, 5)
       }
       Button {
-        withAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+        withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
       } label: {
         Image(systemName: "sidebar.left")
       }
@@ -176,7 +176,7 @@ struct TopBarMainSegment: View {
             Divider().padding(.vertical, 5).opacity(0.5)
           }
           Button {
-            withAnimation(.fastSnap) {
+            withAppAnimation(.fastSnap) {
               if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
               app.rightPanel.showing.toggle()
             }
@@ -248,7 +248,7 @@ struct TopBarGlyph: ViewModifier {
       .frame(minWidth: 28)
       .foregroundColor(.secondary)
       .scaleEffect(hovering ? 1.2 : 1)
-      .animation(.interactiveSpring(), value: hovering)
+      .animationWrapper(.interactiveSpring(), value: hovering)
       .contentShape(Rectangle())
   }
 }
@@ -322,7 +322,7 @@ struct TitleBarPill: View {
         Spacer(minLength: CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth)
         HStack(spacing: 5) {
           if app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
-            Button { withAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
+            Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
                 // Glyphs in a 20 pt box, images 16 pt with r4.
                 SidebarIconView(icon: ws.workspaceIcon, font: .body.weight(.medium), size: ws.workspaceIcon.isIconLike ? 20 : 16,
@@ -490,7 +490,7 @@ struct DownloadsGlyph: View {
   var body: some View {
     let showingDownloads = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
     Button {
-      withAnimation(.fastSnap) {
+      withAppAnimation(.fastSnap) {
         if showingDownloads {
           app.rightPanel.showing = false
         } else {

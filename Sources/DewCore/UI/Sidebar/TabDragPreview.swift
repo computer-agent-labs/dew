@@ -127,7 +127,7 @@ public struct TabDragPreview<Icon: View>: View {
       }
     }
     .frame(width: panel.width, height: panel.height, alignment: .top)
-    .animation(.spring(), value: isOutsideWindow)
+    .animationWrapper(.spring(), value: isOutsideWindow)
   }
 
   // MARK: Row (inside the window)
@@ -146,7 +146,7 @@ public struct TabDragPreview<Icon: View>: View {
         DragCountBadge(count: count)
           .offset(x: rowWidth - L.badgeDiameter / 2)
           .opacity(showsStack ? 1 : 0)
-          .animation(.spring(response: 0.1, blendDuration: 0.2), value: showsStack)
+          .animationWrapper(.spring(response: 0.1, blendDuration: 0.2), value: showsStack)
       }
     }
     .padding(.horizontal, L.rowSideInset)
@@ -189,7 +189,7 @@ public struct TabDragPreview<Icon: View>: View {
         DragCountBadge(count: count)
           .padding([.top, .trailing], L.miniWindowBadgeInset)
           .opacity(showsStack ? 1 : 0)
-          .animation(.spring(response: 0.1, blendDuration: 0.2), value: showsStack)
+          .animationWrapper(.spring(response: 0.1, blendDuration: 0.2), value: showsStack)
       }
     }
   }

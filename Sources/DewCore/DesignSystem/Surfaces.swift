@@ -200,3 +200,10 @@ public extension View {
       .shadow(color: color.opacity(reverseAlpha ? 0.09 : 0.3), radius: 80, x: 0, y: 4)
   }
 }
+
+public extension View {
+  /// Old `whenHovered`: hover tracking that also reports exit when the view disappears.
+  func cmdHover(_ action: @escaping (Bool) -> Void) -> some View {
+    onHover(perform: action).onDisappear { action(false) }
+  }
+}

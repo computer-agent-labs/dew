@@ -482,6 +482,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
       addFocusModeResizeTests(s)
 
+      // MARK: Preferences rows take effect (UIPreferencesTests.swift)
+      addPreferencesTests(s)
     }
   }
 

@@ -1,13 +1,17 @@
 import AppKit
-import DewCore
 import SwiftUI
 
-/// Pinned section header of the Preferences tabs.
-struct PrefSectionHeader: View {
-  var title: String
-  var background: Color
+/// A pinned group label over a scrolling list (Settings › Shortcuts), in the same style as `SettingsGroup`'s label.
+public struct PrefSectionHeader: View {
+  public var title: String
+  public var background: Color
 
-  var body: some View {
+  public init(title: String, background: Color) {
+    self.title = title
+    self.background = background
+  }
+
+  public var body: some View {
     Text(title)
       .font(SettingsMetrics.groupLabelFont)
       .foregroundColor(SettingsMetrics.secondaryText)
@@ -20,19 +24,35 @@ struct PrefSectionHeader: View {
 }
 
 /// Old `ToggleView(alignment: .fillSpace, titleSide: .left, smallToggle: true)`: icon + title (+ subtitle), switch on
-/// the right at 0.8 scale.
-struct PrefToggleRow: View {
+/// the right at 0.8 scale. `disabled` is the old `disabled:` argument (the switch shows `disabledValue` in grey); a
+/// `.disabled(_:)` modifier on the row greys it but keeps the accent.
+public struct PrefToggleRow: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
 
-  var icon: String?
-  var iconRotation: Angle = .zero
-  let title: String
-  var subtitle: String?
-  var disabled = false
-  @Binding var isOn: Bool
+  public var icon: String?
+  public var iconRotation: Angle = .zero
+  public let title: String
+  public var subtitle: String?
+  public var disabled = false
+  public var disabledValue = false
+  /// Small grey label after the title (e.g. "Not available in this build").
+  public var note: String?
+  @Binding public var isOn: Bool
 
-  var body: some View {
+  public init(icon: String? = nil, iconRotation: Angle = .zero, title: String, subtitle: String? = nil, disabled: Bool = false,
+              disabledValue: Bool = false, note: String? = nil, isOn: Binding<Bool>) {
+    self.icon = icon
+    self.iconRotation = iconRotation
+    self.title = title
+    self.subtitle = subtitle
+    self.disabled = disabled
+    self.disabledValue = disabledValue
+    self.note = note
+    _isOn = isOn
+  }
+
+  public var body: some View {
     HStack(alignment: .top, spacing: 10) {
       VStack(alignment: .leading, spacing: 3) {
         HStack {
@@ -44,6 +64,9 @@ struct PrefToggleRow: View {
           Text(title)
             .foregroundColor(.primary)
             .fontWeight(.regular)
+          if let note {
+            Text(note).font(.caption).foregroundColor(.secondary)
+          }
         }
         if let subtitle, !subtitle.isEmpty {
           Text(subtitle)
@@ -52,58 +75,95 @@ struct PrefToggleRow: View {
         }
       }
       Spacer()
-      Toggle(isOn: $isOn) {}
+      Toggle(isOn: Binding(get: { disabled ? disabledValue : isOn }, set: { isOn = $0 })) {}
         .toggleStyle(.switch)
         .accentColor(disabled ? .secondary : theme.accent)
         .tint(disabled ? .secondary : theme.accent)
         .scaleEffect(0.8, anchor: .trailing)
         .disabled(disabled)
+        .accessibilityIdentifier("preferences.toggle.\(title)")
+    }
+  }
+}
+
+/// Icon + title / subtitle of a picker row: the icon sits on the title's first baseline, 15 pt wide.
+public struct PrefRowLabel: View {
+  public let icon: String
+  public let title: String
+  public var subtitle: String
+  public var spacing: CGFloat?
+
+  public init(icon: String, title: String, subtitle: String = "", spacing: CGFloat? = 3) {
+    self.icon = icon
+    self.title = title
+    self.subtitle = subtitle
+    self.spacing = spacing
+  }
+
+  public var body: some View {
+    HStack(alignment: .firstTextBaseline) {
+      IconGlyph(icon: .symbol(icon), size: nil)
+        .frame(width: 15, alignment: .leading)
+      VStack(alignment: .leading, spacing: spacing) {
+        Text(title)
+        if !subtitle.isEmpty {
+          Text(subtitle).foregroundColor(.secondary)
+        }
+      }
     }
   }
 }
 
 /// Old `PreferencePickerView`: icon + title/subtitle on the left, a menu picker on the right.
-struct PrefPickerRow<Selection: Hashable, Content: View>: View {
+public struct PrefPickerRow<Selection: Hashable, Content: View>: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
 
-  let icon: String
-  let title: String
-  var subtitle: String = ""
-  var pickerWidth: CGFloat = 200
-  @Binding var selection: Selection
-  @ViewBuilder let content: () -> Content
+  public let icon: String
+  public let title: String
+  public var subtitle: String = ""
+  public var pickerWidth: CGFloat = 200
+  @Binding public var selection: Selection
+  @ViewBuilder public let content: () -> Content
 
-  var body: some View {
+  public init(icon: String, title: String, subtitle: String = "", pickerWidth: CGFloat = 200, selection: Binding<Selection>,
+              @ViewBuilder content: @escaping () -> Content) {
+    self.icon = icon
+    self.title = title
+    self.subtitle = subtitle
+    self.pickerWidth = pickerWidth
+    _selection = selection
+    self.content = content
+  }
+
+  public var body: some View {
     HStack(spacing: 0) {
-      HStack(alignment: .firstTextBaseline) {
-        IconGlyph(icon: .symbol(icon), size: nil)
-          .frame(width: 15, alignment: .leading)
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title)
-          if !subtitle.isEmpty {
-            Text(subtitle).foregroundColor(.secondary)
-          }
-        }
-      }
+      PrefRowLabel(icon: icon, title: title, subtitle: subtitle)
       Spacer(minLength: 0)
       Picker("", selection: $selection, content: content)
         .accentColor(theme.accent)
         .pickerStyle(.menu)
         .frame(width: pickerWidth)
+        .accessibilityIdentifier("preferences.picker.\(title)")
     }
   }
 }
 
 /// 13 pt search field with a magnifier and a clear button.
-struct PrefSearchField: View {
+public struct PrefSearchField: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
-  let placeholder: String
-  @Binding var text: String
-  var cornerRadius: CGFloat = 5
+  public let placeholder: String
+  @Binding public var text: String
+  public var cornerRadius: CGFloat = 5
 
-  var body: some View {
+  public init(placeholder: String, text: Binding<String>, cornerRadius: CGFloat = 5) {
+    self.placeholder = placeholder
+    _text = text
+    self.cornerRadius = cornerRadius
+  }
+
+  public var body: some View {
     HStack(spacing: 5) {
       Image(systemName: "magnifyingglass").foregroundColor(.primary)
       TextField(placeholder, text: $text)
@@ -125,19 +185,30 @@ struct PrefSearchField: View {
 }
 
 /// Grid tile of the Customize tab / onboarding.
-struct PrefGridTile: View {
+public struct PrefGridTile: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
-  let icon: IconSpec
-  let title: String
+  public let icon: IconSpec
+  public let title: String
   /// Shown as a "?" help popover (Customize) rather than inline text.
-  var help: String?
-  let selected: Bool
-  let action: () -> Void
+  public var help: String?
+  /// Inline secondary text under the title (e.g. Syncing).
+  public var text: String?
+  public let selected: Bool
+  public let action: () -> Void
   @State private var hovered = false
   @State private var showHelp = false
 
-  var body: some View {
+  public init(icon: IconSpec, title: String, help: String? = nil, text: String? = nil, selected: Bool, action: @escaping () -> Void) {
+    self.icon = icon
+    self.title = title
+    self.help = help
+    self.text = text
+    self.selected = selected
+    self.action = action
+  }
+
+  public var body: some View {
     Button(action: action) {
       VStack(alignment: .center, spacing: 8) {
         HStack(spacing: 0) {
@@ -154,6 +225,12 @@ struct PrefGridTile: View {
           .font(.system(size: 14, weight: .medium))
           .multilineTextAlignment(.center)
           .foregroundColor(.primary)
+        if let text, !text.isEmpty {
+          Text(text)
+            .fontWeight(.light)
+            .multilineTextAlignment(.center)
+            .foregroundColor(.secondary)
+        }
       }
       .overlay(alignment: .topTrailing) {
         if let help, !help.isEmpty {
@@ -190,10 +267,13 @@ struct PrefGridTile: View {
 }
 
 /// Red close circle of the Preferences header (old `AppVisibilityButton(color: .mildDanger, style: .colored, size: 12)`).
-struct PrefCloseButton: View {
-  let action: () -> Void
+public struct PrefCloseButton: View {
+  public let action: () -> Void
   @State private var hovered = false
-  var body: some View {
+
+  public init(action: @escaping () -> Void) { self.action = action }
+
+  public var body: some View {
     Button(action: action) {
       ZStack {
         Circle().fill(Color.mildDanger).frame(width: 12, height: 12)
@@ -206,5 +286,19 @@ struct PrefCloseButton: View {
     }
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }
+    .accessibilityIdentifier("preferences.close")
+  }
+}
+
+/// "loading…" with the old animated ellipsis.
+public struct LoadingEllipsisText: View {
+  public let text: String
+  public init(text: String) { self.text = text }
+  public var body: some View {
+    TimelineView(.periodic(from: .now, by: 0.4)) { context in
+      let count = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 4
+      Text(text + String(repeating: ".", count: count))
+        .foregroundColor(.secondary)
+    }
   }
 }

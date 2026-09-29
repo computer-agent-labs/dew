@@ -189,10 +189,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (settings_.browserPipe && BrowserPipe::Get()->IsReady()) {
       command_line->AppendSwitch("remote-debugging-pipe");
     }
+    std::string enabled;
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
         disabled += "," + ToStd(value);
+        continue;
+      }
+      if ([key isEqualToString:@"enable-features"]) {
+        enabled += (enabled.empty() ? "" : ",") + ToStd(value);
         continue;
       }
       if (value.length) {
@@ -202,11 +207,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
       }
     }
     command_line->AppendSwitchWithValue("disable-features", disabled);
+    if (!enabled.empty()) {
+      command_line->AppendSwitchWithValue("enable-features", enabled);
+    }
   }
 
   void OnContextInitialized() override {
     Log("OnContextInitialized");
     context_initialized_ = true;
+    [[DewEngineCore current] globalContextDidInitialize];
     if (settings_.browserPipe) {
       BrowserPipe::Get()->Start();
     }
@@ -608,6 +617,74 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   [_whenContextReady[key] addObject:[block copy]];
 }
 
+// MARK: Profile-wide settings (every profile: the shared one, isolated ones, incognito)
+
+// nil / absent = never set (Chromium's own default is left alone).
+static NSNumber* g_thirdPartyCookiesAllowed = nil;
+static NSMutableDictionary<NSNumber*, NSNumber*>* g_defaultContentSettings = nil;  // cef_content_setting_types_t -> value
+static BOOL g_globalContextReady = NO;
+
+static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+  if (!context) {
+    return;
+  }
+  if (g_thirdPartyCookiesAllowed) {
+    // Chrome's "Block third-party cookies" (CookieControlsMode: 0 = allow, 1 = block third-party).
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetInt(g_thirdPartyCookiesAllowed.boolValue ? 0 : 1);
+    CefString error;
+    if (!context->SetPreference("profile.cookie_controls_mode", value, error)) {
+      dew::Log("third-party cookies: profile.cookie_controls_mode not set (%s)", error.ToString().c_str());
+    }
+  }
+  if (!incognito) {
+    // Defaults for every site (both URLs empty; CEF ignores that for incognito); per-site settings keep precedence.
+    for (NSNumber* type in g_defaultContentSettings) {
+      context->SetContentSetting(CefString(), CefString(), (cef_content_setting_types_t)type.intValue,
+                                 (cef_content_setting_values_t)g_defaultContentSettings[type].intValue);
+    }
+  }
+}
+
+- (void)applyProfileSettingsToLoadedProfiles {
+  if (g_globalContextReady) {
+    ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+  }
+  for (const auto& it : _contexts) {
+    if ([_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIsolated, dew::ToNS(it.first))]) {
+      ApplyProfileSettings(it.second, NO);
+    }
+  }
+  if (_incognito && [_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIncognito, nil)]) {
+    ApplyProfileSettings(_incognito, YES);
+  }
+}
+
+- (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
+  g_thirdPartyCookiesAllowed = @(allowed);
+  dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
+  [self applyProfileSettingsToLoadedProfiles];
+}
+
+- (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value {
+  if (!g_defaultContentSettings) {
+    g_defaultContentSettings = [NSMutableDictionary dictionary];
+  }
+  g_defaultContentSettings[@(DewCefContentSettingType(setting))] = @(DewCefContentSettingValue(value));
+  [self applyProfileSettingsToLoadedProfiles];
+}
+
+- (void)globalContextDidInitialize {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self globalContextDidInitialize];
+    });
+    return;
+  }
+  g_globalContextReady = YES;
+  ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+}
+
 - (void)profileContextDidInitialize:(NSString*)key {
   if (!NSThread.isMainThread) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -619,6 +696,14 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     _initializedContextKeys = [NSMutableSet set];
   }
   [_initializedContextKeys addObject:key];
+  if ([key hasPrefix:@"isolated:"]) {
+    auto it = _contexts.find(dew::ToStd([key substringFromIndex:9]));
+    if (it != _contexts.end()) {
+      ApplyProfileSettings(it->second, NO);
+    }
+  } else if (_incognito) {
+    ApplyProfileSettings(_incognito, YES);
+  }
   NSArray* pending = _whenContextReady[key];
   [_whenContextReady removeObjectForKey:key];
   if (pending.count) {
@@ -1196,7 +1281,31 @@ static NSString* const kWebStoreInterceptScript =
     name = @"download";
   }
   NSString* mime = dew::ToNS(item->GetMimeType());
-  NSURL* dest = [self.delegate engine:self destinationForSuggestedFilename:name mimeType:mime ?: @""];
+  id<DewEngineDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(engine:chooseDestinationForSuggestedFilename:mimeType:completion:)]) {
+    // "Ask me first": CEF waits while the callback is kept; dropping it unexecuted cancels the download.
+    uint32_t itemID = item->GetId();
+    [d updateFromItem:item];
+    [d setSuggestedName:name];
+    d.awaitingDestination = YES;
+    _downloads[@(itemID)] = d;
+    CefRefPtr<CefBeforeDownloadCallback> pending = callback;
+    __weak DewEngineCore* weakSelf = self;
+    BOOL asks = [delegate engine:self
+        chooseDestinationForSuggestedFilename:name
+                                     mimeType:mime ?: @""
+                                   completion:^(NSURL* directory) {
+                                     DewEngineCore* strongSelf = weakSelf;
+                                     [strongSelf continueDownload:itemID name:name inDirectory:directory callback:pending];
+                                   }];
+    if (asks) {
+      dew::Log("download %u: asking where to save", itemID);
+      return YES;
+    }
+    d.awaitingDestination = NO;
+    [_downloads removeObjectForKey:@(itemID)];
+  }
+  NSURL* dest = [delegate engine:self destinationForSuggestedFilename:name mimeType:mime ?: @""];
   if (!dest) {
     NSURL* dir = [[NSFileManager defaultManager] URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
     dest = [self uniqueDestinationIn:dir name:name];
@@ -1211,6 +1320,28 @@ static NSString* const kWebStoreInterceptScript =
   dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);
   [self.delegate engine:self didStartDownload:d];
   return YES;
+}
+
+- (void)continueDownload:(uint32_t)itemID
+                    name:(NSString*)name
+             inDirectory:(NSURL*)directory
+                callback:(CefRefPtr<CefBeforeDownloadCallback>)callback {
+  DewDownload* d = _downloads[@(itemID)];
+  if (!d || !d.awaitingDestination) {
+    return;
+  }
+  if (!directory) {
+    // Not executing the callback cancels the download once it's released.
+    [_downloads removeObjectForKey:@(itemID)];
+    dew::Log("download %u: cancelled (no folder chosen)", itemID);
+    return;
+  }
+  NSURL* dest = [self uniqueDestinationIn:directory name:name];
+  d.destination = dest;
+  d.awaitingDestination = NO;
+  callback->Continue(dew::ToStd(dest.path), false);
+  dew::Log("download %u -> %s", itemID, dest.path.UTF8String);
+  [self.delegate engine:self didStartDownload:d];
 }
 
 - (NSURL*)uniqueDestinationIn:(NSURL*)dir name:(NSString*)name {
@@ -1255,6 +1386,9 @@ static NSString* const kWebStoreInterceptScript =
   }
   d.itemCallback = callback;
   [d updateFromItem:item];
+  if (d.awaitingDestination) {
+    return;  // reported once a folder is chosen
+  }
   [self.delegate engine:self downloadDidUpdate:d];
   if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
     d.itemCallback = nullptr;

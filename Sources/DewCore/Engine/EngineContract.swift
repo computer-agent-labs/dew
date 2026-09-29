@@ -336,6 +336,9 @@ public enum ActivationReason: Sendable, Equatable {
 
   func setZoomLevel(_ level: Double)
   func setAudioMuted(_ muted: Bool)
+  /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on (nil = the engine's own).
+  /// `completion` runs once it applies (load after it so the request carries it).
+  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void)
 
   /// Evaluates JS in the main frame; returns the JSON-encoded result (or nil for undefined).
   func evaluateJavaScript(_ script: String) async throws -> String?
@@ -504,8 +507,13 @@ public struct UserScript: Sendable, Hashable {
 // MARK: Engine
 
 @MainActor public protocol BrowserEngineDelegate: AnyObject {
-  /// Where to save a download (no dialog). Return nil for the default (~/Downloads with "name (1).ext" de-dup).
+  /// Where to save a download (no dialog). Return nil for the default (~/Downloads with "name (1).ext" de-dup); a
+  /// directory URL gets the de-duplicated name inside it.
   func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL?
+  /// "Ask me first": return true to choose the folder asynchronously, then call `completion` with a directory (the engine
+  /// de-duplicates the name inside it) or nil to cancel. Asked before `destinationFor`; false = use `destinationFor`.
+  func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
+              completion: @escaping @MainActor (URL?) -> Void) -> Bool
   func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem)
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem)
   /// A browser created outside any page's control (e.g. extension `chrome.tabs.create`). The app should adopt it as a tab.
@@ -532,10 +540,20 @@ public struct UserScript: Sendable, Hashable {
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
+  /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
+  /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…).
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
   /// Delete an isolated profile's data on disk (workspace deleted).
   func deleteProfileData(_ profile: ProfileKind) async
+  /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party
+  /// cookies"). Applied to the profiles already loaded and to every profile created later.
+  func setThirdPartyCookiesAllowed(_ allowed: Bool)
+  /// Default of a content setting for every site in every profile (Preferences › Websites › Default, "Notifications
+  /// from webpages: Never"). Per-site settings keep precedence; `.default` restores the engine's own default. Applied
+  /// to the profiles already loaded and to every profile created later (not incognito).
+  func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue)
   /// Close all browsers, flush cookies/storage, tear down Chromium. Called on quit.
   func shutdown() async
 }

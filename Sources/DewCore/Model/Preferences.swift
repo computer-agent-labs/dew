@@ -1,15 +1,19 @@
 import Foundation
 import Observation
 
-/// User preferences (the sidebar/shell subset), stored as
-/// native plist values in an injected `UserDefaults` (an earlier JSON encoding made values
-/// read back as Bool and always default to true).
+/// User preferences, stored as native plist values in an injected
+/// `UserDefaults` under Dew's keys (`Keys`, "dew.preferences.…"; earlier builds' names move at launch,
+/// `moveLegacyKeys`).
+///
+/// Every `AppPreference` maps to a property here (`bool(_:)` / `setBool(_:_:)` are exhaustive): a preference can't be
+/// stored without the app being able to read it.
 @MainActor
 @Observable
 public final class Preferences {
   @ObservationIgnored private let defaults: UserDefaults
 
   public var colorScheme: ColorSchemeSetting { didSet { defaults.set(colorScheme.rawValue, forKey: Keys.colorScheme) } }
+  /// "Allow Animations" (default on).
   public var enableAnimations: Bool { didSet { defaults.set(enableAnimations, forKey: Keys.enableAnimations) } }
   /// Locked tabs are kept ahead of unlocked ones within each sibling group (default off).
   public var orderedLockedTabList: Bool { didSet { defaults.set(orderedLockedTabList, forKey: Keys.orderedLockedTabList) } }
@@ -20,9 +24,25 @@ public final class Preferences {
   public var showURLInTitleBar: Bool { didSet { defaults.set(showURLInTitleBar, forKey: Keys.showURLInTitleBar) } }
   /// "Always show top bar" unchecked.
   public var enableAutoHideTopBar: Bool { didSet { defaults.set(enableAutoHideTopBar, forKey: Keys.enableAutoHideTopBar) } }
+  /// "Reduce informational hints" (default off): fewer toasts and shortcut hints.
   public var reduceHints: Bool { didSet { defaults.set(reduceHints, forKey: Keys.reduceHints) } }
+  /// "Preview URL": hovering a link shows its address (default off).
   public var showLinksOnHover: Bool { didSet { defaults.set(showLinksOnHover, forKey: Keys.showLinksOnHover) } }
-  public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path, forKey: Keys.downloadsFolder) } }
+  /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
+  /// user's Downloads folder; "Ask me first" is stored as an empty path.
+  public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
+  /// "Third-party cookies" (Advanced). Off by default.
+  public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
+  /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS` (default: prefer 60 FPS).
+  public var prefer60FPS: Bool { didSet { defaults.set(!prefer60FPS, forKey: Keys.highRefreshRate) } }
+  /// Tips ("Enable / Disable tips" command).
+  public var enableNudges: Bool { didSet { defaults.set(enableNudges, forKey: Keys.enableNudges) } }
+  /// "Notifications — From webpages" (default: show all).
+  public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
+  /// "Glass Window Background" (Team section; default off).
+  public var glassBackground: Bool { didSet { defaults.set(glassBackground, forKey: Keys.glassBackground) } }
+  /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
+  public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
 
   public init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -36,7 +56,59 @@ public final class Preferences {
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
-    downloadsFolder = defaults.string(forKey: Keys.downloadsFolder).map { URL(fileURLWithPath: $0) }
+    downloadsFolder = Self.storedDownloadsFolder(defaults)
+    allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
+    prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
+    enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
+    notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
+    glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
+    preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
+  }
+
+  /// The user's Downloads folder (the default download location).
+  public nonisolated static var defaultDownloadsFolder: URL {
+    FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath()
+  }
+
+  private static func storedDownloadsFolder(_ defaults: UserDefaults) -> URL? {
+    guard let path = defaults.string(forKey: Keys.downloadsFolder) else { return defaultDownloadsFolder }
+    return path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)
+  }
+
+  // MARK: Bool preferences by key (commands, Preferences rows)
+
+  public func bool(_ key: AppPreference) -> Bool {
+    switch key {
+    case .allowThirdPartyCookies: return allowThirdPartyCookies
+    case .showLinksOnHover: return showLinksOnHover
+    case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
+    case .enableAutoHideTopbar: return enableAutoHideTopBar
+    case .enableAnimations: return enableAnimations
+    case .reduceHints: return reduceHints
+    case .orderedLockedTabList: return orderedLockedTabList
+    case .showUrlInTitleBar: return showURLInTitleBar
+    case .prefer60FPS: return prefer60FPS
+    case .enableNudges: return enableNudges
+    case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
+    case .glassBackground: return glassBackground
+    }
+  }
+
+  public func setBool(_ key: AppPreference, _ value: Bool) {
+    switch key {
+    case .allowThirdPartyCookies: allowThirdPartyCookies = value
+    case .showLinksOnHover: showLinksOnHover = value
+    case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
+    case .enableAutoHideTopbar: enableAutoHideTopBar = value
+    case .enableAnimations: enableAnimations = value
+    case .reduceHints: reduceHints = value
+    case .orderedLockedTabList: orderedLockedTabList = value
+    case .showUrlInTitleBar: showURLInTitleBar = value
+    case .prefer60FPS: prefer60FPS = value
+    case .enableNudges: enableNudges = value
+    case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
+    case .glassBackground: glassBackground = value
+    }
   }
 
   /// Where earlier builds kept each preference: their earlier names.
@@ -51,6 +123,11 @@ public final class Preferences {
       (Keys.reduceHints, "reduceHints"),
       (Keys.showLinksOnHover, "showLinksOnHover"),
       (Keys.downloadsFolder, "downloadsFolderURL"),
+      (Keys.allowThirdPartyCookies, "allowThirdPartyCookies"),
+      (Keys.enableNudges, "enableNudges"),
+      (Keys.notificationSetting, "notificationSetting"),
+      (Keys.glassBackground, "glassBackground"),
+      (Keys.preferredLanguage, "preferredLanguage"),
   ]
 
   /// Earlier builds' values move to Dew's keys (once: the old keys go). "prefer60FPS" was stored inverted.
@@ -77,7 +154,13 @@ public final class Preferences {
     public static let reduceHints = "dew.preferences.reduceHints"
     public static let showLinksOnHover = "dew.preferences.linkAddressOnHover"
     public static let downloadsFolder = "dew.preferences.downloadsFolder"
+    public static let allowThirdPartyCookies = "dew.preferences.thirdPartyCookies"
+    public static let prefer60FPS = "prefer60FPS"
     /// True is 120 FPS (earlier builds kept `prefer60FPS`, inverted).
     public static let highRefreshRate = "dew.preferences.highRefreshRate"
+    public static let enableNudges = "dew.preferences.tips"
+    public static let notificationSetting = "dew.preferences.webNotifications"
+    public static let glassBackground = "dew.preferences.glassBackground"
+    public static let preferredLanguage = "dew.preferences.translationLanguage"
   }
 }

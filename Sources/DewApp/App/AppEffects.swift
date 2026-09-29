@@ -186,6 +186,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       }
     }
     app.refreshDisplayedTabs(immediately: true)
+    app.updateNotificationMuting()
   }
 
   func openMiniWindows(for tabs: [BrowserTab]) {
@@ -277,6 +278,15 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool {
     if app.handleHTMLFullscreenKey(event, from: tab) { return true }
     return app.keyEventHandler?(event, isPreDispatch) ?? false
+  }
+
+  /// The "Choose download folder" panel, shown without blocking (a modal panel would stall Chromium's message pump).
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) {
+    let panel = DownloadFolderPanel.make(message: "Choose download folder", directory: nil)
+    NSApp.activate()
+    panel.begin { response in
+      MainActor.assumeIsolated { completion(response == .OK ? panel.url : nil) }
+    }
   }
 
   func downloadStarted(_ item: any DownloadItem) {

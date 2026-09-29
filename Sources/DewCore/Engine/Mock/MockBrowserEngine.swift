@@ -41,7 +41,11 @@ public final class MockBrowserEngine: BrowserEngine {
   }
 
   public func setUserScripts(_ scripts: [UserScript]) { userScripts = scripts }
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {}
+  public private(set) var clearedProfiles: [ProfileKind] = []
+  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+    clearedProfiles.append(profile)
+    if since == nil { cookieStores[profile] = nil }
+  }
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
   /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
   public private(set) var cookieStores: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
@@ -63,6 +67,16 @@ public final class MockBrowserEngine: BrowserEngine {
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
+  public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+    deletedWebsiteData.append((sites, profile))
+    cookieStores[profile] = cookieStores[profile]?.filter { !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: Set(sites)) }
+  }
+  /// Last values passed to the profile-wide settings (nil = never set).
+  public private(set) var thirdPartyCookiesAllowed: Bool?
+  public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
+  public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
+  public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }
   public func shutdown() async {
     for b in browsers.values { b.close(force: true) }
   }
@@ -72,17 +86,28 @@ public final class MockBrowserEngine: BrowserEngine {
   public func simulateDownload(filename: String, totalBytes: Int64 = 5_000_000, duration: Duration = .seconds(2),
                                fails: Bool = false, from browser: BrowserID? = nil) -> MockDownloadItem {
     let item = MockDownloadItem(id: downloads.count + 1, filename: filename, totalBytes: totalBytes, originatingBrowser: browser)
-    let dest = delegate?.engine(self, destinationFor: filename, mimeType: item.mimeType)
-      ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appendingPathComponent(filename)
-    item.destination = dest
     downloads.append(item)
-    delegate?.engine(self, didStartDownload: item)
-    item.run(duration: duration, fails: fails) { [weak self] in
+    let start: @MainActor (URL?) -> Void = { [weak self] folder in
       guard let self else { return }
-      self.delegate?.engine(self, downloadDidUpdate: item)
+      let chosen = folder ?? self.delegate?.engine(self, destinationFor: filename, mimeType: item.mimeType)
+        ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+      item.destination = chosen.hasDirectoryPath ? chosen.appendingPathComponent(filename) : chosen
+      self.delegate?.engine(self, didStartDownload: item)
+      item.run(duration: duration, fails: fails) { [weak self] in
+        guard let self else { return }
+        self.delegate?.engine(self, downloadDidUpdate: item)
+      }
     }
+    let asks = delegate?.engine(self, chooseDestinationFor: filename, mimeType: item.mimeType) { [weak self] folder in
+      guard folder != nil else { self?.cancelledDownloads.append(item); return }
+      start(folder)
+    } ?? false
+    if !asks { start(nil) }
     return item
   }
+
+  /// Downloads cancelled because no folder was chosen ("Ask me first").
+  public private(set) var cancelledDownloads: [MockDownloadItem] = []
 
   /// A browser created outside any page (extension `chrome.tabs.create`).
   public func simulateUnparentedBrowser(url: URL) {
@@ -142,6 +167,7 @@ public final class MockBrowserHandle: BrowserHandle {
     let request = NavigationRequest(url: url, isMainFrame: true, userGesture: true, isRedirect: false, transition: "typed")
     let policy = delegate?.browser(self, decidePolicyFor: request) ?? .allow
     guard policy == .allow else { return }
+    loadedURLs.append(url)
     history = Array(history.prefix(index + 1)) + [(url, MockPage.title(for: url))]
     index = history.count - 1
     startLoad(url)
@@ -212,7 +238,11 @@ public final class MockBrowserHandle: BrowserHandle {
   public func navigationHistory() async -> [NavigationEntry] {
     history.enumerated().map { NavigationEntry(offset: $0.offset - index, url: $0.element.url, title: $0.element.title) }
   }
-  public func reload(ignoringCache: Bool) { if let url = history[safe: index]?.url { startLoad(url) } }
+  public private(set) var reloadCount = 0
+  public func reload(ignoringCache: Bool) {
+    reloadCount += 1
+    if let url = history[safe: index]?.url { startLoad(url) }
+  }
   public func stopLoading() {
     loadTask?.cancel()
     loadTask = nil
@@ -264,6 +294,13 @@ public final class MockBrowserHandle: BrowserHandle {
 
   public func setZoomLevel(_ level: Double) { state.zoomLevel = level; notify(.zoom) }
   public func setAudioMuted(_ muted: Bool) { state.isMuted = muted; notify(.audio) }
+  /// Last user agent override (nil = none) and every URL loaded, in order.
+  public private(set) var userAgentOverride: String?
+  public private(set) var loadedURLs: [URL] = []
+  public func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {
+    userAgentOverride = userAgent
+    completion()
+  }
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
@@ -315,6 +352,8 @@ public final class MockBrowserHandle: BrowserHandle {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+  /// The pointer entered (`url`) or left (nil) a link (CEF `OnStatusMessage`).
+  public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }
 
   /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close
   /// notifications of a page that called `window.close()`.

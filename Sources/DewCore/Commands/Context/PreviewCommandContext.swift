@@ -27,6 +27,10 @@ public final class PreviewCommandContext: CommandContext {
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic
   public var notificationSetting: WebNotificationSetting = .all
+  public var downloadsFolder: URL? = URL(fileURLWithPath: "/Users/preview/Downloads", isDirectory: true)
+  public var defaultBrowserStatus: DefaultBrowserStatus = .dew
+  public var preferredLanguage = "English (US)"
+  public func makeDefaultBrowser() async -> Bool { defaultBrowserStatus = .dew; record("makeDefaultBrowser"); return true }
   public var boolPreferences: [AppPreference: Bool] = [.enableAutoHideTopbar: true, .enableAnimations: true, .enableNudges: true]
   public var websiteData: [WebsiteDataRecord] = []
   public var images: [URL: NSImage] = [:]

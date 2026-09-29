@@ -83,6 +83,8 @@ public final class TabLiveState {
   public var findQuery: String = ""
   public var findResult: FindResult?
   public var isFinding = false
+  /// Link under the pointer in this page (Preview URL).
+  public var hoveredLinkURL: URL?
 
   public init() {}
 

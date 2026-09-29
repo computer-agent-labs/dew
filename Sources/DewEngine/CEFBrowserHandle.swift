@@ -103,6 +103,15 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return json
   }
 
+  /// CDP `Emulation.setUserAgentOverride` on the page's own DevTools session (kept for the browser's life, so it holds
+  /// across navigations); an empty user agent removes the override.
+  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {
+    let params = (try? JSONSerialization.data(withJSONObject: ["userAgent": userAgent ?? ""])).flatMap { String(data: $0, encoding: .utf8) }
+    core.executeDevToolsMethod("Emulation.setUserAgentOverride", paramsJSON: params) { _, _ in
+      MainActor.assumeIsolated { completion() }
+    }
+  }
+
   func showDevTools() { core.showDevTools() }
   func printPage() { core.printPage() }
   func viewSource() { core.viewSource() }

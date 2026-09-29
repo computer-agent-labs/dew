@@ -80,7 +80,7 @@ struct WorkspaceListView: View {
         }
         .padding(.vertical, -3)
         .padding(.horizontal, 3)
-        .animation(.easeInOut(duration: 0.1), value: projected.map(\.id))
+        .animationWrapper(.easeInOut(duration: 0.1), value: projected.map(\.id))
       }
       .padding(.horizontal, -3)
       // The visible part of the scrolling column: tiles scrolled out of it keep frames inside the window (under the

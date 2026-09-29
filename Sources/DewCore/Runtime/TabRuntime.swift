@@ -24,6 +24,8 @@ public protocol TabRuntimeHost: AnyObject {
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?)
   /// Keyboard pipeline (command-bar track). Return true if the app handled the key.
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool
+  /// "Ask me first" downloads: ask for a folder (nil cancels the download).
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void)
   func downloadStarted(_ item: any DownloadItem)
   func downloadUpdated(_ item: any DownloadItem)
   func linkHovered(_ url: URL?, in tab: BrowserTab?)
@@ -42,6 +44,7 @@ public extension TabRuntimeHost {
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool { false }
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) { completion(nil) }
   func downloadStarted(_ item: any DownloadItem) {}
   func downloadUpdated(_ item: any DownloadItem) {}
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}
@@ -65,6 +68,8 @@ public final class TabRuntime {
   public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
   /// A tab's browser went away (unloaded, closed by the page or the engine).
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
+  /// A tab's page finished loading its document (main frame, no error).
+  public var onDocumentLoaded: (@MainActor (UUID) -> Void)?
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
@@ -131,7 +136,13 @@ public final class TabRuntime {
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
     applySiteZoom(to: handle, url: url)
-    handle.load(url)
+    if let userAgent = userAgent(for: url) {
+      // "Load page as": the first request already carries the site's user agent.
+      appliedUserAgents[tab.id] = userAgent
+      handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+    } else {
+      handle.load(url)
+    }
     tab.lastAccessed = tab.lastAccessed ?? Date()
     return handle
   }
@@ -150,6 +161,7 @@ public final class TabRuntime {
   /// Drops the tab's browser (done, snooze, suspension, archive). The tab keeps its URL (URL-only restore).
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
+    appliedUserAgents[tab.id] = nil
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
@@ -280,13 +292,47 @@ public final class TabRuntime {
     if abs(browser.state.zoomLevel - level) > 0.0001 { browser.setZoomLevel(level) }
   }
 
-  /// A site preference changed (nil host = the default row): re-apply zoom to the open pages it covers.
+  /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
+  /// covers; a page whose user agent changes is reloaded with it.
   public func sitePreferenceDidChange(host: String?) {
     let target = PagePreference.normalizedHost(host)
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
-      if target == nil || PagePreference.normalizedHost(tab.url?.host()) == target { applySiteZoom(to: browser, url: tab.url) }
+      guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
+      applySiteZoom(to: browser, url: tab.url)
+      let wanted = userAgent(for: tab.url)
+      if wanted != appliedUserAgents[id] {
+        appliedUserAgents[id] = wanted
+        browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
+      }
     }
+  }
+
+  // MARK: "Load page as" (site user agent)
+
+  /// User agent override in force per tab (absent = the engine's own).
+  private var appliedUserAgents: [UUID: String] = [:]
+
+  /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew).
+  public func userAgent(for url: URL?) -> String? {
+    SiteUserAgent.value(for: library.pagePreference(for: url)?.userAgent ?? library.defaultPagePreference.userAgent)
+  }
+
+  /// Each main-frame navigation uses its site's user agent.
+  /// Going to a site with its own user agent, the navigation waits for the override (cancelled, then loaded again);
+  /// otherwise (back to the default, reloads, form posts, redirects) the override changes without holding it up.
+  fileprivate func userAgentPolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
+    guard !request.isRedirect, let tab = tab(for: browser) else { return .allow }
+    let wanted = userAgent(for: request.url)
+    guard wanted != appliedUserAgents[tab.id] else { return .allow }
+    appliedUserAgents[tab.id] = wanted
+    guard wanted != nil, !["form_submit", "reload"].contains(request.transition) else {
+      browser.setUserAgentOverride(wanted) {}
+      return .allow
+    }
+    let url = request.url
+    browser.setUserAgentOverride(wanted) { [weak browser] in browser?.load(url) }
+    return .cancel
   }
 
   // MARK: State mirroring
@@ -313,6 +359,7 @@ public final class TabRuntime {
         live.startedFirstLoad = true
         recordHistory(for: tab, state: state)
         refreshSiteAccent(for: tab)
+        onDocumentLoaded?(tab.id)
       }
     }
     if changed.contains(.navigation) {
@@ -490,6 +537,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }
     if let tab = findTab(id) { tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded }
@@ -510,7 +558,7 @@ public final class TabRuntime {
     guard request.isMainFrame else { return .allow }
     let scheme = request.url.scheme?.lowercased() ?? ""
     if scheme == "dew" || scheme == "sigmaos" { return .cancel }
-    return .allow
+    return userAgentPolicy(browser, request)
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
@@ -582,7 +630,11 @@ public final class TabRuntime {
       if let host = runtime?.host { host.present(externalProtocol: request, for: runtime?.tab(for: browser)) } else { request.respond(open: false, remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
-    func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) { runtime?.host?.linkHovered(url, in: runtime?.tab(for: browser)) }
+    func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
+      let tab = runtime?.tab(for: browser)
+      if let tab, tab.liveState.hoveredLinkURL != url { tab.liveState.hoveredLinkURL = url }
+      runtime?.host?.linkHovered(url, in: tab)
+    }
     func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { runtime?.renderProcessTerminated(browser) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
       runtime?.host?.present(jsDialog: request, for: runtime?.tab(for: browser)) ?? false
@@ -593,6 +645,18 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, didChangeFocus focused: Bool) { runtime?.focusChanged(browser, focused) }
 
+    /// Preferences › Advanced "File download location".
+    func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? {
+      runtime?.preferences.downloadsFolder
+    }
+    /// "Ask me first": the host asks for a folder for each download ("Choose download folder"); none cancels
+    /// it.
+    func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
+                completion: @escaping @MainActor (URL?) -> Void) -> Bool {
+      guard let runtime, runtime.preferences.downloadsFolder == nil, let host = runtime.host else { return false }
+      host.chooseDownloadFolder(for: suggestedFilename, completion: completion)
+      return true
+    }
     func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) { runtime?.host?.downloadStarted(item) }
     func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) { runtime?.host?.downloadUpdated(item) }
     func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {

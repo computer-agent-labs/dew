@@ -17,7 +17,7 @@ struct InsertModeToastView: View {
 
   private func scheduleFade() {
     fade.schedule(after: 2) {
-      withAnimation(.easeInOut(duration: 2)) { opacity = 0.2 }
+      withAppAnimation(.easeInOut(duration: 2)) { opacity = 0.2 }
     }
   }
 
@@ -87,8 +87,8 @@ struct InsertModeToastView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
       }
     }
-    .animation(.spring(), value: hidden)
-    .animation(.spring(), value: dismissed)
+    .animationWrapper(.spring(), value: hidden)
+    .animationWrapper(.spring(), value: dismissed)
   }
 }
 

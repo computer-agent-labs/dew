@@ -112,9 +112,7 @@ final class OnboardingSystem {
 
   // MARK: Default browser
 
-  static func systemDefaultBrowser() -> URL? {
-    NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
-  }
+  static func systemDefaultBrowser() -> URL? { DefaultBrowser.systemDefaultBrowser() }
 
   func refreshDefaultBrowser() {
     let appURL = Self.systemDefaultBrowser()
@@ -128,15 +126,8 @@ final class OnboardingSystem {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
     guard allowsDefaultBrowserChange else { return true }
-    for scheme in ["http", "https"] {
-      try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme)
-    }
-    let deadline = Date().addingTimeInterval(6)
-    while Date() < deadline {
-      refreshDefaultBrowser()
-      if dewIsDefault { return true }
-      try? await Task.sleep(nanoseconds: 200_000_000)
-    }
+    _ = await DefaultBrowser.makeDewDefault()
+    refreshDefaultBrowser()
     return dewIsDefault
   }
 

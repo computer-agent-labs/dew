@@ -17,6 +17,12 @@ NS_SWIFT_UI_ACTOR
 - (void)engineExtensionsDidChange:(DewEngineCore*)engine;
 - (void)engine:(DewEngineCore*)engine extensionInstallRequest:(DewExtensionInstallRequest*)request;
 @optional
+/// "Ask me first" downloads: return YES to choose the folder asynchronously and call `completion` with it (the engine
+/// saves under a de-duplicated "name (n).ext" there) or nil to cancel the download. NO: the synchronous destination.
+- (BOOL)engine:(DewEngineCore*)engine
+    chooseDestinationForSuggestedFilename:(NSString*)filename
+                                 mimeType:(NSString*)mimeType
+                               completion:(void (^)(NSURL* _Nullable directory))completion;
 /// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
 - (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
 @end
@@ -87,6 +93,13 @@ NS_SWIFT_UI_ACTOR
 - (void)allCookiesForProfile:(DewProfileKind)kind
                    profileID:(nullable NSString*)profileID
                   completion:(void (^)(NSArray<DewCookie*>* cookies))completion;
+/// Deletes the cookies of `sites` (registrable domains: a cookie of "api.github.com" or ".github.com" belongs to
+/// "github.com") and clears the storage of their http(s) origins, with and without "www.", through a page of the
+/// profile (CDP Storage.clearDataForOrigin; skipped when no page of the profile is open).
+- (void)deleteWebsiteDataForSites:(NSArray<NSString*>*)sites
+                          profile:(DewProfileKind)kind
+                        profileID:(nullable NSString*)profileID
+                       completion:(void (^)(NSInteger deletedCookies))completion;
 /// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore).
 - (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 - (void)cookiesForURL:(NSURL*)url
@@ -100,6 +113,13 @@ NS_SWIFT_UI_ACTOR
                   profile:(DewProfileKind)kind
                 profileID:(nullable NSString*)profileID;
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
+
+// MARK: Profile-wide settings (applied to every profile, now and when one is created)
+/// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
+- (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// Default value of a content setting for every site in every non-incognito profile (per-site settings keep
+/// precedence); `DewContentSettingValueDefault` restores Chromium's own default.
+- (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value;
 
 /// Closes all browsers, flushes storage and calls CefShutdown (blocking, pumps CEF). Safe to call more than once.
 - (void)shutdown;

@@ -132,6 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
         app?.runtime.sitePreferenceDidChange(host: preference?.host)
+        // The default row is every site's default in the engine.
+        if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
       },
       engine: app.engine)
     return commands
@@ -147,11 +149,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)
-    app.runtime.onScriptMessage = { [weak passwords] name, body, origin, isMainFrame, tabID in
+    app.runtime.onScriptMessage = { [weak passwords, weak app] name, body, origin, isMainFrame, tabID in
+      if name == WebNotificationFilter.messageName { app?.notificationBlocked(tabID: tabID); return }
       passwords?.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     }
     app.runtime.onDocumentLoadStarted = { [weak passwords] id in passwords?.tabDidNavigate(id) }
-    app.runtime.onBrowserGone = { [weak passwords] id in passwords?.tabDidClose(id) }
+    app.runtime.onDocumentLoaded = { [weak app] id in
+      app?.notificationMuting.documentChanged(id)
+      app?.updateNotificationMuting()
+    }
+    app.runtime.onBrowserGone = { [weak passwords, weak app] id in
+      passwords?.tabDidClose(id)
+      app?.notificationMuting.documentChanged(id)
+    }
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
@@ -175,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     onboarding.onFinished = { [weak app, weak window] in
       window?.isMovableByWindowBackground = false
-      withAnimation(.slowSmooth) { app?.onboarding = nil }
+      withAppAnimation(.slowSmooth) { app?.onboarding = nil }
       app?.refreshDisplayedTabs(immediately: true)
     }
   }
@@ -193,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     extensions.isKeyWindowMiniWindow = { [weak app] in app?.miniWindowTabID != nil }
     extensions.setSidePopupVisible = { [weak app, weak extensions] visible in
       guard let app else { return }
-      withAnimation(.fastSnap) {
+      withAppAnimation(.fastSnap) {
         if visible, let id = extensions?.sidePopupExtensionID {
           app.rightPanel.sideViewType = .modal(.extensionPopup(extensionID: id))
           app.rightPanel.showing = true
@@ -206,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     extensions.revealLeftPanel = { [weak app] in
       guard let app, !app.layout.showLeftPanel else { return }
-      withAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+      withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
     extensions.openWorkspaceSettings = { [weak app] id in app?.startEditingWorkspace(id, attribute: .settings) }
   }
@@ -221,7 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // With the command system installed, ⌘Q hold / double-tap is the keyboard pipeline's (it calls terminate once
     // confirmed); this fallback guard only runs without it.
     guard commandSystem == nil else { return shutDownThenTerminate() }
-    guard let app = appState, app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? true else { return shutDownThenTerminate() }
+    // Quit protection is on unless turned off (`blockAccidentalQuitProtection`, default false = protected).
+    guard let app = appState, !(app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? false) else { return shutDownThenTerminate() }
     // Hold or double-tap ⌘Q: the first request shows "Quitting Dew?", a second within 1 s quits.
     if let last = lastQuitRequest, Date().timeIntervalSince(last) < 1.0 { return shutDownThenTerminate() }
     guard NSApp.currentEvent?.type == .keyDown else { return shutDownThenTerminate() }
@@ -294,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// in the main window.
   func open(_ url: URL) {
     guard let app = appState else { pendingURLs.append(url); return }
-    let plan = OpenInWorkspaceUseCase.plan(for: url, in: app.library)
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: true) else { return }
     if plan.closePopOut {
@@ -321,11 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
   @objc func toggleSidebar(_ sender: Any?) {
     guard let app = appState else { return }
-    withAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+    withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
   }
   @objc func toggleSplitScreen(_ sender: Any?) {
     guard let app = appState else { return }
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
       app.rightPanel.showing.toggle()
     }

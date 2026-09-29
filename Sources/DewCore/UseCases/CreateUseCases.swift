@@ -241,4 +241,21 @@ public enum OpenInWorkspaceUseCase {
 
 extension OpenInWorkspaceUseCase {
   public static func plan(for tab: BrowserTab, in library: BrowserLibrary?) -> Plan { plan(for: tab.url, in: library) }
+
+  /// A link opened from another app: the site's row, else the default row
+  /// (Preferences › External links) decides — each setting falling back to the default row on its own: mini-window
+  /// unless "Preview links in mini-window" / "Open in mini-window" is off, in the chosen workspace (Shared with me when
+  /// it no longer exists). `plan(for:in:)` keeps the redirect rule, which only looks at a row naming a workspace.
+  public static func externalLinkPlan(for url: URL?, in library: BrowserLibrary?) -> Plan {
+    let host = PagePreference.normalizedHost(url?.host()) ?? ""
+    let defaultRow = library?.defaultPagePreference ?? PagePreference.makeBaseDefault()
+    let row = library?.pagePreferencesArray.first { PagePreference.normalizedHost($0.host) == host } ?? defaultRow
+    let popOut = row.popOutSetting ?? defaultRow.popOutSetting ?? .on
+    var target = library?.workspacesArray.first { $0.isSharedWithMe }
+    if case .workspace(let id) = row.openInWorkspace ?? defaultRow.openInWorkspace,
+       let existing = library?.workspacesArray.first(where: { $0.id.uuidString == id }) {
+      target = existing
+    }
+    return Plan(closePopOut: popOut == .off, targetWorkspace: target)
+  }
 }
