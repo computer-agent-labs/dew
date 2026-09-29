@@ -2706,22 +2706,6 @@ extension SelfTestRunner {
 // MARK: dashlane — a password manager extension's in-page menu (Dashlane's dropdown missing on Bookface)
 
 extension SelfTestRunner {
-  /// Teal pixels of Dashlane's webcard button ("Log in now", ~rgb(13,125,140)) in a capture.
-  func tealPixelCount(_ image: CGImage?) -> Int {
-    guard let image, let data = image.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return 0 }
-    let bpp = image.bitsPerPixel / 8, row = image.bytesPerRow
-    let bgra = image.bitmapInfo.contains(.byteOrder32Little)
-    var n = 0
-    for y in stride(from: 0, to: image.height, by: 2) {
-      for x in stride(from: 0, to: image.width, by: 2) {
-        let o = y * row + x * bpp
-        let (r, g, b) = bgra ? (Int(p[o + 2]), Int(p[o + 1]), Int(p[o])) : (Int(p[o]), Int(p[o + 1]), Int(p[o + 2]))
-        if r < 45 && g > 100 && g < 150 && b > 115 && b < 170 { n += 1 }
-      }
-    }
-    return n
-  }
-
   /// Dashlane (Web Store, or SELFTEST_DASHLANE_DIR unpacked) on login pages: after a trusted click into the email
   /// field, Chrome shows Dashlane's webcard (logged out: "Unlock Dashlane to log in") — a chrome-extension:// frame in
   /// a page-level host. Checks the content script ran (fields classified), the click reached the page as trusted
@@ -2762,16 +2746,19 @@ extension SelfTestRunner {
                                                   params: "{\"type\":\"\(type)\",\"x\":\(xy[0]),\"y\":\(xy[1]),\"button\":\"left\",\"clickCount\":1}")
         }
       }
-      await sleepSeconds(4)
+      // The webcard iframe lives in a closed shadow root and is out of process: Page.getFrameTree and page scripts
+      // don't see it (the 0×0 `data-dashlanecreated` host is normal), DOM.getDocument(pierce) does.
+      let (sized, frames) = await DashlaneWebcardProbe.waitForSizedFrame(t.handle, timeout: 8)
+      await sleepSeconds(0.6)  // fade-in
       let state = await eval(t.handle, stateJS) ?? "nil"
-      let (tree, _) = await DewEngineBootstrap.devTools(t.handle, method: "Page.getFrameTree", params: nil)
-      let webcard = tree?.contains("content/webui/index.html") ?? false
-      let extFrames = (tree ?? "").components(separatedBy: "chrome-extension://").count - 1
-      let teal = tealPixelCount(capture("dashlane-\(name)"))
+      let image = capture("dashlane-\(name)")
+      let region = sized.flatMap { f in image.flatMap { DashlaneWebcardProbe.imageRect(f.rect, handle: t.handle, image: $0) } }
+      let teal = region.map { DashlaneWebcardProbe.tealPixels(image, in: $0) } ?? 0
+      let webcard = sized != nil
       let decoded = (try? JSONSerialization.jsonObject(with: Data(state.utf8), options: .fragmentsAllowed) as? String)
         .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
       let hasFocus = decoded?["hasFocus"] as? Bool ?? false
-      let detail = "loaded=\(loaded) field=\(pos ?? "nil") state=\(state) webcardFrame=\(webcard) extensionFrames=\(extFrames) tealPixels=\(teal) keyWindow=\(harness.window.isKeyWindow) appActive=\(NSApp.isActive)"
+      let detail = "loaded=\(loaded) field=\(pos ?? "nil") state=\(state) webcardFrames=\(frames) tealPixels=\(teal) keyWindow=\(harness.window.isKeyWindow) appActive=\(NSApp.isActive)"
       if webcard && teal > 150 {
         check("dashlane-webcard-\(name)", true, detail)
       } else if !hasFocus && !harness.window.isKeyWindow {
