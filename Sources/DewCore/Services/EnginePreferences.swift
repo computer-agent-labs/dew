@@ -1,0 +1,43 @@
+import Foundation
+
+/// Engine-wide settings that follow the user's preferences (applied at launch and whenever they change):
+/// - Advanced › "Third-party cookies": Chrome's "Block third-party cookies" when off.
+/// - Websites › Default: the default permission of every site (Chrome gets it as the default content setting of every
+/// profile; site rows are per-origin settings on top).
+/// - Advanced › "Notifications — From webpages: Never": notifications blocked by default for every site.
+@MainActor
+public final class EnginePreferences {
+  public let engine: any BrowserEngine
+  public let preferences: Preferences
+  private let defaultPreference: () -> PagePreference
+
+  public init(engine: any BrowserEngine, preferences: Preferences, defaultPreference: @escaping () -> PagePreference) {
+    self.engine = engine
+    self.preferences = preferences
+    self.defaultPreference = defaultPreference
+  }
+
+  public func applyAll() {
+    applyThirdPartyCookies()
+    applyDefaultContentSettings()
+  }
+
+  public func applyThirdPartyCookies() {
+    engine.setThirdPartyCookiesAllowed(preferences.allowThirdPartyCookies)
+  }
+
+  /// Websites › Default and the notification setting.
+  public func applyDefaultContentSettings() {
+    for (kind, value) in Self.defaultContentSettings(defaultPreference(), notifications: preferences.notificationSetting) {
+      engine.setDefaultContentSetting(kind, value: value)
+    }
+  }
+
+  /// The engine defaults for the default website preferences; "Never" blocks notifications whatever the default row says.
+  public static func defaultContentSettings(_ preference: PagePreference, notifications: WebNotificationSetting)
+    -> [(ContentSettingKind, ContentSettingValue)] {
+    SitePreferenceRules.contentSettings(for: preference).map { kind, value in
+      kind == .notifications && notifications == .none ? (kind, .block) : (kind, value)
+    }
+  }
+}

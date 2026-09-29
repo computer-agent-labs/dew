@@ -101,6 +101,13 @@ NS_SWIFT_UI_ACTOR
                 profileID:(nullable NSString*)profileID;
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 
+// MARK: Profile-wide settings (applied to every profile, now and when one is created)
+/// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
+- (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// Default value of a content setting for every site in every non-incognito profile (per-site settings keep
+/// precedence); `DewContentSettingValueDefault` restores Chromium's own default.
+- (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value;
+
 /// Closes all browsers, flushes storage and calls CefShutdown (blocking, pumps CEF). Safe to call more than once.
 - (void)shutdown;
 /// Non-blocking shutdown: closes browsers while the run loop keeps pumping, then calls CefShutdown.

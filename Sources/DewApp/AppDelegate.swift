@@ -132,6 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
         app?.runtime.sitePreferenceDidChange(host: preference?.host)
+        // The default row is every site's default in the engine.
+        if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
       },
       engine: app.engine)
     return commands

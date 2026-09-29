@@ -533,6 +533,13 @@ public struct UserScript: Sendable, Hashable {
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
   /// Delete an isolated profile's data on disk (workspace deleted).
   func deleteProfileData(_ profile: ProfileKind) async
+  /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party
+  /// cookies"). Applied to the profiles already loaded and to every profile created later.
+  func setThirdPartyCookiesAllowed(_ allowed: Bool)
+  /// Default of a content setting for every site in every profile (Preferences › Websites › Default, "Notifications
+  /// from webpages: Never"). Per-site settings keep precedence; `.default` restores the engine's own default. Applied
+  /// to the profiles already loaded and to every profile created later (not incognito).
+  func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue)
   /// Close all browsers, flush cookies/storage, tear down Chromium. Called on quit.
   func shutdown() async
 }

@@ -63,6 +63,11 @@ public final class MockBrowserEngine: BrowserEngine {
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
+  /// Last values passed to the profile-wide settings (nil = never set).
+  public private(set) var thirdPartyCookiesAllowed: Bool?
+  public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
+  public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
+  public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }
   public func shutdown() async {
     for b in browsers.values { b.close(force: true) }
   }

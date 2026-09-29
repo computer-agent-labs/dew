@@ -393,7 +393,10 @@ extension AppState: CommandContext {
 
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
-    set { preferences.notificationSetting = newValue }
+    set {
+      preferences.notificationSetting = newValue
+      enginePreferences.applyDefaultContentSettings()
+    }
   }
 
   var downloadsFolder: URL? {

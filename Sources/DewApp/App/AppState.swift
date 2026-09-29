@@ -17,6 +17,8 @@ final class AppState {
   @ObservationIgnored let defaults: UserDefaults
   let library: BrowserLibrary
   let preferences: Preferences
+  /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
+  let enginePreferences: EnginePreferences
   let actions: BrowserActions
   @ObservationIgnored let runtime: TabRuntime
   let palette: Palette
@@ -77,6 +79,7 @@ final class AppState {
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
     preferences = Preferences(defaults: defaults)
+    enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
     actions = BrowserActions(library: library, preferences: preferences)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
@@ -102,6 +105,8 @@ final class AppState {
 
   /// First launch: seed a workspace; then restore the active pages and start autosave.
   func start() {
+    // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
+    enginePreferences.applyAll()
     let ws = actions.ensureWorkspaceExists()
     actions.ensureSharedWithMe()
     if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
@@ -232,10 +237,13 @@ final class AppState {
     switch key {
     case .enableAutoHideTopbar:
       layout.autoHideTopBar = preferences.enableAutoHideTopBar
+    case .allowThirdPartyCookies:
+      enginePreferences.applyThirdPartyCookies()
     case .orderedLockedTabList:
       // "Organize my locked pages": every workspace is re-ordered, locked pages first.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
-    default:
+    case .showLinksOnHover, .enableAutomaticPageSuspension, .enableAnimations, .reduceHints,
+         .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground:
       break
     }
   }

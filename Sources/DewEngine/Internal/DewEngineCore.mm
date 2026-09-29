@@ -207,6 +207,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
   void OnContextInitialized() override {
     Log("OnContextInitialized");
     context_initialized_ = true;
+    [[DewEngineCore current] globalContextDidInitialize];
     if (settings_.browserPipe) {
       BrowserPipe::Get()->Start();
     }
@@ -608,6 +609,74 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   [_whenContextReady[key] addObject:[block copy]];
 }
 
+// MARK: Profile-wide settings (every profile: the shared one, isolated ones, incognito)
+
+// nil / absent = never set (Chromium's own default is left alone).
+static NSNumber* g_thirdPartyCookiesAllowed = nil;
+static NSMutableDictionary<NSNumber*, NSNumber*>* g_defaultContentSettings = nil;  // cef_content_setting_types_t -> value
+static BOOL g_globalContextReady = NO;
+
+static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+  if (!context) {
+    return;
+  }
+  if (g_thirdPartyCookiesAllowed) {
+    // Chrome's "Block third-party cookies" (CookieControlsMode: 0 = allow, 1 = block third-party).
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetInt(g_thirdPartyCookiesAllowed.boolValue ? 0 : 1);
+    CefString error;
+    if (!context->SetPreference("profile.cookie_controls_mode", value, error)) {
+      dew::Log("third-party cookies: profile.cookie_controls_mode not set (%s)", error.ToString().c_str());
+    }
+  }
+  if (!incognito) {
+    // Defaults for every site (both URLs empty; CEF ignores that for incognito); per-site settings keep precedence.
+    for (NSNumber* type in g_defaultContentSettings) {
+      context->SetContentSetting(CefString(), CefString(), (cef_content_setting_types_t)type.intValue,
+                                 (cef_content_setting_values_t)g_defaultContentSettings[type].intValue);
+    }
+  }
+}
+
+- (void)applyProfileSettingsToLoadedProfiles {
+  if (g_globalContextReady) {
+    ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+  }
+  for (const auto& it : _contexts) {
+    if ([_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIsolated, dew::ToNS(it.first))]) {
+      ApplyProfileSettings(it.second, NO);
+    }
+  }
+  if (_incognito && [_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIncognito, nil)]) {
+    ApplyProfileSettings(_incognito, YES);
+  }
+}
+
+- (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
+  g_thirdPartyCookiesAllowed = @(allowed);
+  dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
+  [self applyProfileSettingsToLoadedProfiles];
+}
+
+- (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value {
+  if (!g_defaultContentSettings) {
+    g_defaultContentSettings = [NSMutableDictionary dictionary];
+  }
+  g_defaultContentSettings[@(DewCefContentSettingType(setting))] = @(DewCefContentSettingValue(value));
+  [self applyProfileSettingsToLoadedProfiles];
+}
+
+- (void)globalContextDidInitialize {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self globalContextDidInitialize];
+    });
+    return;
+  }
+  g_globalContextReady = YES;
+  ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+}
+
 - (void)profileContextDidInitialize:(NSString*)key {
   if (!NSThread.isMainThread) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -619,6 +688,14 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     _initializedContextKeys = [NSMutableSet set];
   }
   [_initializedContextKeys addObject:key];
+  if ([key hasPrefix:@"isolated:"]) {
+    auto it = _contexts.find(dew::ToStd([key substringFromIndex:9]));
+    if (it != _contexts.end()) {
+      ApplyProfileSettings(it->second, NO);
+    }
+  } else if (_incognito) {
+    ApplyProfileSettings(_incognito, YES);
+  }
   NSArray* pending = _whenContextReady[key];
   [_whenContextReady removeObjectForKey:key];
   if (pending.count) {

@@ -67,25 +67,32 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
                     value:(DewContentSettingValue)value
                   profile:(DewProfileKind)kind
                 profileID:(NSString*)profileID {
-  cef_content_setting_types_t type;
-  switch (setting) {
-    case DewContentSettingCamera: type = CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA; break;
-    case DewContentSettingMicrophone: type = CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC; break;
-    case DewContentSettingGeolocation: type = CEF_CONTENT_SETTING_TYPE_GEOLOCATION; break;
-    case DewContentSettingNotifications: type = CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS; break;
-    case DewContentSettingAutoplay: type = CEF_CONTENT_SETTING_TYPE_AUTOPLAY; break;
-    case DewContentSettingPopups: type = CEF_CONTENT_SETTING_TYPE_POPUPS; break;
-    case DewContentSettingAds: type = CEF_CONTENT_SETTING_TYPE_ADS; break;
-    case DewContentSettingJavaScript: type = CEF_CONTENT_SETTING_TYPE_JAVASCRIPT; break;
-    case DewContentSettingClipboard: type = CEF_CONTENT_SETTING_TYPE_CLIPBOARD_READ_WRITE; break;
-    case DewContentSettingScreenCapture: type = CEF_CONTENT_SETTING_TYPE_DISPLAY_CAPTURE; break;
-  }
-  cef_content_setting_values_t v = value == DewContentSettingValueAllow   ? CEF_CONTENT_SETTING_VALUE_ALLOW
-                                   : value == DewContentSettingValueBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
-                                   : value == DewContentSettingValueAsk   ? CEF_CONTENT_SETTING_VALUE_ASK
-                                                                         : CEF_CONTENT_SETTING_VALUE_DEFAULT;
   std::string url = ToStd(origin.absoluteString);
-  [self requestContextForKind:kind profileID:profileID]->SetContentSetting(url, url, type, v);
+  [self requestContextForKind:kind profileID:profileID]->SetContentSetting(url, url, DewCefContentSettingType(setting),
+                                                                           DewCefContentSettingValue(value));
+}
+
+cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting) {
+  switch (setting) {
+    case DewContentSettingCamera: return CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA;
+    case DewContentSettingMicrophone: return CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC;
+    case DewContentSettingGeolocation: return CEF_CONTENT_SETTING_TYPE_GEOLOCATION;
+    case DewContentSettingNotifications: return CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS;
+    case DewContentSettingAutoplay: return CEF_CONTENT_SETTING_TYPE_AUTOPLAY;
+    case DewContentSettingPopups: return CEF_CONTENT_SETTING_TYPE_POPUPS;
+    case DewContentSettingAds: return CEF_CONTENT_SETTING_TYPE_ADS;
+    case DewContentSettingJavaScript: return CEF_CONTENT_SETTING_TYPE_JAVASCRIPT;
+    case DewContentSettingClipboard: return CEF_CONTENT_SETTING_TYPE_CLIPBOARD_READ_WRITE;
+    case DewContentSettingScreenCapture: return CEF_CONTENT_SETTING_TYPE_DISPLAY_CAPTURE;
+  }
+  return CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS;
+}
+
+cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue value) {
+  return value == DewContentSettingValueAllow   ? CEF_CONTENT_SETTING_VALUE_ALLOW
+         : value == DewContentSettingValueBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
+         : value == DewContentSettingValueAsk   ? CEF_CONTENT_SETTING_VALUE_ASK
+                                               : CEF_CONTENT_SETTING_VALUE_DEFAULT;
 }
 
 // MARK: Browsing data

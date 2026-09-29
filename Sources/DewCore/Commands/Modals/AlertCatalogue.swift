@@ -64,7 +64,10 @@ public extension CommandEnvironment {
     let path = Bundle.main.bundleURL.path
     let task = Process()
     task.launchPath = "/bin/sh"
-    task.arguments = ["-c", "sleep 1; open -n \"$0\"", path]
+    // Waits (up to 30 s) for this process to exit, so the new one can take the profile, and passes the launch arguments
+    // along (a profile opened with `--user-data-dir` / `--use-mock-keychain` reopens as itself).
+    let script = "for i in $(seq 150); do kill -0 \"$1\" 2>/dev/null || break; sleep 0.2; done; shift; open -n \"$0\" --args \"$@\""
+    task.arguments = ["-c", script, path, String(ProcessInfo.processInfo.processIdentifier)] + ProcessInfo.processInfo.arguments.dropFirst()
     try? task.run()
     (terminate ?? { [context] in context.terminateApp() })()
   }

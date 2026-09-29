@@ -1,0 +1,131 @@
+import XCTest
+@testable import DewCore
+
+/// Preferences › every wired setting at the model level: default, stored value kept, and its effect.
+@MainActor
+final class PreferencesParityTests: XCTestCase {
+  private var suite: String!
+  private var defaults: UserDefaults!
+
+  override func setUp() async throws {
+    suite = "prefs-parity-\(UUID())"
+    defaults = UserDefaults(suiteName: suite)!
+  }
+
+  override func tearDown() async throws {
+    defaults.removePersistentDomain(forName: suite)
+  }
+
+  // MARK: Storage: keys and defaults
+
+  func testDefaultsAreTheEarlierOnes() {
+    let prefs = Preferences(defaults: defaults)
+    XCTAssertEqual(prefs.colorScheme, .magic)
+    XCTAssertTrue(prefs.enableAnimations)
+    XCTAssertFalse(prefs.reduceHints)
+    XCTAssertFalse(prefs.orderedLockedTabList)
+    XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
+    XCTAssertTrue(prefs.enableAutomaticPageSuspension)
+    XCTAssertFalse(prefs.showURLInTitleBar)
+    XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
+    XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
+    XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
+    XCTAssertTrue(prefs.prefer60FPS, "`prefer60FPS = true` by default: High refresh rate off")
+    XCTAssertEqual(prefs.notificationSetting, .all)
+    XCTAssertFalse(prefs.glassBackground)
+    XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
+    XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
+  }
+
+  func testEveryBoolPreferenceIsStoredUnderItsDewKeyAndReadBack() {
+    let prefs = Preferences(defaults: defaults)
+    typealias K = Preferences.Keys
+    let keys: [AppPreference: String] = [
+      .allowThirdPartyCookies: "allowThirdPartyCookies", .showLinksOnHover: "showLinksOnHover",
+      .enableAutomaticPageSuspension: "enableAutomaticPageSuspension",
+      .enableAutoHideTopbar: "enableAutoHideTopbar", .enableAnimations: "enableAnimations", .reduceHints: "reduceHints",
+      .orderedLockedTabList: "orderedLockedTabList", .showUrlInTitleBar: "showUrlInTitleBar", .prefer60FPS: "prefer60FPS",
+      .enableNudges: "enableNudges", .onlyColorLoadedTabIcons: "onlyColorLoadedTabIcons",
+      .glassBackground: "glassBackground",
+    ]
+    XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
+    XCTAssertTrue(keys.values.allSatisfy { $0.hasPrefix("dew.preferences.") })
+    for key in AppPreference.allCases {
+      let flipped = !prefs.bool(key)
+      prefs.setBool(key, flipped)
+      XCTAssertEqual(prefs.bool(key), flipped, "\(key)")
+      // 120 FPS is stored as itself (earlier builds stored "prefer 60 FPS").
+      let stored = key == .prefer60FPS ? !flipped : flipped
+      XCTAssertEqual(defaults.object(forKey: keys[key]!) as? Bool, stored, "\(key) stored as a native Bool under \(keys[key]!)")
+      XCTAssertEqual(Preferences(defaults: defaults).bool(key), flipped, "\(key) survives a relaunch")
+    }
+  }
+
+  func testNotificationSettingAndLanguageAreStoredAsStrings() {
+    let prefs = Preferences(defaults: defaults)
+    prefs.notificationSetting = .currentWorkspace
+    prefs.preferredLanguage = "French"
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
+    let reloaded = Preferences(defaults: defaults)
+    XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
+    XCTAssertEqual(reloaded.preferredLanguage, "French")
+  }
+
+  func testDownloadsFolderAskMeFirstAndOther() {
+    let prefs = Preferences(defaults: defaults)
+    prefs.downloadsFolder = nil
+    XCTAssertNil(Preferences(defaults: defaults).downloadsFolder, "Ask me first survives a relaunch")
+    let other = URL(fileURLWithPath: "/tmp/dew-downloads", isDirectory: true)
+    prefs.downloadsFolder = other
+    XCTAssertEqual(Preferences(defaults: defaults).downloadsFolder?.path, other.path)
+  }
+
+  func testPreferredLanguageDefaultFollowsTheSystemLanguage() {
+    XCTAssertEqual(TranslationLanguage.defaultPreferred(languageCode: "en"), "English (US)")
+    XCTAssertEqual(TranslationLanguage.defaultPreferred(languageCode: "fr"), "French")
+    XCTAssertEqual(TranslationLanguage.defaultPreferred(languageCode: nil), "English (US)")
+    XCTAssertEqual(TranslationLanguage.all.count, 83)
+    XCTAssertTrue(TranslationLanguage.all.contains { $0.name == "English (US)" && $0.icon == "🇺🇸" })
+  }
+
+  // MARK: Engine: third-party cookies, default site permissions, "Never" notifications
+
+  func testThirdPartyCookiesFollowThePreference() {
+    let engine = MockBrowserEngine()
+    let prefs = Preferences(defaults: defaults)
+    let sync = EnginePreferences(engine: engine, preferences: prefs) { PagePreference.makeBaseDefault() }
+    sync.applyAll()
+    XCTAssertEqual(engine.thirdPartyCookiesAllowed, false, "default: blocked")
+    prefs.allowThirdPartyCookies = true
+    sync.applyThirdPartyCookies()
+    XCTAssertEqual(engine.thirdPartyCookiesAllowed, true)
+  }
+
+  func testDefaultRowBecomesEveryProfilesDefaultAndNeverBlocksNotifications() {
+    let engine = MockBrowserEngine()
+    let prefs = Preferences(defaults: defaults)
+    let row = PagePreference.makeBaseDefault()
+    let sync = EnginePreferences(engine: engine, preferences: prefs) { row }
+    sync.applyAll()
+    XCTAssertEqual(engine.defaultContentSettings[.notifications], .ask)
+    XCTAssertEqual(engine.defaultContentSettings[.camera], .ask)
+    XCTAssertEqual(engine.defaultContentSettings[.microphone], .ask)
+    XCTAssertEqual(engine.defaultContentSettings[.geolocation], .ask)
+    XCTAssertEqual(engine.defaultContentSettings[.autoplay], .allow)
+    XCTAssertEqual(engine.defaultContentSettings[.ads], .block, "Dew Ad Blocker on")
+
+    row.camera = .deny
+    row.notifications = .always
+    sync.applyDefaultContentSettings()
+    XCTAssertEqual(engine.defaultContentSettings[.camera], .block)
+    XCTAssertEqual(engine.defaultContentSettings[.notifications], .allow)
+
+    prefs.notificationSetting = .none
+    sync.applyDefaultContentSettings()
+    XCTAssertEqual(engine.defaultContentSettings[.notifications], .block, "Never wins over the default row")
+    prefs.notificationSetting = .currentWorkspace
+    sync.applyDefaultContentSettings()
+    XCTAssertEqual(engine.defaultContentSettings[.notifications], .allow, "only Never blocks at the engine")
+  }
+}

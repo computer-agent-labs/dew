@@ -136,6 +136,16 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     let (pk, id) = Self.coreProfile(profile)
+    let (setting, v) = Self.coreContentSetting(kind, value)
+    core.setContentSetting(setting, origin: origin, value: v, profile: pk, profileID: id)
+  }
+
+  func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {
+    let (setting, v) = Self.coreContentSetting(kind, value)
+    core.setDefaultContentSetting(setting, value: v)
+  }
+
+  static func coreContentSetting(_ kind: ContentSettingKind, _ value: ContentSettingValue) -> (DewContentSetting, DewContentSettingValue) {
     let setting: DewContentSetting
     switch kind {
     case .camera: setting = .camera
@@ -156,8 +166,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     case .block: v = .block
     case .ask: v = .ask
     }
-    core.setContentSetting(setting, origin: origin, value: v, profile: pk, profileID: id)
+    return (setting, v)
   }
+
+  func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
 
   func deleteProfileData(_ profile: ProfileKind) async {
     let (kind, id) = Self.coreProfile(profile)
