@@ -308,10 +308,20 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     }
   }
   [g_incognitoRequested intersectSet:installed];
+  // Extensions loaded with --load-extension (developer / test launches) are left alone: Chrome reloads an extension to
+  // apply the setting, and a command-line one doesn't come back from that (measured: "not back" after 5 s, E2E).
+  NSMutableSet<NSString*>* commandLine = [NSMutableSet set];
+  for (NSURL* url in self.settings.unpackedExtensions) {
+    [commandLine addObject:url.path.stringByResolvingSymlinksInPath.stringByStandardizingPath];
+  }
   NSMutableArray<NSString*>* ids = [NSMutableArray array];
   NSMutableArray<NSString*>* enabled = [NSMutableArray array];
   for (NSDictionary* i in items) {
     NSString* identifier = [i[@"id"] isKindOfClass:NSString.class] ? i[@"id"] : nil;
+    NSString* path = [i[@"path"] isKindOfClass:NSString.class] ? i[@"path"] : @"";
+    if (path.length && [commandLine containsObject:path.stringByExpandingTildeInPath.stringByResolvingSymlinksInPath.stringByStandardizingPath]) {
+      continue;
+    }
     if (identifier.length && [i[@"incognito"] isKindOfClass:NSNumber.class] && [i[@"incognito"] intValue] == 0 &&
         ![g_incognitoRequested containsObject:identifier]) {
       [ids addObject:DewJSONStringLiteral(identifier)];
