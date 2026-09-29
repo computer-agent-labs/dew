@@ -28,6 +28,8 @@ struct TabRowView: View {
   @State private var hoverTask: Task<Void, Never>?
   @State private var titleHoverTask: Task<Void, Never>?
   @State private var renameText = ""
+  /// The rename field holds Dew Agent's suggestion (the Dew Agent mark replaces the highlighter).
+  @State private var renameWithDew = false
 
   private let leftIconWidth: CGFloat = Metrics.leftIconWidth
   private let tabPadding: CGFloat = Metrics.tabPadding
@@ -99,7 +101,20 @@ struct TabRowView: View {
     .frame(height: Metrics.tabRowPitch)
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
-    .onChange(of: isRenaming) { _, renaming in if renaming { renameText = tab.overriddenTitle ?? "" } }
+    .onChange(of: isRenaming) { _, renaming in
+      renameWithDew = false
+      guard renaming else { return }
+      renameText = tab.overriddenTitle ?? ""
+      // A page without a custom title gets Dew Agent's suggestion in the field.
+      guard tab.overriddenTitle == nil else { return }
+      AppExtras.sidebar?.suggestTitle(for: tab, app: app) { suggestion in
+        guard isRenaming, renameText.isEmpty else { return }
+        renameText = suggestion
+        renameWithDew = true
+      }
+    }
+    // Deleting from Dew Agent's suggestion makes it the user's text.
+    .onChange(of: renameText) { old, new in if renameWithDew && new.count < old.count { renameWithDew = false } }
     // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
     // pages for scroll / drag performance): drop the previous page's rename text and hover state.
     .onChange(of: tab.id) { _, _ in
@@ -242,7 +257,7 @@ struct TabRowView: View {
       CollapseCaret(tab: tab)
     } else {
       TabRowIcon(tab: tab, isHighlighted: isHighlighted, showBackToLockedURL: showGoBackToLockedURL,
-                 isRenaming: isRenaming, hoveringLeftHalf: hoveringLeftHalf)
+                 isRenaming: isRenaming, hoveringLeftHalf: hoveringLeftHalf, renameWithDew: renameWithDew)
     }
   }
 
@@ -402,8 +417,10 @@ struct TabRowIcon: View {
   let showBackToLockedURL: Bool
   let isRenaming: Bool
   let hoveringLeftHalf: Bool
+  var renameWithDew = false
   @Environment(AppState.self) private var app
   @Environment(\.animationPolicy) private var animationPolicy
+  @Environment(Palette.self) private var palette
   @State private var firstLoad = true
 
   private var showActive: Bool {
@@ -413,7 +430,12 @@ struct TabRowIcon: View {
 
   var body: some View {
     Group {
-      if isRenaming {
+      if isRenaming && renameWithDew {
+        DewImage.symbol(.dewAgentFilled)
+          .font(.system(size: 13))
+          .foregroundColor(palette.accent)
+          .frame(width: 15)
+      } else if isRenaming {
         Image(systemName: "highlighter")
           .font(.system(size: 13, weight: .bold))
           .foregroundColor(Color.primary.opacity(0.7))
@@ -484,6 +506,7 @@ struct TabRowTitle: View {
   let hovered: Bool
   let strikethrough: Bool
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(AppState.self) private var app
 
   var body: some View {
     let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
