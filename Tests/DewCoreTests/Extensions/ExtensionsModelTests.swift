@@ -33,6 +33,24 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.isolatedProfileExtensionIDs(for: work), [grammar])
   }
 
+  func testInstallsReachEveryWorkspaceProfileAndUninstallsLeaveThem() async throws {
+    // Installed outside a scoped prompt (e.g. from a private page or another profile): active everywhere, so every
+    // separate-profile workspace's sync installs it — including one whose Separate Profiles was just turned on.
+    let id = try await controller.loadUnpacked(at: URL(fileURLWithPath: "/tmp/NewExt"))
+    model.reloadInstalled()
+    for workspace in [work, home, UUID()] {
+      XCTAssertTrue(model.isolatedProfileExtensionIDs(for: workspace).contains(id))
+    }
+    // Scope still decides where it is enabled.
+    model.move(id, to: .workspace(home), from: home)
+    XCTAssertFalse(model.isolatedProfileExtensionIDs(for: work).contains(id))
+    XCTAssertTrue(model.isolatedProfileExtensionIDs(for: home).contains(id))
+    await model.uninstall(id)
+    for workspace in [work, home] {
+      XCTAssertFalse(model.isolatedProfileExtensionIDs(for: workspace).contains(id), "uninstalled: removed from every profile")
+    }
+  }
+
   func testSettingsChangesNotifyForIsolatedProfileSync() {
     var calls = 0
     model.onSettingsChange = { calls += 1 }

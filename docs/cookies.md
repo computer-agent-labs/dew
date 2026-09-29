@@ -75,7 +75,8 @@ workspace's, in a cookie file of its own:
 
 - account store: `Data/Documents/DataStores/<userId>/WebsiteData/cookies.cookies`;
 - "separate cookies" workspace: `Data/Documents/DataStores/<userId>/<workspaceId>/WebsiteData/cookies.cookies`;
-- private workspaces: non-persistent stores (nothing on disk);
+- private workspaces: non-persistent stores (nothing on disk), a new one per web view — every private page had its
+  own cookies (Dew matches this: `ProfileKind.incognito(id: <tab id>)`);
 - signed out (`userId == nil`): `WKWebsiteDataStore.default()` (see the table);
 - a first launch moved the pre-account `~/Library/Cookies/Cookies.binarycookies` into the account store.
 
@@ -89,8 +90,8 @@ The SigmaOS stores hold no partitioned cookies (verified).
   directory under `Documents/DataStores` with a cookie file, the most recently written one if several
   (`guessedAccount`);
 - account store → `.shared`;
-- workspace store → `.isolated(id: <workspace UUID string>)`, which is `Workspace.profileKind` for a separate-cookies
-  workspace: the SigmaOS import keeps workspace UUIDs, so SigmaOS's store and Dew's profile share the key. A store is
+- workspace store → `.isolated(id: <workspace UUID string>)`, which is `Workspace.persistentProfile` for a
+  separate-cookies workspace (private workspaces have none): the SigmaOS import keeps workspace UUIDs, so SigmaOS's store and Dew's profile share the key. A store is
   used only if the SigmaOS workspace had `separateCookies` and was not private (SigmaOS used no other directories) and
   Dew's library (active or archived workspaces) still maps that UUID to that isolated profile; others are counted
   in `skippedWorkspaceStores`. Separate-cookies workspaces without a file are `missingWorkspaceStores`.

@@ -20,8 +20,9 @@ public struct LegacyCookieSource: Sendable, Equatable {
 /// SigmaOS gave every account one shared store and every workspace with `separateCookies` its own store, keyed by the
 /// workspace UUID, each in a cookie file of its own (docs/cookies.md "Store locations"). Private workspaces used
 /// non-persistent stores (nothing to import). The SigmaOS import keeps workspace UUIDs, and Dew keys a
-/// separate-cookies workspace's profile by that UUID (`Workspace.profileKind` → `.isolated(id: uuidString)`), so a
-/// store maps to the profile of the library workspace with the same id.
+/// separate-cookies workspace's profile by that UUID (`Workspace.persistentProfile` → `.isolated(id: uuidString)`), so
+/// a store maps to the profile of the library workspace with the same id. Private workspaces have no persistent profile
+/// (nil): their stores are skipped.
 public struct LegacyCookieImportPlan: Sendable, Equatable {
   public var sources: [LegacyCookieSource] = []
   /// The account whose stores are read (nil: signed out, WebKit's default store).
@@ -41,7 +42,8 @@ public struct LegacyCookieImportPlan: Sendable, Equatable {
   ///   - userID: The account read from SigmaOS's Core Data store (`LegacySnapshot.userID`); nil to discover it.
   ///   - legacyWorkspaces: the workspaces in SigmaOS's store, when it could be read: only their separate-cookies,
   ///     non-private workspaces had a store in use.
-  ///   - libraryProfiles: Profile of every workspace (active and archived) in Dew's library.
+  ///   - libraryProfiles: Persistent profile of every workspace (active and archived) in Dew's library; private
+  ///     workspaces have none (absent).
   public static func make(containerDataDirectory: URL, userID: UUID?, legacyWorkspaces: [LegacyWorkspace]?,
                           libraryProfiles: [UUID: ProfileKind], fileManager: FileManager = .default) -> LegacyCookieImportPlan {
     var plan = LegacyCookieImportPlan()

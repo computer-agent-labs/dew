@@ -724,4 +724,81 @@ static BOOL StoreResultMayInstall(NSString* result) {
   });
 }
 
+// MARK: Install from a private page
+
+- (void)installWebStoreExtensionInSharedProfile:(NSString*)identifier
+                                       manifest:(NSString*)manifest
+                                           name:(NSString*)name
+                                     completion:(void (^)(BOOL installed))completion {
+  __weak DewEngineCore* weakSelf = self;
+  NSString* manifestCopy = [manifest copy];
+  NSString* nameCopy = [name copy];
+  void (^finish)(BOOL) = [completion copy];
+  EnqueueJob(^(void (^done)(void)) {
+    DewEngineCore* s = weakSelf;
+    if (!s || s.isQuitting || s.isShutDown) {
+      finish(NO);
+      done();
+      return;
+    }
+    [s refreshExtensionsWithCompletion:^{
+      DewEngineCore* s2 = weakSelf;
+      if (!s2 || [s2 extensionWithIdentifier:identifier]) {
+        finish(s2 != nil);
+        done();
+        return;
+      }
+      double t0 = NowMs();
+      [s2 withStorePageForKind:DewProfileKindShared
+                     profileID:nil
+                     extension:identifier
+                         block:^(DewBrowser* store) {
+                           DewEngineCore* s3 = weakSelf;
+                           if (!s3 || !store) {
+                             Log("extensions: install of %s from a private page: no store page in the shared profile",
+                                 identifier.UTF8String);
+                             [s3 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
+                             finish(NO);
+                             done();
+                             return;
+                           }
+                           [s3 suppressPostInstallTabsFor:60];
+                           [s3 runStoreInstallOn:store
+                                       extension:identifier
+                                        manifest:manifestCopy
+                                            name:nameCopy
+                                      completion:^(NSString* result) {
+                                        [weakSelf waitShared:identifier
+                                                    deadline:NowMs() + (StoreResultMayInstall(result) ? 60000 : 0)
+                                                  completion:^(BOOL installed) {
+                                                    DewEngineCore* s4 = weakSelf;
+                                                    Log("extensions: install of %s from a private page into the shared profile: %s "
+                                                        "(%s, %.0f ms)", identifier.UTF8String, installed ? "installed" : "NOT installed",
+                                                        result.UTF8String, NowMs() - t0);
+                                                    [s4 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
+                                                    [s4.delegate engineExtensionsDidChange:s4];
+                                                    finish(installed);
+                                                    done();
+                                                  }];
+                                      }];
+                         }];
+    }];
+  });
+}
+
+/// Polls the shared profile's list until `identifier` is installed (or the deadline passes).
+- (void)waitShared:(NSString*)identifier deadline:(double)deadlineMs completion:(void (^)(BOOL installed))completion {
+  __weak DewEngineCore* weakSelf = self;
+  [self refreshExtensionsWithCompletion:^{
+    DewEngineCore* s = weakSelf;
+    if (!s || [s extensionWithIdentifier:identifier] || NowMs() > deadlineMs) {
+      completion(s && [s extensionWithIdentifier:identifier]);
+      return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [weakSelf waitShared:identifier deadline:deadlineMs completion:completion];
+    });
+  }];
+}
+
 @end

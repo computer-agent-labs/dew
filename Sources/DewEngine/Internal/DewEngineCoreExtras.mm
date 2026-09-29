@@ -14,7 +14,12 @@ static NSMutableDictionary<NSString*, DewBrowser*>* CurrentBrowsers() {
   return d;
 }
 
+/// Chrome's last-active browser is tracked per profile. Every private page has an OTR profile of its own, so the
+/// incognito ones are one group here (the previous private page resigns like any other page of a profile).
 static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
+  if (kind == DewProfileKindIncognito) {
+    return @"incognito";
+  }
   return [NSString stringWithFormat:@"%ld:%@", (long)kind, profileID ?: @""];
 }
 
@@ -35,6 +40,15 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
     [previous resignCurrent];
   }
   CurrentBrowsers()[key] = browser;
+}
+
+- (void)browserUnregistered:(DewBrowser*)browser {
+  // A closed browser must not stay referenced here (it holds its request context: a private page's OTR profile
+  // would never be released).
+  NSString* key = ProfileKey(browser.profileKind, browser.profileIdentifier);
+  if (CurrentBrowsers()[key] == browser) {
+    [CurrentBrowsers() removeObjectForKey:key];
+  }
 }
 
 // MARK: Self-check
@@ -68,8 +82,10 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
                   profile:(DewProfileKind)kind
                 profileID:(NSString*)profileID {
   std::string url = ToStd(origin.absoluteString);
-  [self requestContextForKind:kind profileID:profileID]->SetContentSetting(url, url, DewCefContentSettingType(setting),
-                                                                           DewCefContentSettingValue(value));
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  if (context) {
+    context->SetContentSetting(url, url, DewCefContentSettingType(setting), DewCefContentSettingValue(value));
+  }
 }
 
 cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting) {
@@ -101,7 +117,11 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
                     profileID:(NSString*)profileID
                         since:(NSDate*)since
                    completion:(void (^)(void))completion {
-  CefRefPtr<CefRequestContext> ctx = [self requestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefRequestContext> ctx = [self existingRequestContextForKind:kind profileID:profileID];
+  if (!ctx) {
+    completion();  // a private page's context that is already gone: nothing left to clear
+    return;
+  }
   __block int remaining = 2;
   void (^step)(void) = ^{
     if (--remaining == 0) {
@@ -165,7 +185,7 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
   // Site storage (localStorage, IndexedDB, service workers, cache storage) of every origin currently open.
   NSMutableSet* origins = [NSMutableSet set];
   for (DewBrowser* b in [self allBrowsers]) {
-    if (b.profileKind == kind && (kind != DewProfileKindIsolated || [b.profileIdentifier isEqualToString:profileID]) && b.url.host) {
+    if (DewBrowserIsInProfile(b, kind, profileID) && b.url.host) {
       [origins addObject:[NSString stringWithFormat:@"%@://%@%@", b.url.scheme, b.url.host, b.url.port ? [NSString stringWithFormat:@":%@", b.url.port] : @""]];
     }
   }
@@ -188,7 +208,7 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
   // Storage of the sites' origins, through any page of this profile.
   DewBrowser* page = nil;
   for (DewBrowser* b in [self allBrowsers]) {
-    if (b.profileKind == kind && (kind != DewProfileKindIsolated || [b.profileIdentifier isEqualToString:profileID])) {
+    if (DewBrowserIsInProfile(b, kind, profileID)) {
       page = b;
       break;
     }
@@ -228,7 +248,8 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
     NSInteger deleted_ = 0;
     IMPLEMENT_REFCOUNTING(Visitor);
   };
-  CefRefPtr<CefCookieManager> cookies = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> cookies = context ? context->GetCookieManager(nullptr) : nullptr;
   if (!cookies || !cookies->VisitAllCookies(new Visitor([wanted copy], completion))) {
     completion(0);
   }
@@ -240,12 +261,12 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
     return;
   }
   for (DewBrowser* b in [self allBrowsers]) {
-    if (b.profileKind == kind && (kind != DewProfileKindIsolated || [b.profileIdentifier isEqualToString:profileID])) {
+    if (DewBrowserIsInProfile(b, kind, profileID)) {
       [b close:YES];
     }
   }
   if (kind == DewProfileKindIncognito) {
-    completion();
+    completion();  // its context is released once those browsers are gone
     return;
   }
   [self clearBrowsingDataImpl:kind

@@ -120,7 +120,8 @@ struct PaneContent: View {
           .background(palette.background)
       } else {
         ZStack(alignment: .top) {
-          BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize)
+          BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize,
+                          browserGeneration: tab.liveState.browserGeneration)
           if let passwords = app.passwords {
             // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
             passwords.suggestionsOverlay(tabID: tab.id)
@@ -158,6 +159,9 @@ struct BrowserHostView: NSViewRepresentable {
   var containerSize: CGSize?
   /// The mini-window's host: the only one that shows a popped-out page (the main pane never re-claims it).
   var isMiniWindow = false
+  /// `TabLiveState.browserGeneration`: a new browser for the tab (crash reload, workspace profile change) updates the
+  /// host even when nothing else about the page changed.
+  var browserGeneration = 0
 
   func makeNSView(context: Context) -> BrowserContainerView {
     BrowserContainerView()

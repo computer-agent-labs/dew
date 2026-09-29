@@ -298,10 +298,17 @@ NSString* DewProfileContextKey(DewProfileKind kind, NSString* profileID) {
     case DewProfileKindIsolated:
       return [@"isolated:" stringByAppendingString:profileID ?: @"default"];
     case DewProfileKindIncognito:
-      return @"incognito";
+      return [@"incognito:" stringByAppendingString:profileID ?: @"default"];
     default:
       return @"shared";
   }
+}
+
+BOOL DewBrowserIsInProfile(DewBrowser* browser, DewProfileKind kind, NSString* profileID) {
+  if (browser.profileKind != kind) {
+    return NO;
+  }
+  return kind == DewProfileKindShared || [browser.profileIdentifier ?: @"default" isEqualToString:profileID ?: @"default"];
 }
 
 // MARK: - DewEngineSettings
@@ -378,7 +385,17 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   CefRefPtr<dew::App> _app;
   NSMutableDictionary<NSNumber*, DewBrowser*>* _browsers;  // handleIdentifier -> browser (alive until closed)
   std::map<std::string, CefRefPtr<CefRequestContext>> _contexts;
-  CefRefPtr<CefRequestContext> _incognito;
+  // Off-the-record contexts by ProfileKind.incognito id (a private page's tab id), each its own Chrome OTR profile;
+  // released when their last browser closes. `readyKey` (id + serial) tells a context's initialization apart from a
+  // released one's with the same id (a private page closed and reopened).
+  struct IncognitoContext {
+    CefRefPtr<CefRequestContext> context;
+    NSString* __strong readyKey;
+  };
+  std::map<std::string, IncognitoContext> _incognitoContexts;
+  NSInteger _incognitoSerial;
+  NSInteger _incognitoCreated;
+  NSInteger _incognitoReleased;
   NSMutableDictionary<NSNumber*, DewDownload*>* _downloads;
   NSInteger _nextHandle;
   NSArray<DewUserScript*>* _userScripts;
@@ -553,11 +570,21 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     case DewProfileKindShared:
       return CefRequestContext::GetGlobalContext();
     case DewProfileKindIncognito: {
-      if (!_incognito) {
-        CefRequestContextSettings rs;  // empty cache_path == off-the-record
-        _incognito = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, nil)));
+      std::string key = dew::ToStd(profileID ?: @"default");
+      auto it = _incognitoContexts.find(key);
+      if (it != _incognitoContexts.end()) {
+        return it->second.context;
       }
-      return _incognito;
+      // Empty cache_path: CEF creates a new off-the-record Chrome profile for this context alone
+      // (ChromeBrowserContext::ProfileCreated → Profile::OTRProfileID::CreateUniqueForCEF, parent = the shared
+      // profile): its own storage partition, network context and cookie jar; destroyed with the context.
+      NSString* readyKey = [NSString stringWithFormat:@"%@#%ld", DewProfileContextKey(kind, profileID), (long)++_incognitoSerial];
+      CefRequestContextSettings rs;
+      CefRefPtr<CefRequestContext> ctx = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(readyKey));
+      _incognitoContexts[key] = IncognitoContext{ctx, readyKey};
+      _incognitoCreated++;
+      dew::Log("incognito context %s created (%zu live)", key.c_str(), _incognitoContexts.size());
+      return ctx;
     }
     case DewProfileKindIsolated: {
       std::string key = dew::ToStd(profileID ?: @"default");
@@ -582,6 +609,55 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   return CefRequestContext::GetGlobalContext();
 }
 
+- (CefRefPtr<CefRequestContext>)existingRequestContextForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
+  if (kind == DewProfileKindIncognito) {
+    auto it = _incognitoContexts.find(dew::ToStd(profileID ?: @"default"));
+    return it != _incognitoContexts.end() ? it->second.context : nullptr;
+  }
+  return [self requestContextForKind:kind profileID:profileID];
+}
+
+/// The key `profileContextDidInitialize:` reports for this profile's current context (creates it if needed).
+- (NSString*)readinessKeyForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
+  [self requestContextForKind:kind profileID:profileID];
+  if (kind == DewProfileKindIncognito) {
+    return _incognitoContexts[dew::ToStd(profileID ?: @"default")].readyKey;
+  }
+  return DewProfileContextKey(kind, profileID);
+}
+
+- (NSInteger)liveIncognitoContextCount {
+  return (NSInteger)_incognitoContexts.size();
+}
+
+/// A browser of an off-the-record context closed: once no browser of that context is left, the engine drops its
+/// reference and CEF destroys the OTR profile when the last Chromium reference goes (cookies, cache and storage live
+/// in memory only: this is where a private page's data disappears, and memory doesn't grow with closed pages).
+- (void)releaseIncognitoContextIfUnused:(NSString*)profileID {
+  __weak DewEngineCore* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewEngineCore* s = weakSelf;
+    if (!s || s->_shutDown) {
+      return;
+    }
+    for (DewBrowser* b in s->_browsers.allValues) {
+      if (DewBrowserIsInProfile(b, DewProfileKindIncognito, profileID)) {
+        return;
+      }
+    }
+    auto it = s->_incognitoContexts.find(dew::ToStd(profileID ?: @"default"));
+    if (it == s->_incognitoContexts.end()) {
+      return;
+    }
+    NSString* readyKey = it->second.readyKey;
+    s->_incognitoContexts.erase(it);
+    s->_incognitoReleased++;
+    [s->_initializedContextKeys removeObject:readyKey];
+    [s->_whenContextReady removeObjectForKey:readyKey];
+    dew::Log("incognito context %s released (%zu live)", profileID.UTF8String, s->_incognitoContexts.size());
+  });
+}
+
 - (NSArray<NSString*>*)loadedIsolatedProfileIDs {
   NSMutableArray* ids = [NSMutableArray array];
   for (const auto& it : _contexts) {
@@ -602,8 +678,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     block();
     return;
   }
-  NSString* key = DewProfileContextKey(kind, profileID);
-  [self requestContextForKind:kind profileID:profileID];  // creates it if needed
+  NSString* key = [self readinessKeyForKind:kind profileID:profileID];  // creates the context if needed
   if ([_initializedContextKeys containsObject:key]) {
     block();
     return;
@@ -655,8 +730,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
       ApplyProfileSettings(it.second, NO);
     }
   }
-  if (_incognito && [_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIncognito, nil)]) {
-    ApplyProfileSettings(_incognito, YES);
+  for (const auto& it : _incognitoContexts) {
+    if ([_initializedContextKeys containsObject:it.second.readyKey]) {
+      ApplyProfileSettings(it.second.context, YES);
+    }
   }
 }
 
@@ -695,14 +772,26 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   if (!_initializedContextKeys) {
     _initializedContextKeys = [NSMutableSet set];
   }
-  [_initializedContextKeys addObject:key];
   if ([key hasPrefix:@"isolated:"]) {
+    [_initializedContextKeys addObject:key];
     auto it = _contexts.find(dew::ToStd([key substringFromIndex:9]));
     if (it != _contexts.end()) {
       ApplyProfileSettings(it->second, NO);
     }
-  } else if (_incognito) {
-    ApplyProfileSettings(_incognito, YES);
+  } else if ([key hasPrefix:@"incognito:"]) {
+    BOOL live = NO;
+    for (const auto& it : _incognitoContexts) {
+      if ([it.second.readyKey isEqualToString:key]) {
+        live = YES;
+        ApplyProfileSettings(it.second.context, YES);
+      }
+    }
+    if (!live) {
+      return;  // released before it finished initializing (its page closed at once)
+    }
+    [_initializedContextKeys addObject:key];
+  } else {
+    [_initializedContextKeys addObject:key];
   }
   NSArray* pending = _whenContextReady[key];
   [_whenContextReady removeObjectForKey:key];
@@ -741,7 +830,24 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
       return DewProfileKindIsolated;
     }
   }
-  if (_incognito && (context->IsSame(_incognito) || path.empty())) {
+  for (const auto& it : _incognitoContexts) {
+    if (context->IsSame(it.second.context)) {
+      *profileID = dew::ToNS(it.first);
+      return DewProfileKindIncognito;
+    }
+  }
+  if (path.empty()) {
+    // Off the record but not one of ours (never expected: Chrome creates tabs in the context of the page / extension
+    // that asked): track it so it is released with its browsers like the others.
+    NSString* adopted = [NSString stringWithFormat:@"adopted-%ld", (long)++_incognitoSerial];
+    NSString* readyKey = [NSString stringWithFormat:@"%@#%ld", DewProfileContextKey(DewProfileKindIncognito, adopted), (long)_incognitoSerial];
+    _incognitoContexts[dew::ToStd(adopted)] = IncognitoContext{context, readyKey};
+    if (!_initializedContextKeys) {
+      _initializedContextKeys = [NSMutableSet set];
+    }
+    [_initializedContextKeys addObject:readyKey];
+    dew::Log("unknown off-the-record context adopted as incognito %s", adopted.UTF8String);
+    *profileID = adopted;
     return DewProfileKindIncognito;
   }
   return DewProfileKindShared;
@@ -785,6 +891,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 
 - (void)unregisterBrowser:(DewBrowser*)browser {
   [_browsers removeObjectForKey:@(browser.handleIdentifier)];
+  [self browserUnregistered:browser];
+  if (browser.profileKind == DewProfileKindIncognito) {
+    [self releaseIncognitoContextIfUnused:browser.profileIdentifier];
+  }
 }
 
 - (DewBrowser*)browserForCefIdentifier:(int)identifier {
@@ -853,7 +963,7 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
   [self registerBrowser:browser];
   [browser adoptForeignBrowser:cefBrowser];
   dew::Log("adopted unparented browser %d -> handle %ld (profile %s%s%s)", cefBrowser->GetIdentifier(),
-          (long)browser.handleIdentifier, kind == DewProfileKindIsolated ? "isolated " : (kind == DewProfileKindIncognito ? "incognito" : "shared"),
+          (long)browser.handleIdentifier, kind == DewProfileKindIsolated ? "isolated " : (kind == DewProfileKindIncognito ? "incognito " : "shared"),
           profileID.UTF8String ?: "", "");
   if (syncQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
     // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
@@ -933,17 +1043,27 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 // Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
 // with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
 // install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
+// A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
+// installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
+// store never reports "incognito" (it would hide "Add to Chrome").
 static NSString* const kWebStoreInterceptScript =
     @"(() => { let tries = 0; const install = () => { const wp = window.chrome && chrome.webstorePrivate;"
      "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function') { if (++tries < 400) setTimeout(install, 25); return; }"
      "if (wp.beginInstallWithManifest3.__dew) return;"
-     "const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map();"
+     "const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map(); const handled = new Set();"
+     "const put = (name, fn) => { try { wp[name] = fn; } catch (e) {} if (wp[name] !== fn) { try { Object.defineProperty(wp, name, { value: fn }); } catch (e) {} } };"
      "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
      "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
-     "  if (ok) { try { const r = orig.apply(wp, p.args); if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
+     "  if (ok === 'handled') { handled.add(p.args[0] && p.args[0].id); if (cb) cb('success'); p.resolve('success'); }"
+     "  else if (ok) { try { const r = orig.apply(wp, p.args); if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
      "    catch (e) { p.reject(e); } }"
      "  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }"
      "  return true; } });"
+     "if (typeof wp.completeInstall === 'function') { const complete = wp.completeInstall;"
+     "  put('completeInstall', function (id, ...rest) { if (!handled.has(id)) return complete.apply(wp, [id, ...rest]);"
+     "    handled.delete(id); const cb = rest.find(a => typeof a === 'function'); if (cb) { cb(); return; } return Promise.resolve(); }); }"
+     "if (typeof wp.isInIncognitoMode === 'function') {"
+     "  put('isInIncognitoMode', function (...a) { const cb = a.find(x => typeof x === 'function'); if (cb) { cb(false); return; } return Promise.resolve(false); }); }"
      "const wrapped = function (details, ...rest) { const n = ++seq; let perms = [];"
      "  try { const m = JSON.parse(details.manifest || '{}'); const hp = m.host_permissions || [];"
      "    const cs = (m.content_scripts || []).flatMap(c => c.matches || []);"
@@ -1034,7 +1154,8 @@ static NSString* const kWebStoreInterceptScript =
               profile:(DewProfileKind)kind
             profileID:(NSString*)profileID
            completion:(void (^)(NSInteger))completion {
-  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   if (!manager || !cookies.count) {
     completion(0);
     return;
@@ -1121,7 +1242,8 @@ static NSString* const kWebStoreInterceptScript =
 - (void)allCookiesForProfile:(DewProfileKind)kind
                    profileID:(NSString*)profileID
                   completion:(void (^)(NSArray<DewCookie*>*))completion {
-  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   class Visitor : public CefCookieVisitor {
    public:
     explicit Visitor(void (^done)(NSArray<DewCookie*>*)) : done_(done), list_([NSMutableArray array]) {}
@@ -1157,7 +1279,8 @@ static NSString* const kWebStoreInterceptScript =
 }
 
 - (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(NSString*)profileID completion:(void (^)(void))completion {
-  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   class Flushed : public CefCompletionCallback {
    public:
     explicit Flushed(void (^done)(void)) : done_(done) {}
@@ -1188,7 +1311,8 @@ static NSString* const kWebStoreInterceptScript =
               profile:(DewProfileKind)kind
             profileID:(NSString*)profileID
            completion:(void (^)(NSArray<NSHTTPCookie*>*))completion {
-  CefRefPtr<CefCookieManager> manager = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   class Visitor : public CefCookieVisitor {
    public:
     explicit Visitor(void (^done)(NSArray<NSHTTPCookie*>*)) : done_(done), list_([NSMutableArray array]) {}
@@ -1495,7 +1619,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   }
   dew::PumpSetRunning(false);
   _contexts.clear();
-  _incognito = nullptr;
+  _incognitoContexts.clear();
   [_browsers removeAllObjects];
   CefShutdown();
   dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown", t0 - _quitStartedMs, dew::NowMs() - t0);
@@ -1546,6 +1670,9 @@ static NSInteger DewFileDescriptorLimit() {
     @"liveGhostCefWindows" : @(dew::LiveGhostWindowCount()),
     @"chromeToolbar" : @(_settings.chromeToolbar),
     @"sandboxed" : @(_settings.sandboxed),
+    @"incognitoContexts" : @(_incognitoContexts.size()),
+    @"incognitoContextsCreated" : @(_incognitoCreated),
+    @"incognitoContextsReleased" : @(_incognitoReleased),
   };
 }
 
