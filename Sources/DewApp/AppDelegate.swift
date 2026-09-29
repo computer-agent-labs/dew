@@ -305,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// in the main window.
   func open(_ url: URL) {
     guard let app = appState else { pendingURLs.append(url); return }
-    let plan = OpenInWorkspaceUseCase.plan(for: url, in: app.library)
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: true) else { return }
     if plan.closePopOut {
