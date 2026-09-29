@@ -30,6 +30,9 @@ enum E2ERequirement: String, Sendable, Hashable {
   case commandDriver
   /// Chromium GPU in-process so window captures include web content.
   case inProcessGPU
+  /// The test's checks read pixels of window captures (`ctx.capture`). A private run (`--e2e-private`, real user data)
+  /// never captures a window, so such a test is skipped there instead of failing on a nil image.
+  case captures
   /// App must be active with a key window (checked again per step).
   case foreground
 }

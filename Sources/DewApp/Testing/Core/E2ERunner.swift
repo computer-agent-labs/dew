@@ -149,6 +149,7 @@ final class E2ERunner {
       case .shellDriver where E2EDrivers.shell == nil: return (.skipped, "UI hook E2EShellDriving not registered (UI track)")
       case .commandDriver where E2EDrivers.commands == nil: return (.skipped, "hook E2ECommandDriving not registered (command-bar track)")
       case .inProcessGPU where !options.inProcessGPU: return (.skipped, "requires --in-process-gpu for pixel captures")
+      case .captures where E2EPrivacy.enabled: return (.skipped, "pixel checks on window captures; a private run (--e2e-private) takes none")
       default: continue
       }
     }
