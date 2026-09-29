@@ -2786,3 +2786,230 @@ extension SelfTestRunner {
     if env["SELFTEST_DASHLANE_KEEP"] == nil { try? await ext.uninstall(dashID) }
   }
 }
+
+// MARK: profiles — incognito per page, popups in their opener's context, extensions in incognito, workspace toggles
+
+/// Forwards a workspace profile change to the runtime, as `AppEffects` does in the app.
+@MainActor
+private final class ProfileToggleEffects: ActionEffects {
+  weak var runtime: TabRuntime?
+  func workspaceProfileDidChange(_ workspace: Workspace) { runtime?.workspaceProfileDidChange(workspace) }
+}
+
+extension SelfTestRunner {
+  /// `document.cookie` of a page (decoded from the evaluation's JSON string).
+  func documentCookie(_ h: any BrowserHandle) async -> String {
+    let raw = await eval(h, "document.cookie") ?? ""
+    return (try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed) as? String) ?? raw
+  }
+
+  /// Off-the-record contexts the engine holds now.
+  func incognitoContextCount() -> Int { DewEngineBootstrap.diagnostics(engine)["incognitoContexts"] as? Int ?? -1 }
+
+  /// Profiles: two private pages never share cookies, a popup keeps its
+  /// opener's context (and window.opener), contexts are released with their pages, the shared profile's extensions
+  /// run in private pages (content script + messaging, action popup acting on the private page), and toggling a
+  /// workspace's Separate Profiles / Incognito moves its open page to the new cookie jar (TabRuntime, as in the app).
+  func suiteProfiles() async {
+    let baseline = incognitoContextCount()
+    let tag = String(UUID().uuidString.prefix(6)).lowercased()
+    let cookie = "sgprof-a-\(tag)"
+
+    // 1. Two private pages: separate cookie jars, and neither is the shared profile's.
+    let idA = UUID().uuidString, idB = UUID().uuidString
+    let a = harness.newTab(url: fixture("popups.html?inc=a"), profile: .incognito(id: idA))
+    let b = harness.newTab(url: fixture("basic.html?inc=b"), profile: .incognito(id: idB))
+    let shared = harness.newTab(url: fixture("basic.html?inc=shared"))
+    _ = await waitLoaded(a.handle)
+    _ = await waitLoaded(b.handle)
+    _ = await waitLoaded(shared.handle)
+    _ = await eval(a.handle, "document.cookie = '\(cookie)=1; path=/'; true")
+    let inA = await documentCookie(a.handle), inB = await documentCookie(b.handle), inShared = await documentCookie(shared.handle)
+    let jarA = await engine.allCookies(profile: .incognito(id: idA)).map(\.name)
+    let jarB = await engine.allCookies(profile: .incognito(id: idB)).map(\.name)
+    let jarShared = await engine.allCookies(profile: .shared).map(\.name)
+    check("incognito-pages-separate-jars",
+          inA.contains(cookie) && !inB.contains(cookie) && !inShared.contains(cookie) && jarA.contains(cookie) && !jarB.contains(cookie)
+            && !jarShared.contains(cookie),
+          "a=\(inA) b=\(inB) shared=\(inShared) jarA=\(jarA) jarB=\(jarB) sharedHasIt=\(jarShared.contains(cookie))")
+    check("incognito-context-per-page", a.handle.profile == .incognito(id: idA) && b.handle.profile == .incognito(id: idB)
+            && incognitoContextCount() == baseline + 2,
+          "profiles=\(a.handle.profile) / \(b.handle.profile) contexts=\(incognitoContextCount()) baseline=\(baseline)")
+
+    // 2. window.open from a private page: the popup is in the opener's context (cookies, window.opener).
+    let before = harness.childOpens.count
+    let opened = await eval(a.handle, "window.popupRef = window.open(location.origin + '/basic2.html?popup=1', 'sgprof', 'width=420,height=320'); !!window.popupRef",
+                            gesture: true)
+    let got = await waitUntil(6) { self.harness.childOpens.count > before }
+    let child = got ? harness.childOpens.last?.child : nil
+    var childCookie = "", hasOpener = "nil"
+    if let child {
+      _ = await waitLoaded(child)
+      childCookie = await documentCookie(child)
+      hasOpener = await eval(child, "!!window.opener && window.opener.location.search === '?inc=a'") ?? "nil"
+    }
+    check("incognito-popup-keeps-opener-context",
+          opened == "true" && child?.profile == .incognito(id: idA) && childCookie.contains(cookie) && hasOpener == "true"
+            && incognitoContextCount() == baseline + 2,
+          "opened=\(opened ?? "nil") child=\(child.map { "\($0.profile)" } ?? "none") cookie=\(childCookie) opener=\(hasOpener) contexts=\(incognitoContextCount())")
+
+    // 3. The shared profile's extensions run in private pages ("Allow in Incognito" set by the engine after the install;
+    //    Chrome reloads the extension once).
+    let ext = engine.extensions
+    var probeID: String?
+    do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
+    if let probeID {
+      let idC = UUID().uuidString
+      let c = harness.newTab(url: fixture("basic.html?inc=ext"), profile: .incognito(id: idC))
+      _ = await waitLoaded(c.handle)
+      var cs: String?
+      let t0 = Date()
+      while Date().timeIntervalSince(t0) < 20 {
+        cs = await eval(c.handle, "document.documentElement.getAttribute('data-dewprobe')")
+        if cs == "\"cs-ran\"" { break }
+        await sleepSeconds(1)
+        c.handle.reload(ignoringCache: false)
+        _ = await waitLoaded(c.handle)
+      }
+      let resp = await evalWait(c.handle, "!!document.documentElement.getAttribute('data-dewprobe-resp')", equals: "true", timeout: 8)
+      check("incognito-extension-content-script", cs == "\"cs-ran\"" && resp == "true",
+            "cs=\(cs ?? "nil") resp=\(resp ?? "nil") after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+      var popupDetail = "no popup"
+      var popupOK = false
+      if let p = try? await ext.openAction(probeID, for: c.handle, presentation: .hosted) {
+        let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        pw.isReleasedWhenClosed = false
+        p.view.frame = pw.contentView!.bounds
+        pw.contentView!.addSubview(p.view)
+        pw.orderFront(nil)
+        p.setVisible(true)
+        let seen = await evalWait(c.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 10)
+        let result = await eval(c.handle, "document.documentElement.getAttribute('data-dewprobe-popup')") ?? "nil"
+        popupOK = seen == "true" && result.contains("inc=ext")
+        popupDetail = "popup profile=\(p.profile) seen=\(seen ?? "nil") result=\(result.prefix(400))"
+        p.close(force: true)
+        pw.orderOut(nil)
+      }
+      check("incognito-extension-popup-acts-on-page", popupOK, popupDetail)
+      c.handle.close(force: true)
+      try? await ext.uninstall(probeID)
+    }
+
+    // 4. Contexts go away with their pages; a private page opened again starts with an empty jar.
+    child?.close(force: true)
+    a.handle.close(force: true)
+    b.handle.close(force: true)
+    shared.handle.close(force: true)
+    let released = await waitUntil(8) { self.incognitoContextCount() == baseline }
+    let d = DewEngineBootstrap.diagnostics(engine)
+    check("incognito-contexts-released", released,
+          "contexts=\(incognitoContextCount()) baseline=\(baseline) created=\(d["incognitoContextsCreated"] ?? "?") released=\(d["incognitoContextsReleased"] ?? "?")")
+    let again = harness.newTab(url: fixture("basic.html?inc=again"), profile: .incognito(id: idA))
+    _ = await waitLoaded(again.handle)
+    let againCookie = await documentCookie(again.handle)
+    check("incognito-reopened-page-starts-empty", again.handle.state.title == "Basic fixture" && !againCookie.contains(cookie),
+          "title=\(again.handle.state.title) cookie=\(againCookie)")
+    again.handle.close(force: true)
+    _ = await waitUntil(5) { self.incognitoContextCount() == baseline }
+
+    // 5. Separate Profiles / Incognito toggled on a workspace with an open page.
+    await profileToggleChecks(tag)
+  }
+
+  /// A workspace's page moves to the new cookie jar at once when Separate Profiles / Incognito is toggled (the app's
+  /// path: `BrowserActions.editWorkspace` → `TabRuntime.workspaceProfileDidChange`), and the separate profile keeps its
+  /// data while it is off.
+  func profileToggleChecks(_ tag: String) async {
+    let savedDelegate = engine.delegate
+    defer { engine.delegate = savedDelegate }
+    let library = BrowserLibrary()
+    let ws = Workspace(title: "Profiles self-test")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    let effects = ProfileToggleEffects()
+    let preferences = Preferences(defaults: UserDefaults(suiteName: "selftest-profiles-\(tag)")!)
+    let actions = BrowserActions(library: library, preferences: preferences, effects: effects)
+    let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: nil)
+    effects.runtime = runtime
+    guard let tab = actions.createTab(in: ws, url: fixture("basic.html?toggle=1"), switchToTab: true) else {
+      check("toggle-setup", false, "no tab")
+      return
+    }
+    runtime.setVisibleTabs([tab])
+    /// The tab's current browser, shown in the harness and loaded.
+    func shown() async -> (any BrowserHandle)? {
+      guard let h = runtime.ensureBrowser(for: tab) else { return nil }
+      if h.view.superview !== harness.contentHost {
+        h.view.frame = harness.contentHost.bounds
+        h.view.autoresizingMask = [.width, .height]
+        harness.contentHost.addSubview(h.view)
+      }
+      h.setVisible(true)
+      _ = await waitLoaded(h)
+      return h
+    }
+    let sharedCookie = "sgjar-shared-\(tag)", isolatedCookie = "sgjar-isolated-\(tag)"
+    guard let h1 = await shown() else { check("toggle-setup", false, "no browser"); return }
+    _ = await eval(h1, "document.cookie = '\(sharedCookie)=1; path=/'; true")
+    let c1 = await documentCookie(h1)
+    check("toggle-setup", h1.profile == .shared && c1.contains(sharedCookie), "profile=\(h1.profile) cookie=\(c1)")
+
+    actions.editWorkspace(ws, ownProfile: true, userInitiated: false)
+    let h2 = await shown()
+    let c2 = h2 != nil ? await documentCookie(h2!) : ""
+    check("toggle-separate-on-moves-page", h2 != nil && h2! !== h1 && h2!.profile == .isolated(id: ws.id.uuidString)
+            && h2!.state.url?.query == "toggle=1" && !c2.contains(sharedCookie),
+          "profile=\(h2.map { "\($0.profile)" } ?? "nil") url=\(h2?.state.url?.absoluteString ?? "nil") cookie=\(c2)")
+    if let h2 { _ = await eval(h2, "document.cookie = '\(isolatedCookie)=1; path=/'; true") }
+
+    actions.editWorkspace(ws, ownProfile: false, userInitiated: false)
+    let h3 = await shown()
+    let c3 = h3 != nil ? await documentCookie(h3!) : ""
+    check("toggle-separate-off-back-to-shared", h3 != nil && h3! !== h2 && h3!.profile == .shared && c3.contains(sharedCookie) && !c3.contains(isolatedCookie),
+          "profile=\(h3.map { "\($0.profile)" } ?? "nil") cookie=\(c3)")
+
+    actions.editWorkspace(ws, ownProfile: true, userInitiated: false)
+    let h4 = await shown()
+    let c4 = h4 != nil ? await documentCookie(h4!) : ""
+    check("toggle-separate-keeps-profile-data", h4?.profile == .isolated(id: ws.id.uuidString) && c4.contains(isolatedCookie) && !c4.contains(sharedCookie),
+          "profile=\(h4.map { "\($0.profile)" } ?? "nil") cookie=\(c4)")
+
+    let contextsBefore = incognitoContextCount()
+    actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+    let h5 = await shown()
+    let c5 = h5 != nil ? await documentCookie(h5!) : ""
+    check("toggle-incognito-private-page", h5?.profile == .incognito(id: tab.id.uuidString) && !c5.contains(sharedCookie) && !c5.contains(isolatedCookie)
+            && incognitoContextCount() == contextsBefore + 1,
+          "profile=\(h5.map { "\($0.profile)" } ?? "nil") cookie=\(c5) contexts=\(incognitoContextCount())")
+
+    runtime.unload(tab)
+    _ = await waitUntil(5) { self.incognitoContextCount() == contextsBefore }
+    await engine.deleteProfileData(.isolated(id: ws.id.uuidString))
+    await engine.deleteWebsiteData(sites: ["127.0.0.1", "localhost"], profile: .shared)
+  }
+
+  /// "Add to Chrome" on a private page (network): Chrome refuses installs off the record, so the engine installs the
+  /// extension into the shared profile (the source for every workspace) and completes the page's call itself.
+  func suiteProfileStore() async {
+    let ext = engine.extensions
+    let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+    if ext.installed.contains(where: { $0.id == uBOL }) { try? await ext.uninstall(uBOL) }
+    var requests = 0
+    ext.onInstallRequest = { requests += 1; $0.respond(install: true) }
+    defer { ext.onInstallRequest = nil }
+    let t = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!, profile: .incognito(id: UUID().uuidString))
+    let loaded = await waitLoaded(t.handle, timeout: 30)
+    _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                       equals: "true", timeout: 15)
+    let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    let installed = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
+    let buttons = await eval(t.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 8).join('|')") ?? "nil"
+    check("incognito-store-install-into-shared", installed && requests == 1,
+          "loaded=\(loaded) button=\(button ?? "nil") click=\(click ?? "nil") requests=\(requests) installed=\(installed) buttons=\(buttons)")
+    let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
+    check("incognito-store-no-visible-chrome-dialog", stray.isEmpty, "stray=\(stray.map { "\($0.className) \($0.frame)" })")
+    t.handle.close(force: true)
+    if installed { try? await ext.uninstall(uBOL) }
+  }
+}
