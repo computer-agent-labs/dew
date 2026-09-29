@@ -74,6 +74,13 @@ final class ExtensionsSystem {
     }
     model.onSettingsChange = { [weak controller] in controller?.isolatedProfileExtensionsDidChange() }
     writeIcons()
+    model.activateDefaultsEverywhere()
+    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+  }
+
+  /// The default password manager / ad blocker runs in every workspace; Chrome's enable state follows.
+  func activateDefaultsEverywhere() {
+    guard !model.activateDefaultsEverywhere().isEmpty else { return }
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
@@ -106,6 +113,7 @@ final class ExtensionsSystem {
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
+    activateDefaultsEverywhere()
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
     if model.newlyInstalledID != nil, !model.isDefault(id) { revealLeftPanel() }
@@ -227,7 +235,8 @@ final class ExtensionsSystem {
     pendingInstall = nil
     env.modals.dismiss()
     if let scope {
-      model.expectInstall(request.extensionID, scope: scope)
+      // Installing the chosen default password manager / ad blocker: active everywhere, whichever button.
+      model.expectInstall(request.extensionID, scope: pendingDefaultIDs.contains(request.extensionID) ? .global : scope)
       request.respond(install: true)
     } else {
       request.respond(install: false)

@@ -189,6 +189,23 @@ public final class ExtensionsModel {
     save()
   }
 
+  /// The default password manager / ad blocker extension is active in every workspace (extension choices are
+  /// activated everywhere). A default scoped to one workspace — installed as the default through
+  /// the install prompt's main button "Only add to <workspace>" — was disabled in Chrome whenever another workspace was
+  /// current, and its content scripts died in pages kept open across a workspace round trip.
+  /// Returns the ids it moved to the global scope (pins kept).
+  @discardableResult
+  public func activateDefaultsEverywhere() -> [String] {
+    var moved: [String] = []
+    for id in [ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager), settings.defaultAdBlocker]
+    where !moved.contains(id) && info(id) != nil && !settings.globalActiveIDs.contains(id) {
+      let from = settings.workspaceActiveIDs.first { $0.value.contains(id) }.flatMap { UUID(uuidString: $0.key) }
+      move(id, to: .global, from: from)
+      moved.append(id)
+    }
+    return moved
+  }
+
   /// Old click on a disabled tile: enable in the current workspace.
   public func enableInWorkspace(_ id: String, workspace: UUID) { move(id, to: .workspace(workspace), from: workspace) }
 
