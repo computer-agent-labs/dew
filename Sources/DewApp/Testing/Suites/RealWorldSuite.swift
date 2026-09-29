@@ -353,15 +353,7 @@ final class RealWorldSuites: E2ESuiteProvider {
         /// scrolled into view with the wheel before it is clicked. (Clicking its laid-out frame — inside the window but
         /// clipped, under the pinned tiles — was counted as a misclick.)
         @MainActor func revealTile(_ ws: E2EWorkspaceSnapshot) async {
-          guard let adapter, let viewport = adapter.e2eWorkspaceListViewport() else { return }
-          for _ in 0..<8 {
-            guard let tile = d.e2eWorkspaceTileFrame(workspaceID: ws.id), !viewport.insetBy(dx: 0, dy: -1).contains(tile) else { return }
-            // Window coordinates: a tile below the viewport has a smaller y. Negative wheel deltas scroll further down.
-            let dy = tile.minY < viewport.minY ? -(viewport.minY - tile.minY + 12) : (tile.maxY - viewport.maxY + 12)
-            E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
-            scrolledIntoView += 1
-            await ctx.sleep(0.12)
-          }
+          scrolledIntoView += await ctx.revealInWorkspaceColumn(d, w) { d.e2eWorkspaceTileFrame(workspaceID: ws.id) }.steps
         }
         var hiddenInWindow = 0
         @MainActor func switchTo(_ ws: E2EWorkspaceSnapshot) async -> Double? {

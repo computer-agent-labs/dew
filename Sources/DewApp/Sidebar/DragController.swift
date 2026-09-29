@@ -203,7 +203,7 @@ final class DragController {
   private func registryHit(_ point: CGPoint) -> SidebarDropTarget? {
     let frames = app.sidebar.dropFrames
     if let f = frames.splitScreen, f.contains(point) { return .splitScreen(toSide: true) }
-    if let f = frames.newWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
+    if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
     // Any tile but the dragged page's own workspace.
     let source = app.sidebar.tabDrag?.draggingTab.workspace ?? app.currentWorkspace
     if let (id, _) = frames.workspace(at: point), id != source?.id, app.library.workspace(withID: id) != nil {

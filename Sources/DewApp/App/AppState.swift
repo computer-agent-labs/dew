@@ -355,6 +355,15 @@ struct SidebarDropFrames {
     return visible.isNull || visible.isEmpty ? nil : visible
   }
 
+  /// The part of the "+" button that is on screen: it scrolls with the tiles, and scrolled out of the column it keeps a
+  /// frame under the pinned special tiles (a page dropped on one of those created a new workspace instead).
+  var visibleNewWorkspaceButton: CGRect? {
+    guard let frame = newWorkspaceButton else { return nil }
+    guard let viewport = workspaceListViewport else { return frame }
+    let visible = frame.intersection(viewport)
+    return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
   /// Tiles under `point`, only where they are visible.
   func workspace(at point: CGPoint) -> (id: UUID, frame: CGRect)? {
     for id in workspaces.keys {
