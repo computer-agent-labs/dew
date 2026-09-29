@@ -44,6 +44,34 @@ final class WebNotificationFilterTests: XCTestCase {
     context.evaluateScript("var window = this;")
     context.evaluateScript(source)
     XCTAssertNil(context.exception, context.exception?.toString() ?? "")
-    XCTAssertEqual(WebNotificationFilter.muteScript(true), "window.__dewNotificationsMuted = true;")
+    XCTAssertTrue(WebNotificationFilter.muteScript(true).hasPrefix("window.__dewNotificationsMuted = true;"))
+  }
+
+  /// Blink installs `window.Notification` again after the document-start script (on screen: a muted page's
+  /// `new Notification` was the native one and nothing was reported). Muting re-applies the wrapper.
+  func testMutingReappliesTheWrapperAfterNotificationIsReinstalled() {
+    let context = JSContext()!
+    context.evaluateScript("""
+      var window = this; var shown = 0, reported = 0;
+      window.EventTarget = function () {};
+      window.dew = { postMessage: function (name) { if (name === '\(WebNotificationFilter.messageName)') reported++; } };
+      var document = { addEventListener: function () {} };
+      window.Notification = function Notification(title) { shown++; this.title = title; };
+      """)
+    context.evaluateScript(WebNotificationFilter.userScript.source)
+    context.evaluateScript("window.Notification = function Notification(title) { shown++; this.title = title; };")   // Blink's reinstall
+    context.evaluateScript(WebNotificationFilter.muteScript(true))
+    context.evaluateScript("new Notification('dropped');")
+    XCTAssertNil(context.exception, context.exception?.toString() ?? "")
+    XCTAssertEqual(context.evaluateScript("shown")?.toInt32(), 0, "a muted page's notification is dropped")
+    XCTAssertEqual(context.evaluateScript("reported")?.toInt32(), 1, "and reported to the app")
+    context.evaluateScript(WebNotificationFilter.muteScript(false))
+    context.evaluateScript("var n = new Notification('shown');")
+    XCTAssertEqual(context.evaluateScript("shown")?.toInt32(), 1, "unmuted, it shows")
+    XCTAssertEqual(context.evaluateScript("n.title")?.toString(), "shown")
+    context.evaluateScript(WebNotificationFilter.userScript.source)   // runs again (another script context): no double wrap
+    context.evaluateScript(WebNotificationFilter.muteScript(true))
+    context.evaluateScript("new Notification('dropped again');")
+    XCTAssertEqual(context.evaluateScript("reported")?.toInt32(), 2)
   }
 }
