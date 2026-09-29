@@ -3,6 +3,10 @@ import DewCore
 
 /// Found: hovering a page row's favicon, title or buttons didn't count as hovering the row (no tint, no ⋯ /
 /// lock / ✓, no select box) — the hover zones sat on a layer behind the row's content. Only the row's padding worked.
+///
+/// The pointer is moved with `E2EInput.hover` (real cursor + posted move): the rows live in NSTableView cells, each its
+/// own NSHostingView, and AppKit re-checks those tracking areas against the hardware cursor — a posted move alone got
+/// "entered" at the row and "exited" at the real cursor's position right after, so the row never stayed hovered.
 extension UISuites {
   func addSidebarHoverTests(_ s: E2ESuite) {
     s.test("sidebar: hovering a row's favicon or title counts as hovering the row", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
@@ -13,16 +17,34 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let f = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
       @MainActor func hoveredID() -> String? { app.currentWorkspace?.liveState.hoveringTab?.id.uuidString }
+      @MainActor func control(_ name: String) -> NSRect? { E2EViewFrames.frame("tabRow.\(name).\(id)", in: w) }
       let content = try ctx.unwrap(w.contentView, "content view")
       let away = NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY)   // over the page, off the sidebar
       for (label, x) in [("title", f.midX), ("favicon", f.minX + 22)] {
-        await E2EInput.move(to: away, in: w)
+        await E2EInput.hover(to: away, in: w)
         try await ctx.waitUntil("no row hovered before the \(label)", timeout: 2) { hoveredID() == nil }
-        await E2EInput.move(to: NSPoint(x: x, y: f.midY), in: w)
+        await E2EInput.hover(to: NSPoint(x: x, y: f.midY), in: w)
         try await ctx.waitUntil("pointer on the row's \(label) hovers the row", timeout: 2) { hoveredID() == id }
+        await ctx.sleep(0.4)   // ⋯ / lock appear after 0.3 s
+        ctx.expect(hoveredID() == id, "the row stays hovered on its \(label)")
       }
-      await E2EInput.move(to: away, in: w)
+      // The favicon is in the left third: the select zone (the favicon turns into the grip).
+      try await ctx.waitUntil("the favicon (left third) shows the grip", timeout: 2) { control("grip") != nil }
+      // The long-hover buttons show and hovering them keeps the row hovered.
+      try await ctx.waitUntil("⋯, lock and ✓ show on a hovered row", timeout: 2) {
+        control("options") != nil && control("lock") != nil && control("done") != nil
+      }
+      ctx.capture(w, "row-hovered")
+      for name in ["options", "lock", "done"] {
+        let b = try ctx.unwrap(control(name), "\(name) button")
+        await E2EInput.hover(to: NSPoint(x: b.midX, y: b.midY), in: w)
+        await ctx.sleep(0.25)
+        ctx.expect(hoveredID() == id, "pointer on the row's \(name) button keeps the row hovered", hoveredID() ?? "nil")
+        ctx.expect(control(name) != nil, "the \(name) button stays while hovered")
+      }
+      await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("leaving the row ends the hover", timeout: 2) { hoveredID() == nil }
+      ctx.expect(control("options") == nil && control("done") == nil, "⋯ and ✓ go away with the hover")
     }
 
     // Found: a rename opened with the page title already filled in (and selected). A rename starts from the page's
