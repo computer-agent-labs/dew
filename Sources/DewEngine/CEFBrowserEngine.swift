@@ -84,6 +84,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     return list.map(Self.cookieRecord)
   }
 
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+    let (kind, id) = Self.coreProfile(profile)
+    _ = await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in
+      core.deleteWebsiteData(forSites: sites, profile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+  }
+
   func flushCookies(profile: ProfileKind) async {
     let (kind, id) = Self.coreProfile(profile)
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in

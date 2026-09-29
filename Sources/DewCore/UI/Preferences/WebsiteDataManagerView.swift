@@ -14,6 +14,7 @@ struct WebsiteDataManagerView: View {
   @State private var searchText = ""
   @State private var showDropDown = false
   @State private var toClear: Set<String> = []
+  @State private var profileHovered = false
 
   private var visibleRecords: [WebsiteDataRecord] {
     let records = stores.first { $0.0 == selectedStore }?.1 ?? []
@@ -84,32 +85,19 @@ struct WebsiteDataManagerView: View {
       .foregroundColor(.secondary)
       .padding(.horizontal, 10)
       .frame(height: 32)
+      .background(theme.accent.opacity(profileHovered ? 0.1 : 0))
     }
     .buttonStyle(.plain)
+    .cmdHover { profileHovered = $0 }
     .popover(isPresented: Binding(get: { showDropDown && stores.count > 1 }, set: { showDropDown = $0 }), arrowEdge: .bottom) {
       VStack(spacing: 0) {
         ForEach(stores.map(\.0), id: \.self) { id in
-          Button {
+          ProfileCell(icon: id.flatMap(workspace)?.iconSpec ?? .symbol("globe"), title: id.flatMap(workspace)?.title ?? "All workspaces",
+                      isDefault: id == nil, selected: selectedStore == id) {
             selectedStore = id
             toClear = []
             showDropDown = false
-          } label: {
-            HStack(spacing: 5) {
-              IconGlyph(icon: id.flatMap(workspace)?.iconSpec ?? .symbol("globe"), font: .system(size: 13), size: 18)
-              HStack(spacing: 0) {
-                Text(id.flatMap(workspace)?.title ?? "All workspaces")
-                  .foregroundColor(selectedStore == id ? .primary : .secondary)
-                if id == nil { Text(" – default").foregroundColor(.secondary) }
-              }
-              .font(.body.weight(.medium))
-              .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 10)
-            .frame(width: 200, height: 32)
-            .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
         }
       }
     }
@@ -181,5 +169,38 @@ private struct WebsiteDataRow: View {
       guard hoverEnabled else { return }
       hovered = hovering
     }
+  }
+}
+
+/// Old `WorkspaceWithDataStoreCell`: icon, title (primary when selected or hovered), " – default" for the default
+/// profile, 200 × 32.
+private struct ProfileCell: View {
+  let icon: IconSpec
+  let title: String
+  let isDefault: Bool
+  let selected: Bool
+  let select: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: select) {
+      HStack(spacing: 5) {
+        IconGlyph(icon: icon, font: .system(size: 13), size: 18)
+        HStack(spacing: 0) {
+          Text(title)
+            .foregroundColor(selected || hovering ? .primary : .secondary)
+          if isDefault { Text(" – default").foregroundColor(.secondary) }
+        }
+        .font(.body.weight(.medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(.vertical, 8)
+      .padding(.horizontal, 10)
+      .frame(width: 200, height: 32)
+      .smoothCornerRadius(6)
+      .contentShape(Rectangle())
+      .cmdHover { hovering = $0 }
+    }
+    .buttonStyle(.plain)
   }
 }

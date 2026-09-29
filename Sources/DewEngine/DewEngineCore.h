@@ -93,6 +93,13 @@ NS_SWIFT_UI_ACTOR
 - (void)allCookiesForProfile:(DewProfileKind)kind
                    profileID:(nullable NSString*)profileID
                   completion:(void (^)(NSArray<DewCookie*>* cookies))completion;
+/// Deletes the cookies of `sites` (registrable domains: a cookie of "api.github.com" or ".github.com" belongs to
+/// "github.com") and clears the storage of their http(s) origins, with and without "www.", through a page of the
+/// profile (CDP Storage.clearDataForOrigin; skipped when no page of the profile is open).
+- (void)deleteWebsiteDataForSites:(NSArray<NSString*>*)sites
+                          profile:(DewProfileKind)kind
+                        profileID:(nullable NSString*)profileID
+                       completion:(void (^)(NSInteger deletedCookies))completion;
 /// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore).
 - (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 - (void)cookiesForURL:(NSURL*)url

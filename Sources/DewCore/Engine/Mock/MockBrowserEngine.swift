@@ -41,7 +41,11 @@ public final class MockBrowserEngine: BrowserEngine {
   }
 
   public func setUserScripts(_ scripts: [UserScript]) { userScripts = scripts }
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {}
+  public private(set) var clearedProfiles: [ProfileKind] = []
+  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+    clearedProfiles.append(profile)
+    if since == nil { cookieStores[profile] = nil }
+  }
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
   /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
   public private(set) var cookieStores: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
@@ -63,6 +67,11 @@ public final class MockBrowserEngine: BrowserEngine {
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
+  public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+    deletedWebsiteData.append((sites, profile))
+    cookieStores[profile] = cookieStores[profile]?.filter { !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: Set(sites)) }
+  }
   /// Last values passed to the profile-wide settings (nil = never set).
   public private(set) var thirdPartyCookiesAllowed: Bool?
   public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]

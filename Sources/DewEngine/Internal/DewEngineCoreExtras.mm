@@ -177,6 +177,63 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
   }
 }
 
+- (void)deleteWebsiteDataForSites:(NSArray<NSString*>*)sites
+                          profile:(DewProfileKind)kind
+                        profileID:(NSString*)profileID
+                       completion:(void (^)(NSInteger deletedCookies))completion {
+  NSMutableSet<NSString*>* wanted = [NSMutableSet set];
+  for (NSString* site in sites) {
+    [wanted addObject:site.lowercaseString];
+  }
+  // Storage of the sites' origins, through any page of this profile.
+  DewBrowser* page = nil;
+  for (DewBrowser* b in [self allBrowsers]) {
+    if (b.profileKind == kind && (kind != DewProfileKindIsolated || [b.profileIdentifier isEqualToString:profileID])) {
+      page = b;
+      break;
+    }
+  }
+  for (NSString* site in wanted) {
+    for (NSString* origin in @[ [@"https://" stringByAppendingString:site], [@"https://www." stringByAppendingString:site],
+                                [@"http://" stringByAppendingString:site], [@"http://www." stringByAppendingString:site] ]) {
+      NSString* params = [NSString stringWithFormat:@"{\"origin\":\"%@\",\"storageTypes\":\"all\"}", origin];
+      [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:params completion:^(NSString* result, NSString* error){}];
+    }
+  }
+  // Cookies whose domain belongs to one of the sites.
+  class Visitor : public CefCookieVisitor {
+   public:
+    Visitor(NSSet<NSString*>* sites, void (^done)(NSInteger)) : sites_(sites), done_(done) {}
+    ~Visitor() override {
+      void (^b)(NSInteger) = done_;
+      NSInteger n = deleted_;
+      dispatch_async(dispatch_get_main_queue(), ^{ b(n); });
+    }
+    bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
+      NSString* domain = [ToNS(CefString(&cookie.domain)).lowercaseString
+          stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
+      for (NSString* site in sites_) {
+        if ([domain isEqualToString:site] || [domain hasSuffix:[@"." stringByAppendingString:site]]) {
+          deleteCookie = true;
+          deleted_++;
+          break;
+        }
+      }
+      return true;
+    }
+
+   private:
+    NSSet<NSString*>* sites_;
+    void (^done_)(NSInteger);
+    NSInteger deleted_ = 0;
+    IMPLEMENT_REFCOUNTING(Visitor);
+  };
+  CefRefPtr<CefCookieManager> cookies = [self requestContextForKind:kind profileID:profileID]->GetCookieManager(nullptr);
+  if (!cookies || !cookies->VisitAllCookies(new Visitor([wanted copy], completion))) {
+    completion(0);
+  }
+}
+
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(NSString*)profileID completion:(void (^)(void))completion {
   if (kind == DewProfileKindShared) {
     [self clearBrowsingDataImpl:kind profileID:nil since:nil completion:completion];

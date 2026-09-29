@@ -440,6 +440,29 @@ extension AppState: CommandContext {
     }
   }
 
+  /// Preferences › Websites › Data: the sites with cookies in the default profile (`workspaceID` nil) or in a workspace
+  /// with its own cookies; other workspaces share the default profile and list nothing of their own.
+  func websiteDataRecords(workspaceID: UUID?) async -> [WebsiteDataRecord] {
+    guard let profile = websiteDataProfile(workspaceID) else { return [] }
+    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile))
+  }
+
+  /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
+  func clearWebsiteData(domains: [String]?, workspaceID: UUID?) async {
+    guard let profile = websiteDataProfile(workspaceID) else { return }
+    if let domains {
+      await engine.deleteWebsiteData(sites: domains, profile: profile)
+    } else {
+      await engine.clearBrowsingData(profile: profile, since: nil)
+    }
+  }
+
+  private func websiteDataProfile(_ workspaceID: UUID?) -> ProfileKind? {
+    guard let workspaceID else { return .shared }
+    guard let workspace = library.workspacesArray.first(where: { $0.id == workspaceID }), workspace.hasOwnDataStore else { return nil }
+    return workspace.profileKind
+  }
+
   func clearHistory() {
     Task { @MainActor in
       try? await history.clear()

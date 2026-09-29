@@ -534,6 +534,9 @@ public struct UserScript: Sendable, Hashable {
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
+  /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
+  /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…).
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
   /// Delete an isolated profile's data on disk (workspace deleted).
