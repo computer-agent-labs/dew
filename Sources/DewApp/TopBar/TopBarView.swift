@@ -2,39 +2,68 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Top bar: 48 pt (10 top,
-/// 30 row, 8 bottom). Left segment = sidebar width when the sidebar is visible (stoplights, sidebar toggle, clean-up,
-/// Lazy Search), then the URL row: back/forward, the title pill, and the right cluster (focus mode, Dew Agent, downloads,
-/// split screen).
+/// Top bar: 48 pt (13 top, 30 row, 5 bottom: centred on the cards' band below the 8 pt margin).
+/// Left segment = sidebar
+/// width when the sidebar is visible (stoplights, sidebar toggle, clean-up, Lazy Search), then the URL row:
+/// back/forward, the title pill, and the right cluster (focus mode, Dew Agent, downloads, split screen).
 ///
 /// Hidden top bar (auto-hide / focus mode, not revealed): only the URL row goes (old `:228-230`: opacity 0, no hits);
 /// the left segment stays over a visible sidebar and comes and goes with it (`ShellGeometry.showsTopBarLeftSegment`).
 /// Hidden parts are left out rather than faded: their AppKit chrome (window drag, hover tracking) would otherwise
 /// still react over the page.
+///
+/// Unified top bar (request, 2026-09-29): the URL row sits on the main card's toolbar band (`ShellGeometry`,
+/// `PaneCard`), coloured like the page's top, and takes the band's appearance; the row is centred on the band.
+/// With the sidebar hidden the left segment sits on the band too. In split screen the right-hand buttons sit on the side
+/// card's band, the title pill ends inside the main card.
 struct TopBarView: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
+  /// Space between a card's edge and the controls on its band (the right cluster's 15 pt from the window edge, less the
+  /// 8 pt margin).
+  static let cardInset: CGFloat = 7
+
   var body: some View {
+    let mainTint = PaneToolbarTint.main(app, palette: palette)
+    let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
     HStack(spacing: 0) {
       if geometry.showsTopBarLeftSegment {
-        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth)
-          // A floating sidebar is an opaque panel over the page; its header is part of it.
-          .background(geometry.input.sidebarDocked ? Color.clear : palette.background)
+        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop)
+          // A floating sidebar is an opaque panel over the page; its header is part of it. Without a sidebar the segment
+          // sits on the main card's band.
+          .background(sidebarVisible && !geometry.input.sidebarDocked ? palette.background : Color.clear)
+          .colorScheme(ifSet: sidebarVisible ? nil : mainTint.colorScheme)
           // Heading a sidebar shown without the top bar, it slides with the sidebar; otherwise it fades with the bar.
           .transition(geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading))
       }
       if geometry.showsTopBarMainSegment {
-        TopBarMainSegment()
+        let split = splitButtonsWidth
+        TopBarMainSegment(sideButtonsWidth: split, navigationScheme: mainTint.colorScheme,
+                          buttonsScheme: split == nil ? mainTint.colorScheme : PaneToolbarTint.side(app, palette: palette).colorScheme)
+          // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
+          .padding(.leading, sidebarVisible ? Self.cardInset : 0)
           .padding(.trailing, 15)
-          .padding(.top, 10)
-          .padding(.bottom, Metrics.appMargin)
+          .padding(.top, rowTop)
+          .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
           .background(chrome)
           .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// The row's top in the strip: centred on the band below the top margin (13 pt; 9 edge to edge).
+  private var rowTop: CGFloat {
+    geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
+  }
+
+  /// Split screen (the main card shrunk): the right-hand buttons' width on the side card's band, from the main card's
+  /// right edge to the row's trailing padding.
+  private var splitButtonsWidth: CGFloat? {
+    guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay else { return nil }
+    return max(0, geometry.input.windowSize.width - geometry.mainCard.maxX - 15)
   }
 
   private var chrome: some View {
@@ -49,6 +78,8 @@ struct TopBarView: View {
 /// Left segment: stoplights (hidden in full screen), `sidebar.left`, clean-up (tornado), Lazy Search.
 struct TopBarLeftSegment: View {
   let width: CGFloat?
+  /// Row top in the strip (`TopBarView.rowTop`), in line with the URL row.
+  let rowTop: CGFloat
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hoveringCleanUp = false
@@ -83,8 +114,8 @@ struct TopBarLeftSegment: View {
     }
     .padding(.leading, 15)
     .padding(.trailing, Metrics.appMargin)
-    .padding(.top, 10)
-    .padding(.bottom, Metrics.appMargin)
+    .padding(.top, rowTop)
+    .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
     .frame(width: width, height: Metrics.topBarHeight, alignment: .leading)
     // Hovering the header only keeps an already shown sidebar open. It
     // never reveals a hidden floating sidebar: the left edge does that (EdgeRevealController), which also hides it
@@ -137,63 +168,79 @@ struct TopBarLeftSegment: View {
 
 /// Back/forward + title pill + right cluster (`TopBar.swift`).
 struct TopBarMainSegment: View {
+  /// Split screen: the right cluster's width on the side card's band (right-aligned); nil = right after the pill.
+  var sideButtonsWidth: CGFloat?
+  /// Appearance of the band under back / forward and the pill, and under the right cluster (nil = the window's).
+  var navigationScheme: ColorScheme?
+  var buttonsScheme: ColorScheme?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
     let tab = app.focusedTab
-    HStack(spacing: 30) {
-      if let tab {
-        HStack(spacing: 10) {
-          BackForwardButtons(tab: tab)
-          TitleBarPill(tab: tab)
+    HStack(spacing: sideButtonsWidth == nil ? 30 : 0) {
+      Group {
+        if let tab {
+          HStack(spacing: 10) {
+            BackForwardButtons(tab: tab)
+            TitleBarPill(tab: tab)
+          }
+        } else {
+          Spacer()
         }
-      } else {
-        Spacer()
       }
-      HStack {
-        HStack(spacing: 0) {
-          Button {
-            let toast = app.focus.toggleFocusMode()
-            app.toasts.post(toast)
-          } label: {
-            Image(systemName: app.focus.focusMode ? "target" : "circle.circle")
-          }
-          .buttonStyle(TopBarButtonStyle())
-          .topBarToolTip([TopBarToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? ["command", "escape"] : TopBarShortcut.focusMode)])
-          .accessibilityIdentifier("topbar.focusMode")
-          Button {} label: {
-            DewImage.symbol(.dewAgent).foregroundColor(.secondary)
-          }
-          .buttonStyle(TopBarButtonStyle())
-          .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant)])
-          .disabled(true)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        HStack(spacing: 0) {
-          if app.downloads.hasDownloads {
-            DownloadsGlyph()
-            Divider().padding(.vertical, 5).opacity(0.5)
-          }
-          Button {
-            withAppAnimation(.fastSnap) {
-              if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
-              app.rightPanel.showing.toggle()
-            }
-            app.refreshDisplayedTabs()
-          } label: {
-            Image(systemName: "sidebar.right")
-          }
-          .buttonStyle(TopBarButtonStyle())
-          .disabled(app.currentWorkspace == nil)
-          .topBarToolTip([TopBarToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: TopBarShortcut.toggleRightPanel)])
-          .accessibilityIdentifier("topbar.splitScreen")
-        }
-        .fixedSize(horizontal: false, vertical: true)
-      }
+      // The pill ends inside the main card, as far from its edge as the buttons are from the side card's.
+      .padding(.trailing, sideButtonsWidth == nil ? 0 : TopBarView.cardInset)
+      .colorScheme(ifSet: navigationScheme)
+      rightCluster
+        .frame(width: sideButtonsWidth, alignment: .trailing)
+        .colorScheme(ifSet: buttonsScheme)
     }
     .frame(height: Metrics.topBarRowHeight)
     .animationWrapper(.interactiveSpring(), value: tab?.liveState.canGoBack == true)
+  }
+
+  private var rightCluster: some View {
+    HStack {
+      HStack(spacing: 0) {
+        Button {
+          let toast = app.focus.toggleFocusMode()
+          app.toasts.post(toast)
+        } label: {
+          Image(systemName: app.focus.focusMode ? "target" : "circle.circle")
+        }
+        .buttonStyle(TopBarButtonStyle())
+        .topBarToolTip([TopBarToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? ["command", "escape"] : TopBarShortcut.focusMode)])
+        .accessibilityIdentifier("topbar.focusMode")
+        Button {} label: {
+          DewImage.symbol(.dewAgent).foregroundColor(.secondary)
+        }
+        .buttonStyle(TopBarButtonStyle())
+        .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant)])
+        .disabled(true)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 0) {
+        if app.downloads.hasDownloads {
+          DownloadsGlyph()
+          Divider().padding(.vertical, 5).opacity(0.5)
+        }
+        Button {
+          withAppAnimation(.fastSnap) {
+            if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
+            app.rightPanel.showing.toggle()
+          }
+          app.refreshDisplayedTabs()
+        } label: {
+          Image(systemName: "sidebar.right")
+        }
+        .buttonStyle(TopBarButtonStyle())
+        .disabled(app.currentWorkspace == nil)
+        .topBarToolTip([TopBarToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: TopBarShortcut.toggleRightPanel)])
+        .accessibilityIdentifier("topbar.splitScreen")
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
   }
 }
 
@@ -290,8 +337,9 @@ final class HistoryMenuTarget: NSObject {
   @objc func go(_ sender: NSMenuItem) { browser.goToHistoryOffset(sender.tag) }
 }
 
-/// Title bar pill (`TitleBar.swift`): 30 pt, palette.titleBar (@50 % hovered, ×0.6 over the wallpaper), clip r5 +
-/// panelOverlay; centre: [workspace breadcrumb when the sidebar floats] + favicon + title (or URL mode); icon buttons
+/// Title bar pill (`TitleBar.swift`): 30 pt, drawn straight on the card's band in its appearance — no fill, no outline
+/// (2026-09-29); centre: [workspace
+/// breadcrumb when the sidebar floats] + favicon + title (or URL mode); icon buttons
 /// (24 pt, body bold, secondary@50 % → accent@80 %): reload/stop (hover only), PiP (video), copy link; focus
 /// indicator; click → command bar "edit link".
 struct TitleBarPill: View {
@@ -351,9 +399,6 @@ struct TitleBarPill: View {
         Spacer(minLength: CGFloat(rightButtons.count) * iconWidth)
       }
       .frame(height: 30)
-      .background(palette.titleBar.opacity((hoveringTitle != nil ? 0.5 : 1) * (tab.isNewPage ? 0.6 : 1)))
-      .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-      .panelOverlay(showOverlay: true)
       HStack(alignment: .top, spacing: 0) {
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoveringTitle = $0 ? .left : nil }
         if showFocusIndicator {
@@ -392,7 +437,6 @@ struct TitleBarPill: View {
         Toggle("Show website address", isOn: Binding(get: { app.preferences.showURLInTitleBar }, set: { app.preferences.showURLInTitleBar = $0 }))
       }
     }
-    .environment(\.colorScheme, palette.titleBarColorScheme ?? palette.preferredColorScheme ?? .light)
     .accessibilityIdentifier("topbar.titleBar")
   }
 

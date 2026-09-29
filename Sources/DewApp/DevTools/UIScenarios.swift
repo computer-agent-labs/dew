@@ -80,7 +80,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
+    case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding
 
@@ -90,6 +90,10 @@ enum UIScenarios {
       switch self {
       case .main:
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
+      case .themed:
+        // A page with a coloured top (the mock engine's theme-colour header): the URL row's band takes its colour.
+        if let t = ws?.primaryTabs.first(where: { $0.url.map(MockPage.hasThemeColor) == true }) { app.actions.goToTab(t) }
+        try? await Task.sleep(for: .milliseconds(400))
       case .hover:
         break
       case .split:

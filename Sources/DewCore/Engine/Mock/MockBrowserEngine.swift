@@ -180,7 +180,11 @@ public final class MockBrowserHandle: BrowserHandle {
     state.lastError = nil
     state.isCrashed = false
     state.url = url
-    notify([.loading, .url])
+    // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it.
+    state.themeColor = nil
+    state.pageTopColor = nil
+    state.pageBackgroundColor = nil
+    notify([.loading, .url, .colors])
     let duration = url.host() == "slow.test" ? Duration.seconds(2) : (engine?.loadDuration ?? .zero)
     if duration == .zero {
       finishLoad(url)

@@ -64,6 +64,18 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(count, 1)
   }
 
+  /// Unified top bar: the card's band takes the page's top colour, and keeps the previous page's while the next loads
+  /// (the engine clears its colours at every load start; the band would flash on every link).
+  func testToolbarColourFollowsThePageAndOutlivesTheNextLoad() async {
+    let tab = openTab("https://theme.test/")
+    let themed = MockPage.themeColor(for: URL(string: "https://theme.test/")!)
+    XCTAssertEqual(tab.liveState.toolbarColor, themed, "the page's top colour")
+    mock(tab).load(URL(string: "https://slow.test/")!)
+    XCTAssertTrue(tab.liveState.isLoading)
+    XCTAssertNil(tab.liveState.pageTopColor, "the engine cleared the colours for the next page")
+    XCTAssertEqual(tab.liveState.toolbarColor, themed, "…the band keeps the previous page's until they arrive")
+  }
+
   func testNewPagesHaveNoBrowser() {
     let tab = actions.createTab(in: ws, url: BrowserTab.newPageURL, switchToTab: true)!
     XCTAssertNil(runtime.ensureBrowser(for: tab))

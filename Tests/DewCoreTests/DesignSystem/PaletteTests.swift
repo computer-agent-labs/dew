@@ -185,6 +185,17 @@ final class PaletteTests: XCTestCase {
     XCTAssertNotNil(PageColors(faviconAccent: RGBA(hex: "808080")).pageAccentColor(includeFaviconColor: true))
   }
 
+  /// Unified top bar: the band atop the page's card is the page's own top, unrounded (a rounded colour left a seam where
+  /// the band met the page); the theme colour comes before the background.
+  func testToolbarColourIsThePagesTopUnrounded() {
+    let top = RGBA(r: 0.961, g: 0.953, b: 0.929), theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
+    XCTAssertEqual(PageColors(sampledTop: top, themeColor: theme, background: background).toolbarColor, top)
+    XCTAssertNotEqual(top.roundedToHPLuv(), top, "the palette's rounding would have changed it")
+    XCTAssertEqual(PageColors(themeColor: theme, background: background).toolbarColor, theme)
+    XCTAssertEqual(PageColors(background: background).toolbarColor, background)
+    XCTAssertNil(PageColors(faviconAccent: theme).toolbarColor, "the favicon never colours the band")
+  }
+
   /// The order (`Tab.pageColor`, `updatePageAccentColor`): sampled top → theme colour → background for the page colour;
   /// the background never becomes the accent. The engine used to report the background as the sampled top, which put
   /// it ahead of the theme colour and made it an accent candidate.

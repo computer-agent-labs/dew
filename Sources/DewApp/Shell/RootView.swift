@@ -1,8 +1,9 @@
 import DewCore
 import SwiftUI
 
-/// The main window's SwiftUI root: one coloured frame (palette.background), rounded content "holes" for the
-/// main and side panes, chrome drawn directly on the frame (top bar + sidebar), overlays (handle, modals, toasts).
+/// The main window's SwiftUI root: one coloured frame (palette.background), rounded content cards for the main and
+/// side panes (the URL row on their toolbar band), the rest of the chrome drawn directly on the frame (stoplights row,
+/// sidebar), overlays (handle, modals, toasts).
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
@@ -83,9 +84,10 @@ struct RootView: View {
       .animationWrapper(.slowSmooth, value: focusGlass)
 
     // Content layer
-    PaneCard(pane: .main, hole: geo.mainHole, content: geo.mainContent, cornerRadius: geo.cornerRadius)
-    if let sideHole = geo.sideHole, let sideContent = geo.sideContent {
-      SidePaneCard(hole: sideHole, content: sideContent, cornerRadius: geo.cornerRadius, isOverlay: app.rightPanel.showHover)
+    PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
+    if let sideCard = geo.sideCard, let sideContent = geo.sideContent {
+      SidePaneCard(card: sideCard, band: geo.toolbarBand, content: sideContent, cornerRadius: geo.cornerRadius,
+                   isOverlay: app.rightPanel.showHover)
     }
     // Override key / Insert mode dim over each web area; like the modal layers, the fading dim
     // must not take clicks once the override key is released.
@@ -102,13 +104,11 @@ struct RootView: View {
       }
     }
 
-    // Chrome layer (drawn on the frame colour). The top bar strip is always there: hiding the top bar hides its URL
-    // row only; the stoplights / sidebar header stay over a visible sidebar (`ShellGeometry`, `TopBarView`).
+    // Chrome layer. The top bar strip is always there: hiding the top bar hides its URL row only; the stoplights /
+    // sidebar header stay over a visible sidebar (`ShellGeometry`, `TopBarView`). The URL row sits on the cards'
+    // toolbar bands, which also cover the page's top while a floating top bar is revealed.
     TopBarView(geometry: geo)
       .frame(width: geo.topBar.width, height: geo.topBar.height)
-      .background {
-        if geo.topBarOverlaysPage { palette.background }
-      }
       .offset(y: geo.topBar.minY)
     if geo.input.sidebarVisible {
       SidebarView()

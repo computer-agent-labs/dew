@@ -433,6 +433,7 @@ public final class TabRuntime {
       live.themeColor = state.themeColor
       live.pageTopColor = state.pageTopColor
       live.pageBackgroundColor = state.pageBackgroundColor
+      if let toolbar = PageColors(state: state, background: state.pageBackgroundColor).toolbarColor { live.toolbarColor = toolbar }
     }
     if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
     if changed.contains(.crash) { live.isCrashed = state.isCrashed }

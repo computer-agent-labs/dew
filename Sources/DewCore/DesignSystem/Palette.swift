@@ -100,6 +100,12 @@ public struct PageColors: Equatable, Sendable {
     (sampledTop ?? background)?.roundedToHPLuv()
   }
 
+  /// Colour of the toolbar band atop the page's card (the unified top bar, any theme): sampled top ?? theme colour ??
+  /// background, unrounded, so the band meets the page's top without a seam.
+  public var toolbarColor: RGBA? {
+    sampledTop ?? themeColor ?? background
+  }
+
   /// `BrowserTab.updatePageAccentColor`: override ?? theme colour → accent ?? sampled top → accent ??
   /// favicon accent (each `roundedToAccent(failable: true)`; raw inputs, not quantised).
   public func accentCandidate(targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation) -> RGBA? {

@@ -3,12 +3,15 @@ import DewCore
 import SwiftUI
 
 /// The main content card: the displayed page (browser view, error page, new-page wallpaper or mini-window
-/// placeholder) clipped to the rounded hole (concentric with the window's corners, 1 pt inset), 1 pt primary@5 %
-/// outline, typing ring.
+/// placeholder) clipped to the rounded card (concentric with the window's corners, 1 pt inset), 1 pt primary@5 %
+/// outline, typing ring. While the top bar shows, the card's top is the toolbar band the URL row sits on.
 struct PaneCard: View {
   enum Pane { case main, side }
   let pane: Pane
-  let hole: CGRect
+  /// `ShellGeometry.mainCard` / `sideCard`.
+  let card: CGRect
+  /// `ShellGeometry.toolbarBand`.
+  let band: CGFloat
   let content: CGRect
   let cornerRadius: CGFloat
   @Environment(AppState.self) private var app
@@ -17,7 +20,7 @@ struct PaneCard: View {
   var body: some View {
     let tab = pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab
     let inset: CGFloat = cornerRadius > 0 ? 1 : 0
-    let clip = hole.insetBy(dx: inset, dy: inset)
+    let clip = card.insetBy(dx: inset, dy: inset)
     // The content frame in the clip's coordinates, shrunk by the outline inset on each side: exactly the clip when the
     // page doesn't extend under a floating sidebar / top bar (it was 1 pt left / up of it, which left a 1 pt blank
     // strip on the right and bottom edges).
@@ -26,7 +29,16 @@ struct PaneCard: View {
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
     ZStack(alignment: .topLeading) {
-      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size)
+      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band)
+      if band > 0 {
+        // The band: the page's top colour, no divider, so the bar and the page are one piece. Drawn over the page: a
+        // revealed floating top bar covers the page's top rather than moving it. Clicks and window drags go to the top
+        // bar laid over it.
+        PaneToolbarTint(tab: tab, palette: palette).color
+          .frame(width: max(0, clip.width), height: band)
+          .allowsHitTesting(false)
+          .transition(.opacity)
+      }
     }
     .frame(width: max(0, clip.width), height: max(0, clip.height), alignment: .topLeading)
     .clipShape(RoundedRectangle(cornerRadius: contentRadius, style: WindowCorners.style))
@@ -54,7 +66,8 @@ struct PaneCard: View {
 
 /// Split-screen / side-view card: a side page, or one of the side views (home, downloads, extensions…).
 struct SidePaneCard: View {
-  let hole: CGRect
+  let card: CGRect
+  let band: CGFloat
   let content: CGRect
   let cornerRadius: CGFloat
   let isOverlay: Bool
@@ -67,8 +80,8 @@ struct SidePaneCard: View {
       // and only the drop target shows, blurring the main card under it (0.2 s fade — run
       // by Core Animation in `SplitScreenDropTargetOverlay`).
       SplitScreenDropTargetOverlay(cornerRadius: cornerRadius)
-        .frame(width: max(0, hole.width), height: max(0, hole.height))
-        .offset(x: hole.minX, y: hole.minY)
+        .frame(width: max(0, card.width), height: max(0, card.height))
+        .offset(x: card.minX, y: card.minY)
     } else {
       sideContent
     }
@@ -76,10 +89,9 @@ struct SidePaneCard: View {
 
   @ViewBuilder
   private var sideContent: some View {
-    switch app.rightPanel.sideViewType {
-    case .sideWebView where app.displayedSecondaryTab != nil:
-      PaneCard(pane: .side, hole: hole, content: content, cornerRadius: cornerRadius)
-    default:
+    if PaneToolbarTint.sideShowsPage(app) {
+      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius)
+    } else {
       ZStack {
         switch app.rightPanel.sideViewType {
         case .downloadManager: DownloadsSideView()
@@ -90,11 +102,68 @@ struct SidePaneCard: View {
         default: SplitScreenHomeView()
         }
       }
-      .frame(width: max(0, hole.width), height: max(0, hole.height))
+      // The band above it is the view's own background.
+      .padding(.top, band)
+      .frame(width: max(0, card.width), height: max(0, card.height))
       .background(palette.background)
       .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style))
-      .offset(x: hole.minX, y: hole.minY)
+      .offset(x: card.minX, y: card.minY)
     }
+  }
+}
+
+/// The toolbar band's look for a card (unified top bar): the page's own top colour, so the URL row and the page read as
+/// one piece, and the appearance the top bar's controls take on it.
+struct PaneToolbarTint {
+  var color: Color
+  /// nil = the window's appearance.
+  var colorScheme: ColorScheme?
+
+  /// A page card's band: the page's top colour (`TabLiveState.toolbarColor`). Before a new page's first colours: the
+  /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
+  /// they're drawn on; New Page: the title-bar colour (the wallpaper's in Magic).
+  @MainActor init(tab: BrowserTab?, palette: Palette) {
+    if let live = tab?.liveState, tab?.isNewPage == false {
+      if live.miniWindowID != nil || live.loadState.error != nil {
+        self = .frame(palette)
+        return
+      }
+      if let rgba = live.toolbarColor {
+        self.init(color: Color(rgba: rgba), colorScheme: rgba.prefersLightScheme ? .light : .dark)
+        return
+      }
+    }
+    self.init(color: palette.titleBar, colorScheme: palette.titleBarColorScheme ?? palette.preferredColorScheme)
+  }
+
+  init(color: Color, colorScheme: ColorScheme?) {
+    self.color = color
+    self.colorScheme = colorScheme
+  }
+
+  /// A card drawn on the frame colour (side views, error page, mini-window placeholder).
+  @MainActor static func frame(_ palette: Palette) -> PaneToolbarTint {
+    PaneToolbarTint(color: palette.background, colorScheme: palette.preferredColorScheme)
+  }
+
+  @MainActor static func main(_ app: AppState, palette: Palette) -> PaneToolbarTint {
+    PaneToolbarTint(tab: app.displayedPrimaryTab, palette: palette)
+  }
+
+  @MainActor static func side(_ app: AppState, palette: Palette) -> PaneToolbarTint {
+    sideShowsPage(app) ? PaneToolbarTint(tab: app.displayedSecondaryTab, palette: palette) : .frame(palette)
+  }
+
+  /// The side card shows a page (else a side view: home, downloads, extensions…).
+  @MainActor static func sideShowsPage(_ app: AppState) -> Bool {
+    app.rightPanel.sideViewType == .sideWebView && app.displayedSecondaryTab != nil
+  }
+}
+
+extension View {
+  /// Forces an appearance on the subtree; nil keeps the inherited one (the view's identity is kept either way).
+  func colorScheme(ifSet scheme: ColorScheme?) -> some View {
+    transformEnvironment(\.colorScheme) { if let scheme { $0 = scheme } }
   }
 }
 
@@ -105,6 +174,8 @@ struct PaneContent: View {
   let cornerRadius: CGFloat
   /// Final size of the pane's clip (`contentFrame` is relative to it); nil = the content fills it.
   var containerSize: CGSize?
+  /// The card's toolbar band: the views drawn here (all but the page) start below it.
+  var topInset: CGFloat = 0
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -113,10 +184,12 @@ struct PaneContent: View {
       if tab.liveState.miniWindowID != nil {
         PoppedOutPlaceholderView(tab: tab)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(.top, topInset)
           .background(palette.background)
       } else if let error = tab.liveState.loadState.error {
         ErrorPageView(tab: tab, error: error)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(.top, topInset)
           .background(palette.background)
       } else {
         ZStack(alignment: .top) {
@@ -132,7 +205,7 @@ struct PaneContent: View {
             palette.titleBar.allowsHitTesting(false)
           }
           if tab.liveState.isFinding {
-            FindBarView(tab: tab).transition(.move(edge: .top))
+            FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
           }
           if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
             PageLinkPreview(link: link, page: tab.url)
@@ -144,6 +217,7 @@ struct PaneContent: View {
     } else {
       NewPageBackgroundView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, topInset)
     }
   }
 }

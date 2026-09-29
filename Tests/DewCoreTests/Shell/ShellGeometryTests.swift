@@ -82,7 +82,7 @@ final class ShellGeometryTests: XCTestCase {
         let barShown = topBar != .hidden
         XCTAssertEqual(g.showsTopBarMainSegment, barShown, "URL row — \(label)")
         XCTAssertEqual(g.showsTopBarLeftSegment, barShown || sidebarShown, "left segment — \(label)")
-        XCTAssertEqual(g.topBarOverlaysPage, topBar == .revealed, "strip paints the frame colour — \(label)")
+        XCTAssertEqual(g.topBarOverlaysPage, topBar == .revealed, "the band covers the page's top — \(label)")
         XCTAssertEqual(g.topBarLeftSegmentWidth, sidebarShown ? 315 : nil, "left segment width — \(label)")
         XCTAssertEqual(g.topBar, CGRect(x: 0, y: 0, width: 1440, height: 48), "strip always laid out — \(label)")
         XCTAssertEqual(g.sidebar.minY, 48, "sidebar below the strip — \(label)")
@@ -90,8 +90,45 @@ final class ShellGeometryTests: XCTestCase {
         XCTAssertEqual(g.mainContent.minY, topBar == .docked ? 48 : 8, "page frame top (not resized by a floating bar) — \(label)")
         XCTAssertEqual(g.mainHole.minX, sidebarShown ? 315 : 8, "visible page left — \(label)")
         XCTAssertEqual(g.mainContent.minX, sidebar == .docked ? 315 : 8, "page frame left — \(label)")
+        XCTAssertEqual(g.toolbarBand, barShown ? 40 : 0, "toolbar band — \(label)")
+        XCTAssertEqual(g.mainCard, CGRect(x: g.mainHole.minX, y: 8, width: g.mainHole.width, height: 884),
+                       "the card starts at the top margin, the band above the hole — \(label)")
       }
     }
+  }
+
+  /// Unified top bar (2026-09-29): the URL row sits on the page's own card. While the top bar shows, each card
+  /// is its page hole plus a 40 pt toolbar band from the top margin; hidden, the card is the hole.
+  func testCardsCarryTheToolbarBand() {
+    let docked = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
+    XCTAssertEqual(docked.mainCard, CGRect(x: 315, y: 8, width: 1440 - 315 - 8, height: 884))
+    XCTAssertEqual(docked.toolbarBand, 40)
+    XCTAssertEqual(docked.mainCard.minY + docked.toolbarBand, docked.mainHole.minY, "the band ends where the page begins")
+    XCTAssertEqual(docked.mainHole.minY, 48, "the page itself doesn't move")
+
+    let revealed = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
+                                       topBarDocked: false, topBarVisible: true))
+    XCTAssertEqual(revealed.mainCard, CGRect(x: 8, y: 8, width: 1424, height: 884))
+    XCTAssertEqual(revealed.toolbarBand, 40)
+    XCTAssertEqual(revealed.mainContent.minY, 8, "a revealed floating bar's band covers the page's top")
+
+    let hidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
+                                     topBarDocked: false, topBarVisible: false))
+    XCTAssertEqual(hidden.toolbarBand, 0)
+    XCTAssertEqual(hidden.mainCard, hidden.mainHole)
+
+    let split = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400))
+    XCTAssertEqual(split.sideCard, CGRect(x: 1040, y: 8, width: 392, height: 884), "the side card gets its own band")
+    XCTAssertEqual(split.mainCard.maxX, 1440 - 400 - 8)
+
+    let shifted = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, topBarShift: 30))
+    XCTAssertEqual(shifted.mainCard.minY, 38, "the band moves down with the strip")
+    XCTAssertEqual(shifted.toolbarBand, 40)
+
+    let edgeToEdge = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
+                                         topBarDocked: false, topBarVisible: true, edgeToEdge: true))
+    XCTAssertEqual(edgeToEdge.mainCard.minY, 0)
+    XCTAssertEqual(edgeToEdge.toolbarBand, 48, "no margin: the band is the whole strip")
   }
 
   func testHiddenTopBarWithMenuBarShift_stripAndSidebarShiftTogether() {

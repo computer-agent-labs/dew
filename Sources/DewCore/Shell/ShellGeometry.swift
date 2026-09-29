@@ -9,6 +9,10 @@ import CoreGraphics
 /// fades out its URL row and lets the page start at the top margin. The left segment (stoplights, sidebar toggle,
 /// clean-up, Lazy Search) stays over a visible sidebar, which keeps starting below the strip; with the sidebar hidden
 /// too, the page hole masks it out, so nothing shows until the top-edge reveal.
+///
+/// Unified top bar (request, 2026-09-29): while
+/// the top bar shows, each "card" is its page hole plus a toolbar band above it, starting at the top margin. The URL
+/// row sits on the main card's band, coloured like the page's top, so the bar and the page read as one piece.
 public struct ShellGeometry: Equatable, Sendable {
   public struct Input: Equatable, Sendable {
     public var windowSize: CGSize
@@ -72,14 +76,21 @@ public struct ShellGeometry: Equatable, Sendable {
   public var showsTopBarLeftSegment: Bool
   /// The URL row (back/forward, title pill, focus mode, Dew Agent, downloads, split screen) shows: only with the top bar.
   public var showsTopBarMainSegment: Bool
-  /// The shown top bar floats over the page (revealed from auto-hide / focus mode), so the strip paints the frame colour.
+  /// The shown top bar floats over the page (revealed from auto-hide / focus mode): the cards' toolbar bands cover the
+  /// page's top instead of pushing it down.
   public var topBarOverlaysPage: Bool
   /// Sidebar column: always starts below the top bar strip (its left segment heads it).
   public var sidebar: CGRect
+  /// Where the page shows (below the toolbar band).
   public var mainHole: CGRect
   public var mainContent: CGRect
+  /// The main card: `mainHole` plus the toolbar band above it (the same rect while the top bar is hidden).
+  public var mainCard: CGRect
   public var sideHole: CGRect?
   public var sideContent: CGRect?
+  public var sideCard: CGRect?
+  /// Height of the toolbar band at the top of each card (0 while the top bar is hidden).
+  public var toolbarBand: CGFloat
   /// The 4×40 split-screen handle, centred vertically in its gutter.
   public var handle: CGRect
 
@@ -109,19 +120,26 @@ public struct ShellGeometry: Equatable, Sendable {
     let holeLeft: CGFloat = input.sidebarVisible ? sidebarW : m
     let bottom = h - m
 
+    // The cards start at the top margin under a shown top bar; the band fills the strip's height below that margin.
+    let cardTop: CGFloat = topBarShown ? topBar.minY + m : holeTop
+    toolbarBand = holeTop - cardTop
+
     let rightW = input.rightPanelWidth
     let splitShrinksMain = rightW > 0 && !input.rightPanelOverlay
     let mainRight = splitShrinksMain ? w - rightW - Self.handleColumn : w - m
     mainContent = CGRect(x: contentLeft, y: contentTop, width: max(0, mainRight - contentLeft), height: max(0, bottom - contentTop))
     mainHole = CGRect(x: holeLeft, y: holeTop, width: max(0, mainRight - holeLeft), height: max(0, bottom - holeTop))
+    mainCard = CGRect(x: holeLeft, y: cardTop, width: mainHole.width, height: max(0, bottom - cardTop))
 
     if rightW > 0 {
       let side = CGRect(x: w - rightW, y: holeTop, width: max(0, rightW - m), height: max(0, bottom - holeTop))
       sideHole = side
       sideContent = CGRect(x: side.minX, y: contentTop, width: side.width, height: max(0, bottom - contentTop))
+      sideCard = CGRect(x: side.minX, y: cardTop, width: side.width, height: max(0, bottom - cardTop))
     } else {
       sideHole = nil
       sideContent = nil
+      sideCard = nil
     }
 
     let gutterX = splitShrinksMain ? mainRight : w - m
