@@ -16,8 +16,16 @@ struct AccountPreferencesView: View {
       SettingsPage(id: "account") {
         if account.isSignedIn, let profile = account.profile {
           signedIn(profile, account: account, backend: backend)
+          if let sync = backend.sync {
+            SyncSettingsGroups(backend: backend, sync: sync)
+          }
         } else {
           signedOut(account)
+          // What to sync and the local backups stay reachable signed out (restoring needs no account). Signed in
+          // before the check-in brought the profile: the cloud row too.
+          if let sync = backend.sync {
+            SyncSettingsGroups(backend: backend, sync: sync, signedIn: account.isSignedIn)
+          }
         }
       }
     } else {
