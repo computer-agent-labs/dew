@@ -58,7 +58,8 @@ struct TabRowView: View {
   }
 
   private var showCaretIcon: Bool {
-    tab.collapseChildren
+    // A page with a Dew Agent report shows its emoji; the caret only on hover.
+    tab.collapseChildren && tab.liveState.pageReport == nil
       || (hovered || tab.urlString == "about:blank")
       && tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
   }
