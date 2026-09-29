@@ -435,6 +435,14 @@ final class TabModelTests: XCTestCase {
     XCTAssertEqual(BrowserTab(url: nil).titleForTabRow, "Unnamed page")
   }
 
+  /// The rename field's placeholder is never empty: an empty page title (loading, no <title>) falls back to the URL.
+  func testRenamePlaceholder() {
+    XCTAssertEqual(BrowserTab(url: URL(string: "https://example.com/a")!, title: "Example").renamePlaceholder, "Example")
+    XCTAssertEqual(BrowserTab(url: URL(string: "https://example.com/a")!, title: "").renamePlaceholder, "https://example.com/a")
+    XCTAssertEqual(BrowserTab(url: URL(string: "https://example.com/a")!).renamePlaceholder, "https://example.com/a")
+    XCTAssertEqual(BrowserTab(url: nil, title: "").renamePlaceholder, "Page title")
+  }
+
   func testChildrenFollowParentPointer() {
     let a = Fixture.tab("https://a", in: workspace)
     let b = Fixture.tab("https://b", in: workspace, parent: a)

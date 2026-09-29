@@ -44,7 +44,12 @@ extension UISuites {
       try await ctx.waitUntil("rename field shown", timeout: 3) { w.contentView.flatMap(renameField) != nil }
       let field = try ctx.unwrap(w.contentView.flatMap(renameField), "rename field")
       ctx.expectEqual(field.stringValue, "", "no text filled in")
+      // The page's title, else its URL (a page whose title is still empty — loading, no <title> — showed an empty one).
+      let tab = try ctx.unwrap(app.library.tab(withID: b), "page b")
       ctx.expect(!(field.placeholderString ?? "").isEmpty, "the page title shows as the placeholder", field.placeholderString ?? "nil")
+      try await ctx.waitUntil("the placeholder is the page's title, else its URL", timeout: 2) {
+        field.placeholderString == tab.renamePlaceholder
+      }
     }
   }
 }

@@ -127,7 +127,7 @@ struct TabRowView: View {
           }
           VStack(alignment: .leading, spacing: 0) {
             if isRenaming {
-              SidebarTextField(placeholder: tab.title ?? tab.url?.absoluteString ?? "Page title", text: $renameText,
+              SidebarTextField(placeholder: tab.renamePlaceholder, text: $renameText,
                                font: .systemFont(ofSize: 13), accent: NSColor(palette.accent),
                                onSubmit: commitRename, onCancel: cancelRename, onResign: { app.sidebar.renamingTabID = nil })
                 .frame(height: 16)
