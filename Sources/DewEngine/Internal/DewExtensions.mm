@@ -24,6 +24,9 @@ static BOOL g_managerReady = NO;
 // Chrome style unless DEW_ENGINE_MANAGER_ALLOY=1 (then falls back after ~4.5 s if the APIs are missing).
 BOOL DewInternalBrowsersUseAlloy = NO;
 static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
+// Extensions whose "Allow in Incognito" the engine turned on (or tried to) this session: tried once each.
+static NSMutableSet<NSString*>* g_incognitoRequested = nil;
+static BOOL g_incognitoUpdating = NO;
 
 @implementation DewEngineCore (Extensions)
 
@@ -254,7 +257,8 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
          "includeTerminated: true}); return items.filter(i => i.type === 'EXTENSION').map(i => ({id: i.id, name: i.name, "
          "version: i.version, description: i.description || '', state: i.state, location: i.location, "
          "path: i.prettifiedPath || '', options: i.optionsPage ? i.optionsPage.url : '', home: (i.homePage && "
-         "i.homePage.url) || '', perms: ((i.permissions && i.permissions.simplePermissions) || []).map(p => p.message)})); })()";
+         "i.homePage.url) || '', perms: ((i.permissions && i.permissions.simplePermissions) || []).map(p => p.message), "
+         "incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled ? (i.incognitoAccess.isActive ? 1 : 0) : -1) : -1})); })()";
     [page evaluateJavaScript:kScript
                  userGesture:NO
                   completion:^(NSString* json, NSString* error) {
@@ -271,7 +275,65 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
                                                                        error:nil];
                     g_listValid = [items isKindOfClass:NSArray.class];
                     [s applyExtensionItems:g_listValid ? items : @[]];
+                    if (g_listValid) {
+                      [s allowInIncognito:items];
+                    }
                     completion();
+                  }];
+  }];
+}
+
+// Every extension runs in every page, private ones included. Private pages are off-the-record children
+// of the shared profile (DewEngineCore: one OTR profile per page), where Chrome runs an extension only when it is allowed
+// in incognito: the engine turns "Allow in Incognito" on for every installed extension that can have it (existing
+// installs and new ones), through the same management page as enable / disable (developerPrivate). Chrome reloads an
+// enabled extension when the setting changes: once per extension, ever (the setting persists in the profile).
+- (void)allowInIncognito:(NSArray<NSDictionary*>*)items {
+  if (getenv("DEW_ENGINE_NO_INCOGNITO_EXTENSIONS")) {
+    return;
+  }
+  if (!g_incognitoRequested) {
+    g_incognitoRequested = [NSMutableSet set];
+  }
+  NSMutableArray<NSString*>* ids = [NSMutableArray array];
+  for (NSDictionary* i in items) {
+    NSString* identifier = [i[@"id"] isKindOfClass:NSString.class] ? i[@"id"] : nil;
+    if (identifier.length && [i[@"incognito"] isKindOfClass:NSNumber.class] && [i[@"incognito"] intValue] == 0 &&
+        ![g_incognitoRequested containsObject:identifier]) {
+      [ids addObject:identifier];
+    }
+  }
+  if (!ids.count || g_incognitoUpdating) {
+    return;
+  }
+  g_incognitoUpdating = YES;
+  [g_incognitoRequested addObjectsFromArray:ids];
+  NSMutableArray* literals = [NSMutableArray array];
+  for (NSString* identifier in ids) {
+    [literals addObject:DewJSONStringLiteral(identifier)];
+  }
+  NSString* script = [NSString
+      stringWithFormat:@"(async () => { const out = []; for (const id of [%@]) { try { await chrome.developerPrivate."
+                        "updateExtensionConfiguration({extensionId: id, incognitoAccess: true}); out.push(id + ':ok'); } catch (e) "
+                        "{ out.push(id + ':' + ((e && e.message) || e)); } } return out.join(' '); })()",
+                       [literals componentsJoinedByString:@","]];
+  __weak DewEngineCore* weakSelf = self;
+  [self withManagementPage:^(DewBrowser* page) {
+    if (!page) {
+      g_incognitoUpdating = NO;
+      return;
+    }
+    [page evaluateJavaScript:script
+                 userGesture:YES
+                  completion:^(NSString* json, NSString* error) {
+                    g_incognitoUpdating = NO;
+                    Log("extensions: allowed in incognito: %s%s", json.UTF8String ?: "", error ? error.UTF8String : "");
+                    // The change reloads the extensions (onItemStateChanged refreshes the list); refresh anyway so a
+                    // disabled one (no reload) is listed with its new setting.
+                    [weakSelf refreshExtensionsWithCompletion:^{
+                      DewEngineCore* s = weakSelf;
+                      [s.delegate engineExtensionsDidChange:s];
+                    }];
                   }];
   }];
 }
