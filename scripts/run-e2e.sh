@@ -13,6 +13,9 @@
 #   --timeout SEC   whole-run timeout (default 900)
 #   --extra "ARGS"  extra app arguments (space separated)
 #   --keep-profile  keep the throwaway --user-data-dir
+#   --profile DIR   run on a PRIVATE CLONE of a real profile (e.g. someone's imported SigmaOS data): the whole
+#                   directory (pages, Chromium cookies / extensions / site data) is APFS-cloned into a private temp dir
+#                   with its preferences suite, never reset, and deleted afterwards. The source must not be open.
 #   --open          open the artifacts folder afterwards
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
 #                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
@@ -26,7 +29,7 @@ source "$ROOT/scripts/e2e-background.sh"
 
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
-SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0
+SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0; SOURCE_PROFILE=""
 while (( $# )); do
   case "$1" in
     --no-build) BUILD=0 ;;
@@ -36,6 +39,7 @@ while (( $# )); do
     --timeout) TIMEOUT="$2"; shift ;;
     --extra) EXTRA="$2"; shift ;;
     --keep-profile) KEEP=1 ;;
+    --profile) SOURCE_PROFILE="${2:A}"; shift ;;
     --open) OPEN=1 ;;
     --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -59,7 +63,9 @@ run_app() {
         --use-fake-device-for-media-stream
         --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling
         "--load-extension=$ROOT/Tests/Fixtures/extension/probe")
-  (( reset )) && args+=(--reset-state)
+  # A cloned real profile is never reset (that would wipe the data the run is meant to exercise).
+  (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && args+=(--reset-state)
+  [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)
   (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
@@ -164,6 +170,19 @@ WORK="$(mktemp -d /tmp/dew-e2e-$TS-XXXX)"
 PROFILE="/tmp/dew-e2e-profile-$TS"
 mkdir -p "$DEST"
 
+# ---- real-profile mode: a private clone of the source profile + its preferences suite ----
+suite_for() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
+if [[ -n "$SOURCE_PROFILE" ]]; then
+  [[ -f "$SOURCE_PROFILE/Dew.sqlite" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
+  pgrep -f -- "--user-data-dir=$SOURCE_PROFILE" >/dev/null && { log "--profile: the source profile is open in an app; quit it first"; exit 2; }
+  PROFILE="$(mktemp -d /tmp/dew-e2e-real-$TS-XXXX)" && chmod 700 "$PROFILE" || exit 2
+  cp -cR "$SOURCE_PROFILE/." "$PROFILE/" || { log "--profile: clone failed"; rm -rf "$PROFILE"; exit 2; }
+  for p in "$PROFILE" "/private$PROFILE"; do
+    defaults export "$(suite_for "$SOURCE_PROFILE")" - 2>/dev/null | defaults import "$(suite_for "$p")" - 2>/dev/null
+  done
+  log "real profile: private clone of $(basename "$SOURCE_PROFILE") (deleted afterwards)"
+fi
+
 if (( BUILD )); then
   log "building $CONFIG…"
   { xcodegen generate --quiet && xcodebuild -project Dew.xcodeproj -scheme Dew -configuration "$CONFIG" \
@@ -178,11 +197,17 @@ FX_PID=$!
 cleanup() {
   kill $FX_PID 2>/dev/null
   (( KEEP )) || rm -rf "$PROFILE"
+  if [[ -n "$SOURCE_PROFILE" ]] && (( ! KEEP )); then
+    for p in "$PROFILE" "/private$PROFILE"; do
+      defaults delete "$(suite_for "$p")" >/dev/null 2>&1; rm -f "$HOME/Library/Preferences/$(suite_for "$p").plist"
+    done
+  fi
 }
 trap cleanup EXIT INT TERM
 for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 [[ -s "$WORK/fixtures.json" ]] || { log "fixture server did not start"; exit 2; }
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
+export DEW_E2E_REAL_PROFILE="$SOURCE_PROFILE"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
        DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
 log "fixtures at $FX_URL"
