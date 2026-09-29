@@ -189,10 +189,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (settings_.browserPipe && BrowserPipe::Get()->IsReady()) {
       command_line->AppendSwitch("remote-debugging-pipe");
     }
+    std::string enabled;
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
         disabled += "," + ToStd(value);
+        continue;
+      }
+      if ([key isEqualToString:@"enable-features"]) {
+        enabled += (enabled.empty() ? "" : ",") + ToStd(value);
         continue;
       }
       if (value.length) {
@@ -202,6 +207,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
       }
     }
     command_line->AppendSwitchWithValue("disable-features", disabled);
+    if (!enabled.empty()) {
+      command_line->AppendSwitchWithValue("enable-features", enabled);
+    }
   }
 
   void OnContextInitialized() override {

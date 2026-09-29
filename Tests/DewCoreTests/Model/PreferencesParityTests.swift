@@ -102,6 +102,13 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(engine.thirdPartyCookiesAllowed, true)
   }
 
+  func testHighRefreshRateOffThrottlesPagesTo60HzAtLaunch() {
+    let prefs = Preferences(defaults: defaults)
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs), ["ThrottleMainFrameTo60Hz"], "earlier default: prefer 60 FPS")
+    prefs.setBool(.prefer60FPS, false)   // "High refresh rate (120 FPS)" on
+    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults)), [], "read at the next launch")
+  }
+
   func testDefaultRowBecomesEveryProfilesDefaultAndNeverBlocksNotifications() {
     let engine = MockBrowserEngine()
     let prefs = Preferences(defaults: defaults)

@@ -41,3 +41,15 @@ public final class EnginePreferences {
     }
   }
 }
+
+public extension EnginePreferences {
+  /// Chromium features chosen by preferences at launch (they need a restart):
+  /// Advanced "High refresh rate (120 FPS)" off = `ThrottleMainFrameTo60Hz`, Chromium's
+  /// equivalent of WebKit's `PreferPageRenderingUpdatesNear60FPSEnabled`: pages render (rAF, main-thread frames) at
+  /// 60 Hz on a ProMotion display while scrolling stays at the display's rate.
+  nonisolated static let throttleTo60HzFeature = "ThrottleMainFrameTo60Hz"
+
+  static func launchFeatures(_ preferences: Preferences) -> [String] {
+    preferences.prefer60FPS ? [throttleTo60HzFeature] : []
+  }
+}

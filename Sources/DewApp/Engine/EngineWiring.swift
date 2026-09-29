@@ -22,6 +22,13 @@ enum EngineWiring {
         switches["use-fake-device-for-media-stream"] = .some(nil)
       }
     }
+    // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
+    let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: AppDelegate.defaultsSuiteName(forProfile: $0)) } ?? .standard
+    let features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))
+    if !features.isEmpty {
+      let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []
+      switches["enable-features"] = .some((passed + features).joined(separator: ","))
+    }
     let engineOptions = EngineOptions(
       userDataDirectory: options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true),
       useMockKeychain: options.useMockKeychain,
