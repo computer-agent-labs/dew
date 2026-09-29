@@ -405,11 +405,15 @@ struct TitleBarPill: View {
     if hoveringButtons { b.append(.reload) }
     if tab.liveState.hasVideo { b.append(.pip) }
     if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
+    // `.translator`: while its popover shows, while Dew Agent rewords the page, or on a page in another language.
+    if AppExtras.topBar?.showsTranslator(on: tab, app: app) == true {
+      b.append(.translator)
+    }
     b.append(.copyLink)
     return b
   }
 
-  enum TitleButton: Hashable { case reload, pip, passwords, copyLink }
+  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink }
 
   var body: some View {
     ZStack {
@@ -508,12 +512,15 @@ struct TitleBarPill: View {
       case .passwords:
         return ("key.fill", TopBarToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
                 { app.passwords?.keyButtonAction(tabID: tab.id) })
+      case .translator:
+        return ("character.bubble.fill", TopBarToolTip("Translate"), { app.layout.showingTranslatorPopover = true })
       case .copyLink:
         return ("link", TopBarToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? TopBarShortcut.copyLinkSidePage : TopBarShortcut.copyLinkMainPage),
                 { copyLink() })
       }
     }()
-    return TitleBarIconButton(icon: info.icon, accent: side ? palette.accentAlt : palette.accent, highlighted: button == .pip && tab.liveState.isInPictureInPicture,
+    return TitleBarIconButton(icon: info.icon, accent: side ? palette.accentAlt : palette.accent,
+                              highlighted: button == .translator || (button == .pip && tab.liveState.isInPictureInPicture),
                               action: info.action)
       .frame(width: iconWidth, height: 30)
       .topBarToolTip([info.tip], reversed: side)

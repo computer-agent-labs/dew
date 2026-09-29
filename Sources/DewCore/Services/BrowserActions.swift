@@ -22,9 +22,13 @@ public final class BrowserActions {
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
   /// Incognito workspaces that held a real page (so emptying one that never did closes it silently, without undo).
   @ObservationIgnored private var everNavigated: Set<UUID> = []
+  /// Dew Agent magic rename hooks (set by the app): a page was locked; a workspace was
+  /// edited (it picks an emoji for a titled workspace without an icon).
+  @ObservationIgnored public var onTabLocked: (@MainActor (BrowserTab) -> Void)?
   /// A workspace made for pages that had nowhere else (a drop on "+", Move › Create new workspace): Dew Agent names it from
   /// them when Names is on (`createWorkspace(movingIn:)`).
   @ObservationIgnored public var onWorkspaceMadeForPages: (@MainActor (Workspace) -> Void)?
+  @ObservationIgnored public var onWorkspaceEdited: (@MainActor (Workspace) -> Void)?
 
   public init(library: BrowserLibrary, preferences: Preferences, effects: (any ActionEffects)? = nil) {
     self.library = library
@@ -401,6 +405,7 @@ public final class BrowserActions {
     tab.locked.toggle()
     tab.lockedURL = tab.locked ? tab.url : nil
     reorderForLockedList(tab)
+    if tab.locked { onTabLocked?(tab) }
     if notify {
       let title = tab.titleForTabRow
       let suffix = title.isEmpty ? "" : ": \(title)"
@@ -703,7 +708,8 @@ public final class BrowserActions {
                               isPrivate: Bool = false, closesWhenEmpty: Bool = false, goTo: Bool = true, editTitle: Bool = false) -> Workspace {
     let ws = CreateWorkspaceUseCase().execute(.init(library: library, title: title, tabs: tabs, icon: icon, iconURL: iconURL,
                                                     separateCookies: separateCookies, isPrivate: isPrivate, closesWhenEmpty: closesWhenEmpty))
-    if !tabs.isEmpty { noteNavigation(in: ws) }
+    // Created with its pages: not a "first page" (only workspaces that started empty are named).
+    if !tabs.isEmpty { everNavigated.insert(ws.id) }
     if goTo { goToWorkspace(ws) }
     if editTitle { ws.liveState.editingAttribute = .title }
     return ws
@@ -786,6 +792,7 @@ public final class BrowserActions {
     if let ownProfile { ws.separateCookies = !ws.isPrivate && ownProfile }
     if userInitiated { ws.closesWhenEmpty = false }
     if ws.persistentProfile != profileBefore { fx.workspaceProfileDidChange(ws) }
+    onWorkspaceEdited?(ws)
   }
 
   public func moveWorkspace(_ ws: Workspace, to index: Int) {

@@ -43,6 +43,11 @@ public final class Preferences {
   public var glassBackground: Bool { didSet { defaults.set(glassBackground, forKey: Keys.glassBackground) } }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
+  /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
+  /// for by itself (default none).
+  public var languagesWithTranslationDisabled: [String] {
+    didSet { defaults.set(languagesWithTranslationDisabled, forKey: Keys.languagesWithTranslationDisabled) }
+  }
 
   public init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -63,6 +68,7 @@ public final class Preferences {
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
+    languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
   }
 
   /// The user's Downloads folder (the default download location).
@@ -128,6 +134,7 @@ public final class Preferences {
       (Keys.notificationSetting, "notificationSetting"),
       (Keys.glassBackground, "glassBackground"),
       (Keys.preferredLanguage, "preferredLanguage"),
+      (Keys.languagesWithTranslationDisabled, "languagesWithTranslationDisabled"),
       // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
       (DewAgentSettings.Keys.model, "chatBotModel"),
   ]
@@ -164,5 +171,6 @@ public final class Preferences {
     public static let notificationSetting = "dew.preferences.webNotifications"
     public static let glassBackground = "dew.preferences.glassBackground"
     public static let preferredLanguage = "dew.preferences.translationLanguage"
+    public static let languagesWithTranslationDisabled = "dew.preferences.languagesNotTranslated"
   }
 }
