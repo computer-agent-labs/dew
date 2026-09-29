@@ -45,6 +45,8 @@ final class AppState {
   @ObservationIgnored var extensions: ExtensionsSystem?
   /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
   @ObservationIgnored var passwords: PasswordsSystem?
+  /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
+  @ObservationIgnored var backend: DewBackend?
   /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
   var onboarding: OnboardingSystem?
   @ObservationIgnored private var lastActiveTabID: UUID?

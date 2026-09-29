@@ -128,6 +128,8 @@ public final class Preferences {
       (Keys.notificationSetting, "notificationSetting"),
       (Keys.glassBackground, "glassBackground"),
       (Keys.preferredLanguage, "preferredLanguage"),
+      // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
+      (DewAgentSettings.Keys.model, "chatBotModel"),
   ]
 
   /// Earlier builds' values move to Dew's keys (once: the old keys go). "prefer60FPS" was stored inverted.

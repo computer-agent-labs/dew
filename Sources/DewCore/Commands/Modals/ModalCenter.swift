@@ -109,7 +109,7 @@ public enum ModalLayout {
     case .lazySearch: return (822, nil)
     case .none, .extensionPopup, .spinner, .accountPreferences, .sensitiveOperation, .modalAlert: return (nil, nil)
     case .archivedWorkspaces: return (840, nil)
-    case .proFallbackModal, .planUpdated, .workspaceInvite: return (432, nil)
+    case .proFallbackModal, .planUpdated, .workspaceInvite, .signIn: return (432, nil)
     default: return (548, nil)
     }
   }

@@ -1,0 +1,191 @@
+import Foundation
+
+public enum DewSignInMethod: String, Codable, Sendable {
+  case email, apple, google
+  /// "last signed in with Email / Apple / Google".
+  public var displayName: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+/// The Dew account (`user` in sign-in answers and `GET /v1/me`).
+public struct DewUser: Decodable, Sendable, Equatable {
+  public var id: String
+  public var email: String
+  public var name: String
+  public var pictureURL: URL?
+  public var createdAt: Date?
+  public var providers: [DewSignInMethod]
+  /// The account's other yes/no facts the server states, by their key in `user` (`AccountMarks`).
+  public var accountMarks: [String: Bool]
+  /// The account's cloud session as of the check-in that brought this user (not part of the user on the wire).
+  public var syncHead: DewSyncHead?
+
+  enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers }
+
+  public init(id: String, email: String, name: String = "", pictureURL: URL? = nil, createdAt: Date? = nil, providers: [DewSignInMethod] = [],
+              accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil) {
+    self.id = id
+    self.email = email
+    self.name = name
+    self.pictureURL = pictureURL
+    self.createdAt = createdAt
+    self.providers = providers
+    self.accountMarks = accountMarks
+    self.syncHead = syncHead
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    email = (try? c.decode(String.self, forKey: .email)) ?? ""
+    name = (try? c.decode(String.self, forKey: .name)) ?? ""
+    pictureURL = (try? c.decodeIfPresent(String.self, forKey: .pictureUrl)).flatMap { $0.flatMap { $0.isEmpty ? nil : URL(string: $0) } }
+    createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)).flatMap { $0.map { Date(timeIntervalSince1970: $0 / 1000) } }
+    providers = ((try? c.decodeIfPresent([String].self, forKey: .providers)) ?? nil)?.compactMap(DewSignInMethod.init(rawValue:)) ?? []
+    accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
+    syncHead = nil
+  }
+
+  /// The cloud session's properties in the shape the sync decisions use (`DewDumpProperties`).
+  public var lastDump: DewDumpProperties? { syncHead?.properties }
+}
+
+/// The account's yes/no facts the server states that this build keeps no field of its own for: every other top-level
+/// `true` or `false` in `user`, by its key, kept with the profile as they came (`DewUser.accountMarks`,
+/// `DewAccount.Profile.accountMarks`). Dew's own build reads the ones it knows (Private/).
+public enum AccountMarks {
+  struct Key: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+  }
+
+  /// The top-level booleans of the object `decoder` reads, but the keys `known` names.
+  static func decode<K: CodingKey & CaseIterable>(_ decoder: any Decoder, besides known: K.Type) -> [String: Bool] {
+    guard let c = try? decoder.container(keyedBy: Key.self) else { return [:] }
+    let names = Set(K.allCases.map(\.stringValue))
+    var out: [String: Bool] = [:]
+    for key in c.allKeys where !names.contains(key.stringValue) {
+      if let value = try? c.decode(Bool.self, forKey: key) { out[key.stringValue] = value }
+    }
+    return out
+  }
+
+  /// Writes `marks` as top-level keys of the object `encoder` writes, so they read back as they came.
+  static func encode(_ marks: [String: Bool], to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: Key.self)
+    for (key, value) in marks { try c.encode(value, forKey: Key(stringValue: key)) }
+  }
+}
+
+/// `GET /v1/me`: the account, its cloud session's head and today's Dew Agent use.
+public struct DewCheckIn: Decodable, Sendable, Equatable {
+  public var user: DewUser
+  public var ai: DewAgentUsage?
+
+  enum CodingKeys: String, CodingKey { case user, sync, ai }
+  struct Sync: Decodable { let head: DewSyncHead? }
+
+  public init(user: DewUser, ai: DewAgentUsage? = nil) {
+    self.user = user
+    self.ai = ai
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    user = try c.decode(DewUser.self, forKey: .user)
+    user.syncHead = (try? c.decodeIfPresent(Sync.self, forKey: .sync))?.flatMap { $0.head }
+    ai = try? c.decodeIfPresent(DewAgentUsage.self, forKey: .ai)
+  }
+}
+
+/// The account's current cloud session (`head`).
+public struct DewSyncHead: Codable, Sendable, Equatable {
+  public var id: String
+  /// Goes up by one per commit; a commit names the version it was made on top of.
+  public var version: Int?
+  public var sha256: String
+  public var size: Int
+  public var encoding: String
+  public var format: String
+  public var formatVersion: Int
+  public var appVersion: String
+  public var deviceId: String
+  public var deviceName: String
+  public var includesCookies: Bool
+  public var includesPrivate: Bool
+  /// The session's own `properties.time` (seconds): a download is loaded only if its dump says exactly this.
+  public var clientTime: Double
+  /// Milliseconds since 1970 (server time).
+  public var createdAt: Double
+
+  public init(id: String, version: Int?, sha256: String, size: Int, encoding: String = "deflate", format: String = DewSyncHead.sessionFormat,
+              formatVersion: Int = DewSyncHead.sessionFormatVersion, appVersion: String, deviceId: String, deviceName: String,
+              includesCookies: Bool, includesPrivate: Bool, clientTime: Double, createdAt: Double = Date().timeIntervalSince1970 * 1000) {
+    self.id = id
+    self.version = version
+    self.sha256 = sha256
+    self.size = size
+    self.encoding = encoding
+    self.format = format
+    self.formatVersion = formatVersion
+    self.appVersion = appVersion
+    self.deviceId = deviceId
+    self.deviceName = deviceName
+    self.includesCookies = includesCookies
+    self.includesPrivate = includesPrivate
+    self.clientTime = clientTime
+    self.createdAt = createdAt
+  }
+
+  /// Dew's session snapshots: the dump JSON (`SyncDump`), raw-DEFLATE compressed.
+  public static let sessionFormat = "dew-session"
+  public static let sessionFormatVersion = 1
+
+  /// Whether this build can read it.
+  public var isReadable: Bool { format == Self.sessionFormat && formatVersion <= Self.sessionFormatVersion && ["deflate", "identity"].contains(encoding) }
+
+  public var properties: DewDumpProperties {
+    DewDumpProperties(appBuild: appVersion, time: clientTime, deviceName: deviceName,
+                        options: .init(includeCookies: includesCookies, includePrivate: includesPrivate))
+  }
+}
+
+/// `properties` of a session dump: what the dump says about itself, and what the sync
+/// decisions read from the account's head.
+public struct DewDumpProperties: Codable, Sendable, Equatable {
+  public var appBuild: String
+  /// Seconds since 1970 (fractional). A downloaded dump is loaded only if its `properties.time` equals this exactly.
+  public var time: Double
+  public var deviceName: String?
+  public var options: Options?
+
+  public struct Options: Codable, Sendable, Equatable {
+    public var includeCookies: Bool
+    public var includePrivate: Bool
+    public init(includeCookies: Bool, includePrivate: Bool) {
+      self.includeCookies = includeCookies
+      self.includePrivate = includePrivate
+    }
+  }
+
+  public init(appBuild: String, time: Double, deviceName: String?, options: Options?) {
+    self.appBuild = appBuild
+    self.time = time
+    self.deviceName = deviceName
+    self.options = options
+  }
+
+  public var date: Date { Date(timeIntervalSince1970: time) }
+}
+
+/// Today's Dew Agent use (`ai` in `GET /v1/me`): `used` is the share of the day's budget spent, 0–1.
+public struct DewAgentUsage: Codable, Sendable, Equatable {
+  public var requests: Int
+  public var used: Double
+
+  public init(requests: Int = 0, used: Double = 0) {
+    self.requests = requests
+    self.used = used
+  }
+}

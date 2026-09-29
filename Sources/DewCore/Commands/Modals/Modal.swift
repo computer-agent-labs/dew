@@ -231,6 +231,8 @@ public enum Modal: Equatable {
   case quitting
   case archivedWorkspaces
   case deleteWorkspace(DeleteWorkspaceSelection)
+  /// Sign in to Dew (email link, Apple or Google).
+  case signIn
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
   /// Help › Your reports: the list, or one report and its thread.
@@ -242,7 +244,8 @@ public enum Modal: Equatable {
          (.changeNotificationSetting, .changeNotificationSetting), (.autoSyncPreferences, .autoSyncPreferences), (.help, .help),
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine), (.proFallbackModal, .proFallbackModal),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
-         (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces):
+         (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces),
+         (.signIn, .signIn):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
@@ -321,6 +324,7 @@ public enum Modal: Equatable {
     case .quitting: return "Quitting"
     case .archivedWorkspaces: return "Archived workspaces"
     case .deleteWorkspace: return "Delete workspace"
+    case .signIn: return "Sign in"
     case .report(let request): return request.kind == .idea ? "Suggest an idea" : "Report a problem"
     case .reports: return "Your reports"
     }

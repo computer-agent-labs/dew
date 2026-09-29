@@ -56,6 +56,8 @@ public final class CommandEnvironment {
   public let lazySearchCache = LazySearchIndexCache()
   /// The app's extensions system (pinned icons, manager, popups); commands prefer it over the context hooks.
   public weak var extensions: (any ExtensionCommandHandling)?
+  /// Dew's backend (account, cloud sync, Dew Agent); nil in previews and tests without one.
+  public var backend: DewBackend?
   public var timing = Timing()
   public var now: () -> Date = Date.init
   /// Current keyboard focus (installed by the AppKit monitor; derived from the context by default).

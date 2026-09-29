@@ -36,11 +36,13 @@
 //   /tab?n=N&color=RRGGBB        tiny page titled "Tab N" (tab stress)
 //   /stress/dom?n=N              server-rendered heavy DOM page (n rows)
 //   /stress/iframes?n=N&cross=1  page with N iframes (alternating cross-origin when cross=1)
+//   /mock-api/…, /mock-files/…  mock Dew backend (scripts/mock-dew/index.mjs documents its routes)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {fileURLToPath} from 'node:url';
+import {createDewMock} from './mock-dew/index.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -118,7 +120,7 @@ function page(title, body, head = '') {
     `<script src="/__config.js"></script><script src="/lib/fixture.js"></script>${head}</head><body>${body}</body></html>`;
 }
 
-function readBody(req, limit = 4 * 1024 * 1024) {
+function readBody(req, limit = 4 * 1024 * 1024, raw = false) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -127,7 +129,7 @@ function readBody(req, limit = 4 * 1024 * 1024) {
       if (size > limit) { reject(new Error('body too large')); req.destroy(); return; }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(raw ? Buffer.concat(chunks) : Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
@@ -217,10 +219,14 @@ function notFound(res, pathname) {
   sendHTML(res, 404, page('404 Not Found', `<h1>404</h1><p>${esc(pathname)} not found</p>`));
 }
 
+// ---------- mock Dew backend (/mock-api, /mock-files; scripts/mock-dew) ----------
+const dewMock = createDewMock({send, sendJSON, sendHTML, readBody, log, origin: () => origin});
+
 // ---------- dynamic routes ----------
 async function route(req, res, url, isAlt) {
   const p = url.pathname;
   const q = url.searchParams;
+  if (!isAlt && (p.startsWith('/mock-api/') || p.startsWith('/mock-files/'))) return dewMock(req, res, url);
 
   if (p === '/__config.js') {
     const cfg = {origin, altOrigin, refusedOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', servedFrom: isAlt ? 'alt' : 'primary'};

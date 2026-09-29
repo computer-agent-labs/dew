@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// The Settings window (settings redesign, 2026-10-30): the red close button and
 /// title, the 9 icon tabs, and the selected tab's page. Every page is the same height (`SettingsMetrics.pageHeight`)
-/// and inset 20 pt a side, so switching tabs never resizes the sheet. Account needs the Dew backend, which
-/// this build doesn't have yet: Account shows a labelled placeholder.
+/// and inset 20 pt a side, so switching tabs never resizes the sheet. Account uses the Dew backend
+/// (`env.backend`).
 public struct PreferencesModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -118,7 +118,7 @@ public struct PreferencesModalView: View {
         PreferencesPlaceholder(text: "Profiles aren't available in this build yet.")
       }
     case .shortcuts: ShortcutsRemappingView(env: env)
-    case .account: PreferencesPlaceholder(text: "Your account needs the Dew backend and isn't available in this build yet.")
+    case .account: AccountPreferencesView(env: env)
     case .advanced: AdvancedPreferencesView(env: env)
     }
   }

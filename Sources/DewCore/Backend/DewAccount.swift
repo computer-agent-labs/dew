@@ -1,0 +1,479 @@
+import Foundation
+import Observation
+
+/// The Dew account: sign-in with an emailed code or link, Apple or Google; the hourly check-in; log out; bringing a
+/// SigmaOS profile over.
+///
+/// Local-first: signing in or out never touches workspaces and pages. The session token is kept in the profile's
+/// `DewTokenStore`; the rest of the profile (email, name…) in the profile's defaults so it shows at launch before the
+/// check-in answers. Failures are reported (`signInStep = .failed`, `lastError`).
+@MainActor
+@Observable
+public final class DewAccount {
+  /// What the Account tab and the check-in know about the signed-in user.
+  public struct Profile: Codable, Equatable, Sendable {
+    public var userID: String?
+    public var email: String
+    public var name: String
+    public var signInMethod: DewSignInMethod?
+    public var profileURL: URL?
+    public var providers: [DewSignInMethod] = []
+    /// The account's other yes/no facts from the server (`DewUser.accountMarks`), kept as they came.
+    public var accountMarks: [String: Bool] = [:]
+    /// When the account was made (the server's `createdAt`).
+    public var createdAt: Date?
+    /// The account's cloud session as of the last check-in (by any device).
+    public var lastDump: DewDumpProperties?
+
+    public init(userID: String? = nil, email: String, name: String = "", signInMethod: DewSignInMethod? = nil) {
+      self.userID = userID
+      self.email = email
+      self.name = name
+      self.signInMethod = signInMethod
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case userID, email, name, signInMethod, profileURL, providers, createdAt, lastDump }
+
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      userID = try? c.decodeIfPresent(String.self, forKey: .userID)
+      email = (try? c.decode(String.self, forKey: .email)) ?? ""
+      name = (try? c.decode(String.self, forKey: .name)) ?? ""
+      signInMethod = try? c.decodeIfPresent(DewSignInMethod.self, forKey: .signInMethod)
+      profileURL = try? c.decodeIfPresent(URL.self, forKey: .profileURL)
+      providers = (try? c.decodeIfPresent([DewSignInMethod].self, forKey: .providers)) ?? []
+      accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
+      createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
+      lastDump = try? c.decodeIfPresent(DewDumpProperties.self, forKey: .lastDump)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+      try AccountMarks.encode(accountMarks, to: encoder)
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encodeIfPresent(userID, forKey: .userID)
+      try c.encode(email, forKey: .email)
+      try c.encode(name, forKey: .name)
+      try c.encodeIfPresent(signInMethod, forKey: .signInMethod)
+      try c.encodeIfPresent(profileURL, forKey: .profileURL)
+      try c.encode(providers, forKey: .providers)
+      try c.encodeIfPresent(createdAt, forKey: .createdAt)
+      try c.encodeIfPresent(lastDump, forKey: .lastDump)
+    }
+
+    /// A djb2 variant: picks the avatar colour from the email.
+    public static func strHash(_ string: String) -> Int {
+      var result = UInt64(5381)
+      for byte in string.utf8 { result = 127 &* (result & 0x00ff_ffff_ffff_ffff) &+ UInt64(byte) }
+      return Int(truncatingIfNeeded: result)
+    }
+
+    /// "<first letter>.circle.fill" (the profile icon's fallback).
+    public var initialSymbol: String {
+      guard let first = (name.isEmpty ? email : name).lowercased().first, first.isLetter, first.isASCII else { return "person.circle.fill" }
+      return "\(first).circle.fill"
+    }
+  }
+
+  public enum SignInStep: Equatable, Sendable {
+    case idle
+    /// A request is running ("Loading…").
+    case working
+    /// The email went out: type its 6-digit code (or open its link).
+    case waitingForCode(email: String)
+    /// A new account without a name: "How should we call you?" (signed in already).
+    case askForName
+    case failed(String)
+    /// A sign-in link arrived from a page or another app (not typed by the user): "Sign in as <email>?" — a page must
+    /// never switch the account by itself.
+    case confirmLink(email: String, link: DewMagicLink)
+  }
+
+  /// Whether a Dew Agent feature may run now.
+  public enum DewAgentAuthorization: Equatable, Sendable {
+    case allowed
+    case signedOut
+  }
+
+  public let api: DewAPIClient
+  @ObservationIgnored let tokenStore: any DewTokenStore
+  @ObservationIgnored let defaults: UserDefaults
+
+  public private(set) var profile: Profile?
+  public private(set) var isSignedIn = false
+  public private(set) var signInStep: SignInStep = .idle
+  /// Today's Dew Agent use (from the check-in).
+  public private(set) var dewAgentUsage: DewAgentUsage?
+  public private(set) var isCheckingIn = false
+  /// Last background failure (check-in), for the Account tab.
+  public private(set) var lastError: String?
+  /// Why the session ended when the server ended it ("Sign in again").
+  public private(set) var signedOutReason: String?
+
+  @ObservationIgnored public private(set) var token: String?
+  @ObservationIgnored private var timers: [Task<Void, Never>] = []
+  @ObservationIgnored private var pendingLinkToken: String?
+  @ObservationIgnored private var handledLinkTokens: [String: Date] = [:]
+  @ObservationIgnored private var linkPromptDeclinedAt: Date?
+
+  /// After a successful sign-in (`afterSignIn`) and after every check-in.
+  @ObservationIgnored public var onUserRefreshed: ((_ user: DewUser, _ afterSignIn: Bool) -> Void)?
+  @ObservationIgnored public var onSignedOut: (() -> Void)?
+  /// A check-in found an account without a name ("How should we call you?").
+  @ObservationIgnored public var onMissingName: (() -> Void)?
+
+  public static let profileDefaultsKey = "dewAccount.profile"
+  /// Accounts made on this Mac whose setup isn't finished (lowercased emails). It outlives sign-out, so signing out
+  /// mid-setup and back in doesn't skip it.
+  public static let newAccountsDefaultsKey = "dewAccount.newAccounts"
+  public static let checkInInterval: TimeInterval = 60 * 60
+  /// Dew's session tokens; anything else in the store is a session an earlier build kept.
+  public static let tokenPrefix = "dew_"
+
+  public init(api: DewAPIClient, tokenStore: any DewTokenStore, defaults: UserDefaults) {
+    self.api = api
+    self.tokenStore = tokenStore
+    self.defaults = defaults
+    token = tokenStore.load()
+    if let stored = token, !stored.hasPrefix(Self.tokenPrefix) {
+      // An older session: Dew's server doesn't know it. Signed out, with the reason, nothing else touched.
+      tokenStore.delete()
+      token = nil
+      defaults.removeObject(forKey: Self.profileDefaultsKey)
+      signedOutReason = "Dew has its own accounts now. Sign in again to keep syncing and using Dew Agent."
+    }
+    if token != nil {
+      profile = defaults.data(forKey: Self.profileDefaultsKey).flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
+      isSignedIn = true
+    }
+  }
+
+  /// At launch: check in with a stored session and start the timer.
+  public func start() {
+    guard token != nil else { return }
+    startTimers()
+    Task { await checkIn() }
+  }
+
+  // MARK: Sign-in
+
+  /// "Continue with email": mails a 6-digit code and a link.
+  public func signIn(email rawEmail: String) async {
+    let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard Self.isValidEmail(email) else {
+      signInStep = .failed("Enter a valid email address.")
+      return
+    }
+    signInStep = .working
+    do {
+      try await api.startEmailSignIn(email: email)
+      signInStep = .waitingForCode(email: email)
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error))
+    }
+  }
+
+  /// The 6-digit code from the email.
+  public func submitCode(_ rawCode: String) async {
+    guard case .waitingForCode(let email) = signInStep else { return }
+    let code = rawCode.filter(\.isNumber)
+    guard code.count == 6 else { return }
+    signInStep = .working
+    do {
+      try await finishSignIn(try await api.verifyEmail(email, code: code), method: .email)
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error, code: true))
+    }
+  }
+
+  /// "Send a new code" / "Use another email" while waiting for the code.
+  public func resendCode() async {
+    guard case .waitingForCode(let email) = signInStep else { return }
+    await signIn(email: email)
+  }
+
+  public func signInWithApple(idToken: String, nonce: String, name: String?) async {
+    signInStep = .working
+    do {
+      try await finishSignIn(try await api.signInWithApple(idToken: idToken, nonce: nonce, name: name), method: .apple)
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error))
+    }
+  }
+
+  public func signInWithGoogle(idToken: String) async {
+    signInStep = .working
+    do {
+      try await finishSignIn(try await api.signInWithGoogle(idToken: idToken), method: .google)
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error))
+    }
+  }
+
+  /// "How should we call you?" after a new account's sign-in.
+  public func continueSignIn(name: String) async {
+    guard signInStep == .askForName else { return }
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    signInStep = .working
+    do {
+      try await updateName(trimmed)
+      signInStep = .idle
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error))
+    }
+  }
+
+  /// "Skip" on "How should we call you?": the account keeps no name (the check-in asks again later).
+  public func skipName() {
+    if signInStep == .askForName { signInStep = .idle }
+  }
+
+  /// A sign-in provider (Apple, Google) failed before reaching the server. Cancelling isn't a failure.
+  public func reportSignInFailure(_ error: any Error) {
+    signInStep = Self.message(error).hasSuffix("was cancelled.") ? .idle : .failed(Self.signInFailureMessage(error))
+  }
+
+  public func resetSignIn() {
+    if case .confirmLink = signInStep {
+      linkPromptDeclinedAt = Date()
+      signInStep = .idle
+      return
+    }
+    if signInStep == .askForName { return }
+    if !isSignedIn || signInStep != .working { signInStep = .idle }
+  }
+
+  /// The email's link. `confirm`: the link didn't come from the user (a page, another app) — the server says which
+  /// address it is for, then `signInStep = .confirmLink` waits for `confirmPendingLink()`; the link isn't used until
+  /// then. Returns true once signed in with it.
+  @discardableResult
+  public func completeMagicLink(_ link: DewMagicLink, confirm: Bool = false) async -> Bool {
+    // The same link seen twice (the engine asks once per load attempt, a second click): already done or under way. A
+    // link is single-use for a minute (then it's a deliberate retry).
+    if pendingLinkToken == link.token { return false }
+    if confirm {
+      // One question at a time, and none for a minute after the user declined one (a page can't nag).
+      if case .confirmLink = signInStep { return false }
+      if let declined = linkPromptDeclinedAt, Date().timeIntervalSince(declined) < 60 { return false }
+    }
+    if let handled = handledLinkTokens[link.token], Date().timeIntervalSince(handled) < 60 { return false }
+    pendingLinkToken = link.token
+    defer {
+      pendingLinkToken = nil
+      handledLinkTokens = handledLinkTokens.filter { Date().timeIntervalSince($0.value) < 60 }
+      handledLinkTokens[link.token] = Date()
+    }
+    signInStep = .working
+    do {
+      if confirm {
+        signInStep = .confirmLink(email: try await api.emailLinkInfo(link), link: link)
+        return false
+      }
+      try await finishSignIn(try await api.verifyEmailLink(link), method: .email)
+      return true
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error, link: true))
+      return false
+    }
+  }
+
+  /// "Sign in as <email>" on a link that came from a page or another app.
+  @discardableResult
+  public func confirmPendingLink() async -> Bool {
+    guard case .confirmLink(_, let link) = signInStep else { return false }
+    signInStep = .working
+    do {
+      try await finishSignIn(try await api.verifyEmailLink(link), method: .email)
+      return true
+    } catch {
+      signInStep = .failed(Self.signInFailureMessage(error, link: true))
+      return false
+    }
+  }
+
+  /// Keeps the session the server gave, then checks in.
+  func finishSignIn(_ signIn: DewAPIClient.SignIn, method: DewSignInMethod) async throws {
+    let previousToken = token
+    try tokenStore.save(signIn.token)
+    token = signIn.token
+    if let previousToken, previousToken != signIn.token { Task { [api] in try? await api.logOut(token: previousToken) } }
+    var p = Profile(userID: signIn.user.id, email: signIn.user.email, name: signIn.user.name, signInMethod: method)
+    apply(signIn.user, to: &p)
+    profile = p
+    persistProfile()
+    if signIn.isNew { newAccounts.insert(signIn.user.email.lowercased()) }
+    isSignedIn = true
+    signedOutReason = nil
+    lastError = nil
+    signInStep = signIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty ? .askForName : .idle
+    startTimers()
+    // The sign-in answer has no cloud-session head: the check-in brings it, then the app hears of the user.
+    if let checkIn = try? await api.me(token: signIn.token), token == signIn.token {
+      apply(checkIn)
+      onUserRefreshed?(checkIn.user, true)
+    } else {
+      onUserRefreshed?(signIn.user, true)
+    }
+  }
+
+  // MARK: Check-in
+
+  /// `GET /v1/me` at launch and hourly: the account, its cloud session's head and today's Dew Agent use. A refused token
+  /// (401) ends the session; network errors keep the cached profile.
+  public func checkIn() async {
+    guard let token, !isCheckingIn else { return }
+    isCheckingIn = true
+    defer { isCheckingIn = false }
+    do {
+      let checkIn = try await api.me(token: token)
+      guard token == self.token else { return }
+      apply(checkIn)
+      lastError = nil
+      onUserRefreshed?(checkIn.user, false)
+      if checkIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty { onMissingName?() }
+    } catch let error as DewAPIError where error.isUnauthorized {
+      logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false)
+    } catch {
+      lastError = Self.message(error)
+    }
+  }
+
+  /// The check-in's account and cloud-session head (sync ticks read the head from it).
+  public func refreshUser() async throws -> DewUser {
+    guard let token else { throw DewAPIError.notSignedIn }
+    do {
+      let checkIn = try await api.me(token: token)
+      if token == self.token { apply(checkIn) }
+      return checkIn.user
+    } catch let error as DewAPIError where error.isUnauthorized {
+      if token == self.token { logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false) }
+      throw error
+    }
+  }
+
+  /// "How should we call you?" (`PATCH /v1/me {name}`).
+  public func updateName(_ name: String) async throws {
+    guard let token else { throw DewAPIError.notSignedIn }
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let user = try await api.updateProfile(name: trimmed, token: token)
+    if var p = profile, token == self.token { apply(user, to: &p); profile = p; persistProfile() }
+  }
+
+  // MARK: Dew Agent quota
+
+  /// Signed in: allowed (the server keeps the daily budget and says when it's spent).
+  public func authorizeDewAgent() async -> DewAgentAuthorization {
+    token == nil ? .signedOut : .allowed
+  }
+
+  // MARK: Setup
+
+  /// The signed-in account was made here (the server said it was new) and hasn't finished setup on this Mac.
+  public var isNewAccount: Bool {
+    guard isSignedIn, let email = profile?.email.lowercased() else { return false }
+    return newAccounts.contains(email)
+  }
+
+  /// Setup is done on this Mac: from now on every account here is a returning one.
+  public func finishedSetup() {
+    defaults.removeObject(forKey: Self.newAccountsDefaultsKey)
+  }
+
+  private var newAccounts: Set<String> {
+    get { Set(defaults.stringArray(forKey: Self.newAccountsDefaultsKey) ?? []) }
+    set { defaults.set(newValue.sorted(), forKey: Self.newAccountsDefaultsKey) }
+  }
+
+  // MARK: Log out
+
+  /// Keeps workspaces and pages ("You won't lose your workspaces and pages. Log back in at any time."). Ends the session
+  /// on the server too, unless the server already ended it.
+  public func logOut(reason: String? = nil, notifyServer: Bool = true) {
+    if notifyServer, let token { Task { [api] in try? await api.logOut(token: token) } }
+    timers.forEach { $0.cancel() }
+    timers = []
+    tokenStore.delete()
+    token = nil
+    profile = nil
+    dewAgentUsage = nil
+    isSignedIn = false
+    signInStep = .idle
+    signedOutReason = reason
+    defaults.removeObject(forKey: Self.profileDefaultsKey)
+    onSignedOut?()
+  }
+
+  // MARK: Helpers
+
+  private func apply(_ checkIn: DewCheckIn) {
+    var p = profile ?? Profile(email: checkIn.user.email)
+    apply(checkIn.user, to: &p)
+    p.lastDump = checkIn.user.lastDump
+    profile = p
+    dewAgentUsage = checkIn.ai
+    persistProfile()
+  }
+
+  private func apply(_ user: DewUser, to p: inout Profile) {
+    p.userID = user.id
+    if !user.email.isEmpty { p.email = user.email }
+    p.name = user.name
+    p.profileURL = user.pictureURL
+    p.providers = user.providers
+    p.accountMarks = user.accountMarks
+    if let createdAt = user.createdAt { p.createdAt = createdAt }
+  }
+
+  private func persistProfile() {
+    guard let profile, let data = try? JSONEncoder().encode(profile) else { return }
+    defaults.set(data, forKey: Self.profileDefaultsKey)
+  }
+
+  private func startTimers() {
+    timers.forEach { $0.cancel() }
+    timers = [
+      Task { [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .seconds(Self.checkInInterval)) } catch { return }
+          await self?.checkIn()
+        }
+      },
+    ]
+  }
+
+  public static func isValidEmail(_ string: String) -> Bool {
+    string.range(of: #"^[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}$"#, options: .regularExpression) != nil
+  }
+
+  static func message(_ error: any Error) -> String {
+    (error as? DewAPIError)?.errorDescription ?? error.localizedDescription
+  }
+
+  /// What a failed sign-in says (`signInStep = .failed`): plain words. The server's messages are written for people, so
+  /// they're shown as they are; the rest is said here. `link` / `code`: the email's link or code was refused.
+  public static func signInFailureMessage(_ error: any Error, link: Bool = false, code: Bool = false) -> String {
+    guard let error = error as? DewAPIError else {
+      if error is URLError { return "Couldn't reach Dew. Check your internet connection and try again." }
+      return "Something went wrong signing in. Please try again."
+    }
+    switch error {
+    case .invalidInput(let reason):
+      return reason
+    case .transport:
+      return "Couldn't reach Dew. Check your internet connection and try again."
+    case .http(let status, _) where status == 429:
+      return "Too many tries. Wait a few minutes, then try again."
+    case .http(let status, _) where status >= 500:
+      return "Dew is having trouble right now. Please try again in a few minutes."
+    case .http(let status, _) where link && (400..<500).contains(status):
+      return "This sign-in link has expired or was already used. Ask for a new one."
+    case .http(let status, _) where code && (400..<500).contains(status):
+      return "That code isn't right, or it has expired. Check the email or ask for a new one."
+    case .http(_, let message?) where !message.isEmpty:
+      return message
+    case .http, .decoding, .notSignedIn:
+      return "Something went wrong signing in. Please try again."
+    }
+  }
+}

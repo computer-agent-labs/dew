@@ -169,3 +169,48 @@ public enum DewReportLimits {
   /// A text's length as the server counts it (JavaScript's `length`: UTF-16 code units, so an emoji is 2).
   public static func length(_ text: String) -> Int { text.utf16.count }
 }
+
+extension DewAPIClient {
+  public struct ReportList: Decodable, Sendable, Equatable {
+    public var tickets: [DewReport]
+    public var unread: Int
+  }
+
+  public struct ReportThread: Decodable, Sendable, Equatable {
+    public var ticket: DewReport
+    public var messages: [DewReportMessage]
+  }
+
+  private struct ReportAnswer: Decodable { let ticket: DewReport }
+
+  /// `POST /v1/tickets`: sends a problem or an idea.
+  public func sendReport(_ submission: DewReportSubmission, token: String) async throws -> DewReport {
+    try Self.decode(ReportAnswer.self, try await send(json("POST", "/v1/tickets", token: token, body: submission))).ticket
+  }
+
+  /// `GET /v1/tickets`: the account's reports, most recently changed first.
+  public func reports(token: String) async throws -> ReportList {
+    try Self.decode(ReportList.self, try await send(request("GET", "/v1/tickets", token: token)))
+  }
+
+  /// `GET /v1/tickets/<n>`: one report and its thread.
+  public func report(_ number: Int, token: String) async throws -> ReportThread {
+    try Self.decode(ReportThread.self, try await send(request("GET", "/v1/tickets/\(number)", token: token)))
+  }
+
+  /// `POST /v1/tickets/<n>/messages {text}`.
+  public func replyToReport(_ number: Int, text: String, token: String) async throws -> ReportThread {
+    struct Body: Encodable { let text: String }
+    return try Self.decode(ReportThread.self, try await send(json("POST", "/v1/tickets/\(number)/messages", token: token, body: Body(text: text))))
+  }
+
+  /// `POST /v1/tickets/<n>/seen`: the person has seen what changed.
+  public func markReportSeen(_ number: Int, token: String) async throws -> DewReport {
+    try Self.decode(ReportAnswer.self, try await send(json("POST", "/v1/tickets/\(number)/seen", token: token, body: [String: String]()))).ticket
+  }
+
+  /// `DELETE /v1/tickets/<n>/attachments`: the crash report sent with it is deleted.
+  public func deleteReportAttachments(_ number: Int, token: String) async throws -> DewReport {
+    try Self.decode(ReportAnswer.self, try await send(request("DELETE", "/v1/tickets/\(number)/attachments", token: token))).ticket
+  }
+}

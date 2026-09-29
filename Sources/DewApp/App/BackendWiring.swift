@@ -1,0 +1,83 @@
+import AppKit
+import DewCore
+
+/// Dew's server in the app: which server and token store, and the hooks it needs (modals, toasts, sign-in links).
+extension AppDelegate {
+  /// The live server, or the mock given by `--dew-api` / `--dew-files`. Automated runs and mock backends keep the
+  /// session token in a file in the profile, never in the Keychain.
+  /// Nil when there is neither: a build without a server has no account.
+  static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults) -> DewBackend? {
+    let config: DewBackendConfig
+    let deviceID = deviceID(defaults: defaults)
+    if let api = options.dewAPIBase {
+      config = api.path.hasSuffix("/mock-api") ? .mock(api: api) : .custom(api: api, deviceID: deviceID, googleClientSecret: googleClientSecret)
+    } else if let own = DewBackendConfig.bundled(deviceID: deviceID, googleClientSecret: googleClientSecret) {
+      config = own
+    } else {
+      return nil
+    }
+    let store: any DewTokenStore
+    if isAutomatedRun || options.dewAPIBase != nil {
+      store = FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-account.token"))
+    } else {
+      let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+      store = KeychainDewTokenStore(profileKey: profileKey)
+    }
+    return DewBackend(config: config, tokenStore: store, defaults: defaults)
+  }
+
+  /// This Mac and profile, as the server knows it (made once, kept in the profile's defaults).
+  static func deviceID(defaults: UserDefaults) -> String {
+    let key = "dew.deviceID"
+    if let id = defaults.string(forKey: key), !id.isEmpty { return id }
+    let id = UUID().uuidString
+    defaults.set(id, forKey: key)
+    return id
+  }
+
+  /// Google's installed-app client secret, if this build was given one (never committed): the
+  /// `DewGoogleClientSecret` Info.plist key (from `Config/backend.local`) or `DEW_GOOGLE_CLIENT_SECRET`.
+  static var googleClientSecret: String? {
+    let plist = (Bundle.main.object(forInfoDictionaryKey: "DewGoogleClientSecret") as? String)?.trimmingCharacters(in: .whitespaces)
+    if let plist, !plist.isEmpty, !plist.hasPrefix("$(") { return plist }
+    let env = ProcessInfo.processInfo.environment["DEW_GOOGLE_CLIENT_SECRET"]
+    return env?.isEmpty == false ? env : nil
+  }
+
+  func installBackend(app: AppState, commands: CommandSystem) {
+    guard let backend = Self.makeDewBackend(options: options, defaults: app.defaults) else {
+      // No server: no account to ask for, and no sign-in, sync or cloud sessions.
+      app.backend = nil
+      return
+    }
+    app.backend = backend
+    commands.env.backend = backend
+    let env = commands.env
+    backend.openURL = { [weak app] url in
+      guard let app else { return }
+      let inbox = app.actions.ensureSharedWithMe()
+      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, createLastTab: true) { app.actions.goToTab(tab) }
+    }
+    backend.presentSignIn = { [weak env] in env?.modals.present(.signIn) }
+    backend.toast = { [weak app] title, subtitle, icon, negative in
+      app?.toasts.post(Toast(title: title, text: subtitle ?? "", icon: icon, iconColorRole: negative ? .failure : .accent))
+    }
+    app.runtime.navigationInterceptor = { [weak self] url in self?.handleDewURL(url) ?? false }
+    backend.start()
+  }
+
+  /// A Dew sign-in link (clicked in a page, opened by another app, pasted or dropped): signs in with it and shows
+  /// the progress in the sign-in modal. True when `url` was one.
+  @discardableResult
+  func handleDewURL(_ url: URL) -> Bool {
+    guard let backend = appState?.backend, let link = DewMagicLink.parse(url, apiBase: backend.config.apiBase) else { return false }
+    let env = commandSystem?.env
+    env?.modals.present(.signIn)
+    Task { @MainActor in
+      guard await backend.account.completeMagicLink(link) else { return }
+      if env?.modals.modal == .signIn { env?.modals.dismiss() }
+      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    }
+    return true
+  }
+}

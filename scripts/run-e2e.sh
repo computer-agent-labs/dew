@@ -62,7 +62,8 @@ run_app() {
   args=(--use-mock-keychain "--user-data-dir=$PROFILE" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$FX_URL"
         --use-fake-device-for-media-stream
         --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling
-        "--load-extension=$ROOT/Tests/Fixtures/extension/probe")
+        "--load-extension=$ROOT/Tests/Fixtures/extension/probe"
+        "--dew-api=$FX_URL/mock-api" "--dew-files=$FX_URL/mock-files")
   # A cloned real profile is never reset (that would wipe the data the run is meant to exercise).
   (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && args+=(--reset-state)
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)

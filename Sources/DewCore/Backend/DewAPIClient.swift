@@ -1,0 +1,126 @@
+import Foundation
+
+/// Dew's own server:
+/// - `Authorization: Bearer <session token>`;
+/// - JSON bodies (camelCase) and answers; success is any 2xx;
+/// - errors are `{"error": {"code", "message"}}` with a meaningful status, `message` written for people.
+public struct DewAPIClient: Sendable {
+  public let config: DewBackendConfig
+  let transport: any DewHTTPTransport
+
+  public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport()) {
+    self.config = config
+    self.transport = transport
+  }
+
+  // MARK: Sign-in
+
+  /// What every sign-in answers: the session token, the account, and whether it was just made.
+  public struct SignIn: Decodable, Sendable, Equatable {
+    public var token: String
+    public var user: DewUser
+    public var isNew: Bool
+  }
+
+  /// `POST /v1/auth/email/start {email}`: mails a 6-digit code and a sign-in link (the same answer for any address).
+  public func startEmailSignIn(email: String) async throws {
+    struct Body: Encodable { let email: String }
+    _ = try await send(json("POST", "/v1/auth/email/start", body: Body(email: email)))
+  }
+
+  /// `POST /v1/auth/email/verify {email, code}`.
+  public func verifyEmail(_ email: String, code: String) async throws -> SignIn {
+    struct Body: Encodable { let email: String; let code: String }
+    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/email/verify", body: Body(email: email, code: code))))
+  }
+
+  /// `POST /v1/auth/email/verify {linkToken}`: the emailed link (used up).
+  public func verifyEmailLink(_ link: DewMagicLink) async throws -> SignIn {
+    struct Body: Encodable { let linkToken: String }
+    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/email/verify", body: Body(linkToken: link.token))))
+  }
+
+  /// `POST /v1/auth/email/link-info {linkToken}` → the address a link signs in to, without using it up.
+  public func emailLinkInfo(_ link: DewMagicLink) async throws -> String {
+    struct Body: Encodable { let linkToken: String }
+    struct Response: Decodable { let email: String }
+    return try Self.decode(Response.self, try await send(json("POST", "/v1/auth/email/link-info", body: Body(linkToken: link.token)))).email
+  }
+
+  /// `POST /v1/auth/apple {idToken, nonce, name?}` (the server checks the token with Apple's keys).
+  public func signInWithApple(idToken: String, nonce: String?, name: String?) async throws -> SignIn {
+    struct Body: Encodable { let idToken: String; let nonce: String?; let name: String? }
+    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/apple", body: Body(idToken: idToken, nonce: nonce, name: name))))
+  }
+
+  /// `POST /v1/auth/google {idToken}`.
+  public func signInWithGoogle(idToken: String) async throws -> SignIn {
+    struct Body: Encodable { let idToken: String }
+    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/google", body: Body(idToken: idToken))))
+  }
+
+  /// `POST /v1/auth/logout`: ends this session on the server.
+  public func logOut(token: String) async throws {
+    _ = try await send(request("POST", "/v1/auth/logout", token: token))
+  }
+
+  // MARK: Account
+
+  /// `GET /v1/me`: the check-in (account, cloud session head, today's Dew Agent use).
+  public func me(token: String) async throws -> DewCheckIn {
+    try Self.decode(DewCheckIn.self, try await send(request("GET", "/v1/me", token: token)))
+  }
+
+  /// `PATCH /v1/me {name?, pictureUrl?}`.
+  public func updateProfile(name: String? = nil, pictureURL: URL? = nil, token: String) async throws -> DewUser {
+    struct Body: Encodable { let name: String?; let pictureUrl: String? }
+    struct Response: Decodable { let user: DewUser }
+    let data = try await send(json("PATCH", "/v1/me", token: token, body: Body(name: name, pictureUrl: pictureURL?.absoluteString)))
+    return try Self.decode(Response.self, data).user
+  }
+
+  // MARK: Cloud sync
+
+  /// `DELETE /v1/sync` (Reset account: everything synced goes).
+  public func clearSync(token: String) async throws {
+    _ = try await send(request("DELETE", "/v1/sync", token: token))
+  }
+
+  // MARK: Plumbing
+
+  public func request(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) -> URLRequest {
+    var r = URLRequest(url: config.api(path))
+    r.httpMethod = method
+    if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    if body != nil { r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+    r.httpBody = body
+    return r
+  }
+
+  func json(_ method: String, _ path: String, token: String? = nil, body: some Encodable) throws -> URLRequest {
+    let data: Data
+    do { data = try JSONEncoder().encode(body) } catch { throw DewAPIError.invalidInput("Couldn't encode the request.") }
+    return request(method, path, token: token, body: data)
+  }
+
+  /// Sends; any status outside 2xx is an error carrying the server's message.
+  public func send(_ request: URLRequest) async throws -> Data {
+    let (data, response) = try await callTransport { try await transport.send(request) }
+    try Self.check(data, response)
+    return data
+  }
+
+  static func check(_ data: Data, _ response: HTTPURLResponse) throws {
+    guard (200..<300).contains(response.statusCode) else {
+      throw DewAPIError.http(status: response.statusCode, message: DewAPIError.serverMessage(data))
+    }
+  }
+
+  private func callTransport<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+    do { return try await body() } catch { throw DewAPIError.from(error) }
+  }
+
+  static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    do { return try JSONDecoder().decode(T.self, from: data) } catch { throw DewAPIError.decoding("\(T.self): \(error)") }
+  }
+}

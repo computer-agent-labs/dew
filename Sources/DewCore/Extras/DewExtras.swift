@@ -10,6 +10,10 @@ public protocol DewCoreExtras: AnyObject, Sendable {
   @MainActor func removeChatFiles(_ id: UUID)
   /// A page's report as SessionStore saved it (`PageReport.persistenceJSON`), or nil when it can't come back.
   @MainActor func restorePageReport(_ json: String) -> (any PageReport)?
+  /// A profile's backend was made (`DewBackend.init`), started (`start`), or signed out or stopped (`stop`).
+  @MainActor func backendMade(_ backend: DewBackend)
+  @MainActor func backendStarted(_ backend: DewBackend)
+  @MainActor func backendSignedOut(_ backend: DewBackend)
   /// A Dew Agent step is running that holds the person's data: its pages may only go to the sites it was allowed
   /// (`agentAllowsNavigation`).
   @MainActor var agentWatchesNavigation: Bool { get }
@@ -23,6 +27,12 @@ public protocol DewCoreExtras: AnyObject, Sendable {
   /// The library was read at launch, before anything shows it: a Dew Agent run Dew didn't save on its way out (a crash, a
   /// force quit) comes back from its run journal as a quit would have saved it. Throws when the journal can't be read.
   @MainActor func libraryRead(_ library: BrowserLibrary, in database: AppDatabase) throws
+  /// Whether billing is on for the backend's account (Plan & usage's rows show in Settings' search).
+  @MainActor func billingIsOn(_ backend: DewBackend) -> Bool
+  /// "Bring it over" (`DewBackend.bringOverSigmaOS`) has the account's half of SigmaOS still to bring for `backend`'s
+  /// account, and brings it (reporting its own result). Without it, only this Mac's SigmaOS data comes over.
+  @MainActor func sigmaOSProfileWanted(_ backend: DewBackend) -> Bool
+  @MainActor func bringOverSigmaOSProfile(_ backend: DewBackend) async
 }
 
 public extension DewCoreExtras {
@@ -31,8 +41,14 @@ public extension DewCoreExtras {
   @MainActor func mirrorDewAgentTurns(_ library: BrowserLibrary, _ thread: UUID, transcript: String) {}
   @MainActor var agentWatchesNavigation: Bool { false }
   @MainActor func agentAllowsNavigation(_ tab: UUID, opener: UUID?, to url: URL) -> Bool { true }
+  @MainActor func backendMade(_ backend: DewBackend) {}
+  @MainActor func backendStarted(_ backend: DewBackend) {}
+  @MainActor func backendSignedOut(_ backend: DewBackend) {}
   @MainActor func restorePageReport(_ json: String) -> (any PageReport)? { nil }
   @MainActor func libraryRead(_ library: BrowserLibrary, in database: AppDatabase) throws {}
+  @MainActor func billingIsOn(_ backend: DewBackend) -> Bool { false }
+  @MainActor func sigmaOSProfileWanted(_ backend: DewBackend) -> Bool { false }
+  @MainActor func bringOverSigmaOSProfile(_ backend: DewBackend) async {}
 }
 
 public enum DewExtras {

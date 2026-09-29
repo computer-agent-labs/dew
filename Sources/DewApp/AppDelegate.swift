@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let app = try AppState(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
       appState = app
       let commands = installCommandSystem(app: app)
+      installBackend(app: app, commands: commands)
       app.start()
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
@@ -306,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// first load re-applies the final site's rule), otherwise it is shown in the main window.
   func open(_ url: URL) {
     guard let app = appState else { pendingURLs.append(url); return }
+    if handleDewURL(url) { return }
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }

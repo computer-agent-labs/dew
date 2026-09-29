@@ -63,6 +63,8 @@ public final class TabRuntime {
   public let preferences: Preferences
   public let history: HistoryStore?
   public weak var host: (any TabRuntimeHost)?
+  /// Called before every navigation; returning true cancels it (the app handled the URL, e.g. a Dew sign-in link).
+  public var navigationInterceptor: (@MainActor (URL) -> Bool)?
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
   /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
@@ -618,6 +620,8 @@ public final class TabRuntime {
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
+    // Dew sign-in links (the email's page, or its `dew://` iframe) are the app's, in any frame.
+    if let navigationInterceptor, navigationInterceptor(request.url) { return .cancel }
     guard request.isMainFrame else { return .allow }
     let scheme = request.url.scheme?.lowercased() ?? ""
     if scheme == "dew" || scheme == "sigmaos" { return .cancel }
