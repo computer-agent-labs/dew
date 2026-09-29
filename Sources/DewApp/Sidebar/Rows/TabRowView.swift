@@ -96,6 +96,18 @@ struct TabRowView: View {
       }
     }
     .frame(height: Metrics.tabRowPitch)
+    // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
+    // when it has none, so the title shows as the placeholder.
+    .onChange(of: isRenaming) { _, renaming in if renaming { renameText = tab.overriddenTitle ?? "" } }
+    // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
+    // pages for scroll / drag performance): drop the previous page's rename text and hover state.
+    .onChange(of: tab.id) { _, _ in
+      endHover()
+      titleHoverTask?.cancel()
+      longHoverTitle = false
+      hoveringDone = false
+      renameText = isRenaming ? (tab.overriddenTitle ?? "") : ""
+    }
     // Only a hovered row observes the drag state (a drag start would otherwise re-render every row).
     .onChange(of: isHovered && app.sidebar.isDragging) { _, dragging in
       if dragging { endHover() }

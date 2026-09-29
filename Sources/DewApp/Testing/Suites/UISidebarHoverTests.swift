@@ -24,5 +24,27 @@ extension UISuites {
       await E2EInput.move(to: away, in: w)
       try await ctx.waitUntil("leaving the row ends the hover", timeout: 2) { hoveredID() == nil }
     }
+
+    // Found: a rename opened with the page title already filled in (and selected). A rename starts from the page's
+    // custom title — empty when it has none, the title showing as the placeholder. The context-menu path never reset
+    // the field, and recycled table cells kept the previous page's text.
+    s.test("sidebar: renaming a page without a custom title starts empty, its title as the placeholder",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Rename", tree: [("a", []), ("b", [])])
+      let b = try ctx.unwrap(UUID(uuidString: ids["b"]), "row b")
+      @MainActor func renameField(in view: NSView) -> SidebarNSTextField? {
+        if let field = view as? SidebarNSTextField { return field }
+        for sub in view.subviews { if let found = renameField(in: sub) { return found } }
+        return nil
+      }
+      app.sidebar.renamingTabID = b   // the context menu's "Rename"
+      defer { app.sidebar.renamingTabID = nil }
+      try await ctx.waitUntil("rename field shown", timeout: 3) { w.contentView.flatMap(renameField) != nil }
+      let field = try ctx.unwrap(w.contentView.flatMap(renameField), "rename field")
+      ctx.expectEqual(field.stringValue, "", "no text filled in")
+      ctx.expect(!(field.placeholderString ?? "").isEmpty, "the page title shows as the placeholder", field.placeholderString ?? "nil")
+    }
   }
 }
