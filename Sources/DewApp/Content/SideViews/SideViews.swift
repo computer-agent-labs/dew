@@ -76,6 +76,7 @@ struct SplitScreenHomeView: View {
     }
     .buttonStyle(StandardButtonStyle(color: palette.background, animateHover: false))
     .accessibilityIdentifier(id)
+    .e2eFrame(id)
   }
 }
 
