@@ -60,6 +60,8 @@ public final class TabLiveState {
   public var themeColor: RGBA?
   public var pageTopColor: RGBA?
   public var pageBackgroundColor: RGBA?
+  /// Site-specific page accent (Slack's sidebar theme colour).
+  public var accentOverride: RGBA?
   public var faviconAccentColor: RGBA?
 
   public var faviconImage: NSImage?

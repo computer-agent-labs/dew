@@ -312,6 +312,7 @@ public final class TabRuntime {
         live.loadState = .loaded(nil)
         live.startedFirstLoad = true
         recordHistory(for: tab, state: state)
+        refreshSiteAccent(for: tab)
       }
     }
     if changed.contains(.navigation) {
@@ -321,7 +322,11 @@ public final class TabRuntime {
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
     if changed.contains(.audio) { live.isAudible = state.isAudible; live.isMuted = state.isMuted }
     if changed.contains(.fullscreen) { live.isFullscreen = state.isFullscreen }
-    if changed.contains(.colors) { live.themeColor = state.themeColor; live.pageTopColor = state.pageTopColor }
+    if changed.contains(.colors) {
+      live.themeColor = state.themeColor
+      live.pageTopColor = state.pageTopColor
+      live.pageBackgroundColor = state.pageBackgroundColor
+    }
     if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
     if changed.contains(.crash) { live.isCrashed = state.isCrashed }
     if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
@@ -340,6 +345,23 @@ public final class TabRuntime {
       guard let result = try? await history.recordVisit(request) else { return }
       if let title = result.titleForTab, let tab { tab.overriddenTitle = title }
       self?.onVisitRecorded?(result, tabID)
+    }
+  }
+
+  /// A special case: on Slack the sidebar's theme colour is the page accent (Magic), read 1 s after
+  /// the load; any other site clears it.
+  private func refreshSiteAccent(for tab: BrowserTab) {
+    guard tab.url?.host()?.contains("slack.com") == true else {
+      tab.liveState.accentOverride = nil
+      return
+    }
+    guard let browser = browsers[tab.id] else { return }
+    let script = #"(document.querySelector("style.p-channel_sidebar__theme--custom_theme, style.p-channel_sidebar__theme--default_theme")?.innerText.match(/-webkit-text-stroke-color: .*;/g)?.[1] || "").split(" ")[1]?.split(";")[0] || null"#
+    Task { [weak tab] in
+      try? await Task.sleep(for: .seconds(1))
+      guard let tab, !tab.liveState.loadState.isLoading, let result = try? await browser.evaluateJavaScript(script),
+            let color = RGBA(hex: result) else { return }
+      tab.liveState.accentOverride = color
     }
   }
 

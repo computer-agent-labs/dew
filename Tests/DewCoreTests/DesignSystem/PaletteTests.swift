@@ -184,4 +184,15 @@ final class PaletteTests: XCTestCase {
     XCTAssertNil(PageColors(faviconAccent: RGBA(hex: "808080")).pageAccentColor(includeFaviconColor: false))
     XCTAssertNotNil(PageColors(faviconAccent: RGBA(hex: "808080")).pageAccentColor(includeFaviconColor: true))
   }
+
+  /// The order (`Tab.pageColor`, `updatePageAccentColor`): sampled top → theme colour → background for the page colour;
+  /// the background never becomes the accent. The engine used to report the background as the sampled top, which put
+  /// it ahead of the theme colour and made it an accent candidate.
+  func testPageColourOrderMatchesTheOldApp() {
+    let theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
+    let colors = PageColors(sampledTop: nil, themeColor: theme, background: background)
+    XCTAssertEqual(colors.pageColor(systemIsDark: false), .color(theme.roundedToHPLuv().highlighted(.low)), "theme colour before the background")
+    XCTAssertEqual(PageColors(background: RGBA(hex: "C0392B")!).accentCandidate(), nil, "a background alone is never the accent")
+    XCTAssertEqual(PageColors(background: background).pageTitleColor, background.roundedToHPLuv(), "the title bar falls back to the background")
+  }
 }

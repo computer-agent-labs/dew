@@ -34,6 +34,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isFullscreen = core.isFullscreen
     s.themeColor = core.themeColor.flatMap(Self.rgba)
     s.pageTopColor = core.pageTopColor.flatMap(Self.rgba)
+    s.pageBackgroundColor = core.pageBackgroundColor.flatMap(Self.rgba)
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed
     if core.errorCode != 0 {

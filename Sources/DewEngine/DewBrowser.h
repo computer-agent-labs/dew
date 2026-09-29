@@ -76,6 +76,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL isFullscreen;
 @property(nonatomic, readonly, nullable) NSColor* themeColor;
 @property(nonatomic, readonly, nullable) NSColor* pageTopColor;
+/// The page's background colour (body / root, else the default canvas colour).
+@property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;
 @property(nonatomic, readonly) BOOL isCrashed;
 @property(nonatomic, readonly) NSInteger errorCode;  // 0 == no error

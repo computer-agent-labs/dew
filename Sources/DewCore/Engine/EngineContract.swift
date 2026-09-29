@@ -78,8 +78,11 @@ public struct BrowserState: Equatable, Sendable {
   public var isFullscreen: Bool = false
   /// `<meta name="theme-color">` if present.
   public var themeColor: RGBA?
-  /// Sampled color of the top rows of the rendered page ("Magic" theme input).
+  /// Sampled color of the top rows of the rendered page ("Magic" theme input); nil when the strip isn't uniform.
   public var pageTopColor: RGBA?
+  /// The page's background (body / root, else the default canvas colour): the Magic
+  /// fallback after the sampled top and the theme colour.
+  public var pageBackgroundColor: RGBA?
   /// Chromium zoom level (0 == 100%, each step ≈ 20%).
   public var zoomLevel: Double = 0
   public var isCrashed: Bool = false
@@ -111,7 +114,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let favicon = Fields(rawValue: 1 << 4)
     public static let audio = Fields(rawValue: 1 << 5)
     public static let fullscreen = Fields(rawValue: 1 << 6)
-    public static let colors = Fields(rawValue: 1 << 7)     // themeColor / pageTopColor
+    public static let colors = Fields(rawValue: 1 << 7)     // themeColor / pageTopColor / pageBackgroundColor
     public static let zoom = Fields(rawValue: 1 << 8)
     public static let crash = Fields(rawValue: 1 << 9)
     public static let media = Fields(rawValue: 1 << 10)     // hasVideo / isInPictureInPicture

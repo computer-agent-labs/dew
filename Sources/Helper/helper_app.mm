@@ -320,7 +320,11 @@ const char kColorObserver[] = R"JS((function (report) {
       const c = getComputedStyle(el).backgroundColor;
       if (c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return norm(c);
     }
-    return '';
+    // No background of its own: the default canvas (white; Chromium's dark canvas for a dark-scheme page), like
+    // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's colour).
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches &&
+      /dark/.test(getComputedStyle(document.documentElement).colorScheme || '');
+    return dark ? '#121212' : '#ffffff';
   };
   const send = () => {
     timer = 0;

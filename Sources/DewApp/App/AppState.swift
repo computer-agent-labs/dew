@@ -216,10 +216,12 @@ final class AppState {
   /// The displayed page's inputs to the Magic palette (nil on a New Page). RootView re-applies the palette whenever this
   /// changes: the page-top colour is sampled after the page shows, so it usually arrives after the tab switch.
   var displayedPageColors: PageColors? {
-    guard let tab = displayedPrimaryTab ?? focusedTab, !tab.isNewPage else { return nil }
+    // The focused pane's page (old: `focusedOn == .secondary ? secondaryTab : primaryTab`).
+    let focusedSide = currentWorkspace?.liveState.focusedOn == .secondary ? displayedSecondaryTab : nil
+    guard let tab = focusedSide ?? displayedPrimaryTab ?? focusedTab, !tab.isNewPage else { return nil }
     let live = tab.liveState
     return PageColors(sampledTop: live.pageTopColor, themeColor: live.themeColor, background: live.pageBackgroundColor,
-                      faviconAccent: live.faviconAccentColor)
+                      faviconAccent: live.faviconAccentColor, accentOverride: live.accentOverride)
   }
 
   func updatePalette() {

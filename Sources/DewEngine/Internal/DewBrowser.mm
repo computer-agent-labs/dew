@@ -687,8 +687,13 @@ struct PendingPopup {
 - (NSColor*)themeColor {
   return _themeColor;
 }
+// The sampled top only: the order is sampled top → theme colour → background (and the background is never
+// an accent candidate), so the background is reported separately rather than standing in for the sample.
 - (NSColor*)pageTopColor {
-  return _pageTopColor ?: _pageBackgroundColor;
+  return _pageTopColor;
+}
+- (NSColor*)pageBackgroundColor {
+  return _pageBackgroundColor;
 }
 - (double)zoomLevel {
   return _zoomLevel;
