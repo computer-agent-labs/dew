@@ -2919,6 +2919,38 @@ extension SelfTestRunner {
     again.handle.close(force: true)
     _ = await waitUntil(5) { self.incognitoContextCount() == baseline }
 
+    // Private pages opened and closed one after the other (each creates and destroys an OTR Chrome profile, with a
+    // popup half of the time): no crash, nothing left behind, a shared page still loads.
+    var churnLoaded = 0
+    let churnN = Int(ProcessInfo.processInfo.environment["SELFTEST_PROFILE_CHURN"] ?? "") ?? 8
+    let memBefore = E2EProcess.snapshot().footprintByClass()
+    for i in 0..<churnN {
+      let p = harness.newTab(url: fixture("popups.html?churn=\(i)"), profile: .incognito(id: UUID().uuidString))
+      if await waitLoaded(p.handle) { churnLoaded += 1 }
+      if i % 2 == 0 {
+        let n = harness.childOpens.count
+        _ = await eval(p.handle, "window.open(location.origin + '/basic2.html?churn-popup=\(i)', 'c\(i)', 'width=300,height=200'); true", gesture: true)
+        if await waitUntil(4, { self.harness.childOpens.count > n }), let c = harness.childOpens.last?.child {
+          _ = await waitLoaded(c)
+          c.close(force: true)
+        }
+      }
+      p.handle.close(force: true)
+      _ = await waitUntil(5) { self.incognitoContextCount() == baseline }
+    }
+    await sleepSeconds(2)
+    let memAfter = E2EProcess.snapshot().footprintByClass()
+    metrics["profiles.churn.pages"] = Double(churnN)
+    metrics["profiles.churn.mainFootprintDeltaMB"] = (memAfter["main"]?.mb ?? 0) - (memBefore["main"]?.mb ?? 0)
+    metrics["profiles.churn.renderersBefore"] = Double(memBefore["renderer"]?.count ?? 0)
+    metrics["profiles.churn.renderersAfter"] = Double(memAfter["renderer"]?.count ?? 0)
+    let after = harness.newTab(url: fixture("basic.html?after-churn=1"))
+    let afterLoaded = await waitLoaded(after.handle)
+    let dc = DewEngineBootstrap.diagnostics(engine)
+    check("incognito-context-churn", churnLoaded == churnN && afterLoaded && incognitoContextCount() == baseline,
+          "loaded=\(churnLoaded)/\(churnN) after=\(afterLoaded) contexts=\(incognitoContextCount()) created=\(dc["incognitoContextsCreated"] ?? "?") released=\(dc["incognitoContextsReleased"] ?? "?") liveCefBrowsers=\(dc["liveCefBrowsers"] ?? "?")")
+    after.handle.close(force: true)
+
     // 5. Separate Profiles / Incognito toggled on a workspace with an open page.
     await profileToggleChecks(tag)
   }
