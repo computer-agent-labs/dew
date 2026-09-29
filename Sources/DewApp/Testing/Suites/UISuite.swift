@@ -708,7 +708,20 @@ extension E2EContext {
 
   /// A control tagged `.e2eFrame(id)`, once on screen and — inside a scroll view — scrolled fully into sight with the
   /// wheel like a user (e.g. Preferences › Advanced rows below the fold). Returns its visible frame.
-  func visibleControl(_ id: String, in w: NSWindow, _ what: String, timeout: TimeInterval = 3) async throws -> NSRect {
+  ///
+  /// `scrollingIn`: the tag of a lazy list's scroll view (`LazyVStack` creates rows only near its visible part, so a
+  /// row far below the fold has no view yet): the list is scrolled down until the control exists.
+  func visibleControl(_ id: String, in w: NSWindow, _ what: String, scrollingIn scrollID: String? = nil,
+                      timeout: TimeInterval = 3) async throws -> NSRect {
+    if let scrollID {
+      try await waitUntil("\(what)'s list on screen", timeout: timeout) { E2EViewFrames.frame(scrollID, in: w) != nil }
+      for step in 0..<30 where E2EViewFrames.frame(id, in: w) == nil {
+        guard let list = E2EViewFrames.frame(scrollID, in: w) else { break }
+        // Down first; a row that isn't below (already scrolled past) is found on the way back up.
+        E2EInput.scroll(dy: (step < 12 ? -1 : 1) * list.height * 0.6, at: NSPoint(x: list.midX, y: list.midY), in: w)
+        await sleep(0.15)
+      }
+    }
     try await waitUntil("\(what) on screen", timeout: timeout) { E2EViewFrames.frame(id, in: w) != nil }
     for _ in 0..<15 {
       guard let full = E2EViewFrames.frame(id, in: w) else { break }

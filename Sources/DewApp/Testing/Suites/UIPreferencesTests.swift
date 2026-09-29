@@ -4,9 +4,9 @@ import DewCore
 /// Preferences: the Preferences modal's rows change what they say. Clicks
 /// the real switches, then checks the effect in the app and in a Chromium page. Every preference is restored.
 ///
-/// Controls are found through `E2EViewFrames` (`.e2eFrame`, set by the Preferences views): SwiftUI builds no
-/// accessibility elements without an assistive client, so the accessibility walk found none. Advanced opens at the top
-/// of its scroll view, with "Preview URL" and "Third-party cookies" below the fold: they are scrolled into sight first.
+/// Controls are found through `E2EViewFrames` (`.e2eFrame`, set by the Preferences views). Advanced opens at the top of
+/// its lazy list, with "Preview URL" and "Third-party cookies" below the fold (no views yet): the list is scrolled with
+/// the wheel until they exist and are in sight.
 extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
@@ -37,7 +37,7 @@ extension UISuites {
       // Open Preferences › Advanced and click the "Preview URL" switch.
       env.modals.present(.accountPreferences(.advanced))
       @MainActor func clickToggle(_ title: String) async throws {
-        let f = try await ctx.visibleControl("preferences.toggle.\(title)", in: w, "\(title) switch")
+        let f = try await ctx.visibleControl("preferences.toggle.\(title)", in: w, "\(title) switch", scrollingIn: "preferences.advanced.list")
         await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
       }
       try await clickToggle("Preview URL")
@@ -97,7 +97,8 @@ extension UISuites {
         app.setBoolPreference(.allowThirdPartyCookies, saved)
       }
       env.modals.present(.accountPreferences(.advanced))
-      let f = try await ctx.visibleControl("preferences.toggle.Third-party cookies", in: w, "Third-party cookies switch")
+      let f = try await ctx.visibleControl("preferences.toggle.Third-party cookies", in: w, "Third-party cookies switch",
+                                           scrollingIn: "preferences.advanced.list")
       await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
       try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowThirdPartyCookies != saved }
       try await ctx.waitUntil("\"Preferences changed\" shows", timeout: 2) {

@@ -37,14 +37,20 @@ public enum E2EViewFrames {
     return nil
   }
 
-  /// The part of the tagged view that isn't clipped away by a scroll view (or any ancestor), in `window` coordinates;
-  /// nil when none of it is visible. Use it before clicking a control inside a scroll view.
+  /// The part of the tagged view inside the visible part of its scroll view (and of the window), in `window`
+  /// coordinates; nil when none of it is visible. Use it before clicking a control inside a scroll view. (Computed from
+  /// the clip view: `visibleRect` of a view SwiftUI hosts in a scroll view reported the whole list.)
   public static func visibleFrame(_ id: String, in window: NSWindow) -> NSRect? {
     for entry in (views[id] ?? []).reversed() {
       guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
-      let visible = view.visibleRect
-      guard visible.width > 0, visible.height > 0 else { continue }
-      return view.convert(visible, to: nil)
+      var rect = view.convert(view.bounds, to: nil)
+      var scroll = view.enclosingScrollView
+      while let clip = scroll?.contentView {
+        rect = rect.intersection(clip.convert(clip.bounds, to: nil))
+        scroll = scroll?.enclosingScrollView
+      }
+      if let content = window.contentView { rect = rect.intersection(content.convert(content.bounds, to: nil)) }
+      if !rect.isNull, rect.width > 0, rect.height > 0 { return rect }
     }
     return nil
   }
@@ -53,8 +59,8 @@ public enum E2EViewFrames {
   /// test turns the wheel to bring the view into sight.
   public static func scrollViewport(_ id: String, in window: NSWindow) -> NSRect? {
     for entry in (views[id] ?? []).reversed() {
-      guard let view = entry.view, view.window === window, let scroll = view.enclosingScrollView else { continue }
-      return scroll.convert(scroll.visibleRect, to: nil)
+      guard let view = entry.view, view.window === window, let clip = view.enclosingScrollView?.contentView else { continue }
+      return clip.convert(clip.bounds, to: nil)
     }
     return nil
   }

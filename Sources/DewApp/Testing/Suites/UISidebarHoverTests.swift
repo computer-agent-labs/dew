@@ -44,7 +44,7 @@ extension UISuites {
       }
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("leaving the row ends the hover", timeout: 2) { hoveredID() == nil }
-      ctx.expect(control("options") == nil && control("done") == nil, "⋯ and ✓ go away with the hover")
+      try await ctx.waitUntil("⋯ and ✓ go away with the hover", timeout: 2) { control("options") == nil && control("done") == nil }
     }
 
     // Found: a rename opened with the page title already filled in (and selected). A rename starts from the page's
