@@ -62,33 +62,44 @@ final class DewAccountSuites: E2ESuiteProvider {
         backend.account.logOut()
       }
 
-      s.test("a page's hidden dew:// iframe can't sign in or switch accounts by itself", requires: [.fixtures, .shellDriver]) { ctx in
+      s.test("a page can't switch the account: a hidden dew:// iframe is ignored, its own navigation asks and ⏎ doesn't accept",
+             requires: [.fixtures, .shellDriver, .foreground]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
         let app = try ctx.unwrap(E2EDew.app, "app")
         let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
         try await E2EDew.signIn(ctx, email: "victim@example.com", name: "Victim")
         try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": "attacker@example.com", "name": "Attacker"])
-        await backend.account.signIn(email: "attacker@example.com")   // the attacker mails themself a link
-        let link = try await E2EDew.mock(ctx, "GET", "/__mock/magic-link?email=attacker@example.com")
-        let deep = try ctx.unwrap(link["deepLink"].string, "attacker's deep link")
+        await backend.account.signIn(email: "attacker@example.com")   // the attacker mails themself links
+        let first = try await E2EDew.mailedLink(ctx, email: "attacker@example.com")
         backend.account.resetSignIn()
         let page = try ctx.fixture("/status/200")
         let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: page, switchToTab: true), "a page")
+        defer { app.actions.removeTab(tab, canUndo: false); env.modals.dismiss(); backend.account.resetSignIn(); backend.account.logOut() }
         try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
         let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+
         _ = try await browser.evaluateJavaScript(
-          "(() => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = '\(deep)'; document.body.appendChild(f); return true; })()")
-        try await ctx.waitUntil("the link was checked and a question is shown", timeout: 10) {
+          "(() => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = '\(first.absoluteString)'; document.body.appendChild(f); return true; })()")
+        await ctx.sleep(1.5)
+        ctx.expectEqual(backend.account.signInStep, .idle, "a hidden iframe's link is ignored (no question, no server call)")
+        ctx.expect(try await E2EDew.requests(ctx, path: "/v1/auth/email/link-info").isEmpty, "the link wasn't even checked")
+
+        await backend.account.signIn(email: "attacker@example.com")
+        let second = try await E2EDew.mailedLink(ctx, email: "attacker@example.com")
+        backend.account.resetSignIn()
+        _ = try await browser.evaluateJavaScript("(() => { location.href = '\(second.absoluteString)'; return true; })()")
+        try await ctx.waitUntil("the page's own navigation asks first", timeout: 10) {
           if case .confirmLink(let email, _) = backend.account.signInStep { return email == "attacker@example.com" } else { return false }
         }
+        try await ctx.env.ensureForeground(w)
+        await E2EInput.press(.returnKey, in: w)
+        await ctx.sleep(1.5)
+        await E2EInput.press(.returnKey, in: w)
         await ctx.sleep(0.5)
-        ctx.expectEqual(backend.account.profile?.email, "victim@example.com", "still signed in as the user")
-        ctx.capture(try ctx.unwrap(app.mainWindow, "window"), "signin-confirm-link")
-        backend.account.resetSignIn()
-        env.modals.dismiss()
-        app.actions.removeTab(tab, canUndo: false)
-        backend.account.logOut()
+        ctx.expectEqual(backend.account.profile?.email, "victim@example.com", "⏎ doesn't accept: still signed in as the user")
+        ctx.capture(w, "signin-confirm-link")
       }
 
       let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]

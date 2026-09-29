@@ -15,6 +15,7 @@ struct SignInModalView: View {
   @State private var email = ""
   @State private var name = ""
   @State private var code = ""
+  @State private var confirmEnabled = false
   @State private var providers = SignInProviders()
   @FocusState private var focusedField: Field?
 
@@ -208,13 +209,19 @@ struct SignInModalView: View {
         }
       }
       .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
       Button {
         Task { if await account.confirmPendingLink() { finishSignIn() } }
       } label: {
         Text("Sign in as \(email)").lineLimit(1).frame(maxWidth: .infinity)
       }
       .buttonStyle(ActionButtonStyle(.mainAction))
-      .keyboardShortcut(.defaultAction)
+      .disabled(!confirmEnabled)
+      .task {
+        confirmEnabled = false
+        try? await Task.sleep(for: .seconds(1))
+        confirmEnabled = true
+      }
       .e2eFrame("signin.confirmLink")
       Button("Cancel") {
         account.resetSignIn()

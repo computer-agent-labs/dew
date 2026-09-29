@@ -63,8 +63,8 @@ public final class TabRuntime {
   public let preferences: Preferences
   public let history: HistoryStore?
   public weak var host: (any TabRuntimeHost)?
-  /// Called before every navigation with the navigating page's tab (nil for browsers without one); returning true cancels
-  /// it (the app handled the URL, e.g. a Dew sign-in link).
+  /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
+  /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
   /// App items in pages' context menus, per feature (`PageContextMenu.swift`).
   public var contextMenuProviders: [String: PageContextMenuProvider] = [:]
@@ -623,10 +623,12 @@ public final class TabRuntime {
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
-    // Dew sign-in links (the email's page, or its `dew://` iframe) are the app's, in any frame.
-    if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
-    guard request.isMainFrame else { return .allow }
     let scheme = request.url.scheme?.lowercased() ?? ""
+    // `sigmaos://` in a frame is never followed (a hidden iframe must neither sign in nor launch SigmaOS through
+    // the system); the email's own page is caught as a main-frame navigation below, before its iframe exists.
+    guard request.isMainFrame else { return scheme == "sigmaos" ? .cancel : .allow }
+    // Dew sign-in links opened as a page are the app's (it asks before using one).
+    if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     if scheme == "dew" || scheme == "sigmaos" { return .cancel }
     return userAgentPolicy(browser, request)
   }
