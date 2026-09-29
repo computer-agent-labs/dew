@@ -69,8 +69,9 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var isSubTab: Bool { parent != nil }
   public var urlString: String { url?.absoluteString ?? "" }
   public var isNewPage: Bool { urlString.hasPrefix(BrowserTab.newPageURLPrefix) }
-
-  public var isFreshNewPage: Bool { isNewPage }
+  /// A New Page with nothing on it: a Look it up report an earlier build
+  /// saved, and its sources (children), make it a page to keep.
+  public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && !children.contains { !$0.liveState.pendingDeletion } }
   public var isPrimary: Bool { workspace?.primaryTab === self }
   public var isSecondary: Bool { workspace?.secondaryTab === self }
   public var isActiveInTabList: Bool { workspace?.liveState.focusedOn == .secondary ? isSecondary : isPrimary }
