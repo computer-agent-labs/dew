@@ -66,8 +66,15 @@ export function createDewMock(helpers) {
 
   async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {
-      if (req.method === 'DELETE') { Object.assign(state, newState()); requests.clear(); return sendJSON(res, 200, {ok: true}); }
-      return sendJSON(res, 200, {users: Object.fromEntries(state.users), counters: state.counters});
+      if (req.method === 'DELETE') {
+        // Every area's state (its mode, canned answers, request log) goes, not only the shared keys.
+        for (const key of Object.keys(state)) delete state[key];
+        Object.assign(state, newState());
+        requests.clear();
+        return sendJSON(res, 200, {ok: true});
+      }
+      const users = Object.fromEntries([...state.users].map(([k, u]) => [k, {...u, blobs: [...u.blobs.keys()]}]));
+      return sendJSON(res, 200, {users, counters: state.counters});
     }
     if (path === '/__mock/requests') return sendJSON(res, 200, requests.get(q.get('path') || '') || []);
     if (path === '/__mock/magic-link') {
