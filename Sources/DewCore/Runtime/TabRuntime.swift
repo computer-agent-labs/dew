@@ -351,7 +351,20 @@ public final class TabRuntime {
   }
 
   fileprivate func faviconChanged(_ browser: any BrowserHandle, _ image: NSImage?) {
-    tab(for: browser)?.liveState.faviconImage = image
+    guard let tab = tab(for: browser) else { return }
+    tab.liveState.faviconImage = image
+    tab.liveState.faviconAccentColor = nil
+    // The favicon's key colour (low precision) feeds the Magic palette's accent: e.g. the tinted focus-mode frame
+    // on a dark page without a theme colour. It was never computed.
+    guard let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+    nonisolated(unsafe) let input = cgImage
+    Task { [weak tab] in
+      let accent = await Task.detached(priority: .utility) {
+        KeyColorExtraction.colors(of: input, precision: .low, adjustAccent: true).accent
+      }.value
+      guard let tab, tab.liveState.faviconImage === image else { return }   // a newer favicon arrived meanwhile
+      tab.liveState.faviconAccentColor = accent
+    }
   }
 
   /// Decision table for page-initiated windows. Always let Chromium create the child so

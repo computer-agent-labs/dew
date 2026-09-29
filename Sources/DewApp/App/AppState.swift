@@ -224,7 +224,15 @@ final class AppState {
 
   func updatePalette() {
     palette.setting = preferences.colorScheme
+    palette.includeFaviconColor = paletteIncludesFaviconColor
     palette.apply(page: displayedPageColors)
+  }
+
+  /// In Magic + focus mode with the sidebar and top bar hidden, a monochrome
+  /// accent (typically the favicon's) still tints the chrome — the focus-mode frame glass.
+  var paletteIncludesFaviconColor: Bool {
+    preferences.colorScheme == .magic && focus.focusMode && !layout.showLeftPanel && !layout.currentShowTopBar
+      && !focus.focusModeLeftPanelAnimating
   }
 
   private func startSuspensionTimer() {
