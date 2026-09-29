@@ -19,7 +19,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
         try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
-        try ctx.require(passwords.controller.isActive, "Dew is the default password manager")
+        // The test is about the built-in manager; a real profile may have an extension as its default password manager.
+        // It is Dew Keychain for the test only: the state restore (`commandTrackShell`) puts the profile's default
+        // back and checks Chrome's extension enable state afterwards.
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
 
         // Record what the content script sends (types only) for diagnostics.
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

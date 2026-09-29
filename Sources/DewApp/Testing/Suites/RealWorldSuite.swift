@@ -432,10 +432,22 @@ final class RealWorldSuites: E2ESuiteProvider {
         } else {
           await c.e2eSeedHistory(count: 10_000)
         }
-        await E2EInput.click(at: NSPoint(x: w.contentView!.bounds.midX, y: w.contentView!.bounds.midY), in: w)
+        // Space must reach Dew, not the page. A click in the middle of the current page put the caret into it when
+        // that page had an editable area there (real profiles), and Space then typed into the page: the window's
+        // chrome takes the keyboard focus instead, before every Space (closing the bar hands focus back to the page).
+        // A profile with single-key shortcuts turned off gets them on for this test (restored after).
+        let commandSettings = E2ECommandDriver.system?.env.settings
+        let savedCommandSettings = commandSettings?.settings
+        if let commandSettings, !commandSettings.settings.enableSingleKeyShortcuts {
+          ctx.log("single-key shortcuts are off in this profile: on for the test")
+          commandSettings.settings.enableSingleKeyShortcuts = true
+        }
+        defer { if let commandSettings, let savedCommandSettings, commandSettings.settings != savedCommandSettings { commandSettings.settings = savedCommandSettings } }
         var open: [Double] = []
         var ms: [Double] = []
         for word in ["github pull", "notion docs", "wikipedia"] {
+          w.makeFirstResponder(nil)
+          await E2EInput.settle(0.05)
           let t0 = e2eNowNs()
           await E2EInput.press(.space, in: w)
           if await ctx.poll(timeout: 3, interval: 0.001, { c.e2eIsCommandBarOpen }) { open.append(Double(e2eNowNs() - t0) / 1e6) } else { continue }
