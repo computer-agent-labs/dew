@@ -679,6 +679,22 @@ extension E2EContext {
     return d.e2eSidebarRowFrame(tabID: id)
   }
 
+  /// A control tagged `.e2eFrame(id)`, once on screen and — inside a scroll view — scrolled fully into sight with the
+  /// wheel like a user (e.g. Preferences › Advanced rows below the fold). Returns its visible frame.
+  func visibleControl(_ id: String, in w: NSWindow, _ what: String, timeout: TimeInterval = 3) async throws -> NSRect {
+    try await waitUntil("\(what) on screen", timeout: timeout) { E2EViewFrames.frame(id, in: w) != nil }
+    for _ in 0..<15 {
+      guard let full = E2EViewFrames.frame(id, in: w) else { break }
+      if let visible = E2EViewFrames.visibleFrame(id, in: w), visible.height >= full.height - 1 { return visible }
+      guard let viewport = E2EViewFrames.scrollViewport(id, in: w) else { break }
+      // Window coordinates: below the viewport = smaller y; negative wheel deltas scroll further down.
+      let dy = full.minY < viewport.minY ? -(viewport.minY - full.minY + 12) : (full.maxY - viewport.maxY + 12)
+      E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+      await sleep(0.15)
+    }
+    return try unwrap(E2EViewFrames.visibleFrame(id, in: w), "\(what) in sight")
+  }
+
   func clickRow(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) async throws {
     try await env.ensureForeground(w)
     let f = try unwrap(await rowFrame(d, id), "row frame for \(name(d, id))")

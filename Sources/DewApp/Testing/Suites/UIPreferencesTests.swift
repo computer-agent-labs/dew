@@ -3,6 +3,10 @@ import DewCore
 
 /// Preferences: the Preferences modal's rows change what they say. Clicks
 /// the real switches, then checks the effect in the app and in a Chromium page. Every preference is restored.
+///
+/// Controls are found through `E2EViewFrames` (`.e2eFrame`, set by the Preferences views): SwiftUI builds no
+/// accessibility elements without an assistive client, so the accessibility walk found none. Advanced opens at the top
+/// of its scroll view, with "Preview URL" and "Third-party cookies" below the fold: they are scrolled into sight first.
 extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
@@ -33,9 +37,7 @@ extension UISuites {
       // Open Preferences › Advanced and click the "Preview URL" switch.
       env.modals.present(.accountPreferences(.advanced))
       @MainActor func clickToggle(_ title: String) async throws {
-        let id = "preferences.toggle.\(title)"
-        try await ctx.waitUntil("\(title) switch on screen", timeout: 3) { E2EAccessibility.frame(of: id, in: w) != nil }
-        let f = try ctx.unwrap(E2EAccessibility.frame(of: id, in: w), "\(title) switch")
+        let f = try await ctx.visibleControl("preferences.toggle.\(title)", in: w, "\(title) switch")
         await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
       }
       try await clickToggle("Preview URL")
@@ -49,7 +51,7 @@ extension UISuites {
       try await ctx.waitUntil("top bar always shown again", timeout: 2) { !app.layout.autoHideTopBar }
 
       // Close with the red button, hover a link: the pill names where it goes.
-      let close = try ctx.unwrap(E2EAccessibility.frame(of: "preferences.close", in: w), "close button")
+      let close = try await ctx.visibleControl("preferences.close", in: w, "close button")
       await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
       try await ctx.waitUntil("Preferences closed", timeout: 2) { env.modals.modal == nil }
       let center = try await browser.evaluateJavaScript(
@@ -59,9 +61,9 @@ extension UISuites {
       let x = (json["x"] ?? 0) * zoom, y = (json["y"] ?? 0) * zoom
       let view = browser.view
       let point = view.convert(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y), to: nil)
-      await E2EInput.move(to: point, in: w)
+      await E2EInput.hover(to: point, in: w)
       try await ctx.waitUntil("the hovered link reaches the tab", timeout: 3) { tab.liveState.hoveredLinkURL?.path == "/nav/b.html" }
-      try await ctx.waitUntil("the link pill shows", timeout: 2) { E2EAccessibility.frame(of: "page.linkPreview", in: w) != nil }
+      try await ctx.waitUntil("the link pill shows", timeout: 2) { E2EViewFrames.frame("page.linkPreview", in: w) != nil }
       ctx.capture(w, "preferences-link-preview")
 
       // Notifications › Never: Chromium denies notifications to every site, and the page drops the ones it creates.
@@ -95,9 +97,7 @@ extension UISuites {
         app.setBoolPreference(.allowThirdPartyCookies, saved)
       }
       env.modals.present(.accountPreferences(.advanced))
-      let id = "preferences.toggle.Third-party cookies"
-      try await ctx.waitUntil("Third-party cookies switch on screen", timeout: 3) { E2EAccessibility.frame(of: id, in: w) != nil }
-      let f = try ctx.unwrap(E2EAccessibility.frame(of: id, in: w), "switch")
+      let f = try await ctx.visibleControl("preferences.toggle.Third-party cookies", in: w, "Third-party cookies switch")
       await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
       try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowThirdPartyCookies != saved }
       try await ctx.waitUntil("\"Preferences changed\" shows", timeout: 2) {

@@ -46,6 +46,7 @@ public struct SettingsPage<Content: View>: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .settingsBottomFade()
+    .e2eFrame(id.map { "preferences.\($0).list" } ?? "preferences.page")
     .frame(height: SettingsMetrics.pageHeight)
   }
 }
@@ -225,6 +226,7 @@ public struct SettingsToggle: View {
         .labelsHidden()
         .accessibilityLabel(title)
         .accessibilityIdentifier("preferences.toggle.\(id ?? title)")
+        .e2eFrame("preferences.toggle.\(id ?? title)")
     }
   }
 }
@@ -299,6 +301,7 @@ public struct SettingsLinkRow: View {
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }
     .accessibilityIdentifier("preferences.link.\(id ?? title)")
+    .e2eFrame("preferences.link.\(id ?? title)")
   }
 }
 
@@ -322,5 +325,6 @@ public struct SettingsButton: View {
       .buttonStyle(.simple(prominent ? CommandTheme(palette).accent : .secondary, slim: true))
       .fixedSize()
       .accessibilityIdentifier(id.map { "preferences.button.\($0)" } ?? "preferences.button.\(title)")
+      .e2eFrame(id.map { "preferences.button.\($0)" } ?? "preferences.button.\(title)")
   }
 }

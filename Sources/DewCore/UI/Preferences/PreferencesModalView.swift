@@ -86,6 +86,7 @@ public struct PreferencesModalView: View {
     .smoothCornerRadius(8)
     .cmdHover { hovered = $0 ? category : nil }
     .accessibilityIdentifier("preferences.category.\(category.name)")
+    .e2eFrame("preferences.category.\(category.name)")
   }
 
   /// Passwords and Profiles come from the app; a build (or test) without them has no tab for them.

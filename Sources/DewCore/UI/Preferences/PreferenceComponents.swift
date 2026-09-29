@@ -82,6 +82,7 @@ public struct PrefToggleRow: View {
         .scaleEffect(0.8, anchor: .trailing)
         .disabled(disabled)
         .accessibilityIdentifier("preferences.toggle.\(title)")
+        .e2eFrame("preferences.toggle.\(title)")
     }
   }
 }
@@ -287,6 +288,7 @@ public struct PrefCloseButton: View {
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }
     .accessibilityIdentifier("preferences.close")
+    .e2eFrame("preferences.close")
   }
 }
 

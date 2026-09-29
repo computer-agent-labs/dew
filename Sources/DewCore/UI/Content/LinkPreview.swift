@@ -117,6 +117,7 @@ public struct LinkPreviewBubble: View {
       .shadow(color: Color.heavyShadow.opacity(0.2), radius: 15, x: 0, y: 8)
       .shadow(color: Color.heavyShadow.opacity(0.42), radius: 3, x: 0, y: 0)
       .padding(6)
+      .e2eFrame("page.linkPreview")
       .frame(maxWidth: 350, alignment: .leading)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)

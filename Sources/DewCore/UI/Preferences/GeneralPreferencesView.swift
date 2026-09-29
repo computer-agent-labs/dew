@@ -97,6 +97,7 @@ struct ThemePickerRow: View {
           .cmdHover { hovered = $0 ? scheme : nil }
           .accessibilityLabel("\(scheme.title) theme")
           .accessibilityIdentifier("preferences.theme.\(scheme.rawValue)")
+          .e2eFrame("preferences.theme.\(scheme.rawValue)")
         }
       }
     }

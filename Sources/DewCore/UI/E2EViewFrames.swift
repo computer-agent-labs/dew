@@ -6,9 +6,13 @@ import SwiftUI
 /// Views tag themselves with `.e2eFrame("id")`. Only under `--e2e` does that install a background `NSView` (it takes
 /// no clicks and doesn't affect layout); the view's window frame is read when a test asks. Several live views may
 /// carry one id (e.g. a row rendered twice during an animation): the one in the requested window, on screen, wins.
+///
+/// In DewCore so the views that live here (Preferences, the link pill, …) can be tagged too. The accessibility tree
+/// is no substitute: SwiftUI builds its accessibility elements for assistive clients only, and a walk of the window's
+/// accessibility children finds none of the identifiers.
 @MainActor
-enum E2EViewFrames {
-  static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
+public enum E2EViewFrames {
+  public static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
 
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var views: [String: [Weak]] = [:]
@@ -24,7 +28,7 @@ enum E2EViewFrames {
   }
 
   /// Frame of the tagged view in `window` coordinates; nil when it isn't in that window, hidden or zero-sized.
-  static func frame(_ id: String, in window: NSWindow) -> NSRect? {
+  public static func frame(_ id: String, in window: NSWindow) -> NSRect? {
     for entry in (views[id] ?? []).reversed() {
       guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
       let rect = view.convert(view.bounds, to: nil)
@@ -33,8 +37,30 @@ enum E2EViewFrames {
     return nil
   }
 
+  /// The part of the tagged view that isn't clipped away by a scroll view (or any ancestor), in `window` coordinates;
+  /// nil when none of it is visible. Use it before clicking a control inside a scroll view.
+  public static func visibleFrame(_ id: String, in window: NSWindow) -> NSRect? {
+    for entry in (views[id] ?? []).reversed() {
+      guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+      let visible = view.visibleRect
+      guard visible.width > 0, visible.height > 0 else { continue }
+      return view.convert(visible, to: nil)
+    }
+    return nil
+  }
+
+  /// Window frame of the visible part of the scroll view the tagged view is in (nil when it isn't in one): where a
+  /// test turns the wheel to bring the view into sight.
+  public static func scrollViewport(_ id: String, in window: NSWindow) -> NSRect? {
+    for entry in (views[id] ?? []).reversed() {
+      guard let view = entry.view, view.window === window, let scroll = view.enclosingScrollView else { continue }
+      return scroll.convert(scroll.visibleRect, to: nil)
+    }
+    return nil
+  }
+
   /// Ids currently tagged in `window` with the given prefix (diagnostics).
-  static func ids(prefix: String, in window: NSWindow) -> [String] {
+  public static func ids(prefix: String, in window: NSWindow) -> [String] {
     views.keys.filter { $0.hasPrefix(prefix) && frame($0, in: window) != nil }.sorted()
   }
 }
@@ -66,7 +92,7 @@ private struct E2EFrameProbe: NSViewRepresentable {
 extension View {
   /// E2E only (`--e2e`): records where this view is, under `id` (`E2EViewFrames.frame(_:in:)`). No-op otherwise.
   @ViewBuilder
-  func e2eFrame(_ id: String) -> some View {
+  public func e2eFrame(_ id: String) -> some View {
     if E2EViewFrames.enabled {
       background(E2EFrameProbe(id: id).allowsHitTesting(false))
     } else {
