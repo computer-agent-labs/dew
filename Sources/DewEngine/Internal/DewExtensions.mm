@@ -569,7 +569,9 @@ NSString* DewLoadUnpackedScript(NSString* path) {
     NSString* path = [e.popupPath hasPrefix:@"/"] ? [e.popupPath substringFromIndex:1] : e.popupPath;
     NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/%@", identifier, path]];
     // The popup runs in the tab's profile: a workspace with separate cookies has its own copy of the extension
-    // (installed by the extension sync) with its own state and login.
+    // (installed by the extension sync) with its own state and login. A private page's popup runs in the shared
+    // profile, as Chrome runs a ("spanning") extension's pages for an incognito window: the extension is allowed in
+    // incognito, so its APIs see the private page (the shim's "current window" is that page's window).
     DewProfileKind kind = tab.profileKind == DewProfileKindIsolated ? DewProfileKindIsolated : DewProfileKindShared;
     NSString* profileID = kind == DewProfileKindIsolated ? tab.profileIdentifier : nil;
     DewBrowser* popup = [[DewBrowser alloc] initWithEngine:s

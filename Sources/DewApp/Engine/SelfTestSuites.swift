@@ -2904,8 +2904,15 @@ extension SelfTestRunner {
     let d = DewEngineBootstrap.diagnostics(engine)
     check("incognito-contexts-released", released,
           "contexts=\(incognitoContextCount()) baseline=\(baseline) created=\(d["incognitoContextsCreated"] ?? "?") released=\(d["incognitoContextsReleased"] ?? "?")")
+    let tAgain = Date()
     let again = harness.newTab(url: fixture("basic.html?inc=again"), profile: .incognito(id: idA))
     _ = await waitLoaded(again.handle)
+    metrics["profiles.incognitoPageLoadMs"] = Date().timeIntervalSince(tAgain) * 1000  // includes creating its OTR profile
+    let tShared = Date()
+    let sharedAgain = harness.newTab(url: fixture("basic.html?inc=shared-again"))
+    _ = await waitLoaded(sharedAgain.handle)
+    metrics["profiles.sharedPageLoadMs"] = Date().timeIntervalSince(tShared) * 1000
+    sharedAgain.handle.close(force: true)
     let againCookie = await documentCookie(again.handle)
     check("incognito-reopened-page-starts-empty", again.handle.state.title == "Basic fixture" && !againCookie.contains(cookie),
           "title=\(again.handle.state.title) cookie=\(againCookie)")
