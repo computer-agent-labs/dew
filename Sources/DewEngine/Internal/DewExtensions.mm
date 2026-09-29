@@ -24,7 +24,7 @@ static BOOL g_managerReady = NO;
 // Chrome style unless DEW_ENGINE_MANAGER_ALLOY=1 (then falls back after ~4.5 s if the APIs are missing).
 BOOL DewInternalBrowsersUseAlloy = NO;
 static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
-// Extensions whose "Allow in Incognito" the engine turned on (or tried to) this session: tried once each.
+// Installed extensions whose "Allow in Incognito" the engine turned on (or tried to): tried once per install.
 static NSMutableSet<NSString*>* g_incognitoRequested = nil;
 static BOOL g_incognitoUpdating = NO;
 
@@ -300,6 +300,14 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   if (!g_incognitoRequested) {
     g_incognitoRequested = [NSMutableSet set];
   }
+  // Tried once per install: an extension uninstalled and installed again (a new install: not allowed) is tried again.
+  NSMutableSet<NSString*>* installed = [NSMutableSet set];
+  for (NSDictionary* i in items) {
+    if ([i[@"id"] isKindOfClass:NSString.class]) {
+      [installed addObject:i[@"id"]];
+    }
+  }
+  [g_incognitoRequested intersectSet:installed];
   NSMutableArray<NSString*>* ids = [NSMutableArray array];
   NSMutableArray<NSString*>* enabled = [NSMutableArray array];
   for (NSDictionary* i in items) {
