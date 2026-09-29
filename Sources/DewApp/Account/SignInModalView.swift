@@ -42,6 +42,7 @@ struct SignInModalView: View {
     .onDisappear {
       providers.cancel()
       if case .failed = account?.signInStep { account?.resetSignIn() }
+      if case .confirmLink = account?.signInStep { account?.resetSignIn() }
     }
     .e2eFrame("signin.modal")
   }
@@ -50,6 +51,7 @@ struct SignInModalView: View {
   private func content(_ account: DewAccount) -> some View {
     switch account.signInStep {
     case .waitingForCode(let email): waiting(account, email: email)
+    case .confirmLink(let email, _): confirmLink(account, email: email)
     case .askForName: askForName(account)
     default:
       if account.isSignedIn, let profile = account.profile { signedIn(profile) } else { welcome(account) }
@@ -191,6 +193,39 @@ struct SignInModalView: View {
   }
 
   private var codeComplete: Bool { code.filter(\.isNumber).count == 6 }
+
+  // MARK: A link from a page or another app
+
+  private func confirmLink(_ account: DewAccount, email: String) -> some View {
+    VStack(spacing: 14) {
+      Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 40)).foregroundColor(theme.accent)
+      Text("Sign in to Dew?").font(.title3).fontWeight(.semibold)
+      Group {
+        if account.isSignedIn, let current = account.profile?.email, current.lowercased() != email.lowercased() {
+          Text("A sign-in link for **\(email)** was opened. You're signed in as \(current); continuing switches accounts.")
+        } else {
+          Text("A sign-in link for **\(email)** was opened. Only continue if you asked for this link.")
+        }
+      }
+      .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      Button {
+        Task { if await account.confirmPendingLink() { finishSignIn() } }
+      } label: {
+        Text("Sign in as \(email)").lineLimit(1).frame(maxWidth: .infinity)
+      }
+      .buttonStyle(ActionButtonStyle(.mainAction))
+      .keyboardShortcut(.defaultAction)
+      .e2eFrame("signin.confirmLink")
+      Button("Cancel") {
+        account.resetSignIn()
+        if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismiss() }
+      }
+      .buttonStyle(ActionButtonStyle(.cancelAction))
+      .keyboardShortcut(.cancelAction)
+      .e2eFrame("signin.cancelLink")
+    }
+    .padding(30)
+  }
 
   // MARK: New account
 

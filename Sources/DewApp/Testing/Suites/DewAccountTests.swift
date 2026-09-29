@@ -42,12 +42,52 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(url.path.hasSuffix("/auth/link") && (url.fragment?.count ?? 0) > 20, "the link carries its token in the fragment", url.path)
         let link = try ctx.unwrap(DewMagicLink.parse(url, apiBase: backend.config.apiBase), "the app recognises its link")
         let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "tab with the link")
+        try await ctx.waitUntil("the modal asks before signing in", timeout: 10) {
+          backend.account.signInStep == .confirmLink(email: "link@example.com", link: link)
+        }
+        ctx.expect(!backend.account.isSignedIn, "a page never signs in by itself")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        ctx.expect(env.modals.modal == .signIn, "the sign-in modal shows the question")
+        let info = try await E2EDew.requests(ctx, path: "/v1/auth/email/link-info")
+        ctx.expectEqual(info.count, 1, "the server said whose link it is (without using it up)")
+        ctx.expect(try await E2EDew.requests(ctx, path: "/v1/auth/email/verify").isEmpty, "not used before the user confirms")
+        try await ctx.waitUntil("confirmed", timeout: 5) { await backend.account.confirmPendingLink() }
         try await ctx.waitUntil("signed in from the link", timeout: 10) { backend.account.isSignedIn }
+        env.modals.dismiss()
         ctx.expectEqual(backend.account.profile?.email, "link@example.com", "signed in as the link's account")
         let verify = try await E2EDew.requests(ctx, path: "/v1/auth/email/verify")
         ctx.expect(verify.contains { ($0["bodyExcerpt"].string ?? "").contains(link.token) }, "POST /v1/auth/email/verify with the link's token")
         ctx.expect(try await E2EDew.requests(ctx, path: "/auth/link").isEmpty, "the link's page was never requested (navigation cancelled)")
         try await ctx.waitUntil("the page that only held the link was closed", timeout: 3) { tab.workspace == nil || tab.liveState.pendingDeletion }
+        backend.account.logOut()
+      }
+
+      s.test("a page's hidden dew:// iframe can't sign in or switch accounts by itself", requires: [.fixtures, .shellDriver]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        try await E2EDew.signIn(ctx, email: "victim@example.com", name: "Victim")
+        try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": "attacker@example.com", "name": "Attacker"])
+        await backend.account.signIn(email: "attacker@example.com")   // the attacker mails themself a link
+        let link = try await E2EDew.mock(ctx, "GET", "/__mock/magic-link?email=attacker@example.com")
+        let deep = try ctx.unwrap(link["deepLink"].string, "attacker's deep link")
+        backend.account.resetSignIn()
+        let page = try ctx.fixture("/status/200")
+        let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: page, switchToTab: true), "a page")
+        try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+        let browser = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+        _ = try await browser.evaluateJavaScript(
+          "(() => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = '\(deep)'; document.body.appendChild(f); return true; })()")
+        try await ctx.waitUntil("the link was checked and a question is shown", timeout: 10) {
+          if case .confirmLink(let email, _) = backend.account.signInStep { return email == "attacker@example.com" } else { return false }
+        }
+        await ctx.sleep(0.5)
+        ctx.expectEqual(backend.account.profile?.email, "victim@example.com", "still signed in as the user")
+        ctx.capture(try ctx.unwrap(app.mainWindow, "window"), "signin-confirm-link")
+        backend.account.resetSignIn()
+        env.modals.dismiss()
+        app.actions.removeTab(tab, canUndo: false)
         backend.account.logOut()
       }
 

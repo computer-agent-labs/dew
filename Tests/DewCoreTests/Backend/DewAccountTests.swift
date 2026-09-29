@@ -95,6 +95,38 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(a.signInStep, .idle, "and doesn't show an error")
   }
 
+  func testLinksFromPagesAreConfirmedFirst() async {
+    serve()
+    let store = MemoryDewTokenStore()
+    let a = account(store: store)
+    let link = DewMagicLink(token: "PAGE-LINK")
+    let signedIn = await a.completeMagicLink(link, confirm: true)
+    XCTAssertFalse(signedIn)
+    XCTAssertEqual(a.signInStep, .confirmLink(email: "ann@x.com", link: link))
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/link-info").first?.jsonBody as? [String: String], ["linkToken": "PAGE-LINK"])
+    XCTAssertTrue(transport.requests("POST", "/v1/auth/email/verify").isEmpty, "the link isn't used before the user confirms")
+    XCTAssertFalse(a.isSignedIn)
+    XCTAssertNil(store.load())
+    let other = DewMagicLink(token: "PAGE-LINK-OTHER")
+    await a.completeMagicLink(other, confirm: true)
+    XCTAssertEqual(a.signInStep, .confirmLink(email: "ann@x.com", link: link), "one question at a time")
+    a.resetSignIn()
+    XCTAssertEqual(a.signInStep, .idle, "Cancel drops the pending link")
+    await a.completeMagicLink(other, confirm: true)
+    XCTAssertEqual(a.signInStep, .idle, "no new question for a minute after the user declined one")
+    let pastedOK = await a.completeMagicLink(DewMagicLink(token: "PASTED"))
+    XCTAssertTrue(pastedOK, "a link the user pasted still signs in")
+    a.logOut()
+
+    let a2 = account(store: store)
+    await a2.completeMagicLink(DewMagicLink(token: "PAGE-LINK-2"), confirm: true)
+    let confirmed = await a2.confirmPendingLink()
+    XCTAssertTrue(confirmed)
+    XCTAssertTrue(a2.isSignedIn)
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/verify").last?.jsonBody as? [String: String], ["linkToken": "PAGE-LINK-2"])
+    XCTAssertEqual(store.load(), "dew_session")
+  }
+
   func testAUsedLinkSaysSo() async {
     serve()
     transport.set("POST", "/v1/auth/email/verify", .json(["error": ["code": "invalid_code", "message": "x"]], status: 401))

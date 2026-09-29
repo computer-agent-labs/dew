@@ -81,18 +81,16 @@ extension AppDelegate {
     backend.start()
   }
 
-  /// A Dew sign-in link (clicked in a page, opened by another app, pasted or dropped): signs in with it and shows
-  /// the progress in the sign-in modal. True when `url` was one.
+  /// A Dew sign-in link (clicked in a page, opened by another app): checked with the backend, then the sign-in
+  /// modal asks "Sign in as <email>?" — a page or app never signs in (or switches accounts) by itself. True when `url`
+  /// was one.
   @discardableResult
   func handleDewURL(_ url: URL) -> Bool {
     guard let backend = appState?.backend, let link = DewMagicLink.parse(url, apiBase: backend.config.apiBase) else { return false }
     let env = commandSystem?.env
     env?.modals.present(.signIn)
-    Task { @MainActor in
-      guard await backend.account.completeMagicLink(link) else { return }
-      if env?.modals.modal == .signIn { env?.modals.dismiss() }
-      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
-    }
+    Task { @MainActor in await backend.account.completeMagicLink(link, confirm: true) }
     return true
   }
+
 }
