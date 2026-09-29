@@ -66,6 +66,8 @@ public final class TabRuntime {
   /// Called before every navigation with the navigating page's tab (nil for browsers without one); returning true cancels
   /// it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
+  /// App items in pages' context menus, per feature (`PageContextMenu.swift`).
+  public var contextMenuProviders: [String: PageContextMenuProvider] = [:]
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
   /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
@@ -718,6 +720,14 @@ public final class TabRuntime {
       runtime?.host?.handleKeyEvent(event, from: runtime?.tab(for: browser), isPreDispatch: isPreDispatch) ?? false
     }
     func browser(_ browser: any BrowserHandle, didChangeFocus focused: Bool) { runtime?.focusChanged(browser, focused) }
+    func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
+      guard let runtime, let tab = runtime.tab(for: browser) else { return [] }
+      return runtime.contextMenuActions(for: tab, context: context)
+    }
+    func browser(_ browser: any BrowserHandle, didSelectContextMenuAction id: String, context: ContextMenuContext) {
+      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      runtime.performContextMenuAction(id, tab: tab, context: context)
+    }
 
     /// Preferences › Advanced "File download location".
     func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? {

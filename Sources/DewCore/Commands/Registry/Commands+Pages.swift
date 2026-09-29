@@ -17,6 +17,14 @@ extension Commands {
         inv.context.performAIAction(.toggleAssistant, tabID: inv.context.activeTabID)
       },
 
+      // ⌥A: first press records, the second asks the transcript.
+      CommandDefinition(.toggleRecordingForAssistant, row: { _ in
+        CommandRow(title: "Ask Dew (using voice)", subtitle: "Q&A about the current page", icon: .custom("dew.sparkle.filled"), newFeature: true,
+                   category: .pages, keywords: "chat faq help ai gpt answer voice record", priority: .high)
+      }) { inv in
+        inv.context.performAIAction(.toggleVoiceRecording, tabID: inv.context.activeTabID)
+      },
+
       CommandDefinition(.translatePage, row: { env in
         CommandRow(title: "Translate page", subtitle: "to \(env.context.preferredLanguage)", icon: .symbol("character.bubble.fill"),
                    category: .pages, keywords: "language ai gpt translation", priority: .high)

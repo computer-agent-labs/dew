@@ -234,12 +234,18 @@ struct TopBarRightButtons: View {
         .buttonStyle(TopBarButtonStyle())
         .topBarToolTip([TopBarToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? ["command", "escape"] : TopBarShortcut.focusMode)])
         .accessibilityIdentifier("topbar.focusMode")
-        Button {} label: {
-          DewImage.symbol(.dewAgent).foregroundColor(.secondary)
+        // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
+        let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
+        let rewording = app.currentWorkspace?.primaryTab?.liveState.isDewAgentRewording == true
+        Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
+          DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
+            .pulsing(rewording, intensity: .strong)
+            .foregroundColor(dewAgentActive || rewording ? .dewAgent : .secondary)
         }
         .buttonStyle(TopBarButtonStyle())
-        .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant)])
-        .disabled(true)
+        .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant), TopBarToolTip("Reword page/selection")])
+        .accessibilityIdentifier("topbar.dewAgent")
+        .e2eFrame("topbar.dewAgent")
       }
       .fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 0) {
