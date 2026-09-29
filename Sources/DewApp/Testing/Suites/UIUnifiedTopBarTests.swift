@@ -49,5 +49,76 @@ extension UISuites {
                    "frame \(frame.dominant), band \(band.dominant)")
       }
     }
+
+    // Found (2026-09-29): after the first navigation there was no back button, and a page with both a previous
+    // and a next page showed only one of them.
+    s.test("top bar: back after the first navigation; back and forward together in the middle of the history",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "History", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      @MainActor func buttons() -> (back: NSRect?, forward: NSRect?) {
+        (E2EViewFrames.frame("topbar.back", in: w), E2EViewFrames.frame("topbar.forward", in: w))
+      }
+      @MainActor func describe(_ b: (back: NSRect?, forward: NSRect?)) -> String {
+        "back \(b.back.map(NSStringFromRect) ?? "none"), forward \(b.forward.map(NSStringFromRect) ?? "none"); state back=\(tab.liveState.canGoBack) forward=\(tab.liveState.canGoForward)"
+      }
+      ctx.expect(buttons().back == nil && buttons().forward == nil, "a fresh page: no back / forward", describe(buttons()))
+
+      // Same-document navigations (pushState, as GitHub / YouTube / Linear do) and their history.back() never load, so
+      // Chromium's loading-state callback (where back / forward used to come from) doesn't run.
+      _ = try await browser.evaluateJavaScript("history.pushState({}, '', '/theme/red.html?step=2')")
+      try await ctx.waitUntil("back shows after a same-document navigation", timeout: 3) {
+        tab.liveState.canGoBack && buttons().back != nil
+      }
+      ctx.log("after pushState: \(describe(buttons()))")
+      ctx.expect(buttons().forward == nil, "no forward after pushState", describe(buttons()))
+      _ = try await browser.evaluateJavaScript("history.back()")
+      try await ctx.waitUntil("forward alone after a same-document back", timeout: 3) {
+        !tab.liveState.canGoBack && tab.liveState.canGoForward && buttons().back == nil && buttons().forward != nil
+      }
+      ctx.log("after history.back(): \(describe(buttons()))")
+
+      // Real pages are usually still loading when the next page commits (and a slow one keeps loading after it). Chromium
+      // reports back / forward only when loading starts or stops, so they used to lag until the load finished. The
+      // streaming page commits at once and loads for 4 s (no-store: going back reloads it rather than using the cache).
+      let slow = try ctx.fixture("/slow-body", ["ms": "4000", "chunks": "8"])
+      browser.load(slow)
+      try await ctx.waitUntil("back alone shows while the first navigation's page is still loading", timeout: 2) {
+        tab.liveState.isLoading && browser.state.url?.path == "/slow-body" && tab.liveState.canGoBack && !tab.liveState.canGoForward
+          && buttons().back != nil && buttons().forward == nil
+      }
+      ctx.log("first navigation, page still loading: \(describe(buttons()))")
+      ctx.expect((buttons().back?.width ?? 0) >= 20, "back is full size", describe(buttons()))
+      ctx.capture(w, "back-only")
+      try await ctx.waitUntil("the streaming page finished", timeout: 10) { !tab.liveState.isLoading }
+
+      // Back to it: Chromium restores it from the back-forward cache (no load at all) …
+      try await ctx.loadFixture(browser, "/theme/blue.html")
+      browser.goBack()
+      try await ctx.waitUntil("back and forward both show on a page restored from the back-forward cache", timeout: 2) {
+        browser.state.url?.path == "/slow-body" && tab.liveState.canGoBack && tab.liveState.canGoForward
+          && buttons().back != nil && buttons().forward != nil
+      }
+      ctx.log("back to a cached page (\(tab.liveState.isLoading ? "loading" : "not loading")): \(describe(buttons()))")
+      await ctx.sleep(0.4)  // the buttons scale in
+      let both = buttons()
+      ctx.capture(w, "back-and-forward")
+      let back = try ctx.unwrap(both.back, "back"), forward = try ctx.unwrap(both.forward, "forward")
+      ctx.expect(back.width >= 20 && forward.width >= 20, "both full size", describe(both))
+      ctx.expect(back.maxX <= forward.minX + 1, "side by side, back first", describe(both))
+
+      // A new page opened from the middle of the history drops forward as soon as it commits, not when it has loaded.
+      browser.load(try ctx.fixture("/slow-body", ["ms": "4000", "chunks": "8", "n": "2"]))
+      try await ctx.waitUntil("forward goes as soon as a new page commits in the middle of the history", timeout: 2) {
+        tab.liveState.isLoading && browser.state.url?.query?.contains("n=2") == true && tab.liveState.canGoBack
+          && !tab.liveState.canGoForward && buttons().back != nil && buttons().forward == nil
+      }
+      ctx.log("new page from the middle, still loading: \(describe(buttons()))")
+    }
   }
 }

@@ -1893,6 +1893,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     f |= DewStateFieldFavicon;
     [self.delegate browser:self didUpdateFavicon:nil];
   }
+  f |= [self refreshHistoryState];
   [self notify:f];
 }
 
@@ -1977,6 +1978,47 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self notify:DewStateFieldLoading];
 }
 
+// Back / forward from the navigation controller's live position: the current entry (the pending one during a history
+// navigation, as Chrome's own toolbar shows it) against the entry count. CEF's canGoBack / canGoForward
+// (OnLoadingStateChange, CefBrowserHost::CanGoBack) are recomputed only when loading starts or stops, so a page that
+// committed while a load was going on — real pages usually still are when the next one commits, and a slow page keeps
+// loading after it — left them stale until the load finished (no back after the first navigation; back or forward,
+// never both). Called at every loading change, address change and commit. Returns DewStateFieldNavigation if they
+// changed.
+- (DewStateFields)refreshHistoryState {
+  if (!_cefBrowser || _closed) {
+    return 0;
+  }
+  class Visitor : public CefNavigationEntryVisitor {
+   public:
+    bool Visit(CefRefPtr<CefNavigationEntry>, bool current, int index, int total) override {
+      if (!current) {
+        return true;
+      }
+      index_ = index;
+      total_ = total;
+      return false;
+    }
+    int index_ = -1, total_ = 0;
+
+   private:
+    IMPLEMENT_REFCOUNTING(Visitor);
+  };
+  // Synchronous: DewBrowser runs on the main thread, CEF's UI thread. No entries yet: nothing to change.
+  CefRefPtr<Visitor> visitor = new Visitor();
+  _cefBrowser->GetHost()->GetNavigationEntries(visitor, false);
+  if (visitor->index_ < 0) {
+    return 0;
+  }
+  const BOOL back = visitor->index_ > 0, forward = visitor->index_ < visitor->total_ - 1;
+  if (_canGoBack == back && _canGoForward == forward) {
+    return 0;
+  }
+  _canGoBack = back;
+  _canGoForward = forward;
+  return DewStateFieldNavigation;
+}
+
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward {
   DewStateFields f = 0;
   if (_isLoading != loading) {
@@ -1997,6 +2039,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     _canGoForward = forward;
     f |= DewStateFieldNavigation;
   }
+  f |= [self refreshHistoryState];
   if (loading && _isCrashed) {
     _isCrashed = NO;
     f |= DewStateFieldCrash;
@@ -2009,6 +2052,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 - (void)onLoadStartMainFrame {
   _editableFrames.clear();
   _contentMIMEType = nil;
+  if (DewStateFields history = [self refreshHistoryState]) {
+    [self notify:history];  // the new page committed: its place in the history
+  }
   if (_isEditableFocused) {
     _isEditableFocused = NO;
     [self notify:DewStateFieldFocus];

@@ -267,6 +267,7 @@ struct BackForwardButtons: View {
                            reversed: side, externalHover: hoverBack)
             .transition(.scale.combined(with: .opacity))
             .accessibilityIdentifier("topbar.back")
+            .e2eFrame("topbar.back")
         }
         if canForward {
           Image(systemName: "chevron.left")
@@ -278,6 +279,7 @@ struct BackForwardButtons: View {
                            reversed: side, externalHover: hoverForward)
             .transition(.scale.combined(with: .opacity))
             .accessibilityIdentifier("topbar.forward")
+            .e2eFrame("topbar.forward")
         }
       }
       .frame(height: 30)
