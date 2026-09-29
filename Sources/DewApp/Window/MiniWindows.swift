@@ -183,7 +183,7 @@ struct MiniWindowRootView: View {
             .frame(width: proxy.size.width, height: 35)
         }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size),
-                        cornerRadius: fullscreen ? 0 : 8, isMiniWindow: true)
+                        cornerRadius: fullscreen ? 0 : 8, isMiniWindow: true, browserGeneration: tab.liveState.browserGeneration)
           .frame(width: cardFrame.width, height: cardFrame.height)
           .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
           .withElevation(fullscreen ? .base : .low)

@@ -457,10 +457,12 @@ extension AppState: CommandContext {
     }
   }
 
+  /// The persistent profile whose data a workspace's row lists: its own (separate cookies). Shared-profile workspaces
+  /// list nothing of their own, private ones nothing at all (each page's context goes away with the page).
   private func websiteDataProfile(_ workspaceID: UUID?) -> ProfileKind? {
     guard let workspaceID else { return .shared }
     guard let workspace = library.workspacesArray.first(where: { $0.id == workspaceID }), workspace.hasOwnDataStore else { return nil }
-    return workspace.profileKind
+    return workspace.persistentProfile
   }
 
   func clearHistory() {
@@ -555,7 +557,7 @@ extension AppState: CommandContext {
     case .image(_, let fallback), .favicon(_, let fallback): iconName = fallback
     }
     return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
-                            isPrivate: ws.isPrivate, closesWhenEmpty: ws.closesWhenEmpty,
+                            isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
                             archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed, isQuick: ws.isQuick)
   }
 

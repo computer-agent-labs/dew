@@ -144,11 +144,18 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var shouldHide: Bool { canHide && tabs.isEmpty }
   public var isHidden: Bool { shouldHide && library?.currentWorkspace !== self }
 
-  /// Chromium profile for this workspace's pages.
-  public var profileKind: ProfileKind {
-    if isPrivate { return .incognito }
-    if separateCookies { return .isolated(id: id.uuidString) }
-    return .shared
+  /// Chromium profile for a page of this workspace: private → an off-the-record context of the page's own;
+  /// separate cookies → the workspace's own persistent profile, kept while the setting is off; otherwise the
+  /// shared profile.
+  public func profileKind(forPage tabID: UUID) -> ProfileKind {
+    persistentProfile ?? .incognito(id: tabID.uuidString)
+  }
+
+  /// The workspace's persistent profile: its own (separate cookies) or the shared one; nil when private (nothing is
+  /// kept on disk, every page has its own context).
+  public var persistentProfile: ProfileKind? {
+    if isPrivate { return nil }
+    return separateCookies ? .isolated(id: id.uuidString) : .shared
   }
 
   /// The tab shown in the focused pane.

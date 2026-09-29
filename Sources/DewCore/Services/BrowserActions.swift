@@ -774,15 +774,18 @@ public final class BrowserActions {
     createWorkspace(title: "Private", icon: "✋", isPrivate: true, closesWhenEmpty: true)
   }
 
-  /// Rename / icon / settings; a user edit keeps an incognito workspace that closes when emptied.
+  /// Rename / icon / settings; a user edit keeps an incognito workspace that closes when emptied. A profile change (Separate Profiles /
+  /// Incognito) applies at once: the workspace's open pages move to the new profile.
   public func editWorkspace(_ ws: Workspace, title: String? = nil, icon: String? = nil, iconURL: URL?? = nil,
-                            separateCookies: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
+                            ownProfile: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
+    let profileBefore = ws.persistentProfile
     if let title { ws.title = title }
     if let icon { ws.icon = icon }
     if let iconURL { ws.iconURL = iconURL }
     if let isPrivate { ws.isPrivate = isPrivate }
-    if let separateCookies { ws.separateCookies = !ws.isPrivate && separateCookies }
+    if let ownProfile { ws.separateCookies = !ws.isPrivate && ownProfile }
     if userInitiated { ws.closesWhenEmpty = false }
+    if ws.persistentProfile != profileBefore { fx.workspaceProfileDidChange(ws) }
   }
 
   public func moveWorkspace(_ ws: Workspace, to index: Int) {

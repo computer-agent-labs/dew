@@ -99,6 +99,8 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is locked.
   public var isQuick: Bool
   public var isPrivate: Bool
+  /// Separate Profiles (and not private): the workspace has its own persistent Chromium profile.
+  public var hasOwnProfile: Bool
   /// Incognito, closing once its last page goes (`Workspace.closesWhenEmpty`).
   public var closesWhenEmpty: Bool
   public var archivedAt: Date?
@@ -107,8 +109,10 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var lastAccessed: Date?
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
-              closesWhenEmpty: Bool = false, archivedAt: Date? = nil, tabCount: Int = 0, lastAccessed: Date? = nil, isQuick: Bool = false) {
+              hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,
+              tabCount: Int = 0, lastAccessed: Date? = nil, isQuick: Bool = false) {
     self.id = id; self.title = title; self.icon = icon; self.iconURL = iconURL; self.isSpecial = isSpecial; self.isPrivate = isPrivate
+    self.hasOwnProfile = hasOwnProfile
     self.isQuick = isQuick
     self.closesWhenEmpty = closesWhenEmpty; self.archivedAt = archivedAt; self.tabCount = tabCount; self.lastAccessed = lastAccessed
   }

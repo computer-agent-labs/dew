@@ -119,14 +119,33 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
     XCTAssertTrue(ws.isPrivate)
     XCTAssertTrue(ws.closesWhenEmpty)
     XCTAssertTrue(library.workspacesArray.contains(ws))
-    XCTAssertEqual(ws.profileKind, .incognito)
+    XCTAssertNil(ws.persistentProfile, "a private workspace keeps nothing")
+    let page = UUID()
+    XCTAssertEqual(ws.profileKind(forPage: page), .incognito(id: page.uuidString), "each private page has its own context")
+    XCTAssertNotEqual(ws.profileKind(forPage: page), ws.profileKind(forPage: UUID()))
+  }
+
+  /// Only an incognito workspace closes when emptied.
+  func testExecute_closesWhenEmptyOnlyWhenPrivate() {
+    XCTAssertFalse(CreateWorkspaceUseCase().execute(request(isPrivate: false, closesWhenEmpty: true)).closesWhenEmpty)
+  }
+
+  /// A new workspace goes after the person's last one, before Dew's own (Quick, then Shared with me).
+  func testExecute_aNewWorkspaceGoesBeforeSharedWithMeAndQuick() {
+    let first = CreateWorkspaceUseCase().execute(request(title: "A"))
+    Fixture.sharedWithMe(in: library).addToTabs(BrowserTab(url: URL(string: "https://shared.example")!, title: "Shared"))
+    library.ensureQuick()
+    let made = CreateWorkspaceUseCase().execute(request(title: "B"))
+    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.quickTitle, "Shared with me"])
+    XCTAssertTrue(library.workspaces.first === first && library.workspaces[1] === made)
   }
 
   func testExecute_separateCookiesIsForcedOffWhenPrivate() {
     XCTAssertFalse(CreateWorkspaceUseCase().execute(request(separateCookies: true, isPrivate: true)).separateCookies)
     let isolated = CreateWorkspaceUseCase().execute(request(separateCookies: true, isPrivate: false))
     XCTAssertTrue(isolated.separateCookies)
-    XCTAssertEqual(isolated.profileKind, .isolated(id: isolated.id.uuidString))
+    XCTAssertEqual(isolated.persistentProfile, .isolated(id: isolated.id.uuidString))
+    XCTAssertEqual(isolated.profileKind(forPage: UUID()), .isolated(id: isolated.id.uuidString), "one profile for the workspace's pages")
     XCTAssertFalse(CreateWorkspaceUseCase().execute(request(separateCookies: false, isPrivate: false)).separateCookies)
   }
 

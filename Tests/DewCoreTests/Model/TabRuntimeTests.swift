@@ -278,4 +278,109 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(suspended.contains(candidates[12].id), "audio exempt")
     XCTAssertFalse(suspended.contains(candidates[13].id), "mini-window exempt")
   }
+  // MARK: Profiles
+
+  func testProfilePerPage_sharedByDefault_separatePerWorkspace_privatePerPage() async {
+    let a = openTab("https://a.com"), b = openTab("https://b.com")
+    XCTAssertEqual(mock(a).profile, .shared)
+    XCTAssertEqual(mock(b).profile, .shared)
+
+    let separate = actions.createWorkspace(title: "S", icon: "s", separateCookies: true, goTo: false)
+    let s1 = actions.createTab(in: separate, url: URL(string: "https://s1.com")!, switchToTab: false)!
+    let s2 = actions.createTab(in: separate, url: URL(string: "https://s2.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: s1); runtime.ensureBrowser(for: s2)
+    XCTAssertEqual(mock(s1).profile, .isolated(id: separate.id.uuidString))
+    XCTAssertEqual(mock(s2).profile, mock(s1).profile, "one profile for the workspace")
+
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: false)
+    let p1 = actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false)!
+    let p2 = actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: p1); runtime.ensureBrowser(for: p2)
+    XCTAssertEqual(mock(p1).profile, .incognito(id: p1.id.uuidString))
+    XCTAssertEqual(mock(p2).profile, .incognito(id: p2.id.uuidString))
+    XCTAssertNotEqual(mock(p1).profile, mock(p2).profile, "every private page has its own store")
+
+    // window.open / target=_blank from a private page: the child stays in its opener's context (window.opener).
+    mock(p1).simulateWindowOpen(url: URL(string: "https://p.com/child")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let child = priv.tabs.first { $0.url?.path == "/child" }
+    XCTAssertNotNil(child)
+    XCTAssertEqual(child.flatMap { runtime.browser(for: $0)?.profile }, .incognito(id: p1.id.uuidString))
+  }
+
+  func testPrivateWorkspaceSavesNoHistory() async throws {
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true)
+    let tab = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)!
+    runtime.ensureBrowser(for: tab)
+    XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
+    try await Task.sleep(for: .milliseconds(100))
+    let count = try await HistoryStore(database: db).itemCount()
+    XCTAssertEqual(count, 0, "History won't be saved in an Incognito workspace")
+  }
+
+  func testTogglingSeparateProfilesMovesOpenPagesAtOnce() {
+    let shown = openTab("https://shown.com"), hidden = openTab("https://hidden.com")
+    runtime.setVisibleTabs([shown])
+    let oldShown = mock(shown), oldHidden = mock(hidden)
+    let generation = shown.liveState.browserGeneration
+
+    actions.editWorkspace(ws, ownProfile: true, userInitiated: false)
+    XCTAssertEqual(effects.profileChanges.map(\.id), [ws.id], "the model asks for the move")
+    let moved = runtime.workspaceProfileDidChange(ws)
+    XCTAssertEqual(Set(moved.map(\.id)), [shown.id, hidden.id])
+    XCTAssertTrue(oldShown.isClosed && oldHidden.isClosed, "old browsers closed")
+    XCTAssertEqual(mock(shown).profile, .isolated(id: ws.id.uuidString), "the page on screen reloads in the new profile at once")
+    XCTAssertEqual(mock(shown).loadedURLs.last?.host(), "shown.com")
+    XCTAssertTrue(mock(shown).isVisible)
+    XCTAssertGreaterThan(shown.liveState.browserGeneration, generation, "host views embed the new browser")
+    XCTAssertNil(runtime.browser(for: hidden), "the others come back lazily")
+    XCTAssertEqual(runtime.ensureBrowser(for: hidden)?.profile, .isolated(id: ws.id.uuidString))
+
+    // Off again: back to the shared cookies (the isolated profile's data stays for next time).
+    actions.editWorkspace(ws, ownProfile: false, userInitiated: false)
+    runtime.workspaceProfileDidChange(ws)
+    XCTAssertEqual(mock(shown).profile, .shared)
+    XCTAssertEqual(runtime.workspaceProfileDidChange(ws), [], "nothing left to move")
+
+    // Incognito: every page gets a context of its own.
+    actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+    runtime.workspaceProfileDidChange(ws)
+    XCTAssertEqual(mock(shown).profile, .incognito(id: shown.id.uuidString))
+    XCTAssertEqual(effects.profileChanges.count, 3)
+
+    // Edits that don't change the profile move nothing.
+    actions.editWorkspace(ws, title: "Renamed", ownProfile: true, userInitiated: false)
+    XCTAssertEqual(effects.profileChanges.count, 3, "separate cookies while private: same (private) profile")
+  }
+
+  func testPrivatePopupChildrenAreNotMovedWithinThePrivateWorkspace() async {
+    actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+    let source = openTab("https://a.com")
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let child = ws.tabs.first { $0.url?.host() == "b.com" }!
+    let childBrowser = runtime.browser(for: child)
+    XCTAssertEqual(childBrowser?.profile, .incognito(id: source.id.uuidString))
+    XCTAssertEqual(runtime.workspaceProfileDidChange(ws), [], "an opener's context is still off the record: same jar")
+    XCTAssertTrue(runtime.browser(for: child) === childBrowser)
+  }
+
+  func testReloadOfAPageMovedToAnotherProfileRecreatesIt() {
+    let tab = openTab("https://a.com")
+    runtime.setVisibleTabs([tab])
+    let separate = actions.createWorkspace(title: "S", icon: "s", separateCookies: true, goTo: false)
+    actions.moveTab(tab, to: separate)
+    XCTAssertEqual(runtime.browser(for: tab)?.profile, .shared, "a moved page keeps its web view until reloaded")
+    runtime.reload(tab)
+    XCTAssertEqual(runtime.browser(for: tab)?.profile, .isolated(id: separate.id.uuidString))
+  }
+
+  func testChromeCreatedTabInAPrivatePagesContextJoinsThatPagesWorkspace() {
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: false)
+    let page = actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: page)
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .incognito(id: page.id.uuidString))
+    XCTAssertTrue(priv.tabs.contains { $0.url?.host() == "ext.example" })
+    XCTAssertFalse(ws.tabs.contains { $0.url?.host() == "ext.example" })
+  }
 }

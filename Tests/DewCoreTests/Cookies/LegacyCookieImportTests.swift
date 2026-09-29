@@ -51,7 +51,6 @@ final class LegacyCookieImportTests: XCTestCase {
       separate: .isolated(id: separate.uuidString),
       notSeparateAnymore: .shared,
       neverUsed: .isolated(id: neverUsed.uuidString),
-      privateOne: .incognito,
       archivedSeparate: .isolated(id: archivedSeparate.uuidString),
     ]
   }
@@ -136,8 +135,7 @@ final class LegacyCookieImportTests: XCTestCase {
     let isolated = await engine.allCookies(profile: .isolated(id: separate.uuidString))
     XCTAssertEqual(isolated.map(\.name), ["a1", "a2"])
     XCTAssertTrue(isolated.allSatisfy { $0.isSecure && $0.sameSite == .lax && $0.creationDate == self.now - 3600 })
-    let incognito = await engine.allCookies(profile: .incognito)
-    XCTAssertTrue(incognito.isEmpty)
+    XCTAssertFalse(engine.cookieStores.keys.contains { $0.isIncognito }, "nothing goes off the record (SigmaOS private stores weren't persistent)")
 
     // Running again imports nothing new: the profiles' own cookies win.
     let again = await LegacyCookieImporter(engine: engine).run(plan, now: now)
