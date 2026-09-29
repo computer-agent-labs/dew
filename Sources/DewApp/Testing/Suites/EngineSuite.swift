@@ -667,7 +667,7 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Rendering (pixel checks need --in-process-gpu)
-      s.test("render: reparented content paints in our window; default background is white; resize", requires: web.union([.inProcessGPU])) { ctx in
+      s.test("render: reparented content paints in our window; default background is white; resize", requires: web.union([.inProcessGPU, .captures])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/theme/red.html"))
         await ctx.sleep(0.5)
         let img = try ctx.unwrap(ctx.capture(br.window, "red-band"), "capture")

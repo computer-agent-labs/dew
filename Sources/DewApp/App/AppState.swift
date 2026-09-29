@@ -66,6 +66,9 @@ final class AppState {
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
   @ObservationIgnored private var focusTask: Task<Void, Never>?
+  /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
+  /// in an extension popup.
+  @ObservationIgnored private var focusPassTabID: UUID?
 
   /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
   @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
@@ -209,7 +212,13 @@ final class AppState {
   var isAnyModalShowing: Bool { modals.current != nil || commandSystem?.env.modals.modal != nil }
 
   /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
-  /// (rename field, command bar) or a modal is up (old InternalWebView behaviour).
+  /// (rename field, command bar) or a modal is up (old InternalWebView behaviour). A refresh that isn't a page switch
+  /// also leaves the focus in an extension popup.
+  ///
+  /// The docked extension popup: opening it shows the right panel, which refreshes the displayed tabs (100 ms debounce)
+  /// and ended here ~150 ms after the popup had taken the keyboard focus — the page took it back, and typing into the
+  /// popup's field (a password manager's search) ran Dew single-key shortcuts on the page instead. Switching pages
+  /// with the popup still docked focuses the new page, as before.
   private func focusDisplayedPage() {
     focusTask?.cancel()
     focusTask = Task { @MainActor [weak self] in
@@ -217,6 +226,9 @@ final class AppState {
       guard let self, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
             let window = NSApp.mainWindow, window.isKeyWindow else { return }
       if window.firstResponder is NSTextView { return }
+      let switched = self.focusPassTabID != tab.id
+      self.focusPassTabID = tab.id
+      if !switched, let responder = window.firstResponder, self.extensions?.popupBrowser(containing: responder) != nil { return }
       self.runtime.browser(for: tab)?.focusContent()
     }
   }
@@ -351,6 +363,15 @@ struct SidebarDropFrames {
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
     guard let frame = workspaces[id] else { return nil }
     guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
+    let visible = frame.intersection(viewport)
+    return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// The part of the "+" button that is on screen: it scrolls with the tiles, and scrolled out of the column it keeps a
+  /// frame under the pinned special tiles (a page dropped on one of those created a new workspace instead).
+  var visibleNewWorkspaceButton: CGRect? {
+    guard let frame = newWorkspaceButton else { return nil }
+    guard let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
   }

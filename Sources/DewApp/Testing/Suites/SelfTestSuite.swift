@@ -121,7 +121,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(abs(after - before) > 100, "scroll view moved", "before \(before) after \(after)")
       }
 
-      s.test("capture: own window pixels without Screen Recording", requires: [.foreground]) { ctx in
+      s.test("capture: own window pixels without Screen Recording", requires: [.foreground, .captures]) { ctx in
         let w = try await ctx.testWindow("capture")
         let colors: [(NSColor, String)] = [(.systemRed, "red"), (NSColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1), "green"), (NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), "blue")]
         var views: [NSView] = []

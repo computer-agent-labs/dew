@@ -7,7 +7,7 @@ import DewCore
 /// background changes between 0.4 s and 2.8 s.
 extension UISuites {
   func addEmptyWorkspaceTests(_ s: E2ESuite) {
-    s.test("empty workspace: the New Page row and the wallpaper show at once", requires: [.shellDriver, .foreground]) { ctx in
+    s.test("empty workspace: the New Page row and the wallpaper show at once", requires: [.shellDriver, .foreground, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -23,7 +23,7 @@ extension UISuites {
 final class UIEmptyWorkspaceProbes: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("uiprobe-empty", explicitOnly: true) { s in
-      s.test("fresh profile: the empty Home workspace right after launch", timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      s.test("fresh profile: the empty Home workspace right after launch", timeout: 60, requires: [.shellDriver, .foreground, .captures]) { ctx in
         let (_, w) = try await ctx.shell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }

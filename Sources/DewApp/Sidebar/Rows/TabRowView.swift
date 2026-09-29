@@ -127,7 +127,7 @@ struct TabRowView: View {
           }
           VStack(alignment: .leading, spacing: 0) {
             if isRenaming {
-              SidebarTextField(placeholder: tab.title ?? tab.url?.absoluteString ?? "Page title", text: $renameText,
+              SidebarTextField(placeholder: tab.renamePlaceholder, text: $renameText,
                                font: .systemFont(ofSize: 13), accent: NSColor(palette.accent),
                                onSubmit: commitRename, onCancel: cancelRename, onResign: { app.sidebar.renamingTabID = nil })
                 .frame(height: 16)
@@ -266,10 +266,12 @@ struct TabRowView: View {
           .zIndex(2)
           .transition(.offset(x: 10).combined(with: .opacity))
           .accessibilityIdentifier("tabRow.options")
+          .e2eFrame("tabRow.options.\(tab.id.uuidString)")
         }
         if (isLongHovered && hovered) || tab.locked {
           let opacity: Double = tab.isActiveInTabList || hovered ? 1 : 0.2
           LockToggle(tab: tab)
+            .e2eFrame("tabRow.lock.\(tab.id.uuidString)")
             .zIndex(3)
             .opacity(opacity)
             .animationWrapper(.easeInOut(duration: 0.1), value: opacity)
@@ -284,6 +286,7 @@ struct TabRowView: View {
             }
             .zIndex(4)
             .accessibilityIdentifier("tabRow.done")
+            .e2eFrame("tabRow.done.\(tab.id.uuidString)")
         }
         if tab.liveState.isAudible || tab.liveState.isMuted {
           Button {
@@ -426,6 +429,7 @@ struct TabRowIcon: View {
         .opacity(0.4)
         .frame(width: 15)
         .frame(maxHeight: .infinity)
+        .e2eFrame("tabRow.grip.\(tab.id.uuidString)")
       } else {
         TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad)
       }

@@ -8,6 +8,11 @@ import Foundation
 /// script drops the ones a page creates (`new Notification`, `registration.showNotification`) while the app has muted
 /// that page's document, and reports them. Notifications a site's service worker shows for a push while no page of it
 /// is muted can't be seen by Dew (deliberate).
+///
+/// Blink installs `window.Notification` again after the document-start script ran (measured on screen: the page's
+/// `Notification` was the native one, `new Notification` in a muted page showed it and nothing was reported, so
+/// "Current workspace only" never dropped or badged anything). The wrapper is therefore re-applied whenever it's
+/// missing: at DOMContentLoaded and each time the app changes the page's muted flag (`muteScript`).
 public enum WebNotificationFilter {
   /// `window.dew.postMessage` name of a dropped notification.
   public static let messageName = "dew.notificationBlocked"
@@ -20,42 +25,52 @@ public enum WebNotificationFilter {
     }
   }
 
-  /// Sets the page's flag (run in the page's main world).
-  public static func muteScript(_ muted: Bool) -> String { "window.__dewNotificationsMuted = \(muted);" }
+  /// Sets the page's flag and makes sure the wrapper is in place (run in the page's main world).
+  public static func muteScript(_ muted: Bool) -> String {
+    "window.__dewNotificationsMuted = \(muted); try { window.__dewNotificationFilter && window.__dewNotificationFilter(); } catch (e) {}"
+  }
 
   public static let userScript = UserScript(name: "dew-notification-filter", source: source, injectionTime: .documentStart,
                                             allFrames: true)
 
   static let source = """
   (() => {
-    if (window.__dewNotificationFilter) return;
-    Object.defineProperty(window, '__dewNotificationFilter', { value: true });
+    if (typeof window.__dewNotificationFilter === 'function') return;
     const muted = () => { try { return window.top.__dewNotificationsMuted === true; } catch (e) { return window.__dewNotificationsMuted === true; } };
     const report = () => { try { window.dew && window.dew.postMessage('\(messageName)', ''); } catch (e) {} };
-    const Native = window.Notification;
-    if (typeof Native === 'function') {
-      const Filtered = new Proxy(Native, {
-        construct(target, args, newTarget) {
-          if (!muted()) return Reflect.construct(target, args, newTarget);
+    const wrapped = new WeakSet();
+    const install = () => {
+      const Native = window.Notification;
+      if (typeof Native === 'function' && !wrapped.has(Native)) {
+        const Filtered = new Proxy(Native, {
+          construct(target, args, newTarget) {
+            if (!muted()) return Reflect.construct(target, args, newTarget === Filtered ? target : newTarget);
+            report();
+            const options = args[1] || {};
+            const inert = new EventTarget();
+            Object.assign(inert, { title: String(args[0] ?? ''), body: options.body || '', tag: options.tag || '', data: options.data ?? null,
+                                   icon: options.icon || '', onclick: null, onclose: null, onerror: null, onshow: null, close() {} });
+            return inert;
+          }
+        });
+        wrapped.add(Filtered);
+        try { Object.defineProperty(window, 'Notification', { value: Filtered, writable: true, configurable: true }); } catch (e) {}
+      }
+      const Registration = window.ServiceWorkerRegistration;
+      const show = Registration && Registration.prototype.showNotification;
+      if (show && !wrapped.has(show)) {
+        const filtered = function (...args) {
+          if (!muted()) return show.apply(this, args);
           report();
-          const options = args[1] || {};
-          const inert = new EventTarget();
-          Object.assign(inert, { title: String(args[0] ?? ''), body: options.body || '', tag: options.tag || '', data: options.data ?? null,
-                                 icon: options.icon || '', onclick: null, onclose: null, onerror: null, onshow: null, close() {} });
-          return inert;
-        }
-      });
-      try { Object.defineProperty(window, 'Notification', { value: Filtered, writable: true, configurable: true }); } catch (e) {}
-    }
-    const Registration = window.ServiceWorkerRegistration;
-    if (Registration && Registration.prototype.showNotification) {
-      const show = Registration.prototype.showNotification;
-      Registration.prototype.showNotification = function (...args) {
-        if (!muted()) return show.apply(this, args);
-        report();
-        return Promise.resolve();
-      };
-    }
+          return Promise.resolve();
+        };
+        wrapped.add(filtered);
+        Registration.prototype.showNotification = filtered;
+      }
+    };
+    Object.defineProperty(window, '__dewNotificationFilter', { value: install });
+    install();
+    try { document.addEventListener('DOMContentLoaded', install, { once: true }); } catch (e) {}
   })();
   """
 }

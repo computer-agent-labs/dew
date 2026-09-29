@@ -68,6 +68,7 @@ private struct ToastCardView: View {
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("toast.dismiss.\(toast.id)")
+          .e2eFrame("toast.dismiss.\(toast.id)")
         }
       }
 

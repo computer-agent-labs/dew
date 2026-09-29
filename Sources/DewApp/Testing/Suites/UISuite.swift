@@ -132,7 +132,7 @@ final class UISuites: E2ESuiteProvider {
         let (d, w) = try await ctx.shell()
         let target = try await ctx.workspace(d, "Target", tree: [("t1", [])]).ws
         let t = try await ctx.workspace(d, "Source", tree: [("A", ["a1"]), ("B", [])])
-        let tile = try ctx.unwrap(d.e2eWorkspaceTileFrame(workspaceID: target), "target workspace tile frame")
+        let tile = try await ctx.visibleWorkspaceTile(d, w, target)   // many workspaces: scrolled into view first
         let r = try await ctx.drag(d, w, t["A"], toPoint: NSPoint(x: tile.midX, y: tile.midY), expectTarget: "workspace")
         try await ctx.waitUntil("A moved to Target", timeout: 3) { ctx.order(d, target).contains(t["A"]) }
         ctx.expect(ctx.order(d, target).contains(t["a1"]), "child a1 moved with its parent")
@@ -144,7 +144,7 @@ final class UISuites: E2ESuiteProvider {
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Plus", tree: [("A", []), ("B", [])])
         let before = Set(d.e2eWorkspaces().map(\.id))
-        let plus = try ctx.unwrap(d.e2eNewWorkspaceButtonFrame(), "+ button frame")
+        let plus = try ctx.unwrap(await ctx.revealInWorkspaceColumn(d, w) { d.e2eNewWorkspaceButtonFrame() }.frame, "+ button in view")
         let r = try await ctx.drag(d, w, t["A"], toPoint: NSPoint(x: plus.midX, y: plus.midY), expectTarget: "newWorkspaceButton")
         try await ctx.waitUntil("new workspace created", timeout: 3) { d.e2eWorkspaces().count > before.count }
         let created = d.e2eWorkspaces().first { !before.contains($0.id) }
@@ -680,6 +680,66 @@ extension E2EContext {
     if let f = d.e2eSidebarRowFrame(tabID: id) { return f }
     await d.e2eRevealTab(id: id)
     return d.e2eSidebarRowFrame(tabID: id)
+  }
+
+  /// Like a user, scrolls the workspace column with the wheel until `frame` (a tile or the "+" button as laid out,
+  /// window coordinates) is inside the column's visible part. With 20+ workspaces (real profiles) a new workspace's tile
+  /// or the "+" is laid out below the window (drops at y = −38 … −1226 missed every target). Returns the frame then (nil
+  /// if it couldn't be brought into view) and the wheel steps it took.
+  @discardableResult
+  func revealInWorkspaceColumn(_ d: any E2EShellDriving, _ w: NSWindow, _ frame: @MainActor () -> NSRect?) async -> (frame: NSRect?, steps: Int) {
+    guard let adapter = d as? E2EShellAdapter else { return (frame(), 0) }
+    var steps = 0
+    for _ in 0..<20 {
+      guard let target = frame() else { return (nil, steps) }
+      guard let viewport = adapter.e2eWorkspaceListViewport() else { return (target, steps) }
+      if viewport.insetBy(dx: 0, dy: -1).contains(target) { return (target, steps) }
+      // Window coordinates: a target below the viewport has a smaller y. Negative wheel deltas scroll further down.
+      let dy = target.minY < viewport.minY ? -(viewport.minY - target.minY + 12) : (target.maxY - viewport.maxY + 12)
+      E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+      steps += 1
+      await sleep(0.12)
+    }
+    guard let target = frame(), let viewport = adapter.e2eWorkspaceListViewport(), viewport.insetBy(dx: 0, dy: -1).contains(target) else {
+      return (nil, steps)
+    }
+    return (target, steps)
+  }
+
+  /// A control tagged `.e2eFrame(id)`, once on screen and — inside a scroll view — scrolled fully into sight with the
+  /// wheel like a user (e.g. Preferences › Advanced rows below the fold). Returns its visible frame.
+  ///
+  /// `scrollingIn`: the tag of a lazy list's scroll view (`LazyVStack` creates rows only near its visible part, so a
+  /// row far below the fold has no view yet): the list is scrolled down until the control exists.
+  func visibleControl(_ id: String, in w: NSWindow, _ what: String, scrollingIn scrollID: String? = nil,
+                      timeout: TimeInterval = 3) async throws -> NSRect {
+    if let scrollID {
+      try await waitUntil("\(what)'s list on screen", timeout: timeout) { E2EViewFrames.frame(scrollID, in: w) != nil }
+      for step in 0..<30 where E2EViewFrames.frame(id, in: w) == nil {
+        guard let list = E2EViewFrames.frame(scrollID, in: w) else { break }
+        // Down first; a row that isn't below (already scrolled past) is found on the way back up.
+        E2EInput.scroll(dy: (step < 12 ? -1 : 1) * list.height * 0.6, at: NSPoint(x: list.midX, y: list.midY), in: w)
+        await sleep(0.15)
+      }
+    }
+    try await waitUntil("\(what) on screen", timeout: timeout) { E2EViewFrames.frame(id, in: w) != nil }
+    for _ in 0..<15 {
+      guard let full = E2EViewFrames.frame(id, in: w) else { break }
+      if let visible = E2EViewFrames.visibleFrame(id, in: w), visible.height >= full.height - 1 { return visible }
+      guard let viewport = E2EViewFrames.scrollViewport(id, in: w) else { break }
+      // Window coordinates: below the viewport = smaller y; negative wheel deltas scroll further down.
+      let dy = full.minY < viewport.minY ? -(viewport.minY - full.minY + 12) : (full.maxY - viewport.maxY + 12)
+      E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+      await sleep(0.15)
+    }
+    return try unwrap(E2EViewFrames.visibleFrame(id, in: w), "\(what) in sight")
+  }
+
+  /// A workspace's tile, scrolled into view first (`revealInWorkspaceColumn`).
+  func visibleWorkspaceTile(_ d: any E2EShellDriving, _ w: NSWindow, _ workspaceID: String) async throws -> NSRect {
+    let (tile, steps) = await revealInWorkspaceColumn(d, w) { d.e2eWorkspaceTileFrame(workspaceID: workspaceID) }
+    if steps > 0 { log("scrolled the workspace column \(steps)× to show the tile") }
+    return try unwrap(tile, "workspace tile in the column's visible part")
   }
 
   func clickRow(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) async throws {

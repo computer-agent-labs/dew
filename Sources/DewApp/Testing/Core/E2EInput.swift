@@ -59,6 +59,22 @@ enum E2EInput {
     await settle()
   }
 
+  /// Moves the pointer the way a person does: the real cursor goes to `point` too, then a mouseMoved is posted there.
+  ///
+  /// Use it for hover. AppKit re-checks its tracking areas against the hardware cursor after it handles a mouse event,
+  /// so a posted move alone hovers a nested NSHostingView (sidebar rows in their NSTableView cells) only until that
+  /// re-check sends it mouseExited at the real cursor's position (measured: entered at the posted point, exited at the
+  /// cursor's). The window-sized root hosting view doesn't notice (the real cursor stays inside it), which is why tile
+  /// and toast hover seemed to work with posted moves. Warping needs no permission but only works while the app is
+  /// active; background runs never move the user's cursor (posted event only).
+  static func hover(to point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
+    if NSApp.isActive, !E2EBackground.enabled, let primary = NSScreen.screens.first {
+      let screen = window.convertPoint(toScreen: point)
+      CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))
+    }
+    await move(to: point, in: window, modifiers: modifiers)
+  }
+
   /// Posts flagsChanged for each modifier going down (true) or up, like hardware does around a modified click.
   static func modifierTransitions(_ modifiers: NSEvent.ModifierFlags, down: Bool, in window: NSWindow, via: Delivery? = nil) {
     let mods = modifiers.intersection([.command, .shift, .option, .control])

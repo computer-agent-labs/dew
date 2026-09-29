@@ -100,6 +100,13 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var userFacingTitleOrURLString: String? { userFacingTitle ?? userFacingURLString }
   public var titleForTabRow: String { userFacingTitleOrURLString ?? "Unnamed page" }
   public var titleForWindow: String { userFacingTitleOrURLString ?? "Dew" }
+  /// Placeholder of the rename field: the page's own title, else its URL, else "Page title". An empty title
+  /// counts as none (a page whose title is "": loading, or a page without a <title>).
+  public var renamePlaceholder: String {
+    if let title, !title.isEmpty { return title }
+    if let s = url?.absoluteString, !s.isEmpty { return s }
+    return "Page title"
+  }
 
   public var isLoaded: Bool { liveState.hasBrowser }
 

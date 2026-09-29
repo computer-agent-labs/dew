@@ -46,6 +46,7 @@ struct WebsitePreferencesView: View {
         .buttonStyle(.plain)
         .padding(.leading, SettingsMetrics.rowHorizontalPadding)
         .accessibilityIdentifier("preferences.websites.settings")
+        .e2eFrame("preferences.websites.settings")
         WebsiteDataManagerView(env: env)
       }
       .frame(height: SettingsMetrics.pageHeight, alignment: .top)
