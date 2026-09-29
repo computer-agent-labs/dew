@@ -81,6 +81,7 @@ public struct PrefToggleRow: View {
         .tint(disabled ? .secondary : theme.accent)
         .scaleEffect(0.8, anchor: .trailing)
         .disabled(disabled)
+        .accessibilityIdentifier("preferences.toggle.\(title)")
     }
   }
 }
@@ -143,6 +144,7 @@ public struct PrefPickerRow<Selection: Hashable, Content: View>: View {
         .accentColor(theme.accent)
         .pickerStyle(.menu)
         .frame(width: pickerWidth)
+        .accessibilityIdentifier("preferences.picker.\(title)")
     }
   }
 }
@@ -284,6 +286,7 @@ public struct PrefCloseButton: View {
     }
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }
+    .accessibilityIdentifier("preferences.close")
   }
 }
 

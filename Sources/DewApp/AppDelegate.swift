@@ -231,7 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // With the command system installed, ⌘Q hold / double-tap is the keyboard pipeline's (it calls terminate once
     // confirmed); this fallback guard only runs without it.
     guard commandSystem == nil else { return shutDownThenTerminate() }
-    guard let app = appState, app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? true else { return shutDownThenTerminate() }
+    // Quit protection is on unless turned off (`blockAccidentalQuitProtection`, default false = protected).
+    guard let app = appState, !(app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? false) else { return shutDownThenTerminate() }
     // Hold or double-tap ⌘Q: the first request shows "Quitting Dew?", a second within 1 s quits.
     if let last = lastQuitRequest, Date().timeIntervalSince(last) < 1.0 { return shutDownThenTerminate() }
     guard NSApp.currentEvent?.type == .keyDown else { return shutDownThenTerminate() }
