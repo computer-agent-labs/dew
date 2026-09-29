@@ -77,17 +77,28 @@ public final class MockBrowserEngine: BrowserEngine {
   public func simulateDownload(filename: String, totalBytes: Int64 = 5_000_000, duration: Duration = .seconds(2),
                                fails: Bool = false, from browser: BrowserID? = nil) -> MockDownloadItem {
     let item = MockDownloadItem(id: downloads.count + 1, filename: filename, totalBytes: totalBytes, originatingBrowser: browser)
-    let dest = delegate?.engine(self, destinationFor: filename, mimeType: item.mimeType)
-      ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appendingPathComponent(filename)
-    item.destination = dest
     downloads.append(item)
-    delegate?.engine(self, didStartDownload: item)
-    item.run(duration: duration, fails: fails) { [weak self] in
+    let start: @MainActor (URL?) -> Void = { [weak self] folder in
       guard let self else { return }
-      self.delegate?.engine(self, downloadDidUpdate: item)
+      let chosen = folder ?? self.delegate?.engine(self, destinationFor: filename, mimeType: item.mimeType)
+        ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+      item.destination = chosen.hasDirectoryPath ? chosen.appendingPathComponent(filename) : chosen
+      self.delegate?.engine(self, didStartDownload: item)
+      item.run(duration: duration, fails: fails) { [weak self] in
+        guard let self else { return }
+        self.delegate?.engine(self, downloadDidUpdate: item)
+      }
     }
+    let asks = delegate?.engine(self, chooseDestinationFor: filename, mimeType: item.mimeType) { [weak self] folder in
+      guard folder != nil else { self?.cancelledDownloads.append(item); return }
+      start(folder)
+    } ?? false
+    if !asks { start(nil) }
     return item
   }
+
+  /// Downloads cancelled because no folder was chosen ("Ask me first").
+  public private(set) var cancelledDownloads: [MockDownloadItem] = []
 
   /// A browser created outside any page (extension `chrome.tabs.create`).
   public func simulateUnparentedBrowser(url: URL) {

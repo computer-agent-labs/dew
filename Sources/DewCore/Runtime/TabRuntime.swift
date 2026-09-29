@@ -24,6 +24,8 @@ public protocol TabRuntimeHost: AnyObject {
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?)
   /// Keyboard pipeline (command-bar track). Return true if the app handled the key.
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool
+  /// "Ask me first" downloads: ask for a folder (nil cancels the download).
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void)
   func downloadStarted(_ item: any DownloadItem)
   func downloadUpdated(_ item: any DownloadItem)
   func linkHovered(_ url: URL?, in tab: BrowserTab?)
@@ -42,6 +44,7 @@ public extension TabRuntimeHost {
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool { false }
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) { completion(nil) }
   func downloadStarted(_ item: any DownloadItem) {}
   func downloadUpdated(_ item: any DownloadItem) {}
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}
@@ -558,6 +561,18 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, didChangeFocus focused: Bool) { runtime?.focusChanged(browser, focused) }
 
+    /// Preferences › Advanced "File download location".
+    func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? {
+      runtime?.preferences.downloadsFolder
+    }
+    /// "Ask me first": the host asks for a folder for each download ("Choose download folder"); none cancels
+    /// it.
+    func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
+                completion: @escaping @MainActor (URL?) -> Void) -> Bool {
+      guard let runtime, runtime.preferences.downloadsFolder == nil, let host = runtime.host else { return false }
+      host.chooseDownloadFolder(for: suggestedFilename, completion: completion)
+      return true
+    }
     func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) { runtime?.host?.downloadStarted(item) }
     func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) { runtime?.host?.downloadUpdated(item) }
     func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {

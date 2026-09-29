@@ -209,6 +209,11 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     delegate?.engine(self, destinationFor: filename, mimeType: mimeType)
   }
 
+  func engine(_ engine: DewEngineCore, chooseDestinationForSuggestedFilename filename: String, mimeType: String,
+              completion: @escaping (URL?) -> Void) -> Bool {
+    delegate?.engine(self, chooseDestinationFor: filename, mimeType: mimeType) { completion($0) } ?? false
+  }
+
   func engine(_ engine: DewEngineCore, didStart download: DewDownload) {
     let item = CEFDownloadItem(core: download)
     downloads[download.identifier] = item

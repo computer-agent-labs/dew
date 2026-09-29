@@ -501,8 +501,13 @@ public struct UserScript: Sendable, Hashable {
 // MARK: Engine
 
 @MainActor public protocol BrowserEngineDelegate: AnyObject {
-  /// Where to save a download (no dialog). Return nil for the default (~/Downloads with "name (1).ext" de-dup).
+  /// Where to save a download (no dialog). Return nil for the default (~/Downloads with "name (1).ext" de-dup); a
+  /// directory URL gets the de-duplicated name inside it.
   func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL?
+  /// "Ask me first": return true to choose the folder asynchronously, then call `completion` with a directory (the engine
+  /// de-duplicates the name inside it) or nil to cancel. Asked before `destinationFor`; false = use `destinationFor`.
+  func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
+              completion: @escaping @MainActor (URL?) -> Void) -> Bool
   func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem)
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem)
   /// A browser created outside any page's control (e.g. extension `chrome.tabs.create`). The app should adopt it as a tab.

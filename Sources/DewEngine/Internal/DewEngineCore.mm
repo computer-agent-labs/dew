@@ -1273,7 +1273,31 @@ static NSString* const kWebStoreInterceptScript =
     name = @"download";
   }
   NSString* mime = dew::ToNS(item->GetMimeType());
-  NSURL* dest = [self.delegate engine:self destinationForSuggestedFilename:name mimeType:mime ?: @""];
+  id<DewEngineDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(engine:chooseDestinationForSuggestedFilename:mimeType:completion:)]) {
+    // "Ask me first": CEF waits while the callback is kept; dropping it unexecuted cancels the download.
+    uint32_t itemID = item->GetId();
+    [d updateFromItem:item];
+    [d setSuggestedName:name];
+    d.awaitingDestination = YES;
+    _downloads[@(itemID)] = d;
+    CefRefPtr<CefBeforeDownloadCallback> pending = callback;
+    __weak DewEngineCore* weakSelf = self;
+    BOOL asks = [delegate engine:self
+        chooseDestinationForSuggestedFilename:name
+                                     mimeType:mime ?: @""
+                                   completion:^(NSURL* directory) {
+                                     DewEngineCore* strongSelf = weakSelf;
+                                     [strongSelf continueDownload:itemID name:name inDirectory:directory callback:pending];
+                                   }];
+    if (asks) {
+      dew::Log("download %u: asking where to save", itemID);
+      return YES;
+    }
+    d.awaitingDestination = NO;
+    [_downloads removeObjectForKey:@(itemID)];
+  }
+  NSURL* dest = [delegate engine:self destinationForSuggestedFilename:name mimeType:mime ?: @""];
   if (!dest) {
     NSURL* dir = [[NSFileManager defaultManager] URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
     dest = [self uniqueDestinationIn:dir name:name];
@@ -1288,6 +1312,28 @@ static NSString* const kWebStoreInterceptScript =
   dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);
   [self.delegate engine:self didStartDownload:d];
   return YES;
+}
+
+- (void)continueDownload:(uint32_t)itemID
+                    name:(NSString*)name
+             inDirectory:(NSURL*)directory
+                callback:(CefRefPtr<CefBeforeDownloadCallback>)callback {
+  DewDownload* d = _downloads[@(itemID)];
+  if (!d || !d.awaitingDestination) {
+    return;
+  }
+  if (!directory) {
+    // Not executing the callback cancels the download once it's released.
+    [_downloads removeObjectForKey:@(itemID)];
+    dew::Log("download %u: cancelled (no folder chosen)", itemID);
+    return;
+  }
+  NSURL* dest = [self uniqueDestinationIn:directory name:name];
+  d.destination = dest;
+  d.awaitingDestination = NO;
+  callback->Continue(dew::ToStd(dest.path), false);
+  dew::Log("download %u -> %s", itemID, dest.path.UTF8String);
+  [self.delegate engine:self didStartDownload:d];
 }
 
 - (NSURL*)uniqueDestinationIn:(NSURL*)dir name:(NSString*)name {
@@ -1332,6 +1378,9 @@ static NSString* const kWebStoreInterceptScript =
   }
   d.itemCallback = callback;
   [d updateFromItem:item];
+  if (d.awaitingDestination) {
+    return;  // reported once a folder is chosen
+  }
   [self.delegate engine:self downloadDidUpdate:d];
   if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
     d.itemCallback = nullptr;

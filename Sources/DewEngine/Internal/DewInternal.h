@@ -344,4 +344,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
 @property(nonatomic, readwrite) NSInteger browserIdentifier;
 @property(nonatomic, readwrite, copy, nullable) NSURL* destination;
+/// Waiting for the app to choose a folder ("Ask me first"): not reported to the delegate yet.
+@property(nonatomic) BOOL awaitingDestination;
 @end

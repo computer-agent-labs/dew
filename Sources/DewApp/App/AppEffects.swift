@@ -279,6 +279,15 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return app.keyEventHandler?(event, isPreDispatch) ?? false
   }
 
+  /// The "Choose download folder" panel, shown without blocking (a modal panel would stall Chromium's message pump).
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) {
+    let panel = DownloadFolderPanel.make(message: "Choose download folder", directory: nil)
+    NSApp.activate()
+    panel.begin { response in
+      MainActor.assumeIsolated { completion(response == .OK ? panel.url : nil) }
+    }
+  }
+
   func downloadStarted(_ item: any DownloadItem) {
     app.downloads.start(item)
     app.toasts.post(Toast(id: "download.\(item.id)", title: "Downloading…", text: item.suggestedFilename, icon: "arrow.down.circle.fill",

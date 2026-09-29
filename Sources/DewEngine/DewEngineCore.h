@@ -17,6 +17,12 @@ NS_SWIFT_UI_ACTOR
 - (void)engineExtensionsDidChange:(DewEngineCore*)engine;
 - (void)engine:(DewEngineCore*)engine extensionInstallRequest:(DewExtensionInstallRequest*)request;
 @optional
+/// "Ask me first" downloads: return YES to choose the folder asynchronously and call `completion` with it (the engine
+/// saves under a de-duplicated "name (n).ext" there) or nil to cancel the download. NO: the synchronous destination.
+- (BOOL)engine:(DewEngineCore*)engine
+    chooseDestinationForSuggestedFilename:(NSString*)filename
+                                 mimeType:(NSString*)mimeType
+                               completion:(void (^)(NSURL* _Nullable directory))completion;
 /// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
 - (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
 @end
