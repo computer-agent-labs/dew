@@ -1014,7 +1014,14 @@ extension SelfTestRunner {
     for i in 0..<26 {
       tabs.append(harness.newTab(url: fixture(i % 2 == 0 ? "basic.html?q=\(i)" : "busy.html?q=\(i)"), select: false))
     }
+    // Private pages (an off-the-record profile each), one with a popup, left open at quit.
+    for i in 0..<2 {
+      tabs.append(harness.newTab(url: fixture("popups.html?private=\(i)"), profile: .incognito(id: UUID().uuidString), select: false))
+    }
     for t in tabs { _ = await waitLoaded(t.handle, timeout: 15) }
+    let privateOpens = harness.childOpens.count
+    _ = await eval(tabs[tabs.count - 1].handle, "window.open(location.origin + '/basic2.html?private-popup=1', 'pq', 'width=320,height=240') ? 'ok' : 'blocked'", gesture: true)
+    _ = await waitUntil(6) { self.harness.childOpens.count > privateOpens }
     let opener = tabs[0]
     harness.selectTab(opener)
     let childrenBefore = harness.childOpens.count
