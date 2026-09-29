@@ -3,8 +3,7 @@ import SwiftUI
 
 /// `.workspaceMoveView(target:)`: rows are the visible workspaces plus "Create new
 /// workspace"; moving skips children whose parent is also being moved (they follow their parent), stacking undo for
-/// the rest, then clears the selection. Creating a workspace here doesn't run the Dew Agent magic-rename (needs the
-/// backend).
+/// the rest, then clears the selection.
 struct WorkspaceMoveModalView: View {
   @Environment(\.commandEnvironment) private var env
   let target: ModalTarget
