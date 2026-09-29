@@ -24,6 +24,9 @@ static BOOL g_managerReady = NO;
 // Chrome style unless DEW_ENGINE_MANAGER_ALLOY=1 (then falls back after ~4.5 s if the APIs are missing).
 BOOL DewInternalBrowsersUseAlloy = NO;
 static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
+// Installed extensions whose "Allow in Incognito" the engine turned on (or tried to): tried once per install.
+static NSMutableSet<NSString*>* g_incognitoRequested = nil;
+static BOOL g_incognitoUpdating = NO;
 
 @implementation DewEngineCore (Extensions)
 
@@ -254,7 +257,8 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
          "includeTerminated: true}); return items.filter(i => i.type === 'EXTENSION').map(i => ({id: i.id, name: i.name, "
          "version: i.version, description: i.description || '', state: i.state, location: i.location, "
          "path: i.prettifiedPath || '', options: i.optionsPage ? i.optionsPage.url : '', home: (i.homePage && "
-         "i.homePage.url) || '', perms: ((i.permissions && i.permissions.simplePermissions) || []).map(p => p.message)})); })()";
+         "i.homePage.url) || '', perms: ((i.permissions && i.permissions.simplePermissions) || []).map(p => p.message), "
+         "incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled ? (i.incognitoAccess.isActive ? 1 : 0) : -1) : -1})); })()";
     [page evaluateJavaScript:kScript
                  userGesture:NO
                   completion:^(NSString* json, NSString* error) {
@@ -271,9 +275,91 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
                                                                        error:nil];
                     g_listValid = [items isKindOfClass:NSArray.class];
                     [s applyExtensionItems:g_listValid ? items : @[]];
+                    // Newly installed (or never allowed) extensions: allowed in incognito first, and listed again once
+                    // Chrome reloaded them, so callers see the extension as it will run.
+                    if (g_listValid && [s allowInIncognito:items then:^{
+                          [weakSelf refreshExtensionsWithCompletion:completion];
+                        }]) {
+                      return;
+                    }
                     completion();
                   }];
   }];
+}
+
+// Every extension runs in every page, private ones included. Private pages are off-the-record children
+// of the shared profile (DewEngineCore: one OTR profile per page), where Chrome runs an extension only when it is allowed
+// in incognito: the engine turns "Allow in Incognito" on for every installed extension that can have it (existing
+// installs and new ones), through the same management page as enable / disable (developerPrivate). Chrome reloads an
+// enabled extension when the setting changes: once per extension, ever (the setting persists in the profile); the
+// script waits until the reloaded extensions are enabled again (≤ 5 s). Returns NO when there was nothing to do.
+- (BOOL)allowInIncognito:(NSArray<NSDictionary*>*)items then:(void (^)(void))then {
+  if (getenv("DEW_ENGINE_NO_INCOGNITO_EXTENSIONS") || g_incognitoUpdating) {
+    return NO;
+  }
+  if (!g_incognitoRequested) {
+    g_incognitoRequested = [NSMutableSet set];
+  }
+  // Tried once per install: an extension uninstalled and installed again (a new install: not allowed) is tried again.
+  NSMutableSet<NSString*>* installed = [NSMutableSet set];
+  for (NSDictionary* i in items) {
+    if ([i[@"id"] isKindOfClass:NSString.class]) {
+      [installed addObject:i[@"id"]];
+    }
+  }
+  [g_incognitoRequested intersectSet:installed];
+  // Extensions loaded with --load-extension (developer / test launches) are left alone: Chrome reloads an extension to
+  // apply the setting, and a command-line one doesn't come back from that (measured: "not back" after 5 s, E2E).
+  NSMutableSet<NSString*>* commandLine = [NSMutableSet set];
+  for (NSURL* url in self.settings.unpackedExtensions) {
+    [commandLine addObject:url.path.stringByResolvingSymlinksInPath.stringByStandardizingPath];
+  }
+  NSMutableArray<NSString*>* ids = [NSMutableArray array];
+  NSMutableArray<NSString*>* enabled = [NSMutableArray array];
+  for (NSDictionary* i in items) {
+    NSString* identifier = [i[@"id"] isKindOfClass:NSString.class] ? i[@"id"] : nil;
+    NSString* path = [i[@"path"] isKindOfClass:NSString.class] ? i[@"path"] : @"";
+    if (path.length && [commandLine containsObject:path.stringByExpandingTildeInPath.stringByResolvingSymlinksInPath.stringByStandardizingPath]) {
+      continue;
+    }
+    if (identifier.length && [i[@"incognito"] isKindOfClass:NSNumber.class] && [i[@"incognito"] intValue] == 0 &&
+        ![g_incognitoRequested containsObject:identifier]) {
+      [ids addObject:DewJSONStringLiteral(identifier)];
+      if ([i[@"state"] isEqualToString:@"ENABLED"]) {
+        [enabled addObject:DewJSONStringLiteral(identifier)];
+      }
+      [g_incognitoRequested addObject:identifier];
+    }
+  }
+  if (!ids.count) {
+    return NO;
+  }
+  g_incognitoUpdating = YES;
+  NSString* script = [NSString
+      stringWithFormat:@"(async () => { const ids = [%@], enabled = [%@], out = []; for (const id of ids) { try { await "
+                        "chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, incognitoAccess: true}); out.push(id + ':ok'); } "
+                        "catch (e) { out.push(id + ':' + ((e && e.message) || e)); } } const t0 = Date.now(); let left = enabled; "
+                        "do { await new Promise(r => setTimeout(r, 100)); const items = await chrome.developerPrivate.getExtensionsInfo("
+                        "{includeDisabled: true, includeTerminated: true}); left = enabled.filter(id => !items.some(i => i.id === id && "
+                        "i.state === 'ENABLED')); } while (left.length && Date.now() - t0 < 5000); out.push('reloaded in ' + (Date.now() - t0) + ' ms' + "
+                        "(left.length ? ', not back: ' + left.join(',') : '')); return out.join(' '); })()",
+                       [ids componentsJoinedByString:@","], [enabled componentsJoinedByString:@","]];
+  void (^next)(void) = [then copy];
+  [self withManagementPage:^(DewBrowser* page) {
+    if (!page) {
+      g_incognitoUpdating = NO;
+      next();
+      return;
+    }
+    [page evaluateJavaScript:script
+                 userGesture:YES
+                  completion:^(NSString* json, NSString* error) {
+                    g_incognitoUpdating = NO;
+                    Log("extensions: allowed in incognito: %s%s", json.UTF8String ?: "", error ? error.UTF8String : "");
+                    next();
+                  }];
+  }];
+  return YES;
 }
 
 - (void)applyExtensionItems:(NSArray<NSDictionary*>*)items {
@@ -507,7 +593,9 @@ NSString* DewLoadUnpackedScript(NSString* path) {
     NSString* path = [e.popupPath hasPrefix:@"/"] ? [e.popupPath substringFromIndex:1] : e.popupPath;
     NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/%@", identifier, path]];
     // The popup runs in the tab's profile: a workspace with separate cookies has its own copy of the extension
-    // (installed by the extension sync) with its own state and login.
+    // (installed by the extension sync) with its own state and login. A private page's popup runs in the shared
+    // profile, as Chrome runs a ("spanning") extension's pages for an incognito window: the extension is allowed in
+    // incognito, so its APIs see the private page (the shim's "current window" is that page's window).
     DewProfileKind kind = tab.profileKind == DewProfileKindIsolated ? DewProfileKindIsolated : DewProfileKindShared;
     NSString* profileID = kind == DewProfileKindIsolated ? tab.profileIdentifier : nil;
     DewBrowser* popup = [[DewBrowser alloc] initWithEngine:s
@@ -527,6 +615,13 @@ NSString* DewLoadUnpackedScript(NSString* path) {
     }
     extra->SetInt("popupTargetTab", (int)tab.cefIdentifier);
     extra->SetInt("popupTargetWindow", 0);
+    if (tab.profileKind == DewProfileKindIncognito) {
+      // Chrome's tabs / windows APIs don't show extensions a private page (a non-primary OTR profile): the
+      // popup's shim stands in for it with its URL and title.
+      extra->SetBool("popupTargetPrivate", true);
+      extra->SetString("popupTargetURL", ToStd(tab.url.absoluteString ?: @""));
+      extra->SetString("popupTargetTitle", ToStd(tab.title ?: @""));
+    }
     [popup createWithURL:url extraInfo:extra];
     [popup enableAutoResizeMin:NSMakeSize(25, 25) max:NSMakeSize(800, 600)];
     completion(popup, nil);

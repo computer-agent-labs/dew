@@ -101,6 +101,13 @@ class BrowserPipe {
 - (void)shutdownFinish;
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// Like -requestContextForKind:profileID: but never creates an incognito context (nullptr when it has no browser):
+/// cookie / data calls on a private page that is gone must not bring up a new, empty OTR profile.
+- (CefRefPtr<CefRequestContext>)existingRequestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// Off-the-record contexts alive now (one per private page / opener group).
+@property(nonatomic, readonly) NSInteger liveIncognitoContextCount;
+/// A browser left the registry (closed / never created): per-profile bookkeeping (Chrome's last-active browser).
+- (void)browserUnregistered:(DewBrowser*)browser;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
@@ -143,6 +150,12 @@ class BrowserPipe {
                                     manifest:(NSString*)manifest
                                         name:(NSString*)name
                                  fromProfile:(NSString*)profileID;
+/// Web Store install approved on a private page (Chrome refuses installs off the record): the engine installs it into
+/// the shared profile through its internal store page (queued like the syncs); `completion(installed)`.
+- (void)installWebStoreExtensionInSharedProfile:(NSString*)identifier
+                                       manifest:(NSString*)manifest
+                                           name:(NSString*)name
+                                     completion:(void (^)(BOOL installed))completion;
 // Shared-profile extension data (DewExtensions.mm).
 @property(nonatomic, readonly) BOOL sharedExtensionListValid;
 - (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;
@@ -150,8 +163,10 @@ class BrowserPipe {
 - (nullable DewExtensionInfo*)extensionWithIdentifier:(NSString*)identifier;
 @end
 
-/// Key of a profile's request context: "shared", "incognito", "isolated:<id>".
+/// Key of a profile's request context: "shared", "incognito:<id>", "isolated:<id>".
 NSString* DewProfileContextKey(DewProfileKind kind, NSString* _Nullable profileID);
+/// `browser` belongs to that profile (kind, and the id for isolated / incognito).
+BOOL DewBrowserIsInProfile(DewBrowser* browser, DewProfileKind kind, NSString* _Nullable profileID);
 cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting);
 cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue value);
 /// Number of -acceptChromeDialogWithin: runs in progress (dialog operations are serialized against them).

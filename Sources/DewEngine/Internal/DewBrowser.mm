@@ -1560,6 +1560,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _webContentsView = nil;
   _cefBrowser = nullptr;
   _browserView = nullptr;
+  // The handle may outlive the browser (the app releases it later): don't keep its profile alive (a private page's
+  // off-the-record context is released once its last browser closed).
+  _requestContext = nullptr;
   for (auto& it : _pendingPopups) {
     [it.second.child close:YES];
   }
@@ -2888,6 +2891,24 @@ static NSString* DewAXString(id node, NSString* attribute);
   void (^respond)(BOOL) = ^(BOOL install) {
     DewBrowser* s2 = weakSelf;
     if (!s2 || s2->_closed) {
+      return;
+    }
+    if (install && s2->_profileKind == DewProfileKindIncognito && !s2->_autoApproveStoreInstalls && manifest.length) {
+      // A private page is off the record, where Chrome refuses installs (completeInstall: "Apps cannot be installed in
+      // guest/incognito mode"): the engine installs it into the shared profile (every workspace's source; the private
+      // page's own context runs the shared profile's extensions), then completes the page's call without Chrome.
+      [s2->_engine installWebStoreExtensionInSharedProfile:identifier
+                                                  manifest:manifest
+                                                      name:name
+                                                completion:^(BOOL installed) {
+                                                  DewBrowser* s3 = weakSelf;
+                                                  if (!s3 || s3->_closed) {
+                                                    return;
+                                                  }
+                                                  NSString* js = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)",
+                                                                                            seq, installed ? @"'handled'" : @"false"];
+                                                  [s3 evaluateJavaScript:js userGesture:YES completion:^(NSString*, NSString*){}];
+                                                }];
       return;
     }
     if (install) {

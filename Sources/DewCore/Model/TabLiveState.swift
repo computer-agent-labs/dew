@@ -41,6 +41,9 @@ public final class TabLiveState {
   // Engine
   /// A `BrowserHandle` exists for this tab (loaded). Unloaded tabs render desaturated icons.
   public var hasBrowser = false
+  /// Bumped whenever the tab gets a new browser (`TabRuntime.attach`): a page recreated in the same run-loop turn (crash
+  /// reload, profile change) makes its host views embed the new browser's view.
+  public var browserGeneration = 0
   public var loadState: LoadState = .notLoaded
   public var canGoBack = false
   public var canGoForward = false

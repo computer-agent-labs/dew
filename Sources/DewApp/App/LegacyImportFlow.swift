@@ -66,7 +66,8 @@ enum LegacyImportFlow {
   @discardableResult
   static func importCookies(containerDataDirectory: URL, snapshot: LegacySnapshot?, app: AppState) async -> LegacyCookieImporter.Summary {
     var profiles: [UUID: ProfileKind] = [:]
-    for workspace in app.library.workspaces + app.library.archivedWorkspaces { profiles[workspace.id] = workspace.profileKind }
+    // Private workspaces have no persistent profile (SigmaOS kept nothing of theirs either): their stores are skipped.
+    for workspace in app.library.workspaces + app.library.archivedWorkspaces { profiles[workspace.id] = workspace.persistentProfile }
     let plan = LegacyCookieImportPlan.make(containerDataDirectory: containerDataDirectory, userID: snapshot?.userID,
                                            legacyWorkspaces: snapshot?.workspaces, libraryProfiles: profiles)
     let summary = await LegacyCookieImporter(engine: app.engine).run(plan)

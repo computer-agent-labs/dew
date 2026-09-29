@@ -130,8 +130,8 @@ public final class TabRuntime {
   public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false) -> (any BrowserHandle)? {
     if let b = browsers[tab.id] { return b }
     guard let url = tab.url, !tab.isNewPage else { return nil }
-    let profile = tab.workspace?.profileKind ?? .shared
-    let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1), startsHidden: startsHidden)
+    let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
+                               startsHidden: startsHidden)
     let handle = engine.createBrowser(config)
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
@@ -155,10 +155,48 @@ public final class TabRuntime {
     tabIDByBrowser[handle.id] = tab.id
     if tab.workspace == nil { pendingTabs[tab.id] = tab }
     tab.liveState.hasBrowser = true
+    tab.liveState.browserGeneration &+= 1
     apply(handle.state, to: tab, changed: .all)
   }
 
-  /// Drops the tab's browser (done, snooze, suspension, archive). The tab keeps its URL (URL-only restore).
+  // MARK: Profiles
+
+  /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
+  /// private workspace gives each page an off-the-record context of its own).
+  public func expectedProfile(for tab: BrowserTab) -> ProfileKind {
+    tab.workspace?.profileKind(forPage: tab.id) ?? .shared
+  }
+
+  /// A workspace's Separate Profiles / Incognito setting changed: its open pages move to the profile it uses now. Each
+  /// browser in another cookie jar closes (with its popup) and a new one loads the page's URL in the new profile — at
+  /// once for pages on screen (main, side, mini-windows), when next shown for the others. The old profile's data stays
+  /// (turning Separate Profiles off and on again finds its logins again). Returns the
+  /// pages moved.
+  @discardableResult
+  public func workspaceProfileDidChange(_ workspace: Workspace) -> [BrowserTab] {
+    let moved = browsers.compactMap { id, handle -> BrowserTab? in
+      guard let tab = findTab(id), tab.workspace === workspace, !handle.profile.isSameJar(as: expectedProfile(for: tab)) else { return nil }
+      return tab
+    }
+    for tab in moved { recreateBrowser(for: tab) }
+    if !moved.isEmpty { log.info("workspace profile changed: \(moved.count, privacy: .public) page(s) moved to the new profile") }
+    return moved
+  }
+
+  /// Closes the tab's browser and, when it was on screen, creates a new one at the tab's URL (in its current profile).
+  private func recreateBrowser(for tab: BrowserTab) {
+    let wasVisible = visibleTabIDs.contains(tab.id)
+    if let popup = popupHandle(for: tab) {
+      closePopup(popup)
+      host?.popupDidClose(popup)
+    }
+    unload(tab)
+    guard wasVisible, let handle = ensureBrowser(for: tab) else { return }
+    handle.setVisible(true)
+    visibleTabIDs.insert(tab.id)
+  }
+
+  /// Drops the tab's browser (done, suspension, archive). The tab keeps its URL (URL-only restore).
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     appliedUserAgents[tab.id] = nil
@@ -228,7 +266,11 @@ public final class TabRuntime {
   }
   public func goForward(_ tab: BrowserTab) { browsers[tab.id]?.goForward() }
   public func reload(_ tab: BrowserTab, ignoringCache: Bool = false) {
-    if let b = browsers[tab.id] { b.reload(ignoringCache: ignoringCache) } else { ensureBrowser(for: tab) }
+    guard let b = browsers[tab.id] else { ensureBrowser(for: tab); return }
+    // A page whose browser is in another cookie jar than its workspace's (moved from a workspace
+    // with other cookies) is recreated in the workspace's profile instead of reloaded.
+    if !b.profile.isSameJar(as: expectedProfile(for: tab)) { recreateBrowser(for: tab); return }
+    b.reload(ignoringCache: ignoringCache)
   }
   public func stop(_ tab: BrowserTab) { browsers[tab.id]?.stopLoading() }
   public func canGoBack(_ tab: BrowserTab) -> Bool { tab.liveState.canGoBack || (tab.liveState.opener?.workspace != nil) }
@@ -382,6 +424,8 @@ public final class TabRuntime {
   }
 
   private func recordHistory(for tab: BrowserTab, state: BrowserState) {
+    // An Incognito workspace saves no history ("History won't be saved").
+    guard tab.workspace?.isPrivate != true else { return }
     guard let history, let url = state.url, HistoryStore.shouldRecord(url), lastRecordedURL[tab.id] != url else { return }
     lastRecordedURL[tab.id] = url
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
@@ -577,10 +621,16 @@ public final class TabRuntime {
 
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
     let url = browser.state.url ?? URL(string: "about:blank")!
-    // A tab Chrome created in a separate-cookies workspace's profile (its extensions) belongs to that workspace.
+    // A tab Chrome created in a separate-cookies workspace's profile (its extensions) belongs to that workspace; one
+    // created in a private page's context (an extension acting on it) to that page's workspace.
     var workspace = library.currentWorkspace
-    if case .isolated(let id) = browser.profile, let uuid = UUID(uuidString: id), let owner = library.workspace(withID: uuid) {
-      workspace = owner
+    switch browser.profile {
+    case .isolated(let id):
+      if let uuid = UUID(uuidString: id), let owner = library.workspace(withID: uuid) { workspace = owner }
+    case .incognito(let id):
+      if let uuid = UUID(uuidString: id), let owner = library.tab(withID: uuid)?.workspace { workspace = owner }
+    case .shared:
+      break
     }
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: disposition != .newBackgroundTab) {
       attach(browser, to: tab)

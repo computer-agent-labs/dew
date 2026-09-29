@@ -39,6 +39,11 @@ struct BrowserData {
   std::vector<UserScript> scripts;
   int popup_target_tab = 0;  // hosted extension popup: chrome.tabs shims resolve to this tab
   int popup_target_window = 0;
+  // The target is a private page (an off-the-record profile of its own, invisible to Chrome's tabs API): its URL and
+  // title stand in for it.
+  bool popup_target_private = false;
+  std::string popup_target_url;
+  std::string popup_target_title;
 };
 
 std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
@@ -361,12 +366,25 @@ const char kPopupShim[] = R"JS((function (T) {
   if (chrome.tabs.__dewShim) return;
   const tabs = chrome.tabs, wins = chrome.windows;
   const query = tabs.query.bind(tabs);
+  // A private page lives in an off-the-record profile of its own: Chrome's tabs / windows APIs only show extensions
+  // their profile's primary incognito profile, so the page isn't among the tabs the popup can see. Stand in for it
+  // (URL, title, incognito) instead of resolving to another window's tab; APIs that need the real tab (sendMessage,
+  // scripting) can't reach it.
+  const P = T && T.privatePage ? T.privatePage : null;
+  const NONE = typeof tabs.TAB_ID_NONE === 'number' ? tabs.TAB_ID_NONE : -1;
+  const NOWIN = wins && typeof wins.WINDOW_ID_NONE === 'number' ? wins.WINDOW_ID_NONE : -1;
+  const privateTab = () => ({ id: NONE, index: 0, windowId: NOWIN, openerTabId: undefined, highlighted: true, active: true,
+    selected: true, pinned: false, audible: false, discarded: false, autoDiscardable: true, frozen: false, groupId: -1,
+    mutedInfo: { muted: false }, incognito: true, url: P.url, pendingUrl: undefined, title: P.title, status: 'complete',
+    width: innerWidth, height: innerHeight, lastAccessed: Date.now() });
+  const privateWindow = o => Object.assign({ id: NOWIN, focused: true, incognito: true, alwaysOnTop: false, type: 'normal',
+    state: 'normal' }, o && o.populate ? { tabs: [privateTab()] } : {});
   const getLastFocused = wins && wins.getLastFocused ? wins.getLastFocused.bind(wins) : null;
   const getWin = wins && wins.get ? wins.get.bind(wins) : null;
   // CEF's toolbar-less Chrome-style windows are Chrome "popup" windows, so both types count; never the popup's own.
   const getCurrent = wins && wins.getCurrent ? wins.getCurrent.bind(wins) : null;
   const target = (async () => {
-    if (!getLastFocused) return null;
+    if (!getLastFocused || P) return null;
     try {
       const own = getCurrent ? await getCurrent().then(w => w.id, () => null) : null;
       const w = await getLastFocused({ windowTypes: ['normal', 'popup'] });
@@ -385,6 +403,9 @@ const char kPopupShim[] = R"JS((function (T) {
   };
   define(tabs, 'query', wrap(async function (q) {
     q = Object.assign({}, q || {});
+    if (P && (q.currentWindow === true || q.lastFocusedWindow === true || q.windowId === NOWIN)) {
+      return q.active === false || q.incognito === false ? [] : [privateTab()];
+    }
     if (q.currentWindow === true || q.lastFocusedWindow === true) {
       const w = await target;
       if (w !== null) { delete q.currentWindow; delete q.lastFocusedWindow; q.windowId = w; }
@@ -392,8 +413,13 @@ const char kPopupShim[] = R"JS((function (T) {
     return query(q);
   }));
   define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
+  if (P && tabs.get) {
+    const get = tabs.get.bind(tabs);
+    define(tabs, 'get', wrap(async function (id) { return id === NONE ? privateTab() : get(id); }));
+  }
   if (getWin) {
     const current = wrap(async function (o) {
+      if (P) return privateWindow(o);
       const w = await target;
       return w !== null ? getWin(w, o || {}) : getLastFocused(o || {});
     });
@@ -419,6 +445,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       if (extra_info->HasKey("popupTargetTab")) {
         d.popup_target_tab = extra_info->GetInt("popupTargetTab");
         d.popup_target_window = extra_info->GetInt("popupTargetWindow");
+      }
+      if (extra_info->HasKey("popupTargetPrivate")) {
+        d.popup_target_private = extra_info->GetBool("popupTargetPrivate");
+        d.popup_target_url = extra_info->GetString("popupTargetURL").ToString();
+        d.popup_target_title = extra_info->GetString("popupTargetTitle").ToString();
       }
     }
   }
@@ -459,7 +490,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       return;
     }
     if (it->second.popup_target_tab > 0 && url.rfind("chrome-extension://", 0) == 0) {
-      RunWithFunction(context, kPopupShim, CefV8Value::CreateInt(it->second.popup_target_tab));
+      CefRefPtr<CefV8Value> target = CefV8Value::CreateObject(nullptr, nullptr);
+      target->SetValue("tab", CefV8Value::CreateInt(it->second.popup_target_tab), V8_PROPERTY_ATTRIBUTE_NONE);
+      if (it->second.popup_target_private) {
+        CefRefPtr<CefV8Value> page = CefV8Value::CreateObject(nullptr, nullptr);
+        page->SetValue("url", CefV8Value::CreateString(it->second.popup_target_url), V8_PROPERTY_ATTRIBUTE_NONE);
+        page->SetValue("title", CefV8Value::CreateString(it->second.popup_target_title), V8_PROPERTY_ATTRIBUTE_NONE);
+        target->SetValue("privatePage", page, V8_PROPERTY_ATTRIBUTE_NONE);
+      }
+      RunWithFunction(context, kPopupShim, target);
     }
     for (const auto& s : it->second.scripts) {
       if (!ScriptApplies(s, url, is_main)) {

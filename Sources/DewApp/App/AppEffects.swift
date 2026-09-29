@@ -163,6 +163,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.runtime.unload(tab)
   }
 
+  /// Separate Profiles / Incognito toggled: the workspace's pages move to the new profile (shown ones reload there now,
+  /// mini-windows stay open), then visibility and activation are re-applied to the new browsers.
+  func workspaceProfileDidChange(_ workspace: Workspace) {
+    guard !app.runtime.workspaceProfileDidChange(workspace).isEmpty else { return }
+    app.refreshDisplayedTabs(immediately: true)
+  }
+
   func setSplitScreen(open: Bool) {
     if open { app.rightPanel.sideViewType = .sideWebView }
     app.rightPanel.showing = open

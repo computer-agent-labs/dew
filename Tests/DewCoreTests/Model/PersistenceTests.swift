@@ -56,7 +56,7 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(rw.secondaryTab?.id, b.id)
     XCTAssertTrue(rw.tabs[2].displayInSideView)
     XCTAssertTrue(rw.tabs[2].locked)
-    XCTAssertEqual(restored.workspace(withID: home.id)?.profileKind, .isolated(id: home.id.uuidString))
+    XCTAssertEqual(restored.workspace(withID: home.id)?.persistentProfile, .isolated(id: home.id.uuidString))
   }
 
   func testMoveWritesOneRowPlusChildren() async throws {
