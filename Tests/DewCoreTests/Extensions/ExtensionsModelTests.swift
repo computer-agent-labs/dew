@@ -136,6 +136,36 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(model.settings.globalActiveIDs.contains(onePassword))
   }
 
+  func testDefaultPasswordManagerAndAdBlockerAreActiveEverywhere() async {
+    // The default password manager scoped to one workspace (installed as the default through "Only add to
+    // <workspace>") was disabled in Chrome in every other workspace.
+    model.setDefaultPasswordManager("onePassword")   // legacy raw value
+    model.setDefaultAdBlocker(ubol)
+    model.setPinned(onePassword, in: nil, pinned: true)
+    model.move(onePassword, to: .workspace(home), from: home)
+    model.move(ubol, to: .disabled, from: work)
+    model.move(grammar, to: .workspace(home), from: home)
+    XCTAssertTrue(model.isPinned(onePassword, in: home))
+    await model.syncChromeEnabledState(for: work)
+    XCTAssertFalse(controller.installed.first { $0.id == onePassword }!.isEnabled)
+    XCTAssertEqual(Set(model.activateDefaultsEverywhere()), [onePassword, ubol])
+    for workspace in [work, home, UUID()] {
+      XCTAssertEqual(model.scope(of: onePassword, in: workspace), .global)
+      XCTAssertEqual(model.scope(of: ubol, in: workspace), .global)
+    }
+    XCTAssertTrue(model.isPinned(onePassword, in: work), "pin kept")
+    XCTAssertEqual(model.scope(of: grammar, in: work), .disabled, "other extensions keep their scope")
+    await model.syncChromeEnabledState(for: work)
+    XCTAssertTrue(controller.installed.first { $0.id == onePassword }!.isEnabled)
+    XCTAssertEqual(model.activateDefaultsEverywhere(), [], "nothing left to move")
+    // Built-in defaults / defaults not installed: nothing to do.
+    model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+    model.setDefaultAdBlocker("not.installed")
+    model.move(onePassword, to: .workspace(home), from: home)
+    XCTAssertEqual(model.activateDefaultsEverywhere(), [])
+    XCTAssertEqual(model.scope(of: onePassword, in: work), .disabled)
+  }
+
   func testSettingsPersistAndDecodeLegacyGaps() throws {
     let persistence = InMemoryExtensionSettingsPersistence()
     let first = ExtensionsModel(controller: controller, persistence: persistence)
