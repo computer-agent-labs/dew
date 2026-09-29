@@ -90,6 +90,22 @@ public enum ExtensionDefaults {
     KnownExtension(id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden", assetName: "bitwarden", site: "bitwarden.com"),
   ]
 
+  /// Old `Extension.name`: Dew's own catalogue name for extensions it knows ("Dashlane", not the store name
+  /// "Dashlane — Password Manager"), the extension's own name otherwise. The catalogue server is gone; these are the
+  /// extensions the app lists itself (password managers, ad blockers, the Popular grid).
+  public static let catalogueNames: [String: String] = {
+    var names: [String: String] = [
+      "kbfnbcaeplbcioakkpcpgfkobkghlhen": "Grammarly",
+      "eimadpbcbfnmbkopoojfekhnkhdbieeh": "Dark Reader",
+    ]
+    for known in passwordManagers + adBlockers { names[known.id] = known.name }
+    return names
+  }()
+
+  public static func displayName(id: String, installedName: String) -> String {
+    catalogueNames[id] ?? installedName
+  }
+
   public static let adBlockers: [KnownExtension] = [
     KnownExtension(id: recommendedAdBlockerID, name: "uBlock Origin Lite", assetName: "ublock-origin", site: "ublockorigin.com"),
   ]

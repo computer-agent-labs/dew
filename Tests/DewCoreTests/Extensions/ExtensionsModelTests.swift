@@ -20,7 +20,14 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.scope(of: onePassword, in: work), .global)
     XCTAssertEqual(model.scope(of: ubol, in: work), .global)
     XCTAssertEqual(model.scope(of: grammar, in: work), .disabled, "disabled in Chrome → Disabled section")
-    XCTAssertEqual(model.activeExtensions(in: work).map(\.name), ["1Password – Password Manager", "uBlock Origin Lite"])
+    XCTAssertEqual(model.activeExtensions(in: work).map(\.name), ["1Password", "uBlock Origin Lite"])
+  }
+
+  func testKnownExtensionsShowTheCatalogueNameOthersTheirOwn() {
+    // Dew's catalogue name ("1Password", not the store's "1Password – Password Manager").
+    XCTAssertEqual(controller.installed.first { $0.id == onePassword }?.name, "1Password – Password Manager")
+    XCTAssertEqual(model.info(onePassword)?.name, "1Password")
+    XCTAssertEqual(model.info(grammar)?.name, controller.installed.first { $0.id == grammar }?.name, "unknown: its own name")
   }
 
   func testIsolatedProfileGetsGlobalAndWorkspaceScopedExtensions() {

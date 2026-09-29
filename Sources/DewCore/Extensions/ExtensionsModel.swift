@@ -41,6 +41,15 @@ public final class ExtensionsModel {
   @ObservationIgnored public let controller: any ExtensionsController
   @ObservationIgnored private let persistence: any ExtensionSettingsPersistence
   public private(set) var installed: [ExtensionInfo] = []
+
+  /// Names as Dew shows them (the catalogue name for known extensions).
+  static func withDisplayNames(_ infos: [ExtensionInfo]) -> [ExtensionInfo] {
+    infos.map { info in
+      var info = info
+      info.name = ExtensionDefaults.displayName(id: info.id, installedName: info.name)
+      return info
+    }
+  }
   public private(set) var settings: ExtensionSettings
   /// Extension just installed through Dew: drives the "New extension!" pin popover.
   public var newlyInstalledID: String?
@@ -65,7 +74,7 @@ public final class ExtensionsModel {
 
   /// Re-reads `controller.installed` (call from `controller.onChange`).
   public func reloadInstalled() {
-    installed = controller.installed
+    installed = Self.withDisplayNames(controller.installed)
     var changed = false
     for info in installed where !settings.knownIDs.contains(info.id) {
       settings.knownIDs.append(info.id)
@@ -262,7 +271,7 @@ public final class ExtensionsModel {
     for info in installed where info.isEnabled != wanted.contains(info.id) {
       try? await controller.setEnabled(info.id, enabled: wanted.contains(info.id))
     }
-    installed = controller.installed
+    installed = Self.withDisplayNames(controller.installed)
   }
 }
 
