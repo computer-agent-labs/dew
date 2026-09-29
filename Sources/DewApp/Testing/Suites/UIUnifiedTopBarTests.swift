@@ -120,5 +120,47 @@ extension UISuites {
       }
       ctx.log("new page from the middle, still loading: \(describe(buttons()))")
     }
+
+    // 2026-09-29: in split screen the side page gets its own row — back / forward and its title pill — and the
+    // right-hand buttons stay in the main one.
+    s.test("split screen: the side page has its own back / forward row; the right-hand buttons stay in the main one",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Side row", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
+      let mainBrowser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["t"], "tab"))
+      let ws = try ctx.unwrap(app.currentWorkspace, "workspace")
+      let side = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/theme/blue.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        guard let b = app.runtime.browser(for: side) else { return false }
+        return b.view.window === w && !b.state.isLoading && b.state.url?.path == "/theme/blue.html"
+      }
+      let sideBrowser = try ctx.unwrap(app.runtime.browser(for: side), "side browser")
+      try await ctx.loadFixture(sideBrowser, "/theme/green.html")
+      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+      try await ctx.waitUntil("the side row has back", timeout: 5) { side.liveState.canGoBack && frame("topbar.side.back") != nil }
+      await ctx.sleep(0.4)  // the buttons scale in
+      let sidePage = sideBrowser.view.convert(sideBrowser.view.bounds, to: nil)
+      let mainPage = mainBrowser.view.convert(mainBrowser.view.bounds, to: nil)
+      let sideBack = try ctx.unwrap(frame("topbar.side.back"), "side back")
+      let split = try ctx.unwrap(frame("topbar.splitScreen"), "split screen button")
+      ctx.log("main page \(NSStringFromRect(mainPage)), side page \(NSStringFromRect(sidePage)), side back \(NSStringFromRect(sideBack)), split button \(NSStringFromRect(split)), main back \(frame("topbar.back").map(NSStringFromRect) ?? "none")")
+      ctx.expect(sideBack.minX >= sidePage.minX - 1 && sideBack.maxX <= sidePage.maxX, "the side page's back is on the side card", NSStringFromRect(sideBack))
+      ctx.expect(frame("topbar.back") == nil, "the main page (no history) shows no back", frame("topbar.back").map(NSStringFromRect) ?? "")
+      ctx.expect(split.maxX <= mainPage.maxX && split.minX >= mainPage.minX, "the right-hand buttons stay on the main card", NSStringFromRect(split))
+      ctx.capture(w, "split-side-row")
+
+      // The side row's back navigates the side page, not the main one.
+      await E2EInput.click(at: NSPoint(x: sideBack.midX, y: sideBack.midY), in: w)
+      try await ctx.waitForJS(sideBrowser, "location.pathname === '/theme/blue.html' && window.__ready === true", timeout: 10)
+      try await ctx.waitUntil("the side row now has forward", timeout: 5) {
+        side.liveState.canGoForward && !side.liveState.canGoBack && frame("topbar.side.forward") != nil && frame("topbar.side.back") == nil
+      }
+      ctx.expect(mainBrowser.state.url?.path == "/theme/red.html", "the main page didn't move", mainBrowser.state.url?.path ?? "-")
+    }
   }
 }

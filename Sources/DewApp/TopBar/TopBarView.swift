@@ -14,8 +14,9 @@ import SwiftUI
 ///
 /// Unified top bar (request, 2026-09-29): the URL row sits on the main card's toolbar band (`ShellGeometry`,
 /// `PaneCard`), coloured like the page's top, and takes the band's appearance; the row is centred on the band.
-/// With the sidebar hidden the left segment sits on the band too. In split screen the right-hand buttons sit on the side
-/// card's band, the title pill ends inside the main card.
+/// With the sidebar hidden the left segment sits on the band too. In split screen each card's band has its own row for
+/// its own page (2026-09-29): the main one keeps the right-hand buttons and ends inside the main card; the side
+/// one has the side page's back / forward and title pill (copy link, reload).
 struct TopBarView: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
@@ -39,16 +40,36 @@ struct TopBarView: View {
           .transition(geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading))
       }
       if geometry.showsTopBarMainSegment {
-        let split = splitButtonsWidth
-        TopBarMainSegment(sideButtonsWidth: split, navigationScheme: mainTint.colorScheme,
-                          buttonsScheme: split == nil ? mainTint.colorScheme : PaneToolbarTint.side(app, palette: palette).colorScheme)
+        let sideWidth = sideRowWidth
+        // Split screen: the main page's row; otherwise the focused page's (the main one).
+        TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.currentWorkspace?.primaryTab)
+          .colorScheme(ifSet: mainTint.colorScheme)
           // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
           .padding(.leading, sidebarVisible ? Self.cardInset : 0)
-          .padding(.trailing, 15)
+          .padding(.trailing, sideWidth == nil ? 15 : Self.cardInset)
           .padding(.top, rowTop)
           .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
           .background(chrome)
           .transition(.opacity)
+        if let sideWidth {
+          // The side card's row: the side page's back / forward and title pill; nothing over a side view (downloads…).
+          Group {
+            if app.splitScreenShowsSideTab, let sideTab = app.currentWorkspace?.secondaryTab {
+              TopBarNavigation(tab: sideTab, side: true, showsWorkspace: false)
+            } else {
+              Color.clear
+            }
+          }
+          .frame(height: Metrics.topBarRowHeight)
+          .colorScheme(ifSet: PaneToolbarTint.side(app, palette: palette).colorScheme)
+          .padding(.leading, ShellGeometry.handleColumn + Self.cardInset)
+          .padding(.trailing, 15)
+          .padding(.top, rowTop)
+          .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
+          .frame(width: sideWidth)
+          .background(chrome)
+          .transition(.opacity)
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -59,11 +80,10 @@ struct TopBarView: View {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
   }
 
-  /// Split screen (the main card shrunk): the right-hand buttons' width on the side card's band, from the main card's
-  /// right edge to the row's trailing padding.
-  private var splitButtonsWidth: CGFloat? {
+  /// Split screen (the main card shrunk): the side row's width, from the main card's right edge to the window's.
+  private var sideRowWidth: CGFloat? {
     guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay else { return nil }
-    return max(0, geometry.input.windowSize.width - geometry.mainCard.maxX - 15)
+    return max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
   }
 
   private var chrome: some View {
@@ -166,38 +186,22 @@ struct TopBarLeftSegment: View {
   }
 }
 
-/// Back/forward + title pill + right cluster (`TopBar.swift`).
+/// Back/forward + title pill + right cluster (`TopBar.swift`), for the main page.
 struct TopBarMainSegment: View {
-  /// Split screen: the right cluster's width on the side card's band (right-aligned); nil = right after the pill.
-  var sideButtonsWidth: CGFloat?
-  /// Appearance of the band under back / forward and the pill, and under the right cluster (nil = the window's).
-  var navigationScheme: ColorScheme?
-  var buttonsScheme: ColorScheme?
+  let tab: BrowserTab?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    let tab = app.focusedTab
-    HStack(spacing: sideButtonsWidth == nil ? 30 : 0) {
-      Group {
-        if let tab {
-          HStack(spacing: 10) {
-            BackForwardButtons(tab: tab)
-            TitleBarPill(tab: tab)
-          }
-        } else {
-          Spacer()
-        }
+    HStack(spacing: 30) {
+      if let tab {
+        TopBarNavigation(tab: tab, side: false)
+      } else {
+        Spacer()
       }
-      // The pill ends inside the main card, as far from its edge as the buttons are from the side card's.
-      .padding(.trailing, sideButtonsWidth == nil ? 0 : TopBarView.cardInset)
-      .colorScheme(ifSet: navigationScheme)
       rightCluster
-        .frame(width: sideButtonsWidth, alignment: .trailing)
-        .colorScheme(ifSet: buttonsScheme)
     }
     .frame(height: Metrics.topBarRowHeight)
-    .animationWrapper(.interactiveSpring(), value: tab?.liveState.canGoBack == true)
   }
 
   private var rightCluster: some View {
@@ -238,9 +242,28 @@ struct TopBarMainSegment: View {
         .disabled(app.currentWorkspace == nil)
         .topBarToolTip([TopBarToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: TopBarShortcut.toggleRightPanel)])
         .accessibilityIdentifier("topbar.splitScreen")
+        .e2eFrame("topbar.splitScreen")
       }
       .fixedSize(horizontal: false, vertical: true)
     }
+  }
+}
+
+/// One page's navigation: back / forward and its title pill. The main row has it for the main page; in split screen the
+/// side card's row has it for the side page.
+struct TopBarNavigation: View {
+  let tab: BrowserTab
+  /// The side page's row.
+  let side: Bool
+  /// The workspace breadcrumb in the pill (the main row's only).
+  var showsWorkspace = true
+
+  var body: some View {
+    HStack(spacing: 10) {
+      BackForwardButtons(tab: tab, side: side)
+      TitleBarPill(tab: tab, side: side, showsWorkspace: showsWorkspace)
+    }
+    .animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)
   }
 }
 
@@ -248,12 +271,13 @@ struct TopBarMainSegment: View {
 /// click navigates, holding 0.5 s opens the history menu (`RecentTabHistoryMenu`).
 struct BackForwardButtons: View {
   let tab: BrowserTab
+  /// The side page's (tooltips and shortcuts "in side").
+  let side: Bool
   @Environment(AppState.self) private var app
   @State private var hoverBack = false
   @State private var hoverForward = false
 
   var body: some View {
-    let side = tab.workspace?.liveState.focusedOn == .secondary
     let canBack = app.runtime.canGoBack(tab)
     let canForward = tab.liveState.canGoForward
     if canBack || canForward {
@@ -266,8 +290,8 @@ struct BackForwardButtons: View {
             .topBarToolTip([TopBarToolTip(side ? "Go back in side" : "Go back", shortcut: side ? TopBarShortcut.goBackInSide : TopBarShortcut.goBack)],
                            reversed: side, externalHover: hoverBack)
             .transition(.scale.combined(with: .opacity))
-            .accessibilityIdentifier("topbar.back")
-            .e2eFrame("topbar.back")
+            .accessibilityIdentifier(side ? "topbar.side.back" : "topbar.back")
+            .e2eFrame(side ? "topbar.side.back" : "topbar.back")
         }
         if canForward {
           Image(systemName: "chevron.left")
@@ -278,8 +302,8 @@ struct BackForwardButtons: View {
             .topBarToolTip([TopBarToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? TopBarShortcut.goForwardInSide : TopBarShortcut.goForward)],
                            reversed: side, externalHover: hoverForward)
             .transition(.scale.combined(with: .opacity))
-            .accessibilityIdentifier("topbar.forward")
-            .e2eFrame("topbar.forward")
+            .accessibilityIdentifier(side ? "topbar.side.forward" : "topbar.forward")
+            .e2eFrame(side ? "topbar.side.forward" : "topbar.forward")
         }
       }
       .frame(height: 30)
@@ -346,6 +370,10 @@ final class HistoryMenuTarget: NSObject {
 /// indicator; click → command bar "edit link".
 struct TitleBarPill: View {
   let tab: BrowserTab
+  /// The side page's pill (side accent, tooltips and shortcuts "in side").
+  let side: Bool
+  /// The workspace breadcrumb while the sidebar floats (the main row's only: split screen shows one workspace).
+  var showsWorkspace = true
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hoveringButtons = false
@@ -354,7 +382,6 @@ struct TitleBarPill: View {
   enum HoverZone { case left, center, right }
   private let iconWidth: CGFloat = 24
 
-  private var side: Bool { tab.workspace?.liveState.focusedOn == .secondary }
   private var rightButtons: [TitleButton] {
     var b: [TitleButton] = []
     if hoveringButtons { b.append(.reload) }
@@ -371,7 +398,7 @@ struct TitleBarPill: View {
       HStack(spacing: 5) {
         Spacer(minLength: CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth)
         HStack(spacing: 5) {
-          if app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
+          if showsWorkspace, app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
                 // Glyphs in a 20 pt box, images 16 pt with r4.
@@ -442,8 +469,9 @@ struct TitleBarPill: View {
     .accessibilityIdentifier("topbar.titleBar")
   }
 
+  /// On the focused page's pill only (split screen has one per pane).
   private var showFocusIndicator: Bool {
-    guard let ws = tab.workspace, ws.liveState.focusedOn != .app else { return false }
+    guard let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
     return app.splitScreenShowsSideTab || tab.liveState.isEditableFocused
   }
 
