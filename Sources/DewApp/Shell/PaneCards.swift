@@ -180,6 +180,11 @@ struct PaneContent: View {
   @Environment(Palette.self) private var palette
 
   var body: some View {
+    page
+  }
+
+  @ViewBuilder
+  private var page: some View {
     if let tab, !tab.isNewPage {
       if tab.liveState.miniWindowID != nil {
         PoppedOutPlaceholderView(tab: tab)

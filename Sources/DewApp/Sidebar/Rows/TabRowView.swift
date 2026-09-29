@@ -452,6 +452,9 @@ struct TabRowIcon: View {
         .frame(width: 15)
         .frame(maxHeight: .infinity)
         .e2eFrame("tabRow.grip.\(tab.id.uuidString)")
+      } else if let emoji = tab.liveState.pageReport?.emoji {
+        // A page with a Dew Agent report shows the report's emoji.
+        Text(verbatim: emoji).font(.system(size: 13)).frame(width: 15, height: 15)
       } else {
         TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad)
       }
@@ -514,7 +517,7 @@ struct TabRowTitle: View {
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     HStack {
-      Text(tab.titleForTabRow)
+      Text(tab.liveState.pageReport?.title ?? tab.titleForTabRow)   // the report's title
         .truncationMode(.tail)
         .animatedStrikethrough(strikethrough, color: .secondary)
       Text(tab.collapseChildren ? "(\(children) page\(children == 1 ? "" : "s"))" : "")
