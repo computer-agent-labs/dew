@@ -216,6 +216,12 @@ public struct IconGlyph: View {
       remote(url, fallback: fallback)
     case .shortcuts(let keys, let changedTo):
       shortcuts(keys, changedTo: changedTo)
+    case .asset(let name):
+      // Old `.assetImage(named:)` (fill, unclipped): a bundled logo from the app's asset catalogue.
+      Image(name)
+        .resizable()
+        .aspectRatio(contentMode: .fit)
+        .frame(width: size, height: height)
     }
   }
 

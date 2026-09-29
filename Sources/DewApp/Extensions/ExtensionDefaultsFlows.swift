@@ -19,10 +19,13 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "None (show ads)", icon: .symbol("eye.circle.fill"))]
   }
 
+  /// The known extensions show their bundled logo and short name
+  /// ("Dashlane", not the store name "Dashlane — Password Manager" or the toolbar icon); others their own icon and name.
   private func choice(_ known: ExtensionDefaults.KnownExtension) -> ExtensionDefaultChoice {
-    let icon: IconSpec = iconFileURL(known.id).map { .image($0, fallback: "puzzlepiece.extension.fill") }
+    let icon: IconSpec = known.assetName.map(IconSpec.asset)
+      ?? iconFileURL(known.id).map { .image($0, fallback: "puzzlepiece.extension.fill") }
       ?? URL(string: "https://\(known.site)").map { .favicon(page: $0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
-    return ExtensionDefaultChoice(id: known.id, title: model.info(known.id)?.name ?? known.name, icon: icon)
+    return ExtensionDefaultChoice(id: known.id, title: known.name, icon: icon)
   }
 
   var currentPasswordManager: String { ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager) }

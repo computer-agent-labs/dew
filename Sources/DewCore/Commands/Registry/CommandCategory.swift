@@ -36,10 +36,12 @@ public enum CommandPriority: Int, Comparable, Sendable {
 
 /// Icon description used by command rows, lazy-search options and modal rows.
 public enum IconSpec: Hashable, Sendable {
-  /// SF Symbol name, single emoji or single letter/number.
+  /// SF Symbol name, single emoji or single letter/number (resolved by `IconTextKind`'s rules).
   case symbol(String)
   /// Custom asset symbol (e.g. `dew.sparkle.filled`).
   case custom(String)
+  /// A bundled image asset (the known password managers' / ad blockers' logos).
+  case asset(String)
   /// Favicon of a page (resolved with `FaviconURL.forPage`), falling back to an SF symbol.
   case favicon(page: URL, fallback: String)
   /// A remote image (favicon URL, extension icon…), falling back to an SF symbol.
@@ -49,7 +51,7 @@ public enum IconSpec: Hashable, Sendable {
 
   public var name: String {
     switch self {
-    case .symbol(let s), .custom(let s): return s
+    case .symbol(let s), .custom(let s), .asset(let s): return s
     case .favicon(let url, _), .image(let url, _): return url.absoluteString
     case let .shortcuts(keys, changedTo): return keys.joined(separator: "+") + (changedTo.map { " -> " + $0.joined(separator: "+") } ?? "")
     }
@@ -59,7 +61,7 @@ public enum IconSpec: Hashable, Sendable {
   public var isIconLike: Bool {
     switch self {
     case .symbol, .custom, .shortcuts: return true
-    case .favicon, .image: return false
+    case .favicon, .image, .asset: return false
     }
   }
 }
