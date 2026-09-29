@@ -157,6 +157,8 @@ struct OnboardingView: View {
 
   @ViewBuilder private var pageContent: some View {
     switch page {
+    case .account:
+      OnboardingAccountView(system: system)
     case .colorScheme:
       OnboardingColorSchemeView(system: system)
     case .preferences:
@@ -286,5 +288,26 @@ extension View {
           .strokeBorder(OnboardingGlass.gradient, lineWidth: 1.4)
           .allowsHitTesting(false))
       .shadow(color: .black.opacity(showShadow ? 0.1 : 0), radius: 4, x: 0, y: 2)
+  }
+}
+
+/// The optional first page: who's signed in, or the Dew logo; signing in (from the page's "Sign in") moves on.
+struct OnboardingAccountView: View {
+  @Environment(Palette.self) private var palette: Palette?
+  let system: OnboardingSystem
+
+  var body: some View {
+    let account = system.env.backend?.account
+    VStack(spacing: 12) {
+      if let account, account.isSignedIn, let profile = account.profile {
+        AccountAvatar(profile: profile, size: 60)
+        Text("Signed in as \(profile.email)").foregroundColor(.secondary)
+      } else {
+        DewImage.symbol(.dewLogoFill).font(.system(size: 54)).foregroundColor(CommandTheme(palette).accent)
+      }
+    }
+    .onChange(of: account?.isSignedIn ?? false) { _, signedIn in
+      if signedIn, system.model.page == .account { system.model.skip() }
+    }
   }
 }

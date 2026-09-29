@@ -58,6 +58,8 @@ final class OnboardingSystem {
     self.wallpaperCandidates = wallpaperCandidates
     var pages = OnboardingPage.allCases
     if importer == nil { pages.removeAll { $0 == .migrate } }
+    // Already signed in (a profile that was onboarded before, or a session restored): no account page.
+    if commands.env.backend?.account.isSignedIn == true { pages.removeAll { $0 == .account } }
     self.model = OnboardingModel(pages: pages)
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
@@ -88,6 +90,11 @@ final class OnboardingSystem {
 
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
+    case .account:
+      // "Sign in" opens the sign-in modal (above the onboarding); the page moves on once signed in.
+      guard let backend = env.backend, !backend.account.isSignedIn else { return true }
+      env.modals.present(.signIn)
+      return false
     case .defaultBrowser: return await makeDewDefault()
     default: return true
     }

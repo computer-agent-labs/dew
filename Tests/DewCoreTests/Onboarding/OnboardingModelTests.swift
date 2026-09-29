@@ -4,7 +4,10 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPagesDropAccountPersonaAndPaywall() {
-    XCTAssertEqual(OnboardingPage.allCases, [.colorScheme, .preferences, .migrate, .defaultBrowser, .done])
+    XCTAssertEqual(OnboardingPage.allCases, [.account, .colorScheme, .preferences, .migrate, .defaultBrowser, .done])
+    XCTAssertTrue(OnboardingPage.account.skippable)
+    XCTAssertEqual(OnboardingPage.account.skipText(defaultBrowserName: nil, dewIsDefault: false), "Skip for now")
+    XCTAssertEqual(OnboardingPage.account.overrideButtonText, "Sign in")
     XCTAssertEqual(OnboardingPage.migrate.title, "Bring it all over")
     XCTAssertTrue(OnboardingPage.defaultBrowser.largeStyle)
     XCTAssertTrue(OnboardingPage.defaultBrowser.skippable)
@@ -12,7 +15,8 @@ final class OnboardingModelTests: XCTestCase {
   }
 
   func testButtonTitles() {
-    let model = OnboardingModel()
+    XCTAssertEqual(OnboardingModel().nextText, "Sign in", "the optional account page comes first")
+    let model = OnboardingModel(pages: OnboardingPage.allCases.filter { $0 != .account })
     XCTAssertEqual(model.nextText, "Continue")
     model.skip(); model.skip(); model.skip()
     XCTAssertEqual(model.page, .defaultBrowser)
@@ -28,7 +32,7 @@ final class OnboardingModelTests: XCTestCase {
   }
 
   func testNavigationAndGates() async {
-    let model = OnboardingModel()
+    let model = OnboardingModel(pages: OnboardingPage.allCases.filter { $0 != .account })
     var allowed = false
     model.canLeave = { _ in allowed }
     model.previous()

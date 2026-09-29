@@ -1,13 +1,13 @@
 import Foundation
 import Observation
 
-/// Onboarding pages without a Dew account: no persona or source pages, no Pro-trial paywall and no
-/// account/sync/contacts pages.
+/// Onboarding pages. The Dew account is an optional first page ("Skip for now").
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case colorScheme, preferences, migrate, defaultBrowser, done
+  case account, colorScheme, preferences, migrate, defaultBrowser, done
 
   public var icon: String {
     switch self {
+    case .account: return "👋"
     case .colorScheme: return "✨"
     case .preferences: return "😎"
     case .migrate: return "🪄"
@@ -18,6 +18,7 @@ public enum OnboardingPage: String, CaseIterable, Sendable {
 
   public var title: String {
     switch self {
+    case .account: return "welcome home"
     case .colorScheme: return "Pick your look"
     case .preferences: return "The basics"
     case .migrate: return "Bring it all over"
@@ -28,6 +29,7 @@ public enum OnboardingPage: String, CaseIterable, Sendable {
 
   public var subtitle: String {
     switch self {
+    case .account: return "Sign in to sync your workspaces and pages across your Macs, and to use Dew Agent."
     case .colorScheme: return "Change it any time in Settings."
     case .preferences: return "Good to go as is. Change any of these later."
     case .migrate: return "Tabs, passwords and history, as you had them."
@@ -41,16 +43,18 @@ public enum OnboardingPage: String, CaseIterable, Sendable {
 
   public var overrideButtonText: String? {
     switch self {
+    case .account: return "Sign in"
     case .defaultBrowser: return "Make Dew my default"
     case .done: return "Let’s go"
     default: return nil
     }
   }
 
-  public var skippable: Bool { self == .defaultBrowser }
+  public var skippable: Bool { self == .defaultBrowser || self == .account }
 
   /// The skip button: "Continue" when Dew is already the default, else "Keep using {browser}".
   public func skipText(defaultBrowserName: String?, dewIsDefault: Bool) -> String {
+    if self == .account { return "Skip for now" }
     guard self == .defaultBrowser else { return "Skip" }
     if dewIsDefault { return "Continue" }
     return "Keep using \(defaultBrowserName ?? "my browser")"
