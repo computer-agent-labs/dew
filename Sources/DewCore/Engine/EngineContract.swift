@@ -333,6 +333,9 @@ public enum ActivationReason: Sendable, Equatable {
 
   func setZoomLevel(_ level: Double)
   func setAudioMuted(_ muted: Bool)
+  /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on (nil = the engine's own).
+  /// `completion` runs once it applies (load after it so the request carries it).
+  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void)
 
   /// Evaluates JS in the main frame; returns the JSON-encoded result (or nil for undefined).
   func evaluateJavaScript(_ script: String) async throws -> String?

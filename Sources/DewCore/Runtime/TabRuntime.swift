@@ -136,7 +136,13 @@ public final class TabRuntime {
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
     applySiteZoom(to: handle, url: url)
-    handle.load(url)
+    if let userAgent = userAgent(for: url) {
+      // "Load page as": the first request already carries the site's user agent.
+      appliedUserAgents[tab.id] = userAgent
+      handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+    } else {
+      handle.load(url)
+    }
     tab.lastAccessed = tab.lastAccessed ?? Date()
     return handle
   }
@@ -155,6 +161,7 @@ public final class TabRuntime {
   /// Drops the tab's browser (done, snooze, suspension, archive). The tab keeps its URL (URL-only restore).
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
+    appliedUserAgents[tab.id] = nil
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
@@ -285,13 +292,47 @@ public final class TabRuntime {
     if abs(browser.state.zoomLevel - level) > 0.0001 { browser.setZoomLevel(level) }
   }
 
-  /// A site preference changed (nil host = the default row): re-apply zoom to the open pages it covers.
+  /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
+  /// covers; a page whose user agent changes is reloaded with it.
   public func sitePreferenceDidChange(host: String?) {
     let target = PagePreference.normalizedHost(host)
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
-      if target == nil || PagePreference.normalizedHost(tab.url?.host()) == target { applySiteZoom(to: browser, url: tab.url) }
+      guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
+      applySiteZoom(to: browser, url: tab.url)
+      let wanted = userAgent(for: tab.url)
+      if wanted != appliedUserAgents[id] {
+        appliedUserAgents[id] = wanted
+        browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
+      }
     }
+  }
+
+  // MARK: "Load page as" (site user agent)
+
+  /// User agent override in force per tab (absent = the engine's own).
+  private var appliedUserAgents: [UUID: String] = [:]
+
+  /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew).
+  public func userAgent(for url: URL?) -> String? {
+    SiteUserAgent.value(for: library.pagePreference(for: url)?.userAgent ?? library.defaultPagePreference.userAgent)
+  }
+
+  /// Each main-frame navigation uses its site's user agent.
+  /// Going to a site with its own user agent, the navigation waits for the override (cancelled, then loaded again);
+  /// otherwise (back to the default, reloads, form posts, redirects) the override changes without holding it up.
+  fileprivate func userAgentPolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
+    guard !request.isRedirect, let tab = tab(for: browser) else { return .allow }
+    let wanted = userAgent(for: request.url)
+    guard wanted != appliedUserAgents[tab.id] else { return .allow }
+    appliedUserAgents[tab.id] = wanted
+    guard wanted != nil, !["form_submit", "reload"].contains(request.transition) else {
+      browser.setUserAgentOverride(wanted) {}
+      return .allow
+    }
+    let url = request.url
+    browser.setUserAgentOverride(wanted) { [weak browser] in browser?.load(url) }
+    return .cancel
   }
 
   // MARK: State mirroring
@@ -461,6 +502,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }
     if let tab = findTab(id) { tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded }
@@ -481,7 +523,7 @@ public final class TabRuntime {
     guard request.isMainFrame else { return .allow }
     let scheme = request.url.scheme?.lowercased() ?? ""
     if scheme == "dew" || scheme == "sigmaos" { return .cancel }
-    return .allow
+    return userAgentPolicy(browser, request)
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {

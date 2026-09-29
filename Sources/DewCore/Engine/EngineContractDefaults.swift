@@ -57,3 +57,7 @@ public extension ExtensionsController {
   }
   func isolatedProfileExtensionsDidChange() {}
 }
+
+public extension BrowserHandle {
+  func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
+}

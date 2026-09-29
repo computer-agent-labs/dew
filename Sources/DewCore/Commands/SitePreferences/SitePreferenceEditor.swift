@@ -76,9 +76,29 @@ public extension PagePreference.Permission {
   }
 }
 
-/// "Load page as" presets (nil = Dew).
+/// "Load page as" presets (nil = Dew, the engine's own user agent).
 public enum SiteUserAgent {
   public static let titles = ["Safari", "Edge", "Chrome", "Mobile"]
+
+  /// The presets' user-agent strings with this build's versions: Safari's from the installed Safari (fallback 17.2),
+  /// Chrome / Edge at this Chromium's major version.
+  public static func value(for title: String?, chromeMajorVersion: Int = 154, safariVersion: String = installedSafariVersion) -> String? {
+    switch title {
+    case "Safari":
+      return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safariVersion) Safari/605.1.15"
+    case "Edge":
+      return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(chromeMajorVersion).0.0.0 Safari/537.36 Edg/\(chromeMajorVersion).0.0.0"
+    case "Chrome":
+      return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(chromeMajorVersion).0.0.0 Safari/537.36"
+    case "Mobile":
+      return "Mozilla/5.0 (iPhone; CPU iPhone OS 16_1_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safariVersion) Mobile/15E148 Safari/604.1"
+    default:
+      return nil
+    }
+  }
+
+  public static let installedSafariVersion: String =
+    Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "17.2"
 }
 
 /// Old page-preference rules: effective values fall back to the default row (then the base defaults); editing a host

@@ -167,6 +167,7 @@ public final class MockBrowserHandle: BrowserHandle {
     let request = NavigationRequest(url: url, isMainFrame: true, userGesture: true, isRedirect: false, transition: "typed")
     let policy = delegate?.browser(self, decidePolicyFor: request) ?? .allow
     guard policy == .allow else { return }
+    loadedURLs.append(url)
     history = Array(history.prefix(index + 1)) + [(url, MockPage.title(for: url))]
     index = history.count - 1
     startLoad(url)
@@ -237,7 +238,11 @@ public final class MockBrowserHandle: BrowserHandle {
   public func navigationHistory() async -> [NavigationEntry] {
     history.enumerated().map { NavigationEntry(offset: $0.offset - index, url: $0.element.url, title: $0.element.title) }
   }
-  public func reload(ignoringCache: Bool) { if let url = history[safe: index]?.url { startLoad(url) } }
+  public private(set) var reloadCount = 0
+  public func reload(ignoringCache: Bool) {
+    reloadCount += 1
+    if let url = history[safe: index]?.url { startLoad(url) }
+  }
   public func stopLoading() {
     loadTask?.cancel()
     loadTask = nil
@@ -289,6 +294,13 @@ public final class MockBrowserHandle: BrowserHandle {
 
   public func setZoomLevel(_ level: Double) { state.zoomLevel = level; notify(.zoom) }
   public func setAudioMuted(_ muted: Bool) { state.isMuted = muted; notify(.audio) }
+  /// Last user agent override (nil = none) and every URL loaded, in order.
+  public private(set) var userAgentOverride: String?
+  public private(set) var loadedURLs: [URL] = []
+  public func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {
+    userAgentOverride = userAgent
+    completion()
+  }
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
