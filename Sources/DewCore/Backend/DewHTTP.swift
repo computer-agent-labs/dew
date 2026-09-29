@@ -74,7 +74,7 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     return self == .notSignedIn
   }
 
-  static func from(_ error: any Error) -> DewAPIError {
+  public static func from(_ error: any Error) -> DewAPIError {
     if let error = error as? DewAPIError { return error }
     if let error = error as? URLError { return .transport(error.localizedDescription) }
     return .transport(String(describing: error))

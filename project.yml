@@ -106,6 +106,9 @@ targets:
   Dew:
     type: application
     platform: macOS
+    configFiles:
+      Debug: Config/Backend.xcconfig
+      Release: Config/Backend.xcconfig
     sources:
       - path: Sources/DewApp
       # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.

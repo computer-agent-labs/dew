@@ -3,7 +3,7 @@
 
 export function createAccountRoutes(ctx) {
   const {sendJSON, sendHTML, state} = ctx;
-  let nextApple = {email: 'apple-user@example.com', sub: '001234.apple-sub.0001', name: 'Apple Tester'};
+  let nextApple = {email: 'apple-user@example.com', sub: '001234.apple-sub.0001', name: 'Apple Tester', autoSubmitMs: 400};
 
   const accountRecord = (u) => ({
     id: 'rec' + u.id.slice(0, 8), fields: {
@@ -117,7 +117,7 @@ export function createAccountRoutes(ctx) {
       return sendHTML(res, 200, `<!doctype html><title>Sign in with Apple (mock)</title><h1>Sign in with Apple (mock)</h1>
         <form id="f" method="POST" action="${esc(redirect)}"><input type="hidden" name="code" value="mock-code">
         <input type="hidden" name="id_token" value="${esc(idToken)}">${user ? `<input type="hidden" name="user" value="${esc(user)}">` : ''}
-        <button id="continue" type="submit">Continue</button></form><script>setTimeout(()=>document.getElementById('f').submit(), 400)</script>`);
+        <button id="continue" type="submit">Continue</button></form><script>setTimeout(()=>document.getElementById('f').submit(), ${Number(nextApple.autoSubmitMs) || 400})</script>`);
     }
     if (m === 'POST' && path === '/apple-sign-in') {
       // Reached only if the app failed to intercept the post (it must never let it through).

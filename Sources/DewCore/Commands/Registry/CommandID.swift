@@ -233,6 +233,7 @@ public extension CommandID {
   static let toggleThirdPartyCookies: CommandID = "settings.toggleThirdPartyCookies"
   static let openPrivacyPolicy: CommandID = "openPrivacyPolicy"
   static let logOut: CommandID = "logOut"
+  static let signIn: CommandID = "signIn"
   static let toggleNudges: CommandID = "toggleNudges"
   static let resetNudges: CommandID = "resetNudges"
 

@@ -71,10 +71,3 @@ extension AppState {
     }
   }
 }
-
-extension DewAPIError {
-  /// Public wrapper for app code.
-  static func from(_ error: any Error) -> DewAPIError {
-    (error as? DewAPIError) ?? .transport(error.localizedDescription)
-  }
-}

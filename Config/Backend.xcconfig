@@ -1,0 +1,5 @@
+// Backend settings for the app target. Values that must not be committed go in
+// backend.local.xcconfig (git-ignored), e.g. `DEW_GOOGLE_CLIENT_SECRET = …` — the Google OAuth client's secret,
+// which Google requires to exchange the sign-in code ("Continue with Google" is unavailable without it).
+DEW_GOOGLE_CLIENT_SECRET =
+#include? "backend.local.xcconfig"

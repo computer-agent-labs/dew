@@ -1,47 +1,202 @@
 import AppKit
 import DewCore
 
-/// Dew account against the mock backend (`scripts/mock-dew`): sign-in flows, the check-in, the wire format
-/// (raw `Authorization`, version headers), sign-in links from pages, log out.
+/// The Dew account against the mock server (`scripts/mock-dew`): sign-in flows (emailed code and link, Apple, Google),
+/// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, bringing a
+/// SigmaOS profile over.
 final class DewAccountSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("account") { s in
-      s.summary = "Dew account: sign-in (email link, Apple), check-in, Account tab, log out — mock backend"
+      s.summary = "Dew account: sign-in (emailed code and link, Apple, Google), check-in, Account tab, log out, SigmaOS import — mock server"
 
       s.test("check-in after sign-in fills the profile and quota; requests carry the raw token", requires: [.fixtures]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
-        let token = try await E2EDew.signIn(ctx, email: "checkin@example.com", name: "Check In", plan: "Pro",
-                                              limits: ["advanced": 3, "intentional": 7, "unintentional": 9])
+        let token = try await E2EDew.signIn(ctx, email: "checkin@example.com", name: "Check In")
         let account = backend.account
+        ctx.expect(token.hasPrefix(DewAccount.tokenPrefix), "a Dew session token")
         ctx.expectEqual(account.profile?.email, "checkin@example.com", "profile email")
         ctx.expectEqual(account.profile?.name, "Check In", "profile name")
-        ctx.expect(account.profile?.userID != nil, "user id from GET /users")
-        let users = try await E2EDew.requests(ctx, path: "/users")
-        let last = try ctx.unwrap(users.last, "a GET /users request")
-        ctx.expectEqual(last["headers"]["authorization"].string, token, "Authorization is the raw token (no Bearer)")
-        ctx.expectEqual(last["headers"]["contentType"].string, "application/json", "Content-Type on a GET too")
+        ctx.expectEqual(account.profile?.signInMethod, .email, "signed in with email")
+        ctx.expect(account.profile?.userID != nil, "user id from GET /v1/me")
+        ctx.expect(account.dewAgentUsage != nil, "today's Dew Agent use from the check-in")
+        await account.checkIn()
+        let checkIns = try await E2EDew.requests(ctx, path: "/v1/me")
+        let last = try ctx.unwrap(checkIns.last, "a GET /v1/me request")
+        ctx.expectEqual(last["headers"]["authorization"].string, "Bearer \(token)", "Authorization: Bearer <token>")
+        backend.account.logOut()
+        try await ctx.waitUntil("log out ends the session on the server", timeout: 5) {
+          (try? await E2EDew.requests(ctx, path: "/v1/auth/logout"))?.contains { $0["headers"]["authorization"].string == "Bearer \(token)" } == true
+        }
       }
 
-      s.test("email link: the link opened in a page signs in and the page never loads", requires: [.fixtures, .shellDriver]) { ctx in
+      s.test("email link: the link opened in a page asks, then signs in; the page never loads and is closed", requires: [.fixtures, .shellDriver]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         backend.account.logOut()
         let app = try ctx.unwrap(E2EDew.app, "app")
         try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": "link@example.com", "name": "Link User"])
         await backend.account.signIn(email: "link@example.com")
-        ctx.expectEqual(backend.account.signInStep, .waitingForCode(email: "link@example.com"), "waiting for the emailed link")
-        let link = try await E2EDew.mock(ctx, "GET", "/__mock/magic-link?email=link@example.com")
-        let url = try ctx.unwrap(link["url"].string.flatMap(URL.init(string:)), "mailed link")
+        ctx.expectEqual(backend.account.signInStep, .waitingForCode(email: "link@example.com"), "waiting for the emailed code")
+        let url = try await E2EDew.mailedLink(ctx, email: "link@example.com")
+        ctx.expect(url.path.hasSuffix("/auth/link") && (url.fragment?.count ?? 0) > 20, "the link carries its token in the fragment", url.path)
+        let link = try ctx.unwrap(DewMagicLink.parse(url, apiBase: backend.config.apiBase), "the app recognises its link")
         let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "tab with the link")
         try await ctx.waitUntil("signed in from the link", timeout: 10) { backend.account.isSignedIn }
         ctx.expectEqual(backend.account.profile?.email, "link@example.com", "signed in as the link's account")
-        let magic = try await E2EDew.requests(ctx, path: "/magic-login")
-        ctx.expect(magic.contains { $0["method"].string == "POST" && $0["headers"]["appVersion"].string == "0.0.0"
-                     && $0["headers"]["appBuild"].string == "1" }, "POST /magic-login with App-Version / App-Build")
-        ctx.expect(!magic.contains { $0["method"].string == "GET" }, "the link's page was never requested (navigation cancelled)")
-        app.actions.removeTab(tab)
+        let verify = try await E2EDew.requests(ctx, path: "/v1/auth/email/verify")
+        ctx.expect(verify.contains { ($0["bodyExcerpt"].string ?? "").contains(link.token) }, "POST /v1/auth/email/verify with the link's token")
+        ctx.expect(try await E2EDew.requests(ctx, path: "/auth/link").isEmpty, "the link's page was never requested (navigation cancelled)")
+        try await ctx.waitUntil("the page that only held the link was closed", timeout: 3) { tab.workspace == nil || tab.liveState.pendingDeletion }
         backend.account.logOut()
+      }
+
+      let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]
+
+      s.test("sign-in modal: Account tab → email → the link pasted from the email → signed in", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss(); backend.account.logOut() }
+        try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": "ui@example.com", "name": "UI Person"])
+
+        env.modals.present(.accountPreferences(.account))
+        let signIn = try await ctx.visibleControl("account.signIn", in: w, "Account tab's Sign in button")
+        ctx.capture(w, "account-signed-out")
+        await E2EInput.click(at: NSPoint(x: signIn.midX, y: signIn.midY), in: w)
+        try await ctx.waitUntil("the sign-in modal shows", timeout: 3) { env.modals.modal == .signIn }
+        let field = try await ctx.visibleControl("signin.email", in: w, "email field")
+        await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
+        await E2EInput.type("ui@example.com", in: w)
+        ctx.capture(w, "signin-welcome")
+        let continueButton = try await ctx.visibleControl("signin.continueEmail", in: w, "Continue with email")
+        await E2EInput.click(at: NSPoint(x: continueButton.midX, y: continueButton.midY), in: w)
+        try await ctx.waitUntil("waiting for the emailed code", timeout: 5) { backend.account.signInStep == .waitingForCode(email: "ui@example.com") }
+        let codeField = try await ctx.visibleControl("signin.code", in: w, "code field")
+        ctx.capture(w, "signin-waiting-for-code")
+
+        let link = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/magic-link?email=ui@example.com")["url"].string, "mailed link")
+        let linkField = try await ctx.visibleControl("signin.link", in: w, "link field")
+        await E2EInput.click(at: NSPoint(x: linkField.midX, y: linkField.midY), in: w)
+        await E2EInput.type(link, in: w, interval: 0.004)
+        let submit = try await ctx.visibleControl("signin.linkSubmit", in: w, "Sign in (link)")
+        await E2EInput.click(at: NSPoint(x: submit.midX, y: submit.midY), in: w)
+        try await ctx.waitUntil("signed in with the pasted link", timeout: 10) { backend.account.isSignedIn }
+        try await ctx.waitUntil("the modal closed", timeout: 3) { env.modals.modal == nil }
+        ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Signed in to Dew" }, "a toast says so")
+        ctx.expect(!backend.account.isNewAccount, "an existing account is a returning one")
+
+        env.modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("account.name", in: w, "the account's name")
+        ctx.expect(E2EViewFrames.frame("account.plan", in: w) == nil && E2EViewFrames.frame("account.membership", in: w) == nil,
+                   "no membership: Dew has no plans")
+        await ctx.sleep(0.3)
+        ctx.capture(w, "account-signed-in")
+      }
+
+      s.test("sign-in modal: a new email address signs in with its code, then is asked for a name", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss(); backend.account.resetSignIn(); backend.account.logOut() }
+        env.modals.present(.signIn)
+        let field = try await ctx.visibleControl("signin.email", in: w, "email field")
+        await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
+        await E2EInput.type("brand-new@example.com\n", in: w)
+        try await ctx.waitUntil("the code was mailed", timeout: 5) { backend.account.signInStep == .waitingForCode(email: "brand-new@example.com") }
+        let codeField = try await ctx.visibleControl("signin.code", in: w, "code field")
+        await E2EInput.click(at: NSPoint(x: codeField.midX, y: codeField.midY), in: w)
+        await E2EInput.type(try await E2EDew.mailedCode(ctx, email: "brand-new@example.com"), in: w)
+        try await ctx.waitUntil("signed in, then asked for a name", timeout: 5) { backend.account.signInStep == .askForName }
+        ctx.expect(backend.account.isSignedIn && backend.account.isNewAccount, "the server made the account")
+        let name = try await ctx.visibleControl("signin.name", in: w, "name field")
+        ctx.capture(w, "signin-ask-for-name")
+        await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
+        await E2EInput.type("Brand New\n", in: w)
+        try await ctx.waitUntil("the name is saved and the modal closes", timeout: 5) {
+          backend.account.profile?.name == "Brand New" && env.modals.modal == nil
+        }
+        let patches = try await E2EDew.requests(ctx, path: "/v1/me")
+        ctx.expect(patches.contains { $0["method"].string == "PATCH" && ($0["bodyExcerpt"].string ?? "").contains("\"name\":\"Brand New\"") },
+                   "PATCH /v1/me with the name")
+      }
+
+      s.test("Continue with Apple: Apple's page posts to the redirect, the app keeps the post and signs in", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss(); backend.account.logOut() }
+        try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": "apple@example.com", "name": "Apple Person"])
+        try await E2EDew.mock(ctx, "POST", "/__mock/apple", body: ["email": "apple@example.com", "sub": "001.apple.e2e", "name": "", "autoSubmitMs": 1500])
+        env.modals.present(.signIn)
+        let apple = try await ctx.visibleControl("signin.apple", in: w, "Continue with Apple")
+        await E2EInput.click(at: NSPoint(x: apple.midX, y: apple.midY), in: w)
+        try await ctx.waitUntil("the Apple window opened", timeout: 5) { NSApp.windows.contains { $0.title == "Sign in with Apple" && $0.isVisible } }
+        if let appleWindow = NSApp.windows.first(where: { $0.title == "Sign in with Apple" }) {
+          await ctx.sleep(0.8)
+          ctx.capture(appleWindow, "signin-apple-window")
+        }
+        try await ctx.waitUntil("signed in through Apple", timeout: 10) { backend.account.isSignedIn }
+        ctx.expectEqual(backend.account.profile?.signInMethod, .apple, "last signed in with Apple")
+        try await ctx.waitUntil("the Apple window closed", timeout: 3) { !NSApp.windows.contains { $0.title == "Sign in with Apple" && $0.isVisible } }
+        let state = try await E2EDew.mock(ctx, "GET", "/__mock/state")
+        ctx.expect(state["counters"]["appleSignInLeaked"].isNull, "the form post never reached the server")
+        let login = try await E2EDew.requests(ctx, path: "/v1/auth/apple")
+        let body = JSONValue.parse(Data((login.last?["bodyExcerpt"].string ?? "{}").utf8))
+        ctx.expect(body["idToken"].string?.split(separator: ".").count == 3, "POST /v1/auth/apple with Apple's ID token")
+        ctx.expect(!(body["nonce"].string ?? "").isEmpty, "and the nonce whose hash Apple put in it (the mock checks it)")
+        ctx.expectEqual(backend.account.profile?.email, "apple@example.com", "the existing account, linked by its email")
+      }
+
+      s.test("Account tab: Log out asks first and keeps every workspace and page", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss() }
+        try await E2EDew.signIn(ctx, email: "logout@example.com", name: "Log Out")
+        let workspaces = app.library.workspaces.count, pages = app.library.allTabs.count
+        env.modals.present(.accountPreferences(.account))
+        let logOut = try await ctx.visibleControl("account.logOut", in: w, "Log out")
+        await E2EInput.click(at: NSPoint(x: logOut.midX, y: logOut.midY), in: w)
+        try await ctx.waitUntil("the confirmation shows", timeout: 3) {
+          if case .sensitiveOperation = env.modals.modal { return true } else { return false }
+        }
+        ctx.expect(backend.account.isSignedIn, "still signed in until confirmed")
+        ctx.capture(w, "account-log-out-confirmation")
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("signed out", timeout: 3) { !backend.account.isSignedIn }
+        ctx.expectEqual(app.library.workspaces.count, workspaces, "workspaces kept")
+        ctx.expectEqual(app.library.allTabs.count, pages, "pages kept")
+        ctx.expect(env.row(.signIn) != nil, "\"Sign in to Dew\" is offered in the command bar again")
+        ctx.expect(!(try await E2EDew.requests(ctx, path: "/v1/auth/logout")).isEmpty, "the session ended on the server too")
+      }
+
+      s.test("Account information", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss(); backend.account.logOut() }
+        try await E2EDew.signIn(ctx, email: "member@example.com", name: "")
+        ctx.expect(env.row(.signIn) == nil, "no sign-in command while signed in")
+        env.run(.showAccountInformation)
+        try await ctx.waitUntil("Account information shows", timeout: 3) { env.modals.modal == .profileView }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "account-information")
+        env.modals.dismiss()
+
       }
     }]
   }

@@ -251,10 +251,13 @@ struct CommandModalContent: View {
       BackendStubModalView(title: "Share workspace", icon: .symbol("person.2.fill"))
 
     case .profileView:
-      BackendStubModalView(title: "Account information", icon: .symbol("person.crop.square.filled.and.at.rectangle.fill"))
+      ProfileModalView()
+
+    case .signIn:
+      SignInModalView()
 
     case .askForName:
-      BackendStubModalView(title: "How should we call you?", icon: .symbol("❓"))
+      AskForNameModalView()
 
     case .planUpdated:
       BackendStubModalView(title: "You're in!", icon: .symbol("🎉"))

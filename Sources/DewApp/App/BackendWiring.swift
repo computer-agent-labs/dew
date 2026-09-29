@@ -62,7 +62,21 @@ extension AppDelegate {
     backend.toast = { [weak app] title, subtitle, icon, negative in
       app?.toasts.post(Toast(title: title, text: subtitle ?? "", icon: icon, iconColorRole: negative ? .failure : .accent))
     }
-    app.runtime.navigationInterceptor = { [weak self] url in self?.handleDewURL(url) ?? false }
+    var askedForName = false
+    backend.account.onMissingName = { [weak env] in
+      guard !askedForName, let env, env.modals.modal == nil else { return }
+      askedForName = true
+      env.modals.present(.askForName)
+    }
+    app.runtime.navigationInterceptor = { [weak self, weak app] url, tabID in
+      guard let self, self.handleDewURL(url) else { return false }
+      // A page that only held the link (opened from an email) is closed: reloading it would replay a used link.
+      if let app, let tabID, let tab = app.findTab(tabID), let apiBase = app.backend?.config.apiBase,
+         tab.url.map({ DewMagicLink.parse($0, apiBase: apiBase) != nil }) ?? true {
+        Task { @MainActor in app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+      }
+      return true
+    }
     backend.start()
   }
 

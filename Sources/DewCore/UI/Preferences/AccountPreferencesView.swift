@@ -1,9 +1,250 @@
+import AppKit
 import SwiftUI
 
-/// Preferences › Account.
+/// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
+/// SigmaOS profile" while SigmaOS is on this Mac and the account hasn't brought it over; the check-in's last error
+/// with "Retry"; then Sync. Signed out: the one way in ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no
+/// plans (2026-10-30).
 struct AccountPreferencesView: View {
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
+
   var body: some View {
-    PreferencesPlaceholder(text: "Account")
+    if let backend = env.backend {
+      let account = backend.account
+      SettingsPage(id: "account") {
+        if account.isSignedIn, let profile = account.profile {
+          signedIn(profile, account: account, backend: backend)
+        } else {
+          signedOut(account)
+        }
+      }
+    } else {
+      PreferencesPlaceholder(text: "Your account isn't available in this build.")
+    }
+  }
+
+  // MARK: Signed in
+
+  /// Signed in (settings redesign, 2026-10-30): who you are with "Log out" on the same row, then the membership as
+  /// rows with "Upgrade" / "Manage" on the plan's row (was a big avatar, a plan column and two full-width buttons).
+  @ViewBuilder
+  private func signedIn(_ profile: DewAccount.Profile, account: DewAccount, backend: DewBackend) -> some View {
+    SettingsGroup {
+      HStack(spacing: 12) {
+        AccountAvatar(profile: profile, size: Self.avatarSize)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(profile.name.isEmpty ? profile.email : profile.name)
+            .font(.system(size: 15, weight: .semibold))
+            .e2eFrame("account.name")
+          // One line when it fits; a long email takes its own line, the method under it.
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+              AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
+                .fixedSize()
+              if let method = profile.signInMethod {
+                Text(" · Signed in with \(method.displayName)")
+                  .font(SettingsMetrics.subtitleFont)
+                  .foregroundColor(SettingsMetrics.secondaryText)
+                  .fixedSize()
+              }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+              AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
+              if let method = profile.signInMethod {
+                Text("Signed in with \(method.displayName)")
+                  .font(SettingsMetrics.subtitleFont)
+                  .foregroundColor(SettingsMetrics.secondaryText)
+              }
+            }
+          }
+        }
+        Spacer(minLength: 8)
+        SettingsButton("Log out", id: "account.logOut") { confirmLogOut(account) }
+          .e2eFrame("account.logOut")
+      }
+      .settingsRowPadding()
+    }
+    // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
+    if account.lastError != nil {
+      SettingsGroup {
+        SettingsRow(account.isCheckingIn ? "Checking your account…" : "Couldn't check your account", subtitle: account.isCheckingIn ? nil : account.lastError) {
+          if account.isCheckingIn {
+            ProgressView().controlSize(.small)
+          } else {
+            SettingsButton("Retry", id: "account.retry") { Task { await account.checkIn() } }
+          }
+        }
+      }
+    }
+  }
+
+  /// The letter avatar or picture, at the size of the row's two lines of text.
+  static let avatarSize: CGFloat = 40
+
+
+
+  private func confirmLogOut(_ account: DewAccount) {
+    let modals = env.modals
+    modals.present(.sensitiveOperation(SensitiveOperation(
+      title: nil, message: "You won't lose your workspaces and pages. Log back in at any time.", icon: .symbol("hand.wave.fill"),
+      buttons: [
+        ModalButton(title: "Log out", style: .mainAction) {
+          account.logOut()
+          modals.dismiss()
+        },
+        ModalButton(title: "Cancel", style: .cancelAction) { modals.present(.accountPreferences(.account)) },
+      ])))
+  }
+
+  // MARK: Signed out
+
+  /// Signed out: the one sign-in in Settings (Dew Agent points here); Sync's choices and backups follow it.
+  private func signedOut(_ account: DewAccount) -> some View {
+    SettingsGroup(footer: account.signedOutReason) {
+      SettingsRow("Sign in to Dew", subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.") {
+        SettingsButton("Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) }
+          .e2eFrame("account.signIn")
+      }
+    }
+  }
+}
+
+/// The user's picture, or the first letter of their name in a circle tinted by a hash of their email.
+public struct AccountAvatar: View {
+  let profile: DewAccount.Profile
+  let size: CGFloat
+
+  public init(profile: DewAccount.Profile, size: CGFloat) {
+    self.profile = profile
+    self.size = size
+  }
+
+  /// One of nine tag colours, picked by `strHash(email) % 9`.
+  static func tint(for email: String) -> Color {
+    let names = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "quick"]
+    switch names[abs(DewAccount.Profile.strHash(email) % names.count)] {
+    case "red": return .brandRed
+    case "orange": return .brandOrange
+    case "yellow": return Swatch.yellow
+    case "green": return Swatch.green
+    case "teal": return Swatch.teal
+    case "purple": return .brandPurple
+    case "pink": return Swatch.pink
+    case "quick": return .primary
+    default: return Swatch.blue.highlighted(.low)
+    }
+  }
+
+  private var letter: some View {
+    Image(systemName: profile.initialSymbol)
+      .font(.system(size: size * 0.62))
+      .foregroundColor(Self.tint(for: profile.email))
+  }
+
+  public var body: some View {
+    if let url = profile.profileURL {
+      AsyncImage(url: url) { phase in
+        if let image = phase.image {
+          image.resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+        } else {
+          letter
+        }
+      }
+      .frame(width: size, height: size)
+    } else {
+      letter.frame(width: size * 0.62, height: size * 0.62)
+    }
+  }
+}
+
+/// A small grey title, optional italic note on the right, the value (with a copy button when `copyable`).
+public struct AccountInfoRow: View {
+  let title: String
+  let text: String
+  var subText: String?
+  var copyable = false
+  var alert = false
+  /// Only the value (no title row), for Settings › Account's profile row.
+  var compact = false
+  @State private var copied = false
+  @State private var hovered = false
+
+  public init(title: String, text: String, subText: String? = nil, copyable: Bool = false, alert: Bool = false, compact: Bool = false) {
+    self.title = title
+    self.text = text
+    self.subText = subText
+    self.copyable = copyable
+    self.alert = alert
+    self.compact = compact
+  }
+
+  public var body: some View {
+    if compact { copyField } else { full }
+  }
+
+  private var full: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(title)
+          .font(.system(.subheadline, design: .rounded))
+          .foregroundColor(.secondary.opacity(0.6))
+          .padding(.horizontal, 5)
+        Spacer()
+        if let subText {
+          Text(subText).font(.subheadline).italic().foregroundColor(.secondary.opacity(0.4))
+        }
+      }
+      if copyable {
+        copyField
+      } else {
+        HStack(spacing: 5) {
+          if alert {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.alert)
+          }
+          Text(text)
+            .foregroundColor(alert ? .alert : .primary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 5)
+      }
+    }
+  }
+
+  private var copyField: some View {
+    Button {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+      copied = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+    } label: {
+      HStack(spacing: 5) {
+        Text(text)
+          .font(compact ? SettingsMetrics.subtitleFont : .system(.body, design: .rounded))
+          .foregroundColor(compact ? SettingsMetrics.secondaryText : .primary.opacity(0.8))
+          // Too long for its line: the middle goes, so both ends of an address stay (Copy copies all of it).
+          .lineLimit(compact ? 1 : nil)
+          .truncationMode(.middle)
+        if !compact || hovered || copied {
+          Spacer(minLength: 0)
+          Image(systemName: copied ? "checkmark" : hovered ? "clipboard.fill" : "clipboard")
+            .font(compact ? .system(size: 10, weight: .medium) : .body.weight(.medium))
+            .foregroundColor(.secondary)
+            .opacity(hovered ? 0.4 : 0.2)
+        }
+      }
+      .padding(.horizontal, compact ? 0 : 5)
+      .padding(.vertical, compact ? 0 : 5)
+      .background(Color.secondary.opacity(hovered ? 0.1 : compact ? 0 : 0.05))
+      .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovered = $0 }
+    .pointerStyle(.link)
+    .help("Copy")
+    .accessibilityLabel("Copy \(text)")
+    .animationWrapper(.fastSnap, value: hovered)
   }
 }

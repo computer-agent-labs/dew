@@ -1,0 +1,205 @@
+import XCTest
+@testable import DewCore
+
+/// Sign-in flows (emailed code and link, Apple, Google), the check-in and log out against a fake Dew server.
+@MainActor
+final class DewAccountTests: XCTestCase {
+  var transport: FakeDewTransport!
+  var defaults: UserDefaults!
+  private var suite: String!
+
+  override func setUp() async throws {
+    transport = FakeDewTransport()
+    suite = "dew-account-tests-\(UUID().uuidString)"
+    defaults = UserDefaults(suiteName: suite)
+  }
+
+  override func tearDown() async throws {
+    defaults.removePersistentDomain(forName: suite)
+  }
+
+  func account(token: String? = nil, store: (any DewTokenStore)? = nil) -> DewAccount {
+    let api = DewAPIClient(config: DewTestConfig.config, transport: transport)
+    let account = DewAccount(api: api, tokenStore: store ?? MemoryDewTokenStore(token: token), defaults: defaults)
+    return account
+  }
+
+  /// The server's answers for one account: sign-ins give `token`, the check-in the user (and `head`).
+  private func serve(token: String = "dew_session", name: String = "Ann", isNew: Bool = false, head: [String: Any]? = nil) {
+    let user = DewTestConfig.user(email: "ann@x.com", name: name)
+    let signIn: [String: Any] = ["token": token, "user": user, "isNew": isNew]
+    transport.set("POST", "/v1/auth/email/start", .json(["sent": true, "expiresIn": 600], status: 202))
+    transport.set("POST", "/v1/auth/email/verify", .json(signIn))
+    transport.set("POST", "/v1/auth/email/link-info", .json(["email": "ann@x.com"]))
+    transport.set("POST", "/v1/auth/apple", .json(signIn))
+    transport.set("POST", "/v1/auth/google", .json(signIn))
+    transport.set("POST", "/v1/auth/logout", Response204.value)
+    transport.set("GET", "/v1/me", .json(DewTestConfig.me(user: user, head: head, used: 0.1)))
+  }
+
+  func testEmailCodeSignsIn() async {
+    serve(head: DewTestConfig.head(version: 2))
+    let store = MemoryDewTokenStore()
+    let a = account(store: store)
+    var refreshed: [(DewUser, Bool)] = []
+    a.onUserRefreshed = { refreshed.append(($0, $1)) }
+    await a.signIn(email: " ann@x.com ")
+    XCTAssertEqual(a.signInStep, .waitingForCode(email: "ann@x.com"))
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/start").first?.jsonBody?["email"] as? String, "ann@x.com")
+    XCTAssertFalse(a.isSignedIn)
+
+    await a.submitCode("12 34 5")
+    XCTAssertTrue(transport.requests("POST", "/v1/auth/email/verify").isEmpty, "five digits aren't a code")
+    await a.submitCode("123-456")
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/verify").first?.jsonBody as? [String: String], ["email": "ann@x.com", "code": "123456"])
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.signInStep, .idle)
+    XCTAssertEqual(store.load(), "dew_session")
+    XCTAssertEqual(a.profile?.email, "ann@x.com")
+    XCTAssertEqual(a.profile?.signInMethod, .email)
+    XCTAssertEqual(a.profile?.lastDump?.time, 1_790_706_821.5, "the check-in after sign-in brings the cloud session")
+    XCTAssertEqual(a.dewAgentUsage?.used, 0.1)
+    XCTAssertEqual(refreshed.count, 1)
+    XCTAssertEqual(refreshed.first?.0.syncHead?.version, 2)
+    XCTAssertEqual(refreshed.first?.1, true, "after sign-in")
+  }
+
+  func testWrongCodeAndInvalidEmailSayPlainWords() async {
+    serve()
+    transport.set("POST", "/v1/auth/email/verify", .json(["error": ["code": "invalid_code", "message": "x"]], status: 401))
+    let a = account()
+    await a.signIn(email: "not an email")
+    XCTAssertEqual(a.signInStep, .failed("Enter a valid email address."))
+    XCTAssertTrue(transport.requests("POST", "/v1/auth/email/start").isEmpty)
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("000000")
+    XCTAssertEqual(a.signInStep, .failed("That code isn't right, or it has expired. Check the email or ask for a new one."))
+    XCTAssertFalse(a.isSignedIn)
+  }
+
+  func testTheSameLinkTwiceIsHandledOnce() async {
+    serve()
+    let a = account()
+    let link = DewMagicLink(token: "LINK")
+    async let first = a.completeMagicLink(link)
+    async let second = a.completeMagicLink(link)
+    let results = await [first, second]
+    XCTAssertTrue(results.contains(true))
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/verify").count, 1)
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/verify").first?.jsonBody as? [String: String], ["linkToken": "LINK"])
+    XCTAssertEqual(a.signInStep, .idle)
+    a.logOut()
+    let replay = await a.completeMagicLink(link)
+    XCTAssertFalse(replay, "a replay of a link just used (after logging out) is ignored")
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/verify").count, 1)
+    XCTAssertEqual(a.signInStep, .idle, "and doesn't show an error")
+  }
+
+  func testAUsedLinkSaysSo() async {
+    serve()
+    transport.set("POST", "/v1/auth/email/verify", .json(["error": ["code": "invalid_code", "message": "x"]], status: 401))
+    let a = account()
+    let ok = await a.completeMagicLink(DewMagicLink(token: "OLD"))
+    XCTAssertFalse(ok)
+    XCTAssertFalse(a.isSignedIn)
+    guard case .failed = a.signInStep else { return XCTFail("expected a failure, got \(a.signInStep)") }
+  }
+
+  func testAppleAndGoogleSendTheirIDTokens() async {
+    serve()
+    let a = account()
+    await a.signInWithApple(idToken: "apple.jwt.sig", nonce: "raw-nonce", name: "Ann Apple")
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.profile?.signInMethod, .apple)
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/apple").first?.jsonBody as? [String: String],
+                   ["idToken": "apple.jwt.sig", "nonce": "raw-nonce", "name": "Ann Apple"])
+    a.logOut()
+    await a.signInWithGoogle(idToken: "google.jwt.sig")
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.profile?.signInMethod, .google)
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "google.jwt.sig"])
+  }
+
+  func testCheckInLogsOutWhenTheTokenIsRefused() async {
+    serve()
+    transport.set("GET", "/v1/me", .json(["error": ["code": "unauthorized", "message": "Sign in again."]], status: 401))
+    let a = account(token: "dew_t")
+    var signedOut = 0
+    a.onSignedOut = { signedOut += 1 }
+    await a.checkIn()
+    XCTAssertFalse(a.isSignedIn)
+    XCTAssertEqual(a.signedOutReason, "Your Dew session ended. Sign in again.")
+    XCTAssertEqual(signedOut, 1)
+    XCTAssertTrue(transport.requests("POST", "/v1/auth/logout").isEmpty, "the server already ended it")
+  }
+
+  func testCheckInKeepsTheSessionOnNetworkErrorsAndAsksForAMissingName() async {
+    let a = account(token: "dew_t")
+    await a.checkIn()   // no routes: 404
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertNotNil(a.lastError)
+    serve(name: "")
+    var asked = 0
+    a.onMissingName = { asked += 1 }
+    await a.checkIn()
+    XCTAssertNil(a.lastError)
+    XCTAssertEqual(asked, 1)
+    XCTAssertEqual(a.profile?.email, "ann@x.com")
+    XCTAssertEqual(a.profile?.createdAt, Date(timeIntervalSince1970: 1_790_000_000))
+  }
+
+  func testASigmaOSSessionIsClearedAtLaunchWithTheReason() {
+    defaults.set(try? JSONEncoder().encode(DewAccount.Profile(userID: "8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D", email: "ann@x.com")),
+                 forKey: DewAccount.profileDefaultsKey)
+    let store = MemoryDewTokenStore(token: "8a1f7c1e-legacy-uuid-token")
+    let a = account(store: store)
+    XCTAssertFalse(a.isSignedIn)
+    XCTAssertNil(a.token)
+    XCTAssertNil(store.load())
+    XCTAssertNil(defaults.data(forKey: DewAccount.profileDefaultsKey))
+    XCTAssertEqual(a.signedOutReason, "Dew has its own accounts now. Sign in again to keep syncing and using Dew Agent.")
+    XCTAssertTrue(account(token: "dew_kept").isSignedIn, "a Dew session is kept")
+  }
+
+  func testCachedProfilesFromOlderBuildsStillDecode() throws {
+    let old = #"{"userID":"8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D","email":"ann@x.com","name":"Ann","plan":"Pro","status":"Onboarded","isPaying":true}"#
+    let profile = try JSONDecoder().decode(DewAccount.Profile.self, from: Data(old.utf8))
+    XCTAssertEqual(profile.userID, "8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D")
+    XCTAssertEqual(profile.name, "Ann")
+    XCTAssertEqual(profile.accountMarks, ["isPaying": true], "a yes/no it has no field for is kept as it came")
+    let again = try JSONDecoder().decode(DewAccount.Profile.self, from: JSONEncoder().encode(profile))
+    XCTAssertEqual(again, profile, "and stored again as it came")
+  }
+
+  func testDewAgentNeedsOnlyAnAccount() async {
+    let a = account()
+    let signedOut = await a.authorizeDewAgent()
+    XCTAssertEqual(signedOut, .signedOut)
+    let b = account(token: "dew_t")
+    let allowed = await b.authorizeDewAgent()
+    XCTAssertEqual(allowed, .allowed)
+    XCTAssertTrue(transport.requests.isEmpty, "no quota round trip: the server keeps the budget")
+  }
+
+  func testLogOutEndsTheSessionOnTheServerAndKeepsNothing() async {
+    serve()
+    let a = account(token: "dew_t")
+    await a.checkIn()
+    a.logOut()
+    XCTAssertNil(a.profile)
+    XCTAssertNil(a.token)
+    XCTAssertNil(a.dewAgentUsage)
+    XCTAssertNil(defaults.data(forKey: DewAccount.profileDefaultsKey))
+    for _ in 0..<50 where transport.requests("POST", "/v1/auth/logout").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/logout").first?.value(forHTTPHeaderField: "Authorization"), "Bearer dew_t")
+  }
+
+  func testAvatarHashIsTheDjb2Variant() {
+    // djb2 variant with 127 and a 56-bit mask.
+    var expected = UInt64(5381)
+    for byte in "ann@x.com".utf8 { expected = 127 * (expected & 0x00ff_ffff_ffff_ffff) + UInt64(byte) }
+    XCTAssertEqual(DewAccount.Profile.strHash("ann@x.com"), Int(expected))
+    XCTAssertEqual(DewAccount.Profile(email: "ann@x.com", name: "Zed").initialSymbol, "z.circle.fill")
+    XCTAssertEqual(DewAccount.Profile(email: "7@x.com", name: "").initialSymbol, "person.circle.fill")
+  }
+}

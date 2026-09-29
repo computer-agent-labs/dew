@@ -273,6 +273,13 @@ extension Commands {
         CommandRow(title: "Log out", icon: .symbol("lock.circle.fill"), category: .settingsPrivacy, keywords: "settings preferences logout", priority: .low)
       }) { inv in inv.context.performBackendAction(.logOut) },
 
+      // Only while signed out (the backend's account is observable, so the row updates).
+      CommandDefinition(.signIn, row: { env in
+        guard let backend = env.backend, !backend.account.isSignedIn else { return nil }
+        return CommandRow(title: "Sign in to Dew", subtitle: "sync your session, use Dew Agent", icon: .symbol("person.crop.circle.badge.plus"),
+                          category: .settingsPrivacy, keywords: "log in login account sync dewAgent cloud", priority: .low)
+      }) { inv in inv.modals.present(.signIn, keyboardShortcut: inv.keyboardShortcut) },
+
       CommandDefinition(.toggleNudges, row: { env in
         CommandRow(title: "\(env.context.boolPreference(.enableNudges) ? "Disable" : "Enable") tips", icon: .symbol("note.text"), category: .settingsPrivacy,
                    keywords: "settings preferences nudges notifications hints tips", priority: .low)
