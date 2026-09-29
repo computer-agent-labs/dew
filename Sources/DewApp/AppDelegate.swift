@@ -149,11 +149,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)
-    app.runtime.onScriptMessage = { [weak passwords] name, body, origin, isMainFrame, tabID in
+    app.runtime.onScriptMessage = { [weak passwords, weak app] name, body, origin, isMainFrame, tabID in
+      if name == WebNotificationFilter.messageName { app?.notificationBlocked(tabID: tabID); return }
       passwords?.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     }
     app.runtime.onDocumentLoadStarted = { [weak passwords] id in passwords?.tabDidNavigate(id) }
-    app.runtime.onBrowserGone = { [weak passwords] id in passwords?.tabDidClose(id) }
+    app.runtime.onDocumentLoaded = { [weak app] id in
+      app?.notificationMuting.documentChanged(id)
+      app?.updateNotificationMuting()
+    }
+    app.runtime.onBrowserGone = { [weak passwords, weak app] id in
+      passwords?.tabDidClose(id)
+      app?.notificationMuting.documentChanged(id)
+    }
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).

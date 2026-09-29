@@ -68,6 +68,8 @@ public final class TabRuntime {
   public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
   /// A tab's browser went away (unloaded, closed by the page or the engine).
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
+  /// A tab's page finished loading its document (main frame, no error).
+  public var onDocumentLoaded: (@MainActor (UUID) -> Void)?
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
@@ -315,6 +317,7 @@ public final class TabRuntime {
         live.loadState = .loaded(nil)
         live.startedFirstLoad = true
         recordHistory(for: tab, state: state)
+        onDocumentLoaded?(tab.id)
       }
     }
     if changed.contains(.navigation) {

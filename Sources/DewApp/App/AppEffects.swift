@@ -186,6 +186,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       }
     }
     app.refreshDisplayedTabs(immediately: true)
+    app.updateNotificationMuting()
   }
 
   func openMiniWindows(for tabs: [BrowserTab]) {

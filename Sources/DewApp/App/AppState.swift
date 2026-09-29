@@ -19,6 +19,8 @@ final class AppState {
   let preferences: Preferences
   /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
   let enginePreferences: EnginePreferences
+  /// Which pages drop the notifications they create ("Notifications — From webpages").
+  @ObservationIgnored let notificationMuting = WebNotificationMuting()
   let actions: BrowserActions
   @ObservationIgnored let runtime: TabRuntime
   let palette: Palette
@@ -248,6 +250,29 @@ final class AppState {
     }
   }
 
+  // MARK: Web notifications ("Current workspace only" / "Never")
+
+  /// Tells the open pages whether to drop the notifications they create (only the ones whose state changes).
+  func updateNotificationMuting() {
+    let current = library.currentWorkspace
+    let pages = library.workspacesArray.flatMap { workspace in
+      workspace.tabs.filter { $0.liveState.hasBrowser }.map {
+        WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: workspace === current)
+      }
+    }
+    for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
+      guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
+      Task { @MainActor in _ = try? await browser.evaluateJavaScript(WebNotificationFilter.muteScript(update.muted)) }
+    }
+  }
+
+  /// A page's notification was dropped: with "Current workspace only" its workspace gets the badge.
+  func notificationBlocked(tabID: UUID) {
+    guard preferences.notificationSetting == .currentWorkspace, let workspace = library.tab(withID: tabID)?.workspace,
+          workspace !== library.currentWorkspace else { return }
+    workspace.showBadge = true
+  }
+
   private func startSuspensionTimer() {
     Task { @MainActor [weak self] in
       while true {
@@ -328,7 +353,7 @@ struct SidebarDropFrames {
 
 /// Scripts injected into every page (typing detection feeds `isEditableFocused` through the engine).
 enum PageScripts {
-  static let all: [UserScript] = []
+  static let all: [UserScript] = [WebNotificationFilter.userScript]
 }
 
 extension NSAppearance {

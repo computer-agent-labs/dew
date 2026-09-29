@@ -396,6 +396,7 @@ extension AppState: CommandContext {
     set {
       preferences.notificationSetting = newValue
       enginePreferences.applyDefaultContentSettings()
+      updateNotificationMuting()
     }
   }
 
