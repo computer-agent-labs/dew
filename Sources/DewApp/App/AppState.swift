@@ -232,6 +232,9 @@ final class AppState {
     switch key {
     case .enableAutoHideTopbar:
       layout.autoHideTopBar = preferences.enableAutoHideTopBar
+    case .orderedLockedTabList:
+      // "Organize my locked pages": every workspace is re-ordered, locked pages first.
+      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     default:
       break
     }

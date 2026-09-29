@@ -32,6 +32,26 @@ public enum LockedTabOrdering {
     }
     return relativePosition
   }
+
+  /// "Organize my locked pages": the workspace's list
+  /// with every sibling group ordered locked first (each page followed by its subpages, recursively; order kept
+  /// otherwise). Pages whose parent isn't in the list keep their place at the end (never dropped
+  /// from the workspace).
+  public static func lockedFirstOrder(_ tabs: [BrowserTab]) -> [BrowserTab] {
+    func sorted(_ group: [BrowserTab], parent: BrowserTab?) -> [BrowserTab] {
+      var locked: [BrowserTab] = []
+      var unlocked: [BrowserTab] = []
+      for tab in group where tab.parent === parent {
+        let children = tabs.filter { $0.parent === tab }
+        let subtree = [tab] + (children.isEmpty ? [] : sorted(children, parent: tab))
+        if tab.locked { locked += subtree } else { unlocked += subtree }
+      }
+      return locked + unlocked
+    }
+    let result = sorted(tabs, parent: nil)
+    let placed = Set(result.map(ObjectIdentifier.init))
+    return result + tabs.filter { !placed.contains(ObjectIdentifier($0)) }
+  }
 }
 
 /// Focus decision after closing a tab.

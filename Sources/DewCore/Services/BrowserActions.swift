@@ -443,6 +443,18 @@ public final class BrowserActions {
     }
   }
 
+  /// Re-orders every workspace locked pages first (turning on "Auto-order locked pages").
+  public func orderLockedTabsFirst() {
+    for workspace in library.workspacesArray {
+      let current = workspace.tabsArray
+      let ordered = LockedTabOrdering.lockedFirstOrder(current)
+      guard ordered != current else { continue }
+      for (index, tab) in ordered.enumerated() where workspace.tabsArray[safe: index] !== tab {
+        workspace.insertIntoTabs(tab, at: index)
+      }
+    }
+  }
+
   public func reorderForLockedList(_ tab: BrowserTab, activelyFix: Bool = false) {
     guard let target = LockedTabOrdering.reorderTarget(for: tab, orderedLockedTabList: preferences.orderedLockedTabList) else { return }
     if activelyFix {
