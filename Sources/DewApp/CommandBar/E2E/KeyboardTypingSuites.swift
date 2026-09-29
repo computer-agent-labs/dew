@@ -95,6 +95,12 @@ extension CommandTrackSuites {
         let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
         try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
         try await ctx.focusField("q", in: popup, window: w)
+        // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave the
+        // keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (seen with a
+        // password manager's popup; the earlier background-mode passes never had a key window, so no refocus happened).
+        await ctx.sleep(0.5)
+        ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "the popup keeps the keyboard focus once the panel settles",
+                   w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")
         try await ctx.waitUntil("engine reports the popup's field focused", timeout: 5) { popup.state.isEditableFocused }
         let snapshot = system.resolver.snapshot(for: w)
         ctx.expectEqual(snapshot.responder, .extensionPopup, "keyboard focus: the extension popup")
@@ -106,6 +112,9 @@ extension CommandTrackSuites {
         let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
         let lastCommand = system.env.lastExecutedCommandID
         await ctx.typeKeys("dtxz", in: w)
+        if extensions.popup?.handle !== popup || !((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false) {
+          ctx.log("after typing: popup open \(extensions.popup?.handle === popup), first responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"), last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil")")
+        }
         let value = try await ctx.waitForJS(popup, "document.getElementById('q').value.length >= 4 ? document.getElementById('q').value : null", timeout: 5)
         ctx.expectEqual(value.string, "dtxz", "the popup's field got the text")
         ctx.expect(system.env.lastExecutedCommandID == lastCommand, "no Dew command ran",
