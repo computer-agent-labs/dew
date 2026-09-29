@@ -337,7 +337,7 @@ struct WorkspaceIconEditor: View {
           .buttonStyle(.plain)
         }
       }
-      .animation(.interactiveSpring(), value: tab)
+      .animationWrapper(.interactiveSpring(), value: tab)
       if tab < 2 {
         HStack(spacing: 5) {
           Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundColor(.secondary)
@@ -521,7 +521,7 @@ private struct FooterButton: View {
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
-    .animation(.interactiveSpring(), value: hovering)
+    .animationWrapper(.interactiveSpring(), value: hovering)
     .help(help)
   }
 }

@@ -258,7 +258,7 @@ extension AppState: CommandContext {
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) {
     guard let ws = library.workspace(withID: workspaceID) else { return }
     if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }
-    if !layout.showLeftPanel { withAnimation(.fastSnap) { layout.showLeftPanel = true } }
+    if !layout.showLeftPanel { withAppAnimation(.fastSnap) { layout.showLeftPanel = true } }
     ws.liveState.editingAttribute = WorkspaceLiveState.EditingAttribute(rawValue: attribute.rawValue)
   }
 
@@ -285,7 +285,7 @@ extension AppState: CommandContext {
   // MARK: Actions: chrome
 
   func setLeftPanel(showing: Bool, floating: Bool) {
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       layout.leftPanelFloatingEnabled = floating
       layout.showLeftPanel = showing
     }
@@ -293,7 +293,7 @@ extension AppState: CommandContext {
   }
 
   func toggleSplitScreen() {
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       if !rightPanel.showing, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
       rightPanel.showing.toggle()
     }
@@ -309,7 +309,7 @@ extension AppState: CommandContext {
     case .assistant: type = .assistant
     default: return
     }
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       if rightPanel.showing && rightPanel.sideViewType == type {
         rightPanel.showing = false
       } else {
@@ -321,10 +321,10 @@ extension AppState: CommandContext {
   }
 
   func setFocusMode(_ on: Bool) {
-    withAnimation(.slowSmooth) { _ = focus.setFocusMode(on) }
+    withAppAnimation(.slowSmooth) { _ = focus.setFocusMode(on) }
   }
 
-  func setTopBarShowing(_ showing: Bool) { withAnimation(.fastSnap) { layout.showTopBar = showing } }
+  func setTopBarShowing(_ showing: Bool) { withAppAnimation(.fastSnap) { layout.showTopBar = showing } }
 
   @discardableResult
   func setKeyboardFocus(_ area: FocusArea) -> Bool {

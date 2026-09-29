@@ -32,7 +32,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
-      .environment(\.animationPolicy, AnimationPolicy(enabled: app.preferences.enableAnimations))
+      .sidebarAnimationPolicy(app)
     let hosting = RootHostingView(rootView: root)
     hosting.sizingOptions = []
     window.contentView = hosting

@@ -81,6 +81,7 @@ final class AppState {
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
     preferences = Preferences(defaults: defaults)
+    AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
     actions = BrowserActions(library: library, preferences: preferences)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
@@ -244,7 +245,9 @@ final class AppState {
     case .orderedLockedTabList:
       // "Organize my locked pages": every workspace is re-ordered, locked pages first.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
-    case .showLinksOnHover, .enableAutomaticPageSuspension, .enableAnimations, .reduceHints,
+    case .enableAnimations:
+      AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
+    case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground:
       break
     }

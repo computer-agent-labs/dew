@@ -116,6 +116,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
                                   })
       .environment(app)
       .environment(app.palette)
+      .sidebarAnimationPolicy(app)
     let hosting = NSHostingView(rootView: root)
     hosting.sizingOptions = []
     window.contentView = hosting

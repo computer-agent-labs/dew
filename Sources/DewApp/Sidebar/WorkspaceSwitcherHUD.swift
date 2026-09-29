@@ -74,6 +74,6 @@ struct WorkspaceSwitcherHUD: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    .animation(.interactiveSpring(response: 0.2), value: visible)
+    .animationWrapper(.interactiveSpring(response: 0.2), value: visible)
   }
 }

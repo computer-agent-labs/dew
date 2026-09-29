@@ -89,6 +89,20 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(TranslationLanguage.all.contains { $0.name == "English (US)" && $0.icon == "🇺🇸" })
   }
 
+  // MARK: Allow Animations
+
+  func testAllowAnimationsOffMakesAnimationsInstant() {
+    XCTAssertNil(AnimationPolicy(enabled: false)(.fastSnap))
+    XCTAssertNotNil(AnimationPolicy(enabled: true)(.fastSnap))
+    let saved = AnimationPolicy.app
+    defer { AnimationPolicy.app = saved }
+    AnimationPolicy.app = AnimationPolicy(enabled: false)
+    var ran = false
+    withAppAnimation(.fastSnap) { ran = true }
+    XCTAssertTrue(ran, "the change still happens, without animation")
+    XCTAssertNil(AnimationPolicy.app(.slowSmooth))
+  }
+
   // MARK: Engine: third-party cookies, default site permissions, "Never" notifications
 
   func testThirdPartyCookiesFollowThePreference() {

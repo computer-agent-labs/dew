@@ -300,7 +300,7 @@ final class DragController {
     // One panel for the app's lifetime: creating a window per drag cost several ms at drag start.
     let panel = reusablePanel ?? DragPreviewPanel()
     reusablePanel = panel
-    panel.show(AnyView(view.environment(app).environment(app.palette)), size: size, cursorOffsetFromTop: cursorOffsetFromTop)
+    panel.show(AnyView(view.environment(app).environment(app.palette).sidebarAnimationPolicy(app)), size: size, cursorOffsetFromTop: cursorOffsetFromTop)
     panel.orderFront(nil)
     self.panel = panel
   }

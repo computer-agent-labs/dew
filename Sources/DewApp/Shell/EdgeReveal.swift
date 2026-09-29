@@ -75,7 +75,7 @@ final class EdgeRevealController {
     cancelSidebarTimers()
     guard layout.leftPanelFloatingEnabled, !layout.showLeftPanel else { return }
     revealedByHover = true
-    withAnimation(app.preferences.enableAnimations ? .fastSnap : nil) { layout.showLeftPanel = true }
+    withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
     app.updateMouseShield()
   }
 
@@ -84,7 +84,7 @@ final class EdgeRevealController {
     hideTask = nil
     guard revealedByHover, layout.leftPanelFloatingEnabled else { revealedByHover = false; return }
     revealedByHover = false
-    withAnimation(app.preferences.enableAnimations ? .fastSnap : nil) { layout.showLeftPanel = false }
+    withAppAnimation(.fastSnap) { layout.showLeftPanel = false }
     app.updateMouseShield()
   }
 
@@ -107,11 +107,11 @@ final class EdgeRevealController {
     if !layout.shiftTopBar {
       if yFromTop <= 1 {
         if hasNotch {
-          withAnimation(.linear(duration: 0.1)) { layout.shiftTopBar = true }
+          withAppAnimation(.linear(duration: 0.1)) { layout.shiftTopBar = true }
         } else if shiftTask == nil {
           shiftTask = delayed(.milliseconds(50)) { [weak self] in
             self?.shiftTask = nil
-            withAnimation(.linear(duration: 0.1)) { self?.layout.shiftTopBar = true }
+            withAppAnimation(.linear(duration: 0.1)) { self?.layout.shiftTopBar = true }
           }
         }
       } else {
@@ -131,7 +131,7 @@ final class EdgeRevealController {
         if topRevealTask == nil {
           topRevealTask = delayed(.milliseconds(40)) { [weak self] in
             self?.topRevealTask = nil
-            withAnimation(.fastSnap) { self?.layout.showTopBar = true }
+            withAppAnimation(.fastSnap) { self?.layout.showTopBar = true }
           }
         }
       } else {
@@ -142,7 +142,7 @@ final class EdgeRevealController {
         if topHideTask == nil {
           topHideTask = delayed(hasNotch ? .milliseconds(300) : .milliseconds(200)) { [weak self] in
             self?.topHideTask = nil
-            withAnimation(.fastSnap) { self?.layout.showTopBar = false }
+            withAppAnimation(.fastSnap) { self?.layout.showTopBar = false }
           }
         }
       } else {

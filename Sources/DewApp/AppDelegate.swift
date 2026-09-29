@@ -185,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     onboarding.onFinished = { [weak app, weak window] in
       window?.isMovableByWindowBackground = false
-      withAnimation(.slowSmooth) { app?.onboarding = nil }
+      withAppAnimation(.slowSmooth) { app?.onboarding = nil }
       app?.refreshDisplayedTabs(immediately: true)
     }
   }
@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     extensions.isKeyWindowMiniWindow = { [weak app] in app?.miniWindowTabID != nil }
     extensions.setSidePopupVisible = { [weak app, weak extensions] visible in
       guard let app else { return }
-      withAnimation(.fastSnap) {
+      withAppAnimation(.fastSnap) {
         if visible, let id = extensions?.sidePopupExtensionID {
           app.rightPanel.sideViewType = .modal(.extensionPopup(extensionID: id))
           app.rightPanel.showing = true
@@ -216,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     extensions.revealLeftPanel = { [weak app] in
       guard let app, !app.layout.showLeftPanel else { return }
-      withAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+      withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
     extensions.openWorkspaceSettings = { [weak app] id in app?.startEditingWorkspace(id, attribute: .settings) }
   }
@@ -331,11 +331,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
   @objc func toggleSidebar(_ sender: Any?) {
     guard let app = appState else { return }
-    withAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+    withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
   }
   @objc func toggleSplitScreen(_ sender: Any?) {
     guard let app = appState else { return }
-    withAnimation(.fastSnap) {
+    withAppAnimation(.fastSnap) {
       if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
       app.rightPanel.showing.toggle()
     }

@@ -187,7 +187,7 @@ struct ModalSearchList<SettingsView: View>: View {
             }
             .padding(.leading, -5)
           }
-          .animation(.fastSnap, value: taskComplete != nil)
+          .animationWrapper(.fastSnap, value: taskComplete != nil)
         } settings: {
           if let settingsView { settingsView() }
         }
@@ -275,7 +275,7 @@ struct ModalTextFieldHeader<Content: View, Settings: View>: View {
           }
         }
       }
-      .animation(.easeOut(duration: 0.1), value: celebratingCompletion && taskComplete)
+      .animationWrapper(.easeOut(duration: 0.1), value: celebratingCompletion && taskComplete)
       if showSettings {
         settings()
         Divider()
@@ -393,7 +393,7 @@ struct ModalOptionRow: View {
     )
     .contentShape(Rectangle())
     .scaleEffect(pulsed ? 1.008 : 1)
-    .animation(.fastSnap, value: pulsed)
+    .animationWrapper(.fastSnap, value: pulsed)
     .onChange(of: highlighted) { _, isHighlighted in
       guard isHighlighted else { return }
       pulsed = true
@@ -446,7 +446,7 @@ struct ModalHintPill: View {
     .opacity(showing ? 1 : 0)
     .panelOverlay(showOverlay: true, cornerRadius: 8)
     .offset(y: showing ? 0 : 50)
-    .animation(.easeInOut(duration: fadeInDuration), value: showing)
+    .animationWrapper(.easeInOut(duration: fadeInDuration), value: showing)
     .task {
       try? await Task.sleep(nanoseconds: UInt64(showAfter * 1_000_000_000))
       guard !Task.isCancelled else { return }

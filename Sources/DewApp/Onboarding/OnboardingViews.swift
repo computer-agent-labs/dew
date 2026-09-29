@@ -102,7 +102,7 @@ struct OnboardingView: View {
       if system.wallpaper == nil { await system.loadWallpaper() }
       // Old: the photo fades in from black (0.8 s, then 1 s), then the panel appears.
       try? await Task.sleep(nanoseconds: system.wallpaper == nil ? 200_000_000 : 800_000_000)
-      withAnimation(.easeIn(duration: 1)) { backgroundVisible = true }
+      withAppAnimation(.easeIn(duration: 1)) { backgroundVisible = true }
       try? await Task.sleep(nanoseconds: 1_000_000_000)
       showPanel = true
     }

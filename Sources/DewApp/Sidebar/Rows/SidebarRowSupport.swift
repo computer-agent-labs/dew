@@ -8,11 +8,19 @@ import SwiftUI
 
 // MARK: - Environment plumbing
 
+/// "Allow Animations" (`AnimationPolicy`) for a SwiftUI tree, following the preference live (it's read in `body`).
+struct AppAnimationPolicy: ViewModifier {
+  let app: AppState
+  func body(content: Content) -> some View {
+    content.environment(\.animationPolicy, AnimationPolicy(enabled: app.preferences.enableAnimations))
+  }
+}
+
 extension View {
-  /// Rows are hosted outside the main SwiftUI tree (NSTableView cells, drag panels), so the "Enable animations"
-  /// preference (`AnimationPolicy`) is re-applied here.
+  /// Every SwiftUI root (main window, sidebar table cells, drag panels, mini-windows) applies the "Allow Animations"
+  /// preference; it follows changes live.
   func sidebarAnimationPolicy(_ app: AppState) -> some View {
-    environment(\.animationPolicy, AnimationPolicy(enabled: app.preferences.enableAnimations))
+    modifier(AppAnimationPolicy(app: app))
   }
 
   @ViewBuilder
@@ -142,7 +150,7 @@ private struct Shimmer: ViewModifier {
           LinearGradient(colors: [.black.opacity(0.3), .black, .black.opacity(0.3)],
                          startPoint: UnitPoint(x: moved ? 1 : -band, y: moved ? 1 : -band),
                          endPoint: UnitPoint(x: moved ? 1 + band : 0, y: moved ? 1 + band : 0))
-            .animation(animation, value: moved)
+            .animationWrapper(animation, value: moved)
         )
         .onAppear { moved = true }
     } else {

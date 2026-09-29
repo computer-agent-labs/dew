@@ -149,6 +149,18 @@ public extension View {
   }
 }
 
+public extension AnimationPolicy {
+  /// The app's policy from the "Allow Animations" preference, for code outside view bodies (`withAppAnimation`). The
+  /// app keeps it in sync with the preference.
+  @MainActor static var app = AnimationPolicy()
+}
+
+/// `withAnimation` gated by the app's "Allow Animations" preference.
+@MainActor
+public func withAppAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
+  try withAnimation(AnimationPolicy.app(animation), body)
+}
+
 /// `withAnimation` gated by an `AnimationPolicy`.
 @MainActor
 public func withAnimationWrapper<Result>(_ policy: AnimationPolicy, _ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
