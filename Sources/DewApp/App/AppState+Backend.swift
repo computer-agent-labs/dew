@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-/// `CommandContext` hooks for features that use the Dew backend (they replace the protocol's "needs the
-/// Dew backend" defaults). Account actions are here; cloud sync is in `AppState+Sync.swift`, Dew Agent in
-/// `AppState+DewAgentChat.swift` (chat panel, voice) and `AppState+DewAgentPage.swift` (summaries, rewording and
-/// translation).
+/// `CommandContext` hooks for features that use Dew's server (they replace the protocol's "needs the backend"
+/// defaults). Account actions are here; cloud sync is in `AppState+Sync.swift`, Dew Agent in
+/// `AppState+DewAgentChat.swift` (chat panel, explain, voice), `AppState+DewAgentReport.swift` (summaries) and
+/// `AppState+DewAgentRewrite.swift` (rewording and translating pages in place).
 extension AppState {
   func performBackendAction(_ action: BackendAction) {
     switch action {

@@ -97,6 +97,10 @@ public final class TabLiveState {
   /// Link under the pointer in this page (Preview URL).
   public var hoveredLinkURL: URL?
 
+  // Dew Agent
+  /// Dew Agent is rewording / translating this page in place (the top bar's Dew Agent button pulses).
+  public var isDewAgentRewording = false
+
   public init() {}
 
   public var isLoading: Bool { loadState.isLoading }

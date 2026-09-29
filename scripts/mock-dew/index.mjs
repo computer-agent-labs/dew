@@ -64,7 +64,7 @@ export function createDewMock(helpers) {
 
   const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx)];
 
-  async function control(req, res, path, q) {
+  async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {
       if (req.method === 'DELETE') { Object.assign(state, newState()); requests.clear(); return sendJSON(res, 200, {ok: true}); }
       return sendJSON(res, 200, {users: Object.fromEntries(state.users), counters: state.counters});
@@ -75,10 +75,11 @@ export function createDewMock(helpers) {
       return link ? sendJSON(res, 200, link) : sendJSON(res, 404, {error: 'no link'});
     }
     if (path === '/__mock/user' && req.method === 'POST') {
-      const body = JSON.parse((await helpers.readBody(req)) || '{}');
-      const user = ctx.ensureUser(body.email, Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'email')));
-      if (body.withToken) return sendJSON(res, 200, {user, token: ctx.newToken(user)});
-      return sendJSON(res, 200, {user});
+      const fields = JSON.parse(body ? body.toString('utf8') : '{}');
+      const user = ctx.ensureUser(fields.email, Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'email' && k !== 'withToken')));
+      if (!user.providers.includes('email')) user.providers.push('email');
+      if (fields.withToken) return sendJSON(res, 200, {user: ctx.apiUser(user), token: ctx.newToken(user)});
+      return sendJSON(res, 200, {user: ctx.apiUser(user)});
     }
     return false;
   }
@@ -106,7 +107,7 @@ export function createDewMock(helpers) {
     state.counters[path] = (state.counters[path] || 0) + 1;
 
     if (mount === 'api' && path.startsWith('/__mock/')) {
-      const handled = await control(req, res, path, q);
+      const handled = await control(req, res, path, q, body);
       if (handled !== false) return;
     }
     const request = {req, res, url, q, path, mount, body, text: () => (body ? body.toString('utf8') : ''),
