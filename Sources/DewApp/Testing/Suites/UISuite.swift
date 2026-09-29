@@ -470,6 +470,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 
+      // MARK: Mini-window: "Open in" for links from other apps; every way out returns the page (UIMiniWindowReturnTests.swift)
+      addMiniWindowReturnTests(s)
+
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
 

@@ -29,6 +29,8 @@ public protocol TabRuntimeHost: AnyObject {
   func downloadStarted(_ item: any DownloadItem)
   func downloadUpdated(_ item: any DownloadItem)
   func linkHovered(_ url: URL?, in tab: BrowserTab?)
+  /// A link from another app redirected before its first page loaded (`TabLiveState.openingFromExternalLink`).
+  func externalLinkDidRedirect(_ tab: BrowserTab)
 }
 
 public extension TabRuntimeHost {
@@ -48,6 +50,7 @@ public extension TabRuntimeHost {
   func downloadStarted(_ item: any DownloadItem) {}
   func downloadUpdated(_ item: any DownloadItem) {}
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}
+  func externalLinkDidRedirect(_ tab: BrowserTab) {}
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -218,6 +221,8 @@ public final class TabRuntime {
     live.startedFirstLoad = false
     live.findResult = nil
     live.isFinding = false
+    live.openingFromExternalLink = false
+    live.externalLinkRedirected = false
   }
 
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
@@ -386,10 +391,12 @@ public final class TabRuntime {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
         if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url) }
+        if live.openingFromExternalLink { live.externalLinkRedirected = true }
       }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
     if changed.contains(.loading) {
+      let wasLoading = live.loadState.isLoading
       if let error = state.lastError, error.code != -3 {
         live.loadState = .loaded(error)
       } else if state.isLoading {
@@ -403,6 +410,17 @@ public final class TabRuntime {
         refreshSiteAccent(for: tab)
         onDocumentLoaded?(tab.id)
       }
+      // A link from another app that went to another URL before its first page loaded
+      // goes where that URL's "open in" rule says (deferred: the move re-hosts the page view, not inside an engine
+      // callback).
+      if live.externalLinkRedirected, live.loadState.progress > 0, !live.loadState.hasError {
+        live.externalLinkRedirected = false
+        Task { @MainActor [weak self, weak tab] in
+          guard let self, let tab, !tab.liveState.pendingDeletion else { return }
+          self.host?.externalLinkDidRedirect(tab)
+        }
+      }
+      if wasLoading, case .loaded(nil) = live.loadState { live.openingFromExternalLink = false }
     }
     if changed.contains(.navigation) {
       live.canGoBack = state.canGoBack

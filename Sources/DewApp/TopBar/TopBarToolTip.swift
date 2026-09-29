@@ -52,6 +52,8 @@ enum TopBarShortcut {
   static let toggleTagsManager = ["option", "t"]
   static let togglePipMainPage = ["o"]
   static let togglePipSidePage = ["shift", "o"]
+  static let doneMainPage = ["d"]
+  static let toggleMainPagePopOut = ["option", "o"]
 }
 
 extension View {

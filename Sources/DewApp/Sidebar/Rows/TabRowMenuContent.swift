@@ -76,7 +76,7 @@ struct TabRowMenuContent: View {
             systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill")
     }
     if tab.liveState.miniWindowID != nil {
-      Button { app.effects.miniWindows.close(tabID: tab.id) } label: { Label("Return to main window", systemImage: "pip.exit") }
+      Button { app.effects.returnFromMiniWindow(tab) } label: { Label("Return to main window", systemImage: "pip.exit") }
     } else {
       Button { app.effects.openMiniWindows(for: [tab]) } label: { Label("Open in mini-window", systemImage: "pip") }
     }

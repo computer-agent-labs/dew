@@ -196,9 +196,39 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.updateNotificationMuting()
   }
 
-  func openMiniWindows(for tabs: [BrowserTab]) {
-    for (i, tab) in tabs.enumerated() { miniWindows.open(tab: tab, app: app, index: i) }
+  /// `ActionEffects` requirement (sidebar drops outside the window): a method with an extra defaulted parameter would not
+  /// witness it, and the protocol's no-op default would run instead.
+  func openMiniWindows(for tabs: [BrowserTab]) { openMiniWindows(for: tabs, external: false) }
+
+  /// - Parameter external: links opened from another app: the mini-window shows "Open in
+  ///   <workspace>" instead of the window controls.
+  func openMiniWindows(for tabs: [BrowserTab], external: Bool) {
+    for (i, tab) in tabs.enumerated() { miniWindows.open(tab: tab, app: app, index: i, external: external) }
     app.refreshDisplayedTabs(immediately: true)
+  }
+
+  /// The way out of a mini-window everywhere but Done and "Open subpage?" (its
+  /// close light and pip.exit, "Open in", ⌥O, the sidebar's mini-window button and menu, the pane's "Bring back page"):
+  /// the window closes, the page is shown in the main window (its workspace switched to) and the main window comes
+  /// forward.
+  func returnFromMiniWindow(_ tab: BrowserTab) {
+    guard miniWindows.isOpen(tab) else { return }
+    miniWindows.close(tabID: tab.id)
+    app.actions.goToTab(tab)
+    app.mainWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  /// "Open in" › a workspace: with "Remember for <host>" on, the
+  /// site's "Add to workspace" becomes that workspace (Preferences › Websites; a row equal to the defaults is dropped);
+  /// the page moves there and returns to the main window.
+  func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
+    if remember, let host = tab.url?.host(), let sites = app.commandSystem?.sitePreferences {
+      SitePreferenceEditor(host: host, store: sites.store, engine: sites.engine)
+        .setOpenIn(workspace.isSharedWithMe ? .sharedWithMe : .workspace(workspaceId: workspace.id.uuidString))
+    }
+    if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
+    tab.liveState.openingFromExternalLink = false
+    returnFromMiniWindow(tab)
   }
 
   func openCommandBarForNewPage(inSide: Bool) {
@@ -218,6 +248,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {
     PictureInPictureWindowController.show(browser)
+  }
+
+  /// Moves a page to its workspace, with the external-link rules of the URL the link ended on: out of the
+  /// mini-window when that site opens in the main window, then into its workspace (followed there when not in a
+  /// mini-window).
+  func externalLinkDidRedirect(_ tab: BrowserTab) {
+    guard tab.workspace != nil else { return }
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: tab.url, in: app.library)
+    if plan.closePopOut { returnFromMiniWindow(tab) }
+    let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+    guard target !== tab.workspace else { return }
+    app.actions.moveTab(tab, to: target, canUndo: false)
+    if !miniWindows.isOpen(tab) { app.actions.goToTab(tab, userInitiated: false) }
   }
 
   /// Asked in the mini-window when it is the key window. Yes: the mini-window closes (the

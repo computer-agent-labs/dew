@@ -88,7 +88,13 @@ public struct LegacyImportService {
     }
 
     for lp in snapshot.pagePreferences {
-      guard let host = lp.host else { continue }
+      guard let host = lp.host else {
+        // The default row (Preferences › External links, Websites › Default), unless it was already changed here.
+        let current = library.defaultPagePreference
+        guard SitePreferenceRules.matchesDefault(current, defaultPreference: current) else { continue }
+        Self.applyDefault(lp, to: current)
+        continue
+      }
       if library.pagePreferences.contains(where: { PagePreference.normalizedHost($0.host) == PagePreference.normalizedHost(host) }) { continue }
       let p = PagePreference(id: lp.id ?? UUID(), host: host)
       p.camera = lp.camera.flatMap(PagePreference.Permission.init(rawValue:))
@@ -137,5 +143,20 @@ public struct LegacyImportService {
     summary.historyItems = counts.0
     summary.visits = counts.1
     return summary
+  }
+
+  /// The imported default row onto the library's: the settings it sets replace the base defaults, the ones it leaves
+  /// unset ("inherit", i.e. the base default) stay.
+  private static func applyDefault(_ lp: LegacyPagePreference, to p: PagePreference) {
+    if let v = lp.camera.flatMap(PagePreference.Permission.init(rawValue:)) { p.camera = v }
+    if let v = lp.microphone.flatMap(PagePreference.Permission.init(rawValue:)) { p.microphone = v }
+    if let v = lp.location.flatMap(PagePreference.Permission.init(rawValue:)) { p.location = v }
+    if let v = lp.notifications.flatMap(PagePreference.Permission.init(rawValue:)) { p.notifications = v }
+    if let v = lp.autoplay.flatMap(PagePreference.Permission.init(rawValue:)) { p.autoPlay = v }
+    if let v = lp.adBlocker { p.adBlockSetting = v == 1 ? .on : .off }
+    if let v = lp.popOutsEnabled { p.popOutSetting = v ? .on : .off }
+    if let v = lp.zoomFactor { p.zoomFactor = v }
+    if let v = lp.userAgent { p.userAgent = v }
+    if let v = PagePreference.OpenInWorkspace(stringValue: lp.openIn) { p.openInWorkspace = v }
   }
 }

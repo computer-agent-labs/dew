@@ -12,7 +12,8 @@ import SwiftUI
 struct TopBarWindowChrome: NSViewRepresentable {
   var onHover: @MainActor (Bool) -> Void
   var alwaysShowTopBar: Bool
-  var setAlwaysShowTopBar: @MainActor (Bool) -> Void
+  /// nil: no right-click menu (mini-window headers).
+  var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
 
   func makeNSView(context: Context) -> TopBarChromeNSView { TopBarChromeNSView() }
 
@@ -41,7 +42,8 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
-    TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
+    guard setAlwaysShowTopBar != nil else { return nil }
+    return TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
   }
 
   @objc private func toggleAlwaysShowTopBar() {
@@ -64,7 +66,9 @@ enum TopBarMenus {
 /// NSView reporting pointer enter/exit through a tracking area; also reports the initial state when the view appears
 /// under the pointer (a floating top bar revealed by the top-edge hover).
 class TopBarTrackingNSView: NSView {
-  var onHover: (@MainActor (Bool) -> Void)?
+  /// Final, as nothing overrides it: a non-whole-module build mangled its type without the main actor here and with it in
+  /// a subclass's metadata, which then named a getter that doesn't exist (the twin's Debug link failed on it).
+  final var onHover: (@MainActor (Bool) -> Void)?
   private var trackingArea: NSTrackingArea?
   private(set) var isHovering = false
 

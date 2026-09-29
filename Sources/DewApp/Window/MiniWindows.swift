@@ -3,8 +3,9 @@ import DewCore
 import SwiftUI
 
 /// Pop-out "mini-windows": 600×600 default (persisted size, min 400×400), borderless with a
-/// 35 pt header over a frosted background, page card inset 8 (r8), whole window masked to r10 continuous,
-/// cascaded from the centre by (+20, −44)·index. The tab's browser view moves into the window (no reload).
+/// header over a frosted background (35 pt with the window controls; 40 pt with "Open in <workspace>" for links from
+/// other apps), page card inset 8 (r8), whole window masked to r10 continuous, cascaded from the centre by
+/// (+20, −44)·index. The tab's browser view moves into the window (no reload).
 @MainActor
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
@@ -12,7 +13,7 @@ final class MiniWindowRegistry {
 
   var tabs: [BrowserTab] { controllers.values.compactMap(\.tab) }
 
-  func open(tab: BrowserTab, app: AppState, index: Int) {
+  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false) {
     if let existing = controllers[tab.id] {
       existing.window?.makeKeyAndOrderFront(nil)
       return
@@ -21,7 +22,7 @@ final class MiniWindowRegistry {
     // (BrowserHostView only takes a popped-out page when it is the mini-window's).
     let id = UUID()
     tab.liveState.miniWindowID = id
-    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index) { [weak self, weak app] in
+    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external) { [weak self, weak app] in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
@@ -75,19 +76,35 @@ final class MiniWindowPrompt {
   }
 }
 
+/// What the mini-window's chrome follows about its window.
+@MainActor
+@Observable
+final class MiniWindowState {
+  /// A link from another app: "Open in <workspace>" instead of the
+  /// window controls.
+  let external: Bool
+  var isKey = false
+  /// macOS full screen: the native traffic lights show instead of the header's own.
+  var isFullScreen = false
+
+  init(external: Bool) { self.external = external }
+}
+
 @MainActor
 final class MiniWindowController: NSWindowController, NSWindowDelegate {
   let id: UUID
   weak var tab: BrowserTab?
   let prompt = MiniWindowPrompt()
+  let state: MiniWindowState
   private let onClose: () -> Void
   private unowned let app: AppState
 
-  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, onClose: @escaping () -> Void) {
+  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, onClose: @escaping () -> Void) {
     self.id = id
     self.tab = tab
     self.app = app
     self.onClose = onClose
+    self.state = MiniWindowState(external: external)
     let saved = app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString) ?? Metrics.miniWindowDefault
     let size = NSSize(width: max(saved.width, Metrics.miniWindowMin.width), height: max(saved.height, Metrics.miniWindowMin.height))
     let window = MiniWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -109,7 +126,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     }
     super.init(window: window)
     window.delegate = self
-    let root = MiniWindowRootView(tab: tab, prompt: prompt, close: { [weak self] in self?.close() },
+    let root = MiniWindowRootView(tab: tab, prompt: prompt, window: state,
                                   setFullScreen: { [weak window] on in
                                     guard let window, window.styleMask.contains(.fullScreen) != on else { return }
                                     window.toggleFullScreen(nil)
@@ -135,10 +152,24 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     onClose()
   }
 
+  func windowDidBecomeKey(_ notification: Notification) { state.isKey = true }
+  func windowDidResignKey(_ notification: Notification) { state.isKey = false }
+
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    state.isFullScreen = true
+    setStandardButtonsHidden(false)
+  }
+
   /// Leaving window full screen also takes the page out of HTML fullscreen.
   func windowWillExitFullScreen(_ notification: Notification) {
+    state.isFullScreen = false
+    setStandardButtonsHidden(true)
     guard let tab, tab.liveState.isFullscreen else { return }
     app.runtime.browser(for: tab)?.exitFullscreen()
+  }
+
+  private func setStandardButtonsHidden(_ hidden: Bool) {
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window?.standardWindowButton(kind)?.isHidden = hidden }
   }
 
   func windowDidResize(_ notification: Notification) {
@@ -162,7 +193,7 @@ final class MiniWindow: NSWindow {
 struct MiniWindowRootView: View {
   let tab: BrowserTab
   let prompt: MiniWindowPrompt
-  let close: () -> Void
+  let window: MiniWindowState
   /// HTML fullscreen in a pop-out: the mini-window goes full screen with the page edge to edge.
   var setFullScreen: (Bool) -> Void = { _ in }
   @Environment(AppState.self) private var app
@@ -171,16 +202,24 @@ struct MiniWindowRootView: View {
   var body: some View {
     GeometryReader { proxy in
       let fullscreen = tab.liveState.isFullscreen
+      // The page card is inset 8 below a 35 pt header (40 pt, no gap, for links from other apps).
+      let header: CGFloat = window.external ? 40 : 35 + 8
       let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
-        : CGRect(x: 8, y: 35, width: proxy.size.width - 16, height: proxy.size.height - 35 - 8)
+        : CGRect(x: 8, y: header, width: proxy.size.width - 16, height: proxy.size.height - header - 8)
       ZStack(alignment: .topLeading) {
         if fullscreen {
           Color.black
         } else {
           VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
           Color.staticBackground.opacity(0.6)
-          MiniWindowHeaderView(tab: tab, onClose: close)
-            .frame(width: proxy.size.width, height: 35)
+          Group {
+            if window.external {
+              ExternalMiniWindowHeaderView(tab: tab)
+            } else {
+              MiniWindowHeaderView(tab: tab, window: window)
+            }
+          }
+          .frame(width: proxy.size.width, height: header)
         }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size),
                         cornerRadius: fullscreen ? 0 : 8, isMiniWindow: true, browserGeneration: tab.liveState.browserGeneration)
@@ -207,11 +246,22 @@ struct MiniWindowRootView: View {
         .offset(x: cardFrame.minX, y: cardFrame.minY)
         .allowsHitTesting(prompt.request != nil)
         .animationWrapper(.easeInOut(duration: 0.2), value: prompt.request == nil)
+        // Old `ExternalTabWindowView`: toasts over the page while this is the key window (the main window hides its
+        // own then), so "Copied link" and co. show where the click was.
+        ToastStackView()
+          .frame(width: cardFrame.width, height: cardFrame.height, alignment: .bottom)
+          .offset(x: cardFrame.minX, y: cardFrame.minY)
+          .opacity(window.isKey ? 1 : 0)
+          .allowsHitTesting(window.isKey)
+          .animationWrapper(.easeInOut(duration: 0.2), value: window.isKey)
       }
       .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 10, style: .continuous))
       .onChange(of: fullscreen) { _, on in setFullScreen(on) }
     }
     .ignoresSafeArea()
+    // The chrome, toasts and lists follow the
+    // theme like the main window (a dark theme under a light system drew dark text on the dark toast cards).
+    .preferredColorScheme(palette.preferredColorScheme)
     .onAppear { app.refreshDisplayedTabs(immediately: true) }
   }
 }

@@ -15,6 +15,8 @@ final class TabRuntimeTests: XCTestCase {
       subpageAsks.append((source, decide))
       return true
     }
+    var redirected: [BrowserTab] = []
+    func externalLinkDidRedirect(_ tab: BrowserTab) { redirected.append(tab) }
   }
 
   var engine: MockBrowserEngine!
@@ -79,6 +81,35 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(child.liveState.hasBrowser, "the engine-created browser is adopted (window.opener survives)")
     XCTAssertTrue(child.liveState.opener === source)
     XCTAssertEqual(child.url?.host(), "b.com")
+  }
+
+  /// A link from another app that goes to another URL before its first page
+  /// has loaded asks the host to re-apply the "open in" rule, once; navigations after that first load don't.
+  func testExternalLinkRedirectBeforeTheFirstLoadIsReported() async throws {
+    engine.loadDuration = .milliseconds(200)
+    let tab = actions.createTab(in: ws, url: URL(string: "https://redirect.test/r")!)!
+    tab.liveState.openingFromExternalLink = true
+    runtime.ensureBrowser(for: tab)
+    await nextTurn()
+    XCTAssertTrue(host.redirected.isEmpty, "the link's own URL is no redirect")
+    mock(tab).load(URL(string: "https://github.com/x")!)
+    await nextTurn()
+    XCTAssertEqual(host.redirected.count, 1)
+    XCTAssertTrue(host.redirected.first === tab)
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
+    XCTAssertFalse(tab.liveState.openingFromExternalLink, "over once the first page has loaded")
+    mock(tab).load(URL(string: "https://example.com")!)
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(host.redirected.count, 1, "later navigations stay where the page is")
+  }
+
+  func testRedirectOfOtherPagesIsNotReported() async {
+    engine.loadDuration = .milliseconds(200)
+    let tab = openTab("https://redirect.test/r")
+    mock(tab).load(URL(string: "https://github.com/x")!)
+    await nextTurn()
+    XCTAssertTrue(host.redirected.isEmpty)
   }
 
   func testCommandClickOpensBackgroundChild() async {

@@ -40,6 +40,11 @@ enum LegacyImportFlow {
         do {
           let s = try LegacyImportService(library: app.library, database: app.database).apply(snapshot)
           app.refreshDisplayedTabs(immediately: true)
+          if !s.alreadyImported {
+            // The imported default site settings, as after an edit in Preferences › Websites › Default.
+            app.runtime.sitePreferenceDidChange(host: nil)
+            app.enginePreferences.applyDefaultContentSettings()
+          }
           // Cookies after the workspaces: a separate-cookies workspace's store goes to that workspace's profile.
           let cookies = await importCookies(containerDataDirectory: LegacyStoreLocator.containerDataDirectory(forStoreURL: original),
                                             snapshot: snapshot, app: app)

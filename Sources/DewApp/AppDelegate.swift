@@ -301,18 +301,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// External link (Dew as default browser): the site's page preference picks the workspace
-  /// ("Shared with me" by default); with pop-outs on (default) the page opens in a mini-window, otherwise it is shown
-  /// in the main window.
+  /// ("Shared with me" by default; the page goes last there, below the current page elsewhere); with
+  /// pop-outs on (default) the page opens in an external mini-window ("Open in <workspace>"; a redirect before the
+  /// first load re-applies the final site's rule), otherwise it is shown in the main window.
   func open(_ url: URL) {
     guard let app = appState else { pendingURLs.append(url); return }
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
-    guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: true) else { return }
+    guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
     if plan.closePopOut {
       app.actions.goToTab(tab)
       mainWindowController?.window?.makeKeyAndOrderFront(nil)
     } else {
-      app.effects.openMiniWindows(for: [tab])
+      tab.liveState.openingFromExternalLink = true
+      app.effects.openMiniWindows(for: [tab], external: true)
     }
     if !E2EBackground.enabled { NSApp.activate() }
   }

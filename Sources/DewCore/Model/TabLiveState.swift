@@ -72,6 +72,11 @@ public final class TabLiveState {
   // Windows / presentation
   /// Non-nil while the tab lives in a mini-window (pop-out); the value identifies that window.
   public var miniWindowID: UUID?
+  /// A link from another app shown in a mini-window, until its first page finishes loading: a redirect
+  /// to another host in that time re-applies the final host's "open in" rule.
+  public var openingFromExternalLink = false
+  /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
+  public var externalLinkRedirected = false
   /// A page-initiated popup presented modally for this (source) tab (window.open with features).
   public var popupBrowserID: BrowserID?
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.

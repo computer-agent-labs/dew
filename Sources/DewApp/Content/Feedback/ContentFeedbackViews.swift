@@ -93,7 +93,7 @@ struct PoppedOutPlaceholderView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
-    .onTapGesture { app.effects.miniWindows.close(tabID: tab.id) }
+    .onTapGesture { app.effects.returnFromMiniWindow(tab) }
     .accessibilityIdentifier("content.poppedOutPlaceholder")
   }
 }

@@ -354,7 +354,7 @@ extension AppState: CommandContext {
 
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     guard let tab = findTab(tabID) else { return }
-    if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.miniWindows.close(tabID: tab.id) }
+    if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.returnFromMiniWindow(tab) }
   }
 
   func showToast(_ toast: ToastRequest) {

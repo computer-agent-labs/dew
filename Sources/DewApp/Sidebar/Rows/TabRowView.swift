@@ -584,7 +584,7 @@ struct MiniWindowButton: View {
   @State private var hovering = false
 
   var body: some View {
-    Button { app.effects.miniWindows.close(tabID: tab.id) } label: {
+    Button { app.effects.returnFromMiniWindow(tab) } label: {
       Image(systemName: hovering ? "pip.exit" : "pip").scaleEffect(x: -1)
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))

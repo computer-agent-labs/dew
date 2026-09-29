@@ -65,6 +65,35 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(library.allTabs.count, 3)
   }
 
+  /// The old default row (Preferences › External links: "Preview links in mini-window", "Preferred workspace";
+  /// Websites › Default) comes over — its set settings replace the base defaults, unset ones keep them — unless the
+  /// default row was already changed here.
+  func testDefaultSiteSettingsImportedUnlessChangedHere() throws {
+    var s = snapshot()
+    let work = s.workspaces[0].id
+    s.pagePreferences.insert(LegacyPagePreference(host: nil, camera: 1, popOutsEnabled: false, zoomFactor: 1.25, openIn: work.uuidString), at: 0)
+
+    let library = BrowserLibrary()
+    let summary = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(s)
+    XCTAssertEqual(summary.pagePreferences, 1, "site rows only")
+    let d = library.defaultPagePreference
+    XCTAssertEqual(d.popOutSetting, .off)
+    XCTAssertEqual(d.openInWorkspace, .workspace(workspaceId: work.uuidString))
+    XCTAssertEqual(d.camera, .always)
+    XCTAssertEqual(d.zoomFactor, 1.25)
+    XCTAssertEqual(d.microphone, .ask, "unset in the old row: the base default stays")
+    XCTAssertEqual(d.adBlockSetting, .on)
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://example.com"), in: library)
+    XCTAssertTrue(plan.closePopOut)
+    XCTAssertEqual(plan.targetWorkspace?.id, work, "links from other apps follow the imported default")
+
+    let changed = BrowserLibrary()
+    changed.defaultPagePreference.zoomFactor = 1.5
+    try LegacyImportService(library: changed, database: try AppDatabase.inMemory()).apply(s)
+    XCTAssertEqual(changed.defaultPagePreference.zoomFactor, 1.5)
+    XCTAssertEqual(changed.defaultPagePreference.popOutSetting, .on, "a default row changed here is kept whole")
+  }
+
   func testImportedSessionPersistsAndRestores() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
