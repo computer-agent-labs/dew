@@ -122,8 +122,9 @@ extension UISuites {
     }
 
     // 2026-09-29: in split screen the side page gets its own row — back / forward and its title pill — and the
-    // right-hand buttons stay in the main one.
-    s.test("split screen: the side page has its own back / forward row; the right-hand buttons stay in the main one",
+    // right-hand buttons are on the right panel's row while it's open, back on the main one when it closes. They just
+    // show in the other place: no slide across, no animation.
+    s.test("split screen: the side page has its own back / forward row; the right-hand buttons move to it without sliding",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -131,17 +132,34 @@ extension UISuites {
       try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
       let mainBrowser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["t"], "tab"))
       let ws = try ctx.unwrap(app.currentWorkspace, "workspace")
+      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+      let closedSplit = try ctx.unwrap(frame("topbar.splitScreen"), "split screen button, panel closed")
+      /// The split-screen button's frames every ~16 ms while the panel opens or closes (the card animates for ~0.3 s).
+      @MainActor func splitButtonFrames() async -> [NSRect] {
+        var frames: [NSRect] = []
+        for _ in 0..<30 {
+          await ctx.sleep(0.016)
+          if let f = frame("topbar.splitScreen") { frames.append(f) }
+        }
+        return frames
+      }
+      @MainActor func stayed(_ frames: [NSRect], at rect: NSRect) -> Bool {
+        !frames.isEmpty && frames.allSatisfy { abs($0.midX - rect.midX) <= 1 && abs($0.midY - rect.midY) <= 1 }
+      }
       let side = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/theme/blue.html"), switchToTab: true,
                                                       displayInSideView: true), "side page")
       app.effects.setSplitScreen(open: true)
       ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+      let opening = await splitButtonFrames()
+      ctx.log("split button closed \(NSStringFromRect(closedSplit)); opening \(opening.map { Int($0.midX) })")
+      ctx.expect(stayed(opening, at: closedSplit), "opening the panel doesn't move the right-hand buttons",
+                 opening.map(NSStringFromRect).joined(separator: " "))
       try await ctx.waitUntil("the side page shows", timeout: 10) {
         guard let b = app.runtime.browser(for: side) else { return false }
         return b.view.window === w && !b.state.isLoading && b.state.url?.path == "/theme/blue.html"
       }
       let sideBrowser = try ctx.unwrap(app.runtime.browser(for: side), "side browser")
       try await ctx.loadFixture(sideBrowser, "/theme/green.html")
-      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
       try await ctx.waitUntil("the side row has back", timeout: 5) { side.liveState.canGoBack && frame("topbar.side.back") != nil }
       await ctx.sleep(0.4)  // the buttons scale in
       let sidePage = sideBrowser.view.convert(sideBrowser.view.bounds, to: nil)
@@ -151,7 +169,8 @@ extension UISuites {
       ctx.log("main page \(NSStringFromRect(mainPage)), side page \(NSStringFromRect(sidePage)), side back \(NSStringFromRect(sideBack)), split button \(NSStringFromRect(split)), main back \(frame("topbar.back").map(NSStringFromRect) ?? "none")")
       ctx.expect(sideBack.minX >= sidePage.minX - 1 && sideBack.maxX <= sidePage.maxX, "the side page's back is on the side card", NSStringFromRect(sideBack))
       ctx.expect(frame("topbar.back") == nil, "the main page (no history) shows no back", frame("topbar.back").map(NSStringFromRect) ?? "")
-      ctx.expect(split.maxX <= mainPage.maxX && split.minX >= mainPage.minX, "the right-hand buttons stay on the main card", NSStringFromRect(split))
+      ctx.expect(split.minX >= sidePage.minX && split.maxX <= sidePage.maxX, "the right-hand buttons are on the side card", NSStringFromRect(split))
+      ctx.expect(split.minX >= sideBack.maxX, "after the side page's back / forward", NSStringFromRect(split))
       ctx.capture(w, "split-side-row")
 
       // The side row's back navigates the side page, not the main one.
@@ -161,6 +180,17 @@ extension UISuites {
         side.liveState.canGoForward && !side.liveState.canGoBack && frame("topbar.side.forward") != nil && frame("topbar.side.back") == nil
       }
       ctx.expect(mainBrowser.state.url?.path == "/theme/red.html", "the main page didn't move", mainBrowser.state.url?.path ?? "-")
+
+      // Closing the panel puts the buttons back on the main card, in the same place.
+      app.effects.setSplitScreen(open: false)
+      let closing = await splitButtonFrames()
+      ctx.log("closing \(closing.map { Int($0.midX) })")
+      ctx.expect(stayed(closing, at: split), "closing the panel doesn't move the right-hand buttons",
+                 closing.map(NSStringFromRect).joined(separator: " "))
+      try await ctx.waitUntil("the side row is gone", timeout: 5) { frame("topbar.side.forward") == nil }
+      let mainCard = mainBrowser.view.convert(mainBrowser.view.bounds, to: nil)
+      let back = try ctx.unwrap(frame("topbar.splitScreen"), "split screen button, panel closed again")
+      ctx.expect(back.minX >= mainCard.minX && back.maxX <= mainCard.maxX, "the right-hand buttons are back on the main card", NSStringFromRect(back))
     }
   }
 }

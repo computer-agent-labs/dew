@@ -15,8 +15,12 @@ import SwiftUI
 /// Unified top bar (request, 2026-09-29): the URL row sits on the main card's toolbar band (`ShellGeometry`,
 /// `PaneCard`), coloured like the page's top, and takes the band's appearance; the row is centred on the band.
 /// With the sidebar hidden the left segment sits on the band too. In split screen each card's band has its own row for
-/// its own page (2026-09-29): the main one keeps the right-hand buttons and ends inside the main card; the side
-/// one has the side page's back / forward and title pill (copy link, reload).
+/// its own page (2026-09-29): the main one ends inside the main card; the side one has the side page's back /
+/// forward and title pill (copy link, reload), then the right-hand buttons.
+///
+/// The right-hand buttons are on the right panel's band while it is open, and back on the main one when it closes
+/// (2026-09-29). Both places end 15 pt from the window's right edge, so the buttons keep one view and never move: opening
+/// or closing the panel only swaps the band under them, with no slide across and no fade.
 struct TopBarView: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
@@ -25,6 +29,8 @@ struct TopBarView: View {
   /// Space between a card's edge and the controls on its band (the right cluster's 15 pt from the window edge, less the
   /// 8 pt margin).
   static let cardInset: CGFloat = 7
+  /// Space between a page's title pill and the right-hand buttons.
+  static let buttonsSpacing: CGFloat = 30
 
   var body: some View {
     let mainTint = PaneToolbarTint.main(app, palette: palette)
@@ -46,30 +52,39 @@ struct TopBarView: View {
           .colorScheme(ifSet: mainTint.colorScheme)
           // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
           .padding(.leading, sidebarVisible ? Self.cardInset : 0)
-          .padding(.trailing, sideWidth == nil ? 15 : Self.cardInset)
+          .padding(.trailing, sideWidth == nil ? Self.buttonsSpacing : Self.cardInset)
           .padding(.top, rowTop)
           .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
           .background(chrome)
           .transition(.opacity)
-        if let sideWidth {
-          // The side card's row: the side page's back / forward and title pill; nothing over a side view (downloads…).
-          Group {
-            if app.splitScreenShowsSideTab, let sideTab = app.currentWorkspace?.secondaryTab {
-              TopBarNavigation(tab: sideTab, side: true, showsWorkspace: false)
-            } else {
-              Color.clear
+        // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
+        // title pill (nothing before them over a side view: downloads…).
+        HStack(spacing: Self.buttonsSpacing) {
+          if sideWidth != nil {
+            Group {
+              if app.splitScreenShowsSideTab, let sideTab = app.currentWorkspace?.secondaryTab {
+                TopBarNavigation(tab: sideTab, side: true, showsWorkspace: false)
+              } else {
+                Color.clear
+              }
             }
+            // A narrow panel cuts the pill off rather than pushing the buttons off their place.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .transition(.opacity)
           }
-          .frame(height: Metrics.topBarRowHeight)
-          .colorScheme(ifSet: PaneToolbarTint.side(app, palette: palette).colorScheme)
-          .padding(.leading, ShellGeometry.handleColumn + Self.cardInset)
-          .padding(.trailing, 15)
-          .padding(.top, rowTop)
-          .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
-          .frame(width: sideWidth)
-          .background(chrome)
-          .transition(.opacity)
+          TopBarRightButtons()
+            .layoutPriority(1)
         }
+        .frame(height: Metrics.topBarRowHeight)
+        .colorScheme(ifSet: sideWidth == nil ? mainTint.colorScheme : PaneToolbarTint.side(app, palette: palette).colorScheme)
+        .padding(.leading, sideWidth == nil ? 0 : ShellGeometry.handleColumn + Self.cardInset)
+        .padding(.trailing, 15)
+        .padding(.top, rowTop)
+        .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
+        .frame(width: sideWidth)
+        .background(chrome)
+        .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,25 +201,28 @@ struct TopBarLeftSegment: View {
   }
 }
 
-/// Back/forward + title pill + right cluster (`TopBar.swift`), for the main page.
+/// Back/forward + title pill (`TopBar.swift`), for the main page. The right cluster follows it in `TopBarView`.
 struct TopBarMainSegment: View {
   let tab: BrowserTab?
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
 
   var body: some View {
-    HStack(spacing: 30) {
+    Group {
       if let tab {
         TopBarNavigation(tab: tab, side: false)
       } else {
         Spacer()
       }
-      rightCluster
     }
     .frame(height: Metrics.topBarRowHeight)
   }
+}
 
-  private var rightCluster: some View {
+/// Right cluster (`TopBar.swift`): focus mode, Dew Agent, downloads, split screen. At the end of the main row, or of the side
+/// card's row while the right panel is open (`TopBarView`).
+struct TopBarRightButtons: View {
+  @Environment(AppState.self) private var app
+
+  var body: some View {
     HStack {
       HStack(spacing: 0) {
         Button {
