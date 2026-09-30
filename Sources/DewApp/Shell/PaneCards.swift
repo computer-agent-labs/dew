@@ -31,11 +31,13 @@ struct PaneCard: View {
     ZStack(alignment: .topLeading) {
       PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band)
       if band > 0 {
-        // The band: the page's top colour, no divider, so the bar and the page are one piece. Drawn over the page: a
-        // revealed floating top bar covers the page's top rather than moving it. Clicks and window drags go to the top
-        // bar laid over it.
-        PaneToolbarTint(tab: tab, palette: palette).color
+        // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
+        // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
+        // drags go to the top bar laid over it.
+        let tint = PaneToolbarTint(tab: tab, palette: palette)
+        tint.color
           .frame(width: max(0, clip.width), height: band)
+          .overlay(alignment: .bottom) { ToolbarBandDivider(colorScheme: tint.colorScheme) }
           .allowsHitTesting(false)
           .transition(.opacity)
       }
@@ -106,6 +108,13 @@ struct SidePaneCard: View {
       .padding(.top, band)
       .frame(width: max(0, card.width), height: max(0, card.height))
       .background(palette.background)
+      .overlay(alignment: .top) {
+        // In line with a page card's divider: its band starts inside the card's outline.
+        if band > 0 {
+          ToolbarBandDivider(colorScheme: nil)
+            .frame(height: band + (cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0), alignment: .bottom)
+        }
+      }
       .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style))
       .offset(x: card.minX, y: card.minY)
     }
@@ -157,6 +166,22 @@ struct PaneToolbarTint {
   /// The side card shows a page (else a side view: home, downloads, extensions…).
   @MainActor static func sideShowsPage(_ app: AppState) -> Bool {
     app.rightPanel.sideViewType == .sideWebView && app.displayedSecondaryTab != nil
+  }
+}
+
+/// The faint line along the bottom of a card's toolbar band, in the band's appearance: one pixel of primary@5 %,
+/// fainter than the `primary@8 %` hairline taken out on 09-29.
+struct ToolbarBandDivider: View {
+  /// The band's appearance (nil = the window's).
+  let colorScheme: ColorScheme?
+  @Environment(\.displayScale) private var displayScale
+
+  var body: some View {
+    Rectangle()
+      .fill(Color.primary.opacity(0.05))
+      .frame(height: 1 / max(1, displayScale))
+      .colorScheme(ifSet: colorScheme)
+      .allowsHitTesting(false)
   }
 }
 

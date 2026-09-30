@@ -3,7 +3,8 @@ import DewCore
 
 /// Unified top bar (request, 2026-09-29): the URL row sits on the page's own card, on a band coloured like the
 /// page's top, so the bar and the page read as one piece — in every theme, not only Magic. Read from a window capture:
-/// the band above the title pill against the page's first rows and the frame beside the card.
+/// the band above the title pill against the page's first rows and the frame beside the card, and the faint divider along
+/// the band's bottom.
 extension UISuites {
   func addUnifiedTopBarTests(_ s: E2ESuite) {
     s.test("unified top bar: the URL row's band takes the page's top colour in every theme",
@@ -47,6 +48,13 @@ extension UISuites {
                    String(format: "%.1f%% off", band.fractionDiffering(fromDominant: 12) * 100))
         ctx.expect(!frame.dominant.close(to: band.dominant, tolerance: 40), "\(scheme.rawValue): the band is the page's colour, not the frame's",
                    "frame \(frame.dominant), band \(band.dominant)")
+        // The faint divider (2026-09-30): the band's bottom pixel row, just off the band's colour.
+        let line = E2ERegion(image, NSRect(x: x, y: page.maxY, width: width, height: 1 / scale), windowHeight: height, scale: scale)
+        let aboveLine = E2ERegion(image, NSRect(x: x, y: page.maxY + 2, width: width, height: 1 / scale), windowHeight: height, scale: scale)
+        guard let line, let aboveLine else { throw E2EFailure(description: "could not read the divider row") }
+        ctx.log("\(scheme.rawValue): divider \(line.dominant), band above it \(aboveLine.dominant)")
+        ctx.expect(!line.dominant.close(to: aboveLine.dominant, tolerance: 4) && line.dominant.close(to: aboveLine.dominant, tolerance: 24),
+                   "\(scheme.rawValue): a faint divider along the band's bottom", "divider \(line.dominant), band \(aboveLine.dominant)")
       }
     }
 
