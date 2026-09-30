@@ -63,6 +63,19 @@ public struct ShellGeometry: Equatable, Sendable {
     max(outer - inset, minimum)
   }
 
+  /// A card's radius: concentric with the window's corners, softened (16 − 8 + 3 = 11 pt on macOS 26+; the r8 floor
+  /// before).
+  public static func cardCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
+    max(concentricRadius(outer: windowCornerRadius, inset: margin, minimum: 0) + cornerSoftening, minimumCornerRadius)
+  }
+
+  /// The page's own radius inside a card, which sits 1 pt inside the card's outline (`PaneCard`). Also used for the
+  /// video Picture-in-Picture window, so it looks like the page it came from.
+  public static let cardOutlineInset: CGFloat = 1
+  public static func pageCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
+    cardCornerRadius(windowCornerRadius: windowCornerRadius) - cardOutlineInset
+  }
+
   public var input: Input
   public var margin: CGFloat
   public var cornerRadius: CGFloat
@@ -99,9 +112,7 @@ public struct ShellGeometry: Equatable, Sendable {
     let w = input.windowSize.width, h = input.windowSize.height
     let m: CGFloat = input.edgeToEdge ? 0 : Self.margin
     margin = m
-    // Concentric with the window's corners, softened (16 − 8 + 3 = 11 pt on macOS 26+; the r8 floor before).
-    cornerRadius = input.edgeToEdge ? 0 : max(Self.concentricRadius(outer: input.windowCornerRadius, inset: m, minimum: 0) + Self.cornerSoftening,
-                                              Self.minimumCornerRadius)
+    cornerRadius = input.edgeToEdge ? 0 : Self.cardCornerRadius(windowCornerRadius: input.windowCornerRadius)
     let barH = Self.topBarHeight
     let contentTop: CGFloat = input.topBarDocked ? barH + input.topBarShift : m
     let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)

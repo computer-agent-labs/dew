@@ -576,6 +576,9 @@ public struct UserScript: Sendable, Hashable {
   /// from webpages: Never"). Per-site settings keep precedence; `.default` restores the engine's own default. Applied
   /// to the profiles already loaded and to every profile created later (not incognito).
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue)
+  /// Corners of the engine's own video Picture-in-Picture window (the app matches its pages' corners). Applies to PiP
+  /// windows opened afterwards.
+  func setPictureInPictureCorners(radius: CGFloat, continuous: Bool)
   /// Close all browsers, flush cookies/storage, tear down Chromium. Called on quit.
   func shutdown() async
 }

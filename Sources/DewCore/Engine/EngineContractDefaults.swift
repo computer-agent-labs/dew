@@ -48,6 +48,7 @@ public extension BrowserEngine {
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async {}
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
+  func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
 }
 
 public extension ExtensionsController {

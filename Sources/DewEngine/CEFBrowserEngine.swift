@@ -178,6 +178,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
 
+  func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {
+    DewEngineCore.setPictureInPictureCornerRadius(radius, continuous: continuous)
+  }
+
   func deleteProfileData(_ profile: ProfileKind) async {
     let (kind, id) = Self.coreProfile(profile)
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in

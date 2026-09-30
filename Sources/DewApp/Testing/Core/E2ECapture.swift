@@ -15,11 +15,12 @@ enum E2ECapture {
 
   static var isAvailable: Bool { createImage != nil }
 
-  /// Captures a single window (kCGWindowListOptionIncludingWindow, bounds ignore framing, best resolution).
-  static func windowImage(_ window: NSWindow) -> CGImage? {
+  /// Captures a single window (kCGWindowListOptionIncludingWindow, best resolution); `framing` keeps the window
+  /// server's shadow and border around it.
+  static func windowImage(_ window: NSWindow, framing: Bool = false) -> CGImage? {
     guard let fn = createImage, window.windowNumber > 0 else { return nil }
     let includingWindow: UInt32 = 1 << 3
-    let boundsIgnoreFraming: UInt32 = 1 << 0
+    let boundsIgnoreFraming: UInt32 = framing ? 0 : 1 << 0
     let bestResolution: UInt32 = 1 << 3
     return fn(.null, includingWindow, UInt32(window.windowNumber), boundsIgnoreFraming | bestResolution)?.takeRetainedValue()
   }

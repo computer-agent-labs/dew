@@ -58,6 +58,8 @@ NS_SWIFT_UI_ACTOR
 + (NSInteger)unintendedGhostKeyCount;
 /// YES for the engine's hidden ghost windows (never meant to be key or visible).
 + (BOOL)isGhostWindow:(NSWindow*)window;
+/// Corners of Chrome's video Picture-in-Picture window, for the ones opened afterwards (default 10 pt, continuous).
++ (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous;
 
 - (instancetype)init NS_UNAVAILABLE;
 

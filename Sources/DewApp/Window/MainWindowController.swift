@@ -23,6 +23,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.backgroundColor = .clear
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
+    app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
+                                          continuous: WindowCorners.layerCurve == .continuous)
     window.isMovableByWindowBackground = false
     window.collectionBehavior.insert(.fullScreenPrimary)
     window.title = "Dew"

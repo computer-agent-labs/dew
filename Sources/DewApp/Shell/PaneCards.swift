@@ -19,7 +19,7 @@ struct PaneCard: View {
 
   var body: some View {
     let tab = pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab
-    let inset: CGFloat = cornerRadius > 0 ? 1 : 0
+    let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let clip = card.insetBy(dx: inset, dy: inset)
     // The content frame in the clip's coordinates, shrunk by the outline inset on each side: exactly the clip when the
     // page doesn't extend under a floating sidebar / top bar (it was 1 pt left / up of it, which left a 1 pt blank

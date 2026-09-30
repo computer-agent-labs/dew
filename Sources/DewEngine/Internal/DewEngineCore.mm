@@ -91,6 +91,45 @@ void InstallAppsFolderIconGuard() {
   });
 }
 
+// Chrome's video Picture-in-Picture window (VideoOverlayWindowViews) is a frameless floating widget that relies on
+// AppKit's window frame for its corner radius, which leaves it square here (2026-09-29). It gets the app's page
+// radius (`setPictureInPictureCornerRadius:`) the way NativeWidgetNSWindowBridge::CreateContentView rounds widgets that
+// ask for rounded corners: a clipping layer on the content view. The window is translucent, so Chromium re-derives its
+// shadow from the rounded shape when it shows. Its frame is a titled one with a zero-height titlebar, which still drew
+// a 1 pt line along the top edge, past the rounded corners: a transparent titlebar draws nothing.
+// NativeWidgetMac::InitNativeWidget sets the level and Spaces behaviour before the content view.
+CGFloat g_pipCornerRadius = 10;
+BOOL g_pipCornersContinuous = YES;
+
+void InstallPictureInPictureCorners() {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Class cls = NSClassFromString(@"NativeWidgetMacFramelessNSWindow");
+    SEL sel = @selector(setContentView:);
+    Method m = cls ? class_getInstanceMethod(cls, sel) : nullptr;
+    if (!m) {
+      dew::Log("NativeWidgetMacFramelessNSWindow missing: Picture-in-Picture windows keep square corners");
+      return;
+    }
+    IMP original = method_getImplementation(m);
+    IMP replacement = imp_implementationWithBlock(^(NSWindow* window, NSView* view) {
+      ((void (*)(id, SEL, NSView*))original)(window, sel, view);
+      if (view && window.level == NSFloatingWindowLevel &&
+          (window.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces)) {
+        window.titlebarAppearsTransparent = YES;
+        view.wantsLayer = YES;
+        view.layer.cornerRadius = g_pipCornerRadius;
+        view.layer.cornerCurve = g_pipCornersContinuous ? kCACornerCurveContinuous : kCACornerCurveCircular;
+        view.layer.masksToBounds = YES;
+      }
+    });
+    // Inherited from NSWindow: add it to the Chromium class only, so no other window is affected.
+    if (!class_addMethod(cls, sel, replacement, method_getTypeEncoding(m))) {
+      method_setImplementation(m, replacement);
+    }
+  });
+}
+
 // Dew owns tab persistence, but Chrome keeps its own session (<profile>/Sessions) and CEF sets "continue where you
 // left off" (session.restore_on_startup = LAST) whenever persist_session_cookies is on — which Dew needs so that
 // session cookies survive restarts (Chrome restores them only with that pref or after a crash). After an unclean exit
@@ -422,6 +461,11 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   return g_engine;
 }
 
++ (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous {
+  dew::g_pipCornerRadius = radius;
+  dew::g_pipCornersContinuous = continuous;
+}
+
 + (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
   NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
   if (g_engine) {
@@ -508,6 +552,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   }
 
   dew::InstallAppsFolderIconGuard();
+  dew::InstallPictureInPictureCorners();
   dew::DropChromiumSessions(root);
   NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String

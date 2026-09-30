@@ -28,6 +28,13 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(ShellGeometry.concentricRadius(outer: 20, inset: 8, minimum: 0), 12)
   }
 
+  func testPageCornersSitInsideTheCardOutline() {
+    // The page (and the video Picture-in-Picture window, which matches it) is 1 pt inside the card's outline.
+    XCTAssertEqual(ShellGeometry.pageCornerRadius(windowCornerRadius: 16), 10)
+    XCTAssertEqual(ShellGeometry.pageCornerRadius(windowCornerRadius: 26), 20)
+    XCTAssertEqual(ShellGeometry.pageCornerRadius(windowCornerRadius: 10), 7, "the r8 card floor, less the outline")
+  }
+
   func testFloatingHidden_B() {
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false))
     XCTAssertEqual(g.mainHole.minX, 8)

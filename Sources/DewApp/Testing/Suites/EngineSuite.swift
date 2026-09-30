@@ -298,6 +298,40 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
       }
 
+      s.test("pip: the video Picture-in-Picture window has rounded corners", requires: web.union([.inProcessGPU, .captures])) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/media/video.html"))
+        try await ctx.waitForJS(br.handle, "(window.__result.frames||0) > 10", timeout: 10)
+        br.handle.togglePictureInPicture()
+        try await ctx.waitForJS(br.handle, "window.__result.inPip === true", timeout: 8)
+        var found: NSWindow?
+        try await ctx.waitUntil("Chrome's PiP window is on screen", timeout: 5) {
+          found = NSApp.windows.first { $0.isVisible && $0.level == .floating && $0.className.contains("NativeWidgetMacFramelessNSWindow") }
+          return (found?.alphaValue ?? 0) > 0.99
+        }
+        let pip = try ctx.unwrap(found, "PiP window")
+        // Same corners as the pages.
+        if let main = NSApp.windows.first(where: { $0 is MainWindow }) {
+          let page = ShellGeometry.pageCornerRadius(windowCornerRadius: WindowCorners.radius(of: main))
+          ctx.expectEqual(pip.contentView?.layer?.cornerRadius ?? -1, page, "the PiP window is rounded like the pages")
+        } else {
+          ctx.log("no main window: the page radius comparison is skipped")
+        }
+        await ctx.sleep(0.5)  // fade-in and first video frames
+        let img = try ctx.unwrap(ctx.capture(pip, "pip-window"), "capture")
+        if let framed = E2ECapture.windowImage(pip, framing: true).flatMap(E2ECapture.pngData) {
+          ctx.attach(framed, name: "pip-window-with-shadow.png")
+        }
+        let (w, h, scale) = (pip.frame.width, pip.frame.height, CGFloat(img.width) / pip.frame.width)
+        @MainActor func alpha(_ x: CGFloat, _ y: CGFloat) -> Int { E2ECapture.pixel(img, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale)?.a ?? -1 }
+        // The top row too: the frame's zero-height titlebar drew a line there, out to square corners.
+        let corners = [alpha(1, 1), alpha(w - 2, 1), alpha(1, h - 2), alpha(w - 2, h - 2), alpha(2, 0), alpha(w - 3, 0)]
+        ctx.expect(corners.allSatisfy { $0 >= 0 && $0 < 5 }, "the PiP window's corners are transparent", "alpha \(corners) in \(Int(w))x\(Int(h))")
+        let edges = [alpha(w / 2, 1), alpha(1, h / 2), alpha(w / 2, h - 2), alpha(w - 2, h / 2)]
+        ctx.expect(edges.allSatisfy { $0 > 250 }, "its edges are drawn up to the rounding", "alpha \(edges)")
+        br.handle.togglePictureInPicture()
+        try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
+      }
+
       s.test("pip: Document Picture-in-Picture window (Meet-style) opens, hosts content, closes", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/docpip.html"))
         var pip: E2EBrowser?
