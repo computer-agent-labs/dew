@@ -197,7 +197,7 @@ enum UIPerf {
     let a = tops[1], target = tops[4]
     func point(for tab: BrowserTab, fx: CGFloat, fy: CGFloat) -> CGPoint? {
       guard let i = tabList.rows.firstIndex(where: { $0.tab === tab }), let content = window.contentView else { return nil }
-      table.scrollRowToVisible(i)
+      tabList.scrollRowToVisible(i)
       let r = table.rect(ofRow: i)
       let w = table.convert(NSPoint(x: r.minX + r.width * fx, y: r.minY + r.height * fy), to: nil)
       return CGPoint(x: w.x, y: content.bounds.height - w.y)

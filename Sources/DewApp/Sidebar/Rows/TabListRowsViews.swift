@@ -104,10 +104,7 @@ struct CreatePageButtonView: View {
   @State private var hovering = false
 
   private var inSide: Bool { section == .side }
-  private var hasFreshNewPage: Bool {
-    guard let ws = app.currentWorkspace else { return false }
-    return (inSide ? ws.secondaryTabs : ws.primaryTabs).contains(where: \.isFreshNewPage)
-  }
+  private var hasFreshNewPage: Bool { app.currentWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
 
   var body: some View {
     let iconColor = hovering ? (inSide ? palette.accentAlt : palette.accent) : Color.secondary

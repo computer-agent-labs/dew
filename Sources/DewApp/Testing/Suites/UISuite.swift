@@ -507,6 +507,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)
 
+      // MARK: New Page row pinned to the bottom of a long list (UISidebarNewPagePinTests.swift)
+      addNewPagePinTests(s)
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

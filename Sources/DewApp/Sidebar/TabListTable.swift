@@ -7,7 +7,8 @@ import SwiftUI
 /// The sidebar tab list: an `NSTableView` (cell reuse, O(log n) row hit-testing, single-row move animations)
 /// whose cells host the SwiftUI rows. Rows come from `SidebarRowsBuilder` (with the drag projection); the builder
 /// runs inside `withObservationTracking`, so only structural changes (order, sections, nesting, collapse, drag
-/// slot) rebuild the row list — titles/favicons/progress update inside the SwiftUI rows directly.
+/// slot) rebuild the row list — titles/favicons/progress update inside the SwiftUI rows directly. A section's New Page
+/// row pins to the list's bottom edge instead of scrolling out of sight (`TabListContainerView`).
 struct TabListTable: NSViewRepresentable {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -15,7 +16,7 @@ struct TabListTable: NSViewRepresentable {
 
   func makeCoordinator() -> TabListController { TabListController(app: app, palette: palette) }
 
-  func makeNSView(context: Context) -> NSScrollView {
+  func makeNSView(context: Context) -> TabListContainerView {
     let controller = context.coordinator
     let scroll = NSScrollView()
     scroll.drawsBackground = false
@@ -43,24 +44,26 @@ struct TabListTable: NSViewRepresentable {
     table.dataSource = controller
     table.delegate = controller
     scroll.documentView = table
+    let container = TabListContainerView(scroll: scroll)
     controller.table = table
+    controller.container = container
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
-    return scroll
+    return container
   }
 
-  func updateNSView(_ scroll: NSScrollView, context: Context) {
+  func updateNSView(_ container: TabListContainerView, context: Context) {
     context.coordinator.palette = palette
     context.coordinator.setWorkspace(workspace)
   }
 
   /// Fills the offer. Without this SwiftUI measures the scroll view through Auto Layout (`fittingSize` over every
   /// visible cell) on each root layout pass: ~20 ms per scroll step / drag frame at 500 tabs.
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: TabListContainerView, context: Context) -> CGSize? {
     CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
   }
 
-  static func dismantleNSView(_ nsView: NSScrollView, coordinator: TabListController) {
+  static func dismantleNSView(_ nsView: TabListContainerView, coordinator: TabListController) {
     coordinator.stop()
   }
 }
@@ -77,12 +80,120 @@ final class TabListNSTableView: NSTableView {
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 }
 
+/// The list's scroll view and, under it, a copy of the New Page row while that row is pinned to the bottom edge
+/// (`StickyCreatePageRow`; 2026-10-01). The scroll view then ends at the copy's top, so the pages behind it
+/// can't be hovered or clicked. The pages fade to 10 % over the scroll view's last 5 pt, so above
+/// the pinned row too, and the row itself only where it hangs past the list's bottom edge.
+final class TabListContainerView: NSView {
+  struct Pin: Equatable {
+    var section: TabListSection
+    /// From the list's top edge.
+    var top: CGFloat
+    var height: CGFloat
+  }
+
+  let scroll: NSScrollView
+  /// Called when the list's size changes (the controller re-reads the pin).
+  var onResize: (() -> Void)?
+  private(set) var pin: Pin?
+  private let pinnedRow = RowHostingView(rootView: AnyView(EmptyView()))
+  private let pagesFade = CAGradientLayer()
+  private let pinnedRowFade = CAGradientLayer()
+
+  init(scroll: NSScrollView) {
+    self.scroll = scroll
+    super.init(frame: .zero)
+    clipsToBounds = true
+    scroll.wantsLayer = true
+    addSubview(scroll)
+    pinnedRow.sizingOptions = []
+    pinnedRow.wantsLayer = true
+    pinnedRow.isHidden = true
+    addSubview(pinnedRow)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// `content` makes the copy's view for a section; it's made again each time a row pins, so the copy never starts out
+  /// hovered.
+  func setPin(_ new: Pin?, content: (TabListSection) -> AnyView) {
+    guard new != pin else { return }
+    // A new identity: a copy hidden while hovered would otherwise come back hovered.
+    if let new, new.section != pin?.section { pinnedRow.rootView = AnyView(content(new.section).id(UUID())) }
+    pin = new
+    place()
+  }
+
+  override func resizeSubviews(withOldSize oldSize: NSSize) {
+    onResize?()
+    place()
+  }
+
+  /// The pinned row isn't inside the scroll view: wheel and trackpad scrolls over it (passed up from its view) scroll
+  /// the list.
+  override func scrollWheel(with event: NSEvent) {
+    scroll.scrollWheel(with: event)
+  }
+
+  private func place() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if let pin {
+      scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, pin.top))
+      pinnedRow.frame = NSRect(x: 0, y: pin.top, width: bounds.width, height: pin.height)
+      pinnedRow.isHidden = false
+      // Hanging under the side section's header, partly below the list's bottom edge: it fades out there like a page.
+      Self.fade(pinnedRow, with: pinnedRowFade, above: pin.top + pin.height > bounds.height + 0.5 ? bounds.height - pin.top : nil)
+    } else {
+      scroll.frame = bounds
+      pinnedRow.isHidden = true
+    }
+    Self.fade(scroll, with: pagesFade, above: scroll.bounds.height)
+  }
+
+  /// Masks `view` so its content fades to 10 % over the 5 pt above `edge` (from the view's top), or removes the mask.
+  /// The gradient runs from the top edge: y = 1 in the layer's unit space, unless the layer is drawn flipped (the scroll
+  /// view's is).
+  private static func fade(_ view: NSView, with gradient: CAGradientLayer, above edge: CGFloat?) {
+    guard let layer = view.layer else { return }
+    guard let edge, view.bounds.height > 0 else {
+      if layer.mask != nil { layer.mask = nil }
+      return
+    }
+    let height = view.bounds.height
+    let flipped = layer.contentsAreFlipped()
+    gradient.frame = view.bounds
+    gradient.startPoint = CGPoint(x: 0.5, y: flipped ? 0 : 1)
+    gradient.endPoint = CGPoint(x: 0.5, y: flipped ? 1 : 0)
+    let faded = NSColor.black.withAlphaComponent(0.1).cgColor
+    gradient.colors = [NSColor.black.cgColor, NSColor.black.cgColor, faded, faded]
+    gradient.locations = [0, NSNumber(value: Double(max(0, (edge - 5) / height))), NSNumber(value: Double(min(1, edge / height))), 1]
+    if layer.mask !== gradient { layer.mask = gradient }
+  }
+}
+
 @MainActor
 final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
   unowned let app: AppState
   var palette: Palette
   weak var table: NSTableView?
-  private(set) var rows: [SidebarRow] = [] { didSet { tabRowIndex = nil } }
+  weak var container: TabListContainerView? {
+    didSet {
+      if let old = oldValue?.scroll.contentView {
+        NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
+      }
+      guard let container else { return }
+      container.onResize = { [weak self] in self?.updatePinnedRow() }
+      let clip = container.scroll.contentView
+      clip.postsBoundsChangedNotifications = true
+      NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: clip)
+    }
+  }
+  private(set) var rows: [SidebarRow] = [] { didSet { tabRowIndex = nil; stickyAnchors = nil } }
   private var tabRowIndex: [UUID: Int]?
 
   /// Row index of a page (O(1) after the first lookup per row change; tests and the drag hit-testing helpers).
@@ -115,6 +226,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     workspace = ws
     generation += 1
     base = nil
+    trackNewPageButtons()
     rebuild(animated: false)
     DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.scrollToActive() } }
     trackActiveTab()
@@ -141,6 +253,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     generation += 1
     workspace = nil
     base = nil
+    container = nil
   }
 
   // MARK: Rows
@@ -200,6 +313,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let dragJustEnded = builtDuringDrag && !dragging
     builtDuringDrag = dragging
     apply(newRows, update: !animated ? .reload : dragJustEnded ? .snap : .animated)
+    updatePinnedRow()
   }
 
   /// Runs a pending rebuild now (perf harness: measure a whole "frame" synchronously).
@@ -383,16 +497,100 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   func scrollToActive(animated: Bool = false) {
-    guard let table, app.sidebar.tabDrag == nil, let active = workspace?.activeTab,
-          let i = rowIndex(ofTab: active.id), let clip = table.enclosingScrollView?.contentView else { return }
+    guard app.sidebar.tabDrag == nil, let active = workspace?.activeTab, let i = rowIndex(ofTab: active.id) else { return }
+    scrollRowToVisible(i, animated: animated)
+  }
+
+  /// Scrolls row `i` into view above the New Page row that pins under it (`NSTableView.scrollRowToVisible` put a row
+  /// on the bottom edge, where that row then covered it).
+  func scrollRowToVisible(_ i: Int, animated: Bool = false) {
+    guard let table, let container, i < table.numberOfRows, let clip = table.enclosingScrollView?.contentView else { return }
     let rect = table.rect(ofRow: i)
     let visible = clip.documentVisibleRect
     guard !visible.contains(rect) else { return }
-    guard animated, app.preferences.enableAnimations else { table.scrollRowToVisible(i); return }
-    let y = rect.minY < visible.minY ? rect.minY : rect.maxY - visible.height
+    let y = rect.minY < visible.minY ? rect.minY : rect.maxY - (container.bounds.height - pinnedRowHeight(under: i))
+    guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
     NSAnimationContext.runAnimationGroup { ctx in
       ctx.duration = 0.2
       clip.animator().setBoundsOrigin(NSPoint(x: 0, y: max(0, y)))
+    }
+  }
+
+  // MARK: New Page row pinned to the bottom
+
+  /// The main / side New Page rows and where their sections start (made again when the rows change).
+  private var stickyAnchors: [StickyCreatePageRow.Anchor]?
+  private var anchors: [StickyCreatePageRow.Anchor] {
+    if let stickyAnchors { return stickyAnchors }
+    let anchors = StickyCreatePageRow.anchors(in: rows)
+    stickyAnchors = anchors
+    return anchors
+  }
+  /// The sections whose New Page row shows its button: it's empty while the section holds a fresh New Page, and an
+  /// empty row isn't pinned.
+  private var sectionsWithNewPageButton: Set<TabListSection> = []
+  private var updatingPin = false
+
+  @objc private func listScrolled(_ note: Notification) { updatePinnedRow() }
+
+  /// Pins the New Page row of the section running past the bottom edge, or unpins it (no pin while a page is dragged:
+  /// the list keeps all of its rows as drop places, and the row is a drop target in its own place).
+  func updatePinnedRow() {
+    guard !updatingPin, let container, let table else { return }
+    let clip = container.scroll.contentView
+    updatingPin = true
+    defer { updatingPin = false }
+    // Resizing the scroll view can move its scroll offset (at the end of the list): read the pin again.
+    for _ in 0..<3 {
+      let pin = pinnedRow(viewport: container.bounds.height, offset: clip.bounds.minY, in: table)
+      guard pin != container.pin else { return }
+      container.setPin(pin) { [app, palette] section in
+        AnyView(CreatePageButtonView(section: section)
+          .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
+      }
+    }
+  }
+
+  private func pinnedRow(viewport: CGFloat, offset: CGFloat, in table: NSTableView) -> TabListContainerView.Pin? {
+    guard app.sidebar.tabDrag == nil, rows.count == table.numberOfRows else { return nil }
+    for anchor in anchors where sectionsWithNewPageButton.contains(anchor.section) {
+      let rect = table.rect(ofRow: anchor.row)
+      if let top = StickyCreatePageRow.pinnedTop(naturalTop: rect.minY - offset,
+                                                 contentTop: table.rect(ofRow: anchor.contentRow).minY - offset,
+                                                 height: rect.height, viewport: viewport) {
+        return .init(section: anchor.section, top: top, height: rect.height)
+      }
+    }
+    return nil
+  }
+
+  /// The height of the New Page row that pins under row `i` when `i` sits on the bottom edge (0 for rows outside the
+  /// main and side sections, and while a page is dragged).
+  private func pinnedRowHeight(under i: Int) -> CGFloat {
+    guard app.sidebar.tabDrag == nil, let table, rows.count == table.numberOfRows else { return 0 }
+    guard let anchor = anchors.first(where: { $0.contentRow <= i && i < $0.row }),
+          sectionsWithNewPageButton.contains(anchor.section) else { return 0 }
+    return table.rect(ofRow: anchor.row).height
+  }
+
+  /// Follows which sections hold a fresh New Page (`CreatePageButtonView` hides its button then). Any change to a
+  /// page's address re-reads them: one pass over the workspace's pages.
+  private func trackNewPageButtons() {
+    guard let workspace else { return }
+    let gen = generation
+    sectionsWithNewPageButton = withObservationTracking {
+      var sections: Set<TabListSection> = []
+      if !workspace.holdsFreshNewPage(inSide: false) { sections.insert(.main) }
+      if !workspace.holdsFreshNewPage(inSide: true) { sections.insert(.side) }
+      return sections
+    } onChange: { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, self.generation == gen else { return }
+          self.trackNewPageButtons()
+          self.updatePinnedRow()
+        }
+      }
     }
   }
 

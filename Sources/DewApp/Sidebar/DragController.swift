@@ -321,7 +321,7 @@ final class DragController {
   func rowFrame(tabID: UUID) -> CGRect? {
     guard let window, let content = window.contentView, let tabList, let table = tabList.table,
           let i = tabList.rowIndex(ofTab: tabID) else { return nil }
-    table.scrollRowToVisible(i)
+    tabList.scrollRowToVisible(i)
     let r = table.convert(table.rect(ofRow: i), to: nil)
     return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
   }

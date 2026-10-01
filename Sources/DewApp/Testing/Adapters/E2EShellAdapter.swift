@@ -223,8 +223,8 @@ final class E2EShellAdapter: E2EShellDriving {
   func e2eSidebarScrollView() -> NSScrollView? { app?.dragController.tabList?.table?.enclosingScrollView }
 
   func e2eRevealTab(id: String) async {
-    guard let table = app?.dragController.tabList?.table, let i = rowIndex(id) else { return }
-    table.scrollRowToVisible(i)
+    guard let list = app?.dragController.tabList, let i = rowIndex(id) else { return }
+    list.scrollRowToVisible(i)
     await settle(0.03)
   }
 

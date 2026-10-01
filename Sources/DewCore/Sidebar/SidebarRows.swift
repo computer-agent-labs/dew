@@ -124,3 +124,53 @@ public enum SidebarRowsBuilder {
     return rows
   }
 }
+
+/// The "New Page" rows that stick to the bottom of the list (the button at the bottom of the list
+/// shouldn't go off screen). Like a pinned section footer: a long
+/// section keeps its New Page row on the list's bottom edge while the section runs past it, and the row is in its own
+/// place once the section's end is in view. A section that starts near the bottom edge carries the row right under its
+/// header, and its pages come out from behind the row as the list scrolls.
+public enum StickyCreatePageRow {
+  /// A section's New Page row and the first row of that section below its header (a page or a drop area).
+  public struct Anchor: Equatable, Sendable {
+    public var section: TabListSection
+    public var row: Int
+    /// `row` itself when the section has nothing above its New Page row.
+    public var contentRow: Int
+  }
+
+  /// The main and side New Page rows of `rows`, top to bottom (not the empty workspace's, which is the only row).
+  public static func anchors(in rows: [SidebarRow]) -> [Anchor] {
+    var anchors: [Anchor] = []
+    for (i, row) in rows.enumerated() {
+      guard case .createPage(let section?) = row.kind else { continue }
+      var start = i
+      while start > 0, belongs(rows[start - 1], to: section) { start -= 1 }
+      anchors.append(Anchor(section: section, row: i, contentRow: start))
+    }
+    return anchors
+  }
+
+  private static func belongs(_ row: SidebarRow, to section: TabListSection) -> Bool {
+    switch row.kind {
+    case .tab(_, let s), .emptyDropArea(let s): return s == section
+    case .header, .createPage: return false
+    }
+  }
+
+  /// Where the New Page row's top goes in the list (from the list's visible top edge), or nil while it's in its place.
+  /// - Parameters:
+  ///   - naturalTop: the row's top where the list lays it out, from the visible top edge (more than `viewport` when it
+  ///     is scrolled out at the bottom, negative when it's scrolled past at the top).
+  ///   - contentTop: the top of the section's `contentRow`, from the same edge: the row never goes above it.
+  ///   - height: the row's.
+  ///   - viewport: the list's visible height.
+  public static func pinnedTop(naturalTop: CGFloat, contentTop: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat? {
+    let bottom = viewport - height
+    // The whole row is in view (or scrolled past at the top), or the list is too short to give it a place.
+    guard bottom > 0, naturalTop > bottom + 0.5 else { return nil }
+    let top = max(contentTop, bottom)
+    // The section starts below the bottom edge (or the row is the section's only one).
+    return top < min(naturalTop, viewport) - 0.5 ? top : nil
+  }
+}

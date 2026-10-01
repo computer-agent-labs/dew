@@ -119,6 +119,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var primaryTabs: [BrowserTab] { tabs.filter { !$0.displayInSideView } }
   public var secondaryTabs: [BrowserTab] { tabs.filter { $0.displayInSideView } }
 
+  /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then.
+  public func holdsFreshNewPage(inSide: Bool) -> Bool {
+    (inSide ? secondaryTabs : primaryTabs).contains(where: \.isFreshNewPage)
+  }
+
   public func tabList(for tab: BrowserTab) -> [BrowserTab] {
     tab.displayInSideView ? secondaryTabs : primaryTabs
   }

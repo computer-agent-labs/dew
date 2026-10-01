@@ -104,7 +104,8 @@ enum UIScenarios {
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
-      wsextensions
+      wsextensions,
+      longlist, longlistend, longlistside, longlistfresh, longlistfade
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -305,6 +306,32 @@ enum UIScenarios {
         DemoContent.seedApplets(app: app, count: 6)
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
+      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade:
+        // The New Page row pinned to the bottom of a list too long for the window (2026-10-01).
+        guard let ws else { break }
+        DemoContent.seedLongList(app: app, in: ws, sidePages: self == .longlistside ? 10 : 0)
+        switch self {
+        case .longlistend: if let last = ws.primaryTabs.last { app.actions.goToTab(last) }
+        case .longlistfresh: if let fresh = app.actions.newPage(openCommandBar: false) { DemoContent.longListTabs.append(fresh) }
+        case .longlistfade: if let page = ws.primaryTabs.first(where: { $0.title == "Long list page 16" }) { app.actions.goToTab(page) }
+        default: break
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(400))
+        guard let list = app.dragController.tabList, let table = list.table, let container = list.container else { break }
+        if self == .longlistside, let header = list.rows.firstIndex(where: { $0.debugID == "header.side" }) {
+          // The side section starts 25 pt above the bottom edge: its New Side Page row hangs under the header.
+          table.scroll(NSPoint(x: 0, y: table.rect(ofRow: header).maxY - (container.bounds.height - 25)))
+        } else if self == .longlistfade, let active = ws.activeTab.flatMap({ list.rowIndex(ofTab: $0.id) }), let pin = container.pin {
+          // The selected page straddles the pinned row's top edge: its pill fades out over the last 5 pt above it.
+          table.scroll(NSPoint(x: 0, y: table.rect(ofRow: active).midY - pin.top))
+        } else if self == .longlistfresh {
+          // The fresh New Page (the last page) hides the row's button: scrolled to the top, nothing is pinned and the
+          // pages use the list's full height.
+          table.scroll(.zero)
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        DemoContent.logLongList(app: app, scenario: rawValue)
       }
     }
 
@@ -382,6 +409,8 @@ enum UIScenarios {
       case .appletsownprofile:
         if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         DemoContent.clearApplets(app: app)
+      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade:
+        DemoContent.clearLongList(app: app)
       default:
         break
       }
@@ -471,6 +500,40 @@ enum DemoContent {
       app.effects.unload(tab)
       app.library.removeApplet(tab)
     }
+  }
+
+  /// The pages the long-list scenarios add, and the New Page `longlistfresh` opens (their reset removes them).
+  static var longListTabs: [BrowserTab] = []
+
+  static func seedLongList(app: AppState, in ws: Workspace, sidePages: Int) {
+    for i in 0..<(30 + sidePages) {
+      let side = i >= 30
+      let tab = BrowserTab(url: URL(string: "https://example\(i % 37).com/long\(i)")!, title: side ? "Side page \(i - 29)" : "Long list page \(i + 1)")
+      tab.displayInSideView = side
+      ws.addToTabs(tab)
+      longListTabs.append(tab)
+    }
+    app.refreshDisplayedTabs(immediately: true)
+  }
+
+  static func clearLongList(app: AppState) {
+    for tab in longListTabs { tab.workspace?.removeFromTabs(tab) }
+    longListTabs = []
+    if let first = app.currentWorkspace?.primaryTabs.first { app.actions.goToTab(first) }
+  }
+
+  /// The list's geometry for the long-list scenarios: `/tmp/dew-ui-longlist.txt`.
+  static func logLongList(app: AppState, scenario: String) {
+    guard let list = app.dragController.tabList, let container = list.container, let table = list.table else { return }
+    let pin = container.pin.map { "\($0.section.rawValue) top \($0.top) height \($0.height)" } ?? "none"
+    let visible = table.rows(in: table.visibleRect)
+    let views = container.subviews.map { "\(type(of: $0)) \($0.frame)\($0.isHidden ? " hidden" : "")" }.joined(separator: "; ")
+    let layer = container.scroll.layer
+    let flips = "scroll layer geometryFlipped \(layer?.isGeometryFlipped ?? false) contentsAreFlipped \(layer?.contentsAreFlipped() ?? false) mask \(layer?.mask != nil)"
+    let log = "\(scenario): \(flips) list \(container.bounds.size) pin \(pin) visible rows \(visible.location)..<\(visible.location + visible.length) of \(list.rows.count) [\(views)]\n"
+    let url = URL(fileURLWithPath: "/tmp/dew-ui-longlist.txt")
+    if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
   }
 
   static func seed(app: AppState, extraTabs: Int) {
