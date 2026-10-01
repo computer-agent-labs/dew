@@ -63,6 +63,9 @@ final class AppState {
   var isKeyWindow = true
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
   var showsStandInDesktop = false
+  /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
+  /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
+  var forcesSolidFrame = false
   var windowWidth: CGFloat = 1200
 
   /// Debounced (0.1 s) pages shown in the main / side panes (absorbs rapid j/k switching).
@@ -262,10 +265,10 @@ final class AppState {
     palette.apply(page: displayedPageColors)
   }
 
-  /// The window's frame is Liquid Glass: the preference is on and the OS has it (macOS 26+). Not in full screen, where
-  /// the glass would only show the black behind a full-screen window.
+  /// The window's frame is Liquid Glass wherever the OS has it (macOS 26+; 2026-10-01: no setting). Not in full
+  /// screen, where the glass would only show the black behind a full-screen window.
   var frameIsGlass: Bool {
-    preferences.liquidGlass && LiquidGlass.isAvailable && !isFullScreen
+    LiquidGlass.isAvailable && !isFullScreen && !forcesSolidFrame
   }
 
   /// In Magic + focus mode with the sidebar and top bar hidden, a monochrome
@@ -290,8 +293,6 @@ final class AppState {
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground:
       break
-    case .liquidGlass:
-      updatePalette()
     }
   }
 

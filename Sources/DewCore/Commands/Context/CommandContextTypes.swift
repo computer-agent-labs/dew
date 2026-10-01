@@ -249,8 +249,6 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case enableAnimations, reduceHints, orderedLockedTabList, showUrlInTitleBar, prefer60FPS, enableNudges
   /// Team section (Team cohort only).
   case onlyColorLoadedTabIcons, glassBackground
-  /// Preferences › Customize, macOS 26+.
-  case liquidGlass
 }
 
 /// Web notification preference.

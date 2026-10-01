@@ -2,22 +2,27 @@ import AppKit
 import DewCore
 
 /// Liquid Glass frame (request, 2026-09-30): the frame around the cards and the sidebar on it show what's behind
-/// the window through glass tinted with the frame colour; with "Liquid Glass" off, the solid frame colour. Focus mode's
-/// frame and the mini-windows are glass whatever the setting. Read from window captures with a fixed stand-in desktop
+/// the window through glass filled with the frame colour (85 % in a dark window, 65 % in a light one), on macOS 26 with
+/// no setting (2026-10-01); the solid frame colour in full screen and on macOS 15 (`AppState.forcesSolidFrame` here).
+/// Focus mode's frame and the mini-windows are glass on the solid frame too. Read from window captures with a fixed stand-in desktop
 /// under the glass (`StandInDesktopView`), so the result doesn't depend on the real desktop, and it works on a hidden
 /// desktop in background mode.
 extension UISuites {
   func addLiquidGlassTests(_ s: E2ESuite) {
-    s.test("liquid glass: the frame and the sidebar show what's behind the window; off, the solid frame colour",
+    // Not "full screen" in the name: background mode skips those (`E2EBackground`).
+    s.test("liquid glass: the frame and the sidebar show what's behind the window, with no setting; the solid frame is the frame colour",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let previous = app.preferences.liquidGlass
+      let previousScheme = app.preferences.colorScheme
       app.showsStandInDesktop = true
+      // Light: 35 % of what's behind shows through (15 % on a dark window, too little to tell the margins apart).
+      app.colorScheme = .light
       defer {
-        app.setBoolPreference(.liquidGlass, previous)
+        app.forcesSolidFrame = false
+        app.colorScheme = previousScheme
         app.showsStandInDesktop = false
       }
 
@@ -35,15 +40,14 @@ extension UISuites {
         }
       }
 
-      app.setBoolPreference(.liquidGlass, true)
       await ctx.sleep(0.8)
-      ctx.expect(app.palette.glassFrame, "the frame is glass with the preference on")
-      let glass = try strips("on")
+      ctx.expect(app.palette.glassFrame, "the frame is glass on macOS 26, with no setting")
+      let glass = try strips("glass")
 
-      app.setBoolPreference(.liquidGlass, false)
+      app.forcesSolidFrame = true
       await ctx.sleep(0.8)
-      ctx.expect(!app.palette.glassFrame, "the frame is solid with the preference off (no relaunch)")
-      let solid = try strips("off")
+      ctx.expect(!app.palette.glassFrame, "the solid frame")
+      let solid = try strips("solid")
       let frameColour = app.palette.background.srgbRGBA(for: w.effectiveAppearance)
       let expected = E2ECapture.Pixel(r: Int(frameColour.r * 255), g: Int(frameColour.g * 255), b: Int(frameColour.b * 255))
 
@@ -57,9 +61,9 @@ extension UISuites {
           ctx.expect(onVaries > 0.2, "\(label): on glass, the stripes behind the window show through", String(format: "%.1f%% off the dominant colour", onVaries * 100))
         }
         ctx.expect(changed > 0.5, "\(label): the glass frame isn't the solid frame", String(format: "%.1f%% of pixels changed", changed * 100))
-        ctx.expect(offVaries < 0.02, "\(label): off, the frame is one flat colour", String(format: "%.1f%% off", offVaries * 100))
+        ctx.expect(offVaries < 0.02, "\(label): solid, the frame is one flat colour", String(format: "%.1f%% off", offVaries * 100))
         // The inactive-window dim (a background-mode run) darkens the whole window a little.
-        ctx.expect(off.dominant.close(to: expected, tolerance: app.isKeyWindow ? 10 : 32), "\(label): off, the frame is the frame colour",
+        ctx.expect(off.dominant.close(to: expected, tolerance: app.isKeyWindow ? 10 : 32), "\(label): solid, the frame is the frame colour",
                    "frame \(off.dominant), palette \(expected)")
       }
       // The stand-in is blue on the left and warm on the right: the glass follows it, the solid frame doesn't.
@@ -68,20 +72,79 @@ extension UISuites {
                  "left \(left), right \(right)")
     }
 
-    s.test("liquid glass: focus mode's frame is glass with the setting off too (Magic, accent-tinted)",
+    // The fill, measured: two page colours of the same appearance (Magic) change the glass margin by fill × the change
+    // of the frame colour, and the solid frame by all of it (both dimmed alike in an inactive window); the stand-in
+    // behind is the same, so it cancels out. The colours go in as the shown page's own (its live state), so the app's
+    // palette updates keep them. Magic rounds page colours to very dark or light ones, and under a dark system shows a
+    // light page as the (dark) static background, so the light pair runs with the palette told the system is light.
+    s.test("liquid glass: the frame colour fills 85 % of the glass in a dark window, 65 % in a light one (measured)",
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let (previousScheme, systemIsDark) = (app.preferences.colorScheme, app.palette.systemIsDark)
+      app.showsStandInDesktop = true
+      app.colorScheme = .magic
+      defer {
+        app.forcesSolidFrame = false
+        app.palette.systemIsDark = systemIsDark
+        app.colorScheme = previousScheme
+        app.showsStandInDesktop = false
+      }
+      let t = try await ctx.workspace(d, "Fill", tree: [("page", [])])
+      try await ctx.clickRow(d, w, t["page"])
+      _ = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap { app.library.tab(withID: $0) }, "page")
+      await ctx.sleep(1)   // the page's own colours arrive after it shows
+
+      /// The bottom margin's mean colour (0–255) with `colour` as the page's colour.
+      @MainActor func margin(_ colour: String, solid: Bool, dark: Bool) async throws -> [Double] {
+        app.forcesSolidFrame = solid
+        let rgba = RGBA(hex: colour)
+        tab.liveState.pageTopColor = rgba
+        tab.liveState.themeColor = rgba
+        tab.liveState.pageBackgroundColor = rgba
+        let name = "\(colour) \(solid ? "solid" : "glass")"
+        try await ctx.waitUntil("\(name): the palette has the page colour", timeout: 3) { app.palette.appliedPage?.sampledTop == rgba }
+        await ctx.sleep(0.6)
+        ctx.expect(app.palette.glassFrame == !solid, "\(name): the frame is \(solid ? "solid" : "glass")")
+        ctx.expect(w.effectiveAppearance.isDark == dark, "\(name): the window is \(dark ? "dark" : "light")")
+        let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-fill-\(colour)-\(solid ? "solid" : "glass")"), "\(name): window capture")
+        ctx.expect(app.palette.appliedPage?.sampledTop == rgba, "\(name): the palette has this page colour when captured")
+        let width = w.frame.width, scale = CGFloat(image.width) / width
+        let region = try ctx.unwrap(E2ERegion(image, NSRect(x: width * 0.4, y: 2, width: width * 0.55, height: 4), windowHeight: w.frame.height,
+                                              scale: scale), "\(name): bottom margin")
+        return region.meanRGB
+      }
+
+      for (label, colours, dark, fill) in [("dark", ("1F3B6E", "6E1F2E"), true, 0.85), ("light", ("5A8FB8", "C46A6A"), false, 0.65)] {
+        app.palette.systemIsDark = dark ? systemIsDark : false
+        let glassA = try await margin(colours.0, solid: false, dark: dark), glassB = try await margin(colours.1, solid: false, dark: dark)
+        let solidA = try await margin(colours.0, solid: true, dark: dark), solidB = try await margin(colours.1, solid: true, dark: dark)
+        let glassChange = zip(glassA, glassB).map { $0 - $1 }, solidChange = zip(solidA, solidB).map { $0 - $1 }
+        // Least squares over the three channels: glass change ≈ fill × solid change.
+        let measured = zip(glassChange, solidChange).map { $0 * $1 }.reduce(0, +) / solidChange.map { $0 * $0 }.reduce(0, +)
+        ctx.log("\(label): glass change \(glassChange.map { Int($0.rounded()) }), solid change \(solidChange.map { Int($0.rounded()) }), fill \(String(format: "%.2f", measured))")
+        ctx.expect(abs(measured - fill) <= 0.08, "\(label) window: the frame colour fills \(Int(fill * 100)) % of the glass",
+                   String(format: "measured %.2f", measured))
+      }
+    }
+
+    s.test("liquid glass: focus mode's frame is glass on the solid frame too (Magic, accent-tinted)",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let (previous, previousScheme) = (app.preferences.liquidGlass, app.preferences.colorScheme)
+      let previousScheme = app.preferences.colorScheme
       app.showsStandInDesktop = true
       app.preferences.colorScheme = .magic
-      app.setBoolPreference(.liquidGlass, false)
+      app.forcesSolidFrame = true
       defer {
         app.focus.setFocusMode(false)
         app.preferences.colorScheme = previousScheme
-        app.setBoolPreference(.liquidGlass, previous)
+        app.forcesSolidFrame = false
         app.showsStandInDesktop = false
       }
       app.focus.setFocusMode(true)
@@ -89,26 +152,26 @@ extension UISuites {
         app.focus.focusMode && !app.layout.showLeftPanel && !app.layout.currentShowTopBar
       }
       await ctx.sleep(1.2)   // the solid frame fades out (slowSmooth)
-      ctx.expect(!app.palette.glassFrame, "the setting is off: the frame isn't glass outside focus mode")
+      ctx.expect(!app.palette.glassFrame, "the solid frame: not glass outside focus mode")
       let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-focus"), "window capture")
       let width = w.frame.width, scale = CGFloat(image.width) / width
       let margin = try ctx.unwrap(E2ERegion(image, NSRect(x: width * 0.2, y: 2, width: width * 0.6, height: 4), windowHeight: w.frame.height,
                                             scale: scale), "bottom margin")
       let varies = margin.fractionDiffering(fromDominant: 6)
-      ctx.log("focus mode, setting off: bottom margin \(margin.dominant), \(String(format: "%.0f", varies * 100))% off it")
+      ctx.log("focus mode, solid frame: bottom margin \(margin.dominant), \(String(format: "%.0f", varies * 100))% off it")
       ctx.expect(varies > 0.2, "the stripes behind the window show through focus mode's frame", String(format: "%.1f%% off the dominant colour", varies * 100))
     }
 
-    s.test("liquid glass: a mini-window's background is glass, with the setting on or off",
+    s.test("liquid glass: a mini-window's background is glass, light or dark",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let previous = app.preferences.liquidGlass
+      let previousScheme = app.preferences.colorScheme
       app.showsStandInDesktop = true
       defer {
-        app.setBoolPreference(.liquidGlass, previous)
+        app.colorScheme = previousScheme
         app.showsStandInDesktop = false
       }
       let t = try await ctx.workspace(d, "Glass", tree: [("page", [])])
@@ -123,19 +186,30 @@ extension UISuites {
       ctx.onCleanup { if d.e2eMiniWindow(tabID: page) != nil { app.effects.miniWindows.close(tabID: pageID) } }
       try await ctx.waitUntil("page shown in the mini-window", timeout: 3) { b.view.window === mini }
 
-      for on in [true, false] {
-        app.setBoolPreference(.liquidGlass, on)
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        let frame = scheme.title
         await ctx.sleep(0.8)
-        let image = try ctx.unwrap(ctx.capture(mini, "liquid-glass-mini-\(on ? "on" : "off")"), "mini-window capture")
+        ctx.expect(mini.effectiveAppearance.isDark == (scheme == .dark), "\(frame): the mini-window is \(scheme == .dark ? "dark" : "light")")
+        let image = try ctx.unwrap(ctx.capture(mini, "liquid-glass-mini-\(scheme.rawValue)"), "mini-window capture")
         let width = mini.frame.width, scale = CGFloat(image.width) / width
         // The 8 pt margin under the page card, across the stand-in's stripes.
         let margin = try ctx.unwrap(E2ERegion(image, NSRect(x: 20, y: 2, width: width - 40, height: 4), windowHeight: mini.frame.height,
                                               scale: scale), "bottom margin")
         let varies = margin.fractionDiffering(fromDominant: 6)
-        ctx.log("setting \(on ? "on" : "off"): mini-window bottom margin \(margin.dominant), \(String(format: "%.0f", varies * 100))% off it")
-        ctx.expect(varies > 0.2, "setting \(on ? "on" : "off"): the stripes behind the mini-window show through its background",
+        ctx.log("\(frame): mini-window bottom margin \(margin.dominant), \(String(format: "%.0f", varies * 100))% off it")
+        ctx.expect(varies > 0.2, "\(frame): the stripes behind the mini-window show through its background",
                    String(format: "%.1f%% off the dominant colour", varies * 100))
       }
     }
+  }
+}
+
+extension E2ERegion {
+  /// Mean red, green and blue (0–255).
+  var meanRGB: [Double] {
+    var sums = [0.0, 0.0, 0.0]
+    for i in 0..<count { for c in 0..<3 { sums[c] += Double(pixels[i * 4 + c]) } }
+    return sums.map { $0 / Double(max(count, 1)) }
   }
 }

@@ -184,16 +184,18 @@ public final class Palette {
     didSet { if oldValue != showsWallpaper { recompute() } }
   }
 
-  /// The window's frame is Liquid Glass ("Liquid Glass" preference, macOS 26+, not in full screen): the frame shows
+  /// The window's frame is Liquid Glass (macOS 26+, not in full screen; `AppState.frameIsGlass`): the frame shows
   /// what's behind the window through glass tinted with `background`, so views drawn on it (the sidebar, the
   /// stoplights row) leave it clear (`frameFill`) and highlight with a translucent chip (`frameHighlight`).
   public var glassFrame = false
 
   // MARK: Outputs on the frame
 
-  /// How much of `background` tints the glass frame: enough to keep the theme's colour and the sidebar's text legible,
-  /// little enough to see the desktop through it.
-  public static let glassFrameTintOpacity: Double = 0.6
+  /// How much of `background` fills the glass frame (and a mini-window's glass) in a dark or light window: 85 % dark,
+  /// 65 % light (after trying a Clear ↔ Tinted slider). The views pass the appearance they render
+  /// in (the theme's, Magic's from the page, or the system's, live). The rest is the desktop through the glass, frosted
+  /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
+  public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
 
   /// Fill for views drawn on the frame that hide what's under them (a floating sidebar, its stoplights row, the tab
   /// list's section headers): the frame colour, or nothing on glass (the frame's glass is under them).

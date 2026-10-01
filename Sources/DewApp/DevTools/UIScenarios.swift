@@ -242,8 +242,8 @@ enum UIScenarios {
       case .focus:
         app.toasts.post(app.focus.toggleFocusMode())
       case .solid:
-        // The solid frame ("Liquid Glass" off), to compare with `main`.
-        app.setBoolPreference(.liquidGlass, false)
+        // The solid frame (as in full screen, or the frame on macOS 15), to compare with `main`.
+        app.forcesSolidFrame = true
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
       case .preferences:
         app.commandSystem?.env.modals.present(.accountPreferences(.general))
@@ -346,7 +346,7 @@ enum UIScenarios {
       case .focus:
         app.toasts.post(app.focus.toggleFocusMode())
       case .solid:
-        app.setBoolPreference(.liquidGlass, true)
+        app.forcesSolidFrame = false
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
       case .applets, .appletopen, .appletsfour, .appletsempty:

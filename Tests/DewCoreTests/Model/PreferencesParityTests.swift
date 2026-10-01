@@ -33,7 +33,6 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.prefer60FPS, "`prefer60FPS = true` by default: High refresh rate off")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
-    XCTAssertTrue(prefs.liquidGlass, "on by default")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
@@ -47,7 +46,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableAutoHideTopbar: "enableAutoHideTopbar", .enableAnimations: "enableAnimations", .reduceHints: "reduceHints",
       .orderedLockedTabList: "orderedLockedTabList", .showUrlInTitleBar: "showUrlInTitleBar", .prefer60FPS: "prefer60FPS",
       .enableNudges: "enableNudges", .onlyColorLoadedTabIcons: "onlyColorLoadedTabIcons",
-      .glassBackground: "glassBackground", .liquidGlass: "liquidGlass",
+      .glassBackground: "glassBackground",
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     XCTAssertTrue(keys.values.allSatisfy { $0.hasPrefix("dew.preferences.") })
@@ -60,6 +59,35 @@ final class PreferencesParityTests: XCTestCase {
       XCTAssertEqual(defaults.object(forKey: keys[key]!) as? Bool, stored, "\(key) stored as a native Bool under \(keys[key]!)")
       XCTAssertEqual(Preferences(defaults: defaults).bool(key), flipped, "\(key) survives a relaunch")
     }
+  }
+
+  /// Earlier builds stored them under older names ("prefer60FPS" inverted): they move to Dew's, and the old keys go.
+  func testValuesUnderOlderNamesMoveToDewsKeys() {
+    defaults.set(false, forKey: "enableAnimations")
+    defaults.set(false, forKey: "prefer60FPS")
+    defaults.set("dark", forKey: "preferredColorScheme")
+    defaults.set(["fr"], forKey: "languagesWithTranslationDisabled")
+    defaults.set("", forKey: "downloadsFolderURL")
+    let prefs = Preferences(defaults: defaults)
+    XCTAssertFalse(prefs.enableAnimations)
+    XCTAssertFalse(prefs.prefer60FPS, "120 FPS was on")
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.highRefreshRate) as? Bool, true)
+    XCTAssertEqual(prefs.colorScheme.rawValue, "dark")
+    XCTAssertEqual(prefs.languagesWithTranslationDisabled, ["fr"])
+    XCTAssertNil(prefs.downloadsFolder, "Ask me first")
+    for old in ["enableAnimations", "prefer60FPS", "preferredColorScheme", "languagesWithTranslationDisabled", "downloadsFolderURL"] {
+      XCTAssertNil(defaults.object(forKey: old), old)
+    }
+    defaults.set(true, forKey: "enableAnimations")
+    XCTAssertFalse(Preferences(defaults: defaults).enableAnimations, "a Dew value already there wins")
+  }
+
+  func testRetiredLiquidGlassSettingsAreRemoved() {
+    defaults.set(false, forKey: "liquidGlass")
+    defaults.set(0.8, forKey: "liquidGlassTint")
+    _ = Preferences(defaults: defaults)
+    XCTAssertNil(defaults.object(forKey: "liquidGlass"))
+    XCTAssertNil(defaults.object(forKey: "liquidGlassTint"))
   }
 
   func testNotificationSettingAndLanguageAreStoredAsStrings() {

@@ -216,6 +216,13 @@ final class PaletteTests: XCTestCase {
     assertHex(dark, "FFFFFF")
   }
 
+  /// The frame colour fills 85 % of the glass in a dark window and 65 % in a light one (the views pass the appearance
+  /// they're drawn in).
+  func testGlassFillByAppearance() {
+    XCTAssertEqual(Palette.glassFillOpacity(dark: true), 0.85)
+    XCTAssertEqual(Palette.glassFillOpacity(dark: false), 0.65)
+  }
+
   /// The order (`Tab.pageColor`, `updatePageAccentColor`): sampled top → theme colour → background for the page colour;
   /// the background never becomes the accent. The engine used to report the background as the sampled top, which put
   /// it ahead of the theme colour and made it an accent candidate.
