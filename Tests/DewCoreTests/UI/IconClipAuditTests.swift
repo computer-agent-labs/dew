@@ -282,7 +282,7 @@ final class IconClipAuditTests: XCTestCase {
                                               imageCornerRadius: 5, maxGlyphWidth: 33)) },
            note: "r5 on the glyph's own box, then the button's r10; after: no clip (the button rounds only its background), symbols wider than 33 pt fitted to 27 pt so they stay in the 35 pt button",
            realSlot: CGSize(width: 35, height: 35)),
-      Site(id: "workspace-footer", title: "Sidebar footer workspace title icon", location: "Sidebar/Rows/WorkspaceViews.swift:153",
+      Site(id: "workspace-title", title: "Workspace title section icon (above the first page)", location: "Sidebar/Rows/WorkspaceViews.swift:164",
            icons: workspace, iconSet: workspaceSet,
            before: { _ in A.Config(style: natural(14), box: nil) },
            after: { icon in
@@ -294,7 +294,7 @@ final class IconClipAuditTests: XCTestCase {
            },
            real: { AnyView(WorkspaceIconGlyph(icon: wsIcon($0), font: .system(size: 14), size: 18, ignoreSizeForIcons: true,
                                               imageCornerRadius: 4, maxGlyphWidth: 24)) },
-           note: "new (2026-09-29): the workspace title section moved to the sidebar footer; no clip, symbols wider than 24 pt fitted to 18 pt",
+           note: "new (2026-09-29): the workspace title section moved to the sidebar footer, back above the first page on 10-01 (same icon); no clip, symbols wider than 24 pt fitted to 18 pt",
            realSlot: CGSize(width: 24, height: 18)),
       Site(id: "breadcrumb", title: "Title-bar workspace breadcrumb", location: "TopBar/TopBarView.swift:327",
            icons: workspace, iconSet: workspaceSet,

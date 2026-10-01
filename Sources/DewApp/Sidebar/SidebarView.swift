@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Left panel: workspace column (44 pt + 8) and tab column (applets, tab list with a 5 pt bottom fade,
-/// footer with the workspace title). Drawn directly on the frame colour. The tab column lists the current workspace.
+/// Left panel: workspace column (44 pt + 8) and tab column (applets, the workspace title, tab list with a
+/// 5 pt bottom fade, footer). Drawn directly on the frame colour. The tab column lists the current workspace.
 struct SidebarView: View {
   @Environment(AppState.self) private var app
 
@@ -40,16 +40,27 @@ struct TabColumnView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
 
+  /// From the applets to the title's pill, and from that pill to the first page's (more than between
+  /// pages, which are 4 pt apart).
+  static let appletsToTitle: CGFloat = 16
+  static let titleToFirstPage: CGFloat = 12
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      if app.actions.showsApplets(in: workspace) {
+    let showsApplets = app.actions.showsApplets(in: workspace)
+    VStack(alignment: .leading, spacing: 0) {
+      if showsApplets {
         // Centred on the first workspace tile (2026-10-01): both columns start level and an applet is taller than
         // a workspace tile (42 vs 38 pt), so the applets start 2 pt above the tile's top (1 pt above this view's frame,
-        // see `SidebarView`). 8 pt down to the list (+ its 2 pt).
+        // see `SidebarView`).
         AppletsSectionView(workspace: workspace)
           .padding(.top, (Metrics.workspaceTileSize - AppletsSectionView.tileHeight) / 2)
-          .padding(.bottom, 3)
+          .padding(.bottom, Self.appletsToTitle)
       }
+      // Back above the first page (2026-10-01), at a page row's size (its pill; the rows below are 40 pt with the
+      // pill 2 pt down). Without applets it's centred on the first workspace tile, like the applets (36 pt to its 38).
+      WorkspaceTitleView(workspace: workspace)
+        .padding(.top, showsApplets ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
+        .padding(.bottom, Self.titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
       TabListTable(workspace: workspace)
         .mask(
           VStack(spacing: 0) {
@@ -66,7 +77,8 @@ struct TabColumnView: View {
           }
           return true
         }
-      SidebarFooterView(workspace: workspace)
+      SidebarFooterView()
+        .padding(.top, 5)
     }
   }
 }

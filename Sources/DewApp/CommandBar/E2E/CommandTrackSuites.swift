@@ -218,8 +218,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
             try await ctx.waitUntil("\(pinned ? "pinned" : "unpinned") (model + title row)", timeout: 5) {
               model.isPinned(probe.id, in: workspace) == pinned && pinnedIconShown() == pinned
             }
-            if pinned, let icon = E2EViewFrames.frame(pinnedIconID, in: w), let sidebar = w.contentView?.bounds {
-              ctx.expect(icon.minX < sidebar.width / 2, "pinned icon sits in the left panel's title row", "\(icon)")
+            if pinned, let icon = E2EViewFrames.frame(pinnedIconID, in: w) {
+              // The workspace title row above the first page (2026-10-01), at its right end.
+              let row = E2EViewFrames.frame("sidebar.workspaceTitle", in: w)
+              ctx.expect(row.map { $0.contains(NSPoint(x: icon.midX, y: icon.midY)) && icon.midX > $0.midX } ?? false,
+                         "pinned icon sits at the right of the workspace title row", "icon \(icon) row \(String(describing: row))")
             }
           }
           await ctx.sleep(0.4)

@@ -4,7 +4,7 @@ import SwiftUI
 // The extensions UX (pinned icons + overflow + menus, manager, launcher, popups, install prompt) is the command-bar
 // track's `ExtensionsSystem`; the shell hosts its views here and falls back to plain chrome when it isn't installed.
 
-/// Workspace title row (sidebar footer): the pinned extensions (≤ 3 icons, ⋮ overflow when narrow).
+/// Workspace title row (above the first page): the pinned extensions (≤ 3 icons, ⋮ overflow when narrow).
 struct ExtensionsTitleRowCluster: View {
   let workspace: Workspace
   let rowWidth: CGFloat

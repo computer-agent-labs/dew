@@ -55,7 +55,7 @@ public enum Metrics {
   public static let leftIconWidth: CGFloat = 25
   public static let tabPadding: CGFloat = 5
   /// A row's favicon from the pill's left edge (padding + the icon slot's margin, 10): the tab column's content edge,
-  /// where the footer's workspace title starts; the applet tiles are as wide as they'd be inset by it (2026-10-01).
+  /// where the workspace title starts; the applet tiles are as wide as they'd be inset by it (2026-10-01).
   public static let tabContentInset: CGFloat = tabPadding + (leftIconWidth - faviconSize) / 2
   public static let subTabIndent: CGFloat = 30
   public static let tabActionCornerRadius: CGFloat = 6
@@ -63,9 +63,10 @@ public enum Metrics {
   // MARK: Workspaces
   /// Height of the name field and icon of the Workspace Settings popover.
   public static let workspaceTitleHeight: CGFloat = 35
-  /// Sidebar footer row: the workspace title section (at footer size), pinned extensions, sync and ⌘.
+  /// Sidebar footer row: sync and ⌘.
   public static let sidebarFooterHeight: CGFloat = 30
-  public static let sidebarFooterIconSize: CGFloat = 18
+  /// The workspace title section's icon (above the first page, at a page row's size).
+  public static let workspaceTitleIconSize: CGFloat = 18
   public static let workspaceTileSize: CGFloat = 38
   /// Tile + 3 padding each side.
   public static let workspaceTilePitch: CGFloat = 44

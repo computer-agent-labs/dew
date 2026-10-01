@@ -107,58 +107,98 @@ struct WorkspaceCreateButtonView: View {
   }
 }
 
-/// Workspace title section, in the sidebar footer at footer size. One button: title + icon → Workspace Settings
-/// popover, where the name and icon are edited.
-/// ⌥W / "Rename" open the popover on the name, "Change Icon" on the icon picker.
+/// Workspace title section: above the first page,
+/// below the applets, at a page row's size (2026-10-01; it was in the sidebar footer from 09-29): a page's 36 pt
+/// pill, as wide as theirs, the title where their favicons start, the workspace's pinned extensions at its
+/// right end. The title + icon is one button → Workspace Settings popover, where the name and icon
+/// are edited. ⌥W / "Rename" open the
+/// popover on the name, "Change Icon" on the icon picker. The pill lights while the row is hovered or the popover is open,
+/// in the frame's hover chip (`Palette.frameHighlight`, like the workspace tiles).
 struct WorkspaceTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var hovering = false
+  @State private var pressed = false
+  @State private var width: CGFloat = 250
   /// A click on the title while the popover is open closes it (the popover's own outside-click close comes first).
   @State private var closedAt: Date?
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
 
+  private var fill: Color {
+    if pressed { return palette.frameHighlight.opacity(0.6) }
+    return editing != nil || hovering && !app.sidebar.isDragging ? palette.frameHighlight : .clear
+  }
+
   var body: some View {
-    Button {
-      if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
-      workspace.liveState.editingAttribute = editing == nil ? .settings : nil
-    } label: {
-      HStack(spacing: 5) {
-        Text(workspace.displayTitle)
-          .font(.system(size: 13, weight: .medium))
-          .kerning(0.1)
-          .foregroundColor(Color.primary.opacity(0.8))
-          .lineLimit(1)
-          .truncationMode(.tail)
-        // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt.
-        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.sidebarFooterIconSize,
-                        ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.sidebarFooterIconSize + 6)
-          .frame(height: Metrics.sidebarFooterIconSize)
+    HStack(spacing: 0) {
+      Button {
+        if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
+        workspace.liveState.editingAttribute = editing == nil ? .settings : nil
+      } label: {
+        HStack(spacing: 5) {
+          Text(workspace.displayTitle)
+            .font(.system(size: 13, weight: .medium))
+            .kerning(0.1)
+            .foregroundColor(Color.primary.opacity(0.8))
+            .lineLimit(1)
+            .truncationMode(.tail)
+          // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt.
+          SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                          ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+            .frame(height: Metrics.workspaceTitleIconSize)
+        }
+        // The first letter on the page favicons' edge (2026-10-01): the text's 1 pt side bearing short of
+        // `tabContentInset`.
+        .padding(.leading, Metrics.tabContentInset - 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
       }
-      .frame(height: Metrics.sidebarFooterHeight - 8)
+      .buttonStyle(PillPressButtonStyle(pressed: $pressed))
+      .pointerStyle(.link)
+      .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+      .accessibilityIdentifier("workspaceTitle.settings")
+      // ≤ 3 pinned icons, the ⋮ overflow when the row is narrow or more are pinned (on this row's width).
+      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hovering || editing != nil)
+        .padding(.trailing, Metrics.tabPadding)
     }
-    // The hover chip starts on the page pills' edge and the title's first letter on the page favicons'
-    // (2026-10-01): the text's 1 pt side bearing short of `tabContentInset`.
-    .buttonStyle(.standard(color: .primary.opacity(editing != nil ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
-                           pressedColor: .primary.opacity(0.05), radius: 8, scaleAmount: nil, scaleStyle: .content,
-                           horizontalPadding: Metrics.tabContentInset - 1, verticalPadding: 4, clipsLabel: false))
-    // Above the footer, arrow pointing down at the title. `.trailing` put the
-    // popover beside the window's bottom edge: AppKit pushed it up and the arrow slid into its rounded corner.
+    .frame(height: Metrics.tabPillHeight)
+    .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(fill))
+    .onHover { hovering = $0 }
+    .animationWrapper(.interactiveSpring(), value: hovering)
+    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+    // Beside the title, arrow pointing at its pill. In the footer it opened above
+    // (`.top`): beside the window's bottom edge AppKit pushed it up and the arrow slid into its rounded corner.
     .popover(isPresented: Binding(get: { editing != nil }, set: { shown in
       // Still editing: closed by a click outside, maybe on this title (Return / Esc / Delete clear the attribute first).
       guard !shown, editing != nil else { return }
       closedAt = Date()
       workspace.liveState.editingAttribute = nil
-    }), arrowEdge: .top) {
+    }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
         .background(palette.background.padding(-60))
         .onAppear { app.layout.showingLeftPanelPopover = true }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
     }
-    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
-    .accessibilityIdentifier("workspaceTitle.settings")
-    .e2eFrame("sidebarFooter.workspace")
+    .e2eFrame("sidebar.workspaceTitle")
+    // The column shows another workspace in this view (a switch): the popover closes without its
+    // binding being told, so the workspace it was open for is cleared, and a click that closed it doesn't swallow the
+    // next workspace's.
+    .onChange(of: workspace.id) { old, _ in
+      app.library.workspace(withID: old)?.liveState.editingAttribute = nil
+      closedAt = nil
+    }
+  }
+}
+
+/// Draws nothing and doesn't scale: the title row's pill shows the press.
+private struct PillPressButtonStyle: ButtonStyle {
+  @Binding var pressed: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .onChange(of: configuration.isPressed) { _, isPressed in pressed = isPressed }
   }
 }
 
@@ -481,40 +521,26 @@ enum EmojiCatalog {
   }
 }
 
-/// Sidebar footer: the workspace title section, its pinned extensions, then sync and
-/// ⌘. There are no gift ("Earn credits") or help buttons;
-/// the Command Line (⌘) opens on the cheat sheet and feedback instead (`LazySearchOptionsBuilder`). Sync's text is its
-/// tooltip (`LastSyncView`); the buttons are 14 pt semibold secondary@0.25 → 0.7 on hover, scale 1.05.
+/// Sidebar footer: sync and ⌘ (the workspace title section and its
+/// pinned extensions, here from 09-29, are back above the first page since 10-01). There are no gift or
+/// help buttons and no "Last save" text; the Command Line (⌘) opens on the cheat sheet and feedback instead
+/// (`LazySearchOptionsBuilder`). Sync's text is its tooltip (`LastSyncView`); the buttons are 14 pt semibold
+/// secondary@0.25 → 0.7 on hover, scale 1.05.
 struct SidebarFooterView: View {
-  let workspace: Workspace
   @Environment(AppState.self) private var app
-  @State private var hovering = false
-  @State private var width: CGFloat = 250
-
-  /// Sync + ⌘ with their spacing: the pinned extensions get the rest of the row.
-  private static let buttonsWidth: CGFloat = 48
 
   var body: some View {
-    HStack(spacing: 0) {
-      WorkspaceTitleView(workspace: workspace)
-        .layoutPriority(1)
-      Spacer(minLength: 4)
-      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width - Self.buttonsWidth,
-                                rowHovered: hovering || workspace.liveState.editingAttribute != nil)
-      HStack(spacing: 6) {
-        LastSyncView()
-        FooterButton(icon: "command.circle.fill",
-                     tooltip: TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts.displayShortcut(for: .lazySearchCommands)?.strings ?? []),
-                     id: "commandLine") {
-          app.commandSystem?.run(.lazySearchCommands)
-        }
+    HStack(spacing: 6) {
+      Spacer(minLength: 0)
+      LastSyncView()
+      FooterButton(icon: "command.circle.fill",
+                   tooltip: TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts.displayShortcut(for: .lazySearchCommands)?.strings ?? []),
+                   id: "commandLine") {
+        app.commandSystem?.run(.lazySearchCommands)
       }
-      .padding(.leading, 4)
     }
     .frame(height: Metrics.sidebarFooterHeight)
     .padding(.trailing, Metrics.appMargin)
-    .onHover { hovering = $0 }
-    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
   }
 }
 

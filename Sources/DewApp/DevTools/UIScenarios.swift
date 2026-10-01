@@ -16,6 +16,8 @@ import SwiftUI
 enum UIScenarios {
   /// `--ui-snapshot-dir` (scenarios that record a sequence write into it themselves).
   static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
+  /// Extensions `wsextensions` pinned (its cleanup unpins only those).
+  static var pinnedByScenario: [String] = []
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
@@ -101,7 +103,8 @@ enum UIScenarios {
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen,
-      appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile
+      appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
+      wsextensions
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -255,6 +258,15 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .appletsempty:
         DemoContent.clearApplets(app: app)
+      case .wsextensions:
+        // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
+        DemoContent.seedApplets(app: app, count: 6)
+        if let ws, let model = app.extensions?.model {
+          for info in model.installed where info.isEnabled && !model.isPinned(info.id, in: ws.id) {
+            model.setPinned(info.id, in: ws.id, pinned: true)
+            UIScenarios.pinnedByScenario.append(info.id)
+          }
+        }
       case .applets:
         DemoContent.seedApplets(app: app, count: 6)
       case .appletopen:
@@ -350,6 +362,12 @@ enum UIScenarios {
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
       case .applets, .appletopen, .appletsfour, .appletsempty:
+        DemoContent.clearApplets(app: app)
+      case .wsextensions:
+        if let ws = app.currentWorkspace, let model = app.extensions?.model {
+          for id in UIScenarios.pinnedByScenario { model.setPinned(id, in: ws.id, pinned: false) }
+        }
+        UIScenarios.pinnedByScenario = []
         DemoContent.clearApplets(app: app)
       case .appletpicker, .appletpickertyped:
         app.commandSystem?.env.modals.dismiss()

@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 
 extension ExtensionsSystem {
-  /// Pinned extensions of a workspace title row (the sidebar footer): `[⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]]
+  /// Pinned extensions of a workspace title row (above the first page): `[⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]]
   /// [new-extension ghost]`. The ⋮ menu shows when the row is narrow or more than three extensions are pinned.
   func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool) -> some View {
     ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered)
@@ -134,7 +134,7 @@ struct NewExtensionGhost: View {
     ExtensionIconButton(system: system, info: info, workspaceID: workspaceID, interactive: false)
       .grayscale(0.8)
       .opacity(0.5)
-      .popover(isPresented: $presented, arrowEdge: .top) {   // above the sidebar footer, like Workspace Settings
+      .popover(isPresented: $presented, arrowEdge: .trailing) {   // beside the title row, like Workspace Settings
         NewExtensionPopover(system: system, info: info, workspaceID: workspaceID) { presented = false }
       }
       .task {

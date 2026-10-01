@@ -1,28 +1,30 @@
 import AppKit
 import DewCore
 
-/// Sidebar footer (request 2026-09-29): the workspace title section, then
-/// sync and ⌘; no gift or help buttons. ⌘ opens the Command Line on the
-/// cheat sheet and feedback; sync's text is its tooltip (above the button). A click on the title opens Workspace
-/// Settings, where the name and icon are edited.
+/// Sidebar footer (request 2026-09-29): sync and ⌘, no gift or help buttons.
+/// ⌘ opens the Command Line on the cheat sheet and feedback; sync's text is its
+/// tooltip (above the button). The workspace title section, in the footer from 09-29, is back above the first page
+/// (at a page row's size, more space to the applets and the first page than between pages, the pinned
+/// extensions at its right end); a click on it opens Workspace Settings, where the name and icon are edited.
 extension UISuites {
   func addSidebarFooterTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
 
-    s.test("sidebar footer: title, sync, ⌘ in one row at the bottom; sync's tooltip above it; ⌘ opens the Command Line on the cheat sheet and feedback",
+    s.test("sidebar footer: sync and ⌘ in one row at the bottom; sync's tooltip above it; ⌘ opens the Command Line on the cheat sheet and feedback",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       _ = try await ctx.workspace(d, "Footer", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame("sidebarFooter.\(id)", in: w) }
-      try await ctx.waitUntil("the footer is on screen", timeout: 3) { frame("workspace") != nil && frame("sync") != nil && frame("commandLine") != nil }
-      let title = try ctx.unwrap(frame("workspace"), "title"), sync = try ctx.unwrap(frame("sync"), "sync")
-      let command = try ctx.unwrap(frame("commandLine"), "⌘")
-      ctx.log("title \(title) sync \(sync) ⌘ \(command)")
-      ctx.expect(title.maxX <= sync.minX && sync.maxX <= command.minX, "title, then sync, then ⌘ from left to right")
-      ctx.expect(abs(title.midY - sync.midY) < 4 && abs(sync.midY - command.midY) < 4, "one row")
-      ctx.expect(title.minY < 50, "at the bottom of the window", "title minY \(Int(title.minY))")
+      try await ctx.waitUntil("the footer is on screen", timeout: 3) { frame("sync") != nil && frame("commandLine") != nil }
+      let sync = try ctx.unwrap(frame("sync"), "sync"), command = try ctx.unwrap(frame("commandLine"), "⌘")
+      ctx.log("sync \(sync) ⌘ \(command)")
+      ctx.expect(sync.maxX <= command.minX, "sync, then ⌘ from left to right")
+      ctx.expect(abs(sync.midY - command.midY) < 4, "one row")
+      ctx.expect(sync.minY < 50, "at the bottom of the window", "sync minY \(Int(sync.minY))")
+      ctx.expect(E2EViewFrames.frame("sidebar.workspaceTitle", in: w).map { $0.minY > sync.maxY + 40 } ?? false,
+                 "the workspace title isn't in the footer any more")
 
       // Tooltip: an NSPopover window above the button (its frame includes shadow margins, so compare centres).
       await E2EInput.hover(to: NSPoint(x: sync.midX, y: sync.midY), in: w)
@@ -44,7 +46,51 @@ extension UISuites {
       try await ctx.waitUntil("the Command Line closes", timeout: 3) { !c.e2eIsCommandBarOpen }
     }
 
-    s.test("sidebar footer: the title opens Workspace Settings; the name and icon are edited there (Return saves, Esc reverts, ⌥W focuses the name)",
+    s.test("workspace title: above the first page at a page row's size, below the applets; 16 pt from the applets and 12 pt to the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tree = try await ctx.workspace(d, "Title", tree: [("a", []), ("b", [])])
+      let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      // The list's order (new pages go on top).
+      let order = ctx.order(d, tree.ws)
+      try ctx.require(order.count == 2, "two pages", "\(order.count)")
+      let first = order[0], second = order[1]
+      try await ctx.env.ensureForeground(w)
+      @MainActor func title() -> NSRect? { E2EViewFrames.frame("sidebar.workspaceTitle", in: w) }
+      @MainActor func applets() -> NSRect? { E2EViewFrames.frame("applets", in: w) }
+      try await ctx.waitUntil("the title and the applets are on screen", timeout: 3) { title() != nil && applets() != nil }
+      // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
+      let t = try ctx.unwrap(title(), "title"), ap = try ctx.unwrap(applets(), "applets")
+      let pill1 = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
+      let pill2 = try ctx.unwrap(await ctx.rowFrame(d, second), "second row").insetBy(dx: 0, dy: 2)
+      ctx.log("applets \(ap) title \(t) first \(pill1) second \(pill2)")
+      ctx.expect(abs(t.width - pill1.width) < 1 && abs(t.height - pill1.height) < 1 && abs(t.minX - pill1.minX) < 1,
+                 "the title's pill is a page's pill (36 pt high, as wide)", "title \(t.size) page \(pill1.size)")
+      ctx.expect(ap.minY > t.maxY && t.minY > pill1.maxY, "applets, then the title, then the first page")
+      ctx.expect(abs(ap.minY - t.maxY - 16) < 1, "16 pt from the applets to the title", "\(ap.minY - t.maxY)")
+      ctx.expect(abs(t.minY - pill1.maxY - 12) < 1, "12 pt from the title to the first page", "\(t.minY - pill1.maxY)")
+      ctx.expect(abs(pill1.minY - pill2.maxY - 4) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
+      _ = ctx.capture(w, "workspace-title-applets")
+
+      // A private workspace has no applets: the title is at the top, centred on the first workspace tile like the applets
+      // ("Sidebar alignment"), 12 pt above the first page.
+      app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+      try await ctx.waitUntil("no applets in the private workspace", timeout: 3) { applets() == nil && title() != nil }
+      try await ctx.waitUntil("the title moved up", timeout: 3) { (title()?.maxY ?? 0) > t.maxY + 1 }
+      let tp = try ctx.unwrap(title(), "title"), pillP = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
+      ctx.log("private: title \(tp) first \(pillP)")
+      // Where the first tile is with the column at its top (its laid-out frame moves when the column is scrolled).
+      let column = try ctx.unwrap((d as? E2EShellAdapter)?.e2eWorkspaceListViewport(), "workspace column")
+      let tileMidY = column.maxY - Metrics.workspaceTileSize / 2
+      ctx.log("workspace column \(column), first tile \(String(describing: app.library.visibleWorkspaces.first { !$0.isSpecial }.flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }))")
+      ctx.expect(abs(tp.midY - tileMidY) < 1, "the title's pill is centred on the first workspace tile's place",
+                 "title \(tp), tile centre \(tileMidY)")
+      ctx.expect(abs(tp.minY - pillP.maxY - 12) < 1, "still 12 pt to the first page", "\(tp.minY - pillP.maxY)")
+      _ = ctx.capture(w, "workspace-title-private")
+    }
+
+    s.test("workspace title: opens Workspace Settings beside it; the name and icon are edited there (Return saves, Esc reverts, ⌥W focuses the name)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -62,22 +108,24 @@ extension UISuites {
         return editor.isFieldEditor
       }
 
-      let title = try ctx.unwrap(E2EViewFrames.frame("sidebarFooter.workspace", in: w), "footer title")
+      let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "title")
       await E2EInput.hover(to: center(title), in: w)
       await E2EInput.click(at: center(title), in: w)
       try await ctx.waitUntil("Workspace Settings opens", timeout: 3) { ws.liveState.editingAttribute == .settings && popover() != nil }
       let p = try ctx.unwrap(popover(), "popover")
       ctx.expect(E2EViewFrames.frame("workspaceSettings.icon", in: p) != nil, "the icon is in the popover")
-      // Above the footer, arrow down (beside it, AppKit pushed it up and the arrow slid into its corner).
-      ctx.expect(p.frame.midY > w.convertToScreen(title).maxY, "the popover opens above the title",
-                 "popover \(p.frame), title \(w.convertToScreen(title))")
+      // Beside the title, arrow pointing at its pill. The popover window's frame includes
+      // shadow margins, so compare its centre.
+      let titleOnScreen = w.convertToScreen(title)
+      ctx.expect(p.frame.midX > titleOnScreen.maxX && p.frame.minY < titleOnScreen.midY && titleOnScreen.midY < p.frame.maxY,
+                 "the popover opens beside the title", "popover \(p.frame), title \(titleOnScreen)")
 
       // Name: click the field, type, Return saves and closes.
       let name = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.name", in: p), "name field")
       await E2EInput.click(at: NSPoint(x: name.minX + 30, y: name.midY), in: p)
       try await ctx.waitUntil("typing goes to the name field", timeout: 2) { typingInPopover() }
       await E2EInput.press("a", modifiers: .command, in: p)
-      let renamed = "Footer \(Int.random(in: 100...999))"
+      let renamed = "Title \(Int.random(in: 100...999))"
       await E2EInput.type(renamed, in: p)
       await E2EInput.press(.returnKey, in: p)
       try await ctx.waitUntil("Return renamed the workspace and closed the popover", timeout: 3) {
@@ -110,7 +158,7 @@ extension UISuites {
       let cell = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.iconCell.🚀", in: p3), "🚀 cell")
       await E2EInput.click(at: center(cell), in: p3)
       try await ctx.waitUntil("the pick applied", timeout: 3) { ws.icon == "🚀" }
-      _ = ctx.capture(w, "footer-settings-icon")
+      _ = ctx.capture(w, "workspace-title-settings-icon")
 
       // A click on the title closes the popover (it doesn't reopen).
       await E2EInput.click(at: center(title), in: w)
