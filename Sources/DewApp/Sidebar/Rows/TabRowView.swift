@@ -45,7 +45,7 @@ struct TabRowView: View {
   private func tabColor(opaqueAccent: Bool) -> Color {
     let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
     let colored = base.opacity(opaqueAccent ? 1 : 0.25)
-    let grey = palette.background.highlighted(.low)
+    let grey = palette.frameHighlight
     let active = tab.isActiveInTabList
     let pseudoActive = tab.isPrimary || tab.isSecondary
     if workspace === app.currentWorkspace {

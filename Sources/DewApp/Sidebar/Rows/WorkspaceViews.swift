@@ -22,7 +22,7 @@ struct WorkspaceTileView: View {
     if isSelected || isDropTarget || isDragPlaceholder {
       return palette.accentComplement.opacity(0.25)
     }
-    return palette.background.highlighted(.low)
+    return palette.frameHighlight
   }
 
   private var icon: WorkspaceIcon { workspace.workspaceIcon }
@@ -90,7 +90,7 @@ struct WorkspaceCreateButtonView: View {
     let pulse = !hasWorkspaces
     ZStack {
       RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .foregroundColor(palette.background.highlighted(.low))
+        .foregroundColor(palette.frameHighlight)
         .frame(width: 38, height: 38)
         .opacity(showHover ? 1 : (pulse ? 0.5 : 0))
       Image(systemName: "plus")

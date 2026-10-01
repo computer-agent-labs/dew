@@ -41,6 +41,9 @@ public final class Preferences {
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// "Glass Window Background" (Team section; default off).
   public var glassBackground: Bool { didSet { defaults.set(glassBackground, forKey: Keys.glassBackground) } }
+  /// Preferences › Customize › "Liquid Glass" (macOS 26+; default on): the window's frame and the sidebar on
+  /// it are Liquid Glass tinted with the theme's colour, instead of the solid colour.
+  public var liquidGlass: Bool { didSet { defaults.set(liquidGlass, forKey: Keys.liquidGlass) } }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
@@ -67,6 +70,7 @@ public final class Preferences {
     enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
+    liquidGlass = defaults.object(forKey: Keys.liquidGlass) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
   }
@@ -97,6 +101,7 @@ public final class Preferences {
     case .enableNudges: return enableNudges
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .glassBackground: return glassBackground
+    case .liquidGlass: return liquidGlass
     }
   }
 
@@ -114,6 +119,7 @@ public final class Preferences {
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .glassBackground: glassBackground = value
+    case .liquidGlass: liquidGlass = value
     }
   }
 
@@ -170,6 +176,7 @@ public final class Preferences {
     public static let enableNudges = "dew.preferences.tips"
     public static let notificationSetting = "dew.preferences.webNotifications"
     public static let glassBackground = "dew.preferences.glassBackground"
+    public static let liquidGlass = "liquidGlass"
     public static let preferredLanguage = "dew.preferences.translationLanguage"
     public static let languagesWithTranslationDisabled = "dew.preferences.languagesNotTranslated"
   }

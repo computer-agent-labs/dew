@@ -519,6 +519,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
 
+      // MARK: Liquid Glass frame and sidebar (UILiquidGlassTests.swift)
+      addLiquidGlassTests(s)
+
       // MARK: Toasts take hover and clicks (UIToastTests.swift)
       addToastTests(s)
 

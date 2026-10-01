@@ -196,6 +196,26 @@ final class PaletteTests: XCTestCase {
     XCTAssertNil(PageColors(faviconAccent: theme).toolbarColor, "the favicon never colours the band")
   }
 
+  // MARK: Liquid Glass frame
+
+  /// On the solid frame, views drawn on it paint the frame colour and highlight with it a step lighter / darker; on the
+  /// glass frame they leave the glass clear and highlight with a translucent white, whatever the page's colour.
+  func testFrameFillAndHighlightFollowTheGlassFrame() {
+    let palette = Palette(setting: .magic)
+    palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
+    XCTAssertFalse(palette.glassFrame, "off until the app turns it on")
+    XCTAssertEqual(palette.frameFill, palette.background)
+    assertHex(palette.frameHighlight.rgba(for: Appearances.light), palette.background.highlighted(.low).rgba(for: Appearances.light).hex)
+
+    palette.glassFrame = true
+    XCTAssertEqual(palette.frameFill, .clear)
+    let light = palette.frameHighlight.rgba(for: Appearances.light), dark = palette.frameHighlight.rgba(for: Appearances.dark)
+    XCTAssertEqual(light.a, 0.5, accuracy: 0.01)
+    XCTAssertEqual(dark.a, 0.1, accuracy: 0.01)
+    assertHex(light, "FFFFFF")
+    assertHex(dark, "FFFFFF")
+  }
+
   /// The order (`Tab.pageColor`, `updatePageAccentColor`): sampled top → theme colour → background for the page colour;
   /// the background never becomes the accent. The engine used to report the background as the sampled top, which put
   /// it ahead of the theme colour and made it an accent candidate.

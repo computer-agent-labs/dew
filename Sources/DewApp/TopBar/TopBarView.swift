@@ -38,9 +38,9 @@ struct TopBarView: View {
     HStack(spacing: 0) {
       if geometry.showsTopBarLeftSegment {
         TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop)
-          // A floating sidebar is an opaque panel over the page; its header is part of it. Without a sidebar the segment
-          // sits on the main card's band.
-          .background(sidebarVisible && !geometry.input.sidebarDocked ? palette.background : Color.clear)
+          // A floating sidebar is a panel in the frame's colour (clear on the glass frame); its header is part of it.
+          // Without a sidebar the segment sits on the main card's band.
+          .background(sidebarVisible && !geometry.input.sidebarDocked ? palette.frameFill : Color.clear)
           .colorScheme(ifSet: sidebarVisible ? nil : mainTint.colorScheme)
           // Heading a sidebar shown without the top bar, it slides with the sidebar; otherwise it fades with the bar.
           .transition(geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading))

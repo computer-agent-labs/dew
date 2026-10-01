@@ -18,9 +18,9 @@ cat > /tmp/dew-ui-run-$$.sh <<INNER
 open -n $BG_OPEN_STR '$APP' --args $BG_ARGS_STR --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-scenario=$SCEN --ui-snapshot-dir=$OUT $*
 for i in {1..360}; do
   sleep 0.5
-  pgrep -f 'Contents/MacOS/Dew --mock-engine --user-data-dir=$PROFILE' >/dev/null || break
+  pgrep -f 'Contents/MacOS/Dew .*--mock-engine --user-data-dir=$PROFILE' >/dev/null || break
 done
-pid=\$(pgrep -f 'Contents/MacOS/Dew --mock-engine --user-data-dir=$PROFILE')
+pid=\$(pgrep -f 'Contents/MacOS/Dew .*--mock-engine --user-data-dir=$PROFILE')
 [[ -n "\$pid" ]] && { echo "timeout: killing own app \$pid"; kill \$pid; }
 ls '$OUT'
 INNER

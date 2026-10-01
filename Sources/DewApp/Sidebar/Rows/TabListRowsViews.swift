@@ -63,7 +63,7 @@ struct TabListDividerView: View {
     .padding(.top, 8)
     .padding(.bottom, 2)
     .frame(height: 34)
-    .background(palette.background)
+    .background(palette.frameFill)
   }
 }
 

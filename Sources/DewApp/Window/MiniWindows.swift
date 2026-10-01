@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Pop-out "mini-windows": 600×600 default (persisted size, min 400×400), borderless with a
 /// header over a frosted background (35 pt with the window controls; 40 pt with "Open in <workspace>" for links from
-/// other apps), page card inset 8 (r8), whole window masked to r10 continuous, cascaded from the centre by
-/// (+20, −44)·index. The tab's browser view moves into the window (no reload).
+/// other apps; Liquid Glass from macOS 26, `MiniWindowBackground`), page card inset 8 (r8), whole window masked to r10
+/// continuous, cascaded from the centre by (+20, −44)·index. The tab's browser view moves into the window (no reload).
 @MainActor
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
@@ -210,8 +210,7 @@ struct MiniWindowRootView: View {
         if fullscreen {
           Color.black
         } else {
-          VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
-          Color.staticBackground.opacity(0.6)
+          MiniWindowBackground(cornerRadius: 10)
           Group {
             if window.external {
               ExternalMiniWindowHeaderView(tab: tab)

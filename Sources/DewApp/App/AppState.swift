@@ -61,6 +61,8 @@ final class AppState {
   /// The window entered macOS full screen for the HTML fullscreen (and leaves it afterwards).
   @ObservationIgnored var htmlFullscreenOwnsWindowFullScreen = false
   var isKeyWindow = true
+  /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
+  var showsStandInDesktop = false
   var windowWidth: CGFloat = 1200
 
   /// Debounced (0.1 s) pages shown in the main / side panes (absorbs rapid j/k switching).
@@ -249,7 +251,15 @@ final class AppState {
   func updatePalette() {
     palette.setting = preferences.colorScheme
     palette.includeFaviconColor = paletteIncludesFaviconColor
+    // Only on a change: every sidebar row reads it, and this runs at every page switch.
+    if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }
     palette.apply(page: displayedPageColors)
+  }
+
+  /// The window's frame is Liquid Glass: the preference is on and the OS has it (macOS 26+). Not in full screen, where
+  /// the glass would only show the black behind a full-screen window.
+  var frameIsGlass: Bool {
+    preferences.liquidGlass && LiquidGlass.isAvailable && !isFullScreen
   }
 
   /// In Magic + focus mode with the sidebar and top bar hidden, a monochrome
@@ -274,6 +284,8 @@ final class AppState {
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground:
       break
+    case .liquidGlass:
+      updatePalette()
     }
   }
 

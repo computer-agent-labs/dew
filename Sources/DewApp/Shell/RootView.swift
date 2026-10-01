@@ -64,9 +64,7 @@ struct RootView: View {
     .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
     .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
     .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
-    .onChange(of: app.displayedPageColors) { _, _ in app.updatePalette() }
-    .onChange(of: app.paletteIncludesFaviconColor) { _, _ in app.updatePalette() }
-    .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
+    .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
   }
@@ -74,14 +72,10 @@ struct RootView: View {
   /// Frame, content holes, chrome and sidebar overlays (everything hidden while a page is in HTML fullscreen).
   @ViewBuilder
   private func shell(geo: ShellGeometry, size: CGSize, focusGlass: Bool) -> some View {
-    // Frame: solid palette background; in Magic + focus mode with the chrome hidden it fades (slowSmooth) to an
-    // accent-tinted behind-window glass.
-    if focusGlass {
-      VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
-      palette.accent.opacity(0.35).blendMode(.color)
-    }
-    palette.background.opacity(focusGlass ? 0 : 1)
-      .animationWrapper(.slowSmooth, value: focusGlass)
+    // Frame: Liquid Glass tinted with the palette background, or the solid palette background; in Magic + focus mode
+    // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
+    if app.showsStandInDesktop { StandInDesktopView() }
+    FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
 
     // Content layer
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
@@ -113,7 +107,7 @@ struct RootView: View {
     if geo.input.sidebarVisible {
       SidebarView()
         .frame(width: geo.sidebar.width, height: geo.sidebar.height)
-        .background(geo.input.sidebarDocked ? Color.clear : palette.background)
+        .background(geo.input.sidebarDocked ? Color.clear : palette.frameFill)
         .offset(x: geo.sidebar.minX, y: geo.sidebar.minY)
         .transition(.move(edge: .leading))
     }
@@ -140,6 +134,19 @@ struct RootView: View {
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  }
+}
+
+/// Feeds the palette when one of its inputs changes (the displayed page's colours, the theme, the glass frame).
+private struct PaletteInputs: ViewModifier {
+  let app: AppState
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: app.displayedPageColors) { _, _ in app.updatePalette() }
+      .onChange(of: app.paletteIncludesFaviconColor) { _, _ in app.updatePalette() }
+      .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
+      .onChange(of: app.frameIsGlass) { _, _ in app.updatePalette() }
   }
 }
 

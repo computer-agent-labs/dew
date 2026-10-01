@@ -8,8 +8,10 @@ import SwiftUI
 /// - `--ui-demo` seeds demo workspaces/tabs when the library is empty.
 /// - `--ui-demo-tabs=N` seeds N extra tabs (perf).
 /// - `--ui-scenario=a,b,…|all` runs scenarios, capturing the main window after each into
-///   `--ui-snapshot-dir=<dir>` (PNG via in-process `CGWindowListCreateImage`; open popovers into `<name>-popover<i>.png`),
-///   then quits unless `--ui-stay`.
+///   `--ui-snapshot-dir=<dir>` (PNG via in-process `CGWindowListCreateImage`; open popovers into `<name>-popover<i>.png`,
+///   mini-windows into `<name>-mini<i>.png`),
+///   then quits unless `--ui-stay`. A fixed stand-in desktop is drawn under the Liquid Glass frame
+///   (`AppState.showsStandInDesktop`), so the glass shows the same thing on any desktop, hidden or not.
 @MainActor
 enum UIScenarios {
   /// `--ui-snapshot-dir` (scenarios that record a sequence write into it themselves).
@@ -48,6 +50,7 @@ enum UIScenarios {
       return
     }
     guard let list = flags["ui-scenario"].flatMap({ $0 }) else { return }
+    app.showsStandInDesktop = true
     let dir = URL(fileURLWithPath: (flags["ui-snapshot-dir"].flatMap { $0 } ?? "/tmp/dew-ui-snapshots") as String)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     snapshotDir = dir
@@ -64,6 +67,10 @@ enum UIScenarios {
         let popovers = NSApp.windows.filter { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         for (i, popover) in popovers.enumerated() {
           WindowSnapshot.write(window: popover, to: dir.appendingPathComponent("\(name)-popover\(i).png"))
+        }
+        // Mini-windows: `<name>-mini<i>.png`.
+        for (i, mini) in NSApp.windows.filter({ $0 is MiniWindow && $0.isVisible }).enumerated() {
+          WindowSnapshot.write(window: mini, to: dir.appendingPathComponent("\(name)-mini\(i).png"))
         }
         await scenario.reset(app: app)
         try? await Task.sleep(for: .milliseconds(300))
@@ -92,7 +99,8 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
+      solid, preferences, floatingopen
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -232,6 +240,18 @@ enum UIScenarios {
         try? await Task.sleep(for: .seconds(1.5))
       case .focus:
         app.toasts.post(app.focus.toggleFocusMode())
+      case .solid:
+        // The solid frame ("Liquid Glass" off), to compare with `main`.
+        app.setBoolPreference(.liquidGlass, false)
+        if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
+      case .preferences:
+        app.commandSystem?.env.modals.present(.accountPreferences(.general))
+      case .floatingopen:
+        // The floating sidebar, revealed over the page (as by the left-edge hover, which would hide it again).
+        app.layout.toggleLeftPanel(focusMode: false)
+        try? await Task.sleep(for: .milliseconds(400))
+        withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        try? await Task.sleep(for: .milliseconds(400))
       }
     }
 
@@ -254,6 +274,9 @@ enum UIScenarios {
         app.rightPanel.showing = false
         app.rightPanel.sideViewType = .home
       case .floating:
+        app.layout.toggleLeftPanel(focusMode: false)
+      case .floatingopen:
+        app.layout.showLeftPanel = false
         app.layout.toggleLeftPanel(focusMode: false)
       case .drag:
         app.dragController.finish()
@@ -281,6 +304,10 @@ enum UIScenarios {
         try? await Task.sleep(for: .seconds(1.5))
       case .focus:
         app.toasts.post(app.focus.toggleFocusMode())
+      case .solid:
+        app.setBoolPreference(.liquidGlass, true)
+      case .preferences:
+        app.commandSystem?.env.modals.dismiss()
       default:
         break
       }
@@ -356,5 +383,26 @@ enum WindowSnapshot {
     let rep = NSBitmapImageRep(cgImage: cg)
     guard let data = rep.representation(using: .png, properties: [:]) else { return false }
     return (try? data.write(to: url)) != nil
+  }
+}
+
+/// A fixed stand-in for the desktop under the Liquid Glass frame in snapshots and tests (`AppState.showsStandInDesktop`):
+/// the glass shows what's behind the window, which in background mode (a desktop that isn't shown) is nothing at all, and
+/// on screen is whatever the user has there. It is drawn inside the window, under the glass, because the glass samples
+/// its own window's content even on a hidden desktop, while windows behind it are only composited on a shown one. A
+/// diagonal blue → yellow → green → red gradient with white stripes shows the blur, the tint and the glass's edges.
+struct StandInDesktopView: View {
+  var body: some View {
+    LinearGradient(colors: [Color(red: 0.12, green: 0.44, blue: 0.85), Color(red: 0.95, green: 0.69, blue: 0.20),
+                            Color(red: 0.17, green: 0.71, blue: 0.45), Color(red: 0.91, green: 0.25, blue: 0.18)],
+                   startPoint: .topLeading, endPoint: .bottomTrailing)
+      .overlay(alignment: .leading) {
+        HStack(spacing: 90) {
+          ForEach(0..<40, id: \.self) { _ in Color.white.opacity(0.55).frame(width: 30) }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+      }
+      .clipped()
+      .allowsHitTesting(false)
   }
 }
