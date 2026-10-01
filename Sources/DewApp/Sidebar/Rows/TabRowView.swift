@@ -37,7 +37,10 @@ struct TabRowView: View {
   private var workspace: Workspace? { tab.workspace }
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
   private var isSelectMode: Bool { workspace?.isSelectMode ?? false }
-  private var isHighlighted: Bool { tab.isPrimary || (tab.isSecondary && app.splitScreenShowsSideTab) }
+  private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && app.splitScreenShowsSideTab) }
+  /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
+  /// and clicking it goes back to it.
+  private var appletOpen: Bool { app.library.activeApplet != nil && workspace === app.currentWorkspace }
   private var hovered: Bool { isHovered && !app.sidebar.isDragging }
 
   // MARK: Colours
@@ -47,7 +50,7 @@ struct TabRowView: View {
     let colored = base.opacity(opaqueAccent ? 1 : 0.25)
     let grey = palette.frameHighlight
     let active = tab.isActiveInTabList
-    let pseudoActive = tab.isPrimary || tab.isSecondary
+    let pseudoActive = (tab.isPrimary && !appletOpen) || tab.isSecondary
     if workspace === app.currentWorkspace {
       if active || isDragPlaceholder || hovered {
         return colored.opacity(!active && hovered ? 0.5 : 1)
@@ -357,7 +360,7 @@ struct TabRowView: View {
       app.actions.goToTab(tab)
       return
     }
-    if tab.isPrimary && inPlace {
+    if tab.isPrimary && inPlace && !appletOpen {
       workspace.liveState.focusedOn = .primary
       app.syncEngineVisibility()
       return
@@ -475,6 +478,7 @@ struct TabRowIcon: View {
 struct TabFaviconView: View {
   let tab: BrowserTab
   var size: CGFloat = 15
+  var cornerRadius: CGFloat = 3.2
   var firstLoad: Binding<Bool>?
   @Environment(\.faviconLoader) private var loader
   @Environment(Palette.self) private var palette
@@ -491,7 +495,7 @@ struct TabFaviconView: View {
       Image(nsImage: image)
         .resizable()
         .frame(width: size, height: size)
-        .smoothCornerRadius(3.2)
+        .smoothCornerRadius(cornerRadius)
         .onAppear { firstLoad?.wrappedValue = false }
     } else {
       // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.

@@ -25,6 +25,8 @@ struct NavigableTextField: NSViewRepresentable {
     var allowComplete = true
     var autoCompleteSuggestions: [String] = []
     var choose: (Int) -> Void
+    /// ↑/↓ in a grid of options (the applet picker): the option above / below `index`, instead of the previous / next.
+    var verticalMove: ((_ index: Int, _ down: Bool) -> Int)?
   }
 
   var isCommandBar = false
@@ -208,10 +210,12 @@ struct NavigableTextField: NSViewRepresentable {
       switch selector {
       case #selector(NSResponder.moveUp(_:)):
         let index = options.highlightedIndex.wrappedValue
+        if let move = options.verticalMove { setIndex(move(index, false)); NSCursor.setHiddenUntilMouseMoves(true); return true }
         setIndex(index > 0 ? index - 1 : (options.wrapAround ? count - 1 : index))
         NSCursor.setHiddenUntilMouseMoves(true)
       case #selector(NSResponder.moveDown(_:)):
         let index = options.highlightedIndex.wrappedValue
+        if let move = options.verticalMove { setIndex(move(index, true)); NSCursor.setHiddenUntilMouseMoves(true); return true }
         setIndex(index < count - 1 ? index + 1 : (options.wrapAround ? 0 : index))
         NSCursor.setHiddenUntilMouseMoves(true)
       case #selector(NSResponder.moveRight(_:)):

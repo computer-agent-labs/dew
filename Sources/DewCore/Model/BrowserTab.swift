@@ -37,8 +37,16 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// Includes pending-deletion children (callers filter).
   public private(set) var children: [BrowserTab] = []
 
-  /// Owner workspace; nil while the tab is out of any list (pending deletion / popup / being moved).
+  /// Owner workspace; nil while the tab is out of any list (pending deletion / popup / being moved, or an applet).
   public internal(set) weak var workspace: Workspace?
+
+  /// Set while the page is an applet (`BrowserLibrary.applets(in:)`): it then belongs to no workspace.
+  public internal(set) weak var appletLibrary: BrowserLibrary?
+  public var isApplet: Bool { appletLibrary != nil }
+  /// The set of applets it is in (meaningful while `isApplet`).
+  public internal(set) var appletScope: AppletScope?
+  /// Where the page was before it was pinned (unpinning puts it back); nil for an applet that was never a page.
+  public var appletOrigin: AppletOrigin? { didSet { if oldValue != appletOrigin { touch() } } }
 
   /// Fractional position inside `workspace.tabs` (persisted). Maintained by `Workspace`.
   @ObservationIgnored public internal(set) var sortKey: Double = 0
@@ -61,7 +69,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   // MARK: Change tracking
   private func touch() {
-    workspace?.library?.changeLog.touch(self)
+    if let workspace {
+      workspace.library?.changeLog.touch(self)
+    } else {
+      appletLibrary?.changeLog.touchApplet(self)
+    }
   }
 
   // MARK: Derived
@@ -74,7 +86,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && !children.contains { !$0.liveState.pendingDeletion } }
   public var isPrimary: Bool { workspace?.primaryTab === self }
   public var isSecondary: Bool { workspace?.secondaryTab === self }
-  public var isActiveInTabList: Bool { workspace?.liveState.focusedOn == .secondary ? isSecondary : isPrimary }
+  /// Not while an applet is shown in its (current) workspace's main pane: the main page is then only pseudo-active.
+  public var isActiveInTabList: Bool {
+    if workspace?.liveState.focusedOn == .secondary { return isSecondary }
+    if let library = workspace?.library, library.activeApplet != nil, library.currentWorkspace === workspace { return false }
+    return isPrimary
+  }
   public var isPrivate: Bool { workspace?.isPrivate ?? true }
 
   public var canGoBackToLockedURL: Bool {

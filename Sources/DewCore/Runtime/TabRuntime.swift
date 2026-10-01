@@ -172,7 +172,8 @@ public final class TabRuntime {
   /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
   /// private workspace gives each page an off-the-record context of its own).
   public func expectedProfile(for tab: BrowserTab) -> ProfileKind {
-    tab.workspace?.profileKind(forPage: tab.id) ?? .shared
+    if tab.isApplet, let scope = tab.appletScope { return scope.profile }
+    return tab.workspace?.profileKind(forPage: tab.id) ?? .shared
   }
 
   /// A workspace's Separate Profiles / Incognito setting changed: its open pages move to the profile it uses now. Each
@@ -320,10 +321,11 @@ public final class TabRuntime {
 
   // MARK: Suspension
 
-  /// Drops browsers that are hidden and either idle > 12 h or not among the 10 most recently accessed.
+  /// Drops browsers that are hidden and either idle > 12 h or not among the 10 most recently accessed. Applets keep
+  /// theirs (they run like desktop apps).
   public func runSuspensionPass(now: Date = Date()) {
     guard preferences.enableAutomaticPageSuspension else { return }
-    let candidates = browsers.keys.compactMap(findTab).map { tab in
+    let candidates = browsers.keys.compactMap(findTab).filter { !$0.isApplet }.map { tab in
       SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
                                  isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
                                  isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
@@ -545,8 +547,10 @@ public final class TabRuntime {
 
   private func openChildTab(_ child: any BrowserHandle, from source: BrowserTab?, url: URL, foreground: Bool) {
     let workspace = source?.workspace ?? library.currentWorkspace
-    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground, displayInSideView: source?.displayInSideView ?? false,
-                                   parent: source) {
+    // An applet's links open as pages of the current workspace, not as its subpages (it belongs to no workspace).
+    let parent = source?.isApplet == true ? nil : source
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground, displayInSideView: parent?.displayInSideView ?? false,
+                                   parent: parent) {
       attach(child, to: tab)
       tab.liveState.opener = source
       if foreground { actions.goToTab(tab, userInitiated: false) }
@@ -571,7 +575,7 @@ public final class TabRuntime {
       if let pending {
         self.openChildTab(pending, from: source, url: url, foreground: true)
       } else if let tab = self.actions.createTab(in: source.workspace ?? self.library.currentWorkspace, url: url, switchToTab: true,
-                                                 displayInSideView: source.displayInSideView, parent: source) {
+                                                 displayInSideView: source.displayInSideView, parent: source.isApplet ? nil : source) {
         self.actions.goToTab(tab, userInitiated: false)
       }
     }
@@ -643,7 +647,13 @@ public final class TabRuntime {
   }
 
   fileprivate func focusChanged(_ browser: any BrowserHandle, _ focused: Bool) {
-    guard focused, let tab = tab(for: browser), let ws = tab.workspace else { return }
+    guard focused, let tab = tab(for: browser) else { return }
+    if tab === library.activeApplet {
+      // The open applet is the main pane's page.
+      library.currentWorkspace?.liveState.focusedOn = .primary
+      return
+    }
+    guard let ws = tab.workspace else { return }
     ws.liveState.focusedOn = tab.displayInSideView ? .secondary : .primary
   }
 

@@ -100,7 +100,8 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
-      solid, preferences, floatingopen
+      solid, preferences, floatingopen,
+      appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -252,6 +253,46 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
         withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         try? await Task.sleep(for: .milliseconds(400))
+      case .appletsempty:
+        DemoContent.clearApplets(app: app)
+      case .applets:
+        DemoContent.seedApplets(app: app, count: 6)
+      case .appletopen:
+        DemoContent.seedApplets(app: app, count: 6)
+        if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
+          app.actions.goToApplet(slack)
+        }
+      case .appletsfour:
+        DemoContent.seedApplets(app: app, count: 4)
+      case .appletpicker, .appletpickertyped:
+        DemoContent.seedApplets(app: app, count: 4)
+        app.commandSystem?.env.modals.present(.appletPicker)
+        try? await Task.sleep(for: .milliseconds(500))
+        if self == .appletpickertyped { for character in "lin" { UIScenarios.postKey(String(character), window: window) } }
+        try? await Task.sleep(for: .milliseconds(800))  // favicons
+      case .appletdrop:
+        // A page dragged over the applets (not released): the free "+" place lights up as the drop target.
+        DemoContent.seedApplets(app: app, count: 4)
+        try? await Task.sleep(for: .milliseconds(300))
+        guard let ws, ws.primaryTabs.count > 2, let frame = app.sidebar.dropFrames.applets, let content = window.contentView else { return }
+        app.dragController.beginTabDrag(ws.primaryTabs[2])
+        let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
+        if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+          app.dragController.handleDragged(e)
+        }
+      case .appletsdark:
+        DemoContent.seedApplets(app: app, count: 6)
+        if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
+          app.actions.goToApplet(slack)
+        }
+        app.preferences.colorScheme = .dark
+        app.updatePalette()
+      case .appletsownprofile:
+        // A workspace with its own profile: its own (empty) set, not the shared six.
+        DemoContent.seedApplets(app: app, count: 6)
+        let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
+        _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
       }
     }
 
@@ -308,6 +349,21 @@ enum UIScenarios {
         app.setBoolPreference(.liquidGlass, true)
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
+      case .applets, .appletopen, .appletsfour, .appletsempty:
+        DemoContent.clearApplets(app: app)
+      case .appletpicker, .appletpickertyped:
+        app.commandSystem?.env.modals.dismiss()
+        DemoContent.clearApplets(app: app)
+      case .appletdrop:
+        app.dragController.finish()
+        DemoContent.clearApplets(app: app)
+      case .appletsdark:
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+        DemoContent.clearApplets(app: app)
+      case .appletsownprofile:
+        if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+        DemoContent.clearApplets(app: app)
       default:
         break
       }
@@ -319,6 +375,86 @@ enum UIScenarios {
 /// Demo data for screenshots / manual testing.
 @MainActor
 enum DemoContent {
+  /// The shelf `shelfopenconfirm` opens: more pages than Open takes without asking.
+  static let bigShelfTitle = "Long reads"
+
+  /// Shelves for the screenshots: Unsorted with pages saved today, 12 days and 45 days ago (all three looks), a Recipes
+  /// shelf with folders two levels deep, a Swift shelf, and Long reads (64 pages).
+  static func seedShelves(app: AppState) {
+    let library = app.library
+    let now = Date()
+    let day: TimeInterval = 86_400
+    let unsorted: [(String, String, Double)] = [
+      ("https://www.nytimes.com/section/technology", "Technology – The New York Times", 0),
+      ("https://news.ycombinator.com/item?id=1", "Show HN: A tiny text editor", 1),
+      ("https://www.theverge.com/tech", "The Verge – Tech", 3),
+      ("https://www.wired.com/category/science/", "Science | WIRED", 12),
+      ("https://arstechnica.com/science/", "Science – Ars Technica", 20),
+      ("https://www.bbc.com/future", "BBC Future", 45),
+      ("https://www.quantamagazine.org/", "Quanta Magazine", 60),
+    ]
+    for (url, title, age) in unsorted.reversed() {
+      library.saveToUnsorted(url: URL(string: url)!, title: title, at: now - age * day)
+    }
+    let recipes = library.addShelf(title: "Recipes", icon: "🍞", at: now)
+    for (url, title) in [("https://www.seriouseats.com/", "Serious Eats"), ("https://cooking.nytimes.com/", "NYT Cooking")] {
+      library.placePage(url: URL(string: url)!, title: title, in: recipes.id, at: now)
+    }
+    let baking = folder("Baking", in: recipes.id, library: library, at: now)
+    library.placePage(url: URL(string: "https://www.kingarthurbaking.com/recipes")!, title: "King Arthur Baking recipes", in: baking.id, at: now)
+    let bread = folder("Bread", in: baking.id, library: library, at: now)
+    for (url, title) in [("https://www.theperfectloaf.com/", "The Perfect Loaf"), ("https://www.kingarthurbaking.com/recipes/sourdough", "Sourdough")] {
+      library.placePage(url: URL(string: url)!, title: title, in: bread.id, at: now)
+    }
+    let weeknight = folder("Weeknight", in: recipes.id, library: library, at: now)
+    library.placePage(url: URL(string: "https://www.budgetbytes.com/")!, title: "Budget Bytes", in: weeknight.id, at: now)
+
+    let swift = library.addShelf(title: "Swift", icon: "🦅", at: now)
+    for (url, title) in [("https://developer.apple.com/documentation/swiftui", "SwiftUI | Apple Developer Documentation"),
+                         ("https://www.swift.org/documentation/", "Swift.org – Documentation"),
+                         ("https://www.hackingwithswift.com/", "Hacking with Swift")] {
+      library.placePage(url: URL(string: url)!, title: title, in: swift.id, at: now)
+    }
+    let concurrency = folder("Concurrency", in: swift.id, library: library, at: now)
+    library.placePage(url: URL(string: "https://www.swift.org/migration/documentation/migrationguide/")!, title: "Swift 6 migration guide",
+                      in: concurrency.id, at: now)
+
+    let reads = library.addShelf(title: bigShelfTitle, icon: "📖", at: now)
+    for i in 1...64 {
+      library.placePage(url: URL(string: "https://en.wikipedia.org/wiki/Special:Random?n=\(i)")!, title: "Wikipedia article \(i)", in: reads.id, at: now)
+    }
+  }
+
+  private static func folder(_ title: String, in parent: String, library: BrowserLibrary, at date: Date) -> ShelfItem {
+    library.addShelfFolder(title: title, in: parent, at: date)!
+  }
+
+  static func clearShelves(app: AppState) {
+    app.library.removeShelfItems(app.library.shelves.map(\.id))
+    app.library.clearUnsorted()
+  }
+
+  /// The applets of the reference: Instagram, Google, Slack, Figma, Threads, Discord.
+  static let appletURLs = ["https://www.instagram.com", "https://www.google.com", "https://app.slack.com/client",
+                           "https://www.figma.com/files", "https://www.threads.com", "https://discord.com/app"]
+
+  /// Exactly the first `count` demo applets (Slack and Figma loaded).
+  static func seedApplets(app: AppState, count: Int) {
+    clearApplets(app: app)
+    for url in appletURLs.prefix(count) {
+      guard let tab = app.actions.addApplet(url: URL(string: url)!, open: false) else { continue }
+      if ["app.slack.com", "www.figma.com"].contains(tab.url?.host() ?? "") { app.runtime.ensureBrowser(for: tab, startsHidden: true) }
+    }
+    app.refreshDisplayedTabs(immediately: true)
+  }
+
+  static func clearApplets(app: AppState) {
+    for tab in app.library.allApplets {
+      app.effects.unload(tab)
+      app.library.removeApplet(tab)
+    }
+  }
+
   static func seed(app: AppState, extraTabs: Int) {
     let lib = app.library
     let actions = app.actions

@@ -48,7 +48,7 @@ struct TopBarView: View {
       if geometry.showsTopBarMainSegment {
         let sideWidth = sideRowWidth
         // Split screen: the main page's row; otherwise the focused page's (the main one).
-        TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.currentWorkspace?.primaryTab)
+        TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.mainPaneTab)
           .colorScheme(ifSet: mainTint.colorScheme)
           // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
           .padding(.leading, sidebarVisible ? Self.cardInset : 0)
@@ -236,7 +236,7 @@ struct TopBarRightButtons: View {
         .accessibilityIdentifier("topbar.focusMode")
         // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
         let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
-        let rewording = app.currentWorkspace?.primaryTab?.liveState.isDewAgentRewording == true
+        let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
         Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
           DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
             .pulsing(rewording, intensity: .strong)

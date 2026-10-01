@@ -80,6 +80,10 @@ struct TabRowMenuContent: View {
     } else {
       Button { app.effects.openMiniWindows(for: [tab]) } label: { Label("Open in mini-window", systemImage: "pip") }
     }
+    if !isSelectMode, app.actions.showsApplets(in: workspace) {
+      Button { app.actions.pinAsApplet(tab) } label: { Label("Pin as Applet", systemImage: "square.grid.3x2") }
+        .disabled(!app.actions.canPinAsApplet(tab))
+    }
     Menu {
       ForEach(app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSpecial }) { target in
         Button(target.titleWithIcon()) {

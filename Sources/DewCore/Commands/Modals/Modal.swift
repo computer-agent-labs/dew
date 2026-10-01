@@ -233,6 +233,8 @@ public enum Modal: Equatable {
   case deleteWorkspace(DeleteWorkspaceSelection)
   /// Sign in to Dew (email link, Apple or Google).
   case signIn
+  /// "Add an applet": the user's most-visited sites and the built-in web apps (`AppletPicker`).
+  case appletPicker
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
   /// Help › Your reports: the list, or one report and its thread.
@@ -245,7 +247,7 @@ public enum Modal: Equatable {
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine), (.proFallbackModal, .proFallbackModal),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
          (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces),
-         (.signIn, .signIn):
+         (.signIn, .signIn), (.appletPicker, .appletPicker):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
@@ -325,6 +327,7 @@ public enum Modal: Equatable {
     case .archivedWorkspaces: return "Archived workspaces"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"
+    case .appletPicker: return "Add an applet"
     case .report(let request): return request.kind == .idea ? "Suggest an idea" : "Report a problem"
     case .reports: return "Your reports"
     }

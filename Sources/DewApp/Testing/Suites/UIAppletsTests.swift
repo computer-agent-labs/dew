@@ -1,0 +1,221 @@
+import AppKit
+import DewCore
+
+/// Applets (request, 2026-09-30): pages pinned above a workspace's pages, one set
+/// for the workspaces on the shared profile and one per workspace with its own profile, one live page per applet.
+extension UISuites {
+  func addAppletsTests(_ s: E2ESuite) {
+    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+
+    s.test("applets: pinning the shown page keeps it on screen as a tile; its tile shows it in every shared-profile workspace, a page, ⌘W or ⌘D goes back; Unpin puts it back where it was; saved",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      let tree = try await ctx.workspace(d, "Applets", tree: [("a", []), ("b", []), ("c", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      let a = try ctx.unwrap(tree.byName["a"], "a"), b = try ctx.unwrap(tree.byName["b"], "b"), c = try ctx.unwrap(tree.byName["c"], "c")
+      try await ctx.clickRow(d, w, b)
+      let browser = try await ctx.readyBrowser(d, w, b)
+      let page = try ctx.unwrap(UUID(uuidString: b).flatMap(app.library.tab(withID:)), "page b")
+
+      // Pin (the command; the page menu's "Pin as Applet" runs the same action).
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
+      try await ctx.waitUntil("b is an applet", timeout: 3) { page.isApplet }
+      ctx.expectEqual(ctx.order(d, tree.ws), [a, c], "b left its workspace's list")
+      ctx.expect(d.e2eBrowser(tabID: b) === browser, "the same live page (no reload)")
+      ctx.expect(ctx.isDisplayed(d, w, b), "still on screen, now as the open applet")
+      @MainActor func tile() -> NSRect? {
+        app.library.applets(in: .shared).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+      }
+      try await ctx.waitUntil("its tile is above the pages", timeout: 3) { tile() != nil }
+      let firstRow = try ctx.unwrap(await ctx.rowFrame(d, a), "row a")
+      let tileFrame = try ctx.unwrap(tile(), "tile")
+      ctx.expect(tileFrame.minY > firstRow.maxY, "the tiles sit above the first page", "tile \(tileFrame) row \(firstRow)")
+      _ = ctx.capture(w, "applets-pinned-open")
+
+      try await ctx.clickRow(d, w, a)
+      try await ctx.waitUntil("a page click shows the page", timeout: 5) { ctx.isDisplayed(d, w, a) }
+      ctx.expect(app.library.activeApplet == nil, "the applet closed")
+      ctx.expect(page.liveState.hasBrowser, "…and keeps running")
+
+      await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
+      try await ctx.waitUntil("its tile shows the applet", timeout: 5) { ctx.isDisplayed(d, w, b) }
+      await E2EInput.press("w", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘W closes the applet: back to the page shown before it", timeout: 5) { ctx.isDisplayed(d, w, a) }
+      ctx.expect(page.isApplet, "still pinned after ⌘W")
+      await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
+      try await ctx.waitUntil("its tile shows the applet again", timeout: 5) { ctx.isDisplayed(d, w, b) }
+      await E2EInput.press("d", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘D closes it the same way", timeout: 5) { ctx.isDisplayed(d, w, a) }
+      ctx.expect(page.isApplet && page.liveState.hasBrowser, "still pinned and running after ⌘D")
+      ctx.expectEqual(ctx.order(d, tree.ws), [a, c], "nothing was marked as done")
+      // The page that was shown before the applet: clicking its row goes back to it (found 09-30: the click was taken
+      // as "focus the shown page" and the applet stayed).
+      await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
+      try await ctx.waitUntil("the applet shows", timeout: 5) { ctx.isDisplayed(d, w, b) }
+      ctx.expect(app.library.tab(withID: UUID(uuidString: a)!)?.isPrimary == true, "a is still the page underneath")
+      try await ctx.clickRow(d, w, a)
+      try await ctx.waitUntil("clicking that page's row goes back to it", timeout: 5) { ctx.isDisplayed(d, w, a) }
+      ctx.expect(app.library.activeApplet == nil, "the applet closed")
+
+      // Another workspace on the shared profile: the same tile, the same live page.
+      let other = try await ctx.workspace(d, "Applets other", tree: [("o", [])])
+      try await ctx.waitUntil("the tile is in the other workspace too", timeout: 3) { tile() != nil }
+      let otherTile = try ctx.unwrap(tile(), "tile")
+      await E2EInput.click(at: NSPoint(x: otherTile.midX, y: otherTile.midY), in: w)
+      try await ctx.waitUntil("the applet shows there", timeout: 5) { ctx.isDisplayed(d, w, b) }
+      ctx.expect(d.e2eBrowser(tabID: b) === browser, "one live page for every workspace")
+
+      // Unpin from the other workspace: b goes back to its own workspace, between a and c.
+      app.actions.unpinApplet(page)
+      try await ctx.waitUntil("b is a page again", timeout: 3) { !page.isApplet }
+      ctx.expectEqual(ctx.order(d, tree.ws), [a, b, c], "back where it was")
+      ctx.expect(!ctx.order(d, other.ws).contains(b), "not in the workspace it was unpinned from")
+      ctx.expect(d.e2eBrowser(tabID: b) === browser, "still the same live page")
+      ctx.checkTree(d, "after unpinning")
+
+      // Saved: pin it again, and the stored set matches.
+      await d.e2eSelectWorkspace(id: tree.ws)
+      try await ctx.waitUntil("back in the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == tree.ws }
+      app.actions.goToTab(page)
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
+      try await ctx.waitUntil("pinned again", timeout: 3) { page.isApplet }
+      await app.session.waitForWrites()
+      let disk = try SessionStore.loadLibrary(from: app.database)
+      ctx.expectEqual(disk.applets(in: .shared).map(\.id), app.library.applets(in: .shared).map(\.id), "the shared set as stored")
+      ctx.expectEqual(disk.applets(in: .shared).first { $0.id == page.id }?.appletOrigin?.workspaceID.uuidString, tree.ws, "with where it came from")
+      ctx.expect(disk.workspaces.allSatisfy { !$0.tabs.contains { $0.id == page.id } }, "no stored page row for an applet")
+    }
+
+    s.test("applets: a workspace with its own profile has its own set, signed in with its profile; the shared set isn't there",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      let shared = try await ctx.workspace(d, "Applets shared", tree: [("s", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      let sharedPage = try ctx.unwrap(shared.byName["s"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page s")
+      ctx.expect(app.actions.pinAsApplet(sharedPage), "a shared applet")
+
+      let own = try await ctx.workspace(d, "Applets own profile", tree: [("p", []), ("q", [])])
+      let ownWorkspace = try ctx.unwrap(UUID(uuidString: own.ws).flatMap(app.library.workspace(withID:)), "workspace")
+      app.actions.editWorkspace(ownWorkspace, ownProfile: true, userInitiated: false)
+      try await ctx.waitUntil("its own, empty set: \"Add applets +\"", timeout: 3) { E2EViewFrames.frame("applets.add", in: w) != nil }
+      ctx.expect(app.library.applets(for: ownWorkspace).isEmpty, "none of the shared applets")
+      let p = try ctx.unwrap(own.byName["p"], "p")
+      try await ctx.clickRow(d, w, p)
+      _ = try await ctx.readyBrowser(d, w, p)
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
+      let ownPage = try ctx.unwrap(UUID(uuidString: p).flatMap(app.library.tab(withID:)), "page p")
+      try await ctx.waitUntil("p is this workspace's applet", timeout: 3) { ownPage.isApplet }
+      ctx.expectEqual(ownPage.appletScope, .workspace(ownWorkspace.id), "in the workspace's own set")
+      ctx.expectEqual(d.e2eBrowser(tabID: p)?.profile, .isolated(id: own.ws), "in the workspace's own profile")
+      try await ctx.waitUntil("its tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
+      _ = ctx.capture(w, "applets-own-profile")
+
+      await d.e2eSelectWorkspace(id: shared.ws)
+      try await ctx.waitUntil("the shared workspace is current", timeout: 3) { d.e2eCurrentWorkspaceID() == shared.ws }
+      ctx.expect(!app.library.applets(for: app.currentWorkspace).contains(ownPage), "the own-profile applet isn't in the shared set")
+      ctx.expect(app.library.applets(for: app.currentWorkspace).contains(sharedPage), "the shared applet is")
+    }
+
+    s.test("applets: dragging a page onto the applets pins it (a drop slot or drop zone shows while it's dragged)", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      let tree = try await ctx.workspace(d, "Applet drop", tree: [("a", []), ("b", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free applet place", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let b = try ctx.unwrap(tree.byName["b"], "b")
+      let page = try ctx.unwrap(UUID(uuidString: b).flatMap(app.library.tab(withID:)), "page b")
+      let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
+      let row = try ctx.unwrap(await ctx.rowFrame(d, b), "row b")
+
+      let gesture = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.3, y: row.midY), in: w)
+      await gesture.move(to: NSPoint(x: row.minX + row.width * 0.3 + 12, y: row.midY + 14), duration: 0.06)
+      try await ctx.waitUntil("a sidebar drag started", timeout: 2) { d.e2eDragProjection() != nil }
+      @MainActor func dropTarget() -> NSRect? {
+        E2EViewFrames.frame("applets.dropSlot", in: w) ?? E2EViewFrames.frame("applets.dropZone", in: w) ?? E2EViewFrames.frame("applets.add", in: w)
+      }
+      try await ctx.waitUntil("a drop slot / zone shows", timeout: 2) { dropTarget() != nil }
+      ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) == nil, "no \"+\" while dragging")
+      let target = try ctx.unwrap(dropTarget(), "drop target")
+      await gesture.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.4)
+      await gesture.hover(0.1)
+      ctx.expectEqual(adapter.dragHoveredTarget(), "applets", "the applets are the drop target")
+      _ = ctx.capture(w, "applets-drop-target")
+      await gesture.release()
+      try await ctx.waitUntil("the dropped page is an applet", timeout: 3) { page.isApplet }
+      ctx.expect(!ctx.order(d, tree.ws).contains(b), "it left its workspace's list")
+      ctx.checkTree(d, "after the drop")
+    }
+
+    s.test("applets: the picker pins an open page that is the typed address (out of the list) or a new applet; Return pins and opens; Esc closes",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup {
+        E2ECommandDriver.system?.env.modals.dismiss()
+        Self.removeApplets(app, except: before)
+      }
+      let tree = try await ctx.workspace(d, "Applet picker", tree: [("a", []), ("keep", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let a = try ctx.unwrap(tree.byName["a"], "a"), keep = try ctx.unwrap(tree.byName["keep"], "keep")
+      try await ctx.clickRow(d, w, keep)
+
+      @MainActor func openPicker() async throws {
+        if let plus = E2EViewFrames.frame("applets.add", in: w) ?? E2EViewFrames.frame("applets.slot.0", in: w) {
+          await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)   // "+" (first row only)
+        } else {
+          env.run(.addApplet)                                                     // three or more: "Add applet…"
+        }
+        try await ctx.waitUntil("the picker opens", timeout: 3) { env.modals.modal == .appletPicker }
+      }
+
+      // The address of an open page: that page is pinned, out of the list, same tab.
+      try await openPicker()
+      _ = ctx.capture(w, "applets-picker")
+      let aURL = try ctx.unwrap(ctx.tab(d, a)?.url, "a's URL")
+      await E2EInput.type(aURL.absoluteString, in: w)
+      try await ctx.waitUntil("the address is offered", timeout: 3) { E2EViewFrames.frame("appletPicker.address:\(aURL.absoluteString)", in: w) != nil }
+      await E2EInput.press(.returnKey, in: w)
+      let aPage = try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a")
+      try await ctx.waitUntil("the open page a is the applet", timeout: 5) { env.modals.modal == nil && aPage.isApplet }
+      ctx.expectEqual(ctx.order(d, tree.ws), [keep], "a left the list (no duplicate)")
+      try await ctx.waitUntil("it opens", timeout: 10) { ctx.isDisplayed(d, w, a) }
+
+      // A new address: a new applet.
+      try await openPicker()
+      let url = try ctx.fixture("/tab", ["n": "picked"])
+      await E2EInput.type(url.absoluteString, in: w)
+      try await ctx.waitUntil("the address is offered", timeout: 3) { E2EViewFrames.frame("appletPicker.address:\(url.absoluteString)", in: w) != nil }
+      _ = ctx.capture(w, "applets-picker-address")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("a new applet at the address", timeout: 5) {
+        env.modals.modal == nil && app.library.applets(for: app.currentWorkspace).contains { $0.url == url }
+      }
+      let picked = try ctx.unwrap(app.library.applets(for: app.currentWorkspace).first { $0.url == url }, "picked applet")
+      try await ctx.waitUntil("it opens at once", timeout: 10) { ctx.isDisplayed(d, w, picked.id.uuidString) }
+
+      if app.actions.appletPlacesLeft > 0 {
+        try await openPicker()
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes it", timeout: 3) { env.modals.modal == nil }
+      }
+    }
+  }
+
+  /// Removes the applets a test added (never ones that were there before it).
+  @MainActor
+  static func removeApplets(_ app: AppState, except kept: Set<UUID>) {
+    for tab in app.library.allApplets where !kept.contains(tab.id) {
+      app.effects.unload(tab)
+      app.library.removeApplet(tab)
+    }
+  }
+}

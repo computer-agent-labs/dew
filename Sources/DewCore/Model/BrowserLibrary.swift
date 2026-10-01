@@ -14,7 +14,7 @@ public final class BrowserLibrary {
     didSet {
       guard oldValue !== currentWorkspace else { return }
       workspaceSwitchCount &+= 1
-      changeLog.touchLibrary()
+      changeLog.touchCurrentWorkspace()
     }
   }
   /// Counts the changes of `currentWorkspace` (UI state that lasts until the next workspace switch).
@@ -31,6 +31,22 @@ public final class BrowserLibrary {
   public var globalPinnedExtensionIds: [String] = [] {
     didSet { if oldValue != globalPinnedExtensionIds { changeLog.touchSetting(SettingKey.globalPinnedExtensionIds) } }
   }
+
+  /// Applets (request, 2026-09-30): up to `maxApplets` pages pinned above a workspace's pages, one set per
+  /// `AppletScope` (the shared profile's, and each Separate Profiles workspace's own). Ordered; each applet belongs to no
+  /// workspace (`BrowserTab.appletLibrary`).
+  public private(set) var appletSets: [AppletScope: [BrowserTab]] = [:]
+  public static let maxApplets = 6
+  /// The applet shown in the main pane instead of the current workspace's main page (not persisted; a workspace
+  /// switch or going to a page ends it).
+  public var activeApplet: BrowserTab?
+
+  /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
+  /// `BrowserLibrary+Shelves.swift`.
+  public internal(set) var shelfItems: [String: ShelfItem] = [:]
+  /// `shelfItems` by folder, in order (`BrowserLibrary+Shelves.swift`): built when first asked for, then kept up to date
+  /// item by item (`storeShelfItem`).
+  @ObservationIgnored var shelfIndexCache: [String: [ShelfItem]]?
 
   @ObservationIgnored public let changeLog: ModelChangeLog
 
@@ -86,8 +102,13 @@ public final class BrowserLibrary {
     if !workspaces.contains(workspace) { detach(workspace) }
   }
 
+  /// How many quick workspaces from before Quick was one inbox this launch's load kept as ordinary workspaces
+  /// (`SessionStore.settleLegacyQuickWorkspaces`): the app says so once. Saved as ordinary, they
+  /// aren't counted again.
+  public var promotedLegacyQuickWorkspaces = 0
+
   /// Quick, made when it's missing (first launch, an import, another Mac's record) and put back as Dew has it when it isn't
-  /// (its name, icon, profile and place are Dew's, the same on every Mac). Recorded.
+  /// (its name, icon and place are Dew's, the same on every Mac). Recorded.
   @discardableResult
   public func ensureQuick() -> Workspace {
     let ws = workspaces.first(where: \.isQuick) ?? archivedWorkspaces.first(where: \.isQuick) ?? Workspace(id: Workspace.quickWorkspaceId)
@@ -103,8 +124,14 @@ public final class BrowserLibrary {
     return ws
   }
 
-  /// The open workspaces in sort-key order (ties: id), Dew's own last in their fixed order: Quick, then Shared with me
-  /// (`Workspace.specialRank`). Recorded.
+  /// Sends these workspaces' records again as this Mac has them, with the next changes (live sync, after another Mac's
+  /// were applied: `LiveSyncApplySummary.republish`).
+  public func republish(_ ids: Set<UUID>) {
+    for id in ids { if let ws = workspace(withID: id) { changeLog.touch(ws) } }
+  }
+
+  /// Live sync: the open workspaces in sort-key order (ties: id), Dew's own last in their fixed order: Quick, then Shared
+  /// with me (`Workspace.specialRank`). Recorded.
   func syncWorkspaceOrder() {
     let sorted = workspaces.sorted {
       ($0.specialRank, $0.isSpecial ? 0 : $0.sortKey, $0.id.uuidString) < ($1.specialRank, $1.isSpecial ? 0 : $1.sortKey, $1.id.uuidString)
@@ -112,6 +139,78 @@ public final class BrowserLibrary {
     guard sorted != workspaces else { return }
     workspaces = sorted
     for ws in sorted { changeLog.touch(ws) }
+  }
+
+  /// Another Mac's place for an applet in its set (live sync).
+  func setAppletOrder(_ tab: BrowserTab, sortKey: Double) {
+    guard let scope = tab.appletScope, var set = appletSets[scope], tab.sortKey != sortKey else { return }
+    tab.sortKey = sortKey
+    set.sort { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) }
+    appletSets[scope] = set
+    changeLog.touchApplet(tab)
+  }
+
+  // MARK: Applets
+
+  public func applets(in scope: AppletScope) -> [BrowserTab] { appletSets[scope] ?? [] }
+
+  /// The applets `workspace` shows (none for a private one).
+  public func applets(for workspace: Workspace?) -> [BrowserTab] {
+    workspace?.appletScope.map(applets(in:)) ?? []
+  }
+
+  /// Every applet of every set.
+  public var allApplets: [BrowserTab] { appletSets.values.flatMap { $0 } }
+
+  /// Inserts `tab` (out of any workspace) into `scope`'s set at `index` (clamped). No-op when full or already an applet.
+  public func insertApplet(_ tab: BrowserTab, in scope: AppletScope, at index: Int? = nil) {
+    var set = applets(in: scope)
+    guard set.count < Self.maxApplets, !tab.isApplet, tab.workspace == nil else { return }
+    let i = min(max(0, index ?? set.count), set.count)
+    set.insert(tab, at: i)
+    appletSets[scope] = set
+    tab.appletScope = scope
+    tab.appletLibrary = self
+    placeApplet(at: i, in: scope)
+    changeLog.touchApplet(tab)
+  }
+
+  public func removeApplet(_ tab: BrowserTab) {
+    guard let scope = tab.appletScope, var set = appletSets[scope], let i = set.firstIndex(of: tab) else { return }
+    changeLog.touchApplet(tab)
+    set.remove(at: i)
+    appletSets[scope] = set.isEmpty ? nil : set
+    tab.appletLibrary = nil
+    tab.appletScope = nil
+    if activeApplet === tab { activeApplet = nil }
+  }
+
+  /// The applet at `index` of `scope`'s set gets a place between its neighbours (all of them new places when there's no
+  /// room left between them).
+  private func placeApplet(at index: Int, in scope: AppletScope) {
+    let set = applets(in: scope)
+    let lower = index > 0 ? set[index - 1].sortKey : nil
+    let upper = index + 1 < set.count ? set[index + 1].sortKey : nil
+    if let key = SortKey.between(lower, upper) {
+      set[index].sortKey = key
+    } else {
+      for (tab, key) in zip(set, SortKey.spaced(count: set.count)) {
+        tab.sortKey = key
+        changeLog.touchApplet(tab)
+      }
+    }
+  }
+
+  /// Restores the applets without recording changes (session restore).
+  public func restoreApplets(_ sets: [AppletScope: [BrowserTab]]) {
+    for tab in allApplets { tab.appletLibrary = nil; tab.appletScope = nil }
+    appletSets = [:]
+    for (scope, tabs) in sets where !tabs.isEmpty {
+      let kept = Array(tabs.prefix(Self.maxApplets))
+      appletSets[scope] = kept
+      for tab in kept { tab.appletScope = scope; tab.appletLibrary = self }
+    }
+    if let active = activeApplet, !active.isApplet { activeApplet = nil }
   }
 
   public func addPagePreference(_ preference: PagePreference) {
@@ -166,8 +265,10 @@ public final class BrowserLibrary {
     workspaces.first { $0.id == id } ?? archivedWorkspaces.first { $0.id == id }
   }
 
+  /// A page of a workspace, or an applet.
   public func tab(withID id: UUID) -> BrowserTab? {
     for ws in workspaces { if let t = ws.tabs.first(where: { $0.id == id }) { return t } }
+    for set in appletSets.values { if let t = set.first(where: { $0.id == id }) { return t } }
     return nil
   }
 

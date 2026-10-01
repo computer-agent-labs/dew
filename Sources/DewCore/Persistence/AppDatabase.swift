@@ -4,8 +4,9 @@ import GRDB
 /// The app's SQLite database (GRDB). WAL mode (DatabasePool), explicit migrations.
 ///
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
-/// (fractional `sortKey` ordering, one-level `parentId`), site settings by host and the library's settings. Plus this
-/// Mac's own state (`appState`), history items/visits with an FTS5 index on (title, url), and tags on history items.
+/// (fractional `sortKey` ordering, one-level `parentId`), applets, site settings by host and the library's settings.
+/// Plus this Mac's own state (`appState`), history items/visits with an FTS5 index on (title, url), and tags on history
+/// items.
 public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 

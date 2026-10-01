@@ -207,6 +207,12 @@ final class DragController {
     let frames = app.sidebar.dropFrames
     if let f = frames.splitScreen, f.contains(point) { return .splitScreen(toSide: true) }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
+    // Only into the set the tiles show (the current workspace's): a page of a workspace with another set would be pinned
+    // where it can't be seen.
+    if let f = frames.applets, f.contains(point), let tab = app.sidebar.tabDrag?.draggingTab, app.actions.canPinAsApplet(tab),
+       tab.workspace?.appletScope == app.currentWorkspace?.appletScope {
+      return .applets
+    }
     // Any tile but the dragged page's own workspace.
     let source = app.sidebar.tabDrag?.draggingTab.workspace ?? app.currentWorkspace
     if let (id, _) = frames.workspace(at: point), id != source?.id, app.library.workspace(withID: id) != nil {
@@ -232,6 +238,7 @@ final class DragController {
         case .workspace(let id):
           if let ws = app.library.workspace(withID: id) { TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions) }
         case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)
+        case .applets: TabDropResolver.dropOnApplets(session: session, actions: actions)
         case .splitScreen:
           session.openedSplitScreenForDrag = false
           TabDropResolver.dropOnSplitScreen(session: session, actions: actions)

@@ -1,0 +1,35 @@
+import Foundation
+
+extension Commands {
+  /// Applets: pin the main page, unpin the open applet, add one from the picker.
+  static var applets: [CommandDefinition] {
+    [
+      CommandDefinition(.pinPageAsApplet, row: { env in
+        CommandRow(title: "Pin page as applet", subtitle: "Above the pages of every workspace", icon: .symbol("square.grid.3x2"),
+                   disabled: !(env.context.primaryTabID.map(env.context.canPinAsApplet) ?? false), category: .pages,
+                   keywords: "applet app dock pin favorite", priority: .low)
+      }) { inv in
+        guard let tabID = inv.tabID(.primaryTab), inv.context.canPinAsApplet(tabID) else { return }
+        inv.context.pinAsApplet(tabID)
+      },
+
+      CommandDefinition(.unpinApplet, row: { env in
+        CommandRow(title: "Unpin applet", subtitle: "Keep it as a page of this workspace", icon: .symbol("square.grid.3x2"),
+                   disabled: !(env.context.primaryTabID.map(env.context.isApplet) ?? false), category: .pages,
+                   keywords: "applet app dock unpin remove", priority: .low)
+      }) { inv in
+        guard let tabID = inv.tabID(.primaryTab), inv.context.isApplet(tabID) else { return }
+        inv.context.unpinApplet(tabID)
+      },
+
+      CommandDefinition(.addApplet, row: { env in
+        CommandRow(title: "Add applet…", subtitle: "Pin a web app above your pages", icon: .symbol("square.grid.3x2"),
+                   disabled: !env.context.showsApplets || env.context.appletPlacesLeft == 0, category: .pages,
+                   keywords: "applet app dock pin web apps", priority: .low)
+      }) { inv in
+        guard inv.context.showsApplets, inv.context.appletPlacesLeft > 0 else { return }
+        inv.modals.present(.appletPicker)
+      },
+    ]
+  }
+}

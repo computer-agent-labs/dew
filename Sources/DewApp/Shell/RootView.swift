@@ -59,11 +59,7 @@ struct RootView: View {
     }
     .ignoresSafeArea()
     .preferredColorScheme(palette.preferredColorScheme)
-    .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-    .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-    .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
-    .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
-    .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
+    .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
@@ -154,5 +150,20 @@ extension View {
   /// Places the view at `rect` (top-left coordinates) inside a `.topLeading` ZStack.
   func placed(in rect: CGRect) -> some View {
     frame(width: max(0, rect.width), height: max(0, rect.height)).offset(x: rect.minX, y: rect.minY)
+  }
+}
+
+/// What re-derives the panes' pages: the workspace's pages, the open applet, the split screen, the workspace.
+private struct DisplayedTabsTriggers: ViewModifier {
+  let app: AppState
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
+      .onChange(of: app.library.activeApplet?.id) { _, _ in app.refreshDisplayedTabs() }
+      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
+      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
+      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
+      .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
   }
 }

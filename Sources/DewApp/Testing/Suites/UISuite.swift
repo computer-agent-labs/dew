@@ -539,6 +539,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar footer: title → Workspace Settings, sync, ⌘ → Command Line (UISidebarFooterTests.swift)
       addSidebarFooterTests(s)
+      // MARK: Applets (pinned pages above every shared-profile workspace's pages)
+      addAppletsTests(s)
     }
   }
 

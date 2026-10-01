@@ -3,10 +3,10 @@ import GRDB
 
 /// Migration "v5-dew-storage" (2026-11-02): every kind of item in its own table, one row per item.
 ///
-/// Before it, the library's settings were JSON in `appState`, and the site settings were rewritten whole on every
-/// change, as the old numbers (pop-outs inverted). It also drops what was kept unused: the pages' shared flag,
-/// sender and receive time, and the "quickSearch" open-in value. History visits get an id that is the same on every Mac
-/// (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
+/// Before it, the applets and the library's settings were JSON in `appState`, and the site settings were rewritten
+/// whole on every change, as the old numbers (pop-outs inverted). It also drops what was kept unused: the pages'
+/// shared flag, sender and receive time, and the "quickSearch" open-in value. History visits get an id that is the same
+/// on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
 ///
 /// Reads the old JSON with its own types (the app's have moved on), and skips what it can't read, as loading did.
 enum DewStorageMigration {
@@ -21,6 +21,21 @@ enum DewStorageMigration {
   // MARK: Tables
 
   static func createTables(_ db: Database) throws {
+    try db.create(table: "applet") { t in
+      t.primaryKey("id", .text)
+      t.column("scope", .text)
+      t.column("sortKey", .double).notNull()
+      t.column("url", .text)
+      t.column("title", .text)
+      t.column("overriddenTitle", .text)
+      t.column("faviconURL", .text)
+      t.column("lastAccessed", .datetime)
+      t.column("createdAt", .datetime).notNull()
+      t.column("originWorkspaceId", .text)
+      t.column("originPreviousTabId", .text)
+      t.column("locked", .boolean).notNull().defaults(to: false)
+      t.column("lockedURL", .text)
+    }
     try db.create(table: "site") { t in
       t.primaryKey("host", .text)
       t.column("camera", .text)
@@ -52,13 +67,39 @@ enum DewStorageMigration {
 
   // MARK: appState's JSON
 
-  static let oldKeys = ["globalPinnedExtensionIds"]
+  private struct OldApplet: Decodable {
+    var id: String
+    var scope: String?
+    var url: String?
+    var title: String?
+    var overriddenTitle: String?
+    var faviconURL: String?
+    var lastAccessed: Date?
+    var createdAt: Date
+    var originWorkspaceId: String?
+    var originPreviousTabId: String?
+    var locked: Bool?
+    var lockedURL: String?
+  }
+
+  static let oldKeys = ["applets", "globalPinnedExtensionIds"]
 
   static func moveAppState(_ db: Database) throws {
     let state = Dictionary(try Row.fetchAll(db, sql: "SELECT key, value FROM appState").map { row -> (String, String?) in
       (row["key"], row["value"])
     }, uniquingKeysWith: { a, _ in a })
     func value(_ key: String) -> String? { state[key] ?? nil }
+
+    var appletIDs = Set<String>()
+    var places: [String: Double] = [:]
+    for a in value("applets").flatMap({ decode([OldApplet].self, $0) }) ?? [] {
+      guard UUID(uuidString: a.id) != nil, appletIDs.insert(a.id).inserted else { continue }
+      let place = (places[a.scope ?? ""] ?? 0) + 1
+      places[a.scope ?? ""] = place
+      try AppletRecord(id: a.id, scope: a.scope, sortKey: place, url: a.url, title: a.title, overriddenTitle: a.overriddenTitle,
+                       faviconURL: a.faviconURL, lastAccessed: a.lastAccessed, createdAt: a.createdAt, originWorkspaceId: a.originWorkspaceId,
+                       originPreviousTabId: a.originPreviousTabId, locked: a.locked ?? false, lockedURL: a.lockedURL).insert(db)
+    }
 
     if let pinned = value("globalPinnedExtensionIds").flatMap({ decode([String].self, $0) }), !pinned.isEmpty {
       try SettingRecord(key: SettingKey.globalPinnedExtensionIds, value: encode(pinned)).insert(db)

@@ -1,0 +1,185 @@
+import Foundation
+
+/// Applets (request, 2026-09-30): up to six pages pinned above a workspace's pages. The workspaces on the shared
+/// profile share one set; a workspace with its own profile has its own set (`AppletScope`). An applet is one live page
+/// for every workspace of its set (like a desktop app): opening it shows it in the main pane of the current workspace,
+/// whose own page waits underneath until the user goes to a page or another workspace.
+extension BrowserActions {
+  /// Every workspace shows applets but a private one (nothing it opens is kept).
+  public func showsApplets(in workspace: Workspace?) -> Bool {
+    workspace?.appletScope != nil
+  }
+
+  public func appletPlacesLeft(in workspace: Workspace?) -> Int {
+    guard let scope = workspace?.appletScope else { return 0 }
+    return BrowserLibrary.maxApplets - library.applets(in: scope).count
+  }
+
+  /// In the current workspace's set.
+  public var appletPlacesLeft: Int { appletPlacesLeft(in: library.currentWorkspace) }
+
+  /// A real page of a workspace that shows applets, while its set has room (not one in a mini-window).
+  public func canPinAsApplet(_ tab: BrowserTab) -> Bool {
+    guard let workspace = tab.workspace, appletPlacesLeft(in: workspace) > 0 else { return false }
+    return tab.url != nil && !tab.isNewPage && !tab.liveState.pendingDeletion
+      && tab.liveState.miniWindowID == nil
+  }
+
+  /// A workspace that shows `scope`'s set: the current one if it does, else the set's own workspace, else the most
+  /// recently used workspace on the shared profile.
+  func workspace(showing scope: AppletScope) -> Workspace? {
+    if library.currentWorkspace?.appletScope == scope { return library.currentWorkspace }
+    let live = library.workspaces.filter { $0.archivedTimestamp == nil && $0.appletScope == scope }
+    if case .workspace(let id) = scope { return live.first { $0.id == id } }
+    return live.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
+  }
+
+  /// Applets whose set no workspace shows (its workspace archived, deleted, made private or back on the shared profile)
+  /// stop running: they're exempt from suspension, and nothing could show them.
+  public func unloadUnshownApplets() {
+    for (scope, tabs) in library.appletSets where workspace(showing: scope) == nil {
+      for tab in tabs where tab.liveState.hasBrowser {
+        if library.activeApplet === tab { library.activeApplet = nil }
+        fx.unload(tab)
+      }
+    }
+  }
+
+  /// Pins a page into its workspace's set: it leaves the workspace's list (subpages stay there, outdented) and keeps its
+  /// live page, so a page on screen stays on screen, now as the open applet. The workspace shows the next page of its
+  /// list. Where it was is remembered (`appletOrigin`) for unpinning.
+  @discardableResult
+  public func pinAsApplet(_ tab: BrowserTab, at index: Int? = nil) -> Bool {
+    guard canPinAsApplet(tab), let workspace = tab.workspace, let scope = workspace.appletScope,
+          let position = workspace.tabs.firstIndex(of: tab) else { return false }
+    let isCurrent = workspace === library.currentWorkspace
+    let wasShown = isCurrent && library.activeApplet == nil && !tab.displayInSideView && workspace.primaryTab === tab
+    let origin = AppletOrigin(workspaceID: workspace.id,
+                              previousTabID: workspace.tabs[..<position].last { $0.parent == nil && $0 !== tab }?.id)
+    let side = tab.displayInSideView
+    if tab === (side ? workspace.secondaryTab : workspace.primaryTab) {
+      let list = (side ? workspace.secondaryTabs : workspace.primaryTabs).filter { !$0.liveState.pendingDeletion }
+      let successor = list.firstIndex(of: tab).flatMap { i in list[(i + 1)...].first ?? list[..<i].last }
+      if side {
+        workspace.secondaryTab = successor
+        if successor == nil && isCurrent { fx.setSplitScreen(open: false) }
+      } else {
+        workspace.primaryTab = successor
+      }
+      if isCurrent, !wasShown, let successor { fx.didActivate(successor) }
+    }
+    for child in tab.childTabs where child.parent === tab { child.parent = nil }
+    if tab.parent != nil { tab.parent = nil }
+    tab.collapseChildren = false
+    tab.displayInSideView = false
+    // Back at its first page goes nowhere (it would mark the applet as done and go to the page that opened it).
+    tab.liveState.opener = nil
+    workspace.selectionRemove(tab)
+    workspace.removeFromTabs(tab)
+    library.insertApplet(tab, in: scope, at: index)
+    tab.appletOrigin = origin
+    checkToClosePrivateWorkspace(workspace)
+    if wasShown, library.currentWorkspace?.appletScope == scope {
+      library.activeApplet = tab
+      fx.didActivate(tab)
+    }
+    return true
+  }
+
+  /// Unpins an applet. A pinned page goes back where it was (its workspace, after the page it followed), while that
+  /// workspace still exists with the same set; otherwise, and for an applet that was never a page, it goes to the bottom
+  /// of `fallback` (default: the current workspace). It keeps its live page; an applet on screen stays on screen when it
+  /// lands in the current workspace.
+  public func unpinApplet(_ tab: BrowserTab, otherwise fallback: Workspace? = nil) {
+    guard tab.isApplet, let scope = tab.appletScope else { return }
+    func eligible(_ ws: Workspace?) -> Workspace? {
+      guard let ws, ws.appletScope == scope, library.workspaces.contains(ws), ws.archivedTimestamp == nil else { return nil }
+      return ws
+    }
+    let origin = tab.appletOrigin
+    let originWorkspace = eligible(origin.flatMap { library.workspace(withID: $0.workspaceID) })
+    guard let destination = originWorkspace ?? eligible(fallback ?? library.currentWorkspace) ?? eligible(library.currentWorkspace) else { return }
+    var index = destination.tabs.count
+    if let origin, destination === originWorkspace {
+      if let previousID = origin.previousTabID {
+        if let previous = destination.tabs.firstIndex(where: { $0.id == previousID }) {
+          // After the page it followed and any subpages after it (its own, or its siblings' if it became one since).
+          var end = previous + 1
+          while end < destination.tabs.count, destination.tabs[end].parent != nil { end += 1 }
+          index = end
+        }
+      } else {
+        index = 0
+      }
+    }
+    let wasActive = library.activeApplet === tab
+    library.removeApplet(tab)
+    tab.appletOrigin = nil
+    destination.insertIntoTabs(tab, at: index)
+    if tab.locked { reorderForLockedList(tab) }
+    let isCurrent = destination === library.currentWorkspace
+    if wasActive && isCurrent {
+      destination.liveState.focusedOn = .primary
+      setPrimary(tab, in: destination)
+    } else {
+      if destination.primaryTab == nil { destination.primaryTab = tab }
+      if wasActive, let page = library.currentWorkspace?.activeTab { fx.didActivate(page) }
+    }
+    if !isCurrent {
+      fx.present(toast: .init(title: "Back in \(destination.titleWithIcon())", icon: "pin.slash", primary: true, showsUndo: false))
+    }
+  }
+
+  /// Shows an applet in the main pane (the workspace's main page stays where it is, pseudo-active). From a workspace that
+  /// doesn't show its set (a notification click, `window.focus()`), it first goes to one that does.
+  public func goToApplet(_ tab: BrowserTab) {
+    guard tab.isApplet, let scope = tab.appletScope else { return }
+    if library.currentWorkspace?.appletScope != scope {
+      guard let target = workspace(showing: scope) else { return }
+      goToWorkspace(target, userInitiated: false)
+    }
+    guard let workspace = library.currentWorkspace, workspace.appletScope == scope else { return }
+    workspace.liveState.focusedOn = .primary
+    tab.lastAccessed = Date()
+    voluntaryChange = true
+    if library.activeApplet !== tab { library.activeApplet = tab }
+    fx.didActivate(tab)
+  }
+
+  /// Back from the open applet to the page shown before it (⌘W / ⌘D on an applet: it stays pinned and loaded).
+  public func leaveApplet() {
+    guard library.activeApplet != nil else { return }
+    library.activeApplet = nil
+    if let page = library.currentWorkspace?.activeTab { fx.didActivate(page) }
+  }
+
+  /// A new applet at `url` in the current workspace's set, opened at once unless `open` is false.
+  @discardableResult
+  public func addApplet(url: URL, title: String? = nil, open: Bool = true) -> BrowserTab? {
+    guard let scope = library.currentWorkspace?.appletScope, appletPlacesLeft > 0 else { return nil }
+    let tab = BrowserTab(url: url, title: title)
+    library.insertApplet(tab, in: scope)
+    if open { goToApplet(tab) }
+    return tab
+  }
+
+  /// A picker choice: a page of the current workspace that is that app / site / address is pinned (with its live page,
+  /// out of the list, 2026-09-30), the shown page first, else the most recently used; otherwise a new applet.
+  @discardableResult
+  public func addApplet(_ choice: AppletChoice) -> BrowserTab? {
+    guard let workspace = library.currentWorkspace, appletPlacesLeft > 0 else { return nil }
+    let candidates = workspace.tabs.filter { AppletPicker.page($0.url, isFor: choice) && canPinAsApplet($0) }
+    let page = candidates.first { $0 === workspace.primaryTab && library.activeApplet == nil }
+      ?? candidates.max { ($0.lastAccessed ?? .distantPast) < ($1.lastAccessed ?? .distantPast) }
+    guard let page else { return addApplet(url: choice.url, title: choice.kind == .address ? nil : choice.name) }
+    pinAsApplet(page)
+    goToApplet(page)
+    return page
+  }
+
+  /// The main pane is about to show one of the workspace's pages: the open applet closes.
+  func endAppletForMainPage(in workspace: Workspace) {
+    guard library.activeApplet != nil, workspace === library.currentWorkspace else { return }
+    library.activeApplet = nil
+  }
+}

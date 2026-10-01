@@ -40,7 +40,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eWorkspaces() -> [E2EWorkspaceSnapshot] { library.map(Self.snapshots) ?? [] }
   func e2eCurrentWorkspaceID() -> String? { library?.currentWorkspace?.id.uuidString }
-  func e2eActiveTabID() -> String? { library?.currentWorkspace?.primaryTab?.id.uuidString }
+  func e2eActiveTabID() -> String? { app?.mainPaneTab?.id.uuidString }
 
   func e2eTreeContext() -> E2ETreeContext {
     var c = E2ETreeContext()
@@ -217,6 +217,8 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eSplitDropTargetFrame() -> NSRect? { app?.sidebar.dropFrames.splitScreen.flatMap(windowRect(fromTopLeft:)) }
   func e2eNewWorkspaceButtonFrame() -> NSRect? { app?.sidebar.dropFrames.newWorkspaceButton.flatMap(windowRect(fromTopLeft:)) }
+  /// The applets section of the current workspace's column (window coordinates).
+  func e2eAppletsFrame() -> NSRect? { app?.sidebar.dropFrames.applets.flatMap(windowRect(fromTopLeft:)) }
 
   func e2eSidebarScrollView() -> NSScrollView? { app?.dragController.tabList?.table?.enclosingScrollView }
 
@@ -248,6 +250,7 @@ final class E2EShellAdapter: E2EShellDriving {
     case .emptyArea: return "emptyArea"
     case .sectionHeader: return "sectionHeader"
     case .createPage: return "createPage"
+    case .applets: return "applets"
     }
   }
 

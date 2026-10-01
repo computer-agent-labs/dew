@@ -201,7 +201,8 @@ public extension CommandEnvironment {
 
   func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool, showLockWarning: Bool) {
     guard let tab = context.tab(tabID) else { return }
-    guard tab.isLocked else {
+    // An applet isn't marked as done: the app leaves it (locked or not), and it stays pinned.
+    guard tab.isLocked, !context.isApplet(tabID) else {
       context.closeTab(tabID, source: source, stackUndo: stackUndo, userInitiated: true, canUndo: true)
       return
     }

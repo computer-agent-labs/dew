@@ -77,8 +77,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     if tab.workspace === self { tab._setWorkspace(nil) }
   }
 
-  /// Inserts (or moves, if already present) `tab` at `index` (clamped to `0...count`).
+  /// Inserts (or moves, if already present) `tab` at `index` (clamped to `0...count`). An applet stops being one (e.g. the
+  /// undo of a move or of Mark as done after the page was pinned).
   public func insertIntoTabs(_ tab: BrowserTab, at index: Int) {
+    if tab.isApplet { tab.appletLibrary?.removeApplet(tab) }
+    if isQuick { Self.settleIntoQuick(tab) }
     if let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
     if let other = tab.workspace, other !== self { other.removeFromTabs(tab) }
     let i = min(max(0, index), tabs.count)

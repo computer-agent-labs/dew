@@ -143,7 +143,13 @@ final class AppState {
   var focusedTab: BrowserTab? {
     guard let ws = currentWorkspace else { return nil }
     if ws.liveState.focusedOn == .secondary, rightPanel.showing, !rightPanel.showHover, let s = ws.secondaryTab { return s }
-    return ws.primaryTab
+    return mainPaneTab
+  }
+
+  /// The page of the main pane: the open applet, else the current workspace's main page.
+  var mainPaneTab: BrowserTab? {
+    if let applet = library.activeApplet, applet.appletScope != nil, applet.appletScope == currentWorkspace?.appletScope { return applet }
+    return currentWorkspace?.primaryTab
   }
 
   /// The split screen shows the workspace's side page. Not in drag "hover mode" (the panel opened as a drop target
@@ -163,7 +169,7 @@ final class AppState {
       let ws = self.currentWorkspace
       // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
-      let primary = ws?.primaryTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      let primary = self.mainPaneTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       self.syncEngineVisibility()
@@ -298,6 +304,10 @@ final class AppState {
       workspace.tabs.filter { $0.liveState.hasBrowser }.map {
         WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: workspace === current)
       }
+    } + library.allApplets.filter { $0.liveState.hasBrowser }.map {
+      // The shared applets belong to every workspace on the shared profile (never muted as "another workspace's"); a
+      // workspace's own applets belong to it.
+      WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: $0.appletScope == .shared || $0.appletScope == current?.appletScope)
     }
     for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
       guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
@@ -372,6 +382,8 @@ struct SidebarDropFrames {
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
   var splitScreen: CGRect?
+  /// The applets section (current workspace's column).
+  var applets: CGRect?
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {

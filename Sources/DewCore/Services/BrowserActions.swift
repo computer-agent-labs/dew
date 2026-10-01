@@ -11,7 +11,7 @@ public final class BrowserActions {
   @ObservationIgnored public let preferences: Preferences
   @ObservationIgnored public weak var effects: (any ActionEffects)?
   @ObservationIgnored private let fallbackEffects = NoEffects()
-  private var fx: any ActionEffects { effects ?? fallbackEffects }
+  var fx: any ActionEffects { effects ?? fallbackEffects }
 
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = []
@@ -68,7 +68,7 @@ public final class BrowserActions {
   }
 
   /// Esc on a New Page's command bar: the unused page goes without an Undo. The New Page Q opened in Quick goes back to
-  /// where Q was pressed (Esc after Q is "cancel", as after ⌘T).
+  /// where Q was pressed, its workspace and the applet open there (Esc after Q is "cancel", as after ⌘T).
   public func discardNewPage(_ tab: BrowserTab) {
     guard tab.isFreshNewPage else { return }
     let quickSource = tab.workspace?.isQuick == true ? tab.liveState.quickSource : nil
@@ -79,6 +79,7 @@ public final class BrowserActions {
   private func switchWorkspace(to workspace: Workspace) {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
+    library.activeApplet = nil
     library.currentWorkspace = workspace
     voluntaryChange = true
     workspace.liveState.lastAccessed = Date()
@@ -106,7 +107,16 @@ public final class BrowserActions {
   // MARK: - Navigation between tabs
 
   public func goToTab(_ tab: BrowserTab, userInitiated: Bool = true) {
+    if tab.isApplet { goToApplet(tab); return }
     guard let workspace = tab.workspace else { return }
+    if !tab.displayInSideView, library.activeApplet != nil, workspace === library.currentWorkspace {
+      endAppletForMainPage(in: workspace)
+      if tab.isPrimary {
+        workspace.liveState.focusedOn = .primary
+        fx.didActivate(tab)
+        return
+      }
+    }
     guard workspace !== library.currentWorkspace || !tab.isActiveInTabList else {
       if tab.displayInSideView { fx.setSplitScreen(open: true) }
       return
@@ -153,6 +163,7 @@ public final class BrowserActions {
       newIndex = 0
     }
     let destination = tabList[newIndex]
+    if primary && userInitiated { endAppletForMainPage(in: workspace) }
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
   }
 
@@ -172,6 +183,7 @@ public final class BrowserActions {
       newIndex = tabList.count - 1
     }
     let destination = tabList[newIndex]
+    if primary && userInitiated { endAppletForMainPage(in: workspace) }
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
   }
 
@@ -248,6 +260,8 @@ public final class BrowserActions {
                         parent: BrowserTab? = nil, overriddenTitle: String? = nil, belowTab: BrowserTab? = nil,
                         createLastTab: Bool = false, title: String = "") -> BrowserTab? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
+    // Only a page of this workspace can be the parent (an applet opening a page, a popup it opened popped out: none).
+    let parent = parent?.workspace === workspace ? parent : nil
     let newTab = CreateTabUseCase().execute(.init(
       workspace: workspace, url: url, title: title, overriddenTitle: overriddenTitle, displayInSideView: displayInSideView,
       parent: parent, createLastTab: createLastTab,
@@ -265,6 +279,7 @@ public final class BrowserActions {
 
     if switchToTab {
       if !displayInSideView {
+        endAppletForMainPage(in: workspace)
         setPrimary(newTab, in: workspace)
         workspace.liveState.focusedOn = .primary
       } else {
@@ -286,7 +301,12 @@ public final class BrowserActions {
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
     existing?.liveState.quickSource = nil
     if let tab {
-      if inSide { setSecondary(tab, in: workspace); fx.setSplitScreen(open: true) } else { setPrimary(tab, in: workspace) }
+      if inSide {
+        setSecondary(tab, in: workspace); fx.setSplitScreen(open: true)
+      } else {
+        endAppletForMainPage(in: workspace)
+        setPrimary(tab, in: workspace)
+      }
       workspace.liveState.focusedOn = inSide ? .secondary : .primary
     }
     if openCommandBar { fx.openCommandBarForNewPage(inSide: inSide) }
@@ -722,20 +742,25 @@ public final class BrowserActions {
   public func openQuick() -> BrowserTab? {
     let quick = ensureQuick()
     let source = library.currentWorkspace
+    let applet = library.activeApplet
     // Q again in Quick on Q's New Page, still unused: Esc still goes back to where the first Q was pressed.
     let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
     let waitingSource = waiting?.liveState.quickSource
     if source !== quick { goToWorkspace(quick) }
     guard let page = newPage(inSide: false, in: quick, openCommandBar: false) else { return nil }
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
-      : source.map { TabLiveState.QuickSource(workspace: $0, applet: nil) }
+      : source.map { TabLiveState.QuickSource(workspace: $0, applet: applet) }
     return page
   }
 
-  /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it).
+  /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it),
+  /// and the applet that was open over it (as Esc on ⌘T's New Page).
   private func returnFromQuick(to source: TabLiveState.QuickSource) {
     guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
     goToWorkspace(workspace, userInitiated: false)
+    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
+      goToApplet(applet)
+    }
   }
 
   /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
@@ -791,7 +816,12 @@ public final class BrowserActions {
     if let isPrivate { ws.isPrivate = isPrivate }
     if let ownProfile { ws.separateCookies = !ws.isPrivate && ownProfile }
     if userInitiated { ws.closesWhenEmpty = false }
-    if ws.persistentProfile != profileBefore { fx.workspaceProfileDidChange(ws) }
+    if ws.persistentProfile != profileBefore {
+      // The workspace shows another set of applets (or none): an open one gives the main pane back to its page.
+      if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
+      fx.workspaceProfileDidChange(ws)
+      unloadUnshownApplets()
+    }
     onWorkspaceEdited?(ws)
   }
 
@@ -825,6 +855,7 @@ public final class BrowserActions {
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.archive(ws, in: library)
+    unloadUnshownApplets()
     fx.registerUndo(title: "Workspace archived", stack: false, undo: { [weak self] in
       guard let self, ws.archivedTimestamp != nil else { return }
       WorkspaceArchivalUseCase.restoreArchived(ws, in: self.library, originalIndex: originalIndex)
@@ -850,6 +881,7 @@ public final class BrowserActions {
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.remove(ws, from: library)
     if library.currentWorkspace === ws { library.currentWorkspace = library.workspaces.first }
+    unloadUnshownApplets()
     guard undoable, let originalIndex else { return }
     fx.registerUndo(title: "Workspace deleted", stack: false, undo: { [weak self] in
       guard let self else { return }
@@ -896,6 +928,8 @@ public final class BrowserActions {
     if let existing = library.workspaces.first(where: \.isSharedWithMe) { return existing }
     let ws = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me", icon: "📬")
     library.addToWorkspaces(ws)
+    // After Quick, in Dew's own order (`Workspace.specialRank`).
+    library.syncWorkspaceOrder()
     return ws
   }
 

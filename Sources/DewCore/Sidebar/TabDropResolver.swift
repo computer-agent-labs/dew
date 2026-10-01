@@ -13,6 +13,7 @@ public enum TabDropResolver {
     case sectionChanged
     case movedToWorkspace
     case createdWorkspace
+    case pinnedAsApplet
     case splitScreenToggled
     case miniWindows(count: Int)
     case miniWindowConfirmationRequested
@@ -104,6 +105,14 @@ public enum TabDropResolver {
     }
     source.liveState.selection = []
     return .movedToWorkspace
+  }
+
+  /// Drop on the applets: pins the dragged page (its subpages stay in the workspace).
+  @discardableResult
+  public static func dropOnApplets(session: TabDragSession, actions: BrowserActions) -> Outcome {
+    let tab = session.draggingTab
+    session.draggingTab.workspace?.liveState.selection = []
+    return actions.pinAsApplet(tab) ? .pinnedAsApplet : .cancelled
   }
 
   /// Drop on the "+" workspace button: a new workspace holding the roots (and their children), named for them

@@ -139,6 +139,22 @@ public protocol CommandContext: AnyObject {
   func toggleFullScreen()
   /// Pop a tab out into / back from a mini-window.
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
+
+  // MARK: - Applets (pages pinned above every shared-profile workspace's pages)
+  /// The current workspace shows applets (any but a private one; its own set when it has its own profile).
+  var showsApplets: Bool { get }
+  /// Free places in the current workspace's set.
+  var appletPlacesLeft: Int { get }
+  /// The current workspace's applets' URLs, in order.
+  var appletURLs: [URL] { get }
+  func isApplet(_ tabID: UUID) -> Bool
+  func canPinAsApplet(_ tabID: UUID) -> Bool
+  func pinAsApplet(_ tabID: UUID)
+  func unpinApplet(_ tabID: UUID)
+  /// Pins the picker's choice (a matching open page, else a new applet) and opens it.
+  func addApplet(_ choice: AppletChoice)
+  /// History, best first, for the picker's "Your most visited".
+  var appletPickerHistory: [HistoryEntry] { get }
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   func showToast(_ toast: ToastRequest)
@@ -238,6 +254,18 @@ public enum DefaultBrowserStatus: Sendable, Equatable {
 
 public enum BackendAction: String, Sendable {
   case checkForUpdates, logOut, resetAccount, resetNudges
+}
+
+public extension CommandContext {
+  var showsApplets: Bool { false }
+  var appletPlacesLeft: Int { 0 }
+  var appletURLs: [URL] { [] }
+  func isApplet(_ tabID: UUID) -> Bool { false }
+  func canPinAsApplet(_ tabID: UUID) -> Bool { false }
+  func pinAsApplet(_ tabID: UUID) {}
+  func unpinApplet(_ tabID: UUID) {}
+  func addApplet(_ choice: AppletChoice) {}
+  var appletPickerHistory: [HistoryEntry] { [] }
 }
 
 public extension CommandContext {

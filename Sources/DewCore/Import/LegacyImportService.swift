@@ -40,7 +40,7 @@ public struct LegacyImportService {
       return summary
     }
 
-    let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id))
+    let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allApplets.map(\.id))
     for lw in snapshot.workspaces {
       if library.workspace(withID: lw.id) != nil { summary.skippedExisting += 1; continue }
       if lw.isSharedWithMe && lw.tabs.isEmpty { continue }

@@ -156,24 +156,50 @@ public final class SessionStore {
     for ws in drained.workspaces {
       if live.contains(ObjectIdentifier(ws)) {
         // (A workspace re-added by undo has its tabs touched by `BrowserLibrary.attach`.)
-        batch.upsertWorkspaces.append(Self.record(for: ws))
+        batch.upsertWorkspaces.append(record(for: ws))
       } else {
         batch.deleteWorkspaceIds.append(ws.id.uuidString)
       }
     }
     for tab in drained.tabs {
       if let ws = tab.workspace, live.contains(ObjectIdentifier(ws)), !tab.liveState.pendingDeletion {
-        batch.upsertTabs.append(Self.record(for: tab, in: ws))
+        batch.upsertTabs.append(record(for: tab, in: ws))
       } else {
         batch.deleteTabIds.append(tab.id.uuidString)
       }
     }
-    if drained.library {
+    if drained.currentWorkspace || drained.library {
       batch.appState.append(AppStateRecord(key: AppStateKey.currentWorkspaceId, value: library.currentWorkspace?.id.uuidString))
-      batch.upsertSites = siteRecords(library.pagePreferences, default: library.defaultPagePreference)
-      batch.settings = [SettingRecord(key: SettingKey.globalPinnedExtensionIds, value: encode(library.globalPinnedExtensionIds))]
     }
+    guard !drained.library else {
+      batch.libraryRows = libraryRows(library)
+      return batch
+    }
+    for tab in drained.applets {
+      if tab.isApplet, let scope = tab.appletScope {
+        batch.upsertApplets.append(appletRecord(for: tab, in: scope))
+      } else {
+        batch.deleteAppletIds.append(tab.id.uuidString)
+      }
+    }
+    var written = Set<String>()
+    for site in drained.sites {
+      let isDefault = site === library.defaultPagePreference
+      guard isDefault || library.pagePreferences.contains(where: { $0 === site }) else { continue }
+      let row = record(for: site)
+      if written.insert(row.host).inserted { batch.upsertSites.append(row) }
+    }
+    batch.deleteSiteHosts = drained.removedSites.subtracting(written).sorted()
+    batch.settings = drained.settings.intersection(SettingKey.all).sorted().map { settingRecord($0, library) }
     return batch
+  }
+
+  /// Every row the library holds besides the workspaces' (a whole library written again, `ModelChangeLog.touchLibrary`).
+  static func libraryRows(_ library: BrowserLibrary) -> ChangeBatch.LibraryRows {
+    ChangeBatch.LibraryRows(
+      applets: library.appletSets.flatMap { scope, tabs in tabs.map { appletRecord(for: $0, in: scope) } },
+      sites: siteRecords(library.pagePreferences, default: library.defaultPagePreference),
+      settings: SettingKey.all.map { settingRecord($0, library) })
   }
 
   /// The rows of the site settings, one per host (the first row of a host wins), the default's last.
@@ -182,9 +208,26 @@ public final class SessionStore {
     return rows.map(record(for:)).filter { seen.insert($0.host).inserted } + [record(for: defaultRow)]
   }
 
+  static func settingRecord(_ key: String, _ library: BrowserLibrary) -> SettingRecord {
+    let value: String? = switch key {
+    case SettingKey.globalPinnedExtensionIds:
+      library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
+    default: nil
+    }
+    return SettingRecord(key: key, value: value)
+  }
+
+  static func appletRecord(for tab: BrowserTab, in scope: AppletScope) -> AppletRecord {
+    AppletRecord(id: tab.id.uuidString, scope: scope.storageKey, sortKey: tab.sortKey, url: tab.url?.absoluteString, title: tab.title,
+                 overriddenTitle: tab.overriddenTitle, faviconURL: tab.faviconURL?.absoluteString, lastAccessed: tab.lastAccessed,
+                 createdAt: tab.createdAt, originWorkspaceId: tab.appletOrigin?.workspaceID.uuidString,
+                 originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString, locked: tab.locked,
+                 lockedURL: tab.lockedURL?.absoluteString)
+  }
+
   static func record(for ws: Workspace) -> WorkspaceRecord {
     WorkspaceRecord(id: ws.id.uuidString, sortKey: ws.sortKey, title: ws.title, icon: ws.icon, iconURL: ws.iconURL?.absoluteString,
-                    isPrivate: ws.isPrivate, autoClosing: ws.closesWhenEmpty,
+                    isPrivate: ws.isPrivate, separateCookies: ws.separateCookies, autoClosing: ws.closesWhenEmpty,
                     archivedAt: ws.archivedTimestamp, showBadge: ws.showBadge,
                     pinnedExtensionIds: encode(ws.pinnedExtensionIds), activeExtensionIds: encode(ws.activeExtensionIds),
                     primaryTabId: ws.primaryTab?.id.uuidString, secondaryTabId: ws.secondaryTab?.id.uuidString,
@@ -239,6 +282,7 @@ public final class SessionStore {
   struct StoredRows {
     var workspaces: [WorkspaceRecord]
     var tabs: [TabRecord]
+    var applets: [AppletRecord]
     var sites: [SiteRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
@@ -246,6 +290,7 @@ public final class SessionStore {
     static func fetch(_ db: Database) throws -> StoredRows {
       StoredRows(workspaces: try WorkspaceRecord.order(Column("sortKey")).fetchAll(db),
                  tabs: try TabRecord.order(Column("workspaceId"), Column("sortKey")).fetchAll(db),
+                 applets: try AppletRecord.order(Column("scope"), Column("sortKey")).fetchAll(db),
                  sites: try SiteRecord.fetchAll(db),
                  settings: try SettingRecord.fetchAll(db),
                  appState: try AppStateRecord.fetchAll(db))
@@ -262,13 +307,18 @@ public final class SessionStore {
 
     var active: [Workspace] = []
     var archived: [Workspace] = []
+    var legacyQuick: [Workspace] = []
     library.changeLog.withoutRecording {
       for r in rows.workspaces {
         guard let id = UUID(uuidString: r.id) else { continue }
         let ws = Workspace(id: id, title: r.title, icon: r.icon, createdAt: r.createdAt)
         ws.iconURL = r.iconURL.flatMap(URL.init(string:))
         ws.isPrivate = r.isPrivate
+        ws.separateCookies = r.separateCookies
+        // Only an incognito workspace closes when emptied; SigmaOS imports' and earlier builds' quick workspaces load as
+        // ordinary ones, written back so the next save stores false.
         ws.closesWhenEmpty = r.autoClosing && r.isPrivate
+        if r.autoClosing && !r.isPrivate { legacyQuick.append(ws) }
         ws.archivedTimestamp = r.archivedAt
         ws.showBadge = r.showBadge
         ws.pinnedExtensionIds = decode(r.pinnedExtensionIds)
@@ -303,6 +353,9 @@ public final class SessionStore {
     active = active.filter { !$0.isSpecial } + active.filter(\.isSpecial).sorted { $0.specialRank < $1.specialRank }
     let state = Dictionary(rows.appState.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
     let settings = Dictionary(rows.settings.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+    func setting<T: Decodable>(_ key: String, as type: T.Type) -> T? {
+      settings[key].flatMap { $0 }.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
+    }
     let currentID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
     let current = active.first { $0.id == currentID } ?? active.first { !$0.isSpecial } ?? active.first
 
@@ -315,9 +368,58 @@ public final class SessionStore {
     library.restore(workspaces: active, archived: archived, current: current, pagePreferences: prefs)
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
-      library.globalPinnedExtensionIds = decode(settings[SettingKey.globalPinnedExtensionIds].flatMap { $0 })
+      library.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
+      let pageIDs = Set((active + archived).flatMap(\.tabs).map(\.id))
+      library.restoreApplets(applets(rows.applets, excluding: pageIDs, owners: Set((active + archived).map(\.id))))
     }
+    settleLegacyQuickWorkspaces(legacyQuick, in: library)
     return library
+  }
+
+  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages and place, its
+  /// flag written back as false. Only the "+" a window was left on goes: open, holding nothing but unused New Pages (no
+  /// Dew Agent report, no subpage), and no site naming it. A window that showed it opens as a new window does.
+  /// Recorded, so the rows are saved that way.
+  static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
+    let prefs = library.pagePreferences + [library.defaultPagePreference]
+    library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
+    for ws in legacy {
+      ws.touch()
+      let named = prefs.contains { $0.openInWorkspace == .workspace(workspaceId: ws.id.uuidString) }
+      guard library.workspaces.contains(ws), ws.tabs.allSatisfy(\.isFreshNewPage), !named else { continue }
+      library.removeFromWorkspaces(ws)
+      library.promotedLegacyQuickWorkspaces -= 1
+      if library.currentWorkspace === ws {
+        library.currentWorkspace = library.workspaces.first { !$0.isSpecial } ?? library.workspaces.first(where: \.isQuick)
+      }
+    }
+  }
+
+  /// Applets from their rows, by set, in order. A page that is also in a workspace (a crash between the two writes)
+  /// stays a page; the set of a workspace that no longer exists is dropped.
+  static func applets(_ records: [AppletRecord], excluding existing: Set<UUID>, owners: Set<UUID>) -> [AppletScope: [BrowserTab]] {
+    var seen = existing
+    var sets: [AppletScope: [BrowserTab]] = [:]
+    for r in records {
+      guard let scope = AppletScope(storageKey: r.scope), let id = UUID(uuidString: r.id), seen.insert(id).inserted else { continue }
+      if case .workspace(let owner) = scope, !owners.contains(owner) { continue }
+      sets[scope, default: []].append(applet(from: r))
+    }
+    return sets
+  }
+
+  static func applet(from r: AppletRecord) -> BrowserTab {
+    let tab = BrowserTab(id: UUID(uuidString: r.id) ?? UUID(), url: r.url.flatMap(URL.init(string:)), title: r.title, createdAt: r.createdAt)
+    tab.overriddenTitle = r.overriddenTitle
+    tab.faviconURL = r.faviconURL.flatMap(URL.init(string:))
+    tab.lastAccessed = r.lastAccessed
+    tab.locked = r.locked
+    tab.lockedURL = r.lockedURL.flatMap(URL.init(string:))
+    tab.sortKey = r.sortKey
+    if let workspace = r.originWorkspaceId.flatMap(UUID.init(uuidString:)) {
+      tab.appletOrigin = AppletOrigin(workspaceID: workspace, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)))
+    }
+    return tab
   }
 
   public func readAppState(_ key: String) -> String? {

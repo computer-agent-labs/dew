@@ -1,0 +1,191 @@
+import Foundation
+
+/// The applet picker's built-in list: popular web apps by category, each opening at its web app's own address. `hosts`
+/// are the hosts a visit to the app has (history entries on them count as the app in "Your most visited").
+public enum AppletCatalog {
+  public struct App: Identifiable, Hashable, Sendable {
+    /// Stable key (lowercased name).
+    public var id: String
+    public var name: String
+    public var url: URL
+    public var category: Category
+    /// Every host the app lives on, `url`'s first (no "www.").
+    public var hosts: [String]
+    /// Extra search words.
+    public var keywords: [String]
+
+    init(_ name: String, _ url: String, _ category: Category, hosts extraHosts: [String] = [], keywords: [String] = []) {
+      self.id = name.lowercased()
+      self.name = name
+      self.url = URL(string: url)!
+      self.category = category
+      let host = AppletCatalog.normalizedHost(self.url.host()) ?? ""
+      self.hosts = [host] + extraHosts.filter { $0 != host }
+      self.keywords = keywords
+    }
+  }
+
+  public enum Category: String, CaseIterable, Hashable, Sendable {
+    case chat, mail, docs, projects, design, developer, ai, social, media, money, reading
+
+    public var title: String {
+      switch self {
+      case .chat: return "Chat & calls"
+      case .mail: return "Mail & calendar"
+      case .docs: return "Docs & files"
+      case .projects: return "Projects & CRM"
+      case .design: return "Design"
+      case .developer: return "Developer"
+      case .ai: return "AI"
+      case .social: return "Social"
+      case .media: return "Music & video"
+      case .money: return "Money & shopping"
+      case .reading: return "Reading"
+      }
+    }
+  }
+
+  /// "www."-less, lowercased host.
+  public static func normalizedHost(_ host: String?) -> String? {
+    guard var host = host?.lowercased(), !host.isEmpty else { return nil }
+    if host.hasPrefix("www.") { host.removeFirst(4) }
+    return host
+  }
+
+  /// First app per host (see `app(for:)` for hosts several apps share).
+  static let appByHost: [String: App] = {
+    var map: [String: App] = [:]
+    for app in all { for host in app.hosts where map[host] == nil { map[host] = app } }
+    return map
+  }()
+
+  public static let all: [App] = [
+    // Chat & calls
+    App("Slack", "https://app.slack.com/client", .chat, hosts: ["slack.com"], keywords: ["chat", "team"]),
+    App("Discord", "https://discord.com/app", .chat, keywords: ["chat", "voice", "community"]),
+    App("WhatsApp", "https://web.whatsapp.com", .chat, keywords: ["chat", "messages"]),
+    App("Telegram", "https://web.telegram.org", .chat, keywords: ["chat", "messages"]),
+    App("Messenger", "https://www.messenger.com", .chat, keywords: ["facebook", "chat", "messages"]),
+    App("Microsoft Teams", "https://teams.microsoft.com", .chat, hosts: ["teams.live.com"], keywords: ["chat", "meetings", "calls"]),
+    App("Google Chat", "https://chat.google.com", .chat, keywords: ["chat", "hangouts"]),
+    App("Google Meet", "https://meet.google.com", .chat, keywords: ["video", "calls", "meetings"]),
+    App("Zoom", "https://app.zoom.us", .chat, hosts: ["zoom.us"], keywords: ["video", "calls", "meetings"]),
+    App("Element", "https://app.element.io", .chat, keywords: ["matrix", "chat"]),
+
+    // Mail & calendar
+    App("Gmail", "https://mail.google.com", .mail, keywords: ["email", "google mail", "inbox"]),
+    App("Outlook", "https://outlook.live.com/mail/", .mail, hosts: ["outlook.office.com", "outlook.office365.com"], keywords: ["email", "hotmail", "calendar"]),
+    App("Google Calendar", "https://calendar.google.com", .mail, keywords: ["calendar", "events", "schedule"]),
+    App("Proton Mail", "https://mail.proton.me", .mail, keywords: ["email", "protonmail"]),
+    App("Superhuman", "https://mail.superhuman.com", .mail, keywords: ["email", "inbox"]),
+    App("Fastmail", "https://app.fastmail.com", .mail, keywords: ["email"]),
+    App("iCloud Mail", "https://www.icloud.com/mail", .mail, hosts: ["icloud.com"], keywords: ["email", "apple"]),
+    App("Notion Calendar", "https://calendar.notion.so", .mail, keywords: ["calendar", "cron"]),
+    App("Calendly", "https://calendly.com/app", .mail, keywords: ["calendar", "scheduling", "meetings"]),
+    App("Cal.com", "https://app.cal.com", .mail, keywords: ["calendar", "scheduling", "meetings"]),
+
+    // Docs & files
+    App("Notion", "https://www.notion.so", .docs, hosts: ["notion.com"], keywords: ["docs", "notes", "wiki"]),
+    App("Google Docs", "https://docs.google.com/document/", .docs, hosts: ["docs.google.com"], keywords: ["documents", "writing"]),
+    App("Google Sheets", "https://docs.google.com/spreadsheets/", .docs, keywords: ["spreadsheets", "excel"]),
+    App("Google Slides", "https://docs.google.com/presentation/", .docs, keywords: ["presentations", "deck", "keynote"]),
+    App("Google Drive", "https://drive.google.com", .docs, keywords: ["files", "storage"]),
+    App("Dropbox", "https://www.dropbox.com/home", .docs, keywords: ["files", "storage"]),
+    App("Coda", "https://coda.io", .docs, keywords: ["docs", "tables"]),
+    App("Airtable", "https://airtable.com", .docs, keywords: ["database", "spreadsheets", "tables"]),
+    App("Evernote", "https://www.evernote.com/client/web", .docs, keywords: ["notes"]),
+    App("Craft", "https://docs.craft.do", .docs, keywords: ["docs", "notes"]),
+    App("Microsoft 365", "https://www.office.com", .docs, hosts: ["m365.cloud.microsoft"], keywords: ["word", "excel", "powerpoint", "office"]),
+
+    // Projects & CRM
+    App("Linear", "https://linear.app", .projects, keywords: ["issues", "tickets", "tasks"]),
+    App("Jira", "https://home.atlassian.com", .projects, hosts: ["atlassian.com", "atlassian.net"], keywords: ["issues", "tickets", "atlassian", "confluence"]),
+    App("Asana", "https://app.asana.com", .projects, keywords: ["tasks", "projects"]),
+    App("Trello", "https://trello.com", .projects, keywords: ["boards", "kanban", "tasks"]),
+    App("ClickUp", "https://app.clickup.com", .projects, keywords: ["tasks", "projects"]),
+    App("monday.com", "https://monday.com", .projects, keywords: ["boards", "projects", "monday"]),
+    App("Todoist", "https://app.todoist.com", .projects, keywords: ["tasks", "todo", "to-do"]),
+    App("Basecamp", "https://launchpad.37signals.com", .projects, hosts: ["basecamp.com", "3.basecamp.com"], keywords: ["projects"]),
+    App("Attio", "https://app.attio.com", .projects, keywords: ["crm", "sales"]),
+    App("HubSpot", "https://app.hubspot.com", .projects, keywords: ["crm", "sales", "marketing"]),
+    App("Intercom", "https://app.intercom.com", .projects, keywords: ["support", "inbox", "customers"]),
+
+    // Design
+    App("Figma", "https://www.figma.com/files", .design, keywords: ["design", "figjam", "prototype"]),
+    App("Canva", "https://www.canva.com", .design, keywords: ["design", "graphics"]),
+    App("Framer", "https://framer.com/projects", .design, keywords: ["website", "design"]),
+    App("Miro", "https://miro.com/app/dashboard/", .design, keywords: ["whiteboard", "boards"]),
+    App("Webflow", "https://webflow.com/dashboard", .design, keywords: ["website", "cms"]),
+    App("Pitch", "https://app.pitch.com", .design, keywords: ["presentations", "deck"]),
+    App("Whimsical", "https://whimsical.com", .design, keywords: ["flowcharts", "wireframes", "whiteboard"]),
+    App("Excalidraw", "https://excalidraw.com", .design, keywords: ["whiteboard", "sketch", "drawing"]),
+    App("Spline", "https://app.spline.design", .design, keywords: ["3d", "design"]),
+    App("Dribbble", "https://dribbble.com", .design, keywords: ["inspiration", "design"]),
+
+    // Developer
+    App("GitHub", "https://github.com", .developer, keywords: ["git", "code", "pull requests"]),
+    App("GitLab", "https://gitlab.com", .developer, keywords: ["git", "code"]),
+    App("Vercel", "https://vercel.com/dashboard", .developer, keywords: ["deploy", "hosting"]),
+    App("Netlify", "https://app.netlify.com", .developer, keywords: ["deploy", "hosting"]),
+    App("Cloudflare", "https://dash.cloudflare.com", .developer, keywords: ["dns", "hosting", "workers"]),
+    App("Supabase", "https://supabase.com/dashboard", .developer, keywords: ["database", "postgres", "backend"]),
+    App("Sentry", "https://sentry.io", .developer, keywords: ["errors", "monitoring"]),
+    App("Postman", "https://web.postman.co", .developer, keywords: ["api", "http"]),
+    App("Replit", "https://replit.com", .developer, keywords: ["code", "ide"]),
+    App("Stack Overflow", "https://stackoverflow.com", .developer, keywords: ["questions", "code"]),
+    App("AWS Console", "https://console.aws.amazon.com", .developer, keywords: ["amazon web services", "cloud"]),
+
+    // AI
+    App("ChatGPT", "https://chatgpt.com", .ai, hosts: ["chat.openai.com"], keywords: ["openai", "gpt", "chat", "ai"]),
+    App("Claude", "https://claude.ai", .ai, keywords: ["anthropic", "chat", "ai"]),
+    App("Gemini", "https://gemini.google.com", .ai, keywords: ["google", "bard", "chat", "ai"]),
+    App("Perplexity", "https://www.perplexity.ai", .ai, keywords: ["search", "ai"]),
+    App("Grok", "https://grok.com", .ai, keywords: ["xai", "chat", "ai"]),
+    App("Microsoft Copilot", "https://copilot.microsoft.com", .ai, keywords: ["bing", "chat", "ai"]),
+    App("Le Chat", "https://chat.mistral.ai", .ai, keywords: ["mistral", "chat", "ai"]),
+    App("v0", "https://v0.app", .ai, hosts: ["v0.dev"], keywords: ["vercel", "ui", "code", "ai"]),
+    App("Lovable", "https://lovable.dev", .ai, keywords: ["app builder", "code", "ai"]),
+
+    // Social
+    App("X", "https://x.com", .social, hosts: ["twitter.com"], keywords: ["twitter", "tweets"]),
+    App("Instagram", "https://www.instagram.com", .social, keywords: ["photos", "reels"]),
+    App("Threads", "https://www.threads.com", .social, hosts: ["threads.net"], keywords: ["meta"]),
+    App("LinkedIn", "https://www.linkedin.com", .social, keywords: ["jobs", "network"]),
+    App("Reddit", "https://www.reddit.com", .social, keywords: ["forum", "communities"]),
+    App("Facebook", "https://www.facebook.com", .social, keywords: ["meta"]),
+    App("Bluesky", "https://bsky.app", .social, keywords: ["posts"]),
+    App("Pinterest", "https://www.pinterest.com", .social, keywords: ["inspiration", "pins"]),
+    App("TikTok", "https://www.tiktok.com", .social, keywords: ["videos"]),
+    App("Hacker News", "https://news.ycombinator.com", .social, keywords: ["hn", "y combinator", "news"]),
+    App("Product Hunt", "https://www.producthunt.com", .social, keywords: ["launches", "products"]),
+
+    // Music & video
+    App("YouTube", "https://www.youtube.com", .media, hosts: ["m.youtube.com"], keywords: ["videos"]),
+    App("Spotify", "https://open.spotify.com", .media, hosts: ["spotify.com"], keywords: ["music", "podcasts"]),
+    App("Apple Music", "https://music.apple.com", .media, keywords: ["music"]),
+    App("YouTube Music", "https://music.youtube.com", .media, keywords: ["music"]),
+    App("Netflix", "https://www.netflix.com", .media, keywords: ["movies", "shows", "tv"]),
+    App("SoundCloud", "https://soundcloud.com", .media, keywords: ["music"]),
+    App("Twitch", "https://www.twitch.tv", .media, keywords: ["streams", "gaming"]),
+    App("Prime Video", "https://www.primevideo.com", .media, keywords: ["amazon", "movies", "shows"]),
+    App("Disney+", "https://www.disneyplus.com", .media, keywords: ["disney plus", "movies", "shows"]),
+    App("Loom", "https://www.loom.com/looms", .media, keywords: ["video", "recording", "screen"]),
+
+    // Money & shopping
+    App("Stripe", "https://dashboard.stripe.com", .money, keywords: ["payments", "billing"]),
+    App("Mercury", "https://app.mercury.com", .money, keywords: ["bank", "banking"]),
+    App("Ramp", "https://app.ramp.com", .money, keywords: ["cards", "expenses"]),
+    App("PayPal", "https://www.paypal.com/myaccount/summary", .money, keywords: ["payments"]),
+    App("Shopify", "https://admin.shopify.com", .money, keywords: ["store", "ecommerce"]),
+    App("QuickBooks", "https://qbo.intuit.com", .money, keywords: ["accounting", "intuit"]),
+    App("Coinbase", "https://www.coinbase.com", .money, keywords: ["crypto", "bitcoin"]),
+    App("Amazon", "https://www.amazon.com", .money, keywords: ["shopping", "orders"]),
+
+    // Reading
+    App("Medium", "https://medium.com", .reading, keywords: ["articles", "blogs"]),
+    App("Substack", "https://substack.com/home", .reading, keywords: ["newsletters"]),
+    App("Feedly", "https://feedly.com", .reading, keywords: ["rss", "news"]),
+    App("Readwise Reader", "https://read.readwise.io", .reading, keywords: ["read later", "highlights"]),
+    App("Google News", "https://news.google.com", .reading, keywords: ["news"]),
+  ]
+}

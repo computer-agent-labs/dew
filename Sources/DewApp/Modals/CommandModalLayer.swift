@@ -177,6 +177,9 @@ struct CommandModalContent: View {
     case .archivedWorkspaces:
       ArchivedWorkspacesModalView(env: env)
 
+    case .appletPicker:
+      AppletPickerModalView(env: env)
+
     case .modalAlert(let content, let large):
       ModalDialogView(title: content.title, icon: content.icon, text: content.text, horizontalFlipIcon: content.horizontalFlipIcon,
                       buttons: content.buttons, style: large ? .wide : .skinny)

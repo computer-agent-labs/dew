@@ -37,7 +37,7 @@ extension AppState: CommandContext {
       .map(summary(of:))
   }
 
-  var primaryTabID: UUID? { currentWorkspace?.primaryTab?.id }
+  var primaryTabID: UUID? { mainPaneTab?.id }
   var secondaryTabID: UUID? { currentWorkspace?.secondaryTab?.id }
 
   var miniWindowTabID: UUID? {
@@ -154,8 +154,31 @@ extension AppState: CommandContext {
 
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {
     guard let tab = findTab(tabID) else { return }
+    // Mark as done on an applet leaves it (back to the workspace's page); it stays pinned and loaded.
+    if tab.isApplet {
+      if library.activeApplet === tab { actions.leaveApplet() }
+      return
+    }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
+
+  // MARK: Applets
+
+  var showsApplets: Bool { actions.showsApplets(in: currentWorkspace) }
+  var appletPlacesLeft: Int { actions.appletPlacesLeft }
+  var appletURLs: [URL] { library.applets(for: currentWorkspace).compactMap(\.url) }
+  func isApplet(_ tabID: UUID) -> Bool { library.allApplets.contains { $0.id == tabID } }
+  func canPinAsApplet(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canPinAsApplet) ?? false }
+  func pinAsApplet(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    actions.pinAsApplet(tab)
+  }
+  func unpinApplet(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    actions.unpinApplet(tab)
+  }
+  func addApplet(_ choice: AppletChoice) { actions.addApplet(choice) }
+  var appletPickerHistory: [HistoryEntry] { historyIndex.entries }
 
   func renameTab(_ tabID: UUID, title: String) {
     guard let tab = findTab(tabID) else { return }
@@ -331,7 +354,7 @@ extension AppState: CommandContext {
     guard let ws = currentWorkspace else { return false }
     switch area {
     case .primary:
-      guard let tab = ws.primaryTab, let browser = runtime.browser(for: tab) else { return false }
+      guard let tab = mainPaneTab, let browser = runtime.browser(for: tab) else { return false }
       ws.liveState.focusedOn = .primary
       runtime.activate(tab)
       pendingKeyboardFocus = (.primary, Date().addingTimeInterval(0.5))
@@ -540,7 +563,7 @@ extension AppState: CommandContext {
     if let b = owns(displayedPrimaryTab) ?? owns(displayedSecondaryTab) { return b }
     if let window = view.window, let tabID = effects.miniWindows.tabID(for: window), let b = owns(findTab(tabID)) { return b }
     if let id = popupModalTabID, let b = owns(findTab(id)) { return b }
-    for tab in library.allTabs { if let b = owns(tab) { return b } }
+    for tab in library.allTabs + library.allApplets { if let b = owns(tab) { return b } }
     return nil
   }
 

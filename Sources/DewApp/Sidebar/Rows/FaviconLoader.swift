@@ -75,9 +75,9 @@ final class FaviconLoader {
   }
 
   /// Google's S2 favicon service URL for a site.
-  nonisolated static func faviconURL(forSite site: URL) -> URL? {
+  nonisolated static func faviconURL(forSite site: URL, size: Int = 64) -> URL? {
     guard let host = site.host() else { return nil }
-    return URL(string: "https://www.google.com/s2/favicons?sz=64&domain=\(host)")
+    return URL(string: "https://www.google.com/s2/favicons?sz=\(size)&domain=\(host)")
   }
 }
 
