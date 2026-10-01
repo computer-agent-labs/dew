@@ -41,7 +41,7 @@ final class PreferencesRenderTests: XCTestCase {
   }
 
   private static let categories: [(String, PreferencesCategory)] = [
-    ("general", .general), ("dewAgent", .dewAgent), ("pages-and-links", .pagesAndLinks), ("websites", .websiteSettings(.settings)),
+    ("general", .general), ("pages-and-links", .pagesAndLinks), ("websites", .websiteSettings(.settings)),
     ("websites-data", .websiteSettings(.manageWebsiteData)), ("passwords", .passwordManager), ("profiles", .profiles),
     ("shortcuts", .shortcuts), ("account", .account), ("advanced", .advanced),
   ]
@@ -69,14 +69,114 @@ final class PreferencesRenderTests: XCTestCase {
     _ = try render(SitePreferencesModalView(sites: sites, env: env).frame(width: 548, height: 560, alignment: .top), name: "website-settings-modal")
   }
 
-  /// Where renders go: `DEW_PREFS_RENDER_DIR`, when set.
-  private static let renderDirectory: URL? = ProcessInfo.processInfo.environment["DEW_PREFS_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+  /// Signed in (settings redesign, 2026-10-30): the letter avatar 40 pt across in the profile row, with or without a
+  /// picture URL (it was 80 / 50 pt over a plan column and two full-width buttons), the tab the same height as the others.
+  func testAccountSignedIn() throws {
+    var profile = DewAccount.Profile(email: "ada@example.com", name: "Ada", signInMethod: .google)
+    profile.profileURL = URL(fileURLWithPath: "/nonexistent/avatar.png")
+    let palette = Palette(setting: .light)
+    let rep = try draw(try signedIn(as: profile), name: "account-signed-in", palette: palette)
+    let scale = CGFloat(rep.pixelsWide) / rep.size.width
+    // The letter fills the avatar.
+    let tint = NSColor(AccountAvatar.tint(for: profile.email))
+    XCTAssertEqual(CGFloat(Self.extent(in: rep, of: tint)) / scale, AccountPreferencesView.avatarSize, accuracy: 3, "letter avatar with a picture URL")
+    profile.profileURL = nil
+    let noPicture = try draw(try signedIn(as: profile), name: "account-signed-in-no-picture", palette: palette)
+    XCTAssertEqual(CGFloat(Self.extent(in: noPicture, of: tint)) / scale, AccountPreferencesView.avatarSize, accuracy: 3, "letter avatar without one")
+    _ = try draw(try signedIn(as: profile), name: "account-signed-in-dark", palette: Palette(setting: .dark), dark: true)
+    // Same height as a signed-out tab: the page never resizes the sheet.
+    XCTAssertEqual(rep.size.height, try render(modal(.general), name: "general-for-height").size.height + 40, accuracy: 0.5)
+  }
+
+  /// The Account tab signed in as `profile` from a stored session (nothing is fetched).
+  private func signedIn(as profile: DewAccount.Profile, tab: PreferencesCategory = .account) throws -> some View {
+    try useBackend(signedInAs: profile)
+    return modal(tab)
+  }
+
+  /// A mock backend, signed in as `profile` from a stored session (nil: signed out). Nothing is fetched.
+  private func useBackend(signedInAs profile: DewAccount.Profile?) throws {
+    // One suite, cleared before and after (not registered defaults: those are process-wide).
+    let suite = "prefs-render-account"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    if let profile { defaults.set(try JSONEncoder().encode(profile), forKey: DewAccount.profileDefaultsKey) }
+    let config = DewBackendConfig.mock(api: URL(string: "https://api.test")!)
+    env.backend = DewBackend(config: config, tokenStore: MemoryDewTokenStore(token: profile == nil ? nil : "dew_t"), defaults: defaults)
+  }
 
   // MARK: Rendering
+
+  /// The longest horizontal run of pixels close to `color` in any row.
+  private static func longestRun(in rep: NSBitmapImageRep, of color: NSColor) -> Int {
+    var best = 0, run = 0, last = (x: -2, y: -1)
+    forEachPixel(in: rep, of: color) { x, y in
+      run = (y == last.y && x == last.x + 1) ? run + 1 : 1
+      best = max(best, run)
+      last = (x, y)
+    }
+    return best
+  }
+
+  /// The width of the columns holding pixels close to `color` (0 when there are none).
+  private static func extent(in rep: NSBitmapImageRep, of color: NSColor) -> Int {
+    var minX = Int.max, maxX = Int.min
+    forEachPixel(in: rep, of: color) { x, _ in
+      minX = min(minX, x)
+      maxX = max(maxX, x)
+    }
+    return minX <= maxX ? maxX - minX + 1 : 0
+  }
+
+  /// Calls `body` (row by row, left to right) for every pixel within 10 / 255 of `color` in sRGB, read from the bytes.
+  private static func forEachPixel(in rep: NSBitmapImageRep, of color: NSColor, _ body: (_ x: Int, _ y: Int) -> Void) {
+    guard let target = color.usingColorSpace(.sRGB), let srgb = rep.converting(to: .sRGB, renderingIntent: .default),
+          srgb.bitsPerSample == 8, let data = srgb.bitmapData else { return XCTFail("no 8-bit sRGB pixels") }
+    let goal = [target.redComponent, target.greenComponent, target.blueComponent].map { Int(($0 * 255).rounded()) }
+    let bytesPerPixel = srgb.bitsPerPixel / 8
+    let red = srgb.hasAlpha && srgb.bitmapFormat.contains(.alphaFirst) ? 1 : 0
+    for y in 0..<srgb.pixelsHigh {
+      for x in 0..<srgb.pixelsWide {
+        let pixel = data + y * srgb.bytesPerRow + x * bytesPerPixel + red
+        if abs(Int(pixel[0]) - goal[0]) <= 10, abs(Int(pixel[1]) - goal[1]) <= 10, abs(Int(pixel[2]) - goal[2]) <= 10 {
+          body(x, y)
+        }
+      }
+    }
+  }
 
   /// Renders `view` into an off-screen `NSHostingView` (never in a window): AppKit-backed controls (switches, menus,
   /// scroll views) draw as they do on screen, which `ImageRenderer` can't do on macOS.
   private func render(_ view: some View, name: String, palette: Palette = Palette(setting: .light), dark: Bool = false) throws -> NSBitmapImageRep {
+    let rep = try draw(view, name: name, palette: palette, dark: dark)
+    // The modal without the 20 pt margin.
+    let result = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh, bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                                  bitsPerPixel: 0)!
+    result.size = CGSize(width: rep.size.width - 40, height: rep.size.height - 40)
+    return result
+  }
+
+  /// Where renders go: `DEW_PREFS_RENDER_DIR`, else (when `DEW_PREFS_RENDER` or the marker file
+  /// `/tmp/dew-prefs-render` exists) the test's own temporary folder, which a sandboxed test host can write to. The
+  /// folder is printed as `PREFS_RENDER_DIR=<path>` so a script can collect the files.
+  private static let renderDirectory: URL? = {
+    let env = ProcessInfo.processInfo.environment
+    let dir: URL
+    if let path = env["DEW_PREFS_RENDER_DIR"] {
+      dir = URL(fileURLWithPath: path)
+    } else if env["DEW_PREFS_RENDER"] != nil || FileManager.default.fileExists(atPath: "/tmp/dew-prefs-render") {
+      dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew-prefs-render")
+    } else {
+      return nil
+    }
+    print("PREFS_RENDER_DIR=\(dir.path)")
+    return dir
+  }()
+
+  /// The drawn pixels, with the 20 pt margin (written to `renderDirectory` when there is one).
+  private func draw(_ view: some View, name: String, palette: Palette = Palette(setting: .light), dark: Bool = false) throws -> NSBitmapImageRep {
     let root = view
       .environment(palette)
       .environment(\.colorScheme, dark ? .dark : .light)
@@ -96,11 +196,6 @@ final class PreferencesRenderTests: XCTestCase {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
-    // The modal without the 20 pt margin.
-    let result = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh, bitsPerSample: 8,
-                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
-                                  bitsPerPixel: 0)!
-    result.size = CGSize(width: size.width - 40, height: size.height - 40)
-    return result
+    return rep
   }
 }

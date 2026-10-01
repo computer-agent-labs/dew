@@ -395,6 +395,54 @@ public extension ButtonStyle where Self == ActionButtonStyle {
   static var surpriseDanger: ActionButtonStyle { ActionButtonStyle(.surpriseDanger) }
 }
 
+// MARK: - Navigation buttons (`NavigationButton`)
+
+/// `NavigationButton` `.main` / `.cancel` (Preferences › Account): 12 pt medium, one line, padding 8 (6 in a modal),
+/// radius 7, hover `.highlighted(.low)`, a press only scales; `.cancel` is the background, one step darker in a modal.
+/// A label with `.frame(maxWidth: .infinity)` fills the width.
+public struct NavigationButtonStyle: ButtonStyle {
+  public enum Role: Sendable { case main, cancel }
+
+  public var role: Role
+  public var inModal: Bool
+
+  public init(_ role: Role, inModal: Bool = false) {
+    self.role = role
+    self.inModal = inModal
+  }
+
+  public func makeBody(configuration: Configuration) -> some View {
+    NavigationButtonBody(configuration: configuration, role: role, inModal: inModal)
+  }
+}
+
+private struct NavigationButtonBody: View {
+  @Environment(Palette.self) private var palette: Palette?
+  let configuration: ButtonStyleConfiguration
+  let role: NavigationButtonStyle.Role
+  let inModal: Bool
+
+  var body: some View {
+    let background = palette?.background ?? .staticBackground
+    let fill = role == .main ? palette?.accent ?? .accentMain : inModal ? background.highlighted(.low) : background
+    let padding: CGFloat = inModal ? 6 : 8
+    let hovered = role == .cancel && !inModal ? fill : fill.highlighted(.low)
+    StandardButtonStyle(
+      color: fill,
+      hoveredColor: hovered,
+      pressedColor: hovered,
+      radius: 7,
+      scaleAmount: 0.98,
+      foregroundColor: role == .main ? background : .secondary,
+      font: .system(size: 12, weight: .medium),
+      horizontalPadding: padding,
+      verticalPadding: padding
+    )
+    .makeBody(configuration: configuration)
+    .lineLimit(1)
+  }
+}
+
 // MARK: - BrowserTab row actions (`View/LeftPanel/Tabs/TabStyles.swift`)
 
 /// BrowserTab-row action look: `.icon` (25 wide, bold 13, primary@60%, 66% until hovered) or `.text`

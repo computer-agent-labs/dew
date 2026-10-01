@@ -74,6 +74,14 @@ struct AccountPreferencesView: View {
       }
       .settingsRowPadding()
     }
+    if DewExtras.core?.sigmaOSProfileWanted(backend) == true, SigmaOSApp.isInstalled() {
+      SettingsGroup {
+        SettingsRow("Bring over your SigmaOS profile", subtitle: "Your name and photo from SigmaOS, when it's signed in with \(profile.email).") {
+          SettingsButton("Bring over", id: "account.importSigmaOS") { Task { await DewExtras.core?.bringOverSigmaOSProfile(backend) } }
+            .e2eFrame("account.importSigmaOS")
+        }
+      }
+    }
     // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
     if account.lastError != nil {
       SettingsGroup {
@@ -119,7 +127,7 @@ struct AccountPreferencesView: View {
   }
 }
 
-/// The user's picture, or the first letter of their name in a circle tinted by a hash of their email.
+/// The user's picture, or the first letter of their name in a circle tinted by their email's hash, either `size` across.
 public struct AccountAvatar: View {
   let profile: DewAccount.Profile
   let size: CGFloat
@@ -147,8 +155,9 @@ public struct AccountAvatar: View {
 
   private var letter: some View {
     Image(systemName: profile.initialSymbol)
-      .font(.system(size: size * 0.62))
+      .font(.system(size: size))
       .foregroundColor(Self.tint(for: profile.email))
+      .frame(width: size, height: size)
   }
 
   public var body: some View {
@@ -162,12 +171,13 @@ public struct AccountAvatar: View {
       }
       .frame(width: size, height: size)
     } else {
-      letter.frame(width: size * 0.62, height: size * 0.62)
+      letter
     }
   }
 }
 
-/// A small grey title, optional italic note on the right, the value (with a copy button when `copyable`).
+/// A row: a small grey title, optional italic note on the right, the value (when `copyable`: a grey rounded field
+/// with a clipboard icon that copies the value when clicked).
 public struct AccountInfoRow: View {
   let title: String
   let text: String
