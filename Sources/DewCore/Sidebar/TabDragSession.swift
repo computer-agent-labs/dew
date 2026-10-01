@@ -121,4 +121,17 @@ public final class TabDragSession {
     draggedPosition = nil
     hoveredTarget = .splitScreen(toSide: toSide)
   }
+
+  /// Pointer on a drop target outside the list (workspace tile, "+", split screen). Returns true when a haptic
+  /// `.alignment` should fire: each workspace tile the page moves onto, and the "+" below them, tick like a new slot in
+  /// the list. The gap between two tiles is no target, so the next tile ticks again.
+  @discardableResult
+  public func enter(_ target: SidebarDropTarget) -> Bool {
+    guard hoveredTarget != target else { return false }
+    if case .splitScreen(let toSide) = target { enterSplitScreenTarget(toSide: toSide) } else { hoveredTarget = target }
+    switch target {
+    case .workspace, .newWorkspaceButton: return true
+    case .splitScreen, .emptyArea, .sectionHeader, .createPage: return false
+    }
+  }
 }

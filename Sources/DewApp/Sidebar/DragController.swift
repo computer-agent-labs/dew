@@ -151,22 +151,25 @@ final class DragController {
           if session.hoveredTarget != .sectionHeader(section) { session.hoveredTarget = .sectionHeader(section) }
         }
       } else if let target = registryHit(point) {
-        if session.hoveredTarget != target {
-          if case .splitScreen(let toSide) = target { session.enterSplitScreenTarget(toSide: toSide) } else { session.hoveredTarget = target }
-        }
+        haptic = session.enter(target)
       } else if session.hoveredTarget != nil {
         session.hoveredTarget = nil
       }
-      if haptic { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+      if haptic { performHaptic() }
       highlightTile(session.hoveredTarget)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
-        if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) {
-          NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
+        if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) { performHaptic() }
       }
     }
+  }
+
+  /// Haptics fired by drags so far (E2E: a trackpad tick can't be observed from outside).
+  private(set) var hapticCount = 0
+  private func performHaptic() {
+    hapticCount += 1
+    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
   }
 
   /// The workspace tile under a dragged page (per-workspace flag: only the tiles that change re-render).

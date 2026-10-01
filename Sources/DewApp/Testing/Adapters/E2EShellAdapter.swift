@@ -235,6 +235,9 @@ final class E2EShellAdapter: E2EShellDriving {
                              outsideWindow: d.isOutsideWindow)
   }
 
+  /// Haptics the sidebar drags have fired since launch.
+  func dragHapticCount() -> Int { app?.dragController.hapticCount ?? 0 }
+
   /// Hovered non-row target of the in-flight drag ("workspace", "splitScreen", "newWorkspaceButton", …).
   func dragHoveredTarget() -> String? {
     guard let t = app?.sidebar.tabDrag?.hoveredTarget else { return nil }

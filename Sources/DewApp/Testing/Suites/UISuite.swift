@@ -140,6 +140,46 @@ final class UISuites: E2ESuiteProvider {
         await ctx.afterDrop(d, r, "cross-workspace", persisted: true)
       }
 
+      s.test("drag: a page ticks the trackpad on each workspace tile and the \"+\" it moves onto", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
+        let one = try await ctx.workspace(d, "Tick one", tree: [("x", [])]).ws
+        let two = try await ctx.workspace(d, "Tick two", tree: [("y", [])]).ws
+        let t = try await ctx.workspace(d, "Tick source", tree: [("A", []), ("B", [])])
+        // One, two, the page's own workspace and "+" end the column: with "+" in view, so are the three tiles.
+        let plus = try ctx.unwrap(await ctx.revealInWorkspaceColumn(d, w) { d.e2eNewWorkspaceButtonFrame() }.frame, "+ button in view")
+        let tileOne = try await ctx.visibleWorkspaceTile(d, w, one), tileTwo = try await ctx.visibleWorkspaceTile(d, w, two)
+        try await ctx.env.ensureForeground(w)
+        let before = d.e2eWorkspaces()
+        let src = try ctx.unwrap(await ctx.rowFrame(d, t["A"]), "row A")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+        await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.06)
+        guard await ctx.poll(timeout: 1.0, interval: 0.01, { d.e2eDragProjection() != nil }) else {
+          await g.release()
+          try ctx.fail("posted mouse drag of row A did not start a sidebar drag")
+        }
+        // Moves onto `rect`'s centre, holds, and returns the haptics fired on the way.
+        @MainActor func ticks(to rect: NSRect, expect target: String, _ what: String) async -> Int {
+          let start = adapter.dragHapticCount()
+          await g.move(to: NSPoint(x: rect.midX, y: rect.midY), duration: 0.25)
+          await g.hover(0.15)
+          ctx.expectEqual(adapter.dragHoveredTarget(), target, "\(what): hovering the \(target) target")
+          return adapter.dragHapticCount() - start
+        }
+        _ = await ticks(to: tileOne, expect: "workspace", "tile one")   // the way there crosses rows (their own ticks)
+        ctx.expectEqual(await ticks(to: tileTwo, expect: "workspace", "tile two"), 1, "one tick onto the next tile")
+        let still = adapter.dragHapticCount()
+        await g.hover(0.3)
+        ctx.expectEqual(adapter.dragHapticCount() - still, 0, "no tick while held on a tile")
+        ctx.expectEqual(await ticks(to: plus, expect: "newWorkspaceButton", "+"), 1,
+                        "one tick onto \"+\" (the page's own tile on the way is no target)")
+        ctx.expectEqual(await ticks(to: tileOne, expect: "workspace", "back to tile one"), 2, "one tick per tile on the way back up")
+        await g.release()
+        _ = await ctx.poll(timeout: 1.5, interval: 0.01) { d.e2eDragProjection() == nil }
+        try await ctx.waitUntil("A moved to tile one's workspace", timeout: 3) { ctx.order(d, one).contains(t["A"]) }
+        await ctx.afterDrop(d, E2EDragResult(before: before, started: true, projectionMatched: true, projection: nil), "tile drop after the ticks")
+      }
+
       s.test("drag: tab onto the \"+\" button creates a new workspace containing it", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Plus", tree: [("A", []), ("B", [])])

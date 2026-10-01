@@ -58,6 +58,21 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(s.draggedIsSubTab, false, "no indent at the very top slot")
   }
 
+  func testWorkspaceTilesAndPlusTickOnEntryButSplitScreenDoesNot() {
+    let one = Fixture.workspace("One", in: library), two = Fixture.workspace("Two", in: library)
+    let a = tab("a"); tab("b")
+    let s = TabDragSession(draggingTab: a)
+    XCTAssertTrue(s.enter(.workspace(one.id)), "onto a tile → haptic")
+    XCTAssertFalse(s.enter(.workspace(one.id)), "still on that tile → none")
+    XCTAssertTrue(s.enter(.workspace(two.id)), "onto the next tile → haptic")
+    s.hoveredTarget = nil                                  // the gap between two tiles
+    XCTAssertTrue(s.enter(.workspace(two.id)), "back onto a tile after the gap → haptic")
+    XCTAssertTrue(s.enter(.newWorkspaceButton), "onto \"+\" → haptic")
+    XCTAssertFalse(s.enter(.splitScreen(toSide: true)), "split-screen target → none")
+    XCTAssertEqual(s.hoveredTarget, .splitScreen(toSide: true))
+    XCTAssertNil(s.draggedPosition, "the split-screen target still clears the slot")
+  }
+
   func testProjectionShowsDraggedTabAtSlotAndHidesSelection() {
     let a = tab("a"); let b = tab("b"); tab("b1", parent: b); let c = tab("c")
     let s = TabDragSession(draggingTab: b)
