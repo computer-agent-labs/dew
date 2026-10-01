@@ -93,6 +93,9 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     return isPrimary
   }
   public var isPrivate: Bool { workspace?.isPrivate ?? true }
+  /// In a private workspace: the page leaves nothing on disk (history, icons). Unlike `isPrivate`, a page without a
+  /// workspace (an applet, a popup) isn't.
+  public var isInPrivateWorkspace: Bool { workspace?.isPrivate == true }
 
   public var canGoBackToLockedURL: Bool {
     guard locked, let lockedURL, let url else { return false }

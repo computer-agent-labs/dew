@@ -439,17 +439,9 @@ extension AppState: CommandContext {
 
   // MARK: Optional
 
+  /// Through the favicon cache: `data:` URLs (pages that draw their icon), the icons kept on disk, network retries.
   func image(for url: URL) async -> NSImage? {
-    guard ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-    let data: Data?
-    if url.isFileURL {
-      data = try? Data(contentsOf: url)
-    } else {
-      var request = URLRequest(url: url)
-      request.timeoutInterval = 10
-      data = try? await URLSession.shared.data(for: request).0
-    }
-    return data.flatMap { NSImage(data: $0) }
+    await FaviconLoader.shared.image(for: url)
   }
 
   /// While a command modal is up the window (not the page) is first responder and pages ignore mouse moves; afterwards

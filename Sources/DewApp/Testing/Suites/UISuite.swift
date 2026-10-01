@@ -549,6 +549,8 @@ final class UISuites: E2ESuiteProvider {
   private func persistWrite() -> E2ESuite {
     E2ESuite("persist-write", explicitOnly: true) { s in
       s.summary = "Relaunch phase 1: build a tree (workspaces, sub-pages, side page, drag, close), record it, quit."
+      // First: the tree recorded next includes its workspace (and no longer the page it pins as an applet).
+      addFaviconPersistWriteTest(s)
       s.test("shell: build and record the tree, then quit through applicationWillTerminate", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, w) = try await ctx.shell()
         _ = try await ctx.workspace(d, "Persist B", tree: [("b1", []), ("b2", ["b2a"])])
@@ -597,6 +599,8 @@ final class UISuites: E2ESuiteProvider {
   private func persistVerify() -> E2ESuite {
     E2ESuite("persist-verify", explicitOnly: true) { s in
       s.summary = "Relaunch phase 2: the restored tree is identical."
+      // First: nothing has loaded the pages whose icons it checks.
+      addFaviconPersistVerifyTest(s)
       s.test("shell: identical tree after relaunch (ids, order, hierarchy, areas, active pages, current workspace)", requires: [.shellDriver, .foreground]) { ctx in
         let (d, w) = try await ctx.shell()
         let exp = ctx.persistedExpected()

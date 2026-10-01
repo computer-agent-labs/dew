@@ -1,0 +1,247 @@
+import AppKit
+import XCTest
+@testable import DewCore
+
+/// The network for `FaviconLoader` in these tests: every request is answered by `StubNetwork.respond`.
+final class StubNetwork: URLProtocol {
+  enum Answer {
+    case image(Data, status: Int = 200)
+    case page(status: Int)
+    case fail(URLError.Code)
+    /// The image after `seconds` (a slow network).
+    case slow(Data, seconds: TimeInterval)
+  }
+
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var answer: (URL) -> Answer = { _ in .fail(.notConnectedToInternet) }
+  nonisolated(unsafe) private static var requests: [URL] = []
+
+  static func reset(_ answer: @escaping (URL) -> Answer) {
+    lock.withLock {
+      self.answer = answer
+      requests = []
+    }
+  }
+
+  static var requestCount: Int { lock.withLock { requests.count } }
+
+  static func session() -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StubNetwork.self]
+    return URLSession(configuration: config)
+  }
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    let url = request.url!
+    let answer = Self.lock.withLock {
+      Self.requests.append(url)
+      return Self.answer(url)
+    }
+    switch answer {
+    case .image(let data, let status):
+      client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: data)
+      client?.urlProtocolDidFinishLoading(self)
+    case .page(let status):
+      client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data("<html>not found</html>".utf8))
+      client?.urlProtocolDidFinishLoading(self)
+    case .fail(let code):
+      client?.urlProtocol(self, didFailWithError: URLError(code))
+    case .slow(let data, let seconds):
+      Thread.sleep(forTimeInterval: seconds)   // on the loading thread; these tests make one request at a time
+      client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: data)
+      client?.urlProtocolDidFinishLoading(self)
+    }
+  }
+
+  override func stopLoading() {}
+}
+
+@MainActor
+final class FaviconLoaderTests: XCTestCase {
+  private var directory: URL!
+  /// Kept for the length of a test (in the app the loader is the process-wide `shared` one).
+  private var loaders: [FaviconLoader] = []
+  private let favicon = URL(string: "https://app.example.com/favicon.png")!
+
+  override func setUp() async throws {
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent("FaviconLoaderTests-\(UUID().uuidString)", isDirectory: true)
+    StubNetwork.reset { _ in .fail(.notConnectedToInternet) }
+  }
+
+  override func tearDown() async throws {
+    try? FileManager.default.removeItem(at: directory)
+    loaders = []
+  }
+
+  /// A loader as at launch: the profile's disk cache, the stub network, retries 10 ms apart.
+  private func makeLoader(retries: Int = 5) -> FaviconLoader {
+    let loader = FaviconLoader(session: StubNetwork.session())
+    loader.useDiskCache(at: directory)
+    loader.retryDelays = Array(repeating: .milliseconds(10), count: retries)
+    loaders.append(loader)
+    return loader
+  }
+
+  private func waitUntil(_ what: String, timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+      if Date() > deadline { XCTFail("timed out: \(what)"); return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+  }
+
+  private var store: FaviconStore { FaviconStore(directory: directory) }
+  private var storedFile: URL { store.fileURL(for: favicon) }
+  private func dataURL(_ png: Data) -> URL { URL(string: "data:image/png;base64,\(png.base64EncodedString())")! }
+
+  func testDataURLIconsNeedNoNetwork() async throws {
+    let entry = makeLoader().entry(for: dataURL(FaviconTestImages.png(width: 32, height: 32)))
+    try await waitUntil("image") { entry.image != nil }
+    XCTAssertFalse(entry.failed)
+    XCTAssertEqual(StubNetwork.requestCount, 0)
+  }
+
+  func testEngineIconShowsAtTheNextLaunchWithoutTheNetwork() async throws {
+    makeLoader().store(FaviconTestImages.image(red: 0, green: 0.5, blue: 1), for: favicon)
+    try await waitUntil("written") { FileManager.default.fileExists(atPath: storedFile.path) }
+
+    let entry = makeLoader().entry(for: favicon)   // the next launch, offline
+    try await waitUntil("image") { entry.image != nil }
+    XCTAssertLessThan(try XCTUnwrap(FaviconTestImages.red(of: try XCTUnwrap(entry.image))), 30, "the stored blue icon")
+    XCTAssertEqual(StubNetwork.requestCount, 0, "from the disk cache")
+  }
+
+  func testEngineDataURLsAreNotKept() async throws {
+    let loader = makeLoader()
+    for n in 0..<5 {   // Slack's badge: a new data: URL for every unread count
+      loader.store(FaviconTestImages.image(), for: dataURL(FaviconTestImages.png(width: 16 + n, height: 16)))
+    }
+    XCTAssertEqual(loader.memorySummary.entries, 0, "no entries pushed out of the 500 for them")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+  }
+
+  func testIconsAskedForWithoutPersistStayOffDisk() async throws {
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 16, height: 16)) }
+    let loader = makeLoader()
+    let entry = loader.entry(for: favicon)   // persist defaults to false (a private page, or a caller that can't tell)
+    try await waitUntil("image") { entry.image != nil }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+
+    // The same icon asked for by a page that isn't private: written then.
+    _ = loader.entry(for: favicon, persist: true)
+    try await waitUntil("written") { FileManager.default.fileExists(atPath: storedFile.path) }
+  }
+
+  func testNetworkIconsAreKeptOnDisk() async throws {
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 64, height: 64)) }
+    let entry = makeLoader().entry(for: favicon, persist: true)
+    try await waitUntil("image") { entry.image != nil }
+    try await waitUntil("written") { FileManager.default.fileExists(atPath: storedFile.path) }
+
+    StubNetwork.reset { _ in .fail(.notConnectedToInternet) }
+    let next = makeLoader().entry(for: favicon)
+    try await waitUntil("image at the next launch") { next.image != nil }
+    XCTAssertEqual(StubNetwork.requestCount, 0)
+  }
+
+  func testTheEngineIconWinsOverASlowerDownload() async throws {
+    StubNetwork.reset { _ in .slow(FaviconTestImages.png(width: 32, height: 32, red: 1, green: 0, blue: 0), seconds: 0.3) }
+    let loader = makeLoader()
+    let entry = loader.entry(for: favicon, persist: true)   // a red icon on its way
+    try await waitUntil("requested") { StubNetwork.requestCount == 1 }
+    loader.store(FaviconTestImages.image(red: 0, green: 0, blue: 1), for: favicon)   // the page loads: its blue icon
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertLessThan(try XCTUnwrap(entry.image.flatMap(FaviconTestImages.red(of:))), 30, "the engine's icon on screen")
+    XCTAssertLessThan(try XCTUnwrap(store.load(favicon).flatMap { FaviconTestImages.red(of: $0.image) }), 30, "…and on disk")
+  }
+
+  func testOfflineAtLaunchIsRetried() async throws {
+    var failures = 2
+    StubNetwork.reset { _ in
+      // Called on the URL loading thread, one request at a time here (each retry waits for the previous failure).
+      if failures > 0 { failures -= 1; return .fail(.notConnectedToInternet) }
+      return .image(FaviconTestImages.png(width: 32, height: 32))
+    }
+    let entry = makeLoader().entry(for: favicon)
+    try await waitUntil("failed (the fallback shows meanwhile)") { entry.failed }
+    try await waitUntil("image after retries") { entry.image != nil }
+    XCTAssertFalse(entry.failed)
+    XCTAssertEqual(StubNetwork.requestCount, 3)
+  }
+
+  func testMissingIconIsNotRetried() async throws {
+    StubNetwork.reset { _ in .page(status: 404) }
+    let entry = makeLoader().entry(for: favicon)
+    try await waitUntil("failed") { entry.failed }
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(StubNetwork.requestCount, 1)
+    XCTAssertNil(entry.image)
+  }
+
+  func testDeadSitesAndServerErrorsGetTwoMoreTries() async throws {
+    for answer in [StubNetwork.Answer.fail(.cannotFindHost), .page(status: 503)] {
+      StubNetwork.reset { _ in answer }
+      let entry = makeLoader(retries: 5).entry(for: favicon)
+      try await waitUntil("three tries") { StubNetwork.requestCount == 3 }
+      try await Task.sleep(for: .milliseconds(150))
+      XCTAssertEqual(StubNetwork.requestCount, 3, "not the whole ladder: \(answer)")
+      XCTAssertTrue(entry.failed)
+    }
+  }
+
+  func testRetriedWhenTheNetworkChangesAfterTheLastRetry() async throws {
+    let loader = makeLoader(retries: 1)
+    let entry = loader.entry(for: favicon)
+    try await waitUntil("both tries failed") { StubNetwork.requestCount == 2 && entry.failed }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(StubNetwork.requestCount, 2, "no more timed retries")
+
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    loader.networkDidChange()
+    try await waitUntil("image") { entry.image != nil }
+    XCTAssertFalse(entry.failed)
+  }
+
+  func testAFinalFailureEndsTheRetries() async throws {
+    var offline = true
+    StubNetwork.reset { _ in
+      defer { offline = false }
+      return offline ? .fail(.notConnectedToInternet) : .page(status: 404)
+    }
+    let loader = makeLoader()
+    let entry = loader.entry(for: favicon)
+    try await waitUntil("offline, then a 404") { StubNetwork.requestCount == 2 && entry.failed }
+    try await Task.sleep(for: .milliseconds(100))
+    loader.networkDidChange()
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(StubNetwork.requestCount, 2, "a missing icon isn't asked for again when the network changes")
+  }
+
+  func testDiskIconsAreNotDownloadedAgain() async throws {
+    store.save(FaviconTestImages.image(), for: favicon)
+    store.touch(favicon, now: Date().addingTimeInterval(-60 * 86_400))
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let entry = makeLoader().entry(for: favicon, persist: true)
+    try await waitUntil("image") { entry.image != nil }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(StubNetwork.requestCount, 0, "an old icon too: the engine stores it again when its page loads")
+  }
+
+  func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
+    let loader = makeLoader()
+    store.save(FaviconTestImages.image(), for: favicon)
+    let fromDisk = await loader.image(for: favicon)
+    XCTAssertNotNil(fromDisk)
+    let fromData = await loader.image(for: dataURL(FaviconTestImages.png(width: 16, height: 16)))
+    XCTAssertNotNil(fromData)
+    XCTAssertEqual(StubNetwork.requestCount, 0)
+    XCTAssertEqual(loader.memorySummary.entries, 0, "kept by the caller, not here")
+  }
+}

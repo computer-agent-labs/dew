@@ -220,7 +220,7 @@ private struct AppletSiteFavicon: View {
   @Environment(\.faviconLoader) private var loader
 
   var body: some View {
-    if let source = FaviconLoader.faviconURL(forSite: url, size: 128), let image = loader.entry(for: source).image {
+    if let source = FaviconLoader.faviconURL(forSite: url, size: 128), let image = loader.entry(for: source, persist: true).image {
       Image(nsImage: image)
         .resizable()
         .interpolation(.high)

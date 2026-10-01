@@ -113,6 +113,12 @@ final class AppState {
     actions.effects = effects
     runtime.host = effects
     runtime.onVisitRecorded = { [weak self] result, tabID in self?.historyIndex.noteVisit(result, tabID: tabID) }
+    // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
+    FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
+    runtime.onFavicon = { tab, url, image in
+      guard !tab.isInPrivateWorkspace else { return }   // its row uses `liveState.faviconImage`; nothing kept
+      FaviconLoader.shared.store(image, for: url)
+    }
     engine.setUserScripts(PageScripts.all)
   }
 

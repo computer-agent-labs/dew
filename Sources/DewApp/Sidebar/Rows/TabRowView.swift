@@ -473,8 +473,8 @@ struct TabRowIcon: View {
   }
 }
 
-/// `FaviconView`: 15 pt, r3.2; engine favicon first, then the favicon URL; `dew://` pages show the Dew logo in
-/// accent; fallback `app.fill` @10 %.
+/// `FaviconView`: 15 pt, r3.2; engine favicon first, then the favicon URL, then the site's icon from Google's service;
+/// `dew://` pages show the Dew logo in accent; fallback `app.fill` @10 %.
 struct TabFaviconView: View {
   let tab: BrowserTab
   var size: CGFloat = 15
@@ -483,15 +483,24 @@ struct TabFaviconView: View {
   @Environment(\.faviconLoader) private var loader
   @Environment(Palette.self) private var palette
 
-  /// The page's favicon URL, else Google's S2 service for the site.
-  private var faviconSource: URL? {
-    if let f = tab.faviconURL { return f }
-    guard let url = tab.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
-    return FaviconLoader.faviconURL(forSite: url)
+  /// The engine's favicon, else the page's favicon URL's (a `data:` URL, the disk cache, the network: shown at launch
+  /// before the page loads), else Google's S2 service for the site: for a page without
+  /// a favicon URL, or one whose icon failed unless the page is private (that would send its host to Google). Pages of
+  /// private workspaces leave nothing in the disk cache (like their history).
+  private var image: NSImage? {
+    if let image = tab.liveState.faviconImage { return image }
+    let isPrivate = tab.isInPrivateWorkspace
+    if let favicon = tab.faviconURL {
+      let entry = loader.entry(for: favicon, persist: !isPrivate)
+      if let image = entry.image { return image }
+      guard entry.failed, !isPrivate else { return nil }
+    }
+    guard let url = tab.url, ["http", "https"].contains(url.scheme ?? ""), let site = FaviconLoader.faviconURL(forSite: url) else { return nil }
+    return loader.entry(for: site, persist: !isPrivate).image
   }
 
   var body: some View {
-    if let image = tab.liveState.faviconImage ?? faviconSource.flatMap({ loader.entry(for: $0).image }) {
+    if let image {
       Image(nsImage: image)
         .resizable()
         .frame(width: size, height: size)

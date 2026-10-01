@@ -70,6 +70,8 @@ public final class TabRuntime {
   public var contextMenuProviders: [String: PageContextMenuProvider] = [:]
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
+  /// The engine delivered a page's favicon: the image of the URL (the app keeps it for the next launch).
+  public var onFavicon: (@MainActor (BrowserTab, URL, NSImage) -> Void)?
   /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
   public var onScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool, _ tabID: UUID) -> Void)?
   /// A tab's page started loading a new document (main frame).
@@ -451,7 +453,7 @@ public final class TabRuntime {
 
   private func recordHistory(for tab: BrowserTab, state: BrowserState) {
     // An Incognito workspace saves no history ("History won't be saved").
-    guard tab.workspace?.isPrivate != true else { return }
+    guard !tab.isInPrivateWorkspace else { return }
     guard let history, let url = state.url, HistoryStore.shouldRecord(url), lastRecordedURL[tab.id] != url else { return }
     lastRecordedURL[tab.id] = url
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
@@ -493,6 +495,7 @@ public final class TabRuntime {
     guard let tab = tab(for: browser) else { return }
     tab.liveState.faviconImage = image
     tab.liveState.faviconAccentColor = nil
+    if let image, let url = browser.state.faviconURL { onFavicon?(tab, url, image) }
     // The favicon's key colour (low precision) feeds the Magic palette's accent: e.g. the tinted focus-mode frame
     // on a dark page without a theme colour. It was never computed.
     guard let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }

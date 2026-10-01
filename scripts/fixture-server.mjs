@@ -33,6 +33,9 @@
 //   /cookie/set?name=n&value=v&maxAge=s   sets a persistent cookie; /cookie/get → JSON of cookies
 //   /theme?meta=RRGGBB&top=RRGGBB&bg=RRGGBB&title=t  page with theme-color meta and coloured top band
 //   /favicon.svg?color=RRGGBB    SVG favicon;  /favicon.png?color=RRGGBB  16x16 PNG favicon
+//   /favicon/page?mode=drawn|session&color=RRGGBB  page whose icon it draws itself (a data: URL, like Slack's badge) or
+//                                one only its own session can fetch: /favicon/session.png?color=RRGGBB (32x32 PNG,
+//                                403 without the cookie the page sets)
 //   /tab?n=N&color=RRGGBB        tiny page titled "Tab N" (tab stress)
 //   /stress/dom?n=N              server-rendered heavy DOM page (n rows)
 //   /stress/iframes?n=N&cross=1  page with N iframes (alternating cross-origin when cross=1)
@@ -375,6 +378,21 @@ async function route(req, res, url, isAlt) {
   }
   if (p === '/favicon.png' || p === '/favicon.ico') {
     return send(res, 200, solidPNG(16, 16, hex(q.get('color'), '#6b4eff')), {'Content-Type': 'image/png'});
+  }
+  if (p === '/favicon/session.png') {
+    if (!/(?:^|;\s*)favsession=1(?:;|$)/.test(req.headers.cookie || '')) return sendHTML(res, 403, page('Sign in', 'sign in first'));
+    return send(res, 200, solidPNG(32, 32, hex(q.get('color'), '#16a34a')), {'Content-Type': 'image/png'});
+  }
+  if (p === '/favicon/page') {
+    const color = hex(q.get('color'), '#7c3aed');
+    const mode = q.get('mode') === 'session' ? 'session' : 'drawn';
+    const icon = mode === 'session'
+      ? `document.cookie = 'favsession=1; path=/'; link.href = '/favicon/session.png?color=${color.slice(1)}';`
+      : `const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');` +
+        ` g.fillStyle = '${color}'; g.fillRect(0, 0, 32, 32); link.href = c.toDataURL('image/png');`;
+    return sendHTML(res, 200, page(`Favicon ${mode}`, `<p>favicon: ${mode}</p>` +
+      `<script>const link = document.createElement('link'); link.rel = 'icon'; ${icon} document.head.appendChild(link);` +
+      ` F.report('mode', '${mode}'); F.ready();</script>`));
   }
   if (p === '/tab') {
     const n = clampInt(q.get('n'), 0, 0, 1e9);
