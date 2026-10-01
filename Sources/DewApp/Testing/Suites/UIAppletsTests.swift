@@ -89,6 +89,56 @@ extension UISuites {
       ctx.expect(disk.workspaces.allSatisfy { !$0.tabs.contains { $0.id == page.id } }, "no stored page row for an applet")
     }
 
+    // Actions and commands only (no real input), so it doesn't need the app in front.
+    s.test("applets: Unpin puts a pinned subpage back under its parent (the open one still on screen, its collapsed parent opened); with its parent gone, where it was as a page",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      let tree = try await ctx.workspace(d, "Applet subpage", tree: [("a", []), ("b", ["b1", "b2", "b3"]), ("c", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let a = try ctx.unwrap(tree.byName["a"], "a"), b = try ctx.unwrap(tree.byName["b"], "b")
+      let b1 = try ctx.unwrap(tree.byName["b1"], "b1"), b2 = try ctx.unwrap(tree.byName["b2"], "b2"), b3 = try ctx.unwrap(tree.byName["b3"], "b3")
+      try ctx.require(ctx.children(d, tree.ws, of: b) == [b1, b2, b3], "b's subpages as made", ctx.describe(d, tree.ws))
+      @MainActor func page(_ id: String) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: id).flatMap(app.library.tab(withID:)), "page") }
+      let pageB = try page(b), pageB2 = try page(b2)
+
+      // The shown subpage, pinned (the command), then unpinned (the command on the open applet).
+      app.actions.goToTab(pageB2)
+      try await ctx.waitUntil("b2 is shown", timeout: 10) { ctx.isDisplayed(d, w, b2) }
+      let browser = d.e2eBrowser(tabID: b2)
+      env.run(.pinPageAsApplet)
+      try await ctx.waitUntil("b2 is an applet", timeout: 3) { pageB2.isApplet }
+      ctx.expectEqual(ctx.children(d, tree.ws, of: b), [b1, b3], "b2 left b's subpages")
+      ctx.expect(ctx.isDisplayed(d, w, b2), "still on screen, as the open applet")
+      app.actions.toggleCollapse(pageB)
+      env.run(.unpinApplet)
+      try await ctx.waitUntil("b2 is a page again", timeout: 3) { !pageB2.isApplet }
+      ctx.expectEqual(ctx.order(d, tree.ws), tree.order, "back between b1 and b3")
+      ctx.expectEqual(ctx.children(d, tree.ws, of: b), [b1, b2, b3], "a subpage of b again")
+      ctx.expect(!pageB.collapseChildren, "its collapsed parent opened to show it")
+      try await ctx.waitUntil("its row is shown", timeout: 3) { d.e2eSidebarRowFrame(tabID: b2) != nil }
+      ctx.expect(ctx.isDisplayed(d, w, b2), "still on screen, now as the main page")
+      ctx.expect(d.e2eBrowser(tabID: b2) === browser, "the same live page")
+      ctx.checkTree(d, "after unpinning a subpage")
+      await ctx.checkPersisted(d, "after unpinning a subpage")
+
+      // Its parent closed meanwhile (with its other subpages): it goes where the family was, as a page.
+      app.actions.goToTab(try page(a))
+      ctx.expect(app.actions.pinAsApplet(pageB2), "b2 pinned again")
+      await d.e2eCloseTab(id: b)
+      let family: Set = [b, b1, b2, b3]
+      ctx.expectEqual(ctx.order(d, tree.ws), tree.order.filter { !family.contains($0) }, "b closed with b1 and b3")
+      app.actions.unpinApplet(pageB2)
+      try await ctx.waitUntil("b2 is a page again", timeout: 3) { !pageB2.isApplet }
+      ctx.expectEqual(ctx.order(d, tree.ws), tree.order.compactMap { $0 == b ? b2 : family.contains($0) ? nil : $0 }, "where b was")
+      ctx.expect(pageB2.parent == nil, "a top-level page")
+      ctx.checkTree(d, "after unpinning a subpage whose parent is gone")
+      await ctx.checkPersisted(d, "after unpinning a subpage whose parent is gone")
+    }
+
     s.test("applets: a workspace with its own profile has its own set, signed in with its profile; the shared set isn't there",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

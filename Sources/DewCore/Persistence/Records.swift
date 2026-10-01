@@ -228,19 +228,24 @@ public struct AppletRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
   public var faviconURL: String?
   public var lastAccessed: Date?
   public var createdAt: Date
-  /// `AppletOrigin`: the workspace it was pinned from and the page it followed there.
+  /// `AppletOrigin`: the workspace it was pinned from and the page it followed there; a subpage's parent and the subpage
+  /// it followed.
   public var originWorkspaceId: String?
   public var originPreviousTabId: String?
+  public var originParentTabId: String?
+  public var originPreviousSiblingId: String?
   /// A pinned page keeps its lock (and locked URL) for when it's unpinned.
   public var locked: Bool
   public var lockedURL: String?
 
   public init(id: String, scope: String? = nil, sortKey: Double = 0, url: String?, title: String?, overriddenTitle: String? = nil,
               faviconURL: String? = nil, lastAccessed: Date? = nil, createdAt: Date, originWorkspaceId: String? = nil,
-              originPreviousTabId: String? = nil, locked: Bool = false, lockedURL: String? = nil) {
+              originPreviousTabId: String? = nil, originParentTabId: String? = nil, originPreviousSiblingId: String? = nil,
+              locked: Bool = false, lockedURL: String? = nil) {
     self.id = id; self.scope = scope; self.sortKey = sortKey; self.url = url; self.title = title; self.overriddenTitle = overriddenTitle
     self.faviconURL = faviconURL; self.lastAccessed = lastAccessed; self.createdAt = createdAt
     self.originWorkspaceId = originWorkspaceId; self.originPreviousTabId = originPreviousTabId
+    self.originParentTabId = originParentTabId; self.originPreviousSiblingId = originPreviousSiblingId
     self.locked = locked; self.lockedURL = lockedURL
   }
 }

@@ -163,6 +163,170 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Back in W")
   }
 
+  private func order(_ workspace: Workspace? = nil) -> [String] {
+    (workspace ?? ws).tabs.map { ($0.parent == nil ? "" : "↳") + ($0.title ?? "") }
+  }
+
+  func testUnpinningASubpagePutsItBackUnderItsParent() {
+    let a = tab("a"), b = tab("b")
+    let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b), b3 = tab("b3", parent: b)
+    let c = tab("c")
+
+    XCTAssertTrue(actions.pinAsApplet(b2))
+    XCTAssertEqual(b2.appletOrigin, AppletOrigin(workspaceID: ws.id, previousTabID: a.id, parentTabID: b.id, previousSiblingID: b1.id))
+    XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b3", "c"])
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "↳b3", "c"], "a subpage again, after the subpage it followed")
+    XCTAssertTrue(b2.parent === b)
+
+    XCTAssertTrue(actions.pinAsApplet(b1))
+    actions.unpinApplet(b1)
+    XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "↳b3", "c"], "it was the first")
+
+    XCTAssertTrue(actions.pinAsApplet(b3))
+    actions.unpinApplet(b3)
+    XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "↳b3", "c"], "it was the last")
+
+    XCTAssertTrue(actions.pinAsApplet(b2))
+    actions.moveTab(b, relativeTo: c, isAbove: false)
+    XCTAssertEqual(order(), ["a", "c", "b", "↳b1", "↳b3"])
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "c", "b", "↳b1", "↳b2", "↳b3"], "its parent moved: it follows it")
+
+    XCTAssertTrue(actions.pinAsApplet(b2))
+    actions.removeTab(b1)
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "c", "b", "↳b3", "↳b2"], "the subpage it followed is gone: the last")
+  }
+
+  func testUnpinningTheOpenSubpageShowsItUnderItsParent() {
+    let a = tab("a")
+    let a1 = tab("a1", parent: a)
+    tab("a2", parent: a)
+    tab("b")
+    actions.goToTab(a1)
+    XCTAssertTrue(actions.pinAsApplet(a1))
+    XCTAssertTrue(library.activeApplet === a1)
+    actions.toggleCollapse(a)
+    XCTAssertTrue(a.collapseChildren)
+    actions.unpinApplet(a1)
+    XCTAssertEqual(order(), ["a", "↳a1", "↳a2", "b"])
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(ws.primaryTab === a1, "still on screen, now as the main page")
+    XCTAssertTrue(a1.isActiveInTabList)
+    XCTAssertFalse(a.collapseChildren, "its collapsed parent opens to show it")
+  }
+
+  func testUnpinningASubpageWhoseParentBecameASubpageGoesUnderTheNewParent() {
+    let a = tab("a"), b = tab("b")
+    let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b)
+    tab("c")
+    XCTAssertTrue(actions.pinAsApplet(b1))
+    actions.makeSubtab(b)   // b and its subpages go under a (one level of subpages)
+    XCTAssertEqual(order(), ["a", "↳b", "↳b2", "c"])
+    actions.unpinApplet(b1)
+    XCTAssertEqual(order(), ["a", "↳b", "↳b1", "↳b2", "c"], "right after its old parent, where it was")
+    XCTAssertTrue(b1.parent === a)
+
+    XCTAssertTrue(actions.pinAsApplet(b2))
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "↳b", "↳b1", "↳b2", "c"])
+    XCTAssertTrue(b2.parent === a)
+  }
+
+  func testUnpinningASubpageWhoseParentBecameASubpageAndWhosePreviousSubpageIsGoneGoesAfterItsOldParent() {
+    let a = tab("a")
+    tab("a1", parent: a)
+    let b = tab("b")
+    let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b)
+    tab("b3", parent: b)
+    tab("c")
+    XCTAssertTrue(actions.pinAsApplet(b2))   // follows b1
+    actions.removeTab(b1)
+    actions.makeSubtab(b)                   // b and b3 go under a
+    XCTAssertEqual(order(), ["a", "↳a1", "↳b", "↳b3", "c"])
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "↳a1", "↳b", "↳b2", "↳b3", "c"], "with its old family, not after all of a's subpages")
+  }
+
+  func testUnpinningASubpageOfASidePageGoesBackToTheSideList() {
+    let a = tab("a"), s = tab("s")
+    let s1 = tab("s1", parent: s)
+    actions.goToTab(a)
+    actions.toggleTabInSideView(s)
+    XCTAssertTrue(s1.displayInSideView, "the subpage went with it")
+    XCTAssertTrue(actions.pinAsApplet(s1))
+    XCTAssertFalse(s1.displayInSideView)
+    actions.unpinApplet(s1)
+    XCTAssertTrue(s1.parent === s)
+    XCTAssertTrue(s1.displayInSideView, "in its parent's list")
+    XCTAssertEqual(ws.secondaryTabs, [s, s1])
+    XCTAssertTrue(ws.primaryTab === a, "a side page never becomes the main page")
+
+    // Open when unpinned: it shows in the right panel.
+    actions.goToTab(a)
+    XCTAssertTrue(actions.pinAsApplet(s1))
+    actions.goToApplet(s1)
+    actions.unpinApplet(s1)
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(ws.secondaryTab === s1)
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+  }
+
+  func testUnpinningASubpageWhoseParentMovedToAnotherWorkspaceGoesThere() {
+    tab("a")
+    let b = tab("b")
+    let b1 = tab("b1", parent: b)
+    tab("b2", parent: b)
+    tab("o", in: other)
+    XCTAssertTrue(actions.pinAsApplet(b1))
+    actions.moveTab(b, to: other)
+    actions.unpinApplet(b1)
+    XCTAssertTrue(b1.workspace === other)
+    XCTAssertEqual(order(other), ["o", "b", "↳b1", "↳b2"])
+    XCTAssertEqual(effects.toasts.last?.title, "Back in O")
+  }
+
+  func testUnpinningASubpageWhoseParentIsGoneLeavesItWhereItWasAsAPage() {
+    tab("a")
+    let b = tab("b")
+    let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b)
+    tab("c")
+
+    // Its parent was pinned too (its other subpages outdented in place): after the subpage it followed.
+    XCTAssertTrue(actions.pinAsApplet(b2))
+    XCTAssertTrue(actions.pinAsApplet(b))
+    XCTAssertEqual(order(), ["a", "b1", "c"])
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "b1", "b2", "c"])
+    XCTAssertNil(b2.parent)
+    actions.unpinApplet(b)
+    actions.makeSubtab(b1)
+    actions.makeSubtab(b2)
+    XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "c"])
+
+    // Its parent was closed (with its other subpages): where the family was.
+    XCTAssertTrue(actions.pinAsApplet(b2))
+    actions.removeTab(b)
+    XCTAssertEqual(order(), ["a", "c"])
+    actions.unpinApplet(b2)
+    XCTAssertEqual(order(), ["a", "b2", "c"])
+    XCTAssertNil(b2.parent)
+
+    // The family was first.
+    let d = tab("d")
+    let d1 = tab("d1", parent: d)
+    actions.moveTab(d, to: 0)
+    actions.moveTab(d1, to: 1)
+    XCTAssertEqual(order(), ["d", "↳d1", "a", "b2", "c"])
+    XCTAssertTrue(actions.pinAsApplet(d1))
+    actions.removeTab(d)
+    actions.unpinApplet(d1)
+    XCTAssertEqual(order(), ["d1", "a", "b2", "c"])
+  }
+
   func testUnpinningAPinnedPageFromItsWorkspaceRestoresItsPlace() {
     let a = tab("a"), b = tab("b")
     tab("c")
@@ -316,6 +480,27 @@ final class AppletPersistenceTests: XCTestCase {
     XCTAssertEqual(loaded.workspaces.first?.tabs.map(\.title), ["A", "B"], "back where it was")
     let stored = try await db.writer.read { db in try AppletRecord.fetchCount(db) }
     XCTAssertEqual(stored, 0)
+  }
+
+  func testAPinnedSubpageGoesBackUnderItsParentAfterARelaunch() async throws {
+    let (store, library, db, actions) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    let a = Fixture.tab("https://a.com", title: "A", in: ws)
+    let a1 = Fixture.tab("https://a1.com", title: "A1", in: ws, parent: a)
+    let a2 = Fixture.tab("https://a2.com", title: "A2", in: ws, parent: a)
+    Fixture.tab("https://b.com", title: "B", in: ws)
+    XCTAssertTrue(actions.pinAsApplet(a2))
+    store.flushSynchronously()
+
+    let loaded = try SessionStore.loadLibrary(from: db)
+    let applet = try XCTUnwrap(loaded.applets(in: .shared).first)
+    XCTAssertEqual(applet.appletOrigin, AppletOrigin(workspaceID: ws.id, previousTabID: nil, parentTabID: a.id, previousSiblingID: a1.id))
+    let loadedWorkspace = try XCTUnwrap(loaded.workspaces.first)
+    loaded.currentWorkspace = loadedWorkspace
+    let relaunched = BrowserActions(library: loaded, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-db-\(UUID())")!))
+    relaunched.unpinApplet(applet)
+    XCTAssertEqual(loadedWorkspace.tabs.map { ($0.parent == nil ? "" : "↳") + ($0.title ?? "") }, ["A", "↳A1", "↳A2", "B"])
   }
 
   func testAnAppletAlsoStoredAsAPageStaysAPage() async throws {

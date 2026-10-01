@@ -31,15 +31,23 @@ public enum AppletScope: Hashable, Sendable {
   }
 }
 
-/// Where a pinned page was in its workspace, so unpinning puts it back there (2026-09-30).
+/// Where a pinned page was in its workspace, so unpinning puts it back there (2026-09-30); a subpage goes back
+/// under its parent (2026-10-01).
 public struct AppletOrigin: Hashable, Sendable {
   public var workspaceID: UUID
-  /// The top-level page it followed (nil: it was first).
+  /// The top-level page before it, or before its parent for a subpage (nil: it, or its parent, was first). A subpage
+  /// pinned before 2026-10-01 has its parent here.
   public var previousTabID: UUID?
+  /// The page it was a subpage of (nil: a top-level page).
+  public var parentTabID: UUID?
+  /// A subpage: the subpage of the same parent it followed (nil: it was the first).
+  public var previousSiblingID: UUID?
 
-  public init(workspaceID: UUID, previousTabID: UUID?) {
+  public init(workspaceID: UUID, previousTabID: UUID?, parentTabID: UUID? = nil, previousSiblingID: UUID? = nil) {
     self.workspaceID = workspaceID
     self.previousTabID = previousTabID
+    self.parentTabID = parentTabID
+    self.previousSiblingID = previousSiblingID
   }
 }
 

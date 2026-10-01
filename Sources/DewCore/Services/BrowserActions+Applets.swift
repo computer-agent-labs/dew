@@ -54,8 +54,12 @@ extension BrowserActions {
           let position = workspace.tabs.firstIndex(of: tab) else { return false }
     let isCurrent = workspace === library.currentWorkspace
     let wasShown = isCurrent && library.activeApplet == nil && !tab.displayInSideView && workspace.primaryTab === tab
+    let parent = tab.parent
+    let familyPosition = parent.flatMap { workspace.tabs.firstIndex(of: $0) } ?? position
     let origin = AppletOrigin(workspaceID: workspace.id,
-                              previousTabID: workspace.tabs[..<position].last { $0.parent == nil && $0 !== tab }?.id)
+                              previousTabID: workspace.tabs[..<familyPosition].last { $0.parent == nil }?.id,
+                              parentTabID: parent?.id,
+                              previousSiblingID: parent.flatMap { p in workspace.tabs[..<position].last { $0.parent === p }?.id })
     let side = tab.displayInSideView
     if tab === (side ? workspace.secondaryTab : workspace.primaryTab) {
       let list = (side ? workspace.secondaryTabs : workspace.primaryTabs).filter { !$0.liveState.pendingDeletion }
@@ -86,10 +90,13 @@ extension BrowserActions {
     return true
   }
 
-  /// Unpins an applet. A pinned page goes back where it was (its workspace, after the page it followed), while that
-  /// workspace still exists with the same set; otherwise, and for an applet that was never a page, it goes to the bottom
-  /// of `fallback` (default: the current workspace). It keeps its live page; an applet on screen stays on screen when it
-  /// lands in the current workspace.
+  /// Unpins an applet. A pinned subpage goes back under its parent while that is still a page of a workspace with the
+  /// same set (wherever it is now, in its main or side list), after the subpage it followed: first if it was the first
+  /// (right after its old parent if that has become a subpage since), last if that subpage is gone (2026-10-01).
+  /// Otherwise a pinned page goes back where it was as a top-level page (its workspace, after the page it followed: a
+  /// subpage after the subpage it followed, else where its family was), while that workspace still exists with the same
+  /// set; otherwise, and for an applet that was never a page, it goes to the bottom of `fallback` (default: the current
+  /// workspace). It keeps its live page; an applet on screen stays on screen when it lands in the current workspace.
   public func unpinApplet(_ tab: BrowserTab, otherwise fallback: Workspace? = nil) {
     guard tab.isApplet, let scope = tab.appletScope else { return }
     func eligible(_ ws: Workspace?) -> Workspace? {
@@ -97,37 +104,64 @@ extension BrowserActions {
       return ws
     }
     let origin = tab.appletOrigin
+    let parent = origin.flatMap { returningParent(for: $0, in: eligible) }
     let originWorkspace = eligible(origin.flatMap { library.workspace(withID: $0.workspaceID) })
-    guard let destination = originWorkspace ?? eligible(fallback ?? library.currentWorkspace) ?? eligible(library.currentWorkspace) else { return }
+    guard let destination = parent?.workspace ?? originWorkspace ?? eligible(fallback ?? library.currentWorkspace)
+            ?? eligible(library.currentWorkspace) else { return }
+    // The page it goes after (and after that page's subpages, for a top-level page); else first or the bottom.
+    var below: BrowserTab?
     var index = destination.tabs.count
-    if let origin, destination === originWorkspace {
-      if let previousID = origin.previousTabID {
-        if let previous = destination.tabs.firstIndex(where: { $0.id == previousID }) {
-          // After the page it followed and any subpages after it (its own, or its siblings' if it became one since).
-          var end = previous + 1
-          while end < destination.tabs.count, destination.tabs[end].parent != nil { end += 1 }
-          index = end
-        }
-      } else {
-        index = 0
+    if let origin, let parent {
+      let family = destination.tabs.filter { $0.parent === parent }
+      below = family.first { $0.id == origin.previousSiblingID }
+      if below == nil, origin.previousSiblingID == nil || origin.parentTabID != parent.id {
+        below = ([parent] + family).first { $0.id == origin.parentTabID }
       }
+    } else if let origin, destination === originWorkspace {
+      below = [origin.previousSiblingID, origin.previousTabID].lazy.compactMap { id in destination.tabs.first { $0.id == id } }.first
+      if below == nil && origin.previousTabID == nil { index = 0 }
     }
     let wasActive = library.activeApplet === tab
     library.removeApplet(tab)
     tab.appletOrigin = nil
+    if let parent {
+      tab.displayInSideView = parent.displayInSideView
+      tab.parent = parent
+    }
+    if parent != nil || below != nil {
+      index = CreateTabUseCase.insertionIndex(for: tab, in: destination, belowTab: below, createLastTab: false, orderedLockedTabList: false)
+    }
     destination.insertIntoTabs(tab, at: index)
     if tab.locked { reorderForLockedList(tab) }
     let isCurrent = destination === library.currentWorkspace
     if wasActive && isCurrent {
-      destination.liveState.focusedOn = .primary
-      setPrimary(tab, in: destination)
+      if let parent, parent.collapseChildren { parent.collapseChildren = false }
+      if tab.displayInSideView {
+        destination.liveState.focusedOn = .secondary
+        setSecondary(tab, in: destination)
+        fx.setSplitScreen(open: true)
+      } else {
+        destination.liveState.focusedOn = .primary
+        setPrimary(tab, in: destination)
+      }
     } else {
-      if destination.primaryTab == nil { destination.primaryTab = tab }
+      if !tab.displayInSideView && destination.primaryTab == nil { destination.primaryTab = tab }
       if wasActive, let page = library.currentWorkspace?.activeTab { fx.didActivate(page) }
     }
     if !isCurrent {
       fx.present(toast: .init(title: "Back in \(destination.titleWithIcon())", icon: "pin.slash", primary: true, showsUndo: false))
     }
+  }
+
+  /// The page a pinned subpage goes back under: its parent, or the parent's parent if the parent has become a subpage
+  /// since (one level of subpages; its subpages went there too), while that is a page of a workspace `eligible` accepts
+  /// that can have subpages (not shared). Nil once the parent is gone, pinned, or one of those.
+  private func returningParent(for origin: AppletOrigin, in eligible: (Workspace?) -> Workspace?) -> BrowserTab? {
+    guard let id = origin.parentTabID, let parent = library.tab(withID: id) else { return nil }
+    let root = parent.parent ?? parent
+    guard eligible(root.workspace) != nil, !root.isApplet,
+          !root.liveState.pendingDeletion else { return nil }
+    return root
   }
 
   /// Shows an applet in the main pane (the workspace's main page stays where it is, pseudo-active). From a workspace that

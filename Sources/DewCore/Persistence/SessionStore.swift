@@ -221,7 +221,9 @@ public final class SessionStore {
     AppletRecord(id: tab.id.uuidString, scope: scope.storageKey, sortKey: tab.sortKey, url: tab.url?.absoluteString, title: tab.title,
                  overriddenTitle: tab.overriddenTitle, faviconURL: tab.faviconURL?.absoluteString, lastAccessed: tab.lastAccessed,
                  createdAt: tab.createdAt, originWorkspaceId: tab.appletOrigin?.workspaceID.uuidString,
-                 originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString, locked: tab.locked,
+                 originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString,
+                 originParentTabId: tab.appletOrigin?.parentTabID?.uuidString,
+                 originPreviousSiblingId: tab.appletOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
                  lockedURL: tab.lockedURL?.absoluteString)
   }
 
@@ -417,7 +419,9 @@ public final class SessionStore {
     tab.lockedURL = r.lockedURL.flatMap(URL.init(string:))
     tab.sortKey = r.sortKey
     if let workspace = r.originWorkspaceId.flatMap(UUID.init(uuidString:)) {
-      tab.appletOrigin = AppletOrigin(workspaceID: workspace, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)))
+      tab.appletOrigin = AppletOrigin(workspaceID: workspace, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),
+                                      parentTabID: r.originParentTabId.flatMap(UUID.init(uuidString:)),
+                                      previousSiblingID: r.originPreviousSiblingId.flatMap(UUID.init(uuidString:)))
     }
     return tab
   }
