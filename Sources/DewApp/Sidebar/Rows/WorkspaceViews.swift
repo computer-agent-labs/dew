@@ -138,9 +138,11 @@ struct WorkspaceTitleView: View {
       }
       .frame(height: Metrics.sidebarFooterHeight - 8)
     }
+    // The hover chip starts on the page pills' edge and the title's first letter on the page favicons'
+    // (2026-10-01): the text's 1 pt side bearing short of `tabContentInset`.
     .buttonStyle(.standard(color: .primary.opacity(editing != nil ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
                            pressedColor: .primary.opacity(0.05), radius: 8, scaleAmount: nil, scaleStyle: .content,
-                           horizontalPadding: 6, verticalPadding: 4, clipsLabel: false))
+                           horizontalPadding: Metrics.tabContentInset - 1, verticalPadding: 4, clipsLabel: false))
     // Above the footer, arrow pointing down at the title. `.trailing` put the
     // popover beside the window's bottom edge: AppKit pushed it up and the arrow slid into its rounded corner.
     .popover(isPresented: Binding(get: { editing != nil }, set: { shown in

@@ -2,7 +2,9 @@ import DewCore
 import SwiftUI
 
 /// Applets (request and design pick "Tiles", 2026-09-30): up to six pinned pages above the first page, in a
-/// 3-column grid of favicon tiles in the page-row language (10 pt corners, the open one in the selection tint).
+/// 3-column grid of favicon tiles in the page-row language (10 pt corners, the open one in the selection tint): the outer
+/// tiles on a selected page's edges, the tiles as wide as they'd be inset to the page favicons' edge, the rest of the
+/// width shared equally between them (2026-10-01).
 /// With no applet, one dashed "Add applets +" box; then one dashed "+" place after the last applet, in the first row only
 /// (it opens the applet picker): from three applets on, pages are pinned by dragging or from the page menu
 /// (2026-09-30). While a page that can be pinned is dragged, the next free place shows as a dashed drop slot; with the
@@ -14,7 +16,10 @@ struct AppletsSectionView: View {
   @Environment(AppState.self) private var app
 
   static let tileHeight: CGFloat = 42
+  /// Between the rows.
   static let spacing: CGFloat = 6
+  /// Between the columns: `spacing` plus the favicons' inset at both ends of the row, shared by its gaps (16 pt).
+  static let columnSpacing: CGFloat = spacing + 2 * Metrics.tabContentInset / CGFloat(columns - 1)
   static let columns = 3
 
   var body: some View {
@@ -34,7 +39,7 @@ struct AppletsSectionView: View {
         let showPlus = !dragging && applets.count < Self.columns
         let showDropSlot = dragging && freeInRows > 0
         let blanks = freeInRows - (showPlus || showDropSlot ? 1 : 0)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: Self.columns), spacing: Self.spacing) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.columnSpacing), count: Self.columns), spacing: Self.spacing) {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
             AppletTile(tab: tab, workspace: workspace)
               .e2eFrame("applets.tile.\(index)")

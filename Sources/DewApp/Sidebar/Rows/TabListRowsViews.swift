@@ -59,7 +59,7 @@ struct TabListDividerView: View {
       .colorMultiply(color)
       .animationWrapper(.interactiveSpring(), value: isFocused)
     }
-    .padding(.horizontal, 10)
+    .padding(.horizontal, Metrics.tabContentInset)
     .padding(.top, 8)
     .padding(.bottom, 2)
     .frame(height: 34)
@@ -125,7 +125,7 @@ struct CreatePageButtonView: View {
               .foregroundColor(.secondary)
             Spacer()
           }
-          .padding(.leading, 10)
+          .padding(.leading, Metrics.tabContentInset)
           .frame(height: Metrics.tabPillHeight)
           .contentShape(Rectangle())
           .opacity(hovering ? 1 : 0.4)

@@ -23,7 +23,13 @@ struct SidebarView: View {
     .padding(.leading, 8)
     .padding(.top, 1)
     .onHover { app.layout.hoveringLeftPanel = $0 }
-    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { app.sidebar.frameInWindow = $0 }
+    // The applets reach 1 pt above the frame (centred on the first workspace tile): the pointer on them is in the sidebar.
+    .onGeometryChange(for: CGRect.self, of: { g in
+      var frame = g.frame(in: .global)
+      frame.origin.y -= 2
+      frame.size.height += 2
+      return frame
+    }) { app.sidebar.frameInWindow = $0 }
     .onDisappear {
       app.sidebar.frameInWindow = nil
     }
@@ -37,9 +43,11 @@ struct TabColumnView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
       if app.actions.showsApplets(in: workspace) {
-        // Top at the first page's pill (rows have 2 pt above it); 8 pt down to the list (+ its 2 pt).
+        // Centred on the first workspace tile (2026-10-01): both columns start level and an applet is taller than
+        // a workspace tile (42 vs 38 pt), so the applets start 2 pt above the tile's top (1 pt above this view's frame,
+        // see `SidebarView`). 8 pt down to the list (+ its 2 pt).
         AppletsSectionView(workspace: workspace)
-          .padding(.top, 2)
+          .padding(.top, (Metrics.workspaceTileSize - AppletsSectionView.tileHeight) / 2)
           .padding(.bottom, 3)
       }
       TabListTable(workspace: workspace)
