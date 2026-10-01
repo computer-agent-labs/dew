@@ -140,6 +140,9 @@ struct WorkspaceTileButton: View {
         })
     }
     .buttonStyle(BouncyButtonStyle.workspace)
+    // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
+    // page, clears the badge).
+    .pointerStyle(.link)
     .padding(3)
     .modifier(OptionalHelp(text: tooltip))
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
@@ -187,6 +190,7 @@ struct NewWorkspaceButton: View {
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
     }
     .buttonStyle(BouncyButtonStyle.workspace)
+    .pointerStyle(.link)
     .padding(3)
     .help("New workspace ⌘N")
     .background(GeometryReader { g in

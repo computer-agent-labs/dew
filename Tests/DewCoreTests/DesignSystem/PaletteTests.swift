@@ -199,7 +199,8 @@ final class PaletteTests: XCTestCase {
   // MARK: Liquid Glass frame
 
   /// On the solid frame, views drawn on it paint the frame colour and highlight with it a step lighter / darker; on the
-  /// glass frame they leave the glass clear and highlight with a translucent white, whatever the page's colour.
+  /// glass frame they leave the glass clear and highlight with a translucent black in a light window and a translucent
+  /// white in a dark one, whatever the page's colour.
   func testFrameFillAndHighlightFollowTheGlassFrame() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
@@ -210,10 +211,54 @@ final class PaletteTests: XCTestCase {
     palette.glassFrame = true
     XCTAssertEqual(palette.frameFill, .clear)
     let light = palette.frameHighlight.rgba(for: Appearances.light), dark = palette.frameHighlight.rgba(for: Appearances.dark)
-    XCTAssertEqual(light.a, 0.5, accuracy: 0.01)
+    XCTAssertEqual(light.a, 0.08, accuracy: 0.01)
     XCTAssertEqual(dark.a, 0.1, accuracy: 0.01)
-    assertHex(light, "FFFFFF")
+    assertHex(light, "000000")
     assertHex(dark, "FFFFFF")
+  }
+
+  /// The glass chip changes the frame's lightness at least as much as the step on the solid frame
+  /// (`highlighted(.low)`, a step in HSLuv lightness): on the static theme in either appearance and on Magic frames
+  /// from page colours of every lightness (snapped to dark or light ones, `roundedToHPLuv`), each over a white and a
+  /// black desktop. The white chip it replaced changed a light window's near-white glass by under half a point
+  /// (hovering a workspace showed nothing).
+  func testGlassHighlightIsVisibleOnTheFrame() {
+    func over(_ top: RGBA, _ bottom: RGBA) -> RGBA {
+      RGBA(r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a),
+           b: top.b * top.a + bottom.b * (1 - top.a))
+    }
+    func change(_ a: RGBA, _ b: RGBA) -> Double { abs(a.hsluv.lightness - b.hsluv.lightness) }
+    func check(_ palette: Palette, dark: Bool, _ name: String) {
+      let appearance = dark ? Appearances.dark : Appearances.light
+      let theme = palette.background.rgba(for: appearance)
+      let solidStep = change(palette.background.highlighted(.low).rgba(for: appearance), theme)
+      var tint = theme
+      tint.a = Palette.glassFillOpacity(dark: dark)
+      for desktop in [RGBA(r: 1, g: 1, b: 1), RGBA(r: 0, g: 0, b: 0)] {
+        let frame = over(tint, desktop)
+        let hovered = over(palette.frameHighlight.rgba(for: appearance), frame)
+        XCTAssertGreaterThanOrEqual(change(hovered, frame), solidStep,
+                                    "\(name) (\(theme.hex)), \(dark ? "dark" : "light") window, \(desktop.hex) desktop: the chip moves the frame by at least a solid step")
+      }
+    }
+
+    let palette = Palette(setting: .system)
+    palette.glassFrame = true
+    check(palette, dark: false, "static theme")
+    check(palette, dark: true, "static theme")
+
+    let magic = Palette(setting: .magic)
+    magic.glassFrame = true
+    var windows: Set<ColorScheme> = []
+    for saturation in [40.0, 80.0] {
+      for lightness in stride(from: 5.0, through: 95.0, by: 5.0) {
+        magic.apply(page: PageColors(themeColor: RGBA(hsluv: HSLuvColor(hue: 250, saturation: saturation, lightness: lightness))))
+        guard let scheme = magic.preferredColorScheme else { continue }
+        windows.insert(scheme)
+        check(magic, dark: scheme == .dark, "Magic page colour, saturation \(Int(saturation)), lightness \(Int(lightness))")
+      }
+    }
+    XCTAssertEqual(windows, [.light, .dark], "Magic frames in both kinds of window")
   }
 
   /// The frame colour fills 85 % of the glass in a dark window and 65 % in a light one (the views pass the appearance

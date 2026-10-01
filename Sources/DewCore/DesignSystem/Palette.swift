@@ -202,10 +202,14 @@ public final class Palette {
   public var frameFill: Color { glassFrame ? .clear : background }
 
   /// Hover / pseudo-selection chip on the frame (workspace tiles, rows): `background.highlighted(.low)`, or on glass a
-  /// translucent white that brightens the glass under it in either appearance.
+  /// translucent black that darkens a light window's glass and a translucent white that brightens a dark one's. The
+  /// appearance follows the frame's lightness (Magic's frames are snapped to dark or light ones, `roundedToHPLuv`), so
+  /// the chip always contrasts with the theme's part of the glass; over any desktop it changes the lightness by at
+  /// least the `highlighted(.low)` step. A white chip on light glass (it was 50 %) was invisible over a
+  /// near-white frame.
   public var frameHighlight: Color { glassFrame ? Self.glassHighlight : background.highlighted(.low) }
 
-  private static let glassHighlight = Color.dynamic(light: Color.white.opacity(0.5), dark: Color.white.opacity(0.1))
+  private static let glassHighlight = Color.dynamic(light: Color.black.opacity(0.08), dark: Color.white.opacity(0.1))
 
   // MARK: Outputs
 
