@@ -17,7 +17,7 @@ public final class Preferences {
   public var enableAnimations: Bool { didSet { defaults.set(enableAnimations, forKey: Keys.enableAnimations) } }
   /// Locked tabs are kept ahead of unlocked ones within each sibling group (default off).
   public var orderedLockedTabList: Bool { didSet { defaults.set(orderedLockedTabList, forKey: Keys.orderedLockedTabList) } }
-  /// Unloaded tabs render desaturated favicons (default on).
+  /// "Only Color Loaded Page Icons" (Advanced): unloaded tabs render faded, desaturated favicons (default on).
   public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
   public var enableAutomaticPageSuspension: Bool { didSet { defaults.set(enableAutomaticPageSuspension, forKey: Keys.enableAutomaticPageSuspension) } }
   /// Title bar shows the URL instead of the page title.

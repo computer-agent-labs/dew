@@ -34,26 +34,21 @@ extension UISuites {
       try await ctx.waitUntil("the fixture page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
       let browser = try ctx.unwrap(app.runtime.browser(for: tab), "page browser")
 
-      // Open Preferences › Advanced and click the "Preview URL" switch.
-      env.modals.present(.accountPreferences(.advanced))
-      @MainActor func clickToggle(_ title: String) async throws {
-        let f = try await ctx.visibleControl("preferences.toggle.\(title)", in: w, "\(title) switch", scrollingIn: "preferences.advanced.list")
-        await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
-      }
-      try await clickToggle("Preview URL")
+      // Open Settings › Pages & Links and click "Show a link's address on hover" (its switch's id is "Preview URL").
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      try await ctx.clickSettingsSwitch("Preview URL", on: "pagesAndLinks", in: w)
       try await ctx.waitUntil("Preview URL on", timeout: 2) { app.preferences.showLinksOnHover }
       ctx.capture(w, "preferences-pages-and-links")
 
-      // "Always show top bar" off: the top bar floats (auto-hides).
-      try await clickToggle("Always show top bar")
+      // Settings › General › "Always show the top bar" off: the top bar floats (auto-hides).
+      env.modals.present(.accountPreferences(.general))
+      try await ctx.clickSettingsSwitch("Always show the top bar", on: "general", in: w)
       try await ctx.waitUntil("top bar auto-hides", timeout: 2) { app.preferences.enableAutoHideTopBar && app.layout.autoHideTopBar }
-      try await clickToggle("Always show top bar")
+      try await ctx.clickSettingsSwitch("Always show the top bar", on: "general", in: w)
       try await ctx.waitUntil("top bar always shown again", timeout: 2) { !app.layout.autoHideTopBar }
 
       // Close with the red button, hover a link: the pill names where it goes.
-      let close = try await ctx.visibleControl("preferences.close", in: w, "close button")
-      await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
-      try await ctx.waitUntil("Preferences closed", timeout: 2) { env.modals.modal == nil }
+      try await ctx.closePreferences(env, in: w)
       let center = try await browser.evaluateJavaScript(
         "(() => { const r = document.getElementById('to-b').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
       let json = try ctx.unwrap(center.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Double] }, "link center")
@@ -96,10 +91,8 @@ extension UISuites {
         env.modals.dismiss()
         app.setBoolPreference(.allowThirdPartyCookies, saved)
       }
-      env.modals.present(.accountPreferences(.advanced))
-      let f = try await ctx.visibleControl("preferences.toggle.Third-party cookies", in: w, "Third-party cookies switch",
-                                           scrollingIn: "preferences.advanced.list")
-      await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      try await ctx.clickSettingsSwitch("Third-party cookies", on: "websites", in: w)
       try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowThirdPartyCookies != saved }
       try await ctx.waitUntil("\"Preferences changed\" shows", timeout: 2) {
         if case .modalAlert(let content, _) = env.modals.modal { return content.title == "Preferences changed" }
@@ -112,5 +105,87 @@ extension UISuites {
         return false
       }
     }
+
+    // Fade icons of unloaded pages (2026-10-01).
+    s.test("settings: Fade icons of unloaded pages fades an unloaded page's icon; off, it shows in colour",
+           requires: shell.union([.captures, .realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.onlyColorLoadedTabIcons
+      defer {
+        env.modals.dismiss()
+        app.setBoolPreference(.onlyColorLoadedTabIcons, saved)
+      }
+      app.setBoolPreference(.onlyColorLoadedTabIcons, true)
+
+      // A page whose icon is a green square, unloaded once it has its icon; another page is the current one.
+      let green = E2ECapture.Pixel(hex: "16a34a")
+      let t = try await ctx.workspace(d, "Prefs icons", tree: [("icon", []), ("other", [])],
+                                      urls: [try ctx.fixture("/favicon/page", ["mode": "drawn", "color": "16a34a"]), try ctx.fixture("/nav/a.html")])
+      let page = try ctx.unwrap(UUID(uuidString: t["icon"]).flatMap(app.library.tab(withID:)), "icon page")
+      let other = try ctx.unwrap(UUID(uuidString: t["other"]).flatMap(app.library.tab(withID:)), "other page")
+      app.actions.goToTab(page)
+      try await ctx.waitUntil("the page drew its icon", timeout: 10) { page.liveState.faviconImage != nil && page.faviconURL?.scheme == "data" }
+      app.actions.goToTab(other)
+      try await ctx.waitUntil("the other page is current and loaded", timeout: 10) { other.liveState.loadState == .loaded(nil) }
+      app.runtime.unload(page)
+      ctx.expect(page.liveState.loadState == .notLoaded && page.faviconURL != nil, "the icon's page is unloaded and keeps its icon")
+
+      // The icon's centre and, 4 pt left of the icon, what's behind it (the row's pill on the sidebar), from one capture
+      // of the window. A top-level row's icon starts `tabContentInset` in from the row's edge (the table has no cell
+      // spacing), centred on the row.
+      var last: (icon: E2ECapture.Pixel, behind: E2ECapture.Pixel)?
+      @MainActor func sample() -> (icon: E2ECapture.Pixel, behind: E2ECapture.Pixel)? {
+        guard let row = d.e2eSidebarRowFrame(tabID: page.id.uuidString), let image = E2ECapture.windowImage(w) else { return nil }
+        let scale = CGFloat(image.width) / w.frame.width, x = row.minX + Metrics.tabContentInset, y = w.frame.height - row.midY
+        guard let icon = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x + Metrics.faviconSize / 2, y: y), scale: scale),
+              let behind = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x - 4, y: y), scale: scale) else { return nil }
+        last = (icon, behind)
+        return last
+      }
+      // Faded and grey: drawn (it stands out from what's behind it), not the green, and hardly greener than what's
+      // behind it. At 35 % the green would add about 34 to the green channel's lead; at saturation 0.2, about 6.
+      @MainActor func faded() -> Bool {
+        guard let s = sample() else { return false }
+        let lead = { (p: E2ECapture.Pixel) in p.g - max(p.r, p.b) }
+        let drawn = max(abs(s.icon.r - s.behind.r), abs(s.icon.g - s.behind.g), abs(s.icon.b - s.behind.b)) >= 12
+        return drawn && !s.icon.close(to: green, tolerance: 40) && lead(s.icon) - lead(s.behind) < 18
+      }
+      @MainActor func clickSwitch(expecting on: Bool) async throws {
+        env.modals.present(.accountPreferences(.advanced))
+        try await ctx.clickSettingsSwitch("Fade icons of unloaded pages", on: "advanced", in: w)
+        try await ctx.waitUntil("the preference is \(on ? "on" : "off")", timeout: 2) { app.preferences.onlyColorLoadedTabIcons == on }
+        try await ctx.closePreferences(env, in: w)
+      }
+
+      // On (the default): the unloaded page's icon is faded and grey (opacity 0.35, saturation 0.2).
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { faded() }, "faded while on", "\(String(describing: last))")
+      ctx.capture(w, "preferences-icons-faded")
+
+      // Off: every icon in colour, the unloaded page's too; on again: faded again.
+      try await clickSwitch(expecting: false)
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { sample()?.icon.close(to: green, tolerance: 24) == true }, "in colour while off",
+                 "\(String(describing: last))")
+      ctx.expect(page.liveState.loadState == .notLoaded, "…without loading the page")
+      ctx.capture(w, "preferences-icons-colour")
+      try await clickSwitch(expecting: true)
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { faded() }, "faded again while on", "\(String(describing: last))")
+    }
+  }
+}
+
+private extension E2EContext {
+  /// Clicks a switch on the open Settings tab `page` (its `SettingsPage` id), scrolling the tab until the switch is in sight.
+  func clickSettingsSwitch(_ id: String, on page: String, in w: NSWindow) async throws {
+    let f = try await visibleControl("preferences.toggle.\(id)", in: w, "\(id) switch", scrollingIn: "preferences.\(page).list")
+    await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+  }
+
+  /// Closes Preferences with its red button.
+  func closePreferences(_ env: CommandEnvironment, in w: NSWindow) async throws {
+    let close = try await visibleControl("preferences.close", in: w, "close button")
+    await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
+    try await waitUntil("Preferences closed", timeout: 2) { env.modals.modal == nil }
   }
 }
