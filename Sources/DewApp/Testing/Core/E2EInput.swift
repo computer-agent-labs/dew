@@ -288,7 +288,7 @@ enum E2EInput {
                             keyCode: key.keyCode)
   }
 
-  private static func flagsChanged(_ flags: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow) -> NSEvent? {
+  static func flagsChanged(_ flags: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow) -> NSEvent? {
     NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: now, windowNumber: window.windowNumber,
                      context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: keyCode)
   }

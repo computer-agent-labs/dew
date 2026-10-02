@@ -313,15 +313,19 @@ public final class BrowserActions {
     return tab
   }
 
-  public func duplicateTab(_ tab: BrowserTab, switchToTab: Bool = false) {
-    guard let url = tab.url, let workspace = tab.workspace else { return }
+  /// A copy of `tab` in `workspace` (else the page's own), below `belowTab` (else after
+  /// the shown page), in the main or side list by `openInSide` (else the page's); a renamed page's copy is "… copy".
+  @discardableResult
+  public func duplicateTab(_ tab: BrowserTab, in workspace: Workspace? = nil, belowTab: BrowserTab? = nil, switchToTab: Bool = false,
+                           openInSide: Bool? = nil) -> BrowserTab? {
+    guard let url = tab.url, let workspace = workspace ?? tab.workspace else { return nil }
     var title: String?
     if let overridden = tab.overriddenTitle {
       let count = library.allTabs.filter { $0.overriddenTitle?.hasPrefix(overridden) == true }.count
       title = count == 1 ? "\(overridden) copy" : "\(overridden) copy \(count)"
     }
-    createTab(in: workspace, url: url, switchToTab: switchToTab, displayInSideView: tab.displayInSideView,
-              overriddenTitle: title, belowTab: tab, title: tab.title ?? "")
+    return createTab(in: workspace, url: url, switchToTab: switchToTab, displayInSideView: openInSide ?? tab.displayInSideView,
+                     overriddenTitle: title, belowTab: belowTab, title: tab.title ?? "")
   }
 
   // MARK: - Remove ("Mark as done") + undo

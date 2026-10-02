@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import DewCore
 import SQLite3
 
@@ -340,6 +341,70 @@ final class CommandTrackSuites: E2ESuiteProvider {
         if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.dismiss() }
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
         await d.e2eCloseTab(id: tabID)
+      }
+
+      // Found (2026-10-02): ⌘⏎ on a page's row went to the page, in its workspace, instead of duplicating it.
+      s.test("command bar: ⌘⏎ on a page of another workspace opens a copy of it here; ⏎ alone goes to the page",
+             timeout: 60, requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let there = try await ctx.workspace(d, "Duplicate there", tree: [("1", [])])
+        let source = try ctx.unwrap(there.byName["1"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "the page")
+        let name = "E2E duplicate \(Int.random(in: 10_000...99_999))"
+        source.overriddenTitle = name
+        let here = try await ctx.workspace(d, "Duplicate here", tree: [("2", []), ("3", [])])
+        let shown = try ctx.unwrap(here.byName["2"], "2")
+        await d.e2eSelectTab(id: shown)
+        try await ctx.waitUntil("2 shown", timeout: 10) { ctx.isDisplayed(d, w, shown) }
+
+        @MainActor func choosePage(command: Bool) async throws {
+          system.env.presentLazySearch()
+          try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
+          let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
+          model.searchText = name
+          model.highlightedIndex = try ctx.unwrap(model.flatOptions.firstIndex { $0.id.hasSuffix("tab:\(source.id.uuidString)") }, "the page's row")
+          await ctx.sleep(0.3)
+          if ctx.canUseRealInput(w) {
+            await E2EInput.press(.returnKey, modifiers: command ? .command : [], in: w)
+          } else {
+            // No key window, so a posted key never reaches the field: ⌘ is posted (the keyboard monitor tracks it) and a
+            // plain ⏎ goes to the window, whose first responder is the bar's field (its ⌘⏎ branch reads
+            // `NSApp.currentEvent`, which a key handed to the window isn't).
+            ctx.log("app not frontmost: ⏎ handed to the window, ⌘ through the keyboard monitor")
+            try await ctx.waitUntil("the bar's field focused", timeout: 3) {
+              w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+            }
+            if command, let e = E2EInput.flagsChanged(.command, keyCode: UInt16(kVK_Command), in: w) { E2EInput.dispatch(e) }
+            try await ctx.waitUntil("⌘ held", timeout: 2) { system.env.keyboard.currentModifiers.contains(.command) == command }
+            if let e = E2EInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w) { w.sendEvent(e) }
+            if let e = E2EInput.keyEvent(.keyUp, key: .returnKey, modifiers: [], in: w) { w.sendEvent(e) }
+            if command, let e = E2EInput.flagsChanged([], keyCode: UInt16(kVK_Command), in: w) { E2EInput.dispatch(e) }
+          }
+          try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }
+        }
+
+        try await ctx.step("⌘⏎: a copy, opened here after the shown page") {
+          try await choosePage(command: true)
+          try await ctx.waitUntil("a copy is shown", timeout: 5) {
+            app.currentWorkspace?.primaryTab.map { $0 !== source && $0.url == source.url } == true
+          }
+          let copy = try ctx.unwrap(app.currentWorkspace?.primaryTab, "the copy")
+          ctx.expectEqual(d.e2eCurrentWorkspaceID(), here.ws, "still in this workspace (not taken to the page's)")
+          ctx.expectEqual(copy.overriddenTitle, "\(name) copy", "a renamed page's copy is '… copy'")
+          var expected = here.order
+          expected.insert(copy.id.uuidString, at: (expected.firstIndex(of: shown) ?? -1) + 1)
+          ctx.expectEqual(ctx.order(d, here.ws), expected, "after the page that was shown")
+          ctx.expectEqual(ctx.order(d, there.ws), [source.id.uuidString], "the page stays in its workspace")
+          try await ctx.waitUntil("the copy on screen", timeout: 10) { ctx.isDisplayed(d, w, copy.id.uuidString) }
+        }
+
+        try await ctx.step("⏎ alone: goes to the page, in its workspace") {
+          try await choosePage(command: false)
+          try await ctx.waitUntil("its workspace", timeout: 5) { d.e2eCurrentWorkspaceID() == there.ws }
+          ctx.expect(app.currentWorkspace?.primaryTab === source, "the page itself")
+          ctx.expectEqual(ctx.order(d, there.ws), [source.id.uuidString], "no copy")
+        }
       }
     }]
   }

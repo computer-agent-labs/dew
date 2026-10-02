@@ -60,7 +60,7 @@ struct TabRowMenuContent: View {
         .disabled(workspace?.primaryTabs.first === tab || SubtabUseCase.attachmentParent(for: tab) == nil)
     }
     if !isSelectMode {
-      Button { app.actions.duplicateTab(tab) } label: { Label("Duplicate", systemImage: "doc.on.doc") }
+      Button { app.actions.duplicateTab(tab, belowTab: tab) } label: { Label("Duplicate", systemImage: "doc.on.doc") }
     }
     Button {} label: { Label("Tag with…", systemImage: "tag") }
       .disabled(true)

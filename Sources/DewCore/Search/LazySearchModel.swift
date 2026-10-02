@@ -349,14 +349,15 @@ public final class LazySearchModel {
     }
   }
 
-  /// Old `Action.tab`: reopen closed tabs, ⌘ duplicate, ⇧ bring into split screen, else jump (switching workspace).
+  /// Tab rows: reopen closed tabs, ⌘ duplicate (into the current workspace), ⇧ bring into split screen, else jump
+  /// (switching workspace).
   private func performTab(_ id: UUID, side: Bool, here: Bool, duplicate: Bool) {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) {
       if let url = tab.url { open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side) }
     } else if duplicate {
-      ctx.duplicateTab(id, inSide: side, switchToTab: true)
+      ctx.duplicateTabHere(id, inSide: side)
     } else if side {
       if tab.workspaceID == snapshot.currentWorkspaceID {
         if tab.isInSideView { ctx.goToTab(id) } else { ctx.toggleTabInSideView(id) }

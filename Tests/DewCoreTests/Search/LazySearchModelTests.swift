@@ -180,7 +180,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.useSecondaryAction)
     let youtube = model.flatOptions.firstIndex { $0.title == "YouTube – lo-fi beats" }!
     model.choose(at: youtube)
-    XCTAssertEqual(lastAction, "duplicateTab(\(context.tabs[3].id),side:false)")
+    XCTAssertEqual(lastAction, "duplicateTabHere(\(context.tabs[3].id),side:false)")
 
     let second = makeModel()
     env.keyboard.currentModifiers = [.shift]
@@ -195,6 +195,17 @@ final class LazySearchModelTests: XCTestCase {
     model.choose(at: model.flatOptions.firstIndex { $0.title == "The Verge" }!)
     XCTAssertEqual(lastAction, "goToTab(\(context.tabs[4].id))")
     XCTAssertEqual(context.currentWorkspaceID, context.workspaces[1].id)
+  }
+
+  func testCommandReturnCopiesATabOfAnotherWorkspaceHere() {
+    // Found (2026-10-02): ⌘⏎ went to the page instead of copying it into the current workspace.
+    let current = context.currentWorkspaceID
+    let model = makeModel()
+    model.searchText = "verge"
+    env.keyboard.currentModifiers = [.command]
+    model.choose(at: model.flatOptions.firstIndex { $0.title == "The Verge" }!)
+    XCTAssertEqual(lastAction, "duplicateTabHere(\(context.tabs[4].id),side:false)")
+    XCTAssertEqual(context.currentWorkspaceID, current, "no jump to the page's workspace")
   }
 
   func testCommandRowsDismissThenRun() {

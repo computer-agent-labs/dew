@@ -331,6 +331,33 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === b)
   }
 
+  func testDuplicateIntoTheCurrentWorkspaceAfterTheShownPage() {
+    // Lazy Search's ⌘⏎: a page of another workspace is copied here.
+    let other = Fixture.workspace("O", in: library)
+    let page = Fixture.tab("https://page.com", title: "page", in: other)
+    page.overriddenTitle = "Mine"
+    let a = tab("a"); tab("a1", parent: a); tab("b")
+    actions.goToTab(a)
+    let copy = actions.duplicateTab(page, in: ws, switchToTab: true, openInSide: false)
+    XCTAssertTrue(library.currentWorkspace === ws, "no jump to the page's workspace")
+    XCTAssertEqual(order, ["a", "a1", "page", "b"], "after the shown page and its subpages")
+    XCTAssertTrue(ws.primaryTab === copy, "shown")
+    XCTAssertEqual(copy?.overriddenTitle, "Mine copy")
+    XCTAssertEqual(other.tabs, [page], "the page stays where it is")
+
+    let side = actions.duplicateTab(page, in: ws, switchToTab: true, openInSide: true)
+    XCTAssertEqual(side?.displayInSideView, true)
+    XCTAssertTrue(ws.secondaryTab === side, "⇧: in split screen")
+  }
+
+  func testDuplicateBelowThePage() {
+    let a = tab("a"); tab("a1", parent: a); let b = tab("b")
+    actions.goToTab(b)
+    actions.duplicateTab(a, belowTab: a)
+    XCTAssertEqual(order, ["a", "a1", "a", "b"], "the row menu's copy goes right below the page's family")
+    XCTAssertTrue(ws.primaryTab === b, "not shown")
+  }
+
   func testMoveTabToWorkspaceUndo() {
     let other = Fixture.workspace("O", in: library)
     let a = tab("a"); tab("b")

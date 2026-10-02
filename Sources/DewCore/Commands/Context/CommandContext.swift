@@ -68,6 +68,9 @@ public protocol CommandContext: AnyObject {
   /// Switch to a tab (switching workspace if needed).
   func goToTab(_ tabID: UUID)
   func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool)
+  /// Lazy Search's ⌘ Duplicate: a copy in the current workspace after the shown page, opened in the main or side
+  /// view. A page from another workspace is copied here, not jumped to.
+  func duplicateTabHere(_ tabID: UUID, inSide: Bool)
   /// Move a tab between the main list and the split-screen list.
   func toggleTabInSideView(_ tabID: UUID)
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).

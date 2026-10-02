@@ -126,6 +126,7 @@ public final class PreviewCommandContext: CommandContext {
   }
 
   public func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool) { record("duplicateTab(\(tabID),side:\(inSide))") }
+  public func duplicateTabHere(_ tabID: UUID, inSide: Bool) { record("duplicateTabHere(\(tabID),side:\(inSide))") }
   public func toggleTabInSideView(_ tabID: UUID) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isInSideView.toggle() }
     record("toggleTabInSideView(\(tabID))")

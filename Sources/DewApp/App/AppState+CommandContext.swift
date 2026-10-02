@@ -147,6 +147,11 @@ extension AppState: CommandContext {
                       overriddenTitle: tab.overriddenTitle, belowTab: inSide == tab.displayInSideView ? tab : nil, title: tab.title ?? "")
   }
 
+  func duplicateTabHere(_ tabID: UUID, inSide: Bool) {
+    guard let tab = findTab(tabID) else { return }
+    actions.duplicateTab(tab, in: currentWorkspace, switchToTab: true, openInSide: inSide)
+  }
+
   func toggleTabInSideView(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     actions.toggleTabInSideView(tab)
