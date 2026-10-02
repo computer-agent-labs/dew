@@ -1,26 +1,24 @@
 import DewCore
 import SwiftUI
 
-/// Applets (request and design pick "Tiles", 2026-09-30): up to six pinned pages above the first page, in a
-/// 3-column grid of favicon tiles in the page-row language (10 pt corners, the open one in the selection tint): the outer
-/// tiles on a selected page's edges, the tiles as wide as they'd be inset to the page favicons' edge, the rest of the
-/// width shared equally between them (2026-10-01).
+/// Applets (request and design pick "Tiles", 2026-09-30): up to six pinned pages above the first page, in rows
+/// of three favicon tiles in the page-row language (10 pt corners, the open one in the selection tint): the outer tiles
+/// on a selected page's edges, the tiles as wide as they'd be inset to the page favicons' edge, the rest of the width
+/// shared equally between them (2026-10-01). Four share one row of four while each tile stays as wide as it is
+/// tall, five or six go back to rows of three (2026-10-01; `AppletGrid`).
 /// With no applet, one dashed "Add applets +" box; then one dashed "+" place after the last applet, in the first row only
 /// (it opens the applet picker): from three applets on, pages are pinned by dragging or from the page menu
-/// (2026-09-30). While a page that can be pinned is dragged, the next free place shows as a dashed drop slot; with the
-/// first row full and no second row yet, the tiles' outline is the drop zone (a new row would move the list under the
-/// pointer). Shown in every workspace but private ones (`BrowserActions.showsApplets(in:)`): the shared set, or the
+/// (2026-09-30). While a page that can be pinned is dragged, the next place shows as a dashed drop slot (a fourth beside
+/// three in a row of four); when it would start a row, the tiles' outline is the drop zone (a new row would move the
+/// list under the pointer). Shown in every workspace but private ones (`BrowserActions.showsApplets(in:)`): the shared set, or the
 /// workspace's own when it has its own profile (2026-09-30).
 struct AppletsSectionView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
+  /// The grid's width as laid out (whether four tiles fit in a row decides where a dragged page can go).
+  @State private var width: CGFloat?
 
-  static let tileHeight: CGFloat = 42
-  /// Between the rows.
-  static let spacing: CGFloat = 6
-  /// Between the columns: `spacing` plus the favicons' inset at both ends of the row, shared by its gaps (16 pt).
-  static let columnSpacing: CGFloat = spacing + 2 * Metrics.tabContentInset / CGFloat(columns - 1)
-  static let columns = 3
+  static let tileHeight = AppletGrid.tileHeight
 
   var body: some View {
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
@@ -35,15 +33,14 @@ struct AppletsSectionView: View {
         AppletAddBox(isDropTarget: isDropTarget, ownProfile: workspace.appletScope != .shared) { openPicker() }
           .e2eFrame("applets.add")
       } else {
-        let rows = applets.count > Self.columns ? 2 : 1
-        let freeInRows = rows * Self.columns - applets.count
-        let showPlus = !dragging && app.sidebar.appletDrag == nil && applets.count < Self.columns
-        let showDropSlot = dragging && freeInRows > 0
-        let blanks = freeInRows - (showPlus || showDropSlot ? 1 : 0)
+        // Rows of three; four places share a row of four while they fit (`AppletGrid`, 2026-10-01).
+        let room = applets.count < BrowserLibrary.maxApplets
+        let showPlus = !dragging && app.sidebar.appletDrag == nil && applets.count < 3
+        let showDropSlot = dragging && room && AppletGrid.dropSlotKeepsRows(applets: applets.count, width: width ?? 0)
         // ⌥-hold badges number the current workspace's set.
         let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
         let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.columnSpacing), count: Self.columns), spacing: Self.spacing) {
+        AppletGridLayout {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
             AppletTile(tab: tab, workspace: workspace, number: numbered.contains(index) ? index + 1 : nil,
                        isDragPlaceholder: app.sidebar.appletDrag?.draggingApplet === tab)
@@ -57,13 +54,10 @@ struct AppletsSectionView: View {
               .allowsHitTesting(false)
               .e2eFrame("applets.dropSlot")
           }
-          ForEach(0..<max(0, blanks), id: \.self) { _ in
-            Color.clear.frame(height: Self.tileHeight)
-          }
         }
         .overlay {
-          // First row full, no second row: the tiles' outline is the drop zone.
-          if dragging && freeInRows == 0 && applets.count < BrowserLibrary.maxApplets {
+          // The next place would start a row: the tiles' outline is the drop zone.
+          if dragging && room && !showDropSlot {
             AppletDropOutline(isDropTarget: isDropTarget)
               .padding(-3)
               .allowsHitTesting(false)
@@ -74,6 +68,7 @@ struct AppletsSectionView: View {
       }
     }
     .animationWrapper(.easeInOut(duration: 0.12), value: dragging)
+    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.applets = g.frame(in: .global) }
@@ -86,6 +81,21 @@ struct AppletsSectionView: View {
   private func openPicker() {
     guard app.actions.appletPlacesLeft(in: workspace) > 0 else { return }
     app.commandSystem?.env.modals.present(.appletPicker)
+  }
+}
+
+/// Lays the applets' places out by `AppletGrid`: rows of three, four sharing one row while they fit, so a resize across
+/// that width moves the fourth tile between the first row and a row of its own.
+private struct AppletGridLayout: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? 247
+    return CGSize(width: width, height: AppletGrid.height(places: subviews.count, width: width))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for (frame, subview) in zip(AppletGrid.frames(places: subviews.count, width: bounds.width), subviews) {
+      subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+    }
   }
 }
 

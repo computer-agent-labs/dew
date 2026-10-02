@@ -18,6 +18,8 @@ enum UIScenarios {
   static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
   /// Extensions `wsextensions` pinned (its cleanup unpins only those).
   static var pinnedByScenario: [String] = []
+  /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
+  static var sidebarWidthBefore: CGFloat?
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
@@ -104,7 +106,7 @@ enum UIScenarios {
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
-      appletnumbers, appletreorder,
+      appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
       wsextensions,
       longlist, longlistend, longlistside, longlistfresh, longlistfade
 
@@ -278,6 +280,13 @@ enum UIScenarios {
         }
       case .appletsfour:
         DemoContent.seedApplets(app: app, count: 4)
+      case .appletsfive:
+        DemoContent.seedApplets(app: app, count: 5)
+      case .appletsfournarrow:
+        // The narrowest sidebar: four tiles don't fit in a row there, so three and one.
+        UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+        app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+        DemoContent.seedApplets(app: app, count: 4)
       case .appletnumbers:
         // ⌥ held: the applets' ⌥ numbers (the places ⌥ + their number would open now), Slack open.
         DemoContent.seedApplets(app: app, count: 6)
@@ -303,9 +312,10 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
         if self == .appletpickertyped { for character in "lin" { UIScenarios.postKey(String(character), window: window) } }
         try? await Task.sleep(for: .milliseconds(800))  // favicons
-      case .appletdrop:
-        // A page dragged over the applets (not released): the free "+" place lights up as the drop target.
-        DemoContent.seedApplets(app: app, count: 4)
+      case .appletdrop, .appletdropthree:
+        // A page dragged over the applets (not released): the next place lights up as the drop target (with three, a
+        // fourth beside them in a row of four), or the tiles' outline when it would start a row (four in a row).
+        DemoContent.seedApplets(app: app, count: self == .appletdropthree ? 3 : 4)
         try? await Task.sleep(for: .milliseconds(300))
         guard let ws, ws.primaryTabs.count > 2, let frame = app.sidebar.dropFrames.applets, let content = window.contentView else { return }
         app.dragController.beginTabDrag(ws.primaryTabs[2])
@@ -425,8 +435,14 @@ enum UIScenarios {
       case .appletpicker, .appletpickertyped:
         app.commandSystem?.env.modals.dismiss()
         DemoContent.clearApplets(app: app)
-      case .appletdrop:
+      case .appletdrop, .appletdropthree:
         app.dragController.finish()
+        DemoContent.clearApplets(app: app)
+      case .appletsfive:
+        DemoContent.clearApplets(app: app)
+      case .appletsfournarrow:
+        if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
+        UIScenarios.sidebarWidthBefore = nil
         DemoContent.clearApplets(app: app)
       case .appletsdark:
         app.preferences.colorScheme = .magic

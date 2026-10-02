@@ -1,0 +1,49 @@
+import XCTest
+@testable import DewCore
+
+/// The applets' grid (2026-10-01): four share one row instead of three and one on a row of its own, five go back to
+/// rows of three, and a sidebar too narrow for four tiles as wide as they are tall keeps three and one.
+final class AppletGridTests: XCTestCase {
+  /// The grid at the default sidebar width (315 pt): the pills' edges, 247 pt apart.
+  let wide: CGFloat = 247
+  /// At the narrowest sidebar (210 pt).
+  let narrow: CGFloat = 142
+
+  func testFourShareOneRowAndFiveGoBackToRowsOfThree() {
+    XCTAssertEqual((1...6).map { AppletGrid.columns(places: $0, width: wide) }, [3, 3, 3, 4, 3, 3])
+    XCTAssertEqual((1...6).map { AppletGrid.rows(places: $0, width: wide) }, [1, 1, 1, 1, 2, 2])
+    XCTAssertEqual(AppletGrid.height(places: 4, width: wide), 42)
+    XCTAssertEqual(AppletGrid.height(places: 5, width: wide), 90)
+  }
+
+  func testTheOuterTilesStayOnThePillsEdgesInEveryRow() {
+    for places in 1...6 {
+      let frames = AppletGrid.frames(places: places, width: wide)
+      XCTAssertEqual(frames.first?.minX, 0)
+      let columns = AppletGrid.columns(places: places, width: wide)
+      if places >= columns { XCTAssertEqual(frames[columns - 1].maxX, wide, accuracy: 0.001, "\(places) places") }
+    }
+    XCTAssertEqual(AppletGrid.columnSpacing(columns: 3), 6 + 2 * Metrics.tabContentInset / 2)
+    XCTAssertEqual(AppletGrid.columnSpacing(columns: 4), 6 + 2 * Metrics.tabContentInset / 3, accuracy: 0.001)
+    let four = AppletGrid.frames(places: 4, width: wide)
+    XCTAssertEqual(Set(four.map(\.minY)), [0], "one row")
+    XCTAssertGreaterThan(four[0].width, 50)
+  }
+
+  func testANarrowSidebarKeepsThreeAndOne() {
+    XCTAssertFalse(AppletGrid.fitsFourInARow(width: narrow))
+    XCTAssertEqual(AppletGrid.columns(places: 4, width: narrow), 3)
+    XCTAssertEqual(AppletGrid.rows(places: 4, width: narrow), 2)
+    // Four fit while each tile is at least as wide as it is tall.
+    let threshold = 4 * AppletGrid.tileHeight + 3 * AppletGrid.columnSpacing(columns: 4)
+    XCTAssertTrue(AppletGrid.fitsFourInARow(width: threshold))
+    XCTAssertFalse(AppletGrid.fitsFourInARow(width: threshold - 0.5))
+  }
+
+  func testADraggedPageTakesTheNextPlaceOnlyWhenThatAddsNoRow() {
+    XCTAssertEqual((0...5).map { AppletGrid.dropSlotKeepsRows(applets: $0, width: wide) }, [true, true, true, true, false, true],
+                   "wide: a fourth beside three; a fifth would start a row")
+    XCTAssertEqual((0...5).map { AppletGrid.dropSlotKeepsRows(applets: $0, width: narrow) }, [true, true, true, false, true, true],
+                   "narrow: a fourth would start a row; then the second row has room")
+  }
+}
