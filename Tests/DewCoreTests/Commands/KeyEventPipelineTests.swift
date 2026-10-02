@@ -417,6 +417,48 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, context.workspaces[0].id)
   }
 
+  // MARK: Applets (⌥1–⌥6)
+
+  /// ⌥ + a digit key, with the character it types on a US layout (⌥1 is "¡"): the physical key is what matches.
+  private func optionDigit(_ digit: Character) -> KeyEvent {
+    let typed: [Character: String] = ["1": "¡", "2": "™", "3": "£", "4": "¢", "5": "∞", "6": "§"]
+    return event(.keyDown, keyCode: USKeyLayout.keyCode(for: digit)!, characters: typed[digit]!, flags: .option)
+  }
+
+  func testOptionNumberOpensTheAppletAtThatPlace() {
+    let applets = (0..<3).map { _ in UUID() }
+    context.appletIDs = applets
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: page), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[1])
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("1"), snapshot: appChrome), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[0])
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("3"), snapshot: page), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[2])
+    _ = pipeline.handleKeyDown(optionDigit("4"), snapshot: page)
+    XCTAssertEqual(context.activeAppletID, applets[2], "no fourth applet: nothing happens")
+  }
+
+  func testOptionNumberTypesWhileTypingInAField() {
+    // ⌥5 / ⌥6 type [ and ] on a German layout.
+    context.appletIDs = (0..<6).map { _ in UUID() }
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: typingInPage), .passThrough)
+    XCTAssertNil(context.activeAppletID)
+  }
+
+  func testGermanLayoutKeepsOptionFiveAndSixForLastAccessedPages() {
+    // The German table turns ⌥[ / ⌥] (previous / next last accessed page) into ⌥5 / ⌥6; they keep them.
+    env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
+    let applets = (0..<6).map { _ in UUID() }
+    context.appletIDs = applets
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: page), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .previousLastAccessedPage)
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("6"), snapshot: page), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .nextLastAccessedPage)
+    XCTAssertNil(context.activeAppletID)
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("4"), snapshot: page), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[3])
+  }
+
   func testUSPhysicalPositionsWithoutLayoutTable() {
     // Layout without a table (e.g. Dvorak): the ABC translation of the physical key is matched.
     translator.overrides = [2: "e"]

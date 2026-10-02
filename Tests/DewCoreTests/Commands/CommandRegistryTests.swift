@@ -39,6 +39,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(remappable.contains(.newPage), "old id nil")
     XCTAssertFalse(remappable.contains(.resetAccount), "old id nil")
     XCTAssertFalse(remappable.contains(.goToWorkspace(0)), "no command-bar row")
+    XCTAssertFalse(remappable.contains(.goToApplet(0)), "no command-bar row")
     XCTAssertFalse(remappable.contains(.smoothScrollDown), "documentation row")
   }
 
@@ -218,6 +219,18 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, context.workspaces[1].id)
     env.run(.goToWorkspace(8))
     XCTAssertEqual(context.currentWorkspaceID, context.workspaces[1].id, "out of range is a no-op")
+  }
+
+  func testGoToAppletNumberUsesTheCurrentWorkspacesApplets() {
+    let applets = [UUID(), UUID()]
+    context.appletIDs = applets
+    env.run(.goToApplet(1))
+    XCTAssertEqual(context.activeAppletID, applets[1])
+    env.run(.goToApplet(0))
+    XCTAssertEqual(context.activeAppletID, applets[0])
+    env.run(.goToApplet(5))
+    XCTAssertEqual(context.activeAppletID, applets[0], "out of range is a no-op")
+    XCTAssertNil(CommandRegistry.standard[.goToApplet(BrowserLibrary.maxApplets)], "one per place")
   }
 
   func testMuteAllPagesPlayingAudio() {

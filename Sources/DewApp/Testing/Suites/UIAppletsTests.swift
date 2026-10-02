@@ -89,6 +89,54 @@ extension UISuites {
       ctx.expect(disk.workspaces.allSatisfy { !$0.tabs.contains { $0.id == page.id } }, "no stored page row for an applet")
     }
 
+    // Real key events posted to the main window (the keyboard monitor reads the event's window), no clicks: it doesn't
+    // need the app in front.
+    s.test("applets: ⌥1–⌥6 open the current workspace's applets in tile order, like a click on the tile; past the last applet nothing happens",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      let tree = try await ctx.workspace(d, "Applet keys", tree: [("a", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
+      try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      let one = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "71"]), open: false), "applet one")
+      let two = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "72"]), open: false), "applet two")
+      ctx.expect(ctx.isDisplayed(d, w, a), "added without opening")
+      @MainActor func number(_ tab: BrowserTab) throws -> Character {
+        Character("\(try ctx.unwrap(app.library.applets(for: app.currentWorkspace).firstIndex(of: tab), "its place") + 1)")
+      }
+      try await ctx.waitUntil("a tile at each one's place", timeout: 3) {
+        [one, two].allSatisfy { tab in
+          app.library.applets(for: app.currentWorkspace).firstIndex(of: tab).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) } != nil
+        }
+      }
+
+      let twoKey = try number(two), oneKey = try number(one)
+      await E2EInput.press(twoKey, modifiers: .option, in: w)
+      try await ctx.waitUntil("⌥\(twoKey) from a page opens the applet at that place", timeout: 10) { ctx.isDisplayed(d, w, two.id.uuidString) }
+      ctx.expect(app.library.activeApplet === two, "it's the open applet")
+      ctx.expect(app.library.tab(withID: UUID(uuidString: a)!)?.isPrimary == true, "a waits underneath")
+      _ = ctx.capture(w, "applets-option-number")
+      await E2EInput.press(oneKey, modifiers: .option, in: w)
+      try await ctx.waitUntil("⌥\(oneKey) jumps to the other applet", timeout: 10) { ctx.isDisplayed(d, w, one.id.uuidString) }
+      await E2EInput.press(oneKey, modifiers: .option, in: w)
+      await E2EInput.settle(0.3)
+      ctx.expect(ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(oneKey) again keeps it open, like a click on its tile")
+
+      let count = app.library.applets(for: app.currentWorkspace).count
+      if count < BrowserLibrary.maxApplets {
+        await E2EInput.press(Character("\(count + 1)"), modifiers: .option, in: w)
+        await E2EInput.settle(0.3)
+        ctx.expect(app.library.activeApplet === one && ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(count + 1): no applet there, nothing happens")
+      }
+      await E2EInput.press("d", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘D still goes back to the page", timeout: 5) { ctx.isDisplayed(d, w, a) }
+      ctx.expect(one.isApplet && two.isApplet, "both still pinned")
+    }
+
     // Actions and commands only (no real input), so it doesn't need the app in front.
     s.test("applets: Unpin puts a pinned subpage back under its parent (the open one still on screen, its collapsed parent opened); with its parent gone, where it was as a page",
            requires: [.shellDriver, .fixtures]) { ctx in

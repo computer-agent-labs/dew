@@ -153,6 +153,11 @@ public enum DefaultShortcuts {
     for index in 0..<9 {
       pairs.append((.goToWorkspace(index), Shortcut(Character("\(index + 1)"), .command)))
     }
+    // ⌥1–⌥6: the current workspace's applets, in tile order. After ⌥[ / ⌥], which the German and Nordic layout tables
+    // turn into ⌥5 / ⌥6 and which keep them there.
+    for index in 0..<BrowserLibrary.maxApplets {
+      pairs.append((.goToApplet(index), Shortcut(Character("\(index + 1)"), .option)))
+    }
     pairs += [
       (.doneMainPage, Shortcut("d")),
       (.doneSidePage, Shortcut("d", .shift)),

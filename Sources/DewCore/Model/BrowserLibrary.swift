@@ -36,7 +36,7 @@ public final class BrowserLibrary {
   /// `AppletScope` (the shared profile's, and each Separate Profiles workspace's own). Ordered; each applet belongs to no
   /// workspace (`BrowserTab.appletLibrary`).
   public private(set) var appletSets: [AppletScope: [BrowserTab]] = [:]
-  public static let maxApplets = 6
+  public nonisolated static let maxApplets = 6
   /// The applet shown in the main pane instead of the current workspace's main page (not persisted; a workspace
   /// switch or going to a page ends it).
   public var activeApplet: BrowserTab?

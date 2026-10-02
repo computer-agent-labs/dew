@@ -34,6 +34,8 @@ public final class PreviewCommandContext: CommandContext {
   public var boolPreferences: [AppPreference: Bool] = [.enableAutoHideTopbar: true, .enableAnimations: true, .enableNudges: true]
   public var websiteData: [WebsiteDataRecord] = []
   public var images: [URL: NSImage] = [:]
+  public var appletIDs: [UUID] = []
+  public private(set) var activeAppletID: UUID?
 
   /// Every action, e.g. `"closeTab(<id>)"`, `"toast:Link copied"`.
   public private(set) var log: [String] = []
@@ -206,6 +208,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) { record("startEditingWorkspace(\(attribute))") }
   public func goToWorkspace(_ workspaceID: UUID) { currentWorkspaceID = workspaceID; record("goToWorkspace(\(workspaceID))") }
+  public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }
   public func goToLastAccessedWorkspace() { record("goToLastAccessedWorkspace") }

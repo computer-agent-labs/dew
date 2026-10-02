@@ -32,7 +32,7 @@ public final class CommandRegistry {
     rows: Commands.workspaces + Commands.pages + Commands.customization + Commands.webNavigation + Commands.lazySearch
       + Commands.navigation + Commands.splitScreen + Commands.miniWindow + Commands.applets + Commands.extensions
       + Commands.advanced + Commands.help + Commands.migration + Commands.passwords + Commands.settings + Commands.newDocs,
-    shortcutOnly: Commands.shortcutOnly
+    shortcutOnly: Commands.shortcutOnly + Commands.goToApplets
   )
 }
 

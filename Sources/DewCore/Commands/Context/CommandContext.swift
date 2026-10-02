@@ -147,6 +147,10 @@ public protocol CommandContext: AnyObject {
   var appletPlacesLeft: Int { get }
   /// The current workspace's applets' URLs, in order.
   var appletURLs: [URL] { get }
+  /// The current workspace's applets' ids, in order (the tiles' order).
+  var appletIDs: [UUID] { get }
+  /// Opens an applet in the main pane, like a click on its tile.
+  func goToApplet(_ tabID: UUID)
   func isApplet(_ tabID: UUID) -> Bool
   func canPinAsApplet(_ tabID: UUID) -> Bool
   func pinAsApplet(_ tabID: UUID)
@@ -260,6 +264,8 @@ public extension CommandContext {
   var showsApplets: Bool { false }
   var appletPlacesLeft: Int { 0 }
   var appletURLs: [URL] { [] }
+  var appletIDs: [UUID] { [] }
+  func goToApplet(_ tabID: UUID) {}
   func isApplet(_ tabID: UUID) -> Bool { false }
   func canPinAsApplet(_ tabID: UUID) -> Bool { false }
   func pinAsApplet(_ tabID: UUID) {}

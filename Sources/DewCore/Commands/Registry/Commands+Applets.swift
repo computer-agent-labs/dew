@@ -32,4 +32,16 @@ extension Commands {
       },
     ]
   }
+
+  /// ⌥1–⌥6: opens the current workspace's applet at that place, like a click on its tile. No command-bar row (like
+  /// ⌘1–⌘9 for workspaces).
+  static var goToApplets: [CommandDefinition] {
+    (0..<BrowserLibrary.maxApplets).map { index in
+      CommandDefinition(.goToApplet(index)) { inv in
+        let applets = inv.context.appletIDs
+        guard index < applets.count else { return }
+        inv.context.goToApplet(applets[index])
+      }
+    }
+  }
 }

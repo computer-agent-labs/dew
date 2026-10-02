@@ -154,6 +154,7 @@ public extension CommandID {
   static let pinPageAsApplet: CommandID = "pinPageAsApplet"
   static let unpinApplet: CommandID = "unpinApplet"
   static let addApplet: CommandID = "addApplet"
+  static func goToApplet(_ index: Int) -> CommandID { CommandID("goToApplet\(index)") }
   static let reloadMiniWindow: CommandID = "miniWindow.reload"
   static let copyMiniWindowLink: CommandID = "miniWindow.copyLink"
   static let findInMiniWindow: CommandID = "miniWindow.find"
