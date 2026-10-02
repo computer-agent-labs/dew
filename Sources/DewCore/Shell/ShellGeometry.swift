@@ -2,8 +2,15 @@ import CoreGraphics
 
 /// Frames of the main window's regions, computed once per layout pass.
 ///
-/// "Hole" = the rounded clip through which a page shows; "content" = the page view's frame. They differ in the
-/// floating modes: a revealed floating sidebar / top bar covers part of the page without resizing it.
+/// "Hole" = the rounded clip through which a page shows; "content" = the page view's frame. They differ while a floating
+/// top bar is revealed: its band covers the page's top without resizing it.
+///
+/// Floating sidebar as a popover (request, 2026-10-02): revealed (edge hover, the override key, ⌘S in
+/// focus mode, a drag or popover holding it open), it is a panel of its own over the page card, which stays where it was.
+/// The panel sits `floatingSidebarInset` inside the window's top, left and bottom edges, `sidebarWidth` wide, with its
+/// own header row (stoplights, sidebar toggle, clean-up, Lazy Search) in line with the top bar's. It is laid out while
+/// hidden too: the sidebar stays mounted and hiding moves it past the window's edge (`SidebarContainer`), so one move
+/// carries everything in it.
 ///
 /// The top bar strip (y = shift … shift + 48) is always laid out: hiding the top bar (auto-hide / focus mode) only
 /// fades out its URL row and lets the page start at the top margin. The left segment (stoplights, sidebar toggle,
@@ -18,7 +25,7 @@ public struct ShellGeometry: Equatable, Sendable {
     public var windowSize: CGSize
     /// Saved sidebar width (210…350).
     public var sidebarWidth: CGFloat
-    /// Sidebar docked (pushes content) vs floating (overlay).
+    /// Sidebar docked (pushes content) vs floating (a panel over the page).
     public var sidebarDocked: Bool
     /// Sidebar currently shown (docked, or floating + revealed).
     public var sidebarVisible: Bool
@@ -56,6 +63,9 @@ public struct ShellGeometry: Equatable, Sendable {
   /// Added to the strictly concentric radius (choice, 2026-09-28: 16 − 8 = 8 pt read as too sharp next to the
   /// window's 16 pt corner; 11 pt chosen from 8 / 11 / 14 mock-ups). The frame band thins slightly at the corner.
   public static let cornerSoftening: CGFloat = 3
+  /// The floating sidebar's panel keeps this far from the window's top, left and bottom edges: half the cards' margin, so
+  /// it stands out past the page card's edges (the reference, Arc's peek panel, is ~5 pt in from the window).
+  public static let floatingSidebarInset: CGFloat = 4
 
   /// Apple's concentric rule for a rounded shape nested in another: inner radius = outer radius − inset (the same
   /// curve), so the gap between the two stays even around the corner; `minimum` keeps small corners from vanishing.
@@ -67,6 +77,16 @@ public struct ShellGeometry: Equatable, Sendable {
   /// before).
   public static func cardCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
     max(concentricRadius(outer: windowCornerRadius, inset: margin, minimum: 0) + cornerSoftening, minimumCornerRadius)
+  }
+
+  /// The floating sidebar panel's radius, by the cards' rule at its own inset (16 − 4 + 3 = 15 pt on macOS 26+).
+  public static func floatingSidebarCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
+    max(concentricRadius(outer: windowCornerRadius, inset: floatingSidebarInset, minimum: 0) + cornerSoftening, minimumCornerRadius)
+  }
+
+  /// The floating sidebar panel's right edge in the window, for a sidebar `sidebarWidth` wide (the edge-hover hide test).
+  public static func floatingSidebarPanelMaxX(sidebarWidth: CGFloat) -> CGFloat {
+    floatingSidebarInset + sidebarWidth
   }
 
   /// The page's own radius inside a card, which sits 1 pt inside the card's outline (`PaneCard`). Also used for the
@@ -82,18 +102,30 @@ public struct ShellGeometry: Equatable, Sendable {
   /// Top bar strip (always full width, always laid out; what shows in it: `showsTopBarLeftSegment`,
   /// `showsTopBarMainSegment`).
   public var topBar: CGRect
-  /// Width of the top bar's left segment (sidebar width when the sidebar is visible, else its intrinsic width).
+  /// Width of the top bar's left segment (sidebar width when the docked sidebar is visible, else its intrinsic width).
   public var topBarLeftSegmentWidth: CGFloat?
   /// The left segment (stoplights, sidebar toggle, clean-up, Lazy Search) shows: with the top bar, and over a visible
-  /// sidebar while the top bar is hidden (it heads the sidebar column).
+  /// docked sidebar while the top bar is hidden (it heads the sidebar column). The floating sidebar's panel has its own.
   public var showsTopBarLeftSegment: Bool
   /// The URL row (back/forward, title pill, focus mode, Dew Agent, downloads, split screen) shows: only with the top bar.
   public var showsTopBarMainSegment: Bool
   /// The shown top bar floats over the page (revealed from auto-hide / focus mode): the cards' toolbar bands cover the
   /// page's top instead of pushing it down.
   public var topBarOverlaysPage: Bool
-  /// Sidebar column: always starts below the top bar strip (its left segment heads it).
+  /// Sidebar column: always starts below the top bar strip (its left segment heads it); inside `sidebarPanel` when floating.
   public var sidebar: CGRect
+  /// The floating sidebar's panel (its header row, then the `sidebar` column), over the page card when shown; laid out
+  /// while hidden too (moved past the window's edge by `SidebarContainer`); nil while the sidebar is docked.
+  public var sidebarPanel: CGRect?
+  /// Both placements, whichever is current: the docked column on the frame, and the floating panel with its column
+  /// (`SidebarContainer` keeps drawing the one it had on screen while it slides out).
+  public var dockedSidebarColumn: CGRect
+  public var floatingSidebarPanel: CGRect
+  public var floatingSidebarColumn: CGRect
+  /// `sidebarPanel`'s corner radius (kept edge to edge too: the panel floats over the page).
+  public var sidebarPanelCornerRadius: CGFloat { Self.floatingSidebarCornerRadius(windowCornerRadius: input.windowCornerRadius) }
+  /// The floating panel is on screen: it covers the strip's left segment, which the top bar keeps only for its width.
+  public var sidebarPanelShown: Bool { sidebarPanel != nil && input.sidebarVisible }
   /// Where the page shows (below the toolbar band).
   public var mainHole: CGRect
   public var mainContent: CGRect
@@ -117,18 +149,26 @@ public struct ShellGeometry: Equatable, Sendable {
     let contentTop: CGFloat = input.topBarDocked ? barH + input.topBarShift : m
     let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)
     topBar = CGRect(x: 0, y: input.topBarShift, width: w, height: barH)
-    topBarLeftSegmentWidth = input.sidebarVisible ? input.sidebarWidth : nil
+    let dockedSidebarShown = input.sidebarDocked && input.sidebarVisible
+    topBarLeftSegmentWidth = dockedSidebarShown ? input.sidebarWidth : nil
     let topBarShown = input.topBarDocked || input.topBarVisible
     showsTopBarMainSegment = topBarShown
-    showsTopBarLeftSegment = topBarShown || input.sidebarVisible
+    showsTopBarLeftSegment = topBarShown || dockedSidebarShown
     topBarOverlaysPage = !input.topBarDocked && input.topBarVisible
 
     let sidebarW = input.sidebarWidth
     let sidebarTop = topBar.maxY
-    sidebar = CGRect(x: 0, y: sidebarTop, width: sidebarW, height: max(0, h - sidebarTop))
+    dockedSidebarColumn = CGRect(x: 0, y: sidebarTop, width: sidebarW, height: max(0, h - sidebarTop))
+    // Below a full-screen menu bar's shift like the strip; its header row stays in line with the top bar's.
+    let inset = Self.floatingSidebarInset
+    floatingSidebarPanel = CGRect(x: inset, y: topBar.minY + inset, width: Self.floatingSidebarPanelMaxX(sidebarWidth: sidebarW) - inset,
+                                  height: max(0, h - topBar.minY - 2 * inset))
+    floatingSidebarColumn = CGRect(x: inset, y: sidebarTop, width: sidebarW, height: max(0, floatingSidebarPanel.maxY - sidebarTop))
+    sidebarPanel = input.sidebarDocked ? nil : floatingSidebarPanel
+    sidebar = input.sidebarDocked ? dockedSidebarColumn : floatingSidebarColumn
 
-    let contentLeft: CGFloat = (input.sidebarDocked && input.sidebarVisible) ? sidebarW : m
-    let holeLeft: CGFloat = input.sidebarVisible ? sidebarW : m
+    // Only a docked sidebar moves the page card; the floating one's panel lies over it.
+    let holeLeft: CGFloat = dockedSidebarShown ? sidebarW : m
     let bottom = h - m
 
     // The cards start at the top margin under a shown top bar; the band fills the strip's height below that margin.
@@ -138,7 +178,7 @@ public struct ShellGeometry: Equatable, Sendable {
     let rightW = input.rightPanelWidth
     let splitShrinksMain = rightW > 0 && !input.rightPanelOverlay
     let mainRight = splitShrinksMain ? w - rightW - Self.handleColumn : w - m
-    mainContent = CGRect(x: contentLeft, y: contentTop, width: max(0, mainRight - contentLeft), height: max(0, bottom - contentTop))
+    mainContent = CGRect(x: holeLeft, y: contentTop, width: max(0, mainRight - holeLeft), height: max(0, bottom - contentTop))
     mainHole = CGRect(x: holeLeft, y: holeTop, width: max(0, mainRight - holeLeft), height: max(0, bottom - holeTop))
     mainCard = CGRect(x: holeLeft, y: cardTop, width: mainHole.width, height: max(0, bottom - cardTop))
 
@@ -173,7 +213,7 @@ extension ShellGeometry.Input {
     self.init(windowSize: windowSize,
               sidebarWidth: sidebarWidth ?? layout.savedLeftPanelWidth,
               sidebarDocked: !layout.leftPanelFloatingEnabled,
-              sidebarVisible: layout.showLeftPanel || layout.keepsFloatingSidebarOpen,
+              sidebarVisible: layout.sidebarVisible,
               topBarDocked: !layout.topBarFloating,
               topBarVisible: layout.currentShowTopBar,
               rightPanelWidth: rightPanelWidth,

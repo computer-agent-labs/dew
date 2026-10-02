@@ -80,6 +80,8 @@ enum TopBarToolTipPlacement {
 
 private struct TopBarToolTipModifier: ViewModifier {
   @Environment(AppState.self) private var app
+  /// In the sidebar: it hid (past the window's edge) under a still pointer, so no hover change closes the tip.
+  @Environment(\.sidebarShown) private var sidebarShown
   let tooltips: [TopBarToolTip]
   let externalHover: Bool?
   let showWhen: Bool?
@@ -112,7 +114,7 @@ private struct TopBarToolTipModifier: ViewModifier {
   }
 
   private var shouldShow: Bool {
-    (showWhen ?? hovering) && timeComplete && !tooltips.isEmpty && app.modals.current == nil
+    (showWhen ?? hovering) && timeComplete && !tooltips.isEmpty && app.modals.current == nil && sidebarShown
   }
 
   private func hoverChanged(_ inside: Bool) {

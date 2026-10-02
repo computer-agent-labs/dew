@@ -129,17 +129,21 @@ struct NewExtensionGhost: View {
   let info: ExtensionInfo
   let workspaceID: UUID
   @State private var presented = false
+  /// It shows once the sidebar is on screen (installed while it's hidden, it waits rather than open past its edge).
+  @Environment(\.sidebarShown) private var sidebarShown
 
   var body: some View {
     ExtensionIconButton(system: system, info: info, workspaceID: workspaceID, interactive: false)
       .grayscale(0.8)
       .opacity(0.5)
-      .popover(isPresented: $presented, arrowEdge: .trailing) {   // beside the title row, like Workspace Settings
+      .popover(isPresented: Binding(get: { presented && sidebarShown }, set: { presented = $0 }), arrowEdge: .trailing) {
+        // beside the title row, like Workspace Settings
         NewExtensionPopover(system: system, info: info, workspaceID: workspaceID) { presented = false }
       }
-      .task {
+      .task(id: sidebarShown) {
+        guard sidebarShown, !presented else { return }
         try? await Task.sleep(nanoseconds: 400_000_000)
-        presented = true
+        if !Task.isCancelled { presented = true }
       }
       .onChange(of: presented) { _, shown in if !shown { system.model.dismissNewExtension() } }
   }

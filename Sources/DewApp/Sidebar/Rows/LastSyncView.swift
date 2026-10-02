@@ -8,11 +8,13 @@ import SwiftUI
 /// syncs now.
 struct LastSyncView: View {
   @Environment(AppState.self) private var app
+  /// The 0.4 s "Saving…" ticks rest while the sidebar is hidden past the window's edge.
+  @Environment(\.sidebarShown) private var sidebarShown
 
   var body: some View {
     let sync = app.backend.flatMap { $0.account.isSignedIn ? $0.sync : nil }
     let syncing = sync?.status.isSyncing == true
-    TimelineView(.periodic(from: .now, by: syncing ? 0.4 : 30)) { context in
+    TimelineView(.periodic(from: .now, by: syncing && sidebarShown ? 0.4 : 30)) { context in
       // The ellipsis grows every 0.4 s while syncing.
       let step = Int(context.date.timeIntervalSinceReferenceDate / 0.4)
       FooterButton(icon: "arrow.triangle.2.circlepath.circle.fill", tooltips: Self.tooltips(sync, now: context.date, step: step), id: "sync",

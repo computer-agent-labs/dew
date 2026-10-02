@@ -249,7 +249,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self, self.generation == gen else { return }
-          self.scrollToActive(animated: true)
+          // Animated only where it's seen: the list stays mounted while the sidebar is hidden (`SidebarContainer`).
+          self.scrollToActive(animated: self.app.layout.sidebarVisible)
           self.trackActiveTab()
         }
       }

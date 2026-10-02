@@ -197,8 +197,8 @@ public final class Palette {
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
   public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
 
-  /// Fill for views drawn on the frame that hide what's under them (a floating sidebar, its stoplights row, the tab
-  /// list's section headers): the frame colour, or nothing on glass (the frame's glass is under them).
+  /// Fill for views drawn on the frame or the floating sidebar's panel that hide what's under them (the tab list's
+  /// section headers): the frame colour, or nothing on glass (the glass is under them).
   public var frameFill: Color { glassFrame ? .clear : background }
 
   /// Hover / pseudo-selection chip on the frame (workspace tiles, rows): `background.highlighted(.low)`, or on glass a

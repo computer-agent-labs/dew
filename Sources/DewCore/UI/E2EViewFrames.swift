@@ -27,12 +27,14 @@ public enum E2EViewFrames {
     views[id] = views[id]?.filter { $0.view != nil && $0.view !== view }
   }
 
-  /// Frame of the tagged view in `window` coordinates; nil when it isn't in that window, hidden or zero-sized.
-  public static func frame(_ id: String, in window: NSWindow) -> NSRect? {
+  /// Frame of the tagged view in `window` coordinates; nil when it isn't in that window, hidden or zero-sized, or past
+  /// the window's left edge (a hidden sidebar stays mounted there) unless `pastLeftEdge`. Above or below the window
+  /// counts: a control scrolled out of its list is scrolled back into sight from there.
+  public static func frame(_ id: String, in window: NSWindow, pastLeftEdge: Bool = false) -> NSRect? {
     for entry in (views[id] ?? []).reversed() {
       guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
       let rect = view.convert(view.bounds, to: nil)
-      if rect.width > 0, rect.height > 0 { return rect }
+      if rect.width > 0, rect.height > 0, pastLeftEdge || rect.maxX > 0 { return rect }
     }
     return nil
   }

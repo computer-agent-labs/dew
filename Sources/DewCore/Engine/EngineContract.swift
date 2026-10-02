@@ -348,7 +348,7 @@ public enum ActivationReason: Sendable, Equatable {
   func activate()
   /// Give keyboard focus to the page.
   func focusContent()
-  /// While true, mouse-move/hover events are not delivered to the page (floating sidebar, modals over content).
+  /// While true, mouse-move/hover events are not delivered to the page (the floating sidebar's panel, modals over content).
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
 

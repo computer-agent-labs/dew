@@ -42,11 +42,67 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertNil(g.topBarLeftSegmentWidth)
   }
 
-  func testFloatingRevealed_C_pageNotResized() {
+  /// 2026-10-02: revealed from hidden, the floating sidebar comes out as a pop-over instead of moving
+  /// the page.
+  func testFloatingRevealed_C_aPanelOverThePage() {
+    let hidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false))
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true))
-    XCTAssertEqual(g.mainHole.minX, 315, "hole shrinks behind the overlaying sidebar")
-    XCTAssertEqual(g.mainContent.minX, 8, "…but the page keeps its frame")
-    XCTAssertEqual(g.mainContent.width, 1440 - 16)
+    XCTAssertEqual(g.mainCard, hidden.mainCard, "the page card doesn't move")
+    XCTAssertEqual(g.mainHole, hidden.mainHole, "…and isn't clipped")
+    XCTAssertEqual(g.mainContent, hidden.mainContent)
+    XCTAssertEqual(g.mainHole.minX, 8)
+    XCTAssertEqual(g.sidebarPanel, CGRect(x: 4, y: 4, width: 315, height: 892), "4 pt in from the top, left and bottom edges")
+    XCTAssertEqual(g.sidebar, CGRect(x: 4, y: 48, width: 315, height: 848), "the column below the panel's header, as docked")
+    XCTAssertEqual(g.sidebarPanelCornerRadius, 15, "16 pt window − 4 pt inset + 3, the cards' rule")
+    XCTAssertNil(g.topBarLeftSegmentWidth, "the top bar keeps its hidden-sidebar layout: the panel has its own header")
+    XCTAssertEqual(g.showsTopBarLeftSegment, hidden.showsTopBarLeftSegment)
+    XCTAssertEqual(g.showsTopBarMainSegment, hidden.showsTopBarMainSegment)
+    XCTAssertEqual(hidden.sidebarPanel, g.sidebarPanel, "laid out while hidden too (moved past the window's edge)")
+    XCTAssertTrue(g.sidebarPanelShown)
+    XCTAssertFalse(hidden.sidebarPanelShown)
+  }
+
+  /// Both placements are laid out whichever is current: hidden, the sidebar keeps drawing the one it had on screen
+  /// (a docked column slides out as the column), and a lock morphs one into the other.
+  func testBothPlacementsAreLaidOut() {
+    for docked in [true, false] {
+      for visible in [true, false] {
+        let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: docked, sidebarVisible: visible))
+        XCTAssertEqual(g.dockedSidebarColumn, CGRect(x: 0, y: 48, width: 315, height: 852))
+        XCTAssertEqual(g.floatingSidebarPanel, CGRect(x: 4, y: 4, width: 315, height: 892))
+        XCTAssertEqual(g.floatingSidebarColumn, CGRect(x: 4, y: 48, width: 315, height: 848))
+        XCTAssertEqual(g.sidebar, docked ? g.dockedSidebarColumn : g.floatingSidebarColumn)
+        XCTAssertEqual(g.sidebarPanelShown, !docked && visible)
+      }
+    }
+    XCTAssertEqual(ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: 315), 319, "the edge hover's panel test")
+  }
+
+  func testFloatingPanel_followsTheWindowAndTheStrip() {
+    let docked = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
+    XCTAssertNil(docked.sidebarPanel, "a docked sidebar has no panel")
+    XCTAssertEqual(docked.sidebar, CGRect(x: 0, y: 48, width: 315, height: 852))
+
+    let narrow = ShellGeometry(.init(windowSize: size, sidebarWidth: 240, sidebarDocked: false, sidebarVisible: true,
+                                     topBarDocked: false, topBarVisible: false))
+    XCTAssertEqual(narrow.sidebarPanel, CGRect(x: 4, y: 4, width: 240, height: 892), "the saved width; focus mode alike")
+    XCTAssertEqual(narrow.mainHole, CGRect(x: 8, y: 8, width: 1424, height: 884))
+
+    let edgeToEdge = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                         topBarDocked: false, topBarVisible: false, edgeToEdge: true))
+    XCTAssertEqual(edgeToEdge.sidebarPanel, CGRect(x: 4, y: 4, width: 315, height: 892), "full screen + focus mode: it still floats")
+    XCTAssertEqual(edgeToEdge.sidebarPanelCornerRadius, 15)
+    XCTAssertEqual(edgeToEdge.mainHole, CGRect(origin: .zero, size: size))
+
+    let shifted = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                      topBarDocked: false, topBarVisible: true, topBarShift: 52))
+    XCTAssertEqual(shifted.sidebarPanel, CGRect(x: 4, y: 56, width: 315, height: 900 - 52 - 8), "below the menu bar, like the strip")
+    XCTAssertEqual(shifted.sidebar.minY, 100)
+    XCTAssertEqual(shifted.sidebar.maxY, shifted.sidebarPanel?.maxY)
+
+    let oldWindow = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                        windowCornerRadius: 10))
+    XCTAssertEqual(oldWindow.sidebarPanelCornerRadius, 9, "macOS 15 window (10 pt): 10 − 4 + 3")
   }
 
   func testFocusMode_D_floatingTopBar() {
@@ -85,17 +141,18 @@ final class ShellGeometryTests: XCTestCase {
                                     sidebarVisible: sidebar != .floatingHidden, topBarDocked: topBar == .docked,
                                     topBarVisible: topBar != .hidden))
         let label = "\(sidebar) sidebar, \(topBar) top bar"
-        let sidebarShown = sidebar != .floatingHidden
         let barShown = topBar != .hidden
+        let docked = sidebar == .docked
         XCTAssertEqual(g.showsTopBarMainSegment, barShown, "URL row — \(label)")
-        XCTAssertEqual(g.showsTopBarLeftSegment, barShown || sidebarShown, "left segment — \(label)")
+        XCTAssertEqual(g.showsTopBarLeftSegment, barShown || docked, "left segment (the floating panel has its own) — \(label)")
         XCTAssertEqual(g.topBarOverlaysPage, topBar == .revealed, "the band covers the page's top — \(label)")
-        XCTAssertEqual(g.topBarLeftSegmentWidth, sidebarShown ? 315 : nil, "left segment width — \(label)")
+        XCTAssertEqual(g.topBarLeftSegmentWidth, docked ? 315 : nil, "left segment width — \(label)")
         XCTAssertEqual(g.topBar, CGRect(x: 0, y: 0, width: 1440, height: 48), "strip always laid out — \(label)")
         XCTAssertEqual(g.sidebar.minY, 48, "sidebar below the strip — \(label)")
+        XCTAssertEqual(g.sidebarPanel != nil, !docked, "floating panel, shown or hidden — \(label)")
         XCTAssertEqual(g.mainHole.minY, barShown ? 48 : 8, "visible page top — \(label)")
         XCTAssertEqual(g.mainContent.minY, topBar == .docked ? 48 : 8, "page frame top (not resized by a floating bar) — \(label)")
-        XCTAssertEqual(g.mainHole.minX, sidebarShown ? 315 : 8, "visible page left — \(label)")
+        XCTAssertEqual(g.mainHole.minX, docked ? 315 : 8, "visible page left (a floating panel lies over it) — \(label)")
         XCTAssertEqual(g.mainContent.minX, sidebar == .docked ? 315 : 8, "page frame left — \(label)")
         XCTAssertEqual(g.toolbarBand, barShown ? 40 : 0, "toolbar band — \(label)")
         XCTAssertEqual(g.mainCard, CGRect(x: g.mainHole.minX, y: 8, width: g.mainHole.width, height: 884),

@@ -77,27 +77,48 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertTrue(g.showsTopBarMainSegment)
   }
 
-  func testFloatingSidebarRevealed_headerComesWithIt() {
+  /// The revealed floating sidebar is a panel over the page with its own header row (2026-10-02): the strip and
+  /// the page card stay as they are with the sidebar hidden.
+  func testFloatingSidebarRevealed_aPanelWithItsOwnHeader() {
     let layout = LayoutState(defaults: testDefaults, autoHideTopBar: true)
     layout.toggleLeftPanel(focusMode: false)
+    let hidden = geometry(layout)
     layout.showLeftPanel = true  // left-edge hover reveal
     XCTAssertTrue(layout.leftPanelFloatingEnabled)
     let g = geometry(layout)
-    XCTAssertTrue(g.showsTopBarLeftSegment)
-    XCTAssertEqual(g.topBarLeftSegmentWidth, layout.savedLeftPanelWidth)
+    XCTAssertEqual(g.sidebarPanel, CGRect(x: 4, y: 4, width: layout.savedLeftPanelWidth, height: 892))
+    XCTAssertFalse(g.showsTopBarLeftSegment, "the panel's header, not the strip's")
+    XCTAssertNil(g.topBarLeftSegmentWidth)
     XCTAssertFalse(g.showsTopBarMainSegment)
     XCTAssertEqual(g.sidebar.minY, 48)
-    XCTAssertEqual(g.mainHole.minX, layout.savedLeftPanelWidth)
-    XCTAssertEqual(g.mainContent.minX, 8, "the floating sidebar overlays the page")
+    XCTAssertEqual(g.mainCard, hidden.mainCard, "the page doesn't move")
+    XCTAssertEqual(g.mainHole.minX, 8)
+    XCTAssertEqual(g.mainContent.minX, 8)
   }
 
-  func testDragKeepsFloatingSidebarOpen_headerShowsToo() {
+  func testDragKeepsFloatingSidebarOpen_asThePanel() {
     let layout = LayoutState(defaults: testDefaults, autoHideTopBar: true)
     layout.toggleLeftPanel(focusMode: false)
     layout.isDraggingSidebarItem = true
     let g = geometry(layout)
-    XCTAssertTrue(g.showsTopBarLeftSegment)
+    XCTAssertNotNil(g.sidebarPanel)
+    XCTAssertFalse(g.showsTopBarLeftSegment)
     XCTAssertFalse(g.showsTopBarMainSegment)
+  }
+
+  /// Sidebar hidden, top bar shown (not focus mode): the panel covers the band's left end; the URL row stays put.
+  func testFloatingSidebarRevealedOverAShownTopBar_URLRowDoesNotMove() {
+    let layout = LayoutState(defaults: testDefaults)
+    layout.toggleLeftPanel(focusMode: false)
+    let hidden = geometry(layout)
+    layout.showLeftPanel = true
+    let g = geometry(layout)
+    XCTAssertNotNil(g.sidebarPanel)
+    XCTAssertTrue(g.showsTopBarLeftSegment)
+    XCTAssertNil(g.topBarLeftSegmentWidth, "the left segment keeps its intrinsic width, so the URL row after it stays")
+    XCTAssertTrue(g.sidebarPanelShown, "…and only its width: the panel has the controls (`TopBarView` hides the strip's)")
+    XCTAssertEqual(g.mainCard, hidden.mainCard)
+    XCTAssertEqual(g.toolbarBand, 40)
   }
 
   func testFocusMode_sameRules() {
@@ -111,8 +132,10 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
 
     layout.showLeftPanel = true
     g = geometry(layout)
-    XCTAssertTrue(g.showsTopBarLeftSegment, "revealed floating sidebar comes with its stoplights")
+    XCTAssertNotNil(g.sidebarPanel, "revealed floating sidebar: the panel, with its stoplights")
+    XCTAssertFalse(g.showsTopBarLeftSegment)
     XCTAssertFalse(g.showsTopBarMainSegment)
     XCTAssertEqual(g.sidebar.minY, 48)
+    XCTAssertEqual(g.mainHole, CGRect(x: 8, y: 8, width: 1424, height: 884), "the page stays where it was")
   }
 }

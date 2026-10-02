@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The main window's SwiftUI root: one coloured frame (palette.background), rounded content cards for the main and
 /// side panes (the URL row on their toolbar band), the rest of the chrome drawn directly on the frame (stoplights row,
-/// sidebar), overlays (handle, modals, toasts).
+/// docked sidebar), overlays (the floating sidebar's panel, handle, modals, toasts).
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
@@ -95,22 +95,18 @@ struct RootView: View {
     }
 
     // Chrome layer. The top bar strip is always there: hiding the top bar hides its URL row only; the stoplights /
-    // sidebar header stay over a visible sidebar (`ShellGeometry`, `TopBarView`). The URL row sits on the cards'
+    // sidebar header stay over a visible docked sidebar (`ShellGeometry`, `TopBarView`). The URL row sits on the cards'
     // toolbar bands, which also cover the page's top while a floating top bar is revealed.
     TopBarView(geometry: geo)
       .frame(width: geo.topBar.width, height: geo.topBar.height)
       .offset(y: geo.topBar.minY)
-    if geo.input.sidebarVisible {
-      SidebarView()
-        .frame(width: geo.sidebar.width, height: geo.sidebar.height)
-        .background(geo.input.sidebarDocked ? Color.clear : palette.frameFill)
-        .offset(x: geo.sidebar.minX, y: geo.sidebar.minY)
-        .transition(.move(edge: .leading))
-    }
+    SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
+    // Docked on the frame, or floating as a panel over the page card and the rest of the chrome; hidden past the window's
+    // edge, never removed, so showing it moves everything in it as one (`SidebarContainer`).
+    SidebarContainer(geometry: geo)
     if geo.input.sidebarDocked && geo.input.sidebarVisible {
       SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
     }
-    SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
 
     // Overlays
     SidebarDragOverlay(geometry: geo)

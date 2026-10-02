@@ -8,7 +8,8 @@ import SwiftUI
 /// back/forward, the title pill, and the right cluster (focus mode, Dew Agent, downloads, split screen).
 ///
 /// Hidden top bar (auto-hide / focus mode, not revealed): only the URL row goes (old `:228-230`: opacity 0, no hits);
-/// the left segment stays over a visible sidebar and comes and goes with it (`ShellGeometry.showsTopBarLeftSegment`).
+/// the left segment stays over a visible docked sidebar and comes and goes with it (`ShellGeometry.showsTopBarLeftSegment`).
+/// A revealed floating sidebar doesn't change the strip: its panel has its own left segment (`SidebarContainer`).
 /// Hidden parts are left out rather than faded: their AppKit chrome (window drag, hover tracking) would otherwise
 /// still react over the page.
 ///
@@ -35,13 +36,18 @@ struct TopBarView: View {
   var body: some View {
     let mainTint = PaneToolbarTint.main(app, palette: palette)
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
+    let rowTop = Self.rowTop(geometry)
     HStack(spacing: 0) {
       if geometry.showsTopBarLeftSegment {
+        // Over a docked sidebar it heads the column, on the frame; without one it sits on the main card's band. Under the
+        // floating panel, which has its own, it keeps only its width (so the URL row stays put): its controls would show
+        // through the panel's glass, and be found twice.
+        let covered = geometry.sidebarPanelShown
         TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop)
-          // A floating sidebar is a panel in the frame's colour (clear on the glass frame); its header is part of it.
-          // Without a sidebar the segment sits on the main card's band.
-          .background(sidebarVisible && !geometry.input.sidebarDocked ? palette.frameFill : Color.clear)
           .colorScheme(ifSet: sidebarVisible ? nil : mainTint.colorScheme)
+          .opacity(covered ? 0 : 1)
+          .allowsHitTesting(!covered)
+          .accessibilityHidden(covered)
           // Heading a sidebar shown without the top bar, it slides with the sidebar; otherwise it fades with the bar.
           .transition(geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading))
       }
@@ -91,7 +97,7 @@ struct TopBarView: View {
   }
 
   /// The row's top in the strip: centred on the band below the top margin (13 pt; 9 edge to edge).
-  private var rowTop: CGFloat {
+  static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
   }
 
@@ -115,8 +121,16 @@ struct TopBarLeftSegment: View {
   let width: CGFloat?
   /// Row top in the strip (`TopBarView.rowTop`), in line with the URL row.
   let rowTop: CGFloat
+  /// The segment's height: the strip's, or less in the floating sidebar's panel (which starts below the window's top).
+  var height: CGFloat = Metrics.topBarHeight
+  /// Space before the stoplights: `stoplightsInset` from the window's edge, wherever the segment starts.
+  var leading: CGFloat = stoplightsInset
+  /// The stoplights' distance from the window's left edge.
+  static let stoplightsInset: CGFloat = 15
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// False while the floating panel this segment heads is hidden.
+  @Environment(\.sidebarShown) private var sidebarShown
   @State private var hoveringCleanUp = false
 
   private var sidebarVisible: Bool { width != nil }
@@ -147,11 +161,11 @@ struct TopBarLeftSegment: View {
         .accessibilityIdentifier("topbar.lazySearch")
       }
     }
-    .padding(.leading, 15)
+    .padding(.leading, leading)
     .padding(.trailing, Metrics.appMargin)
     .padding(.top, rowTop)
-    .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
-    .frame(width: width, height: Metrics.topBarHeight, alignment: .leading)
+    .padding(.bottom, height - rowTop - Metrics.topBarRowHeight)
+    .frame(width: width, height: height, alignment: .leading)
     // Hovering the header only keeps an already shown sidebar open. It
     // never reveals a hidden floating sidebar: the left edge does that (EdgeRevealController), which also hides it
     // again; a sidebar opened from here stayed open for good.
@@ -197,6 +211,8 @@ struct TopBarLeftSegment: View {
       app.sidebar.hoveringCleanUp = hoveringCleanUp
     }
     .animationWrapper(.easeInOut(duration: 0.2), value: hoveringCleanUp)
+    // The panel hid under a still pointer: no exit comes, and the hover would greet the next reveal.
+    .onChange(of: sidebarShown) { _, shown in if !shown { hoveringCleanUp = false } }
     .accessibilityIdentifier("topbar.cleanUp")
   }
 }

@@ -22,7 +22,7 @@ struct PaneCard: View {
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let clip = card.insetBy(dx: inset, dy: inset)
     // The content frame in the clip's coordinates, shrunk by the outline inset on each side: exactly the clip when the
-    // page doesn't extend under a floating sidebar / top bar (it was 1 pt left / up of it, which left a 1 pt blank
+    // page doesn't extend under a floating top bar (it was 1 pt left / up of it, which left a 1 pt blank
     // strip on the right and bottom edges).
     let contentInClip = CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
                                width: content.width - 2 * inset, height: content.height - 2 * inset)
@@ -253,7 +253,7 @@ struct PaneContent: View {
 }
 
 /// Embeds the tab's `BrowserHandle.view`. The browser view is framed at the pane's CONTENT frame (which may
-/// extend under a floating sidebar/top bar) while this container is the clipped hole.
+/// extend under a floating top bar) while this container is the clipped hole.
 struct BrowserHostView: NSViewRepresentable {
   let tab: BrowserTab
   let runtime: TabRuntime
@@ -321,7 +321,7 @@ final class BrowserContainerView: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// The page's edges relative to this container's edges (negative = past them: under a floating sidebar / top bar).
+  /// The page's edges relative to this container's edges (negative = past them: under a floating top bar).
   /// Kept relative so the page follows the container through SwiftUI's animations: SwiftUI animates this view's frame
   /// every display frame but calls `show` once, and a page framed for the final layout sat at its end size inside a
   /// still-moving container (leaving focus mode flickered the right side, shrank the page, then resized it).

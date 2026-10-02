@@ -93,6 +93,8 @@ struct WorkspaceCreateButtonView: View {
   let hasWorkspaces: Bool
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// Its pulse (an endless spring) rests while the sidebar is hidden past the window's edge.
+  @Environment(\.sidebarShown) private var sidebarShown
   @State private var hovering = false
 
   var body: some View {
@@ -112,7 +114,7 @@ struct WorkspaceCreateButtonView: View {
     }
     .smoothCornerRadius(10)
     .onHover { hovering = $0 }
-    .pulsing(pulse)
+    .pulsing(pulse && sidebarShown)
     .accessibilityIdentifier("workspace.create")
   }
 }
@@ -128,6 +130,7 @@ struct WorkspaceTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.sidebarShown) private var sidebarShown
   @State private var hovering = false
   @State private var pressed = false
   @State private var width: CGFloat = 250
@@ -180,7 +183,9 @@ struct WorkspaceTitleView: View {
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     // Beside the title, arrow pointing at its pill. In the footer it opened above
     // (`.top`): beside the window's bottom edge AppKit pushed it up and the arrow slid into its rounded corner.
-    .popover(isPresented: Binding(get: { editing != nil }, set: { shown in
+    // Only on screen: asked for while the sidebar is hidden (a workspace created from the command bar), it opens once the
+    // sidebar shows rather than beside a title past the window's edge.
+    .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       // Still editing: closed by a click outside, maybe on this title (Return / Esc / Delete clear the attribute first).
       guard !shown, editing != nil else { return }
       closedAt = Date()

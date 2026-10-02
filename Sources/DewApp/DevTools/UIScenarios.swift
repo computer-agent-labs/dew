@@ -104,7 +104,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
-      solid, preferences, floatingopen,
+      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
       wsextensions,
@@ -254,10 +254,38 @@ enum UIScenarios {
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
       case .preferences:
         app.commandSystem?.env.modals.present(.accountPreferences(.general))
-      case .floatingopen:
-        // The floating sidebar, revealed over the page (as by the left-edge hover, which would hide it again).
+      case .floatingopen, .floatingopendark:
+        // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
+        if self == .floatingopendark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
         app.layout.toggleLeftPanel(focusMode: false)
         try? await Task.sleep(for: .milliseconds(400))
+        withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        try? await Task.sleep(for: .milliseconds(400))
+      case .peekframes:
+        // The floating sidebar coming out and going back with applets, captured on every frame it can
+        // (`peekframes-in-f<NN>.png`, `peekframes-out-f<NN>.png`, times in `peekframes.txt`).
+        DemoContent.seedApplets(app: app, count: 4)
+        app.layout.toggleLeftPanel(focusMode: false)
+        try? await Task.sleep(for: .milliseconds(900))
+        var log = ""
+        for phase in ["in", "out"] {
+          let start = Date()
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = phase == "in" }
+          for i in 0..<30 {
+            WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "peekframes-\(phase)-f%02d.png", i)))
+            log += String(format: "%@ f%02d %4.0f ms\n", phase, i, Date().timeIntervalSince(start) * 1000)
+            try? await Task.sleep(for: .milliseconds(4))
+          }
+          try? await Task.sleep(for: .milliseconds(600))
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("peekframes.txt"), atomically: true, encoding: .utf8)
+      case .focusopen:
+        // Focus mode, then the sidebar peeking out as by the override key or the left edge: the panel, no top bar.
+        app.toasts.post(app.focus.toggleFocusMode())
+        try? await Task.sleep(for: .milliseconds(800))
         withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         try? await Task.sleep(for: .milliseconds(400))
       case .appletsempty:
@@ -386,9 +414,19 @@ enum UIScenarios {
         app.rightPanel.sideViewType = .home
       case .floating:
         app.layout.toggleLeftPanel(focusMode: false)
-      case .floatingopen:
+      case .floatingopen, .floatingopendark:
         app.layout.showLeftPanel = false
         app.layout.toggleLeftPanel(focusMode: false)
+        if self == .floatingopendark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
+      case .focusopen:
+        app.layout.showLeftPanel = false
+        app.toasts.post(app.focus.toggleFocusMode())
+      case .peekframes:
+        app.layout.toggleLeftPanel(focusMode: false)
+        DemoContent.clearApplets(app: app)
       case .drag:
         app.dragController.finish()
       case .popup, .confirm:

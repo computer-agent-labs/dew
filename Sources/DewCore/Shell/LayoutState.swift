@@ -142,6 +142,11 @@ public final class LayoutState {
     isDraggingSidebarItem || showingLeftPanelPopover
   }
 
+  /// The sidebar is on screen: shown, or a hidden floating one held open by a drag or a popover.
+  public var sidebarVisible: Bool {
+    showLeftPanel || keepsFloatingSidebarOpen
+  }
+
   /// Width the sidebar should be laid out at right now (no live drag).
   public var effectiveLeftPanelWidth: CGFloat {
     effectiveLeftPanelWidth(dragOffset: 0)

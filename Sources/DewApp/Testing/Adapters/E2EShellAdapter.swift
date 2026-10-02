@@ -171,11 +171,14 @@ final class E2EShellAdapter: E2EShellDriving {
 
   // MARK: Geometry (window coordinates, y up)
 
-  /// SwiftUI `.global` frames are window top-left based (= DragController's topLeftPoint space) → AppKit window coords.
+  /// Window frames from the top left (DragController's topLeftPoint space) → AppKit window coords. nil when the rect is
+  /// past the window's left edge: a hidden sidebar is laid out there (`SidebarContainer`). Above or below the window is
+  /// kept (a tile scrolled out of the workspace column, which the tests scroll back into sight).
   private func windowRect(fromTopLeft f: CGRect) -> NSRect? {
     guard let window = e2eMainWindow, let content = window.contentView else { return nil }
-    let h = content.convert(content.bounds, to: nil).height
-    return NSRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height)
+    let bounds = content.convert(content.bounds, to: nil)
+    guard f.maxX > bounds.minX else { return nil }
+    return NSRect(x: f.minX, y: bounds.height - f.maxY, width: f.width, height: f.height)
   }
 
   private func rowIndex(_ tabID: String) -> Int? {
@@ -190,7 +193,10 @@ final class E2EShellAdapter: E2EShellDriving {
     let r = table.rect(ofRow: i)
     let visible = table.visibleRect
     guard visible.contains(NSPoint(x: r.midX, y: r.midY)) else { return nil }
-    return table.convert(r.intersection(visible), to: nil)
+    let frame = table.convert(r.intersection(visible), to: nil)
+    // A hidden sidebar is laid out past the window's left edge.
+    guard frame.maxX > 0 else { return nil }
+    return frame
   }
 
   func e2eWorkspaceTileFrame(workspaceID: String) -> NSRect? {

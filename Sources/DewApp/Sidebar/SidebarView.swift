@@ -2,8 +2,109 @@ import AppKit
 import DewCore
 import SwiftUI
 
+/// The sidebar (`ShellGeometry.sidebar` / `sidebarPanel`): docked, the column on the frame below the top bar's left
+/// segment; floating, a panel over the page card (from hidden, in focus mode or not, it
+/// comes out as a pop-over instead of moving the page), with its own left segment in line with the top
+/// bar's, on the frame's glass (or the frame colour), its shadow on the page.
+///
+/// Always mounted: hidden is a place, past the window's left edge, not a removal. Showing or hiding animates one offset
+/// of this view, so the header, the workspace column, the applets, the page list and the footer move as one. It used to
+/// be inserted when shown and removed when hidden, sliding in as an insertion transition: every peek rebuilt the whole
+/// sidebar, and children built in a later pass (the applets' lazy grid) skipped the transition and landed in place
+/// before the panel arrived. Docked and floating are one view too: locking the panel moves the same column, its list
+/// and scroll position, into the docked place. Hiding a docked column slides the column out as it is; it takes the
+/// panel's place only when next revealed, while still off screen.
+struct SidebarContainer: View {
+  let geometry: ShellGeometry
+  @Environment(AppState.self) private var app
+
+  enum Placement { case docked, floating }
+  /// The placement it had when last on screen. Hidden, it keeps it: a docked column slides out as the column, not
+  /// turning into the panel on the way (hiding it makes the sidebar floating in the same change).
+  @State private var shownPlacement: Placement?
+  /// On screen at the last update: a reveal swaps the kept placement for the new one at once, still off screen; on
+  /// screen (locking the panel) the swap animates.
+  @State private var wasShown = true
+  /// Hidden and done sliding out: out of the keyboard loop.
+  @State private var parked = false
+
+  var body: some View {
+    let shown = geometry.input.sidebarVisible
+    let current: Placement = geometry.sidebarPanel == nil ? .docked : .floating
+    let placement = shown ? current : (shownPlacement ?? current)
+    let panel: CGRect? = placement == .floating ? geometry.floatingSidebarPanel : nil
+    let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
+    let frame = panel ?? column
+    VStack(spacing: 0) {
+      if let panel {
+        // The stoplights and the toggle exactly where they are on the top bar (or over the docked column), the
+        // clean-up and Lazy Search at the panel's end.
+        let inset = panel.minY - geometry.topBar.minY
+        TopBarLeftSegment(width: panel.width, rowTop: TopBarView.rowTop(geometry) - inset,
+                          height: geometry.topBar.maxY - panel.minY, leading: TopBarLeftSegment.stoplightsInset - panel.minX)
+      }
+      SidebarView()
+        .frame(width: column.width, height: column.height)
+    }
+    // Not clipped: the docked column's applets reach 1 pt above it, and the panel's insets keep its rows off its corners.
+    .frame(width: frame.width, height: frame.height, alignment: .top)
+    .e2eFrame("sidebar")
+    .background {
+      if panel != nil { FloatingSidebarBackground(cornerRadius: geometry.sidebarPanelCornerRadius) }
+    }
+    .background {
+      if panel != nil { FloatingSidebarShadow(cornerRadius: geometry.sidebarPanelCornerRadius) }
+    }
+    .offset(y: frame.minY)
+    .transaction(value: placement) { if !wasShown { $0.animation = nil } }
+    // Hidden: past the window's left edge, its shadow too, where no click or hover reaches it (while it slides out it
+    // still takes the clicks on it, as a removed one did during its transition).
+    .offset(x: shown ? frame.minX : -(frame.maxX + FloatingSidebarShadow.reach))
+    .environment(\.sidebarShown, shown)
+    .disabled(parked && !shown)
+    .accessibilityHidden(!shown)
+    .onAppear {
+      wasShown = shown
+      shownPlacement = shown ? current : nil
+    }
+    .onChange(of: current) { _, current in
+      if shown { shownPlacement = current }
+    }
+    .onChange(of: shown) { _, shown in
+      wasShown = shown
+      if shown {
+        shownPlacement = current
+        return
+      }
+      // What a removed sidebar used to end: a page's rename field, the clean-up hover.
+      app.sidebar.renamingTabID = nil
+      app.sidebar.hoveringCleanUp = false
+    }
+    .task(id: shown) {
+      guard !shown else { parked = false; return }
+      // After the slide out (`.fastSnap`, or `.slowSmooth` with focus mode).
+      try? await Task.sleep(for: .milliseconds(600))
+      if !Task.isCancelled { parked = true }
+    }
+  }
+}
+
+private struct SidebarShownKey: EnvironmentKey {
+  static let defaultValue = true
+}
+
+extension EnvironmentValues {
+  /// The sidebar these views are in is on screen (false while it's hidden past the window's edge, `SidebarContainer`):
+  /// popovers anchored in it wait, tooltips close, repeating animations pause. True outside the sidebar.
+  var sidebarShown: Bool {
+    get { self[SidebarShownKey.self] }
+    set { self[SidebarShownKey.self] = newValue }
+  }
+}
+
 /// Left panel: workspace column (44 pt + 8) and tab column (applets, the workspace title, tab list with a
-/// 5 pt bottom fade, footer). Drawn directly on the frame colour. The tab column lists the current workspace.
+/// 5 pt bottom fade, footer). Drawn directly on the frame colour, or on the floating panel (`SidebarContainer`). The tab
+/// column lists the current workspace.
 struct SidebarView: View {
   @Environment(AppState.self) private var app
 

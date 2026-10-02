@@ -3,10 +3,10 @@ import SwiftUI
 
 /// Liquid Glass for the window's frame (request, 2026-09-30): the frame behind the page cards and the
 /// sidebar drawn on it are one sheet of glass showing what's behind the window, filled with the theme's frame colour
-/// (`Palette.glassFillOpacity`: 85 % in a dark window, 65 % in a light one). A floating sidebar is on it too: the page
-/// is clipped at the sidebar's edge, so under it there is only the frame (on the solid frame it paints the frame colour,
-/// which looks the same), and a panel of its own would be glass on glass. Whenever the OS has it, with no setting
-/// (2026-10-01): macOS 26+, and not in full screen (`AppState.frameIsGlass`).
+/// (`Palette.glassFillOpacity`: 85 % in a dark window, 65 % in a light one). Whenever the OS has it, with no setting
+/// (2026-10-01): macOS 26+, and not in full screen (`AppState.frameIsGlass`). The revealed floating sidebar is a
+/// panel of its own over the page since 2026-10-02 (`FloatingSidebarBackground`): glass with the same fill, over the page
+/// (before, the page was clipped at its edge and it was drawn on the frame's glass).
 ///
 /// Focus mode's accent-tinted frame and the mini-windows' frosted background (`MiniWindowBackground`, with the
 /// frame's fill) are Liquid Glass from macOS 26 too (2026-09-30). Before macOS 26 they keep a behind-window material.
@@ -57,18 +57,76 @@ struct FrameBackground: View {
   }
 }
 
+/// The frame's glass, in `shape`: `fill` at the frame's glass fill for the appearance (`Palette.glassFillOpacity`) inside
+/// regular Liquid Glass. What sits on the frame or reads as it uses it (the mini-windows' background, the floating
+/// sidebar's panel), so a change to the frame's glass reaches them all.
+struct FrameGlass<S: Shape>: View {
+  let fill: Color
+  let shape: S
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    shape.fill(fill.opacity(Palette.glassFillOpacity(dark: colorScheme == .dark)))
+      .liquidGlass(in: shape)
+  }
+}
+
+/// The floating sidebar's panel over the page (`SidebarContainer`): the frame's look, so it reads as the sidebar that
+/// docks there: on the glass frame the frame's glass (the page shows through it, blurred), else the frame colour, with
+/// the cards' faint outline.
+struct FloatingSidebarBackground: View {
+  let cornerRadius: CGFloat
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
+    ZStack {
+      if palette.glassFrame {
+        FrameGlass(fill: palette.background, shape: shape)
+      } else {
+        shape.fill(palette.background)
+      }
+      shape.strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+    }
+    .contentShape(shape)
+  }
+}
+
+/// The floating sidebar panel's shadow on the page, drawn outside the panel only: glass shows what's under it, so a
+/// shadow-casting fill beneath would show through.
+struct FloatingSidebarShadow: View {
+  let cornerRadius: CGFloat
+  /// How far the shadow can reach past the panel: what the mask lets through, past the blur's tail (radius 18, 4 down).
+  /// A hidden panel is moved this far past the window's edge.
+  static let reach: CGFloat = 48
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
+    let dark = colorScheme == .dark
+    shape.fill(Color.black)
+      .shadow(color: .black.opacity(dark ? 0.35 : 0.14), radius: 18, y: 4)
+      .shadow(color: .black.opacity(dark ? 0.3 : 0.08), radius: 2, y: 1)
+      .mask {
+        Rectangle()
+          .padding(-Self.reach)
+          .overlay { shape.blendMode(.destinationOut) }
+          .compositingGroup()
+      }
+      .allowsHitTesting(false)
+  }
+}
+
 /// A mini-window's background, under its header and around its page card: Liquid Glass from macOS 26, filled as much
 /// as the frame's glass; before, a frosted behind-window material with the static background at 60 % over it.
 struct MiniWindowBackground: View {
   let cornerRadius: CGFloat
   @Environment(AppState.self) private var app
-  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     if app.showsStandInDesktop { StandInDesktopView() }
     if LiquidGlass.isAvailable {
-      Color.staticBackground.opacity(Palette.glassFillOpacity(dark: colorScheme == .dark))
-        .liquidGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      FrameGlass(fill: .staticBackground, shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     } else {
       VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)
       Color.staticBackground.opacity(0.6)

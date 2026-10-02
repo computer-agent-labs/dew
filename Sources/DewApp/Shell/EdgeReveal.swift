@@ -6,7 +6,7 @@ import SwiftUI
 /// `mouseMoved` monitor on the main window (positions come from the events, never `NSEvent.mouseLocation`).
 ///
 /// Sidebar: pointer within 1 pt of the left edge → reveal after it rests 50 ms (re-armed on every move) or 0.5 s at
-/// most; leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
+/// most (the panel over the page, `SidebarContainer`); leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
 /// immediately. Top bar: pointer at the top edge → reveal after 40 ms; leaving the bar hides after 0.2 s (0.3 s on notched
 /// screens). Cancelled delays never fire (unlike a bare `try? Task.sleep`).
 @MainActor
@@ -60,7 +60,8 @@ final class EdgeRevealController {
       return
     }
     guard revealedByHover else { return }
-    let overPanel = x >= 0 && x <= layout.savedLeftPanelWidth && inside
+    // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`).
+    let overPanel = x >= 0 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth) && inside
     if x < -200 || !inside || x > size.width {
       hide()
     } else if overPanel || x <= 1 {
@@ -160,7 +161,7 @@ final class EdgeRevealController {
 }
 
 extension AppState {
-  /// Pages covered by the revealed floating sidebar or a modal don't get hover events (old `_ignoresMouseMoveEvents`).
+  /// Pages under the revealed floating sidebar's panel or a modal don't get hover events (old `_ignoresMouseMoveEvents`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
