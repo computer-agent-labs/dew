@@ -67,6 +67,7 @@ public protocol CommandContext: AnyObject {
   @discardableResult func newPage(inSide: Bool) -> UUID?
   /// Switch to a tab (switching workspace if needed).
   func goToTab(_ tabID: UUID)
+  /// The Duplicate page commands: a copy right below the page, in its workspace.
   func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool)
   /// Lazy Search's ⌘ Duplicate: a copy in the current workspace after the shown page, opened in the main or side
   /// view. A page from another workspace is copied here, not jumped to.

@@ -268,10 +268,11 @@ public final class BrowserActions {
       orderedLockedTabList: preferences.orderedLockedTabList,
       lastCreated: lastCreated?.tab, lastCreatedBy: lastCreated?.by))
     if belowTab != nil && parent == nil {
-      // `belowTab` positioning for top-level tabs (duplicate): insert after its subtree.
+      // `belowTab` positioning for top-level tabs (duplicate): insert after its subtree. The index is taken with the new
+      // tab out of the list (it went in after the shown page, maybe above `belowTab`).
+      workspace.removeFromTabs(newTab)
       let index = CreateTabUseCase.insertionIndex(for: newTab, in: workspace, belowTab: belowTab, createLastTab: false,
                                                   orderedLockedTabList: preferences.orderedLockedTabList)
-      workspace.removeFromTabs(newTab)
       workspace.insertIntoTabs(newTab, at: index)
     }
     lastCreated = parent.map { (newTab, $0) }

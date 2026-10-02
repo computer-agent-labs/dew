@@ -205,7 +205,7 @@ final class LazySearchModelTests: XCTestCase {
     env.keyboard.currentModifiers = [.command]
     model.choose(at: model.flatOptions.firstIndex { $0.title == "The Verge" }!)
     XCTAssertEqual(lastAction, "duplicateTabHere(\(context.tabs[4].id),side:false)")
-    XCTAssertEqual(context.currentWorkspaceID, current, "no jump to the page's workspace")
+    XCTAssertEqual(context.currentWorkspaceID, current, "not gone to the page (goToTab switches workspace)")
   }
 
   func testCommandRowsDismissThenRun() {

@@ -351,11 +351,16 @@ final class BrowserActionsTests: XCTestCase {
   }
 
   func testDuplicateBelowThePage() {
-    let a = tab("a"); tab("a1", parent: a); let b = tab("b")
-    actions.goToTab(b)
-    actions.duplicateTab(a, belowTab: a)
-    XCTAssertEqual(order, ["a", "a1", "a", "b"], "the row menu's copy goes right below the page's family")
-    XCTAssertTrue(ws.primaryTab === b, "not shown")
+    // The row menu's Duplicate and the Duplicate page commands. The copy first goes in after the shown page: above the
+    // page when the shown one is higher up, which put it one row too far down (below b).
+    let p = tab("p"); let a = tab("a"); tab("a1", parent: a); let b = tab("b")
+    for shown in [p, b] {
+      actions.goToTab(shown)
+      let copy = actions.duplicateTab(a, belowTab: a)
+      XCTAssertEqual(order, ["p", "a", "a1", "a", "b"], "right below the page's family, \(shown.title ?? "") shown")
+      XCTAssertTrue(ws.primaryTab === shown, "not shown")
+      copy.map { ws.removeFromTabs($0) }
+    }
   }
 
   func testMoveTabToWorkspaceUndo() {
