@@ -19,11 +19,12 @@ struct TabListTable: NSViewRepresentable {
   func makeNSView(context: Context) -> TabListContainerView {
     let controller = context.coordinator
     let scroll = NSScrollView()
+    scroll.contentView = TabListClipView()
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = false
     scroll.hasHorizontalScroller = false
     scroll.automaticallyAdjustsContentInsets = false
-    scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+    scroll.contentInsets = NSEdgeInsets(top: 0, left: TabListContainerView.bleed, bottom: 0, right: TabListContainerView.bleed)
     scroll.verticalScrollElasticity = .allowed
     let table = TabListNSTableView()
     table.wantsLayer = true   // row animations run on the row views' layers
@@ -84,7 +85,13 @@ final class TabListNSTableView: NSTableView {
 /// (`StickyCreatePageRow`; 2026-10-01). The scroll view then ends at the copy's top, so the pages behind it
 /// can't be hovered or clicked. The pages fade to 10 % over the scroll view's last 5 pt, so above
 /// the pinned row too, and the row itself only where it hangs past the list's bottom edge.
+/// It reaches `bleed` past the tab column on both sides (`TabColumnView`), with the rows inset back to the column's edges
+/// (the scroll view's content insets): a selected page's emboss shadow shows beyond its pill's right edge, as an applet
+/// tile's does, instead of being cut off by the scroll view.
 final class TabListContainerView: NSView {
+  /// The room on each side, `EmbossedEdges.shadowReach`.
+  static let bleed = EmbossedEdges.shadowReach
+
   struct Pin: Equatable {
     var section: TabListSection
     /// From the list's top edge.
@@ -144,7 +151,7 @@ final class TabListContainerView: NSView {
     defer { CATransaction.commit() }
     if let pin {
       scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, pin.top))
-      pinnedRow.frame = NSRect(x: 0, y: pin.top, width: bounds.width, height: pin.height)
+      pinnedRow.frame = NSRect(x: Self.bleed, y: pin.top, width: max(0, bounds.width - 2 * Self.bleed), height: pin.height)
       pinnedRow.isHidden = false
       // Hanging under the side section's header, partly below the list's bottom edge: it fades out there like a page.
       Self.fade(pinnedRow, with: pinnedRowFade, above: pin.top + pin.height > bounds.height + 0.5 ? bounds.height - pin.top : nil)
@@ -607,6 +614,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
+  func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    let id = NSUserInterfaceItemIdentifier("rowView")
+    return (tableView.makeView(withIdentifier: id, owner: nil) as? UnclippedRowView) ?? UnclippedRowView(identifier: id)
+  }
+
   /// Recycled row views must not carry a slide / fade that belonged to their previous row.
   func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
     guard let layer = rowView.layer else { return }
@@ -717,6 +729,28 @@ private final class RowHostingView: NSHostingView<AnyView> {
     super.layout()
     SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
   }
+}
+
+/// The list's clip view. With the room beside the rows (`TabListContainerView.bleed`, the scroll view's left / right
+/// content insets) its x rests at minus the left inset: `setBoundsOrigin` and `NSView.scroll(_:)` keep it there, but
+/// `scroll(to:)` takes the x it's given, and x 0 would move the rows off the column's edges.
+private final class TabListClipView: NSClipView {
+  override func scroll(to newOrigin: NSPoint) {
+    super.scroll(to: NSPoint(x: -contentInsets.left, y: newOrigin.y))
+  }
+}
+
+/// A row that draws past its bounds (`NSTableRowView` clips by default): a selected page's emboss shadow reaches past its
+/// pill, into the row below and the room beside the list (`TabListContainerView.bleed`).
+private final class UnclippedRowView: NSTableRowView {
+  init(identifier: NSUserInterfaceItemIdentifier) {
+    super.init(frame: .zero)
+    self.identifier = identifier
+    clipsToBounds = false
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
 }
 
 /// Reusable table cell hosting a SwiftUI row.

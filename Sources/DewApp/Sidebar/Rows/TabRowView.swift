@@ -49,15 +49,18 @@ struct TabRowView: View {
     let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
     let colored = base.opacity(opaqueAccent ? 1 : 0.25)
     let grey = palette.frameHighlight
-    let active = tab.isActiveInTabList
-    let pseudoActive = (tab.isPrimary && !appletOpen) || tab.isSecondary
-    if workspace === app.currentWorkspace {
-      if active || isDragPlaceholder || hovered {
-        return colored.opacity(!active && hovered ? 0.5 : 1)
-      }
-      return grey.opacity(pseudoActive ? 1 : 0)
+    switch pill.fill {
+    case .tint: return colored
+    case .halfTint: return colored.opacity(0.5)
+    case .grey: return grey
+    case .none: return grey.opacity(0)
     }
-    return hovered ? colored : grey.opacity(active ? 1 : 0)
+  }
+
+  /// The pill's fill and emboss (`TabRowPill`): the selected page is embossed like an applet tile (2026-10-02).
+  private var pill: TabRowPill {
+    TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, sideShown: app.splitScreenShowsSideTab, hovered: hovered,
+               isDragPlaceholder: isDragPlaceholder)
   }
 
   private var showCaretIcon: Bool {
@@ -196,6 +199,8 @@ struct TabRowView: View {
 
   // MARK: Background (TabRowBackground.swift) — progress pill
 
+  /// The selection's emboss is the whole pill's, not the progress fill's: it stays put while the page loads. Its shadow
+  /// reaches past the pill's right edge, into the room the list leaves on its sides (`TabListContainerView.bleed`).
   private var background: some View {
     GeometryReader { proxy in
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
@@ -205,6 +210,7 @@ struct TabRowView: View {
         .allowsHitTesting(false)
     }
     .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))
+    .embossed(pill.isEmbossed)
   }
 
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.

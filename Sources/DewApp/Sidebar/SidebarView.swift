@@ -61,8 +61,10 @@ struct TabColumnView: View {
       WorkspaceTitleView(workspace: workspace)
         .padding(.top, showsApplets ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
         .padding(.bottom, Self.titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
-      // Its pages fade out over their last 5 pt (`TabListContainerView`), above a pinned New Page row too.
+      // Its pages fade out over their last 5 pt (`TabListContainerView`), above a pinned New Page row too. It reaches
+      // into the column's margins (the rows stay on the column's edges), so a selected page's shadow isn't cut off.
       TabListTable(workspace: workspace)
+        .padding(.horizontal, -TabListContainerView.bleed)
         .onDrop(of: [.url, .fileURL], isTargeted: nil) { providers in
           for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in

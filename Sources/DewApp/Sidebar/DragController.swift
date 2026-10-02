@@ -258,7 +258,8 @@ final class DragController {
     let local = table.convert(windowPoint, from: nil)
     guard let scroll = table.enclosingScrollView else { return nil }
     let inScroll = scroll.convert(windowPoint, from: nil)
-    guard scroll.bounds.contains(inScroll) else { return nil }
+    // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
+    guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { return nil }
     let index = table.row(at: local)
     guard index >= 0, let row = tabList.row(at: index) else { return nil }
     let rect = table.rect(ofRow: index)

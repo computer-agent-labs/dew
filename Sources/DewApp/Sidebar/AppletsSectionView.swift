@@ -177,69 +177,20 @@ struct AppletDragPreviewView: View {
   }
 }
 
-/// An applet's tile: a light chip; a 0.75 pt light just inside the edge
-/// from the bottom-right corner, up the right side and along the top to the top-left corner (fading in and out at its
-/// ends), 1.2 pt around the top-right corner; and a very soft shadow outside the chip only, shifted down and a little
-/// right (none on the top edge; clipped to the outside so it doesn't show through the translucent chip). The chip takes
-/// `tint` (the open applet's selection tint, half of it on hover). 10 pt corners (the page rows').
+/// An applet's tile: a light chip in the applets' emboss (`EmbossedEdges`, the design of 2026-09-30, on the
+/// selected pages' pills too). The chip takes `tint` (the open applet's selection tint, half of it on hover). 10 pt
+/// corners (the page rows').
 private struct AppletTileSurface: View {
   let tint: Color
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     ZStack {
-      shape.fill(Color.black.opacity(dark ? 0.45 : 0.10))
-        .blur(radius: 1.5)
-        .offset(x: 0.75, y: 1.25)
-        .mask {
-          Rectangle().padding(-8)
-            .overlay(shape.fill(Color.black).blendMode(.destinationOut))
-            .compositingGroup()
-        }
-      shape.fill(Color.white.opacity(dark ? 0.06 : 0.42))
+      shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
       shape.fill(tint)
-      let peak = dark ? 0.2 : 0.9
-      // The light: even up the right side and along the top, fading out inside the two corners it ends in. Drawn as its
-      // own line with linear / radial shading (an angular-gradient mask rendered differently on screen than off screen).
-      AppletLightPath(radius: Metrics.tabRowCornerRadius, inset: 0.375)
-        .stroke(LinearGradient(stops: [
-          .init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(peak * 0.85), location: 0.09),
-          .init(color: .white.opacity(peak), location: 0.75), .init(color: .white.opacity(peak * 0.85), location: 0.9),
-          .init(color: .white.opacity(peak * 0.25), location: 1),
-        ], startPoint: .topLeading, endPoint: .bottomTrailing), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
-      // A touch thicker around the top-right corner.
-      AppletLightPath(radius: Metrics.tabRowCornerRadius, inset: 0.6, cornerOnly: true)
-        .stroke(RadialGradient(colors: [.white.opacity(peak), .white.opacity(0)], center: .topTrailing, startRadius: 4, endRadius: 12),
-                style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
     }
-  }
-}
-
-/// The tile's inner light line (start at the bottom-right corner, stop at the top-left one): from the middle of the
-/// bottom-right corner's curve, up the right side, around the top-right corner, along the top, to the middle of the
-/// top-left corner's curve; `cornerOnly`: just the top-right corner's curve (the slight thickening).
-private struct AppletLightPath: Shape {
-  var radius: CGFloat
-  var inset: CGFloat
-  var cornerOnly = false
-
-  func path(in rect: CGRect) -> Path {
-    let r = rect.insetBy(dx: inset, dy: inset)
-    let cr = max(0, min(radius - inset, r.width / 2, r.height / 2))
-    var p = Path()
-    let topRight = CGPoint(x: r.maxX - cr, y: r.minY + cr)
-    if cornerOnly {
-      p.addArc(center: topRight, radius: cr, startAngle: .degrees(10), endAngle: .degrees(-100), clockwise: true)
-      return p
-    }
-    p.addArc(center: CGPoint(x: r.maxX - cr, y: r.maxY - cr), radius: cr, startAngle: .degrees(45), endAngle: .degrees(0), clockwise: true)
-    p.addLine(to: CGPoint(x: r.maxX, y: r.minY + cr))
-    p.addArc(center: topRight, radius: cr, startAngle: .degrees(0), endAngle: .degrees(-90), clockwise: true)
-    p.addLine(to: CGPoint(x: r.minX + cr, y: r.minY))
-    p.addArc(center: CGPoint(x: r.minX + cr, y: r.minY + cr), radius: cr, startAngle: .degrees(-90), endAngle: .degrees(-135), clockwise: true)
-    return p
+    .embossed()
   }
 }
 
