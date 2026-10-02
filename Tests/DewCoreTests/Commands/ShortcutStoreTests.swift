@@ -68,7 +68,10 @@ final class ShortcutStoreTests: XCTestCase {
     let (store, persistence) = makeStore()
     store.update(Shortcut("u"), replacing: Shortcut("z"), for: .undoLastAction)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
-    XCTAssertEqual(store.standardMapping.entries.last?.id, .undoLastAction, "remapped commands move to the end of the priority order")
+    let ids = store.standardMapping.ids
+    XCTAssertEqual(ids.dropLast(DefaultShortcuts.yielding.count).last, .undoLastAction,
+                   "remapped commands move to the end of the priority order (before ⌥1–⌥6, which give way to everything)")
+    XCTAssertEqual(ids.suffix(DefaultShortcuts.yielding.count), DefaultShortcuts.yielding[...])
     XCTAssertEqual(persistence.load()?.remappedCommands["undoLastAction"], [Shortcut("u"), Shortcut("z", .command)])
     XCTAssertFalse(store.isDefault(.undoLastAction))
     XCTAssertFalse(store.isDefaultMapping)

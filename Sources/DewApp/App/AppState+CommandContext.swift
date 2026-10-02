@@ -168,7 +168,7 @@ extension AppState: CommandContext {
   var appletPlacesLeft: Int { actions.appletPlacesLeft }
   var appletURLs: [URL] { library.applets(for: currentWorkspace).compactMap(\.url) }
   var appletIDs: [UUID] { library.applets(for: currentWorkspace).map(\.id) }
-  func goToApplet(_ tabID: UUID) { library.tab(withID: tabID).map(actions.goToApplet) }
+  func goToApplet(_ tabID: UUID) { library.allApplets.first { $0.id == tabID }.map(actions.goToApplet) }
   func isApplet(_ tabID: UUID) -> Bool { library.allApplets.contains { $0.id == tabID } }
   func canPinAsApplet(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canPinAsApplet) ?? false }
   func pinAsApplet(_ tabID: UUID) {

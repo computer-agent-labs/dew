@@ -51,6 +51,12 @@ public enum AppletGrid {
     }
   }
 
+  /// The place whose tile contains `point` (grid coordinates, top-left origin); nil in a gap or outside. The places stay
+  /// put while the tiles change order, so a dragged tile's target doesn't depend on where the tiles were last drawn.
+  public static func place(at point: CGPoint, places: Int, width: CGFloat) -> Int? {
+    frames(places: places, width: width).firstIndex { $0.contains(point) }
+  }
+
   /// A page dragged over `applets` applets takes the next place when that doesn't add a row (a new row would move the
   /// list under the pointer; the tiles' outline is the drop zone then): a free place in the last row, or a fourth beside
   /// three when four fit in a row.

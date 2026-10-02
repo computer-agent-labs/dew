@@ -533,6 +533,17 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertEqual(library.applets(in: .shared), [x])
   }
 
+  func testAnArchivedWorkspaceLeavesItPinnedWithItsOrigin() throws {
+    let a = tab("a")
+    _ = tab("b")
+    XCTAssertTrue(actions.pinAsApplet(a))
+    let origin = try XCTUnwrap(a.appletOrigin)
+    ws.archivedTimestamp = Date()
+    actions.unpinApplet(a, into: ws)
+    XCTAssertTrue(a.isApplet, "an archived workspace can't take it")
+    XCTAssertEqual(a.appletOrigin, origin, "and it still goes back where it was with Unpin")
+  }
+
   func testTheOpenAppletDroppedInTheListStaysOnScreenAsThePage() {
     let a = tab("a"), b = tab("b")
     actions.goToTab(a)

@@ -162,7 +162,7 @@ public final class ShortcutStore {
       mapping.remove(id)
       mapping.set(shortcuts, for: id)
     }
-    standardMapping = mapping
+    standardMapping = DefaultShortcuts.yieldingLast(mapping)
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)
 
     var app = standardMapping

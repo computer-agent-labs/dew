@@ -393,8 +393,6 @@ struct SidebarDropFrames {
   var splitScreen: CGRect?
   /// The applets section (current workspace's column).
   var applets: CGRect?
-  /// The applet tiles' frames as laid out (projected while a tile is dragged).
-  var appletTiles: [UUID: CGRect] = [:]
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {

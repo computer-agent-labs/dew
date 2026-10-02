@@ -55,17 +55,24 @@ public extension CommandEnvironment {
   /// takes (⌥5 / ⌥6 on a German layout: the last-accessed pages).
   func appletShortcutPlaces() -> Set<Int> {
     let count = min(context.appletIDs.count, BrowserLibrary.maxApplets)
-    var snapshot = focusSnapshot
-    guard count > 0, context.chrome.leftPanelShowing else { return [] }
-    if case .other = snapshot.window { return [] }
-    snapshot.editableFocused = false
-    guard strictMappingState(snapshot) == .app,
-          shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) != .preferWebsite else { return [] }
+    guard count > 0, context.chrome.leftPanelShowing, appletShortcutsAllowed(focusSnapshot) else { return [] }
     let mapping = shortcuts.appMapping
     let pairs = mapping.pairs
     return Set((0..<count).filter { index in
       guard let shortcut = mapping[.goToApplet(index)]?.first else { return false }
       return pairs.first { $0.shortcut == shortcut }?.id == .goToApplet(index)
     })
+  }
+
+  /// ⌥ + a shown number can open an applet with the keyboard in `snapshot`'s state, a page's text field aside (the hold is
+  /// deliberate): not in another window, a mini-window, a native field (the command bar, a rename), behind a modal or a
+  /// popup, or while the website's shortcuts win. Checked when the badges show and again at the key
+  /// (`KeyEventPipeline` step 6b): a modal or a mini-window can come up while ⌥ is held.
+  func appletShortcutsAllowed(_ snapshot: KeyboardFocusSnapshot) -> Bool {
+    var snapshot = snapshot
+    if case .other = snapshot.window { return false }
+    snapshot.editableFocused = false
+    return strictMappingState(snapshot) == .app
+      && shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) != .preferWebsite
   }
 }

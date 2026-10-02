@@ -118,12 +118,12 @@ public enum TabDropResolver {
 
   /// An applet dragged off the tiles and released over `workspace`'s pages: it's unpinned where it was dropped — next
   /// to the slot's page, a subpage when indented, in that page's section; on an empty section, in that section — not
-  /// where it was before it was pinned (Unpin in the tile's menu does that). A header, or no place in `workspace`,
-  /// leaves it pinned.
+  /// where it was before it was pinned (Unpin in the tile's menu does that). A header, the snoozed list, a workspace
+  /// that can't take it (`BrowserActions.canUnpinApplet`), or no place in it, leaves it pinned.
   @discardableResult
   public static func dropAppletOnList(_ session: TabDragSession, in workspace: Workspace, actions: BrowserActions) -> Outcome {
     let tab = session.draggingTab
-    guard tab.isApplet, tab.appletScope != nil, workspace.appletScope == tab.appletScope else { return .cancelled }
+    guard actions.canUnpinApplet(tab, into: workspace) else { return .cancelled }
     var section: TabListSection?
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s

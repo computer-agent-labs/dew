@@ -299,7 +299,8 @@ enum UIScenarios {
         DemoContent.seedApplets(app: app, count: 6)
         try? await Task.sleep(for: .milliseconds(300))
         let tiles = app.library.applets(for: app.currentWorkspace)
-        guard tiles.count > 2, let frame = app.sidebar.dropFrames.appletTiles[tiles[2].id], let content = window.contentView else { return }
+        guard tiles.count > 2, let section = app.sidebar.dropFrames.applets, let content = window.contentView else { return }
+        let frame = AppletGrid.frames(places: tiles.count, width: section.width)[2].offsetBy(dx: section.minX, dy: section.minY)
         app.dragController.beginAppletDrag(tiles[0])
         let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
         if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,

@@ -344,6 +344,7 @@ extension Commands {
         inv.context.goToWorkspace(visible[index].id)
       })
     }
+    list += goToApplets
     list += [
       CommandDefinition(.moveWorkspaceUp) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }

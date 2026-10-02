@@ -93,9 +93,9 @@ public final class KeyEventPipeline {
     if snapshot.responder == .devTools { return .passThrough }
 
     // 6b. The applets' ⌥ number badges are on screen (⌥ held alone 0.8 s): ⌥ + a shown number opens that applet, also
-    // from a page's text field, where a quick ⌥ + number types its character (2026-10-01). Not in a native field.
-    let nativeField: Bool = { if case .textField = snapshot.responder { return true }; return false }()
-    if flags == .option, !nativeField, let character = keyCharacter,
+    // from a page's text field, where a quick ⌥ + number types its character (2026-10-01). The state is checked
+    // again: a native field, a modal, a popup or a mini-window can have come up while ⌥ was held.
+    if flags == .option, !keyboard.appletBadgePlaces.isEmpty, let character = keyCharacter, env.appletShortcutsAllowed(snapshot),
        let place = keyboard.appletBadgePlaces.first(where: { env.shortcuts.appMapping[.goToApplet($0)]?.first?.key.character == character }) {
       env.run(.goToApplet(place), keyboardShortcut: true, eventCharacters: event.characters)
       return consumed(event)

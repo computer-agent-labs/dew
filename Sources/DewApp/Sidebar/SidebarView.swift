@@ -53,7 +53,7 @@ struct TabColumnView: View {
         // a workspace tile (42 vs 38 pt), so the applets start 2 pt above the tile's top (1 pt above this view's frame,
         // see `SidebarView`).
         AppletsSectionView(workspace: workspace)
-          .padding(.top, (Metrics.workspaceTileSize - AppletsSectionView.tileHeight) / 2)
+          .padding(.top, (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2)
           .padding(.bottom, Self.appletsToTitle)
       }
       // Back above the first page (2026-10-01), at a page row's size (its pill; the rows below are 40 pt with the

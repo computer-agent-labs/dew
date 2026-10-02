@@ -153,11 +153,6 @@ public enum DefaultShortcuts {
     for index in 0..<9 {
       pairs.append((.goToWorkspace(index), Shortcut(Character("\(index + 1)"), .command)))
     }
-    // ⌥1–⌥6: the current workspace's applets, in tile order. After ⌥[ / ⌥], which the German and Nordic layout tables
-    // turn into ⌥5 / ⌥6 and which keep them there.
-    for index in 0..<BrowserLibrary.maxApplets {
-      pairs.append((.goToApplet(index), Shortcut(Character("\(index + 1)"), .option)))
-    }
     pairs += [
       (.doneMainPage, Shortcut("d")),
       (.doneSidePage, Shortcut("d", .shift)),
@@ -215,8 +210,28 @@ public enum DefaultShortcuts {
       (.doneMainPage, Shortcut("d", .command)),
       (.doneSidePage, Shortcut("d", [.command, .shift])),
     ]
+    // ⌥1–⌥6: the current workspace's applets, in tile order. Last, so they give way to any other command on those keys
+    // (⌥[ / ⌥], which the German and Nordic layout tables turn into ⌥5 / ⌥6; `yielding`).
+    for index in 0..<BrowserLibrary.maxApplets {
+      pairs.append((.goToApplet(index), Shortcut(Character("\(index + 1)"), .option)))
+    }
     return pairs
   }()
+
+  /// Commands whose shortcuts give way to every other command's (dispatch is first match): kept at the end of a mapping,
+  /// after the commands the user remapped too (`ShortcutStore.rebuild`). Not remappable themselves.
+  public static let yielding: [CommandID] = (0..<BrowserLibrary.maxApplets).map(CommandID.goToApplet)
+
+  /// `mapping` with the `yielding` commands moved to its end, in their order.
+  static func yieldingLast(_ mapping: ShortcutMapping) -> ShortcutMapping {
+    var mapping = mapping
+    for id in yielding {
+      guard let shortcuts = mapping[id] else { continue }
+      mapping.remove(id)
+      mapping.set(shortcuts, for: id)
+    }
+    return mapping
+  }
 
   public static let underlying = ShortcutMapping(underlyingPairs)
 
@@ -243,7 +258,7 @@ public enum DefaultShortcuts {
   }()
 
   public static func defaults(for mode: ShortcutMappingMode) -> ShortcutMapping {
-    mode == .modern ? modern : traditional
+    yieldingLast(mode == .modern ? modern : traditional)
   }
 
   /// Popup modal: only 3 commands, borrowing other commands' shortcuts.

@@ -36,9 +36,7 @@ final class DragController {
 
   func beginTabDrag(_ tab: BrowserTab) {
     guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
-    let session = TabDragSession(draggingTab: tab)
-    tab.liveState.isDraggedInSidebar = true
-    app.sidebar.tabDrag = session
+    let session = attachTabDrag(tab)
     app.layout.isDraggingSidebarItem = true
     // Open the split-screen drop target in hover mode for main tabs (restored at the end).
     if !tab.displayInSideView && !app.rightPanel.showing {
@@ -188,34 +186,44 @@ final class DragController {
   /// over the applets, or outside the window, it's a move between places again.
   private func trackAppletDrag(_ session: AppletDragSession, at point: CGPoint, outside: Bool) {
     let tab = session.draggingApplet
-    let overApplets = app.sidebar.dropFrames.applets?.contains(point) == true
-    // Only into the current workspace's list, when it shows the applet's set (the tiles and the list are its).
-    let canUnpin = tab.appletScope != nil && tab.appletScope == app.currentWorkspace?.appletScope
-    guard overApplets || outside || !canUnpin else {
-      trackTabDrag(app.sidebar.tabDrag ?? startUnpinPreview(of: tab), at: point, outside: false, otherTargets: false)
+    let section = app.sidebar.dropFrames.applets
+    let overApplets = section?.contains(point) == true
+    // Over the pages (once there, until it's back over the tiles or out of the window): the list shows where it would
+    // land, only in the current workspace's list when that can take it (shows its set, editable).
+    if !overApplets, !outside, app.sidebar.tabDrag != nil || tabListHit(point) != nil,
+       let ws = app.currentWorkspace, app.actions.canUnpinApplet(tab, into: ws) {
+      trackTabDrag(app.sidebar.tabDrag ?? attachTabDrag(tab), at: point, outside: false, otherTargets: false)
       return
     }
-    endUnpinPreview()
-    // The place of the tile under the pointer, as shown (the gaps between tiles leave it where it is).
-    let shown = session.projected(tab.appletScope.map(app.library.applets(in:)) ?? [])
-    if let id = app.sidebar.dropFrames.appletTiles.first(where: { $0.value.contains(point) })?.key,
-       let place = shown.firstIndex(where: { $0.id == id }), session.update(overPlace: place) {
+    if overApplets || outside { endUnpinPreview() }
+    // The place under the pointer from the grid's geometry (the places don't move while the tiles change order; the
+    // gaps between tiles leave it where it is).
+    let count = tab.appletScope.map { app.library.applets(in: $0).count } ?? 0
+    if let section, let place = AppletGrid.place(at: CGPoint(x: point.x - section.minX, y: point.y - section.minY), places: count,
+                                                 width: section.width),
+       session.update(overPlace: place) {
       performHaptic()
     }
   }
 
-  /// The applet as a dragged page while it's off the tiles: the list shows its place.
-  private func startUnpinPreview(of tab: BrowserTab) -> TabDragSession {
+  /// A page drag of `tab` (the list shows its projection): a page picked up, or an applet off the tiles, which is
+  /// unpinned where it's dropped.
+  private func attachTabDrag(_ tab: BrowserTab) -> TabDragSession {
     let session = TabDragSession(draggingTab: tab)
     tab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     return session
   }
 
+  private func detachTabDrag() {
+    app.sidebar.tabDrag?.draggingTab.liveState.isDraggedInSidebar = false
+    if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
+  }
+
+  /// Back over the tiles (or out of the window): the applet's page drag ends, the list closes the gap.
   private func endUnpinPreview() {
-    guard app.sidebar.appletDrag != nil, let session = app.sidebar.tabDrag else { return }
-    session.draggingTab.liveState.isDraggedInSidebar = false
-    app.sidebar.tabDrag = nil
+    guard app.sidebar.appletDrag != nil, app.sidebar.tabDrag != nil else { return }
+    detachTabDrag()
     highlightTile(nil)
   }
 
@@ -344,8 +352,7 @@ final class DragController {
       }
     }
     highlightTile(nil)
-    app.sidebar.tabDrag?.draggingTab.liveState.isDraggedInSidebar = false
-    if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
+    detachTabDrag()
     if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
     if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
@@ -373,9 +380,10 @@ final class DragController {
       view = AnyView(WorkspaceDragPreviewView(workspace: ws))
     case .applet(let tab):
       // The tile as wide as it is in the grid; the panel leaves room for its shadow.
-      let width = app.sidebar.dropFrames.appletTiles[tab.id]?.width ?? 72
-      size = CGSize(width: width + 40, height: AppletsSectionView.tileHeight + 40)
-      cursorOffsetFromTop = 20 + AppletsSectionView.tileHeight / 2
+      let count = tab.appletScope.map { app.library.applets(in: $0).count } ?? 1
+      let width = app.sidebar.dropFrames.applets.map { AppletGrid.frames(places: count, width: $0.width).first?.width ?? 72 } ?? 72
+      size = CGSize(width: width + 40, height: AppletGrid.tileHeight + 40)
+      cursorOffsetFromTop = 20 + AppletGrid.tileHeight / 2
       view = AnyView(AppletDragPreviewView(tab: tab, width: width))
     }
     // One panel for the app's lifetime: creating a window per drag cost several ms at drag start.

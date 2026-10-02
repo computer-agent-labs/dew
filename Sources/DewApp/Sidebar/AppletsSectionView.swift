@@ -15,10 +15,6 @@ import SwiftUI
 struct AppletsSectionView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
-  /// The grid's width as laid out (whether four tiles fit in a row decides where a dragged page can go).
-  @State private var width: CGFloat?
-
-  static let tileHeight = AppletGrid.tileHeight
 
   var body: some View {
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
@@ -36,7 +32,9 @@ struct AppletsSectionView: View {
         // Rows of three; four places share a row of four while they fit (`AppletGrid`, 2026-10-01).
         let room = applets.count < BrowserLibrary.maxApplets
         let showPlus = !dragging && app.sidebar.appletDrag == nil && applets.count < 3
-        let showDropSlot = dragging && room && AppletGrid.dropSlotKeepsRows(applets: applets.count, width: width ?? 0)
+        // The grid's width as laid out (read while a page is dragged; whether four fit in a row decides its place).
+        let width = app.sidebar.dropFrames.applets?.width ?? 0
+        let showDropSlot = dragging && room && AppletGrid.dropSlotKeepsRows(applets: applets.count, width: width)
         // ⌥-hold badges number the current workspace's set.
         let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
         let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
@@ -68,7 +66,6 @@ struct AppletsSectionView: View {
       }
     }
     .animationWrapper(.easeInOut(duration: 0.12), value: dragging)
-    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.applets = g.frame(in: .global) }
@@ -127,7 +124,7 @@ private struct AppletTile: View {
     Button { app.actions.goToApplet(tab) } label: {
       TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
         .frame(maxWidth: .infinity)
-        .frame(height: AppletsSectionView.tileHeight)
+        .frame(height: AppletGrid.tileHeight)
         .background { AppletTileSurface(tint: tint.opacity(lit)) }
         .overlay(alignment: .bottomTrailing) {
           if let number {
@@ -155,12 +152,6 @@ private struct AppletTile: View {
       Button { copyLink() } label: { Label("Copy Link", systemImage: "link") }
         .disabled(tab.url == nil)
     }
-    .background(GeometryReader { g in
-      Color.clear
-        .onAppear { app.sidebar.dropFrames.appletTiles[tab.id] = g.frame(in: .global) }
-        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.appletTiles[tab.id] = f }
-    })
-    .onDisappear { app.sidebar.dropFrames.appletTiles[tab.id] = nil }
   }
 
   private func copyLink() {
@@ -180,7 +171,7 @@ struct AppletDragPreviewView: View {
 
   var body: some View {
     TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
-      .frame(width: width, height: AppletsSectionView.tileHeight)
+      .frame(width: width, height: AppletGrid.tileHeight)
       .background { AppletTileSurface(tint: appletTint(app, palette).opacity(0.14)) }
       .padding(.top, 20)
   }
@@ -300,7 +291,7 @@ private struct AppletSlot: View {
         .font(.system(size: showsPlus ? 13 : 12, weight: .regular))
         .foregroundStyle(Color.primary.opacity(hovered || isDropTarget ? 0.5 : 0.28))
         .frame(maxWidth: .infinity)
-        .frame(height: AppletsSectionView.tileHeight)
+        .frame(height: AppletGrid.tileHeight)
         .background(AppletDashedShape(highlighted: hovered, isDropTarget: isDropTarget))
         .contentShape(Rectangle())
     }
@@ -328,7 +319,7 @@ private struct AppletAddBox: View {
       .font(.system(size: 13))
       .foregroundStyle(Color.primary.opacity(hovered ? 0.6 : 0.38))
       .frame(maxWidth: .infinity)
-      .frame(height: AppletsSectionView.tileHeight)
+      .frame(height: AppletGrid.tileHeight)
       .background(AppletDashedShape(highlighted: hovered, isDropTarget: isDropTarget))
       .contentShape(Rectangle())
     }

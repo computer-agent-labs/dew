@@ -15,8 +15,10 @@ final class CommandHoldMonitor {
   private var monitor: Any?
   private var resignObserver: Any?
   private var holdTask: Task<Void, Never>?
-  /// The modifier `holdTask` is timing.
+  /// The modifier `holdTask` is timing, and its hold (a task cancelled after its sleep ended still resumes: only the
+  /// current hold shows badges or clears `holdTask`).
   private var holdFlags: NSEvent.ModifierFlags = []
+  private var holdGeneration = 0
 
   init(app: AppState) { self.app = app }
 
@@ -40,6 +42,7 @@ final class CommandHoldMonitor {
   private func endHolds() {
     holdTask?.cancel()
     holdTask = nil
+    holdGeneration += 1
     if app.sidebar.showWorkspaceNumbers { app.sidebar.showWorkspaceNumbers = false }
     appletBadges = []
   }
@@ -51,14 +54,17 @@ final class CommandHoldMonitor {
     if event.type == .keyDown || (flags != .command && flags != .option) || (holdTask != nil && holdFlags != flags) {
       holdTask?.cancel()
       holdTask = nil
+      holdGeneration += 1
       if event.type == .keyDown || (flags != .command && flags != .option) { return }
     }
     let shown = flags == .command ? app.sidebar.showWorkspaceNumbers : !appletBadges.isEmpty
     guard holdTask == nil, !shown else { return }
     holdFlags = flags
+    holdGeneration += 1
+    let generation = holdGeneration
     holdTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
-      guard let self else { return }
+      guard let self, !Task.isCancelled, self.holdGeneration == generation else { return }
       self.holdTask = nil
       if flags == .command {
         self.app.sidebar.showWorkspaceNumbers = true

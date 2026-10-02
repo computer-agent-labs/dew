@@ -157,9 +157,16 @@ extension BrowserActions {
   /// out of the tiles puts it where it's dropped next (2026-10-02). It keeps its live page; the open applet stays
   /// on screen when `workspace` is the current one.
   public func unpinApplet(_ tab: BrowserTab, into workspace: Workspace) {
-    guard tab.isApplet, let scope = tab.appletScope, workspace.appletScope == scope else { return }
+    guard canUnpinApplet(tab, into: workspace) else { return }
     tab.appletOrigin = nil
     unpinApplet(tab, otherwise: workspace)
+  }
+
+  /// `workspace` can take the applet as a page: it shows its set, the user can edit it (a shared workspace's member may
+  /// not), and it's in the library, not archived (what `unpinApplet` itself requires of a destination).
+  public func canUnpinApplet(_ tab: BrowserTab, into workspace: Workspace) -> Bool {
+    guard tab.isApplet, let scope = tab.appletScope else { return false }
+    return workspace.appletScope == scope && workspace.archivedTimestamp == nil && library.workspaces.contains(workspace)
   }
 
   /// The page a pinned subpage goes back under: its parent, or the parent's parent if the parent has become a subpage

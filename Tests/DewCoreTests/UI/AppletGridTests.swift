@@ -40,6 +40,14 @@ final class AppletGridTests: XCTestCase {
     XCTAssertFalse(AppletGrid.fitsFourInARow(width: threshold - 0.5))
   }
 
+  func testThePlaceUnderAPointIsTheGridsNotTheTilesLastFrames() {
+    let frames = AppletGrid.frames(places: 5, width: wide)
+    XCTAssertEqual(AppletGrid.place(at: CGPoint(x: frames[2].midX, y: frames[2].midY), places: 5, width: wide), 2)
+    XCTAssertEqual(AppletGrid.place(at: CGPoint(x: frames[4].midX, y: frames[4].midY), places: 5, width: wide), 4)
+    XCTAssertNil(AppletGrid.place(at: CGPoint(x: frames[0].maxX + 2, y: frames[0].midY), places: 5, width: wide), "the gap between tiles")
+    XCTAssertNil(AppletGrid.place(at: CGPoint(x: frames[0].midX, y: -3), places: 5, width: wide), "above the grid")
+  }
+
   func testADraggedPageTakesTheNextPlaceOnlyWhenThatAddsNoRow() {
     XCTAssertEqual((0...5).map { AppletGrid.dropSlotKeepsRows(applets: $0, width: wide) }, [true, true, true, true, false, true],
                    "wide: a fourth beside three; a fifth would start a row")

@@ -508,6 +508,34 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeAppletID, applets[0], "⇧2 isn't ⌥2")
   }
 
+  /// A modal or a mini-window can come up while ⌥ is held: the shown numbers don't open applets there.
+  func testTheBadgesShownDontOpenAnAppletBehindAModalOrInAMiniWindow() {
+    let applets = (0..<3).map { _ in UUID() }
+    context.appletIDs = applets
+    env.keyboard.appletBadgePlaces = [0, 1, 2]
+    env.modals.present(.appletPicker)
+    _ = pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage)
+    XCTAssertNil(context.activeAppletID, "behind a modal")
+    env.modals.dismiss()
+    let mini = KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: true)
+    _ = pipeline.handleKeyDown(optionDigit("2"), snapshot: mini)
+    XCTAssertNil(context.activeAppletID, "in a mini-window")
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[1])
+  }
+
+  /// ⌥1–⌥6 give way to a command the user put on those keys (remapped commands move to the end of the mapping).
+  func testARemappedCommandOnOptionTwoKeepsItAndItsPlaceGetsNoBadge() {
+    context.appletIDs = (0..<3).map { _ in UUID() }
+    XCTAssertTrue(env.shortcuts.isDefaultMapping, "no remaps: the defaults")
+    env.shortcuts.setShortcuts([Shortcut("2", .option)], for: .doneMainPage)
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: page), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
+    XCTAssertNil(context.activeAppletID)
+    XCTAssertEqual(env.appletShortcutPlaces(), [0, 2])
+    XCTAssertEqual(env.shortcuts.standardMapping.ids.suffix(6), DefaultShortcuts.yielding[...], "after the remapped command")
+  }
+
   func testGermanBadgesLeaveOptionFiveToTheLastAccessedPages() {
     env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
     context.appletIDs = (0..<6).map { _ in UUID() }
