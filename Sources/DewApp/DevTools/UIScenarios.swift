@@ -104,7 +104,7 @@ enum UIScenarios {
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
-      appletnumbers,
+      appletnumbers, appletreorder,
       wsextensions,
       longlist, longlistend, longlistside, longlistfresh, longlistfade
 
@@ -285,6 +285,18 @@ enum UIScenarios {
           app.actions.goToApplet(slack)
         }
         if let env = app.commandSystem?.env { env.keyboard.appletBadgePlaces = env.appletShortcutPlaces() }
+      case .appletreorder:
+        // The first applet dragged over the third's place (not released): the tiles in the order it would make.
+        DemoContent.seedApplets(app: app, count: 6)
+        try? await Task.sleep(for: .milliseconds(300))
+        let tiles = app.library.applets(for: app.currentWorkspace)
+        guard tiles.count > 2, let frame = app.sidebar.dropFrames.appletTiles[tiles[2].id], let content = window.contentView else { return }
+        app.dragController.beginAppletDrag(tiles[0])
+        let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
+        if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+          app.dragController.handleDragged(e)
+        }
       case .appletpicker, .appletpickertyped:
         DemoContent.seedApplets(app: app, count: 4)
         app.commandSystem?.env.modals.present(.appletPicker)
@@ -400,6 +412,9 @@ enum UIScenarios {
         DemoContent.clearApplets(app: app)
       case .appletnumbers:
         app.commandSystem?.env.keyboard.appletBadgePlaces = []
+        DemoContent.clearApplets(app: app)
+      case .appletreorder:
+        app.dragController.finish()
         DemoContent.clearApplets(app: app)
       case .wsextensions:
         if let ws = app.currentWorkspace, let model = app.extensions?.model {

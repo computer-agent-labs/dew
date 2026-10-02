@@ -424,6 +424,64 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertFalse(drained.library)
     XCTAssertTrue(drained.tabs.isEmpty)
   }
+
+  // MARK: Reordering
+
+  private func fourApplets() -> [BrowserTab] {
+    ["a", "b", "c", "d"].map { name in
+      let tile = actions.addApplet(url: URL(string: "https://\(name).com")!, title: name, open: false)
+      XCTAssertNotNil(tile, name)
+      return tile!
+    }
+  }
+
+  func testDraggingAnAppletProjectsItAtThePlaceUnderThePointerAndDropsItThere() throws {
+    let tiles = fourApplets()
+    let session = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[0]))
+    XCTAssertEqual(session.targetIndex, 0)
+    XCTAssertFalse(session.update(overPlace: 0), "over its own place: nothing moves")
+    XCTAssertTrue(session.update(overPlace: 2), "over the third tile: it takes that place")
+    XCTAssertEqual(session.projected(library.applets(in: .shared)).map(\.title), ["b", "c", "a", "d"])
+    XCTAssertFalse(session.update(overPlace: 2), "resting there (now its own place): no change")
+    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["a", "b", "c", "d"], "nothing moves before the drop")
+    _ = library.changeLog.drain()
+    session.drop(in: library)
+    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["b", "c", "a", "d"])
+    XCTAssertFalse(library.changeLog.drain().applets.isEmpty, "stored")
+  }
+
+  func testDraggingAnAppletBackwardsAndToTheLastPlace() throws {
+    let tiles = fourApplets()
+    let back = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[3]))
+    back.update(overPlace: 1)
+    XCTAssertEqual(back.projected(library.applets(in: .shared)).map(\.title), ["a", "d", "b", "c"])
+    back.drop(in: library)
+    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["a", "d", "b", "c"])
+    let last = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[0]))
+    last.update(overPlace: 3)
+    last.drop(in: library)
+    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["d", "b", "c", "a"])
+  }
+
+  func testTheDraggedAppletsProjectionLeavesOtherSetsAlone() throws {
+    let tiles = fourApplets()
+    let session = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[1]))
+    session.update(overPlace: 3)
+    let otherSet = [Fixture.tab("https://x.com", title: "x", in: other)]
+    XCTAssertEqual(session.projected(otherSet).map(\.title), ["x"])
+    XCTAssertNil(AppletDragSession(draggingApplet: tab("page")), "a page isn't an applet")
+  }
+
+  func testMoveAppletClampsAndRecordsOnlyARealMove() {
+    let tiles = fourApplets()
+    _ = library.changeLog.drain()
+    library.moveApplet(tiles[2], to: 2)
+    XCTAssertTrue(library.changeLog.drain().applets.isEmpty, "same place: nothing to store")
+    library.moveApplet(tiles[0], to: 99)
+    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["b", "c", "d", "a"])
+    library.moveApplet(tiles[0], to: -3)
+    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["a", "b", "c", "d"])
+  }
 }
 
 @MainActor
@@ -463,6 +521,19 @@ final class AppletPersistenceTests: XCTestCase {
     XCTAssertNil(applets[2].appletOrigin)
     XCTAssertEqual(loaded.workspaces.first?.tabs.map(\.title), ["C"])
     XCTAssertNil(loaded.activeApplet, "the open applet isn't restored: launch shows the workspace's page")
+  }
+
+  func testAReorderedSetIsStoredInItsNewOrder() async throws {
+    let (store, library, db, actions) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    let tiles = ["A", "B", "C"].map { actions.addApplet(url: URL(string: "https://\($0.lowercased()).com")!, title: $0, open: false)! }
+    store.flushSynchronously()
+    let session = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[2]))
+    session.update(overPlace: 0)
+    session.drop(in: library)
+    store.flushSynchronously()
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .shared).map(\.title), ["C", "A", "B"])
   }
 
   func testUnpinningWritesThePageBackAndEmptiesTheApplets() async throws {

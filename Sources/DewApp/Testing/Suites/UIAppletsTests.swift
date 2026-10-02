@@ -243,6 +243,58 @@ extension UISuites {
       ctx.expect(system.env.keyboard.appletBadgePlaces.isEmpty, "and ⌥ + a number types again")
     }
 
+    s.test("applets: dragging an applet's tile onto another's place reorders the set (stored); released away from the applets, it goes back",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup {
+        app.dragController.finish()
+        Self.removeApplets(app, except: before)
+      }
+      _ = try await ctx.workspace(d, "Applet order", tree: [("a", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 3, "three free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let added = try (0..<3).map { n in
+        try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "\(95 + n)"]), open: false), "applet \(n)")
+      }
+      @MainActor func order() -> [UUID] { app.library.applets(for: app.currentWorkspace).map(\.id) }
+      @MainActor func tile(_ tab: BrowserTab) -> NSRect? {
+        order().firstIndex(of: tab.id).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+      }
+      try await ctx.waitUntil("their tiles show", timeout: 3) { added.allSatisfy { tile($0) != nil } }
+      let start = order()
+      let from = try ctx.unwrap(tile(added[0]), "first tile"), to = try ctx.unwrap(tile(added[2]), "third tile")
+      var expected = start
+      expected.removeAll { $0 == added[0].id }
+      expected.insert(added[0].id, at: try ctx.unwrap(start.firstIndex(of: added[2].id), "its place"))
+
+      let g = await E2EDragGesture.begin(at: NSPoint(x: from.midX, y: from.midY), in: w)
+      await g.move(to: NSPoint(x: from.midX + 12, y: from.midY), duration: 0.06)
+      try await ctx.waitUntil("an applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      await g.move(to: NSPoint(x: to.midX, y: to.midY), duration: 0.3)
+      await g.hover(0.15)
+      ctx.expectEqual(app.sidebar.appletDrag?.projected(app.library.applets(for: app.currentWorkspace)).map(\.id), expected,
+                      "the tiles show the new order while it's dragged")
+      ctx.expectEqual(order(), start, "nothing moves before the drop")
+      ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) == nil, "no \"+\" while an applet is dragged")
+      _ = ctx.capture(w, "applets-reorder-drag")
+      await g.release()
+      try await ctx.waitUntil("dropped: the set in the new order", timeout: 3) { app.sidebar.appletDrag == nil && order() == expected }
+      await app.session.waitForWrites()
+      ctx.expectEqual(try SessionStore.loadLibrary(from: app.database).applets(in: .shared).map(\.id), expected, "stored in that order")
+
+      // Released away from the applets (over the pages): the tile goes back.
+      let moved = order()
+      let other = try ctx.unwrap(tile(added[1]), "second tile")
+      let g2 = await E2EDragGesture.begin(at: NSPoint(x: other.midX, y: other.midY), in: w)
+      await g2.move(to: NSPoint(x: other.midX + 12, y: other.midY), duration: 0.06)
+      try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      await g2.move(to: NSPoint(x: other.midX, y: other.minY - 160), duration: 0.3)
+      await g2.release()
+      try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.appletDrag == nil }
+      ctx.expectEqual(order(), moved, "released away from the applets: nothing moved")
+    }
+
     // Actions and commands only (no real input), so it doesn't need the app in front.
     s.test("applets: Unpin puts a pinned subpage back under its parent (the open one still on screen, its collapsed parent opened); with its parent gone, where it was as a page",
            requires: [.shellDriver, .fixtures]) { ctx in

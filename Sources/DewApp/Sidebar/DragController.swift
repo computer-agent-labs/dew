@@ -35,7 +35,7 @@ final class DragController {
   // MARK: Start
 
   func beginTabDrag(_ tab: BrowserTab) {
-    guard app.sidebar.tabDrag == nil, app.sidebar.workspaceDrag == nil, let window, tab.workspace != nil else { return }
+    guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
     let session = TabDragSession(draggingTab: tab)
     tab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
@@ -52,11 +52,21 @@ final class DragController {
   }
 
   func beginWorkspaceDrag(_ workspace: Workspace) {
-    guard app.sidebar.tabDrag == nil, app.sidebar.workspaceDrag == nil, let window, !workspace.isSpecial else { return }
+    guard !app.sidebar.isDragging, let window, !workspace.isSpecial else { return }
     let session = WorkspaceDragSession(draggingWorkspace: workspace, in: app.library)
     app.sidebar.workspaceDrag = session
     app.layout.isDraggingSidebarItem = true
     showPanel(for: .workspace(workspace), in: window)
+    installMonitor()
+    if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
+  }
+
+  /// An applet tile to another place of its set (2026-10-01).
+  func beginAppletDrag(_ tab: BrowserTab) {
+    guard !app.sidebar.isDragging, let window, let session = AppletDragSession(draggingApplet: tab) else { return }
+    app.sidebar.appletDrag = session
+    app.layout.isDraggingSidebarItem = true
+    showPanel(for: .applet(tab), in: window)
     installMonitor()
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
@@ -162,6 +172,13 @@ final class DragController {
       if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
         if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) { performHaptic() }
       }
+    } else if let session = app.sidebar.appletDrag {
+      // The place of the tile under the pointer, as shown (the gaps between tiles leave it where it is).
+      let shown = session.projected(session.draggingApplet.appletScope.map(app.library.applets(in:)) ?? [])
+      if let id = app.sidebar.dropFrames.appletTiles.first(where: { $0.value.contains(point) })?.key,
+         let place = shown.firstIndex(where: { $0.id == id }), session.update(overPlace: place) {
+        performHaptic()
+      }
     }
   }
 
@@ -252,6 +269,11 @@ final class DragController {
       if let point = topLeftPoint(event), app.sidebar.dropFrames.workspace(at: point) != nil {
         session.drop(actions: app.actions)
       }
+    } else if let session = app.sidebar.appletDrag {
+      // Released over the applets: the set takes the shown order; anywhere else the tile goes back.
+      if let point = topLeftPoint(event), app.sidebar.dropFrames.applets?.contains(point) == true {
+        session.drop(in: app.library)
+      }
     }
     finish()
   }
@@ -283,13 +305,14 @@ final class DragController {
     app.sidebar.tabDrag?.draggingTab.liveState.isDraggedInSidebar = false
     if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
     if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
+    if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
     app.refreshDisplayedTabs()
   }
 
   // MARK: Preview panel
 
-  private enum PreviewSubject { case tab(TabDragSession), workspace(Workspace) }
+  private enum PreviewSubject { case tab(TabDragSession), workspace(Workspace), applet(BrowserTab) }
 
   private func showPanel(for subject: PreviewSubject, in window: NSWindow) {
     let size: CGSize
@@ -306,6 +329,12 @@ final class DragController {
       size = CGSize(width: max(Metrics.workspaceTileSize + 20, 190), height: 175)
       cursorOffsetFromTop = 18
       view = AnyView(WorkspaceDragPreviewView(workspace: ws))
+    case .applet(let tab):
+      // The tile as wide as it is in the grid; the panel leaves room for its shadow.
+      let width = app.sidebar.dropFrames.appletTiles[tab.id]?.width ?? 72
+      size = CGSize(width: width + 40, height: AppletsSectionView.tileHeight + 40)
+      cursorOffsetFromTop = 20 + AppletsSectionView.tileHeight / 2
+      view = AnyView(AppletDragPreviewView(tab: tab, width: width))
     }
     // One panel for the app's lifetime: creating a window per drag cost several ms at drag start.
     let panel = reusablePanel ?? DragPreviewPanel()

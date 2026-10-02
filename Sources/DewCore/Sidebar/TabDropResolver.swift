@@ -165,6 +165,43 @@ public enum TabDropResolver {
   }
 }
 
+/// Applet tile drag: the dragged tile takes the place under the pointer and the others shift along the grid (row by
+/// row); its set is reordered on drop. The tiles render `projected(_:)`, so the place under the pointer stays the
+/// dragged tile's while it rests there.
+@MainActor
+@Observable
+public final class AppletDragSession {
+  public let draggingApplet: BrowserTab
+  /// The dragged tile's place in the projected set (0-based).
+  public private(set) var targetIndex: Int
+
+  public init?(draggingApplet tab: BrowserTab) {
+    guard let scope = tab.appletScope, let index = tab.appletLibrary?.applets(in: scope).firstIndex(of: tab) else { return nil }
+    draggingApplet = tab
+    targetIndex = index
+  }
+
+  /// The pointer is over the place `index` of the projected grid. Returns true when the tiles move (a haptic).
+  @discardableResult
+  public func update(overPlace index: Int) -> Bool {
+    guard index != targetIndex, index >= 0 else { return false }
+    targetIndex = index
+    return true
+  }
+
+  /// `applets` (the dragged tile's set) with the dragged tile at its target place.
+  public func projected(_ applets: [BrowserTab]) -> [BrowserTab] {
+    guard applets.contains(draggingApplet) else { return applets }
+    var out = applets.filter { $0 !== draggingApplet }
+    out.insert(draggingApplet, at: min(targetIndex, out.count))
+    return out
+  }
+
+  public func drop(in library: BrowserLibrary) {
+    library.moveApplet(draggingApplet, to: targetIndex)
+  }
+}
+
 /// Workspace tile drag: vertical midline rule, no indent; special workspaces excluded.
 @MainActor
 @Observable

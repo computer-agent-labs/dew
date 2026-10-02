@@ -175,6 +175,18 @@ public final class BrowserLibrary {
     changeLog.touchApplet(tab)
   }
 
+  /// Moves an applet to `index` (clamped) of its own set; the others shift along.
+  public func moveApplet(_ tab: BrowserTab, to index: Int) {
+    guard let scope = tab.appletScope, var set = appletSets[scope], let from = set.firstIndex(of: tab) else { return }
+    let to = min(max(0, index), set.count - 1)
+    guard to != from else { return }
+    set.remove(at: from)
+    set.insert(tab, at: to)
+    appletSets[scope] = set
+    placeApplet(at: to, in: scope)
+    changeLog.touchApplet(tab)
+  }
+
   public func removeApplet(_ tab: BrowserTab) {
     guard let scope = tab.appletScope, var set = appletSets[scope], let i = set.firstIndex(of: tab) else { return }
     changeLog.touchApplet(tab)

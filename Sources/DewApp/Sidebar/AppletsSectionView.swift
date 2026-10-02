@@ -23,7 +23,8 @@ struct AppletsSectionView: View {
   static let columns = 3
 
   var body: some View {
-    let applets = app.library.applets(for: workspace)
+    // While a tile of this set is dragged, the set as it would be with the tile at its place.
+    let applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
     let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
     // A page being dragged that this set can take.
     let dragging = app.sidebar.tabDrag.map { session in
@@ -36,7 +37,7 @@ struct AppletsSectionView: View {
       } else {
         let rows = applets.count > Self.columns ? 2 : 1
         let freeInRows = rows * Self.columns - applets.count
-        let showPlus = !dragging && applets.count < Self.columns
+        let showPlus = !dragging && app.sidebar.appletDrag == nil && applets.count < Self.columns
         let showDropSlot = dragging && freeInRows > 0
         let blanks = freeInRows - (showPlus || showDropSlot ? 1 : 0)
         // ⌥-hold badges number the current workspace's set.
@@ -44,7 +45,8 @@ struct AppletsSectionView: View {
         let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.columnSpacing), count: Self.columns), spacing: Self.spacing) {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
-            AppletTile(tab: tab, workspace: workspace, number: numbered.contains(index) ? index + 1 : nil)
+            AppletTile(tab: tab, workspace: workspace, number: numbered.contains(index) ? index + 1 : nil,
+                       isDragPlaceholder: app.sidebar.appletDrag?.draggingApplet === tab)
               .e2eFrame("applets.tile.\(index)")
           }
           if showPlus {
@@ -94,12 +96,15 @@ private func appletTint(_ app: AppState, _ palette: Palette) -> Color {
 }
 
 /// One applet: its favicon on a tile; the open applet takes the selection tint, hovering adds half of it. While ⌥ is
-/// held, its ⌥ number in the tile's bottom-right corner, like the workspace tiles' ⌘ numbers (2026-10-01).
+/// held, its ⌥ number in the tile's bottom-right corner, like the workspace tiles' ⌘ numbers. Dragged (10 pt), it moves
+/// to another place of its set, like a workspace tile (2026-10-01); its place shows it faded meanwhile.
 private struct AppletTile: View {
   let tab: BrowserTab
   let workspace: Workspace
   /// ⌥-hold number badge (1…6) or nil.
   let number: Int?
+  /// This tile is being dragged: its place shows it faded.
+  let isDragPlaceholder: Bool
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hovered = false
@@ -122,6 +127,8 @@ private struct AppletTile: View {
           }
         }
         .contentShape(shape)
+        .opacity(isDragPlaceholder ? 0.35 : 1)
+        .gesture(DragGesture(minimumDistance: 10).onChanged { _ in app.dragController.beginAppletDrag(tab) })
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
     .onHover { hovered = $0 }
@@ -138,12 +145,34 @@ private struct AppletTile: View {
       Button { copyLink() } label: { Label("Copy Link", systemImage: "link") }
         .disabled(tab.url == nil)
     }
+    .background(GeometryReader { g in
+      Color.clear
+        .onAppear { app.sidebar.dropFrames.appletTiles[tab.id] = g.frame(in: .global) }
+        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.appletTiles[tab.id] = f }
+    })
+    .onDisappear { app.sidebar.dropFrames.appletTiles[tab.id] = nil }
   }
 
   private func copyLink() {
     guard let url = tab.url else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(url.absoluteString, forType: .string)
+  }
+}
+
+/// The tile under the pointer while an applet is dragged to another place: its favicon on the tile, lit like a hovered
+/// one, as wide as the grid's tiles (the drag panel hangs it 20 pt below its top edge, the cursor on its middle).
+struct AppletDragPreviewView: View {
+  let tab: BrowserTab
+  let width: CGFloat
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
+      .frame(width: width, height: AppletsSectionView.tileHeight)
+      .background { AppletTileSurface(tint: appletTint(app, palette).opacity(0.14)) }
+      .padding(.top, 20)
   }
 }
 

@@ -367,6 +367,8 @@ final class SidebarUIState {
   var hoveringCleanUp = false
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?
+  /// An applet tile being dragged to another place (2026-10-01).
+  var appletDrag: AppletDragSession?
   /// Holding ⌘ for 0.8 s shows workspace number badges.
   var showWorkspaceNumbers = false
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
@@ -374,7 +376,7 @@ final class SidebarUIState {
   @ObservationIgnored var flashTask: Task<Void, Never>?
   /// Live width while the resize divider is dragged (nil otherwise).
   var liveResizeWidth: CGFloat?
-  var isDragging: Bool { tabDrag != nil || workspaceDrag != nil }
+  var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
 }
@@ -391,6 +393,8 @@ struct SidebarDropFrames {
   var splitScreen: CGRect?
   /// The applets section (current workspace's column).
   var applets: CGRect?
+  /// The applet tiles' frames as laid out (projected while a tile is dragged).
+  var appletTiles: [UUID: CGRect] = [:]
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
