@@ -47,17 +47,23 @@ extension Commands {
 }
 
 public extension CommandEnvironment {
-  /// The applet places (0-based) that ⌥ + their number would open with the keyboard as it is now, for the number badges
-  /// shown while ⌥ is held (2026-10-01). None while typing, behind a modal or while the website's shortcuts win
-  /// (the key would go to the page); none for a place whose shortcut an earlier command takes (⌥5 / ⌥6 on a German
-  /// layout: the last-accessed pages).
+  /// The applet places (0-based) to badge while ⌥ is held (2026-10-01): those ⌥ + their number opens once the
+  /// badges show (`KeyboardModeState.appletBadgePlaces`). The hold is deliberate, so a page's text field doesn't stop
+  /// them (chat applets keep theirs focused; a quick ⌥ + number there still types its character). Only places that
+  /// hold an applet, with the sidebar showing their tiles. None in a native field (the command bar, a rename), behind a
+  /// modal, in another window or while the website's shortcuts win; none for a place whose shortcut an earlier command
+  /// takes (⌥5 / ⌥6 on a German layout: the last-accessed pages).
   func appletShortcutPlaces() -> Set<Int> {
-    let snapshot = focusSnapshot
+    let count = min(context.appletIDs.count, BrowserLibrary.maxApplets)
+    var snapshot = focusSnapshot
+    guard count > 0, context.chrome.leftPanelShowing else { return [] }
+    if case .other = snapshot.window { return [] }
+    snapshot.editableFocused = false
     guard strictMappingState(snapshot) == .app,
           shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) != .preferWebsite else { return [] }
     let mapping = shortcuts.appMapping
     let pairs = mapping.pairs
-    return Set((0..<BrowserLibrary.maxApplets).filter { index in
+    return Set((0..<count).filter { index in
       guard let shortcut = mapping[.goToApplet(index)]?.first else { return false }
       return pairs.first { $0.shortcut == shortcut }?.id == .goToApplet(index)
     })

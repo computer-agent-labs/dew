@@ -40,7 +40,8 @@ struct AppletsSectionView: View {
         let showDropSlot = dragging && freeInRows > 0
         let blanks = freeInRows - (showPlus || showDropSlot ? 1 : 0)
         // ⌥-hold badges number the current workspace's set.
-        let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? app.sidebar.appletNumbers : []
+        let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
+        let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.columnSpacing), count: Self.columns), spacing: Self.spacing) {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
             AppletTile(tab: tab, workspace: workspace, number: numbered.contains(index) ? index + 1 : nil)

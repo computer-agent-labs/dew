@@ -284,7 +284,7 @@ enum UIScenarios {
         if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
           app.actions.goToApplet(slack)
         }
-        app.sidebar.appletNumbers = app.commandSystem?.env.appletShortcutPlaces() ?? []
+        if let env = app.commandSystem?.env { env.keyboard.appletBadgePlaces = env.appletShortcutPlaces() }
       case .appletpicker, .appletpickertyped:
         DemoContent.seedApplets(app: app, count: 4)
         app.commandSystem?.env.modals.present(.appletPicker)
@@ -399,7 +399,7 @@ enum UIScenarios {
       case .applets, .appletopen, .appletsfour, .appletsempty:
         DemoContent.clearApplets(app: app)
       case .appletnumbers:
-        app.sidebar.appletNumbers = []
+        app.commandSystem?.env.keyboard.appletBadgePlaces = []
         DemoContent.clearApplets(app: app)
       case .wsextensions:
         if let ws = app.currentWorkspace, let model = app.extensions?.model {

@@ -190,6 +190,59 @@ extension UISuites {
       E2EInput.modifierTransitions([.option, .shift], down: false, in: w)
     }
 
+    // Found (10-01): on an applet whose text field has focus (a chat app), holding ⌥ showed no numbers. Posted
+    // events, no clicks. In background mode there's no key window, so the badges' own focus check sees none (the unit
+    // tests cover it); the keys go through the pipeline with the main window's real focus.
+    s.test("applets: on an applet with its text field focused, a quick ⌥ + number types; holding ⌥ shows the numbers and ⌥ + a number then opens that applet",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup {
+        E2EInput.modifierTransitions(.option, down: false, in: w)
+        Self.removeApplets(app, except: before)
+      }
+      let tree = try await ctx.workspace(d, "Applet chat", tree: [("a", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
+      try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      let other = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "91"]), open: false), "other applet")
+      let chat = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/focus/editable.html"), open: false), "chat applet")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxApplets).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      let place = try ctx.unwrap(app.library.applets(for: app.currentWorkspace).firstIndex(of: other), "its place") + 1
+      let key = try ctx.unwrap(E2EInput.Key.character(Character("\(place)")), "key")
+
+      app.actions.goToApplet(chat)
+      try await ctx.waitUntil("the chat applet is shown", timeout: 10) { ctx.isDisplayed(d, w, chat.id.uuidString) }
+      let br = try ctx.unwrap(d.e2eBrowser(tabID: chat.id.uuidString), "its browser")
+      try await ctx.waitUntil("its page loaded", timeout: 10) { !br.state.isLoading }
+      br.focusContent()
+      _ = try await ctx.js(br, "(document.getElementById('text').focus(), true)")
+      try await ctx.waitUntil("its text field has the keyboard", timeout: 4) {
+        let s = system.resolver.snapshot(for: w)
+        return s.responder == .webContent(.primary) && s.editableFocused
+      }
+      @MainActor func typed() async -> String { (try? await ctx.js(br, "document.getElementById('text').value"))?.string ?? "?" }
+
+      await E2EInput.press(key, modifiers: .option, in: w)
+      try await ctx.waitUntil("a quick ⌥\(place) types into the field", timeout: 3) { await typed() != "" }
+      ctx.expect(ctx.isDisplayed(d, w, chat.id.uuidString), "and stays on the chat applet")
+      let value = await typed()
+
+      E2EInput.modifierTransitions(.option, down: true, in: w)
+      try await ctx.waitUntil("held 0.8 s: the numbers show", timeout: 3) { badges().contains(place) }
+      for type in [NSEvent.EventType.keyDown, .keyUp] {
+        if let e = E2EInput.keyEvent(type, key: key, modifiers: .option, in: w) { E2EInput.dispatch(e) }
+      }
+      try await ctx.waitUntil("⌥\(place) with the numbers on screen opens the other applet", timeout: 10) { ctx.isDisplayed(d, w, other.id.uuidString) }
+      ctx.expectEqual(await typed(), value, "nothing typed into the chat's field")
+      E2EInput.modifierTransitions(.option, down: false, in: w)
+      try await ctx.waitUntil("⌥ let go: the numbers go", timeout: 2) { badges().isEmpty }
+      ctx.expect(system.env.keyboard.appletBadgePlaces.isEmpty, "and ⌥ + a number types again")
+    }
+
     // Actions and commands only (no real input), so it doesn't need the app in front.
     s.test("applets: Unpin puts a pinned subpage back under its parent (the open one still on screen, its collapsed parent opened); with its parent gone, where it was as a page",
            requires: [.shellDriver, .fixtures]) { ctx in

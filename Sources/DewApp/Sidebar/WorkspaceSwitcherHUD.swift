@@ -5,18 +5,25 @@ import SwiftUI
 /// Holding ⌘ alone for 0.8 s shows workspace number badges (`TimestampedModifierFlags`); when the
 /// sidebar is hidden the floating workspace switcher HUD appears instead. A workspace switch
 /// while the sidebar is hidden flashes the HUD (0.1 s → hidden after 0.6 s).
-/// Holding ⌥ alone for 0.8 s shows number badges on the applets that ⌥ + their number would open (2026-10-01;
-/// `CommandEnvironment.appletShortcutPlaces`). Badges stay through key presses while their modifier is still held alone
-/// (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen).
+/// Holding ⌥ alone for 0.8 s shows number badges on the applets that ⌥ + their number opens (2026-10-01;
+/// `CommandEnvironment.appletShortcutPlaces`, kept in `KeyboardModeState.appletBadgePlaces`, which also lets ⌥ + a shown
+/// number through from a page's text field). Badges stay through key presses while their modifier is still held alone
+/// (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen), and go when the app stops being active (a release it can't see).
 @MainActor
 final class CommandHoldMonitor {
   unowned let app: AppState
   private var monitor: Any?
+  private var resignObserver: Any?
   private var holdTask: Task<Void, Never>?
   /// The modifier `holdTask` is timing.
   private var holdFlags: NSEvent.ModifierFlags = []
 
   init(app: AppState) { self.app = app }
+
+  private var appletBadges: Set<Int> {
+    get { app.commandSystem?.env.keyboard.appletBadgePlaces ?? [] }
+    set { if appletBadges != newValue { app.commandSystem?.env.keyboard.appletBadgePlaces = newValue } }
+  }
 
   func install() {
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
@@ -24,18 +31,29 @@ final class CommandHoldMonitor {
       MainActor.assumeIsolated { self?.handle(e) }
       return event
     }
+    resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
+                                                            queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.endHolds() }
+    }
+  }
+
+  private func endHolds() {
+    holdTask?.cancel()
+    holdTask = nil
+    if app.sidebar.showWorkspaceNumbers { app.sidebar.showWorkspaceNumbers = false }
+    appletBadges = []
   }
 
   private func handle(_ event: NSEvent) {
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     if app.sidebar.showWorkspaceNumbers && flags != .command { app.sidebar.showWorkspaceNumbers = false }
-    if !app.sidebar.appletNumbers.isEmpty && flags != .option { app.sidebar.appletNumbers = [] }
+    if flags != .option { appletBadges = [] }
     if event.type == .keyDown || (flags != .command && flags != .option) || (holdTask != nil && holdFlags != flags) {
       holdTask?.cancel()
       holdTask = nil
       if event.type == .keyDown || (flags != .command && flags != .option) { return }
     }
-    let shown = flags == .command ? app.sidebar.showWorkspaceNumbers : !app.sidebar.appletNumbers.isEmpty
+    let shown = flags == .command ? app.sidebar.showWorkspaceNumbers : !appletBadges.isEmpty
     guard holdTask == nil, !shown else { return }
     holdFlags = flags
     holdTask = Task { @MainActor [weak self] in
@@ -45,7 +63,7 @@ final class CommandHoldMonitor {
       if flags == .command {
         self.app.sidebar.showWorkspaceNumbers = true
       } else {
-        self.app.sidebar.appletNumbers = self.app.commandSystem?.env.appletShortcutPlaces() ?? []
+        self.appletBadges = self.app.commandSystem?.env.appletShortcutPlaces() ?? []
       }
     }
   }

@@ -459,23 +459,64 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeAppletID, applets[3])
   }
 
-  /// The number badges shown while ⌥ is held: the places ⌥ + their number would open now.
+  /// The number badges shown while ⌥ is held: the places ⌥ + their number opens once they show.
   func testAppletBadgePlacesAreTheOnesTheirShortcutOpens() {
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "no applets")
+    context.appletIDs = (0..<3).map { _ in UUID() }
+    XCTAssertEqual(env.appletShortcutPlaces(), [0, 1, 2], "the places that hold an applet")
+    context.appletIDs = (0..<6).map { _ in UUID() }
     XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6))
     context.isEditableFocused = true
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "typing in a page: ⌥ + a number types")
+    XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6), "a page's text field (a chat applet's): the hold is deliberate")
     context.isEditableFocused = false
+    env.focusSnapshotProvider = { KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false)) }
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "a native field (a rename)")
+    env.focusSnapshotProvider = { KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: nil), responder: .window) }
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "another window")
+    env.focusSnapshotProvider = nil
     env.modals.present(.appletPicker)
     XCTAssertEqual(env.appletShortcutPlaces(), [], "behind a modal")
     env.modals.dismiss()
     context.chrome.focusMode = true
     XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6), "Focus mode with the sidebar peeking: Dew shortcuts win")
     context.chrome.leftPanelShowing = false
-    context.chrome.topBarShowing = false
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "website shortcuts preferred in Focus mode (the default preference)")
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "the sidebar hidden: no tiles to badge")
+    context.chrome.leftPanelShowing = true
     context.chrome.focusMode = false
     env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
     XCTAssertEqual(env.appletShortcutPlaces(), [0, 1, 2, 3], "⌥5 / ⌥6 are the last-accessed pages there")
+  }
+
+  /// A chat applet keeps its text field focused (no badges on an applet). With the badges on screen, ⌥ + a shown number
+  /// opens that applet from the field; without them, it types.
+  func testOptionNumberWithTheBadgesShownOpensTheAppletWhileTyping() {
+    let applets = (0..<3).map { _ in UUID() }
+    context.appletIDs = applets
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .passThrough, "no badges: it types")
+    XCTAssertNil(context.activeAppletID)
+    env.keyboard.appletBadgePlaces = [0, 1, 2]
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[1])
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("1"), snapshot: page), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[0])
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("4"), snapshot: typingInPage), .passThrough, "no badge 4: it types")
+    XCTAssertEqual(context.activeAppletID, applets[0])
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("3"), snapshot: field), .passThrough, "a native field (a rename) types")
+    XCTAssertEqual(context.activeAppletID, applets[0])
+    _ = pipeline.handleKeyDown(down("2", .shift), snapshot: page)
+    XCTAssertEqual(context.activeAppletID, applets[0], "⇧2 isn't ⌥2")
+  }
+
+  func testGermanBadgesLeaveOptionFiveToTheLastAccessedPages() {
+    env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
+    context.appletIDs = (0..<6).map { _ in UUID() }
+    env.keyboard.appletBadgePlaces = env.appletShortcutPlaces()
+    XCTAssertEqual(env.keyboard.appletBadgePlaces, [0, 1, 2, 3])
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: page), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .previousLastAccessedPage)
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: typingInPage), .passThrough, "⌥5 types [ there")
+    XCTAssertNil(context.activeAppletID)
   }
 
   func testUSPhysicalPositionsWithoutLayoutTable() {
