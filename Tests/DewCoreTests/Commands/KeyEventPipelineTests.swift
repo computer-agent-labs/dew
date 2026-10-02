@@ -459,6 +459,25 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeAppletID, applets[3])
   }
 
+  /// The number badges shown while ⌥ is held: the places ⌥ + their number would open now.
+  func testAppletBadgePlacesAreTheOnesTheirShortcutOpens() {
+    XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6))
+    context.isEditableFocused = true
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "typing in a page: ⌥ + a number types")
+    context.isEditableFocused = false
+    env.modals.present(.appletPicker)
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "behind a modal")
+    env.modals.dismiss()
+    context.chrome.focusMode = true
+    XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6), "Focus mode with the sidebar peeking: Dew shortcuts win")
+    context.chrome.leftPanelShowing = false
+    context.chrome.topBarShowing = false
+    XCTAssertEqual(env.appletShortcutPlaces(), [], "website shortcuts preferred in Focus mode (the default preference)")
+    context.chrome.focusMode = false
+    env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
+    XCTAssertEqual(env.appletShortcutPlaces(), [0, 1, 2, 3], "⌥5 / ⌥6 are the last-accessed pages there")
+  }
+
   func testUSPhysicalPositionsWithoutLayoutTable() {
     // Layout without a table (e.g. Dvorak): the ABC translation of the physical key is matched.
     translator.overrides = [2: "e"]

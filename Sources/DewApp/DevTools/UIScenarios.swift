@@ -104,6 +104,7 @@ enum UIScenarios {
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
+      appletnumbers,
       wsextensions,
       longlist, longlistend, longlistside, longlistfresh, longlistfade
 
@@ -277,6 +278,13 @@ enum UIScenarios {
         }
       case .appletsfour:
         DemoContent.seedApplets(app: app, count: 4)
+      case .appletnumbers:
+        // ⌥ held: the applets' ⌥ numbers (the places ⌥ + their number would open now), Slack open.
+        DemoContent.seedApplets(app: app, count: 6)
+        if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
+          app.actions.goToApplet(slack)
+        }
+        app.sidebar.appletNumbers = app.commandSystem?.env.appletShortcutPlaces() ?? []
       case .appletpicker, .appletpickertyped:
         DemoContent.seedApplets(app: app, count: 4)
         app.commandSystem?.env.modals.present(.appletPicker)
@@ -389,6 +397,9 @@ enum UIScenarios {
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
       case .applets, .appletopen, .appletsfour, .appletsempty:
+        DemoContent.clearApplets(app: app)
+      case .appletnumbers:
+        app.sidebar.appletNumbers = []
         DemoContent.clearApplets(app: app)
       case .wsextensions:
         if let ws = app.currentWorkspace, let model = app.extensions?.model {

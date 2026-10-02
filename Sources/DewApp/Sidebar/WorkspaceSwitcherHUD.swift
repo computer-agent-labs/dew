@@ -5,11 +5,16 @@ import SwiftUI
 /// Holding ⌘ alone for 0.8 s shows workspace number badges (`TimestampedModifierFlags`); when the
 /// sidebar is hidden the floating workspace switcher HUD appears instead. A workspace switch
 /// while the sidebar is hidden flashes the HUD (0.1 s → hidden after 0.6 s).
+/// Holding ⌥ alone for 0.8 s shows number badges on the applets that ⌥ + their number would open (2026-10-01;
+/// `CommandEnvironment.appletShortcutPlaces`). Badges stay through key presses while their modifier is still held alone
+/// (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen).
 @MainActor
 final class CommandHoldMonitor {
   unowned let app: AppState
   private var monitor: Any?
   private var holdTask: Task<Void, Never>?
+  /// The modifier `holdTask` is timing.
+  private var holdFlags: NSEvent.ModifierFlags = []
 
   init(app: AppState) { self.app = app }
 
@@ -23,19 +28,25 @@ final class CommandHoldMonitor {
 
   private func handle(_ event: NSEvent) {
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
-    if event.type == .keyDown || flags != .command {
+    if app.sidebar.showWorkspaceNumbers && flags != .command { app.sidebar.showWorkspaceNumbers = false }
+    if !app.sidebar.appletNumbers.isEmpty && flags != .option { app.sidebar.appletNumbers = [] }
+    if event.type == .keyDown || (flags != .command && flags != .option) || (holdTask != nil && holdFlags != flags) {
       holdTask?.cancel()
       holdTask = nil
-      if app.sidebar.showWorkspaceNumbers && (event.type != .keyDown || flags != .command) {
-        app.sidebar.showWorkspaceNumbers = false
-      }
-      return
+      if event.type == .keyDown || (flags != .command && flags != .option) { return }
     }
-    guard holdTask == nil, !app.sidebar.showWorkspaceNumbers else { return }
+    let shown = flags == .command ? app.sidebar.showWorkspaceNumbers : !app.sidebar.appletNumbers.isEmpty
+    guard holdTask == nil, !shown else { return }
+    holdFlags = flags
     holdTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
-      self?.app.sidebar.showWorkspaceNumbers = true
-      self?.holdTask = nil
+      guard let self else { return }
+      self.holdTask = nil
+      if flags == .command {
+        self.app.sidebar.showWorkspaceNumbers = true
+      } else {
+        self.app.sidebar.appletNumbers = self.app.commandSystem?.env.appletShortcutPlaces() ?? []
+      }
     }
   }
 }

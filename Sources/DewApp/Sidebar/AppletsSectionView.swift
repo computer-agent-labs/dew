@@ -39,9 +39,11 @@ struct AppletsSectionView: View {
         let showPlus = !dragging && applets.count < Self.columns
         let showDropSlot = dragging && freeInRows > 0
         let blanks = freeInRows - (showPlus || showDropSlot ? 1 : 0)
+        // ⌥-hold badges number the current workspace's set.
+        let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? app.sidebar.appletNumbers : []
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.columnSpacing), count: Self.columns), spacing: Self.spacing) {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
-            AppletTile(tab: tab, workspace: workspace)
+            AppletTile(tab: tab, workspace: workspace, number: numbered.contains(index) ? index + 1 : nil)
               .e2eFrame("applets.tile.\(index)")
           }
           if showPlus {
@@ -90,10 +92,13 @@ private func appletTint(_ app: AppState, _ palette: Palette) -> Color {
   app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(.main, palette: palette)
 }
 
-/// One applet: its favicon on a tile; the open applet takes the selection tint, hovering adds half of it.
+/// One applet: its favicon on a tile; the open applet takes the selection tint, hovering adds half of it. While ⌥ is
+/// held, its ⌥ number in the tile's bottom-right corner, like the workspace tiles' ⌘ numbers (2026-10-01).
 private struct AppletTile: View {
   let tab: BrowserTab
   let workspace: Workspace
+  /// ⌥-hold number badge (1…6) or nil.
+  let number: Int?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hovered = false
@@ -108,6 +113,13 @@ private struct AppletTile: View {
         .frame(maxWidth: .infinity)
         .frame(height: AppletsSectionView.tileHeight)
         .background { AppletTileSurface(tint: tint.opacity(lit)) }
+        .overlay(alignment: .bottomTrailing) {
+          if let number {
+            ShortcutNumberBadge(number: number)
+              .e2eFrame("applets.number.\(number)")
+              .transition(.opacity.combined(with: .scale(scale: 0.8)))
+          }
+        }
         .contentShape(shape)
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.95))

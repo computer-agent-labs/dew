@@ -137,6 +137,59 @@ extension UISuites {
       ctx.expect(one.isApplet && two.isApplet, "both still pinned")
     }
 
+    // Posted modifier and key events, no clicks: it doesn't need the app in front.
+    s.test("applets: holding ⌥ shows each applet's ⌥ number in its tile's bottom-right corner; they stay through ⌥1… and go when ⌥ is let go",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup {
+        E2EInput.modifierTransitions(.option, down: false, in: w)
+        Self.removeApplets(app, except: before)
+      }
+      let tree = try await ctx.workspace(d, "Applet numbers", tree: [("a", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
+      try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
+      let one = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "81"]), open: false), "applet one")
+      _ = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "82"]), open: false), "applet two")
+      let count = app.library.applets(for: app.currentWorkspace).count
+      try await ctx.waitUntil("every applet has its tile", timeout: 3) {
+        (0..<count).allSatisfy { E2EViewFrames.frame("applets.tile.\($0)", in: w) != nil }
+      }
+      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxApplets).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      ctx.expectEqual(badges(), [], "no numbers before ⌥ is held")
+
+      E2EInput.modifierTransitions(.option, down: true, in: w)
+      await E2EInput.settle(0.4)
+      ctx.expectEqual(badges(), [], "not yet after 0.4 s")
+      try await ctx.waitUntil("held 0.8 s: each applet's number", timeout: 3) { badges() == Array(1...count) }
+      for number in 1...count {
+        let tile = try ctx.unwrap(E2EViewFrames.frame("applets.tile.\(number - 1)", in: w), "tile \(number)")
+        let badge = try ctx.unwrap(E2EViewFrames.frame("applets.number.\(number)", in: w), "badge \(number)")
+        ctx.expect(abs(tile.maxX - badge.maxX) <= 1.5 && abs(tile.minY - badge.minY) <= 1.5 && badge.width < tile.width / 2,
+                   "⌥\(number) in its tile's bottom-right corner", "tile \(tile) badge \(badge)")
+      }
+      _ = ctx.capture(w, "applets-option-numbers")
+
+      // ⌥ still held: a number key opens that applet and the numbers stay on screen.
+      let place = try ctx.unwrap(app.library.applets(for: app.currentWorkspace).firstIndex(of: one), "its place") + 1
+      let key = try ctx.unwrap(E2EInput.Key.character(Character("\(place)")), "key")
+      for type in [NSEvent.EventType.keyDown, .keyUp] {
+        if let e = E2EInput.keyEvent(type, key: key, modifiers: .option, in: w) { E2EInput.dispatch(e) }
+      }
+      try await ctx.waitUntil("⌥\(place) opens it", timeout: 10) { ctx.isDisplayed(d, w, one.id.uuidString) }
+      ctx.expectEqual(badges(), Array(1...count), "the numbers stay while ⌥ is held")
+
+      E2EInput.modifierTransitions(.option, down: false, in: w)
+      try await ctx.waitUntil("⌥ let go: the numbers go", timeout: 2) { badges().isEmpty }
+      E2EInput.modifierTransitions([.option, .shift], down: true, in: w)
+      await E2EInput.settle(1.0)
+      ctx.expectEqual(badges(), [], "not with another modifier held too")
+      E2EInput.modifierTransitions([.option, .shift], down: false, in: w)
+    }
+
     // Actions and commands only (no real input), so it doesn't need the app in front.
     s.test("applets: Unpin puts a pinned subpage back under its parent (the open one still on screen, its collapsed parent opened); with its parent gone, where it was as a page",
            requires: [.shellDriver, .fixtures]) { ctx in

@@ -369,6 +369,8 @@ final class SidebarUIState {
   var workspaceDrag: WorkspaceDragSession?
   /// Holding ⌘ for 0.8 s shows workspace number badges.
   var showWorkspaceNumbers = false
+  /// Holding ⌥ for 0.8 s shows number badges on the applets at these places (0-based): those ⌥ + their number opens.
+  var appletNumbers: Set<Int> = []
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
   var flashWorkspaceSwitcher = false
   @ObservationIgnored var flashTask: Task<Void, Never>?

@@ -45,13 +45,8 @@ struct WorkspaceTileView: View {
               .frame(width: 38, height: 38)
               .animationWrapper(.slowSmooth, value: hovered || isSelected)
             if let number, number <= 9 {
-              ZStack {
-                Image(systemName: "circle.fill").font(.system(size: 15)).foregroundColor(Color.staticBackground.highlighted(.low))
-                Image(systemName: "\(number).circle.fill").font(.system(size: 14)).foregroundColor(.primary)
-              }
-              .padding(.bottom, 1)
-              .padding(.trailing, 1)
-              .transition(.opacity.combined(with: .scale(scale: 0.8)))
+              ShortcutNumberBadge(number: number)
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
           }
         }
@@ -72,6 +67,21 @@ struct WorkspaceTileView: View {
     }
     .onHover { isHovered = $0 }
     .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
+  }
+}
+
+/// The number a tile's shortcut takes, shown while its modifier is held (⌘ for workspaces, ⌥ for applets): a numbered
+/// circle on a light disc, 1 pt in from the tile's bottom-right corner.
+struct ShortcutNumberBadge: View {
+  let number: Int
+
+  var body: some View {
+    ZStack {
+      Image(systemName: "circle.fill").font(.system(size: 15)).foregroundColor(Color.staticBackground.highlighted(.low))
+      Image(systemName: "\(number).circle.fill").font(.system(size: 14)).foregroundColor(.primary)
+    }
+    .padding(.bottom, 1)
+    .padding(.trailing, 1)
   }
 }
 

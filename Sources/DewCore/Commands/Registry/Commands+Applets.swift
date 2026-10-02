@@ -45,3 +45,21 @@ extension Commands {
     }
   }
 }
+
+public extension CommandEnvironment {
+  /// The applet places (0-based) that ⌥ + their number would open with the keyboard as it is now, for the number badges
+  /// shown while ⌥ is held (2026-10-01). None while typing, behind a modal or while the website's shortcuts win
+  /// (the key would go to the page); none for a place whose shortcut an earlier command takes (⌥5 / ⌥6 on a German
+  /// layout: the last-accessed pages).
+  func appletShortcutPlaces() -> Set<Int> {
+    let snapshot = focusSnapshot
+    guard strictMappingState(snapshot) == .app,
+          shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) != .preferWebsite else { return [] }
+    let mapping = shortcuts.appMapping
+    let pairs = mapping.pairs
+    return Set((0..<BrowserLibrary.maxApplets).filter { index in
+      guard let shortcut = mapping[.goToApplet(index)]?.first else { return false }
+      return pairs.first { $0.shortcut == shortcut }?.id == .goToApplet(index)
+    })
+  }
+}
