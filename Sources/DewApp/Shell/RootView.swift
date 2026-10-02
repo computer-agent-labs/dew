@@ -73,7 +73,9 @@ struct RootView: View {
     if app.showsStandInDesktop { StandInDesktopView() }
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
 
-    // Content layer
+    // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
+    // doesn't fall on the main page (none edge to edge: radius 0).
+    CardLevitationShadow(cards: shadowCards(geo), style: WindowCorners.style)
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
     if let sideCard = geo.sideCard, let sideContent = geo.sideContent {
       SidePaneCard(card: sideCard, band: geo.toolbarBand, content: sideContent, cornerRadius: geo.cornerRadius,
@@ -115,6 +117,15 @@ struct RootView: View {
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
     }
+  }
+
+  /// The cards casting the levitation shadow: the main card, and the side card unless it's the drop target.
+  private func shadowCards(_ geo: ShellGeometry) -> [CardLevitationShadow.Card] {
+    let main = PaneCard.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)
+    guard let side = geo.sideCard.flatMap({ SidePaneCard.shadowCard(app, card: $0, cornerRadius: geo.cornerRadius) }) else {
+      return [main]
+    }
+    return [main, side]
   }
 
   private func input(size: CGSize) -> ShellGeometry.Input {

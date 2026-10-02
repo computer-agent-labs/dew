@@ -46,11 +46,7 @@ struct EmbossedEdges: ViewModifier {
           shape.fill(Color.black.opacity(dark ? 0.45 : 0.115))
             .blur(radius: 1.5)
             .offset(x: 0.75, y: 1.25)
-            .mask {
-              Rectangle().padding(-8)
-                .overlay(shape.fill(Color.black).blendMode(.destinationOut))
-                .compositingGroup()
-            }
+            .maskedOutside(reach: 8) { shape.fill(Color.black) }
             .allowsHitTesting(false)
         }
       }

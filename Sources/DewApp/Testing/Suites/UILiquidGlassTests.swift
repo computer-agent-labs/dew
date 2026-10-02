@@ -28,12 +28,13 @@ extension UISuites {
 
       /// Frame strips in window coordinates (bottom-left origin): the bottom margin under the main card, the right margin
       /// beside it (above the split-screen handle, which sits in that gutter at mid-height), and the left margin beside the
-      /// workspace tiles (the sidebar's column, or the frame without it).
+      /// workspace tiles (the sidebar's column, or the frame without it). The bottom and right ones are the margin's outer
+      /// 2 pt, 5 to 7 pt from the card, where its levitation shadow has all but faded (at most 2.5 % / 0.6 % black).
       @MainActor func strips(_ name: String) throws -> [(String, E2ERegion)] {
         let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-\(name)"), "\(name): window capture")
         let width = w.frame.width, height = w.frame.height, scale = CGFloat(image.width) / width
-        let rects = [("bottom margin", NSRect(x: width * 0.4, y: 2, width: width * 0.55, height: 4)),
-                     ("right margin", NSRect(x: width - 6, y: height * 0.6, width: 4, height: height * 0.3)),
+        let rects = [("bottom margin", NSRect(x: width * 0.4, y: 1, width: width * 0.55, height: 2)),
+                     ("right margin", NSRect(x: width - 3, y: height * 0.6, width: 2, height: height * 0.3)),
                      ("left margin", NSRect(x: 2, y: height * 0.3, width: 4, height: height * 0.4))]
         return try rects.map { label, rect in
           (label, try ctx.unwrap(E2ERegion(image, rect, windowHeight: height, scale: scale), "\(name): \(label) region"))
@@ -62,8 +63,10 @@ extension UISuites {
         }
         ctx.expect(changed > 0.5, "\(label): the glass frame isn't the solid frame", String(format: "%.1f%% of pixels changed", changed * 100))
         ctx.expect(offVaries < 0.02, "\(label): solid, the frame is one flat colour", String(format: "%.1f%% off", offVaries * 100))
-        // The inactive-window dim (a background-mode run) darkens the whole window a little.
-        ctx.expect(off.dominant.close(to: expected, tolerance: app.isKeyWindow ? 10 : 32), "\(label): solid, the frame is the frame colour",
+        // The inactive-window dim (a background-mode run) darkens the whole window a little; under the card, the
+        // levitation shadow is still about 2 % there (up to 6 levels).
+        let shadow = label == "bottom margin" ? 6 : 0
+        ctx.expect(off.dominant.close(to: expected, tolerance: (app.isKeyWindow ? 10 : 32) + shadow), "\(label): solid, the frame is the frame colour",
                    "frame \(off.dominant), palette \(expected)")
       }
       // The stand-in is blue on the left and warm on the right: the glass follows it, the solid frame doesn't.

@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The main content card: the displayed page (browser view, error page, new-page wallpaper or mini-window
 /// placeholder) clipped to the rounded card (concentric with the window's corners, 1 pt inset), 1 pt primary@5 %
-/// outline, typing ring. While the top bar shows, the card's top is the toolbar band the URL row sits on.
+/// outline, typing ring; `RootView` draws the cards' levitation shadow under it (`shadowCard`). While the top bar shows,
+/// the card's top is the toolbar band the URL row sits on.
 struct PaneCard: View {
   enum Pane { case main, side }
   let pane: Pane
@@ -53,11 +54,20 @@ struct PaneCard: View {
         .allowsHitTesting(false)
     }
     .background {
+      // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3,
+      // y1), which, cast by this 3 % fill, came out at about 0.1 %.
       RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
         .fill(Color(white: 0.1).opacity(0.03))
-        .shadow(color: Color(white: 0.1).opacity(0.03), radius: 3, y: 1)
     }
     .offset(x: clip.minX, y: clip.minY)
+  }
+
+  /// The card as it casts the levitation shadow: its outline 1 pt inside `card`, covered up to the page's corner, which
+  /// is concentric with the outline and so a touch sharper (the page is clipped to it on the outline's frame).
+  static func shadowCard(card: CGRect, cornerRadius: CGFloat) -> CardLevitationShadow.Card {
+    let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
+    return CardLevitationShadow.Card(rect: card.insetBy(dx: inset, dy: inset), cornerRadius: cornerRadius,
+                                     coverRadius: max(0, cornerRadius - inset))
   }
 
   private func isFocusedPane(_ tab: BrowserTab?) -> Bool {
@@ -87,6 +97,14 @@ struct SidePaneCard: View {
     } else {
       sideContent
     }
+  }
+
+  /// The side card as it casts the levitation shadow: a page card's (`PaneCard.shadowCard`), a side view's own frame, none
+  /// for the drop target.
+  @MainActor static func shadowCard(_ app: AppState, card: CGRect, cornerRadius: CGFloat) -> CardLevitationShadow.Card? {
+    if app.rightPanel.showHover { return nil }
+    if PaneToolbarTint.sideShowsPage(app) { return PaneCard.shadowCard(card: card, cornerRadius: cornerRadius) }
+    return CardLevitationShadow.Card(rect: card, cornerRadius: cornerRadius)
   }
 
   @ViewBuilder

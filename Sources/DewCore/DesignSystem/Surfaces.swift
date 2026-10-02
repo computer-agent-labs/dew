@@ -202,6 +202,149 @@ public extension View {
 }
 
 public extension View {
+  /// Masks the view to what lies outside `cutout` (laid out in the view's frame from its top-left corner), up to `reach`
+  /// points past that frame: a shadow drawn behind a shape doesn't show through it, or through its translucent fill.
+  func maskedOutside<Cutout: View>(reach: CGFloat, @ViewBuilder cutout: () -> Cutout) -> some View {
+    mask {
+      Rectangle().padding(-reach)
+        .overlay(alignment: .topLeading) { cutout().blendMode(.destinationOut) }
+        .compositingGroup()
+    }
+  }
+}
+
+/// The page cards' levitation shadow: a soft lift below each card and a faint contact edge all around it, black,
+/// stronger on a dark frame, where black shows less. The lift fades out inside the cards' 8 pt margin: in a light
+/// window under 2 % is left at the window's bottom edge and under 1 % at its right one; in a dark one about 4 % /
+/// 1.6 %, a level or two on a dark frame. One layer for all the window's cards, drawn under them and cut out by all of
+/// them, so a card's shadow never falls on its neighbour, its outline's 1 pt ring or a translucent page.
+///
+/// Drawn from a slice: the blurred shapes are rendered once for a small card (per radius, appearance and scale) and
+/// stretched to each card's size between their corners (`resizable(capInsets:)`), where the blur is the same all along
+/// an edge, so resizing a card (live resize, the sidebar and split screen animating) never blurs again. Blurred shapes
+/// rather than `.shadow`, whose strength follows the content's alpha.
+public struct CardLevitationShadow: View {
+  /// A card casting the shadow: its outline (`rect`, `cornerRadius`) and the shape it covers (`coverRadius`: a page's
+  /// clip, a touch sharper than the outline when the page sits inside it). A card with radius 0 (edge to edge) casts
+  /// none.
+  public struct Card: Equatable, Sendable {
+    public var rect: CGRect
+    public var cornerRadius: CGFloat
+    public var coverRadius: CGFloat
+
+    public init(rect: CGRect, cornerRadius: CGFloat, coverRadius: CGFloat? = nil) {
+      self.rect = rect
+      self.cornerRadius = cornerRadius
+      self.coverRadius = coverRadius ?? cornerRadius
+    }
+  }
+
+  struct Layer: Sendable {
+    var lightOpacity: Double
+    var darkOpacity: Double
+    var blur: CGFloat
+    var y: CGFloat
+  }
+
+  static let lift = Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3)
+  static let contact = Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)
+  private static let layers = [lift, contact]
+  /// How far past a card its shadow reaches: an offset plus three blur radii, where a Gaussian is all but gone.
+  static let reach = (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up)
+  /// How far into a card from its corner the shadow's edges change along the edge (the corner's curve, blurred and
+  /// offset): the slice's caps, and half the smallest card drawn.
+  static func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
+
+  let cards: [Card]
+  let style: RoundedCornerStyle
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
+
+  public init(cards: [Card], style: RoundedCornerStyle = .continuous) {
+    self.cards = cards.filter { $0.cornerRadius > 0 }
+    self.style = style
+  }
+
+  public var body: some View {
+    if !cards.isEmpty {
+      ZStack(alignment: .topLeading) {
+        ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+          slice(for: card)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .maskedOutside(reach: Self.reach) {
+        ZStack(alignment: .topLeading) {
+          ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+            RoundedRectangle(cornerRadius: card.coverRadius, style: style)
+              .frame(width: card.rect.width, height: card.rect.height)
+              .offset(x: card.rect.minX, y: card.rect.minY)
+          }
+        }
+      }
+      .allowsHitTesting(false)
+    }
+  }
+
+  /// The card's shadow, the slice stretched to it; none for a card smaller than the slice's two corners.
+  @ViewBuilder
+  private func slice(for card: Card) -> some View {
+    let extent = Self.cornerExtent(cornerRadius: card.cornerRadius)
+    if card.rect.width >= 2 * extent, card.rect.height >= 2 * extent,
+       let image = Self.slice(cornerRadius: card.cornerRadius, style: style, dark: colorScheme == .dark, scale: displayScale) {
+      let cap = Self.reach + extent
+      Image(decorative: image, scale: displayScale)
+        .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+        .frame(width: card.rect.width + 2 * Self.reach, height: card.rect.height + 2 * Self.reach)
+        .offset(x: card.rect.minX - Self.reach, y: card.rect.minY - Self.reach)
+    }
+  }
+
+  private struct SliceKey: Hashable {
+    var cornerRadius: CGFloat
+    var continuous: Bool
+    var dark: Bool
+    var scale: CGFloat
+  }
+
+  @MainActor private static var slices: [SliceKey: CGImage] = [:]
+
+  /// The blurred shapes of a card just big enough for both corners, with `reach` around it.
+  @MainActor static func slice(cornerRadius: CGFloat, style: RoundedCornerStyle, dark: Bool, scale: CGFloat) -> CGImage? {
+    let key = SliceKey(cornerRadius: cornerRadius, continuous: style == .continuous, dark: dark, scale: scale)
+    if let image = slices[key] { return image }
+    let side = 2 * cornerExtent(cornerRadius: cornerRadius) + 2
+    let renderer = ImageRenderer(content: Cast(cornerRadius: cornerRadius, style: style, dark: dark)
+      .frame(width: side, height: side)
+      .padding(reach))
+    renderer.scale = scale
+    renderer.isOpaque = false
+    let image = renderer.cgImage
+    slices[key] = image
+    return image
+  }
+
+  /// The blurred shapes for a card filling the view (what the slice is cut from).
+  struct Cast: View {
+    let cornerRadius: CGFloat
+    let style: RoundedCornerStyle
+    let dark: Bool
+
+    var body: some View {
+      let shape = RoundedRectangle(cornerRadius: cornerRadius, style: style)
+      ZStack {
+        ForEach(CardLevitationShadow.layers.indices, id: \.self) { i in
+          let layer = CardLevitationShadow.layers[i]
+          shape.fill(Color.black.opacity(dark ? layer.darkOpacity : layer.lightOpacity))
+            .blur(radius: layer.blur)
+            .offset(y: layer.y)
+        }
+      }
+    }
+  }
+}
+
+public extension View {
   /// Old `whenHovered`: hover tracking that also reports exit when the view disappears.
   func cmdHover(_ action: @escaping (Bool) -> Void) -> some View {
     onHover(perform: action).onDisappear { action(false) }
