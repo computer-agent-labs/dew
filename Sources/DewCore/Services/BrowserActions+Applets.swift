@@ -153,6 +153,15 @@ extension BrowserActions {
     }
   }
 
+  /// Unpins an applet to the bottom of `workspace` (one that shows its set), whatever it was before it was pinned: a drag
+  /// out of the tiles puts it where it's dropped next (2026-10-02). It keeps its live page; the open applet stays
+  /// on screen when `workspace` is the current one.
+  public func unpinApplet(_ tab: BrowserTab, into workspace: Workspace) {
+    guard tab.isApplet, let scope = tab.appletScope, workspace.appletScope == scope else { return }
+    tab.appletOrigin = nil
+    unpinApplet(tab, otherwise: workspace)
+  }
+
   /// The page a pinned subpage goes back under: its parent, or the parent's parent if the parent has become a subpage
   /// since (one level of subpages; its subpages went there too), while that is a page of a workspace `eligible` accepts
   /// that can have subpages (not shared). Nil once the parent is gone, pinned, or one of those.

@@ -134,52 +134,89 @@ final class DragController {
     let size = window.contentView?.bounds.size ?? .zero
     let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
 
-    if let session = app.sidebar.tabDrag {
-      if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      guard !outside else {
-        if session.hoveredTarget != nil { session.hoveredTarget = nil }
-        highlightTile(nil)
-        return
-      }
-      var haptic = false
-      if let hit = tabListHit(point) {
-        switch hit.row.kind {
-        case .tab(let tab, _):
-          if session.hoveredTarget != nil { session.hoveredTarget = nil }
-          haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
-          let labelFraction = tab.isSubTab && tab !== session.draggingTab
-            ? max(0, (hit.localX - Metrics.subTabIndent) / max(1, hit.width - Metrics.subTabIndent))
-            : hit.localX / max(1, hit.width)
-          haptic = session.updateHorizontal(fractionX: labelFraction) || haptic
-        case .createPage(let section):
-          if session.hoveredTarget != .createPage(section ?? .main), let ws = app.currentWorkspace {
-            session.enterCreatePage(section: section ?? .main, in: ws)
-          }
-        case .emptyDropArea(let section):
-          if session.hoveredTarget != .emptyArea(section) { session.hoveredTarget = .emptyArea(section); haptic = true }
-        case .header(let section):
-          if session.hoveredTarget != .sectionHeader(section) { session.hoveredTarget = .sectionHeader(section) }
-        }
-      } else if let target = registryHit(point) {
-        haptic = session.enter(target)
-      } else if session.hoveredTarget != nil {
-        session.hoveredTarget = nil
-      }
-      if haptic { performHaptic() }
-      highlightTile(session.hoveredTarget)
+    if let session = app.sidebar.appletDrag {
+      trackAppletDrag(session, at: point, outside: outside)
+    } else if let session = app.sidebar.tabDrag {
+      trackTabDrag(session, at: point, outside: outside, otherTargets: true)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
         if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) { performHaptic() }
       }
-    } else if let session = app.sidebar.appletDrag {
-      // The place of the tile under the pointer, as shown (the gaps between tiles leave it where it is).
-      let shown = session.projected(session.draggingApplet.appletScope.map(app.library.applets(in:)) ?? [])
-      if let id = app.sidebar.dropFrames.appletTiles.first(where: { $0.value.contains(point) })?.key,
-         let place = shown.firstIndex(where: { $0.id == id }), session.update(overPlace: place) {
-        performHaptic()
-      }
     }
+  }
+
+  /// A page over the list (slot and indent, "New Page", empty sections, headers) or, with `otherTargets`, over a
+  /// workspace tile, the "+", the split screen or the applets.
+  private func trackTabDrag(_ session: TabDragSession, at point: CGPoint, outside: Bool, otherTargets: Bool) {
+    if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
+    guard !outside else {
+      if session.hoveredTarget != nil { session.hoveredTarget = nil }
+      highlightTile(nil)
+      return
+    }
+    var haptic = false
+    if let hit = tabListHit(point) {
+      switch hit.row.kind {
+      case .tab(let tab, _):
+        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
+        let labelFraction = tab.isSubTab && tab !== session.draggingTab
+          ? max(0, (hit.localX - Metrics.subTabIndent) / max(1, hit.width - Metrics.subTabIndent))
+          : hit.localX / max(1, hit.width)
+        haptic = session.updateHorizontal(fractionX: labelFraction) || haptic
+      case .createPage(let section):
+        if session.hoveredTarget != .createPage(section ?? .main), let ws = app.currentWorkspace {
+          session.enterCreatePage(section: section ?? .main, in: ws)
+        }
+      case .emptyDropArea(let section):
+        if session.hoveredTarget != .emptyArea(section) { session.hoveredTarget = .emptyArea(section); haptic = true }
+      case .header(let section):
+        if session.hoveredTarget != .sectionHeader(section) { session.hoveredTarget = .sectionHeader(section) }
+      }
+    } else if otherTargets, let target = registryHit(point) {
+      haptic = session.enter(target)
+    } else if session.hoveredTarget != nil {
+      session.hoveredTarget = nil
+    }
+    if haptic { performHaptic() }
+    highlightTile(session.hoveredTarget)
+  }
+
+  /// An applet tile (2026-10-01 / 10-02): over the applets it moves between places; off them it's being unpinned
+  /// by drag, and the list shows where it would land, as for a page (`unpinPreview`, a page drag of the applet); back
+  /// over the applets, or outside the window, it's a move between places again.
+  private func trackAppletDrag(_ session: AppletDragSession, at point: CGPoint, outside: Bool) {
+    let tab = session.draggingApplet
+    let overApplets = app.sidebar.dropFrames.applets?.contains(point) == true
+    // Only into the current workspace's list, when it shows the applet's set (the tiles and the list are its).
+    let canUnpin = tab.appletScope != nil && tab.appletScope == app.currentWorkspace?.appletScope
+    guard overApplets || outside || !canUnpin else {
+      trackTabDrag(app.sidebar.tabDrag ?? startUnpinPreview(of: tab), at: point, outside: false, otherTargets: false)
+      return
+    }
+    endUnpinPreview()
+    // The place of the tile under the pointer, as shown (the gaps between tiles leave it where it is).
+    let shown = session.projected(tab.appletScope.map(app.library.applets(in:)) ?? [])
+    if let id = app.sidebar.dropFrames.appletTiles.first(where: { $0.value.contains(point) })?.key,
+       let place = shown.firstIndex(where: { $0.id == id }), session.update(overPlace: place) {
+      performHaptic()
+    }
+  }
+
+  /// The applet as a dragged page while it's off the tiles: the list shows its place.
+  private func startUnpinPreview(of tab: BrowserTab) -> TabDragSession {
+    let session = TabDragSession(draggingTab: tab)
+    tab.liveState.isDraggedInSidebar = true
+    app.sidebar.tabDrag = session
+    return session
+  }
+
+  private func endUnpinPreview() {
+    guard app.sidebar.appletDrag != nil, let session = app.sidebar.tabDrag else { return }
+    session.draggingTab.liveState.isDraggedInSidebar = false
+    app.sidebar.tabDrag = nil
+    highlightTile(nil)
   }
 
   /// Haptics fired by drags so far (E2E: a trackpad tick can't be observed from outside).
@@ -244,7 +281,17 @@ final class DragController {
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
     defer { signposter.endInterval("dropCommit", state) }
-    if let session = app.sidebar.tabDrag {
+    if let session = app.sidebar.appletDrag {
+      if let list = app.sidebar.tabDrag {
+        // Released over the pages: unpinned where it was dropped (anywhere else it stays pinned, in its place).
+        if let ws = app.currentWorkspace, let point = topLeftPoint(event), tabListHit(point) != nil || list.hoveredTarget != nil {
+          TabDropResolver.dropAppletOnList(list, in: ws, actions: app.actions)
+        }
+      } else if let point = topLeftPoint(event), app.sidebar.dropFrames.applets?.contains(point) == true {
+        // Released over the applets: the set takes the shown order; anywhere else the tile goes back.
+        session.drop(in: app.library)
+      }
+    } else if let session = app.sidebar.tabDrag {
       let actions = app.actions
       if session.isOutsideWindow {
         TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects)
@@ -268,11 +315,6 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), app.sidebar.dropFrames.workspace(at: point) != nil {
         session.drop(actions: app.actions)
-      }
-    } else if let session = app.sidebar.appletDrag {
-      // Released over the applets: the set takes the shown order; anywhere else the tile goes back.
-      if let point = topLeftPoint(event), app.sidebar.dropFrames.applets?.contains(point) == true {
-        session.drop(in: app.library)
       }
     }
     finish()

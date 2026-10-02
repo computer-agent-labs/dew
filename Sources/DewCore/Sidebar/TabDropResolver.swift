@@ -14,6 +14,7 @@ public enum TabDropResolver {
     case movedToWorkspace
     case createdWorkspace
     case pinnedAsApplet
+    case unpinnedApplet
     case splitScreenToggled
     case miniWindows(count: Int)
     case miniWindowConfirmationRequested
@@ -113,6 +114,33 @@ public enum TabDropResolver {
     let tab = session.draggingTab
     session.draggingTab.workspace?.liveState.selection = []
     return actions.pinAsApplet(tab) ? .pinnedAsApplet : .cancelled
+  }
+
+  /// An applet dragged off the tiles and released over `workspace`'s pages: it's unpinned where it was dropped — next
+  /// to the slot's page, a subpage when indented, in that page's section; on an empty section, in that section — not
+  /// where it was before it was pinned (Unpin in the tile's menu does that). A header, or no place in `workspace`,
+  /// leaves it pinned.
+  @discardableResult
+  public static func dropAppletOnList(_ session: TabDragSession, in workspace: Workspace, actions: BrowserActions) -> Outcome {
+    let tab = session.draggingTab
+    guard tab.isApplet, tab.appletScope != nil, workspace.appletScope == tab.appletScope else { return .cancelled }
+    var section: TabListSection?
+    switch session.hoveredTarget {
+    case .emptyArea(let s)?: section = s
+    case .sectionHeader?, .workspace?, .newWorkspaceButton?, .splitScreen?, .applets?: return .cancelled
+    case .createPage?, nil: break
+    }
+    let slot = session.draggedPosition.flatMap { $0.tab.workspace === workspace ? $0 : nil }
+    guard section != nil || slot != nil else { return .cancelled }
+    actions.unpinApplet(tab, into: workspace)
+    guard !tab.isApplet else { return .cancelled }
+    if let section {
+      if section == .side && !tab.displayInSideView { actions.toggleTabInSideView(tab) }
+    } else if let slot {
+      drop(tab, slot: slot, sub: session.draggedIsSubTab ?? false, actions: actions)
+      if actions.preferences.orderedLockedTabList { actions.reorderForLockedList(tab, activelyFix: true) }
+    }
+    return .unpinnedApplet
   }
 
   /// Drop on the "+" workspace button: a new workspace holding the roots (and their children), named for them

@@ -243,7 +243,7 @@ extension UISuites {
       ctx.expect(system.env.keyboard.appletBadgePlaces.isEmpty, "and ⌥ + a number types again")
     }
 
-    s.test("applets: dragging an applet's tile onto another's place reorders the set (stored); released away from the applets, it goes back",
+    s.test("applets: dragging an applet's tile onto another's place reorders the set (stored); released away from the applets and the pages, it goes back",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -283,16 +283,87 @@ extension UISuites {
       await app.session.waitForWrites()
       ctx.expectEqual(try SessionStore.loadLibrary(from: app.database).applets(in: .shared).map(\.id), expected, "stored in that order")
 
-      // Released away from the applets (over the pages): the tile goes back.
+      // Released away from the applets and the pages (over the page on screen): the tile goes back. (Over the pages it'd be
+      // unpinned there: see "dragged off the tiles onto the pages".)
       let moved = order()
       let other = try ctx.unwrap(tile(added[1]), "second tile")
       let g2 = await E2EDragGesture.begin(at: NSPoint(x: other.midX, y: other.midY), in: w)
       await g2.move(to: NSPoint(x: other.midX + 12, y: other.midY), duration: 0.06)
       try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
-      await g2.move(to: NSPoint(x: other.midX, y: other.minY - 160), duration: 0.3)
+      let content = try ctx.unwrap(w.contentView?.bounds, "window")
+      await g2.move(to: NSPoint(x: content.width * 0.65, y: other.minY - 160), duration: 0.3)
       await g2.release()
       try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.appletDrag == nil }
-      ctx.expectEqual(order(), moved, "released away from the applets: nothing moved")
+      ctx.expectEqual(order(), moved, "released over the page on screen: nothing moved, still pinned")
+    }
+
+    s.test("applets: dragged off the tiles onto the pages, an applet is unpinned where it's dropped (not where it was); dragged back onto the tiles, it stays pinned",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup {
+        app.dragController.finish()
+        Self.removeApplets(app, except: before)
+      }
+      let tree = try await ctx.workspace(d, "Applet unpin drag", tree: [("a", []), ("b", []), ("c", [])])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free applet place", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      let a = try ctx.unwrap(tree.byName["a"], "a")
+      let page = try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a")
+      let pinnedFrom = ctx.order(d, tree.ws)
+      ctx.expect(app.actions.pinAsApplet(page), "a pinned")
+      let rest = ctx.order(d, tree.ws)
+      // Aim below the last page, or above the first when a was last (so the drop isn't where it came from).
+      let aimBelow = pinnedFrom.last != a
+      let target = try ctx.unwrap(aimBelow ? rest.last : rest.first, "a page to drop next to")
+      @MainActor func tile() -> NSRect? {
+        app.library.applets(for: app.currentWorkspace).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+      }
+      try await ctx.waitUntil("its tile shows", timeout: 3) { tile() != nil }
+      await E2EInput.settle(0.4)   // the tile's appearance animates
+      let from = try ctx.unwrap(tile(), "tile")
+
+      // Off the tiles, over that page: the list makes room for it there.
+      let g = await E2EDragGesture.begin(at: NSPoint(x: from.midX, y: from.midY), in: w)
+      await g.move(to: NSPoint(x: from.midX + 12, y: from.midY), duration: 0.06)
+      try await ctx.waitUntil("an applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      for _ in 0..<2 {   // the rows move when the list makes room: aim again
+        let row = try ctx.unwrap(await ctx.rowFrame(d, target), "target row")
+        await g.move(to: NSPoint(x: row.minX + row.width * 0.3, y: row.minY + row.height * (aimBelow ? 0.25 : 0.75)), duration: 0.25)
+        await g.hover(0.15)
+      }
+      let slot = try ctx.unwrap(app.sidebar.tabDrag?.draggedPosition, "a place in the list while it's off the tiles")
+      ctx.expectEqual(slot.tab.id.uuidString, target, "next to the page under the pointer")
+      ctx.expect(page.isApplet, "still pinned before the drop")
+      var expected = rest
+      let at = try ctx.unwrap(expected.firstIndex(of: slot.tab.id.uuidString), "slot in the list")
+      expected.insert(a, at: slot.above ? at : at + 1)
+      ctx.expect(expected != pinnedFrom, "a place other than where it came from", "\(expected) vs \(pinnedFrom)")
+      _ = ctx.capture(w, "applets-unpin-drag")
+      await g.release()
+      try await ctx.waitUntil("dropped: a page again", timeout: 3) { !page.isApplet && app.sidebar.appletDrag == nil }
+      ctx.expectEqual(ctx.order(d, tree.ws), expected, "where it was dropped, not where it came from (Unpin in its menu does that)")
+      ctx.checkTree(d, "after unpinning by drag")
+
+      // Pinned again, dragged off the tiles and back onto them: it stays pinned.
+      ctx.expect(app.actions.pinAsApplet(page), "a pinned again")
+      try await ctx.waitUntil("its tile shows again", timeout: 3) { tile() != nil }
+      await E2EInput.settle(0.4)
+      let again = try ctx.unwrap(tile(), "tile")
+      let g2 = await E2EDragGesture.begin(at: NSPoint(x: again.midX, y: again.midY), in: w)
+      await g2.move(to: NSPoint(x: again.midX + 12, y: again.midY), duration: 0.06)
+      try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      let row = try ctx.unwrap(await ctx.rowFrame(d, try ctx.unwrap(rest.first, "a page")), "a page's row")
+      await g2.move(to: NSPoint(x: row.midX, y: row.midY), duration: 0.25)
+      await g2.hover(0.15)
+      ctx.expect(app.sidebar.tabDrag != nil, "over the pages: the list makes room for it")
+      await g2.move(to: NSPoint(x: again.midX, y: again.midY), duration: 0.25)
+      await g2.hover(0.15)
+      ctx.expect(app.sidebar.tabDrag == nil, "back over the tiles: no place in the list")
+      await g2.release()
+      try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.appletDrag == nil }
+      ctx.expect(page.isApplet, "still pinned")
+      ctx.expect(!ctx.order(d, tree.ws).contains(a), "not in the list")
     }
 
     // Actions and commands only (no real input), so it doesn't need the app in front.

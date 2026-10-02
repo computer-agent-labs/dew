@@ -472,6 +472,78 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertNil(AppletDragSession(draggingApplet: tab("page")), "a page isn't an applet")
   }
 
+  // MARK: Unpinning by drag
+
+  /// The applet as a page drag over the list, with its slot (what `DragController` builds off the tiles).
+  private func listDrag(_ applet: BrowserTab, slot: DropSlot?, sub: Bool = false, target: SidebarDropTarget? = nil) -> TabDragSession {
+    let session = TabDragSession(draggingTab: applet)
+    session.draggedPosition = slot
+    session.draggedIsSubTab = sub
+    session.hoveredTarget = target
+    return session
+  }
+
+  func testDraggedOffTheTilesAnAppletIsUnpinnedWhereItIsDroppedNotWhereItCameFrom() {
+    let a = tab("a")
+    tab("b")
+    let c = tab("c")
+    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertEqual(ws.tabs.map(\.title), ["b", "c"])
+    let outcome = TabDropResolver.dropAppletOnList(listDrag(a, slot: DropSlot(tab: c, above: false)), in: ws, actions: actions)
+    XCTAssertEqual(outcome, .unpinnedApplet)
+    XCTAssertFalse(a.isApplet)
+    XCTAssertTrue(library.applets(in: .shared).isEmpty)
+    XCTAssertEqual(ws.tabs.map(\.title), ["b", "c", "a"], "below c, where it was dropped (Unpin would put it first)")
+    XCTAssertNil(a.appletOrigin)
+  }
+
+  func testDroppedIndentedItBecomesASubpageAndAmongSidePagesASidePage() {
+    let a = tab("a"), b = tab("b"), s = tab("s")
+    actions.toggleTabInSideView(s)
+    XCTAssertTrue(s.displayInSideView)
+    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: a, above: false), sub: true), in: ws, actions: actions)
+    XCTAssertTrue(x.parent === a, "indented below a: its subpage")
+    XCTAssertEqual(ws.primaryTabs.map(\.title), ["a", "x", "b"])
+    let y = actions.addApplet(url: URL(string: "https://y.com")!, title: "y", open: false)!
+    TabDropResolver.dropAppletOnList(listDrag(y, slot: DropSlot(tab: s, above: true)), in: ws, actions: actions)
+    XCTAssertTrue(y.displayInSideView, "among the side pages: a side page")
+    XCTAssertEqual(ws.secondaryTabs.map(\.title), ["y", "s"])
+  }
+
+  func testDroppedOnAnEmptySideSectionItBecomesASidePage() {
+    tab("a")
+    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    TabDropResolver.dropAppletOnList(listDrag(x, slot: nil, target: .emptyArea(.side)), in: ws, actions: actions)
+    XCTAssertFalse(x.isApplet)
+    XCTAssertTrue(x.displayInSideView)
+  }
+
+  func testAHeaderNoPlaceOrAnotherSetLeavesItPinned() {
+    let a = tab("a")
+    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: a, above: true), target: .sectionHeader(.main)), in: ws,
+                                                    actions: actions), .cancelled)
+    XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: nil), in: ws, actions: actions), .cancelled)
+    other.separateCookies = true
+    let o = tab("o", in: other)
+    XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: o, above: true)), in: other, actions: actions), .cancelled,
+                   "a workspace with its own set")
+    XCTAssertTrue(x.isApplet)
+    XCTAssertEqual(library.applets(in: .shared), [x])
+  }
+
+  func testTheOpenAppletDroppedInTheListStaysOnScreenAsThePage() {
+    let a = tab("a"), b = tab("b")
+    actions.goToTab(a)
+    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x")!
+    XCTAssertTrue(library.activeApplet === x)
+    TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: b, above: true)), in: ws, actions: actions)
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(ws.primaryTab === x, "still on screen, now as the main page")
+    XCTAssertEqual(ws.tabs.map(\.title), ["a", "x", "b"])
+  }
+
   func testMoveAppletClampsAndRecordsOnlyARealMove() {
     let tiles = fourApplets()
     _ = library.changeLog.drain()
