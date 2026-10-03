@@ -114,6 +114,8 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", []), ("c", [])])
       try await ctx.clickRow(d, w, t.order[0])
       try await ctx.waitUntil("page shown", timeout: 5) { ctx.isDisplayed(d, w, t.order[0]) }
+      // A stable pre-paint cover is not evidence that Chromium's page has painted.
+      _ = try await ctx.readyBrowser(d, w, t.order[0])
       let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t.order[1]), "row")
       let height = w.frame.height
       // Where the drop target will be (the side area over the main card): sample a point in the main card's right part.

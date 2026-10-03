@@ -646,11 +646,18 @@ extension SelfTestRunner {
     harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
     let rtc = await eval(t.handle, "loopback()", gesture: true)
     if !micBlocked, !(rtc ?? "").hasPrefix("\"ok:frames="), let dc = await eval(t.handle, Self.dataChannelLoopbackJS), dc != "\"ping\"" {
-      // Not even a data-channel-only loopback connects: host candidates are mDNS (.local), which needs macOS Local
-      // Network permission for this app identity — an environment block, not an engine failure.
-      envBlocked("webrtc-loopback", "a data-channel-only loopback doesn't connect either (\(dc)); macOS Local Network permission for this build? rtc=\(rtc ?? "nil")")
+      // A failed transport probe prevents media validation; it does not identify the cause. Local Network privacy,
+      // mDNS resolution and engine transport remain candidates even when Settings displays an enabled switch.
+      envBlocked("webrtc-loopback", "transport setup unresolved: data-channel probe=\(dc); rtc=\(rtc ?? "nil")")
     } else {
       micCheck("webrtc-loopback", (rtc ?? "").hasPrefix("\"ok:frames="), "rtc=\(rtc ?? "nil")")
+    }
+    // Hidden-call continuity needs an established call. Preserve the setup failure/block above rather than
+    // misreporting zero received frames as a separate background-lifecycle regression.
+    guard (rtc ?? "").hasPrefix("\"ok:frames=") else {
+      envBlocked("call-continues-hidden", "Prerequisite WebRTC loopback did not establish; hidden-call continuity was not exercised")
+      harness.mediaHandler = nil
+      return
     }
     // Calls keep running while the tab is hidden.
     let other = harness.newTab(url: fixture("basic.html"))
@@ -2160,14 +2167,22 @@ extension SelfTestRunner {
   static let dataChannelLoopbackJS = """
   (async () => {
     const a = new RTCPeerConnection(), b = new RTCPeerConnection();
-    a.onicecandidate = e => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => {}); };
-    b.onicecandidate = e => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+    const pendingA = [], pendingB = [], errors = [];
+    function relay(peer, pending, candidate) {
+      if (!candidate) return;
+      if (!peer.remoteDescription) { pending.push(candidate); return; }
+      peer.addIceCandidate(candidate).catch(e => errors.push(e.name));
+    }
+    a.onicecandidate = e => relay(b, pendingB, e.candidate);
+    b.onicecandidate = e => relay(a, pendingA, e.candidate);
     const got = new Promise(r => { b.ondatachannel = e => { e.channel.onmessage = m => r(m.data); }; });
     const ch = a.createDataChannel('probe');
     ch.onopen = () => ch.send('ping');
     await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+    for (const candidate of pendingB.splice(0)) await b.addIceCandidate(candidate);
     await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
-    const res = await Promise.race([got, new Promise(r => setTimeout(() => r('timeout:' + a.iceConnectionState + '/' + a.connectionState), 6000))]);
+    for (const candidate of pendingA.splice(0)) await a.addIceCandidate(candidate);
+    const res = await Promise.race([got, new Promise(r => setTimeout(() => r('timeout:' + a.iceConnectionState + '/' + a.connectionState + ';iceErrors=' + errors.join(',')), 6000))]);
     a.close(); b.close();
     return res;
   })()
@@ -2616,9 +2631,20 @@ extension SelfTestRunner {
     // 1. The workspace's first page loads its profile → the engine syncs on its own.
     let before = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
     let t0 = Date()
+    var mirrorKeyWindows: [String] = []
+    let mirrorKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
+      let window = note.object as? NSWindow
+      MainActor.assumeIsolated {
+        guard let window, window.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(window) else { return }
+        mirrorKeyWindows.append(window.className)
+      }
+    }
     let t = harness.newTab(url: fixture("basic.html?iso=1"), profile: .isolated(id: profileID))
     _ = await waitLoaded(t.handle)
     let report = await waitIsolatedSync(after: before, profileID: profileID, timeout: 180)
+    NotificationCenter.default.removeObserver(mirrorKeyObserver)
+    check("isoext-background-sync-keeps-key-window", mirrorKeyWindows.isEmpty,
+          "Chrome key-window changes during automatic mirror: \(mirrorKeyWindows)")
     metrics["isoext.firstSyncMs"] = Date().timeIntervalSince(t0) * 1000
     var list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
     let probeCopy = list.first { $0.id == probeID }

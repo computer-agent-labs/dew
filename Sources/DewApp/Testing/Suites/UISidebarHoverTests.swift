@@ -72,6 +72,29 @@ extension UISuites {
       try await ctx.waitUntil("the placeholder is the page's title, else its URL", timeout: 2) {
         field.placeholderString == tab.renamePlaceholder
       }
+      try await ctx.waitUntil("rename owns the active editor", timeout: 3) {
+        field.currentEditor() != nil && w.firstResponder === field.currentEditor()
+      }
+      let editor = try ctx.unwrap(field.currentEditor() as? NSTextView, "rename editor")
+      ctx.expect(!field.drawsBackground && field.backgroundColor?.alphaComponent == 0,
+                 "the rename field blends into the row")
+      ctx.expect(!editor.drawsBackground && editor.backgroundColor.alphaComponent == 0,
+                 "the active editor has no opaque rectangle")
+      await E2EInput.type("Blended rename", in: w)
+      try await ctx.waitUntil("typing reaches the rename field", timeout: 2) { field.stringValue == "Blended rename" }
+      ctx.capture(w, "rename-blended-typing")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return saves the rename", timeout: 2) {
+        tab.overriddenTitle == "Blended rename" && app.sidebar.renamingTabID == nil
+      }
+      app.sidebar.renamingTabID = b
+      try await ctx.waitUntil("rename reopens with an editor", timeout: 3) {
+        w.contentView.flatMap(renameField)?.currentEditor() != nil
+      }
+      await E2EInput.type("Do not save", in: w)
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Escape closes rename", timeout: 2) { app.sidebar.renamingTabID == nil }
+      ctx.expectEqual(tab.overriddenTitle, "Blended rename", "Escape keeps the saved title")
     }
   }
 }

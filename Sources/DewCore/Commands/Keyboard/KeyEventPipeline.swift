@@ -53,6 +53,7 @@ public final class KeyEventPipeline {
   // MARK: - Key down (pre-dispatch)
 
   public func handleKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
+    guard env.allowsBrowserCommands() else { return .passThrough }
     let keyCharacter = baseCharacter(event)
     let flags = event.relevantModifiers
 
@@ -181,6 +182,7 @@ public final class KeyEventPipeline {
 
   /// The page didn't consume the key: run layer-behind / ⌘ shortcuts. Returns whether the app handled it.
   public func handleUnconsumedKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
+    guard env.allowsBrowserCommands() else { return false }
     if case .other = snapshot.window { return false }
     return secondPass(event, snapshot: snapshot) != .passThrough
   }
@@ -257,6 +259,7 @@ public final class KeyEventPipeline {
   // MARK: - Key up
 
   public func handleKeyUp(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
+    guard env.allowsBrowserCommands() else { return .passThrough }
     if baseCharacter(event) == "q" { holdingQuit = false }
 
     if let previous = clearEventOnKeyUp {
@@ -295,6 +298,7 @@ public final class KeyEventPipeline {
 
   /// `flagsChanged`: override mode, modifier double-tap (0.3 s) and long-press (0.8 s) tracking.
   public func handleFlagsChanged(_ rawModifiers: ShortcutModifiers, timestamp: TimeInterval) {
+    guard env.allowsBrowserCommands() else { return }
     let flags = rawModifiers.intersection(.flagsThatMatter)
     longPressTimer.cancel()
     if keyboard.modifiersLongPressed { keyboard.modifiersLongPressed = false }
@@ -346,7 +350,9 @@ public final class KeyEventPipeline {
   }
 
   private func handleQuit(_ event: KeyEvent) -> KeyDispatch {
-    guard !holdingQuit else { return .consume }
+    // AppKit can omit a key-up during a full-screen transition. A fresh, non-repeated key-down is still
+    // a second press; stale hold state must not swallow the user's confirmation.
+    guard !event.isARepeat else { return .consume }
     if env.modals.modal == .quitting || env.settings.settings.blockAccidentalQuitProtection {
       quit()
       return consumed(event)

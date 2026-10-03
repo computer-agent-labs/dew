@@ -80,6 +80,9 @@ public final class CommandEnvironment {
     modals.miniWindowTabID = { [weak self] in self?.context.miniWindowTabID }
   }
 
+  /// Browser commands route only once the account is onboarded. Native Edit actions remain AppKit responders.
+  public var allowsBrowserCommands: () -> Bool = { true }
+
   // MARK: Running commands
 
   public func definition(_ id: CommandID) -> CommandDefinition? { registry[id] }
@@ -90,6 +93,7 @@ public final class CommandEnvironment {
   public var syntheticHistory: [HistoryEntry] = []
 
   public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil) {
+    guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
     if let definition = registry[id] {
       definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters))

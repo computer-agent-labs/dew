@@ -3,20 +3,7 @@ import Observation
 import DewCore
 import SwiftUI
 
-/// Onboarding without a Dew account: Pick your look → The basics → Bring it all over →
-/// Make it the default → done, over a full-bleed wallpaper with a glass panel. No persona / source questions,
-/// sign-in or Pro-trial paywall.
-///
-/// Wiring, after `CommandSystem` / `ExtensionsSystem` / `ImportSystem`:
-/// ```
-/// let onboarding = OnboardingSystem(commands: commandSystem, importer: importer, userDataDirectory: userDataDir)
-/// if onboarding.needsOnboarding {             // false under --e2e / --skip-onboarding or once completed
-///   // window: 1000×750 centred, movable by background (Metrics.onboardingWindowMinSize)
-///   onboarding.onWillFinish = { grow the window to NSScreen.main!.visibleFrame (animated) }
-///   onboarding.onFinished = { hide the onboarding view; show the browser }
-///   show `onboarding.view()` full-window (inside the Palette environment, above the browser UI, below the modal layer)
-/// }
-/// ```
+/// Post-login setup. The full-window SignInView precedes this flow.
 @MainActor
 @Observable
 final class OnboardingSystem {
@@ -58,8 +45,6 @@ final class OnboardingSystem {
     self.wallpaperCandidates = wallpaperCandidates
     var pages = OnboardingPage.allCases
     if importer == nil { pages.removeAll { $0 == .migrate } }
-    // Already signed in (a profile that was onboarded before, or a session restored): no account page.
-    if commands.env.backend?.account.isSignedIn == true { pages.removeAll { $0 == .account } }
     self.model = OnboardingModel(pages: pages)
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
@@ -90,11 +75,6 @@ final class OnboardingSystem {
 
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
-    case .account:
-      // "Sign in" opens the sign-in modal (above the onboarding); the page moves on once signed in.
-      guard let backend = env.backend, !backend.account.isSignedIn else { return true }
-      env.modals.present(.signIn)
-      return false
     case .defaultBrowser: return await makeDewDefault()
     default: return true
     }

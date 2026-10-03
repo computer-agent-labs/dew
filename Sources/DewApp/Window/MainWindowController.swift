@@ -29,6 +29,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.collectionBehavior.insert(.fullScreenPrimary)
     window.title = "Dew"
     window.setStandardButtonsHidden(true)
+    window.acceptsResponder = { [weak app] responder in
+      guard let app, app.isAnyModalShowing, let responder else { return true }
+      // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
+      // input until dismissed; web popups and native controls remain eligible because they are not the main panes.
+      return app.webArea(containing: responder) == nil
+    }
 
     let root = RootView()
       .environment(app)
@@ -115,6 +121,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 /// Main window subclass: Esc must not leave full screen (old `.onExitCommand {}` on MainView).
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
+
+  var acceptsResponder: ((NSResponder?) -> Bool)?
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard acceptsResponder?(responder) != false else { return false }
+    return super.makeFirstResponder(responder)
+  }
 
   /// Key events the local monitors missed go through the keyboard pipeline here (`KeyboardMonitor.handleWindowKeyEvent`);
   /// returns the event to deliver, nil = consumed.

@@ -49,6 +49,10 @@ final class AppState {
   @ObservationIgnored var backend: DewBackend?
   /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
   var onboarding: OnboardingSystem?
+  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
+  /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
+  var enforcesAccountGate = !AppDelegate.isAutomatedRun
+  var requiresSignIn: Bool { enforcesAccountGate && backend?.account.isSignedIn != true }
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -203,6 +207,11 @@ final class AppState {
   }
 
   func syncEngineVisibility() {
+    guard !requiresSignIn, onboarding == nil else {
+      runtime.setVisibleTabs([])
+      focusTask?.cancel()
+      return
+    }
     var visible: [BrowserTab] = []
     if let fullscreen = htmlFullscreenTab {
       visible.append(fullscreen)
@@ -242,7 +251,7 @@ final class AppState {
     focusTask?.cancel()
     focusTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-      guard let self, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
+      guard let self, !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
             let window = NSApp.mainWindow, window.isKeyWindow else { return }
       if window.firstResponder is NSTextView { return }
       let switched = self.focusPassTabID != tab.id

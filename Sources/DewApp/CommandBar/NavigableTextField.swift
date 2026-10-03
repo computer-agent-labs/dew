@@ -73,6 +73,10 @@ struct NavigableTextField: NSViewRepresentable {
     guard !disabled else { return }
     let coordinator = context.coordinator
     coordinator.parent = self
+    // A render queued before textDidChange can still carry the previous binding value. Compare model revisions,
+    // not the live editor, so that stale render cannot erase freshly typed text and reinsert it selected.
+    let modelChanged = coordinator.lastRenderedText != text
+    coordinator.lastRenderedText = text
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.applyInsertionColor()
     if field.placeholderString != placeholder { field.placeholderString = placeholder }
@@ -83,7 +87,7 @@ struct NavigableTextField: NSViewRepresentable {
     }
     coordinator.updateSuggestionsIfNeeded(options.autoCompleteSuggestions, allowComplete: options.allowComplete)
 
-    if field.stringValue != text && coordinator.lastEditedText != text,
+    if modelChanged, field.stringValue != text && coordinator.lastEditedText != text,
        field.stringValue != coordinator.currentSuggestion || coordinator.currentPrefix != text {
       field.stringValue = text
       coordinator.lastEditedText = text
@@ -102,6 +106,7 @@ struct NavigableTextField: NSViewRepresentable {
     var parent: NavigableTextField
     weak var field: NavigableNSTextField?
     var lastEditedText: String
+    var lastRenderedText: String
     var lastActionIsInsert = false
     var freezeAutoComplete = false
     var currentPrefix: String
@@ -115,6 +120,7 @@ struct NavigableTextField: NSViewRepresentable {
     init(parent: NavigableTextField) {
       self.parent = parent
       self.lastEditedText = parent.text
+      self.lastRenderedText = parent.text
       self.currentPrefix = parent.text
       self.allSuggestions = parent.options.autoCompleteSuggestions
       self.candidateSuggestions = parent.options.autoCompleteSuggestions

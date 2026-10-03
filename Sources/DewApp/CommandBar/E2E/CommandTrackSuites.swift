@@ -41,11 +41,28 @@ final class CommandTrackSuites: E2ESuiteProvider {
             received.append(String(format: "%.0f:", ctx.elapsedMs) + type + "/" + token + (isMainFrame ? "" : "(sub)"))
           }
           forward?(name, body, origin, isMainFrame, id)
+          if name == PasswordsPageScript.messageName,
+             let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any],
+             object["type"] as? String == "focus" {
+            ctx.log("focus delivered: empty=\(String(describing: object["empty"])), typedLength=\((object["typed"] as? String)?.count ?? -1), active=\(passwords.controller.isActive), visible=\(passwords.controller.suggestions[id]?.visible == true), credentials=\(passwords.controller.suggestions[id]?.credentials.count ?? -1), mainFrame=\(isMainFrame)")
+          }
         }
         ctx.onCleanup { app.runtime.onScriptMessage = forward }
         let url = try ctx.fixture("/passwords/login.html")
         let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
         let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        let onLoad = app.runtime.onDocumentLoadStarted
+        let onGone = app.runtime.onBrowserGone
+        var mainDocumentStarts = 0
+        app.runtime.onDocumentLoadStarted = { id in
+          if id == tab { mainDocumentStarts += 1; ctx.log("password fixture main document started loading") }
+          onLoad?(id)
+        }
+        app.runtime.onBrowserGone = { id in
+          if id == tab { ctx.log("password fixture browser closed") }
+          onGone?(id)
+        }
+        ctx.onCleanup { app.runtime.onDocumentLoadStarted = onLoad; app.runtime.onBrowserGone = onGone }
         try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
         let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
         try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
@@ -105,6 +122,19 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "passwords-suggestions")
         }
 
+        try await ctx.step("loading a subframe preserves password suggestions") {
+          let starts = mainDocumentStarts
+          _ = try await ctx.js(browser, """
+            (() => { window.__passwordFrameLoaded = false;
+              const frame = document.createElement('iframe'); frame.hidden = true;
+              frame.onload = () => { window.__passwordFrameLoaded = true; };
+              frame.src = '/passwords/login.html?subframe=1'; document.body.appendChild(frame); return true; })()
+            """)
+          try await ctx.waitForJS(browser, "window.__passwordFrameLoaded === true", timeout: 10)
+          ctx.expectEqual(mainDocumentStarts, starts, "subframe loading does not replace the main document")
+          ctx.expect(passwords.controller.suggestions[tab]?.visible == true, "saved-login suggestions survive subframe loading")
+        }
+
         try await ctx.step("click the suggestion → fields filled") {
           let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
           let rect = try ctx.unwrap(suggestion.pageRect, "field rect")
@@ -116,7 +146,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           if ctx.canUseRealInput(w) {
             let original = passwords.controller.onRowAction
             var actions: [String] = []
-            passwords.controller.onRowAction = { id, action in actions.append("\(action)"); original(id, action) }
+            passwords.controller.onRowAction = { id, action in
+              actions.append("\(action)")
+              ctx.log("password row action number \(actions.count)")
+              original(id, action)
+            }
             ctx.onCleanup { passwords.controller.onRowAction = original }
             let hit = w.contentView?.superview?.hitTest(point).map { NSStringFromClass(type(of: $0)) } ?? "nil"
             await E2EInput.click(at: point, in: w)
@@ -139,11 +173,16 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         if ctx.canUseRealInput(w) { try await ctx.step("keyboard: ⏎ in the emptied field fills again") {
           _ = try await ctx.js(browser, "(function(){ var u = document.getElementById('u'), p = document.getElementById('p'); u.value = ''; p.value = ''; p.blur(); return true; })()")
-          await E2EInput.click(at: try await ctx.pagePoint("#p", in: browser), in: w)
+          let point = try await ctx.pagePoint("#p", in: browser)
+          let hit = w.contentView?.superview?.hitTest(point).map { NSStringFromClass(type(of: $0)) } ?? "nil"
+          await E2EInput.click(at: point, in: w)
+          await ctx.sleep(0.3)
+          let focus = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus(), empty: document.getElementById('p').value === ''})").brief()) ?? "?"
+          ctx.log("refocus at \(point), hit \(hit): \(focus); active manager \(passwords.controller.isActive); suggestion exists \(passwords.controller.suggestions[tab] != nil); visible \(passwords.controller.suggestions[tab]?.visible == true); responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"); messages \(received.suffix(8))")
           try await ctx.waitUntil("suggestions visible again", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
           await E2EInput.press(.returnKey, in: w)
           try await ctx.waitForJS(browser, "document.getElementById('p').value === 'e2e-pass-1'", timeout: 10)
-        } } else { ctx.log("keyboard step skipped (needs the app in front)") }
+        } } else { try ctx.envBlocked("Password keyboard refocus/fill was not exercised: the app lost foreground focus") }
         await d.e2eCloseTab(id: tabID)
       }
 

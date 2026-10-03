@@ -7,6 +7,7 @@
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 # Options:
 #   --no-build      use the existing build
+#   --app APP       test this exact packaged app (implies --no-build)
 #   --release       Release configuration (default Debug)
 #   --mock          force the MockBrowserEngine (--mock-engine)
 #   --no-capture    do not pass --in-process-gpu (production GPU mode; pixel checks are skipped)
@@ -30,9 +31,11 @@ source "$ROOT/scripts/e2e-background.sh"
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
 SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0; SOURCE_PROFILE=""
+APP_OVERRIDE="${DEW_E2E_APP:-}"
 while (( $# )); do
   case "$1" in
     --no-build) BUILD=0 ;;
+    --app) APP_OVERRIDE="${2:A}"; BUILD=0; shift ;;
     --release) CONFIG=Release ;;
     --mock) MOCK=1 ;;
     --no-capture) CAPTURE=0 ;;
@@ -52,6 +55,7 @@ done
 
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
+[[ -n "$APP_OVERRIDE" ]] && APP="$APP_OVERRIDE"
 
 # ---- one app launch (runs inside the GUI lock) ----
 # $1 = e2e spec, $2 = output dir, $3 = 1 to reset the profile
@@ -73,6 +77,8 @@ run_app() {
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   print -r -- "${args[*]}" > "$out/arguments.txt"
   local marker="$out/.launch-marker"; : > "$marker"
+  # A cloned real profile can contain old shutdown errors; never attribute them to this launch.
+  rm -f "$PROFILE/Chromium/dew-engine.log" "$PROFILE/Chromium/chromium.log"
   [[ -f "$LOCK_OWNER" ]] && log "GUI lock: $(cat "$LOCK_OWNER")"
   log "launch: --e2e=$spec"
   open -n "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
@@ -87,7 +93,6 @@ run_app() {
       log "TIMEOUT after ${DEW_E2E_TIMEOUT}s — terminating pid $pid"
       kill -TERM "$pid" 2>/dev/null; sleep 3
       kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; sleep 1
-      kill -0 "$pid" 2>/dev/null && "$ROOT/scripts/kill-dev-app.sh"
       echo timeout > "$out/killed"
       break
     fi
@@ -111,6 +116,8 @@ run_app() {
     done
     (( ${found:-0} )) && { sleep 1; break; }
   done
+  local crash_count=0
+  local -a crash_names=()
   for f in ~/Library/Logs/DiagnosticReports/Dew*(N); do
     [[ -f "$out/acknowledged-crashes.txt" ]] && grep -qxF "${f:t}" "$out/acknowledged-crashes.txt" && continue   # intended (chrome://crash test)
     [[ "${f:t}" == *Renderer* ]] && grep -q "CrashIntentionally" "$f" 2>/dev/null && continue   # chrome://crash test
@@ -122,13 +129,30 @@ run_app() {
     [[ "$f" -nt "$marker" ]] || continue
     # Only reports of this app instance or its helpers (other Dew builds write same-named reports).
     node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null \
-      && cp "$f" "$out/crash-external/"
+      && { (( crash_count++ )); crash_names+=("${f:t}"); [[ -z "$DEW_E2E_REAL_PROFILE" ]] && cp "$f" "$out/crash-external/"; }
   done
+  python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "$APP" "$out/process-drain.json"
   # External assertions (things the app can't judge about itself): clean exit after a real quit, no crash reports.
   local crashes=($out/crash-external/*(N))
   node -e '
-    const [out, quitFile, exitMs, crashCount, crashNames] = process.argv.slice(1);
+    const [out, quitFile, exitMs, crashCount, crashNames, engineLog] = process.argv.slice(1);
     const fs = require("fs"); const tests = [];
+    const forced = fs.existsSync(out + "/shutdown-forced") || fs.existsSync(out + "/killed");
+    const engineText = fs.existsSync(engineLog) ? fs.readFileSync(engineLog, "utf8") : "";
+    const skippedShutdown = engineText.includes("skipping CefShutdown");
+    // Counts only: retain proof that the extension-download shutdown guard ran without copying private engine logs.
+    const cancelled = [...engineText.matchAll(/shutdown: cancelling (\d+) pending Web Store downloads/g)]
+      .reduce((sum, match) => sum + Number(match[1]), 0);
+    const focus = [...engineText.matchAll(/background-install focus: automatic=[01] parent=[A-Za-z0-9_]+ sheet=[A-Za-z0-9_]+ parentOwner=[01] sheetOwner=[01] guarded=[01]/g)].map(m => m[0]);
+    fs.writeFileSync(out + "/shutdown-diagnostics.json", JSON.stringify({cancelledWebStoreDownloads: cancelled, backgroundInstallFocus: focus}, null, 1));
+    if (forced || skippedShutdown) {
+      tests.push({suite: "process", name: "engine shuts down without a watchdog or skipped CefShutdown", status: "failed",
+        reason: forced ? "forced shutdown" : "CefShutdown skipped with live engine objects", durationMs: 0,
+        assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: ["external"]});
+    }
+    const remaining = JSON.parse(fs.readFileSync(out + "/process-drain.json", "utf8")).remainingCount;
+    if (remaining) tests.push({suite: "process", name: "all dedicated test-app processes exit", status: "failed",
+      reason: `${remaining} process(es) remain`, durationMs: 0, assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: ["external"]});
     const quitMs = fs.existsSync(quitFile) ? Number(fs.readFileSync(quitFile, "utf8")) : null;
     if (quitMs) {
       const dt = Number(exitMs) - quitMs;
@@ -146,7 +170,7 @@ run_app() {
     }
     fs.writeFileSync(out + "/external-results.json", JSON.stringify({tests}, null, 1));
     process.exit(tests.some(t => t.status === "failed") ? 1 : 0);
-  ' "$out" "$out/quit-requested" "$exit_ms" "${#crashes}" "${(j:, :)${crashes:t}}"
+  ' "$out" "$out/quit-requested" "$exit_ms" "$crash_count" "${(j:, :)crash_names}" "$PROFILE/Chromium/dew-engine.log"
   local ext=$?
   if [[ -s "$out/done" ]]; then
     local rc="$(<"$out/done")"
@@ -173,6 +197,20 @@ mkdir -p "$DEST"
 
 # ---- real-profile mode: a private clone of the source profile + its preferences suite ----
 suite_for() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
+FX_PID=""
+cleanup() {
+  [[ -n "$FX_PID" ]] && kill "$FX_PID" 2>/dev/null
+  if (( ! KEEP )); then
+    for p in "$PROFILE" "/private$PROFILE"; do
+      defaults delete "$(suite_for "$p")" >/dev/null 2>&1
+      rm -f "$HOME/Library/Preferences/$(suite_for "$p").plist"
+    done
+    rm -rf "$PROFILE"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 if [[ -n "$SOURCE_PROFILE" ]]; then
   [[ -f "$SOURCE_PROFILE/Dew.sqlite" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
   pgrep -f -- "--user-data-dir=$SOURCE_PROFILE" >/dev/null && { log "--profile: the source profile is open in an app; quit it first"; exit 2; }
@@ -191,24 +229,16 @@ if (( BUILD )); then
   if (( $? )); then log "BUILD FAILED (see $DEST/build.log)"; cp "$WORK/build.log" "$DEST/"; grep -E "error:" "$WORK/build.log" | head -20; exit 2; fi
 fi
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { log "app not found: $APP"; exit 2; }
+python3 "$ROOT/Tests/E2E/tools/build-manifest.py" "$APP" "$ROOT" "$DEST/build-identity.json" || exit 2
 
 # ---- fixture server (free ports; dies with this script) ----
 node "$ROOT/scripts/fixture-server.mjs" --port-file "$WORK/fixtures.json" --log "$WORK/fixture-server.log" --quiet --parent-pid $$ >/dev/null &
 FX_PID=$!
-cleanup() {
-  kill $FX_PID 2>/dev/null
-  (( KEEP )) || rm -rf "$PROFILE"
-  if [[ -n "$SOURCE_PROFILE" ]] && (( ! KEEP )); then
-    for p in "$PROFILE" "/private$PROFILE"; do
-      defaults delete "$(suite_for "$p")" >/dev/null 2>&1; rm -f "$HOME/Library/Preferences/$(suite_for "$p").plist"
-    done
-  fi
-}
-trap cleanup EXIT INT TERM
 for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 [[ -s "$WORK/fixtures.json" ]] || { log "fixture server did not start"; exit 2; }
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
 export DEW_E2E_REAL_PROFILE="$SOURCE_PROFILE"
+export DEW_E2E_APP="$APP"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
        DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
 log "fixtures at $FX_URL"
@@ -244,6 +274,15 @@ for phase in "${PHASES[@]}"; do
 done
 cp "$WORK/fixture-server.log" "$WORK/fixtures.json" "$DEST/" 2>/dev/null
 [[ -f "$WORK/build.log" ]] && cp "$WORK/build.log" "$DEST/"
+# History strings and external diagnostics are outside the in-app library scrub. Redact and verify the collected
+# private output before report.mjs can print any assertion or log text. Fail closed if the privacy gate cannot run.
+if [[ -n "$SOURCE_PROFILE" ]]; then
+  if ! python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$SOURCE_PROFILE/Dew.sqlite" "$DEST"; then
+    log "private output withheld: privacy check failed"
+    chmod -R go-rwx "$DEST"
+    exit 4
+  fi
+fi
 REPORTS=()
 for r in "${RESULTS[@]}"; do
   rel="${r#$WORK/out-}"; f="$DEST/${rel%%/*}/results.json"; [[ -f "$f" ]] && REPORTS+=("$f")

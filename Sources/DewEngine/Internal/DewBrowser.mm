@@ -94,6 +94,17 @@ static BOOL IsGhost(NSWindow* w) {
   return [objc_getAssociatedObject(w, kGhostMarkerKey) boolValue];
 }
 
+static const void* kBackgroundDialogNeedsUserKey = &kBackgroundDialogNeedsUserKey;
+
+// Automatic profile mirrors already have Dew's approval. Their Chrome confirmation sheets must not take
+// keyboard input from the user's window while the existing acceptor waits for Chrome's install-button delay.
+// Keep ordinary page dialogs and the visible fallback interactive.
+static BOOL IsBackgroundInstallDialog(NSWindow* w) {
+  if ([objc_getAssociatedObject(w, kBackgroundDialogNeedsUserKey) boolValue]) { return NO; }
+  DewBrowser* owner = GhostOwner(w.sheetParent) ?: GhostOwner(w.parentWindow);
+  return owner.autoApproveStoreInstalls;
+}
+
 static BOOL GhostKeyAllowed(NSWindow* w) {
   return [objc_getAssociatedObject(w, kGhostKeyAllowedKey) boolValue];
 }
@@ -160,6 +171,7 @@ static void InstallGhostWindowHooks(Class cls) {
   // BrowserList::SetLastActive follow the Dew tab).
   Hook(cls, @selector(canBecomeKeyWindow), ^id(IMP orig) {
     return ^BOOL(NSWindow* self) {
+      if (IsBackgroundInstallDialog(self)) { return NO; }
       if (IsGhost(self)) {
         return GhostKeyAllowed(self);
       }
@@ -194,6 +206,7 @@ static void InstallGhostWindowHooks(Class cls) {
   });
   Hook(cls, @selector(makeKeyWindow), ^id(IMP orig) {
     return ^(NSWindow* self) {
+      if (IsBackgroundInstallDialog(self)) { return; }
       if (IsGhost(self) && !GhostKeyAllowed(self)) {
         return;
       }
@@ -212,6 +225,10 @@ static void InstallGhostWindowHooks(Class cls) {
   // never reorder/activate the ghost; tell the owner, which asks the app.
   Hook(cls, @selector(makeKeyAndOrderFront:), ^id(IMP orig) {
     return ^(NSWindow* self, id sender) {
+      if (IsBackgroundInstallDialog(self)) {
+        [self orderFront:sender];
+        return;
+      }
       const BOOL wasGhost = IsGhost(self);
       if (!wasGhost && !IsOrClaimGhost(self)) {
         ((void (*)(id, SEL, id))orig)(self, @selector(makeKeyAndOrderFront:), sender);
@@ -953,6 +970,11 @@ struct PendingPopup {
   box.value = self;
   objc_setAssociatedObject(w, kGhostOwnerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   objc_setAssociatedObject(w, kGhostMarkerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  // Install on the widget base before any confirmation sheet can open. CefNSWindow's subclass hooks alone
+  // cannot intercept its NativeWidgetMacNSWindow sheets (a foreign-tab adoption might never happen).
+  if (Class widgetWindow = NSClassFromString(@"NativeWidgetMacNSWindow")) {
+    InstallGhostWindowHooks(widgetWindow);
+  }
   InstallGhostWindowHooks(w.class);
   if (w.isKeyWindow) {
     // Chromium activated the window before we could configure it (e.g. adopted Chrome-UI windows): hand key
@@ -2050,6 +2072,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadStartMainFrame {
+  [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
   _contentMIMEType = nil;
   if (DewStateFields history = [self refreshHistoryState]) {
@@ -3024,8 +3047,8 @@ static NSData* DewPNGData(NSData* data) {
 
 // Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 (and management.uninstall from
 // the internal management page) — a Views dialog window. Dew already asked the user, so the engine keeps that dialog invisible and
-// presses its accept button (the button is enabled by Chrome only while the dialog widget is active, after a short
-// delay). If that doesn't work within the budget the dialog is made visible so the user can answer it.
+// presses its accept button after Chrome's anti-clickjacking delay. If that doesn't work within the budget the
+// dialog is made visible so the user can answer it.
 NSInteger DewActiveDialogAcceptors = 0;
 
 - (void)acceptChromeDialogWithin:(NSTimeInterval)budget {
@@ -3048,13 +3071,15 @@ NSInteger DewActiveDialogAcceptors = 0;
   __block NSWindow* previousKey = NSApp.keyWindow;
   __block void (^tick)(void);
   void (^finish)(BOOL) = ^(BOOL accepted) {
+    DewBrowser* s = weakSelf;
     if (dialog && !accepted && dialog.isVisible) {
+      objc_setAssociatedObject(dialog, kBackgroundDialogNeedsUserKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       dialog.alphaValue = 1;  // let the user answer Chrome's dialog
+      [dialog makeKeyWindow];
     }
-    if (accepted && previousKey && previousKey.isVisible && !IsGhost(previousKey)) {
+    if (accepted && !s.autoApproveStoreInstalls && previousKey && previousKey.isVisible && !IsGhost(previousKey)) {
       [previousKey makeKeyWindow];
     }
-    DewBrowser* s = weakSelf;
     if (s) {
       s->_lastInstallDialogResult = accepted ? @"accepted" : (dialog ? @"shown-to-user" : @"no-dialog");
     }
@@ -3081,6 +3106,12 @@ NSInteger DewActiveDialogAcceptors = 0;
               parent ? NSStringFromClass(parent.class).UTF8String : "none", NSStringFromRect(w.frame).UTF8String);
           dialog = w;
           seenAt = [NSDate date];
+          Log("background-install focus: automatic=%d parent=%s sheet=%s parentOwner=%d sheetOwner=%d guarded=%d",
+              s->_autoApproveStoreInstalls,
+              w.parentWindow ? NSStringFromClass(w.parentWindow.class).UTF8String : "nil",
+              w.sheetParent ? NSStringFromClass(w.sheetParent.class).UTF8String : "nil",
+              GhostOwner(w.parentWindow).autoApproveStoreInstalls, GhostOwner(w.sheetParent).autoApproveStoreInstalls,
+              IsBackgroundInstallDialog(w));
           // Nearly invisible but not fully transparent: Chrome ignores presses on dialogs it considers occluded or
           // shown less than a double-click interval ago (InputEventActivationProtector).
           dialog.alphaValue = 0.02;
@@ -3091,7 +3122,7 @@ NSInteger DewActiveDialogAcceptors = 0;
       finish(YES);
       return;
     } else {
-      if (!dialog.isKeyWindow) {
+      if (!dialog.isKeyWindow && !IsBackgroundInstallDialog(dialog)) {
         [dialog makeKeyWindow];
       }
       if (-seenAt.timeIntervalSinceNow > cooldown && (!lastPressAt || -lastPressAt.timeIntervalSinceNow > cooldown)) {

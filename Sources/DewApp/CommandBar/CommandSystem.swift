@@ -36,6 +36,10 @@ final class CommandSystem {
       env.shortcuts.rebuild()
     }
     self.env = env
+    env.allowsBrowserCommands = { [weak context] in
+      guard let app = context as? AppState else { return true }
+      return !app.requiresSignIn && app.onboarding == nil
+    }
     self.pipeline = KeyEventPipeline(env: env, translator: translator)
     self.resolver = KeyboardFocusResolver(context: context)
     self.monitor = KeyboardMonitor(pipeline: pipeline, resolver: resolver, translator: translator)

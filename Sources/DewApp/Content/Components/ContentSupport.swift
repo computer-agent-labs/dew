@@ -1,5 +1,4 @@
 import AppKit
-import ObjectiveC
 import DewCore
 import SwiftUI
 
@@ -84,50 +83,6 @@ extension NSEvent {
     case "arrow.down", "↓": return keyCode == 125
     case "space": return keyCode == 49
     default: return charactersIgnoringModifiers?.lowercased() == key
-    }
-  }
-}
-
-// MARK: - Scroll wheel
-
-/// Reports scroll-wheel deltas over the view without taking part in hit-testing (old `.onScroll`).
-struct ContentScrollWheelReader: NSViewRepresentable {
-  let onScroll: @MainActor (NSEvent) -> Void
-
-  func makeNSView(context: Context) -> ReaderView {
-    let view = ReaderView()
-    view.onScroll = onScroll
-    return view
-  }
-
-  func updateNSView(_ view: ReaderView, context: Context) { view.onScroll = onScroll }
-
-  static func dismantleNSView(_ view: ReaderView, coordinator: ()) { view.stop() }
-
-  final class ReaderView: NSView {
-    var onScroll: (@MainActor (NSEvent) -> Void)?
-    private var monitor: Any?
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      guard window != nil else { return stop() }
-      guard monitor == nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-        nonisolated(unsafe) let event = event
-        MainActor.assumeIsolated {
-          guard let self, let window = self.window, event.window === window else { return }
-          let point = self.convert(event.locationInWindow, from: nil)
-          if self.bounds.contains(point) { self.onScroll?(event) }
-        }
-        return event
-      }
-    }
-
-    func stop() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
     }
   }
 }
@@ -225,23 +180,4 @@ extension View {
   func contentSpaciousTextField(inModal: Bool = false) -> some View {
     modifier(ContentSpaciousTextField(inModal: inModal))
   }
-}
-
-// MARK: - Per-object storage
-
-/// One lazily created companion object per owner (e.g. per `AppState` / per extensions controller), stored as an
-/// associated object so no global state is needed.
-@MainActor
-enum ContentAssociated {
-  static func value<Value: AnyObject>(for owner: AnyObject, key: UnsafeRawPointer, make: () -> Value) -> Value {
-    if let existing = objc_getAssociatedObject(owner, key) as? Value { return existing }
-    let value = make()
-    objc_setAssociatedObject(owner, key, value, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    return value
-  }
-}
-
-/// Stable addresses used as associated-object keys.
-enum ContentAssociationKeys {
-  nonisolated(unsafe) static let wallpaper = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 }

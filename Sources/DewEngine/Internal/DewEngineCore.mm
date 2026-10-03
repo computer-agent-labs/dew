@@ -9,11 +9,23 @@
 #include <sys/stat.h>
 
 #include "include/cef_parser.h"
+#include "include/cef_task.h"
 #include "include/cef_version.h"
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_library_loader.h"
 
 namespace dew {
+
+// Download cancellation is queued on Chromium's UI runner. Keep browser tabs alive until it has run: a Web Store
+// download completing with no remaining tab can crash Chromium while creating its extension install prompt.
+class DownloadCancelBarrier final : public CefTask {
+ public:
+  explicit DownloadCancelBarrier(void (^done)(void)) : done_([done copy]) {}
+  void Execute() override { done_(); }
+ private:
+  void (^done_)(void);
+  IMPLEMENT_REFCOUNTING(DownloadCancelBarrier);
+};
 
 static bool g_verbose = getenv("DEW_ENGINE_VERBOSE") != nullptr;
 
@@ -436,11 +448,14 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSInteger _incognitoCreated;
   NSInteger _incognitoReleased;
   NSMutableDictionary<NSNumber*, DewDownload*>* _downloads;
+  std::map<std::pair<int, uint32_t>, CefRefPtr<CefDownloadItemCallback>> _webStoreDownloads;
   NSInteger _nextHandle;
   NSArray<DewUserScript*>* _userScripts;
   int _scriptsVersion;
   BOOL _shutDown;
   BOOL _quitting;
+  BOOL _downloadCancellationDrained;
+  BOOL _quitBrowsersClosed;
   double _quitStartedMs;
   double _quiescentSinceMs;
   BOOL _forcedWindowClose;
@@ -1091,6 +1106,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 // A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
 // installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
 // store never reports "incognito" (it would hide "Add to Chrome").
+// Chromium 154 maps enableLauncher to InstallApproval.skip_post_install_ui. Dew owns extension management;
+// Chrome's deferred post-install bubble assumes its browser still has an active tab and can crash after closure.
+// This flag suppresses that bubble, not manifest validation or the install permission confirmation.
 static NSString* const kWebStoreInterceptScript =
     @"(() => { let tries = 0; const install = () => { const wp = window.chrome && chrome.webstorePrivate;"
      "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function') { if (++tries < 400) setTimeout(install, 25); return; }"
@@ -1109,7 +1127,7 @@ static NSString* const kWebStoreInterceptScript =
      "    handled.delete(id); const cb = rest.find(a => typeof a === 'function'); if (cb) { cb(); return; } return Promise.resolve(); }); }"
      "if (typeof wp.isInIncognitoMode === 'function') {"
      "  put('isInIncognitoMode', function (...a) { const cb = a.find(x => typeof x === 'function'); if (cb) { cb(false); return; } return Promise.resolve(false); }); }"
-     "const wrapped = function (details, ...rest) { const n = ++seq; let perms = [];"
+     "const wrapped = function (details, ...rest) { details = { ...details, enableLauncher: true }; const n = ++seq; let perms = [];"
      "  try { const m = JSON.parse(details.manifest || '{}'); const hp = m.host_permissions || [];"
      "    const cs = (m.content_scripts || []).flatMap(c => c.matches || []);"
      "    perms = [...(m.permissions || []), ...hp, ...cs].filter(x => typeof x === 'string'); perms = [...new Set(perms)]; } catch (e) {}"
@@ -1435,6 +1453,8 @@ static NSString* const kWebStoreInterceptScript =
                         item:(CefRefPtr<CefDownloadItem>)item
                    suggested:(const CefString&)suggestedName
                     callback:(CefRefPtr<CefBeforeDownloadCallback>)callback {
+  // Owning and releasing the uncontinued callback cancels a download that starts during shutdown.
+  if (_quitting || _shutDown) { return YES; }
   // A Web Store install downloads the CRX through Chrome's WebstoreInstaller (update URL on clients2.google.com):
   // not a user download. Chrome's default handling keeps it in the profile's temp directory and installs it; taking
   // it over put the CRX into ~/Downloads and the app's download list (and could stall the install).
@@ -1542,7 +1562,14 @@ static NSString* const kWebStoreInterceptScript =
   if (!d) {
     // Web Store packages are Chrome's (see handleDownloadBefore): log their progress for diagnostics.
     NSURL* original = [NSURL URLWithString:dew::ToNS(item->GetOriginalUrl()) ?: @""];
-    if ([original.host isEqualToString:@"clients2.google.com"]) {
+    if ([original.host isEqualToString:@"clients2.google.com"] && [original.path hasPrefix:@"/service/update2/crx"]) {
+      const auto key = std::make_pair(browser ? browser->GetIdentifier() : 0, item->GetId());
+      if (item->IsInProgress()) {
+        if (_quitting) { callback->Cancel(); }
+        else { _webStoreDownloads[key] = callback; }
+      } else {
+        _webStoreDownloads.erase(key);
+      }
       int pct = item->GetPercentComplete();
       if (item->IsComplete() || item->IsCanceled() || item->IsInterrupted() || pct == 0 || pct == 100) {
         dew::Log("download %u (Web Store package): %s %d%% %lld bytes%s", item->GetId(),
@@ -1585,6 +1612,21 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
     _quitting = YES;
     _quitStartedMs = now;
     _quiescentSinceMs = 0;
+    _downloadCancellationDrained = _webStoreDownloads.empty();
+    if (!_downloadCancellationDrained) {
+      dew::Log("shutdown: cancelling %zu pending Web Store downloads before closing browser tabs", _webStoreDownloads.size());
+      for (const auto& entry : _webStoreDownloads) { entry.second->Cancel(); }
+      _webStoreDownloads.clear();
+      __weak DewEngineCore* weakSelf = self;
+      CefPostTask(TID_UI, new dew::DownloadCancelBarrier(^{
+        DewEngineCore* engine = weakSelf;
+        if (engine) { engine->_downloadCancellationDrained = YES; }
+      }));
+    }
+  }
+  if (!_downloadCancellationDrained) { return NO; }
+  if (!_quitBrowsersClosed) {
+    _quitBrowsersClosed = YES;
     dew::Log("shutdown: closing %lu browsers (%zu live CEF browsers, %zu ghost windows)", (unsigned long)_browsers.count,
             dew::LiveBrowserCount(), dew::LiveGhostWindowCount());
     for (DewBrowser* b in _browsers.allValues) {

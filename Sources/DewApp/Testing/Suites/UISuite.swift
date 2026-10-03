@@ -610,6 +610,8 @@ final class UISuites: E2ESuiteProvider {
       s.summary = "Relaunch phase 2: the restored tree is identical."
       // First: nothing has loaded the pages whose icons it checks.
       addFaviconPersistVerifyTest(s)
+      // Dew Agent's report back after the relaunch (Private/).
+      s.addTests(at: "beforeTree")
       s.test("shell: identical tree after relaunch (ids, order, hierarchy, areas, active pages, current workspace)", requires: [.shellDriver, .foreground]) { ctx in
         let (d, w) = try await ctx.shell()
         let exp = ctx.persistedExpected()
@@ -916,7 +918,7 @@ extension E2EContext {
 
   /// Point for a page element when the browser lives in the app's UI (no E2EBrowser wrapper).
   func windowPoint(for selector: String, handle: any BrowserHandle) async throws -> NSPoint {
-    let r = try await js(handle, "F.rect(\(jsString(selector)))")
+    let r = try await js(handle, "(() => { const e = document.querySelector(\(jsString(selector))); if (!e) return null; const r = e.getBoundingClientRect(); return {cx: r.x + r.width / 2, cy: r.y + r.height / 2}; })()")
     guard let cx = r["cx"].double, let cy = r["cy"].double else { try fail("element \(selector) not found") }
     let zoom = pow(1.2, handle.state.zoomLevel)
     let v = handle.view
@@ -980,6 +982,20 @@ final class QuitSuites: E2ESuiteProvider {
         let live = d.e2eLiveBrowserCount() ?? -1
         ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
         ctx.log("state before quit: \(ctx.order(d, t.ws).count) tabs, popup open, mini-window open, \(live) live browsers; quitting via ⌘Q ⌘Q")
+        if ctx.runner.options.passthroughSwitches.keys.contains("e2e-quit-fullscreen-exit") {
+          if !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+          try await ctx.waitUntil("full-screen entered before quit race", timeout: 8) { w.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1.5) // Finish entering; the runner sends Cmd-Q immediately after requesting exit.
+          ctx.expect(w.styleMask.contains(.fullScreen), "quit race starts in full-screen")
+        }
+        if ctx.runner.options.passthroughSwitches.keys.contains("e2e-quit-signed-out") {
+          let app = try ctx.unwrap(ctx.runner.appDelegate?.appState, "app for signed-out quit")
+          app.backend?.account.logOut()
+          app.onboarding = nil
+          app.enforcesAccountGate = true
+          try await ctx.waitUntil("welcome gate visible before quit", timeout: 5) { app.requiresSignIn }
+          _ = try await ctx.visibleControl("signin.login", in: w, "welcome Login action", timeout: 12)
+        }
         ctx.runner.requestRealQuit()
       }
     }]

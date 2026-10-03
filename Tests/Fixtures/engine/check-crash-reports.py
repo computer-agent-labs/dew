@@ -10,7 +10,7 @@ try:
     pid = int(open(os.path.join(out, 'app.pid')).read().strip())
 except Exception:
     print('no app.pid in', out)
-    sys.exit(0)
+    sys.exit(1)
 # Wall-clock marks written by the self-tests right before they crash a renderer on purpose (CDP Page.crash).
 marks = []
 try:
@@ -54,7 +54,7 @@ for jf in glob.glob(os.path.join(out, 'engine-selftest-*.json')):
     if any(c['name'] == 'no-crash-report' for c in d['checks']):
         continue
     d['checks'].append({'suite': 'process', 'name': 'no-crash-report', 'status': 'fail' if crashes else 'pass',
-                        'detail': '; '.join(crashes) or ('clean exit; ' + ' | '.join(shut)), 'ms': 0})
+                        'detail': '; '.join(crashes) or ('no crash report found; ' + ' | '.join(shut)), 'ms': 0})
     d['fail' if crashes else 'pass'] += 1
     json.dump(d, open(jf, 'w'), indent=2, sort_keys=True)
 sys.exit(1 if crashes else 0)

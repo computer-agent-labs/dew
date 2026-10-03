@@ -6,8 +6,16 @@ window.RTCLoopback = {
     const report = opts.report || function () {};
     const pc1 = new RTCPeerConnection({iceServers: []});
     const pc2 = new RTCPeerConnection({iceServers: []});
-    pc1.onicecandidate = function (e) { if (e.candidate) pc2.addIceCandidate(e.candidate).catch(function (err) { report('iceError2', F.errorString(err)); }); };
-    pc2.onicecandidate = function (e) { if (e.candidate) pc1.addIceCandidate(e.candidate).catch(function (err) { report('iceError1', F.errorString(err)); }); };
+    // Local ICE gathering can beat the other peer's asynchronous remote-description setup.
+    // Keep those candidates rather than dropping them on InvalidStateError.
+    const pending1 = [], pending2 = [];
+    function relay(peer, pending, candidate, key) {
+      if (!candidate) return;
+      if (!peer.remoteDescription) { pending.push(candidate); return; }
+      peer.addIceCandidate(candidate).catch(function (err) { report(key, F.errorString(err)); });
+    }
+    pc1.onicecandidate = function (e) { relay(pc2, pending2, e.candidate, 'iceError2'); };
+    pc2.onicecandidate = function (e) { relay(pc1, pending1, e.candidate, 'iceError1'); };
     pc1.oniceconnectionstatechange = function () { report('ice1', pc1.iceConnectionState); };
     pc2.oniceconnectionstatechange = function () { report('ice2', pc2.iceConnectionState); };
     pc2.onconnectionstatechange = function () { report('connectionState', pc2.connectionState); };
@@ -28,9 +36,11 @@ window.RTCLoopback = {
     const offer = await pc1.createOffer();
     await pc1.setLocalDescription(offer);
     await pc2.setRemoteDescription(offer);
+    for (const candidate of pending2.splice(0)) await pc2.addIceCandidate(candidate);
     const answer = await pc2.createAnswer();
     await pc2.setLocalDescription(answer);
     await pc1.setRemoteDescription(answer);
+    for (const candidate of pending1.splice(0)) await pc1.addIceCandidate(candidate);
     report('negotiated', true);
     return {
       pc1: pc1, pc2: pc2, remote: remote,

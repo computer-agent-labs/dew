@@ -39,6 +39,7 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var collapseChildren: Bool
   public var lastAccessed: Date?
   public var createdAt: Date
+  public var dewAgentReport: String? = nil
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.
@@ -237,15 +238,16 @@ public struct AppletRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
   /// A pinned page keeps its lock (and locked URL) for when it's unpinned.
   public var locked: Bool
   public var lockedURL: String?
+  public var dewAgentReport: String?
 
   public init(id: String, scope: String? = nil, sortKey: Double = 0, url: String?, title: String?, overriddenTitle: String? = nil,
               faviconURL: String? = nil, lastAccessed: Date? = nil, createdAt: Date, originWorkspaceId: String? = nil,
               originPreviousTabId: String? = nil, originParentTabId: String? = nil, originPreviousSiblingId: String? = nil,
-              locked: Bool = false, lockedURL: String? = nil) {
+              locked: Bool = false, lockedURL: String? = nil, dewAgentReport: String? = nil) {
     self.id = id; self.scope = scope; self.sortKey = sortKey; self.url = url; self.title = title; self.overriddenTitle = overriddenTitle
     self.faviconURL = faviconURL; self.lastAccessed = lastAccessed; self.createdAt = createdAt
     self.originWorkspaceId = originWorkspaceId; self.originPreviousTabId = originPreviousTabId
     self.originParentTabId = originParentTabId; self.originPreviousSiblingId = originPreviousSiblingId
-    self.locked = locked; self.lockedURL = lockedURL
+    self.locked = locked; self.lockedURL = lockedURL; self.dewAgentReport = dewAgentReport
   }
 }

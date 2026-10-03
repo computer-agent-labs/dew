@@ -24,7 +24,14 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var icon: String? { didSet { if oldValue != icon { touch() } } }
   /// Local file URL (or remote URL) of a custom icon image.
   public var iconURL: URL? { didSet { if oldValue != iconURL { touch() } } }
-  public var isPrivate: Bool = false { didSet { if oldValue != isPrivate { touch() } } }
+  public var isPrivate: Bool = false {
+    didSet {
+      guard oldValue != isPrivate else { return }
+      touch()
+      // Re-snapshot reports when changing privacy, so a previously saved report is removed from the tab row.
+      for tab in tabs { library?.changeLog.touch(tab) }
+    }
+  }
   public var separateCookies: Bool = false { didSet { if oldValue != separateCookies { touch() } } }
   /// An incognito workspace that closes once its last page goes (made by ⇧W and the like; a user edit keeps it). Stored and
   /// synced as `autoClosing`, the name it had when quick workspaces closed too; only an incognito one has it (Quick

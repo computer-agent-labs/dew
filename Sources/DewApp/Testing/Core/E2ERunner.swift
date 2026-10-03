@@ -131,7 +131,14 @@ final class E2ERunner {
         }
         writeResults(complete: false)
       }
-      if let tearDown = suite.tearDown { _ = await withTimeout(60, { await tearDown(suiteCtx) }) }
+      if let tearDown = suite.tearDown {
+        let cleanup = await withTimeout(60, { await tearDown(suiteCtx) })
+        if case .finished = cleanup {} else {
+          results.append(E2ETestResult(suite: suite.name, name: "suite cleanup", status: .error,
+            reason: "suite cleanup did not finish within 60s", startedAt: Date(), durationMs: 0,
+            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: ["cleanup"]))
+        }
+      }
       scanCrashReports(suite: suite.name, since: crashSince)
       reportGhostKeys(suite: suite.name, since: ghostSuiteBefore)
       try? acknowledgedCrashReports.sorted().joined(separator: "\n").write(to: outputDirectory.appendingPathComponent("acknowledged-crashes.txt"), atomically: true, encoding: .utf8)
@@ -175,7 +182,7 @@ final class E2ERunner {
     })
     let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
     e2eSignposter.endInterval("test", signpost)
-    _ = await withTimeout(30, { await ctx.runCleanups() })
+    let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
     if ghostKeys > 0 {
@@ -214,6 +221,11 @@ final class E2ERunner {
         status = .envBlocked
         reason = "\(evidence.verdict); failure not attributable — \(reason ?? "")"
       }
+    }
+    // Cleanup failures are real failures even when the test body lost foreground focus.
+    if case .finished = cleanupOutcome {} else {
+      status = .error
+      reason = "test cleanup did not finish within 30s" + (reason.map { "; body: \($0)" } ?? "")
     }
     if (status == .failed || status == .error), let w = ctx.guardWindow ?? NSApp.keyWindow {
       ctx.capture(w, "failure")
@@ -368,10 +380,27 @@ final class E2ERunner {
     Thread.detachNewThread { Thread.sleep(forTimeInterval: 60); _exit(98) }   // never hang the caller forever
     guard let w = appDelegate?.mainWindowController?.window ?? NSApp.keyWindow else { exit(code) }
     try? await environment.ensureForeground(w)
+    let monitor = appDelegate?.commandSystem?.monitor
+    let observedBefore = monitor?.observedKeyDowns ?? 0
+    let missedBefore = monitor?.missedByMonitors ?? 0
+    if options.passthroughSwitches.keys.contains("e2e-quit-fullscreen-exit"), w.styleMask.contains(.fullScreen) {
+      w.toggleFullScreen(nil)
+    }
     // Quit guard: the first ⌘Q shows "Quitting Dew?", a second within 1 s quits (double tap).
     await E2EInput.press("q", modifiers: .command, in: w)
     await E2EInput.settle(0.15)
     await E2EInput.press("q", modifiers: .command, in: w)
+    // Preserve event-path evidence if AppKit drops input during a full-screen transition.
+    let dispatch: [String: Any] = [
+      "observedKeyDowns": (monitor?.observedKeyDowns ?? 0) - observedBefore,
+      "fallbackEvents": (monitor?.missedByMonitors ?? 0) - missedBefore,
+      "appActive": NSApp.isActive, "mainWindowKey": w.isKeyWindow,
+      "fullScreen": w.styleMask.contains(.fullScreen),
+      "quitConfirmationVisible": monitor?.pipeline.env.modals.modal == .quitting,
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: dispatch, options: [.prettyPrinted, .sortedKeys]) {
+      try? data.write(to: outputDirectory.appendingPathComponent("quit-dispatch.json"))
+    }
     // The app now terminates through NSApplication.terminate → applicationWillTerminate → engine shutdown.
   }
 
@@ -389,9 +418,11 @@ final class E2ERunner {
     }
     // Hard deadline: never hang the caller if Chromium teardown stalls.
     let deadline = options.passthroughSwitches["e2e-exit-timeout"].flatMap { $0 }.flatMap(Double.init) ?? 20
+    let forcedExitMarker = outputDirectory.appendingPathComponent("shutdown-forced")
     Thread.detachNewThread {
       Thread.sleep(forTimeInterval: deadline)
-      _exit(code)
+      try? "watchdog\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8)
+      _exit(4)
     }
     for (_, o) in retained { (o as? E2EBrowser)?.handle.close(force: true) }
     retained.removeAll()
@@ -399,7 +430,11 @@ final class E2ERunner {
     // applicationShouldTerminate with whatever NSApp.currentEvent happens to be.
     appDelegate?.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification, object: NSApp))
     if !engineIsMock {
-      _ = await withTimeout(deadline - 2, { await self.engine.shutdown() })
+      let outcome = await withTimeout(deadline - 2, { await self.engine.shutdown() })
+      guard case .finished = outcome else {
+        try? "engine shutdown timed out\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8)
+        exit(4)
+      }
     }
     exit(code)
   }

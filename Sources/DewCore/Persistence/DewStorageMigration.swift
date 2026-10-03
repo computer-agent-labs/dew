@@ -37,6 +37,7 @@ enum DewStorageMigration {
       t.column("originPreviousSiblingId", .text)
       t.column("locked", .boolean).notNull().defaults(to: false)
       t.column("lockedURL", .text)
+      t.column("dewAgentReport", .text)
     }
     try db.create(table: "site") { t in
       t.primaryKey("host", .text)
@@ -84,6 +85,7 @@ enum DewStorageMigration {
     var originPreviousSiblingId: String?
     var locked: Bool?
     var lockedURL: String?
+    var dewAgentReport: String?
   }
 
   static let oldKeys = ["applets", "globalPinnedExtensionIds"]
@@ -103,7 +105,8 @@ enum DewStorageMigration {
       try AppletRecord(id: a.id, scope: a.scope, sortKey: place, url: a.url, title: a.title, overriddenTitle: a.overriddenTitle,
                        faviconURL: a.faviconURL, lastAccessed: a.lastAccessed, createdAt: a.createdAt, originWorkspaceId: a.originWorkspaceId,
                        originPreviousTabId: a.originPreviousTabId, originParentTabId: a.originParentTabId,
-                       originPreviousSiblingId: a.originPreviousSiblingId, locked: a.locked ?? false, lockedURL: a.lockedURL).insert(db)
+                       originPreviousSiblingId: a.originPreviousSiblingId, locked: a.locked ?? false, lockedURL: a.lockedURL,
+                       dewAgentReport: a.dewAgentReport).insert(db)
     }
 
     if let pinned = value("globalPinnedExtensionIds").flatMap({ decode([String].self, $0) }), !pinned.isEmpty {

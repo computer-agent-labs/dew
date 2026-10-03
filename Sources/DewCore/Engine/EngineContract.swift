@@ -380,6 +380,9 @@ public enum ActivationReason: Sendable, Equatable {
 
 @MainActor public protocol BrowserHandleDelegate: AnyObject {
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields)
+  /// A new main document committed, including a same-URL reload. Subframe loads and same-document URL changes
+  /// must not invalidate document-bound state such as password field tokens.
+  func browserDidStartMainDocument(_ browser: any BrowserHandle)
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?)
 
   /// Called before any new browser is created by the page. Return `.allow` to let the engine create a

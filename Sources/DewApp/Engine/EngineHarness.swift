@@ -120,19 +120,30 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   private var terminating = false
+  private var engineShutDown = false
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if engineShutDown { return .terminateNow }
     if terminating { return .terminateCancel }
     terminating = true
+    // Keep the normal run loop alive while CEF drains, as the full app does. AppKit's terminateLater loop can
+    // prevent the MainActor task from starting after a Chrome sheet has just closed.
+    let forcedExitMarker = options.e2eOutput?.appendingPathComponent("shutdown-forced")
+    Thread.detachNewThread {
+      Thread.sleep(forTimeInterval: AppDelegate.quitDeadline)
+      if let forcedExitMarker { try? "harness quit watchdog\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8) }
+      _exit(70)
+    }
     Task { @MainActor in
       await engine.shutdown()
-      sender.reply(toApplicationShouldTerminate: true)
+      engineShutDown = true
+      sender.terminate(nil)
     }
-    return .terminateLater
+    return .terminateCancel
   }
 
   func applicationWillTerminate(_ notification: Notification) {
     fixtures?.stop()
-    DewEngineBootstrap.shutdownNow(engine)  // no-op after the terminateLater path
+    DewEngineBootstrap.shutdownNow(engine)  // no-op after the asynchronous shutdown path
   }
 
   private func installMenu() {

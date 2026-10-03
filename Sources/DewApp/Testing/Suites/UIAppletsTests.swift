@@ -11,11 +11,13 @@ extension UISuites {
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup { Self.removeApplets(app, except: before) }
       let tree = try await ctx.workspace(d, "Applets", tree: [("a", []), ("b", []), ("c", [])])
       try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
-      let a = try ctx.unwrap(tree.byName["a"], "a"), b = try ctx.unwrap(tree.byName["b"], "b"), c = try ctx.unwrap(tree.byName["c"], "c")
+      let a = try ctx.unwrap(tree.byName["a"], "a"), b = try ctx.unwrap(tree.byName["b"], "b")
+      let originalOrder = ctx.order(d, tree.ws)
       try await ctx.clickRow(d, w, b)
       let browser = try await ctx.readyBrowser(d, w, b)
       let page = try ctx.unwrap(UUID(uuidString: b).flatMap(app.library.tab(withID:)), "page b")
@@ -23,7 +25,7 @@ extension UISuites {
       // Pin (the command; the page menu's "Pin as Applet" runs the same action).
       try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
       try await ctx.waitUntil("b is an applet", timeout: 3) { page.isApplet }
-      ctx.expectEqual(ctx.order(d, tree.ws), [a, c], "b left its workspace's list")
+      ctx.expectEqual(ctx.order(d, tree.ws), originalOrder.filter { $0 != b }, "b left its workspace's list")
       ctx.expect(d.e2eBrowser(tabID: b) === browser, "the same live page (no reload)")
       ctx.expect(ctx.isDisplayed(d, w, b), "still on screen, now as the open applet")
       @MainActor func tile() -> NSRect? {
@@ -50,7 +52,7 @@ extension UISuites {
       await E2EInput.press("d", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘D closes it the same way", timeout: 5) { ctx.isDisplayed(d, w, a) }
       ctx.expect(page.isApplet && page.liveState.hasBrowser, "still pinned and running after ⌘D")
-      ctx.expectEqual(ctx.order(d, tree.ws), [a, c], "nothing was marked as done")
+      ctx.expectEqual(ctx.order(d, tree.ws), originalOrder.filter { $0 != b }, "nothing was marked as done")
       // The page that was shown before the applet: clicking its row goes back to it (found 09-30: the click was taken
       // as "focus the shown page" and the applet stayed).
       await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
@@ -71,7 +73,7 @@ extension UISuites {
       // Unpin from the other workspace: b goes back to its own workspace, between a and c.
       app.actions.unpinApplet(page)
       try await ctx.waitUntil("b is a page again", timeout: 3) { !page.isApplet }
-      ctx.expectEqual(ctx.order(d, tree.ws), [a, b, c], "back where it was")
+      ctx.expectEqual(ctx.order(d, tree.ws), originalOrder, "back where it was")
       ctx.expect(!ctx.order(d, other.ws).contains(b), "not in the workspace it was unpinned from")
       ctx.expect(d.e2eBrowser(tabID: b) === browser, "still the same live page")
       ctx.checkTree(d, "after unpinning")
@@ -95,6 +97,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup { Self.removeApplets(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet keys", tree: [("a", [])])
@@ -142,6 +145,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup {
         E2EInput.modifierTransitions(.option, down: false, in: w)
@@ -197,6 +201,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup {
         E2EInput.modifierTransitions(.option, down: false, in: w)
@@ -247,6 +252,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup {
         app.dragController.finish()
@@ -301,6 +307,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup {
         app.dragController.finish()
@@ -371,6 +378,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup { Self.removeApplets(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet subpage", tree: [("a", []), ("b", ["b1", "b2", "b3"]), ("c", [])])
@@ -420,6 +428,7 @@ extension UISuites {
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup { Self.removeApplets(app, except: before) }
       let shared = try await ctx.workspace(d, "Applets shared", tree: [("s", [])])
@@ -452,6 +461,7 @@ extension UISuites {
     s.test("applets: dragging a page onto the applets pins it (a drop slot or drop zone shows while it's dragged)", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup { Self.removeApplets(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet drop", tree: [("a", []), ("b", [])])
@@ -484,6 +494,7 @@ extension UISuites {
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup {
         E2ECommandDriver.system?.env.modals.dismiss()
@@ -502,14 +513,39 @@ extension UISuites {
           env.run(.addApplet)                                                     // three or more: "Add applet…"
         }
         try await ctx.waitUntil("the picker opens", timeout: 3) { env.modals.modal == .appletPicker }
+        do { try await ctx.waitUntil("the picker search field owns keyboard input", timeout: 3) {
+          @MainActor func isEditingSearch(_ view: NSView) -> Bool {
+            if let field = view as? NavigableNSTextField,
+               field.placeholderString == "Search apps, or type an address",
+               let editor = field.currentEditor(), editor === w.firstResponder { return true }
+            return view.subviews.contains(where: isEditingSearch)
+          }
+          return w.contentView.map(isEditingSearch) ?? false
+        } } catch {
+          ctx.log("picker focus failure: responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"), key \(w.isKeyWindow), active \(NSApp.isActive)")
+          ctx.capture(w, "applets-focus-failure-before-cleanup")
+          throw error
+        }
       }
 
       // The address of an open page: that page is pinned, out of the list, same tab.
       try await openPicker()
       _ = ctx.capture(w, "applets-picker")
       let aURL = try ctx.unwrap(ctx.tab(d, a)?.url, "a's URL")
+      @MainActor func searchField(_ view: NSView) -> NavigableNSTextField? {
+        if let field = view as? NavigableNSTextField, field.placeholderString == "Search apps, or type an address" { return field }
+        return view.subviews.lazy.compactMap { searchField($0) }.first
+      }
+      let field = w.contentView.flatMap(searchField)
       await E2EInput.type(aURL.absoluteString, in: w)
-      try await ctx.waitUntil("the address is offered", timeout: 3) { E2EViewFrames.frame("appletPicker.address:\(aURL.absoluteString)", in: w) != nil }
+      // Real keyboard input must retain every character even while the window draws or a background page loads.
+      ctx.expectEqual(field?.stringValue, aURL.absoluteString, "picker retains the complete typed fixture address")
+      do {
+        try await ctx.waitUntil("the address is offered", timeout: 3) { E2EViewFrames.frame("appletPicker.address:\(aURL.absoluteString)", in: w) != nil }
+      } catch {
+        ctx.capture(w, "applets-address-failure-before-cleanup")
+        throw error
+      }
       await E2EInput.press(.returnKey, in: w)
       let aPage = try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a")
       try await ctx.waitUntil("the open page a is the applet", timeout: 5) { env.modals.modal == nil && aPage.isApplet }
@@ -535,6 +571,32 @@ extension UISuites {
         try await ctx.waitUntil("Esc closes it", timeout: 3) { env.modals.modal == nil }
       }
     }
+  }
+
+  /// A real profile may already have all six slots occupied. Run fixture pin/drag tests in an empty set
+  /// inside the disposable private copy, then restore the copied sets in order, with the same page IDs.
+  /// Never touches the source profile, and never treats a full legitimate set as a product failure.
+  @MainActor
+  static func isolatePrivateAppletFixtures(_ ctx: E2EContext, _ app: AppState) {
+    guard E2EPrivacy.enabled else { return }
+    let original = app.library.allApplets.compactMap { tab in tab.appletScope.map { (tab, $0) } }
+    guard !original.isEmpty else { return }
+    let active = app.library.activeApplet
+    for (tab, _) in original {
+      app.effects.unload(tab)
+      app.library.removeApplet(tab)
+    }
+    ctx.onCleanup {
+      Self.removeApplets(app, except: [])
+      for (tab, scope) in original { app.library.insertApplet(tab, in: scope) }
+      app.library.activeApplet = active
+      await app.session.waitForWrites()
+      let expected = Dictionary(grouping: original, by: { $0.1 }).mapValues { $0.map { $0.0.id } }
+      ctx.expect(expected.allSatisfy { scope, ids in app.library.applets(in: scope).map(\.id) == ids },
+                 "copied applet sets restored with the same IDs and order")
+      ctx.expect(app.library.allApplets.count == original.count, "copied applet count restored")
+    }
+    ctx.log("private fixture setup: temporarily detached \(original.count) copied applets; cleanup restores them")
   }
 
   /// Removes the applets a test added (never ones that were there before it).

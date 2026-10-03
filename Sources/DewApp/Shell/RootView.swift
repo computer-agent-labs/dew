@@ -7,6 +7,7 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var startedLoggedIn = false
 
   var body: some View {
     GeometryReader { proxy in
@@ -14,13 +15,17 @@ struct RootView: View {
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        if let fullscreenTab = app.htmlFullscreenTab {
+        if app.requiresSignIn {
+          SignInModalView(welcomeWindow: true, startedLoggedIn: startedLoggedIn)
+            .environment(\.commandEnvironment, app.commandSystem?.env)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        } else if let fullscreenTab = app.htmlFullscreenTab {
           // HTML fullscreen (element/video): the page fills the window, all chrome hidden.
           HTMLFullscreenLayer(tab: fullscreenTab, size: proxy.size)
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
-        if let onboarding = app.onboarding {
+        if !app.requiresSignIn, let onboarding = app.onboarding {
           onboarding.view()
             .frame(width: proxy.size.width, height: proxy.size.height)
             .transition(.opacity)
@@ -30,9 +35,11 @@ struct RootView: View {
         // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer is gated here; the command layer lives in its own
         // hosting view, which is click- and hover-transparent while no command modal shows
         // (`CommandModalHostingView.hitTest`).
-        ModalLayer(geometry: geo)
-          .allowsHitTesting(app.modals.current != nil)
-        if let commands = app.commandSystem {
+        if !app.requiresSignIn {
+          ModalLayer(geometry: geo)
+            .allowsHitTesting(app.modals.current != nil)
+        }
+        if !app.requiresSignIn, let commands = app.commandSystem {
           if app.focus.inInsertMode, let hole = app.currentWorkspace?.liveState.focusedOn == .secondary ? geo.sideHole : geo.mainHole {
             InsertModeToastView(primary: app.currentWorkspace?.liveState.focusedOn != .secondary) { commands.env.exitInsertMode() }
               .padding(10)
@@ -58,6 +65,18 @@ struct RootView: View {
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
     }
     .ignoresSafeArea()
+    .onAppear { startedLoggedIn = app.backend?.account.isSignedIn == true }
+    .onChange(of: app.backend?.account.isSignedIn) { _, _ in
+      startedLoggedIn = true
+      if app.enforcesAccountGate {
+        app.commandSystem?.env.modals.dismiss()
+        while app.modals.current != nil { app.modals.dismiss() }
+        if app.requiresSignIn {
+          for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
+        }
+        app.refreshDisplayedTabs(immediately: true)
+      }
+    }
     .preferredColorScheme(palette.preferredColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))

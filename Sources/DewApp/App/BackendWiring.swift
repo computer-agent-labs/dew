@@ -48,6 +48,7 @@ extension AppDelegate {
     guard let backend = Self.makeDewBackend(options: options, defaults: app.defaults) else {
       // No server: no account to ask for, and no sign-in, sync or cloud sessions.
       app.backend = nil
+      app.enforcesAccountGate = false
       return
     }
     app.backend = backend
@@ -88,7 +89,7 @@ extension AppDelegate {
   func handleDewURL(_ url: URL) -> Bool {
     guard let backend = appState?.backend, let link = DewMagicLink.parse(url, apiBase: backend.config.apiBase) else { return false }
     let env = commandSystem?.env
-    env?.modals.present(.signIn)
+    if appState?.requiresSignIn != true { env?.modals.present(.signIn) }
     Task { @MainActor in await backend.account.completeMagicLink(link, confirm: true) }
     return true
   }

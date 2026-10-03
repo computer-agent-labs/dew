@@ -16,8 +16,15 @@ final class DewApplication: DewEngineApplication {
   /// (`KeyboardMonitor.dropsChromiumRedispatch`).
   @MainActor var dropsKeyEvent: ((NSEvent) -> Bool)?
 
+  /// AppKit can consume a key equivalent during a full-screen transition before it reaches a window.
+  /// Give missed quit key-downs the same pipeline path before that happens.
+  @MainActor var quitKeyDownFallback: ((NSEvent) -> Bool)?
+
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
+    if event.type == .keyDown, event.modifierFlags.contains(.command),
+       event.charactersIgnoringModifiers?.lowercased() == "q",
+       MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     super.sendEvent(event)
     if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
   }

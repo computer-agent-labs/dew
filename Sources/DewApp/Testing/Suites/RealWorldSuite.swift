@@ -20,6 +20,29 @@ final class RealWorldSuites: E2ESuiteProvider {
   /// Real-profile mode, decided at launch (test names depend on it).
   static let realProfileMode = ProcessInfo.processInfo.arguments.contains { $0 == "--rw-real-profile" || $0.hasPrefix("--rw-real-profile=") }
 
+  /// Check actual unloaded browser handles while accounting for state that URL-only suspension cannot restore.
+  @MainActor static func checkSuspension(_ ctx: E2EContext, _ app: AppState, prefix: String) async {
+    let runtime = app.runtime
+    let candidates = runtime.suspensionCandidates
+    let now = Date()
+    let eligible = Set(SuspensionPolicy.tabsToSuspend(candidates, now: now))
+    let before = runtime.loadedTabCount
+    let protected = candidates.filter {
+      $0.isVisible || $0.isPlayingAudio || $0.inMiniWindow || $0.isCapturingMedia ||
+      $0.notificationsAlwaysAllowed || $0.hasPopup || $0.hasNonRestorableState ||
+      $0.isInPictureInPicture || $0.hasActiveDownload
+    }
+    runtime.runSuspensionPass(now: now)
+    await ctx.sleep(0.2)
+    let remaining = Set(runtime.suspensionCandidates.map(\.id))
+    ctx.metric("\(prefix).eligible", Double(eligible.count), unit: "count")
+    ctx.metric("\(prefix).protected", Double(protected.count), unit: "count")
+    ctx.metric("\(prefix).applets_or_pending", Double(before - candidates.count), unit: "count")
+    ctx.expect(remaining.isDisjoint(with: eligible), "all eligible browsers unloaded")
+    ctx.expect(Set(protected.map(\.id)).isSubset(of: remaining), "protected browsers retained")
+    ctx.expect(runtime.loadedTabCount <= before - eligible.count, "live browsers bounded by eligible unloads and protected state")
+  }
+
   /// The workspaces the scale test measures, by metric tag: synthetic → the seeded "RW 02 150 pages" / "RW 01 Largest";
   /// real profile → the active workspace closest to 150 pages and the largest one (by page count; never by title).
   @MainActor static func measuredWorkspaces(_ d: any E2EShellDriving) -> [(tag: String, ws: E2EWorkspaceSnapshot)] {
@@ -406,14 +429,15 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.workspace_tiles_clipped_in_window", Double(hiddenInWindow), unit: "count")
         ctx.metric("rw.live_browsers_max_during_switching", Double(maxLive), unit: "count")
         ctx.expect(warm.count >= 95, "≥95 of 100 workspace switches displayed", "\(warm.count)")
-        // Suspension bound: the periodic pass (every 60 s) keeps at most the 10 most recent hidden pages alive.
+        // Protected pages and applets may legitimately exceed the ten recent unprotected pages.
         let before = d.e2eLiveBrowserCount() ?? -1
-        (d as? E2EShellAdapter)?.app?.runtime.runSuspensionPass()
+        if let app = (d as? E2EShellAdapter)?.app {
+          await Self.checkSuspension(ctx, app, prefix: "rw.suspension")
+        }
         await ctx.sleep(2)
         let after = d.e2eLiveBrowserCount() ?? -1
         ctx.metric("rw.live_browsers_before_suspension_pass", Double(before), unit: "count")
         ctx.metric("rw.live_browsers_after_suspension_pass", Double(after), unit: "count")
-        ctx.expect(after <= SuspensionPolicy.keepRecent + 2, "live browsers bounded by the suspension policy (≤ 10 recent + visible)", "\(after)")
         let snap = E2EProcess.snapshot()
         ctx.metric("rw.after_switching.footprint_mb", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
         ctx.recordFootprintByClass(snap, prefix: "rw.after_switching")
@@ -473,20 +497,17 @@ final class RealWorldSuites: E2ESuiteProvider {
 
   private func web() -> E2ESuite {
     E2ESuite("perf-realworld-web", explicitOnly: true) { s in
-      s.summary = "22 heavy public web apps live on top of the 1,131-page profile: load/FCP/LCP, footprint at 5/10/20, switching, scrolling, CPU, churn."
+      s.summary = "22 public targets on top of the saved-page profile; observed surfaces and login/challenge/unverified outcomes: load/FCP/LCP, footprint at 5/10/20, switching, scrolling, CPU, churn."
       let shell: Set<E2ERequirement> = [.shellDriver, .foreground]
 
-      s.test("heavy web apps: load live (load/FCP/LCP), footprint at 5/10/20, switching, scrolling, CPU", timeout: 1800, requires: shell) { ctx in
+      s.test("public targets: observe surfaces (load/FCP/LCP), footprint at 5/10/20, switching, scrolling, CPU", timeout: 1800, requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         guard let app = (d as? E2EShellAdapter)?.app else { try ctx.skip("needs the AppState shell adapter") }
-        // Keep all apps live while measuring footprint at 5/10/20 (the per-profile preference; restored below).
-        let suspensionWas = app.preferences.enableAutomaticPageSuspension
-        app.preferences.enableAutomaticPageSuspension = false
-        defer { app.preferences.enableAutomaticPageSuspension = suspensionWas }
+        // Measure the ordinary suspension policy; saved or requested targets are not proof of live documents.
         let wsID = await d.e2eCreateWorkspace(title: "RWH Heavy apps")
         await d.e2eSelectWorkspace(id: wsID)
         let base = E2EProcess.snapshot()
-        ctx.metric("rw.heavy.footprint_mb_0_apps", Double(base.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.metric("rw.heavy.footprint_mb_0_targets", Double(base.footprintBytes) / 1_048_576, unit: "MB")
         ctx.recordFootprintByClass(base, prefix: "rw.heavy.at_0")
         var siteRows: [[String: Any]] = []
         var live: [(name: String, id: String)] = []
@@ -499,19 +520,24 @@ final class RealWorldSuites: E2ESuiteProvider {
             d.e2eBrowser(tabID: id)?.setAudioMuted(true)
           }
           let shown = await ctx.poll(timeout: 10) { ctx.isDisplayed(d, w, id) }
-          guard shown, let b = d.e2eBrowser(tabID: id) else { row["status"] = "not displayed"; siteRows.append(row); continue }
+          guard shown, let b = d.e2eBrowser(tabID: id) else { row["status"] = "not_displayed"; siteRows.append(row); continue }
           let loaded = await ctx.poll(timeout: 30, interval: 0.05) { !b.state.isLoading && b.state.url != nil }
           row["wallCreateToLoadedMs"] = (Double(e2eNowNs() - t0) / 1e5).rounded() / 10
-          if let e = b.state.lastError { row["status"] = "error \(e.code) \(e.description)" }
-          else { row["status"] = loaded ? "loaded" : "still loading after 30 s" }
+          if let e = b.state.lastError { row["status"] = "network_error_\(e.code)" }
+          else { row["status"] = loaded ? "document_complete_unverified" : "incomplete" }
           row["finalHost"] = b.state.url?.host() ?? ""
           let perf = await RealWorldSuites.evaluateKeepingEngineLog(ctx, b, RealWorldSuites.pageMetricsJS, label: site.name)
+          if b.state.lastError == nil, loaded {
+            row["status"] = RealWorldSuites.surfaceStatus(site: site, sample: perf)
+          }
           for key in ["ttfb", "dcl", "load", "fp", "fcp", "lcp", "firstVisible", "transferKB", "resources", "domNodes", "jsHeapMB"] {
             if let v = perf[key].double, v >= 0 { row[key] = (v * 10).rounded() / 10 }
           }
           if let v = perf["initialVisibility"].string { row["initialVisibility"] = v }
           if perf == .null { row["perfAPI"] = "unavailable (JS evaluation failed or timed out; engine log kept)" }
-          for key in ["fcp", "lcp", "load"] { if let v = row[key] as? Double { ctx.metric("rw.heavy.site.\(site.name).\(key)", v) } }
+          if row["status"] as? String == "public_surface_observed" {
+            for key in ["fcp", "lcp", "load"] { if let v = row[key] as? Double { ctx.metric("rw.heavy.site.\(site.name).\(key)", v) } }
+          }
           _ = try? await ctx.js(b, RealWorldSuites.switchProbeJS, timeout: 5)
           siteRows.append(row)
           live.append((site.name, id))
@@ -519,16 +545,19 @@ final class RealWorldSuites: E2ESuiteProvider {
           if [5, 10, 20].contains(live.count) {
             await ctx.sleep(3)
             let snap = E2EProcess.snapshot()
-            ctx.metric("rw.heavy.footprint_mb_\(live.count)_apps", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
+            ctx.metric("rw.heavy.footprint_mb_\(live.count)_targets", Double(snap.footprintBytes) / 1_048_576, unit: "MB")
             ctx.recordFootprintByClass(snap, prefix: "rw.heavy.at_\(live.count)")
-            ctx.metric("rw.heavy.live_browsers_\(live.count)_apps", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
+            ctx.metric("rw.heavy.live_browsers_\(live.count)_targets", Double(d.e2eLiveBrowserCount() ?? -1), unit: "count")
           }
         }
         ctx.attachJSON(["sites": siteRows], name: "realworld-sites.json", allowedWhenPrivate: true)   // public URLs chosen by the test
         ctx.metric("rw.heavy.sites_displayed", Double(live.count), unit: "of \(siteRows.count)")
-        ctx.metric("rw.heavy.sites_loaded", Double(siteRows.filter { ($0["status"] as? String) == "loaded" }.count), unit: "of \(siteRows.count)")
+        ctx.metric("rw.heavy.public_surfaces_observed", Double(siteRows.filter { ($0["status"] as? String) == "public_surface_observed" }.count), unit: "of \(siteRows.count)")
+        for outcome in Set(siteRows.compactMap { $0["status"] as? String }) {
+          ctx.metric("rw.heavy.outcome.\(outcome)", Double(siteRows.filter { $0["status"] as? String == outcome }.count), unit: "count")
+        }
         let all = E2EProcess.snapshot()
-        ctx.metric("rw.heavy.footprint_mb_all_apps", Double(all.footprintBytes) / 1_048_576, unit: "MB")
+        ctx.metric("rw.heavy.footprint_mb_all_targets", Double(all.footprintBytes) / 1_048_576, unit: "MB")
         ctx.recordFootprintByClass(all, prefix: "rw.heavy.at_all")
 
         // Switch latency between live heavy apps (sidebar row clicks), incl. the page's first frame once visible.
@@ -608,10 +637,10 @@ final class RealWorldSuites: E2ESuiteProvider {
           for (cls, v) in cpu.byClass.sorted(by: { $0.key < $1.key }) { ctx.metric("\(prefix).\(cls)_percent", v, unit: "%") }
           ctx.log("\(label): busiest processes \(cpu.top.map { "\($0.type.isEmpty ? "main" : $0.type) \(String(format: "%.1f", $0.percent))%" }.joined(separator: ", "))")
         }
-        // Suspension bound once re-enabled: hidden pages beyond the 10 most recent are unloaded.
+        // Ordinary suspension remains enabled; protected documents must survive its pass.
         app.preferences.enableAutomaticPageSuspension = true
         let liveBefore = d.e2eLiveBrowserCount() ?? -1
-        app.runtime.runSuspensionPass()
+        await Self.checkSuspension(ctx, app, prefix: "rw.heavy.suspension")
         await ctx.sleep(4)
         let liveAfter = d.e2eLiveBrowserCount() ?? -1
         ctx.metric("rw.heavy.live_before_suspension_pass", Double(liveBefore), unit: "count")
@@ -619,7 +648,6 @@ final class RealWorldSuites: E2ESuiteProvider {
         let after = E2EProcess.snapshot()
         ctx.metric("rw.heavy.footprint_mb_after_suspension_pass", Double(after.footprintBytes) / 1_048_576, unit: "MB")
         ctx.recordFootprintByClass(after, prefix: "rw.heavy.after_suspension")
-        ctx.expect(liveAfter <= SuspensionPolicy.keepRecent + 2, "suspension bounds live browsers (≤ 10 recent + visible)", "\(liveAfter)")
       }
 
       s.test("churn: 300 open/switch/close operations ≈ 25 min of use (suspension pass every simulated minute), then everything still responds",
@@ -675,7 +703,8 @@ final class RealWorldSuites: E2ESuiteProvider {
           maxLive = max(maxLive, d.e2eLiveBrowserCount() ?? 0)
           let ops = opens + closes + switches
           if ops % opsPerMinute == 0 {
-            app?.runtime.runSuspensionPass(); passes += 1
+            if let app { await Self.checkSuspension(ctx, app, prefix: "rw.churn.suspension") }
+            passes += 1
             await ctx.sleep(0.2)
             maxLiveAfterPass = max(maxLiveAfterPass, d.e2eLiveBrowserCount() ?? 0)
           }
@@ -695,7 +724,7 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.churn.probe_failures", Double(failures), unit: "count")
         ctx.metric("rw.churn.live_browsers_max", Double(maxLive), unit: "count")
         ctx.metric("rw.churn.live_browsers_max_after_pass", Double(maxLiveAfterPass), unit: "count")
-        ctx.expect(maxLiveAfterPass <= SuspensionPolicy.keepRecent + 2, "suspension keeps live browsers bounded during churn (≤ 10 recent + visible)", "\(maxLiveAfterPass)")
+        ctx.expect(passes > 0, "churn exercised automatic suspension")
         // After the churn: switching and a fresh page still respond like before.
         var after: [Double] = []
         let lastOpen = Array(open.suffix(15))
@@ -718,6 +747,27 @@ final class RealWorldSuites: E2ESuiteProvider {
     }
   }
 
+  /// Conservative structural evidence only, never authenticated functionality or a complete app-ready claim.
+  static func surfaceStatus(site: (name: String, url: String), sample: JSONValue) -> String {
+    guard sample["ready"].string == "complete" else { return "incomplete" }
+    let host = sample["host"].string ?? ""
+    if ["accounts.google.com", "accounts.youtube.com"].contains(host) || sample["password"] == .bool(true) { return "login_wall" }
+    if ["consent.google.com", "consent.youtube.com"].contains(host) { return "consent_wall" }
+    if sample["challenge"] == .bool(true) { return "challenge_detected" }
+    guard let expected = URL(string: site.url)?.host(), host == expected else { return "unexpected_origin" }
+    let selector: String?
+    switch site.name {
+    case "photopea", "excalidraw", "tldraw", "threejs-heavy": selector = "visibleCanvas"
+    case "google-sheet-public": selector = "spreadsheet"
+    case "vscode-dev": selector = "editorWorkbench"
+    case "youtube-watch": selector = "youtubeWatch"
+    case "github-large-pr", "github-large-file", "wikipedia-large": selector = "mainSurface"
+    default: selector = nil
+    }
+    if let selector, sample[selector] == .bool(true) { return "public_surface_observed" }
+    return "landing_or_unverified"
+  }
+
   /// Performance API summary of the current document (ms from navigation start).
   static let pageMetricsJS = """
   (async () => {
@@ -727,7 +777,12 @@ final class RealWorldSuites: E2ESuiteProvider {
     let vis = []; try { vis = performance.getEntriesByType('visibility-state'); } catch (e) {}
     const firstVisible = vis.find(v => v.name === 'visible');
     const lcp = await new Promise(r => { let last = null; try { new PerformanceObserver(l => { const e = l.getEntries(); if (e.length) last = e[e.length - 1].startTime; }).observe({type: 'largest-contentful-paint', buffered: true}); } catch (e) {} setTimeout(() => r(last), 400); });
-    return {ttfb: nav.responseStart || null, dcl: nav.domContentLoadedEventEnd || null, load: nav.loadEventEnd || null,
+    const visible = selector => [...document.querySelectorAll(selector)].some(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+    return {ready: document.readyState, host: location.hostname,
+            password: visible('input[type=password]'), challenge: visible('iframe[src*="captcha"],#challenge-form'),
+            visibleCanvas: visible('canvas'), spreadsheet: visible('[role=grid],.grid-container'),
+            editorWorkbench: visible('.monaco-workbench'), youtubeWatch: visible('ytd-watch-flexy video'), mainSurface: visible('main,#mw-content-text'),
+            ttfb: nav.responseStart || null, dcl: nav.domContentLoadedEventEnd || null, load: nav.loadEventEnd || null,
             fp: fp ? fp.startTime : null, fcp: fcp ? fcp.startTime : null, lcp: lcp,
             initialVisibility: vis.length ? vis[0].name : null, firstVisible: firstVisible ? firstVisible.startTime : null, transferKB: nav.transferSize ? nav.transferSize / 1024 : null,
             resources: performance.getEntriesByType('resource').length, domNodes: document.getElementsByTagName('*').length,

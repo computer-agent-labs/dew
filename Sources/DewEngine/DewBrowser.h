@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 NS_SWIFT_UI_ACTOR
 @protocol DewBrowserDelegate <NSObject>
 - (void)browser:(DewBrowser*)browser didChangeState:(DewStateFields)fields;
+- (void)browserDidStartMainDocument:(DewBrowser*)browser;
 - (void)browser:(DewBrowser*)browser didUpdateFavicon:(nullable NSImage*)image;
 - (DewOpenDecision)browser:(DewBrowser*)browser
               willOpenURL:(nullable NSURL*)url

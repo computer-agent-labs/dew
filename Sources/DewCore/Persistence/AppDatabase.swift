@@ -130,6 +130,9 @@ public struct AppDatabase: Sendable {
         t.primaryKey(["itemId", "tagId"])
       }
     }
+    m.registerMigration("v2-dew-agent-reports") { db in
+      try db.alter(table: "tab") { t in t.add(column: "dewAgentReport", .text) }
+    }
     m.registerMigration("v5-dew-storage", migrate: DewStorageMigration.migrate)
     return m
   }

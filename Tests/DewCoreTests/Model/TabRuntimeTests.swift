@@ -52,6 +52,19 @@ final class TabRuntimeTests: XCTestCase {
 
   private func nextTurn() async { await Task.yield(); try? await Task.sleep(for: .milliseconds(10)) }
 
+  func testDocumentLifecycleIgnoresGenericLoadingUpdatesButIncludesReload() {
+    var documents: [UUID] = []
+    runtime.onDocumentLoadStarted = { documents.append($0) }
+    let tab = openTab("https://login.test/")
+    let browser = mock(tab)
+    XCTAssertEqual(documents, [tab.id])
+    // Chromium also reports loading changes for subframes. They must not clear main-page password state.
+    browser.delegate?.browserDidUpdateState(browser, changed: .loading)
+    XCTAssertEqual(documents, [tab.id])
+    browser.reload(ignoringCache: false)
+    XCTAssertEqual(documents, [tab.id, tab.id], "a same-URL reload is a new document")
+  }
+
   func testLazyBrowserMirrorsStateAndRecordsHistory() async throws {
     let tab = openTab("https://github.com/dewbrowser")
     XCTAssertTrue(tab.liveState.hasBrowser)
@@ -322,6 +335,31 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(suspended.contains(candidates[13].id), "mini-window exempt")
   }
   // MARK: Profiles
+
+  func testAutomaticSuspensionPreservesFormsHistoryPiPAndDownloads() async {
+    let form = openTab("https://form.test/")
+    let history = openTab("https://history.test/one")
+    let pip = openTab("https://video.test/video")
+    let downloading = openTab("https://download.test/")
+    let control = openTab("https://control.test/")
+    mock(form).simulateEditableFocus(true)
+    mock(form).simulateEditableFocus(false)
+    mock(history).load(URL(string: "https://history.test/two")!)
+    mock(pip).togglePictureInPicture()
+    let download = engine.simulateDownload(filename: "test.bin", duration: .seconds(600), from: mock(downloading).id)
+    download.pause()
+    for tab in [form, history, pip, downloading, control] { tab.lastAccessed = Date(timeIntervalSince1970: 1) }
+    runtime.setVisibleTabs([])
+    runtime.runSuspensionPass()
+    for tab in [form, history, pip, downloading] {
+      XCTAssertNotNil(runtime.browser(for: tab), "Protected page must survive URL-only suspension: \(tab.url!)")
+    }
+    XCTAssertNil(runtime.browser(for: control), "An independent eligible page really unloads")
+    download.cancel()
+    runtime.runSuspensionPass()
+    XCTAssertNil(runtime.browser(for: downloading), "A finished download no longer protects its page")
+    XCTAssertNotNil(runtime.browser(for: form), "Blur must not lose form protection")
+  }
 
   func testProfilePerPage_sharedByDefault_separatePerWorkspace_privatePerPage() async {
     let a = openTab("https://a.com"), b = openTab("https://b.com")

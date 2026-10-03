@@ -11,6 +11,11 @@ extension UISuites {
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      // Compare shadows against the same frame colour. Magic changes it when the other page finishes loading.
+      let previousScheme = app.preferences.colorScheme
+      app.preferences.colorScheme = .light
+      app.updatePalette()
+      defer { app.preferences.colorScheme = previousScheme; app.updatePalette() }
       // Two rows apart, so the other page's own emboss is nowhere near the pixels read around this one.
       let t = try await ctx.workspace(d, "Emboss", tree: [("page", []), ("middle", []), ("other", [])])
       let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")

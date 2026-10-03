@@ -83,6 +83,10 @@ public final class TabRuntime {
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
+  /// Conservative protection: once an editable element was focused, a URL-only reload cannot safely restore its
+  /// contents. Keep the browser for its lifetime; blur is not evidence that edits were saved.
+  private var editableTabs: Set<UUID> = []
+  private var activeDownloads: [Int: any DownloadItem] = [:]
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:]
@@ -210,6 +214,7 @@ public final class TabRuntime {
   /// Drops the tab's browser (done, suspension, archive). The tab keeps its URL (URL-only restore).
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
+    editableTabs.remove(tab.id)
     appliedUserAgents[tab.id] = nil
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
@@ -327,19 +332,35 @@ public final class TabRuntime {
   /// theirs (they run like desktop apps).
   public func runSuspensionPass(now: Date = Date()) {
     guard preferences.enableAutomaticPageSuspension else { return }
-    let candidates = browsers.keys.compactMap(findTab).filter { !$0.isApplet }.map { tab in
-      SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
-                                 isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
-                                 isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
-                                 notificationsAlwaysAllowed: library.pagePreference(for: tab.url)?.notifications == .always,
-                                 hasPopup: tab.liveState.popupBrowserID != nil)
-    }
-    for id in SuspensionPolicy.tabsToSuspend(candidates, now: now) {
+    for id in SuspensionPolicy.tabsToSuspend(suspensionCandidates, now: now) {
       if let tab = findTab(id) { unload(tab) }
     }
   }
 
+  /// Read-only policy snapshot for diagnostics; it contains identities and protection flags, never page content.
+  public var suspensionCandidates: [SuspensionPolicy.Candidate] {
+    browsers.keys.compactMap(findTab).filter { !$0.isApplet }.map { tab in
+      SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
+                                 isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
+                                 isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
+                                 notificationsAlwaysAllowed: library.pagePreference(for: tab.url)?.notifications == .always,
+                                 hasPopup: tab.liveState.popupBrowserID != nil,
+                                 hasNonRestorableState: editableTabs.contains(tab.id) || tab.liveState.canGoBack || tab.liveState.canGoForward,
+                                 isInPictureInPicture: tab.liveState.isInPictureInPicture,
+                                 hasActiveDownload: activeDownloads.values.contains {
+                                   $0.originatingBrowser == nil || $0.originatingBrowser == browsers[tab.id]?.id
+                                 })
+    }
+  }
+
   // MARK: Site preferences (zoom)
+
+  private func trackDownload(_ item: any DownloadItem) {
+    switch item.state {
+    case .inProgress, .paused: activeDownloads[item.id] = item
+    case .completed, .cancelled, .failed: activeDownloads[item.id] = nil
+    }
+  }
 
   /// Site zoom (Settings for <domain> › Zoom, else the default row): Chromium level = log(factor) / log(1.2).
   func applySiteZoom(to browser: any BrowserHandle, url: URL?) {
@@ -409,7 +430,6 @@ public final class TabRuntime {
       if let error = state.lastError, error.code != -3 {
         live.loadState = .loaded(error)
       } else if state.isLoading {
-        if !live.loadState.isLoading { onDocumentLoadStarted?(tab.id) }
         live.loadState = .loading(state.progress)
         live.startedFirstLoad = live.startedFirstLoad || state.progress > 0.1
       } else {
@@ -447,7 +467,10 @@ public final class TabRuntime {
     if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
     if changed.contains(.crash) { live.isCrashed = state.isCrashed }
     if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
-    if changed.contains(.focus) { live.isEditableFocused = state.isEditableFocused }
+    if changed.contains(.focus) {
+      live.isEditableFocused = state.isEditableFocused
+      if state.isEditableFocused { editableTabs.insert(tab.id) }
+    }
     live.isSecure = state.isSecure
   }
 
@@ -612,6 +635,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      editableTabs.remove(id)
       appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }
@@ -685,6 +709,10 @@ public final class TabRuntime {
     weak var runtime: TabRuntime?
 
     func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) { runtime?.stateChanged(browser, changed) }
+    func browserDidStartMainDocument(_ browser: any BrowserHandle) {
+      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      runtime.onDocumentLoadStarted?(tab.id)
+    }
     func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) { runtime?.faviconChanged(browser, image) }
     func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
       runtime?.willOpen(browser, url: url, disposition: disposition, features: features, userGesture: userGesture) ?? .allow
@@ -756,8 +784,14 @@ public final class TabRuntime {
       host.chooseDownloadFolder(for: suggestedFilename, completion: completion)
       return true
     }
-    func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) { runtime?.host?.downloadStarted(item) }
-    func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) { runtime?.host?.downloadUpdated(item) }
+    func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) {
+      runtime?.trackDownload(item)
+      runtime?.host?.downloadStarted(item)
+    }
+    func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) {
+      runtime?.trackDownload(item)
+      runtime?.host?.downloadUpdated(item)
+    }
     func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {
       runtime?.unparented(browser, disposition: disposition)
     }
@@ -783,11 +817,17 @@ public enum SuspensionPolicy {
     public var isCapturingMedia: Bool
     public var notificationsAlwaysAllowed: Bool
     public var hasPopup: Bool
+    public var hasNonRestorableState: Bool
+    public var isInPictureInPicture: Bool
+    public var hasActiveDownload: Bool
     public init(id: UUID, lastAccessed: Date?, isVisible: Bool, isPlayingAudio: Bool = false, inMiniWindow: Bool = false,
-                isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false, hasPopup: Bool = false) {
+                isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false, hasPopup: Bool = false,
+                hasNonRestorableState: Bool = false, isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false) {
       self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.isPlayingAudio = isPlayingAudio
       self.inMiniWindow = inMiniWindow; self.isCapturingMedia = isCapturingMedia
       self.notificationsAlwaysAllowed = notificationsAlwaysAllowed; self.hasPopup = hasPopup
+      self.hasNonRestorableState = hasNonRestorableState
+      self.isInPictureInPicture = isInPictureInPicture; self.hasActiveDownload = hasActiveDownload
     }
   }
 
@@ -800,9 +840,9 @@ public enum SuspensionPolicy {
     let recent = Set(ranked.prefix(keepRecent).map(\.id))
     return candidates.filter { c in
       guard !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
+      guard !c.hasNonRestorableState, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
       let idle = now.timeIntervalSince(c.lastAccessed ?? .distantPast) > maxIdle
       return idle || !recent.contains(c.id)
     }.map(\.id)
   }
 }
-

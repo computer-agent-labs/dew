@@ -11,6 +11,7 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
   private let config: DewBackendConfig
   private var window: NSWindow?
   private var webView: WKWebView?
+  var embeddedWebView: WKWebView? { webView }
   private var completion: ((Result<AppleSignInResponse.Identity, any Error>) -> Void)?
   private let nonce = AppleSignInResponse.makeNonce()
 
@@ -18,7 +19,7 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     self.config = config
   }
 
-  func start(over parent: NSWindow?, completion: @escaping (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
+  func start(over parent: NSWindow?, embedded: Bool = false, completion: @escaping (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
     self.completion = completion
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
@@ -26,6 +27,10 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     webView.navigationDelegate = self
     webView.uiDelegate = self
     self.webView = webView
+    if embedded {
+      webView.load(URLRequest(url: config.appleAuthorizeRequestURL(nonceHash: nonce.hash)))
+      return
+    }
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 600), styleMask: [.titled, .closable],
                           backing: .buffered, defer: false)
     window.title = "Sign in with Apple"
@@ -59,7 +64,7 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
   private func isRedirect(_ url: URL?) -> Bool {
     guard let url else { return false }
     let target = config.appleRedirectURL
-    return url.host(percentEncoded: false) == target.host(percentEncoded: false) && url.port == target.port && url.path == target.path
+    return url.scheme == target.scheme && url.host(percentEncoded: false) == target.host(percentEncoded: false) && url.port == target.port && url.path == target.path
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -81,6 +86,23 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     return nil
   }
 
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+    navigationFailed(error)
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+    navigationFailed(error)
+  }
+
+  private func navigationFailed(_ error: any Error) {
+    guard (error as NSError).code != NSURLErrorCancelled else { return }
+    finish(.failure(DewAPIError.invalidInput("Couldn't load Apple sign-in. Check your connection and try again, or continue with email.")))
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    finish(.failure(DewAPIError.invalidInput("Apple sign-in closed unexpectedly. Try again, or continue with email.")))
+  }
+
   func windowWillClose(_ notification: Notification) {
     if completion != nil { cancel() }
   }
@@ -94,6 +116,8 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
   private let google: GoogleSignIn
   private var session: ASWebAuthenticationSession?
   private weak var anchor: NSWindow?
+  private var reply: WebAuthenticationReply?
+  private var cancelled = false
 
   init(config: DewBackendConfig) {
     google = GoogleSignIn(config: config)
@@ -104,30 +128,69 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
     let verifier = GoogleSignIn.makeVerifier()
     let state = UUID().uuidString
     let url = google.authorizeURL(state: state, verifier: verifier)
-    let redirect: URL = try await withCheckedThrowingContinuation { continuation in
-      let session = ASWebAuthenticationSession(url: url, callback: .customScheme(DewBackendConfig.googleRedirectScheme)) { url, error in
-        if let url { continuation.resume(returning: url); return }
-        if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
-          continuation.resume(throwing: DewAPIError.invalidInput("Google sign-in was cancelled."))
-        } else {
-          continuation.resume(throwing: DewAPIError.invalidInput("Google sign-in failed: \(error?.localizedDescription ?? "no answer")."))
+    defer { session = nil; reply = nil }
+    let redirect: URL = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let reply = WebAuthenticationReply { continuation.resume(with: $0) }
+        self.reply = reply
+        let session = ASWebAuthenticationSession(url: url, callback: .customScheme(DewBackendConfig.googleRedirectScheme),
+                                                  completionHandler: reply.callback)
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        self.session = session
+        if Task.isCancelled {
+          cancel()
+        } else if !session.start() {
+          reply.finish(.failure(DewAPIError.invalidInput("Couldn't open Google sign-in.")))
         }
       }
-      session.presentationContextProvider = self
-      session.prefersEphemeralWebBrowserSession = false
-      self.session = session
-      if !session.start() {
-        continuation.resume(throwing: DewAPIError.invalidInput("Couldn't open Google sign-in."))
-      }
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.cancel() }
     }
-    session = nil
+    try Task.checkCancellation()
     let code = try GoogleSignIn.code(fromRedirect: redirect, state: state)
-    return try await google.idToken(code: code, verifier: verifier)
+    let idToken = try await google.idToken(code: code, verifier: verifier)
+    guard !cancelled else { throw DewAPIError.invalidInput("Google sign-in was cancelled.") }
+    try Task.checkCancellation()
+    return idToken
   }
 
-  func cancel() { session?.cancel() }
+  func cancel() {
+    // Resolve ourselves: cancellation/start failure and a late framework callback must finish only once.
+    cancelled = true
+    reply?.finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled.")))
+    session?.cancel()
+  }
 
   nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
     MainActor.assumeIsolated { anchor ?? NSApp.keyWindow ?? NSWindow() }
+  }
+}
+
+/// AuthenticationServices may call back on an XPC queue. Construct the callback outside MainActor isolation, then
+/// explicitly hop back before touching UI state or resolving the continuation. A late reply is harmless.
+@MainActor
+final class WebAuthenticationReply {
+  private var completion: ((Result<URL, any Error>) -> Void)?
+
+  init(completion: @escaping (Result<URL, any Error>) -> Void) { self.completion = completion }
+
+  nonisolated var callback: @Sendable (URL?, (any Error)?) -> Void {
+    { [self] url, error in
+      Task { @MainActor in
+        if let url { finish(.success(url)) }
+        else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+          finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled.")))
+        } else {
+          finish(.failure(DewAPIError.invalidInput("Google sign-in failed: \(error?.localizedDescription ?? "no answer").")))
+        }
+      }
+    }
+  }
+
+  func finish(_ result: Result<URL, any Error>) {
+    guard let completion else { return }
+    self.completion = nil
+    completion(result)
   }
 }

@@ -418,6 +418,7 @@ struct TitleBarPill: View {
   @Environment(Palette.self) private var palette
   @State private var hoveringButtons = false
   @State private var hoveringTitle: HoverZone?
+  @State private var showingSitePreferences = false
 
   enum HoverZone { case left, center, right }
   private let iconWidth: CGFloat = 24
@@ -500,7 +501,8 @@ struct TitleBarPill: View {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
       Button("Edit link" + (side ? " (side)" : "")) { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
       Divider()
-      Button("Settings for \(tab.url?.host() ?? "this website")…") {}.disabled(true)
+      Button("Settings for \(tab.url?.host() ?? "this website")…") { showingSitePreferences = true }
+        .disabled(tab.url?.host() == nil || app.commandSystem?.sitePreferences == nil)
       Divider()
       Menu("Preferences") {
         Toggle("Always show top bar", isOn: Binding(get: { !app.preferences.enableAutoHideTopBar }, set: {
@@ -510,6 +512,15 @@ struct TitleBarPill: View {
         Toggle("Show website address", isOn: Binding(get: { app.preferences.showURLInTitleBar }, set: { app.preferences.showURLInTitleBar = $0 }))
       }
     }
+    .popover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
+      if let host = tab.url?.host(), let commands = app.commandSystem {
+        commands.sitePreferencesPopover(host: host, isSideTab: side)
+          .environment(palette)
+          .accessibilityIdentifier("topbar.sitePreferences")
+      }
+    }
+    .onChange(of: tab.url?.host()) { showingSitePreferences = false }
+    .onChange(of: tab.id) { showingSitePreferences = false }
     .accessibilityIdentifier("topbar.titleBar")
   }
 

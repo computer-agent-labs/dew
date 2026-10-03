@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Privacy gate for real-profile perf runs (scripts/run-perf.sh --realworld --profile).
 
-Checks that no workspace title, page title or URL (or URL host) of the profile copy appears in any file of a run's
+Checks that no workspace title, page/history title or URL (or URL host) of the profile copy appears in any file of a run's
 output directory. Prints COUNTS ONLY — never the strings. Exit 0 = clean, 1 = something matched (the caller discards
 the output), 2 = usage / database error.
 
   profile-leak-check.py <copy>/Dew.sqlite <run output dir> [<more dirs or files>…]
 
-Strings shorter than 8 characters (hosts: 6) are ignored to avoid matching the harness's own words. The per-site
-file of the web launch (realworld-sites.json: the public URLs the test chose) is skipped.
+Strings shorter than 8 characters (hosts: 6) are ignored to avoid matching the harness's own words. Per-site output
+is checked too: a chosen public URL can redirect to a private workspace host in an authenticated profile.
 """
 import os
+import json
 import sqlite3
 import sys
 from urllib.parse import quote, urlsplit
-
-SKIP_FILES = {"realworld-sites.json"}
 
 
 def secrets(db_path):
@@ -23,6 +22,21 @@ def secrets(db_path):
     try:
         rows = con.execute("SELECT title FROM workspace").fetchall()
         rows += con.execute("SELECT url, title, overriddenTitle, faviconURL, lockedURL FROM tab").fetchall()
+        rows += con.execute("SELECT url, title, overriddenTitle, faviconURL FROM historyItem").fetchall()
+        rows += con.execute("SELECT title FROM historyVisit").fetchall()
+        # Applets live in appState JSON rather than tab; persisted Dew Agent answers can contain private page text.
+        encoded = con.execute("SELECT value FROM appState WHERE key = 'applets'").fetchall()
+        if 'dewAgentReport' in {r[1] for r in con.execute('PRAGMA table_info(tab)')}:
+            encoded += con.execute('SELECT dewAgentReport FROM tab WHERE dewAgentReport IS NOT NULL').fetchall()
+        def values(value):
+            if isinstance(value, str): yield (value,)
+            elif isinstance(value, list):
+                for item in value: yield from values(item)
+            elif isinstance(value, dict):
+                for item in value.values(): yield from values(item)
+        for (value,) in encoded:
+            try: rows += list(values(json.loads(value)))
+            except (ValueError, TypeError): pass
     finally:
         con.close()
     out = set()
@@ -47,11 +61,14 @@ def files(paths):
             yield p
         for root, _, names in os.walk(p):
             for n in names:
-                if n not in SKIP_FILES and not n.endswith(".png"):
+                if not n.endswith(".png"):
                     yield os.path.join(root, n)
 
 
 def main():
+    redact = "--redact" in sys.argv
+    if redact:
+        sys.argv.remove("--redact")
     if len(sys.argv) < 3:
         print(__doc__, file=sys.stderr)
         return 2
@@ -67,6 +84,39 @@ def main():
         except OSError:
             continue
         scanned += 1
+        # JSON encoders may escape slashes or non-ASCII characters. Scan decoded strings too.
+        try:
+            def strings(value):
+                if isinstance(value, str): yield value
+                elif isinstance(value, list):
+                    for item in value: yield from strings(item)
+                elif isinstance(value, dict):
+                    for key, item in value.items():
+                        yield str(key)
+                        yield from strings(item)
+            text += "\n" + "\n".join(strings(json.loads(text)))
+        except (ValueError, RecursionError):
+            pass
+        matches = [s for s in needles if s in text]
+        if matches and redact:
+            def scrub(value):
+                if isinstance(value, str):
+                    for secret in matches:
+                        value = value.replace(secret, "‹redacted›")
+                    return value
+                if isinstance(value, list): return [scrub(item) for item in value]
+                if isinstance(value, dict): return {scrub(key): scrub(item) for key, item in value.items()}
+                return value
+            original = open(f, encoding="utf-8").read()
+            try:
+                replacement = json.dumps(scrub(json.loads(original)), ensure_ascii=False, indent=2) + "\n"
+            except ValueError:
+                replacement = scrub(original)
+            with open(f, "w", encoding="utf-8") as stream:
+                stream.write(replacement)
+            text = replacement
+            try: text += "\n" + "\n".join(strings(json.loads(text)))
+            except (ValueError, RecursionError): pass
         n = sum(1 for s in needles if s in text)
         if n:
             hit_files += 1

@@ -34,9 +34,10 @@ struct LaunchOptions: Sendable {
     var o = LaunchOptions()
     for arg in arguments.dropFirst() where arg.hasPrefix("--") {
       let body = arg.dropFirst(2)
-      let parts = body.split(separator: "=", maxSplits: 1).map(String.init)
-      let name = parts[0]
-      let value = parts.count > 1 ? parts[1] : nil
+      if body.isEmpty { break } // Standard end-of-options delimiter.
+      let parts = body.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+      guard let name = parts.first, !name.isEmpty else { continue }
+      let value = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
       switch name {
       case "use-mock-keychain": o.useMockKeychain = true
       case "in-process-gpu": o.inProcessGPU = true

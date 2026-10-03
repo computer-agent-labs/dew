@@ -129,7 +129,7 @@ extension UISuites {
             try await ctx.waitUntil("\(mode): the override key reveals the sidebar", timeout: 2) { layout.showLeftPanel }
           } else if edgeWorks {
             for _ in 0..<3 where !layout.showLeftPanel {
-              await E2EInput.move(to: NSPoint(x: 0.5, y: height / 2), in: w)
+              await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
               await ctx.sleep(0.12)
             }
             try await ctx.waitUntil("\(mode): the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
@@ -188,10 +188,10 @@ extension UISuites {
         if focusMode {
           env.setOverrideMode(false)
         } else if byEdge {
-          await E2EInput.move(to: NSPoint(x: width + inset / 2, y: height / 2), in: w)
+          await E2EInput.hover(to: NSPoint(x: width + inset / 2, y: height / 2), in: w)
           await ctx.sleep(0.4)
           ctx.expect(layout.showLeftPanel, "\(mode): the pointer on the panel's right end keeps it open")
-          await E2EInput.move(to: NSPoint(x: beside + 200, y: height / 2), in: w)
+          await E2EInput.hover(to: NSPoint(x: beside + 200, y: height / 2), in: w)
         } else {
           withAppAnimation(.fastSnap) { layout.showLeftPanel = false }
           app.updateMouseShield()

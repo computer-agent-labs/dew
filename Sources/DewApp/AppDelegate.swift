@@ -60,9 +60,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let commands else { return event }
         return commands.monitor.handleWindowKeyEvent(event)
       }
+      (NSApp as? DewApplication)?.quitKeyDownFallback = { [weak commands] event in
+        guard let commands else { return false }
+        // The welcome gate blocks browser shortcuts, but quitting must remain available there.
+        if !commands.env.allowsBrowserCommands(), KeyEvent(event).relevantModifiers.subtracting(.option) == .command {
+          NSApp.terminate(nil)
+          return true
+        }
+        return commands.monitor.handleWindowKeyEvent(event) == nil
+      }
       (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
+      else if app.requiresSignIn, let window = controller.window {
+        window.setContentSize(Metrics.onboardingWindowMinSize)
+        window.center()
+      }
       controller.showAndRestoreFullScreen()
       if !E2EBackground.enabled { NSApp.activate() }
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
@@ -257,9 +270,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     isTerminating = true
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     appState?.shutdown()
+    let forcedExitMarker = options.e2eOutput?.appendingPathComponent("shutdown-forced")
     Thread.detachNewThread {
       Thread.sleep(forTimeInterval: Self.quitDeadline)
-      _exit(0)
+      if let forcedExitMarker { try? "quit watchdog\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8) }
+      _exit(70)
     }
     let engine = self.engine
     Task { @MainActor [weak self] in

@@ -4,7 +4,7 @@ import Observation
 
 /// Live, in-memory per-tab state, separated from the persisted `BrowserTab` fields.
 /// One instance per logical tab
-/// (owned by the `BrowserTab`, keyed by its id through `TabRuntime`). Nothing here is persisted.
+/// (owned by the `BrowserTab`, keyed by its id through `TabRuntime`). Dew Agent reports are snapshotted separately for local session persistence.
 @MainActor
 @Observable
 public final class TabLiveState {
@@ -103,8 +103,20 @@ public final class TabLiveState {
   /// The page's language (ISO 639 code), detected after each load (nil while loading, or when the
   /// text is too short to tell). The title bar's translator icon shows when it isn't the system's.
   public var pageLanguage: String?
-  /// The page's Dew Agent report ("Summarize page"), shown over it (not persisted).
-  public var pageReport: (any PageReport)?
+  /// The page's Dew Agent report ("Summarize page"), shown over it (saved by SessionStore).
+  public var pageReport: (any PageReport)? {
+    didSet {
+      oldValue?.onPersistenceChange = nil
+      pageReport?.onPersistenceChange = { [weak self] in self?.onReportChange?() }
+      onReportChange?()
+    }
+  }
+  @ObservationIgnored var onReportChange: (() -> Void)?
+  /// A saved report this build can't show (one without Dew Agent, `DewExtras.core` nil): its saved form, written back
+  /// as it was (`SessionStore`), so a launch here doesn't erase it, and the page still counts as used (`isFreshNewPage`).
+  public var keptReportJSON: String?
+  /// The report to save: the one shown, else the one kept.
+  public var savedReportJSON: String? { pageReport?.persistenceJSON() ?? keptReportJSON }
 
   public init() {}
 

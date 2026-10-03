@@ -22,6 +22,19 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(rows.allSatisfy { !$0.row.title.isEmpty })
   }
 
+  func testDroppedCommandsDoNothing() {
+    for raw in ["openWorkspaceTemplateGallery", "shareToWorkspaceTemplateGallery"] {
+      let id = CommandID(raw)
+      XCTAssertNil(env.registry[id], raw)
+      XCTAssertFalse(env.paletteCommands().contains { $0.id == id }, raw)
+      let before = context.log
+      env.run(id, keyboardShortcut: true)
+      env.performMenuCommand(id, keyEvent: nil)
+      XCTAssertEqual(context.log, before, "\(raw) opened nothing")
+      XCTAssertNil(env.modals.modal, raw)
+    }
+  }
+
   func testPersistedIDsKeepOldTypos() {
     XCTAssertEqual(CommandID.reloadPage.rawValue, "reloadMainPage")
     XCTAssertEqual(CommandID.doneMainSubPages.rawValue, "doneSubPages")

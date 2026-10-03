@@ -271,7 +271,7 @@ public enum DefaultShortcuts {
   /// Mini-window (pop-out) subset of the standard mapping.
   public static let miniWindowCommands: Set<CommandID> = [
     .doneMainPage, .toggleMainPagePopOut, .reloadPage, .findText, .copyLinkMainPage, .favoriteExtensionsLauncher, .openPasswordManager,
-    .assignTag, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset,
+    .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset,
     .goBackToMainLockedUrl, .mutePages, .accountPreferences,
   ]
 }

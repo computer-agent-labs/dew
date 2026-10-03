@@ -1,10 +1,11 @@
 #!/bin/zsh
-# Dew performance run: Release build, production GPU mode (no --in-process-gpu), CEF source build paused,
+# Dew performance run: Release build, production GPU mode (no --in-process-gpu), CEF source build idle,
 # N measured launches (default 3) each preceded by a seed launch on a fresh profile. Aggregates median / p95 per
 # metric into artifacts/perf/<ts>.json + <ts>.md (and artifacts/perf/latest.*).
 #
 # Usage: scripts/run-perf.sh [--runs N] [--no-build] [--debug] [--mock] [--timeout SEC] [--only "glob"]
 #        scripts/run-perf.sh --realworld [--runs N] [--churn-seconds S] [--no-build] …
+#   --app APP    test an exact staged app (implies --no-build)
 #   --only       restrict the perf suite to matching tests, e.g. --only "switch*"
 #   --realworld  large profile + heavy-web-app suite (RealWorldSuite.swift): per run, a fresh profile seeded with 25
 #                workspaces / 1,131 pages (perf-rw-seed), then two cold launches of it: perf-realworld (launch with
@@ -14,9 +15,9 @@
 #                GUI lock separately (other GUI runs get the screen in between).
 #                → artifacts/perf/realworld-<ts>.{json,md}
 #   --profile DIR  (with --realworld) real-profile mode: instead of the seed, each run measures a PRIVATE COPY of the
-#                real profile DIR (Dew.sqlite): a consistent SQLite snapshot (`.backup`, read-only on DIR, which may
-#                be open in another Dew) into a mkdir -m 700 temp dir, deleted after the run with the defaults
-#                suite the app created for it. The Chromium dir isn't copied (cookies aren't needed). The app runs with
+#                complete closed profile DIR: an APFS copy of its database, Chromium cookies, extensions and site data,
+#                plus its preferences suite, into a mode-700 temp dir, deleted after the run with its defaults suite.
+#                The source must be closed (a consistent private snapshot is suitable). The app runs with
 #                --rw-real-profile --e2e-private: measured workspaces picked by size (largest, closest to 150 pages),
 #                the real history, no captures, and only counts / sizes / timings in results and the report — never
 #                titles, URLs or history text. → artifacts/perf/realworld-profile-<ts>.{json,md}
@@ -45,12 +46,28 @@ fi
 
 log() { print -r -- "[run-perf $(date +%H:%M:%S)] $*" }
 
+profile_paths() {
+  print -r -- "$1"
+  if [[ "$1" == /private/* ]]; then print -r -- "${1#/private}";
+  elif [[ "$1" == /tmp/* || "$1" == /var/* ]]; then print -r -- "/private$1"; fi
+}
+profile_suite() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
+profile_suite_cleanup() {   # the defaults suite the app keyed by the copy's path (AppDelegate.defaultsSuiteName)
+  local p suite
+  for p in "${(@f)$(profile_paths "$1")}"; do
+    suite="$(profile_suite "$p")"
+    defaults delete "$suite" >/dev/null 2>&1
+    rm -f "$HOME/Library/Preferences/$suite.plist"
+  done
+}
+
 RUNS=""; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; RW_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
 CUSTOM_STEPS=""; APP_ARGS=""; COPY_SQL=""
 while (( $# )); do
   case "$1" in
     --runs) RUNS="$2"; shift ;;
     --no-build) BUILD=0 ;;
+    --app) APP_OVERRIDE="${2:A}"; BUILD=0; shift ;;
     --debug) CONFIG=Debug ;;
     --mock) MOCK=1 ;;
     --timeout) TIMEOUT="$2"; shift ;;
@@ -79,18 +96,41 @@ fi
 
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
+[[ -n "${APP_OVERRIDE:-}" ]] && APP="$APP_OVERRIDE"
 LOCK="$HOME/Developer/dew-gui/.gui.lock"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Inner phase: runs while holding the GUI lock (all launches back to back, nothing else of ours on screen).
 # Env: PERF_WORK PERF_FX_URL PERF_RUNS PERF_MOCK PERF_TIMEOUT PERF_ONLY PERF_APP
 # ---------------------------------------------------------------------------------------------------------------
+ACTIVE_PID=""; ACTIVE_GUARD_PID=""; ACTIVE_OUTPUT=""
+cleanup_perf_launch() {
+  [[ -n "$ACTIVE_GUARD_PID" ]] && { kill "$ACTIVE_GUARD_PID" 2>/dev/null; wait "$ACTIVE_GUARD_PID" 2>/dev/null; }
+  if [[ -n "$ACTIVE_PID" ]]; then
+    local executable="$(ps -p "$ACTIVE_PID" -o comm= 2>/dev/null)"
+    # A stale PID must not terminate an unrelated process. Only this dedicated bundle is ours.
+    if [[ "$executable" == "$PERF_APP/Contents/MacOS/"* ]]; then
+      [[ -n "$ACTIVE_OUTPUT" ]] && echo interrupted > "$ACTIVE_OUTPUT/killed"
+      kill -TERM "$ACTIVE_PID" 2>/dev/null
+      for i in {1..30}; do kill -0 "$ACTIVE_PID" 2>/dev/null || break; sleep 0.1; done
+      executable="$(ps -p "$ACTIVE_PID" -o comm= 2>/dev/null)"
+      [[ "$executable" == "$PERF_APP/Contents/MacOS/"* ]] && kill -KILL "$ACTIVE_PID" 2>/dev/null
+    fi
+  fi
+  ACTIVE_PID=""; ACTIVE_GUARD_PID=""; ACTIVE_OUTPUT=""
+}
+
 launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   local spec="$1" out="$2" profile="$3" reset="$4"
   mkdir -p "$out"
+  ACTIVE_OUTPUT="$out"
+  python3 "$ROOT/Tests/E2E/tools/perf-resource-guard.py" --preflight --output "$out" --baseline-swap "$PERF_BASELINE_SWAP" || { log "resource preflight blocked $spec"; return 4; }
+  # Only this launch's shutdown is evidence. Full-profile copies include historical diagnostic logs.
+  rm -f "$profile/Chromium/dew-engine.log" "$profile/Chromium/chromium.log"
   local t0=$(( int(EPOCHREALTIME * 1000) ))
   local -a args
   args=(--use-mock-keychain "--user-data-dir=$profile" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$PERF_FX_URL"
+        "--dew-api=$PERF_FX_URL/mock-api" "--dew-files=$PERF_FX_URL/mock-files"
         --disable-backgrounding-occluded-windows "--e2e-launch-t0=$t0")
   [[ -n "${PERF_EXTRA:-}" ]] && args+=(${=PERF_EXTRA})
   (( reset )) && args+=(--reset-state)
@@ -101,10 +141,20 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
   [[ -n "$pid" ]] || { log "no pid for $spec"; return 4; }
+  ACTIVE_PID="$pid"
+  python3 "$ROOT/Tests/E2E/tools/perf-resource-guard.py" --pid "$pid" --output "$out" --deadline "$PERF_TIMEOUT" --baseline-swap "$PERF_BASELINE_SWAP" &
+  local guard_pid=$!
+  ACTIVE_GUARD_PID="$guard_pid"
   local start=$SECONDS last_refresh=$SECONDS
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - last_refresh >= 60 )) && [[ -f "$LOCK/owner" ]]; then   # long runs: keep the GUI lock fresh
       echo "$$ $(date +%s) run-perf $spec" > "$LOCK/owner"; last_refresh=$SECONDS
+    fi
+    if [[ -f "$out/resource-stop" ]] || ! kill -0 "$guard_pid" 2>/dev/null; then
+      log "resource guard stopped $spec — terminating owned pid $pid"
+      [[ -f "$out/resource-stop" ]] || echo guard-exited > "$out/resource-stop"
+      kill -TERM "$pid" 2>/dev/null; sleep 3; kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
+      echo resource-stop > "$out/killed"; break
     fi
     if (( SECONDS - start > PERF_TIMEOUT )); then
       log "TIMEOUT $spec — terminating $pid"
@@ -113,60 +163,68 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
     fi
     sleep 0.5
   done
+  kill "$guard_pid" 2>/dev/null; wait "$guard_pid" 2>/dev/null
+  ACTIVE_PID=""; ACTIVE_GUARD_PID=""; ACTIVE_OUTPUT=""
   sleep 1
+  local unclean=0
+  rg -q 'skipping CefShutdown' "$profile/Chromium/dew-engine.log" 2>/dev/null && echo skipped > "$out/shutdown-skipped"
+  if [[ -f "$out/killed" || -f "$out/shutdown-forced" || -f "$out/shutdown-skipped" ]]; then
+    log "unclean shutdown: $spec"
+    unclean=1
+  fi
+  python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "$PERF_APP" "$out/process-drain.json" || unclean=1
+  (( unclean )) && return 4
   [[ -s "$out/done" ]] && return "$(<"$out/done")"
   return 4
 }
 
-# ---- pause the CEF/Chromium source build (only processes under ~/Developer/cef-chromium-build) ----
-# Done inside the GUI lock (right before measuring) so the build is not stalled while we wait for the lock.
+# Reject an active shared CEF build rather than stopping another task's processes.
 CEF_BUILD_DIR="$HOME/Developer/cef-chromium-build"
-PAUSED=()
-resume_build() {
-  if (( ${#PAUSED} )); then
-    kill -CONT ${PAUSED} 2>/dev/null
-    log "resumed ${#PAUSED} CEF build process(es)"
-    PAUSED=()
-  fi
-}
-pause_build() {
+require_idle_build() {
   local pid cmd cwd
   for pid in $(pgrep -f "automate-git|ninja|siso|clang|autoninja|gclient|python3" 2>/dev/null); do
     [[ "$pid" == "$$" ]] && continue
     cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
     cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
     if [[ "$cmd" == *"$CEF_BUILD_DIR"* || "$cwd" == "$CEF_BUILD_DIR"* ]]; then
-      kill -STOP "$pid" 2>/dev/null && PAUSED+=("$pid")
+      log "measurement deferred: a shared CEF build is active"
+      return 1
     fi
   done
-  log "paused ${#PAUSED} CEF build process(es)${PAUSED:+: ${PAUSED[*]}}"
+  return 0
 }
 
 if [[ "$PHASE" == inner-one ]]; then   # one launch under the GUI lock (realworld mode)
-  trap resume_build EXIT
-  trap 'resume_build; exit 130' INT TERM HUP
-  pause_build
-  echo "${#PAUSED}" >> "$PERF_WORK/paused-count"
+  trap 'cleanup_perf_launch' EXIT
+  trap 'exit 130' INT TERM HUP
+  require_idle_build || exit 4
+  echo 0 >> "$PERF_WORK/paused-count"
   log "launch $ONE_SPEC"
   launch_once "$ONE_SPEC" "$ONE_OUT" "$ONE_PROFILE" "$ONE_RESET"
   exit $?
 fi
 
 if [[ "$PHASE" == inner ]]; then
-  trap resume_build EXIT
-  trap 'resume_build; exit 130' INT TERM HUP
-  pause_build
-  echo "${#PAUSED}" > "$PERF_WORK/paused-count"
+  trap 'cleanup_perf_launch' EXIT
+  trap 'exit 130' INT TERM HUP
+  require_idle_build || exit 4
+  echo 0 > "$PERF_WORK/paused-count"
   rc=0
   for r in $(seq 1 "$PERF_RUNS"); do
     profile="/tmp/dew-bench-profile-$$-$r"
     log "run $r/$PERF_RUNS: seed"
-    launch_once perf-seed "$PERF_WORK/run$r-seed" "$profile" 1 || { log "seed failed (rc $?)"; rc=4; }
+    if ! launch_once perf-seed "$PERF_WORK/run$r-seed" "$profile" 1; then
+      log "seed failed — aborting measurements"; rc=4
+      profile_suite_cleanup "$profile"; rm -rf "$profile"
+      break
+    fi
     log "run $r/$PERF_RUNS: measure (cold launch of the seeded profile)"
     spec="perf"; [[ -n "$PERF_ONLY" ]] && spec="perf/$PERF_ONLY"
     launch_once "$spec" "$PERF_WORK/run$r" "$profile" 0; prc=$?
     (( prc > rc )) && rc=$prc
+    profile_suite_cleanup "$profile"
     rm -rf "$profile"
+    (( prc >= 4 )) && break
   done
   exit $rc
 fi
@@ -185,6 +243,9 @@ if (( BUILD )); then
   if (( $? )); then log "BUILD FAILED"; grep -E "error:" "$WORK/build.log" | head -20; exit 2; fi
 fi
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { log "app not found: $APP"; exit 2; }
+python3 "$ROOT/Tests/E2E/tools/build-manifest.py" "$APP" "$ROOT" "$WORK/build-identity.json" || exit 2
+python3 "$ROOT/Tests/E2E/tools/perf-resource-guard.py" --preflight --output "$WORK" || { log "batch resource preflight blocked"; exit 4; }
+export PERF_BASELINE_SWAP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["swap_used_bytes"])' "$WORK/resource-preflight.json")"
 
 node "$ROOT/scripts/fixture-server.mjs" --port-file "$WORK/fixtures.json" --quiet --parent-pid $$ >/dev/null &
 FX_PID=$!
@@ -195,8 +256,7 @@ for i in {1..100}; do [[ -s "$WORK/fixtures.json" ]] && break; sleep 0.1; done
 FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).url)' "$WORK/fixtures.json")"
 
 # Environment facts recorded with the results (real-profile mode: executable paths only, no arguments).
-OTHER_APPS="$(ps -axo pid=,command= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | grep -v grep | grep -v "$ROOT/build" | grep -v 'Helper' | sed 's/^ *//' | cut -c1-160)"
-[[ -n "$RW_PROFILE" && -n "$OTHER_APPS" ]] && OTHER_APPS="$(print -r -- "$OTHER_APPS" | sed -E 's/ --.*$//')"
+OTHER_APPS="$(ps -axo pid=,comm= | grep -E 'Dew[^/]*\.app/Contents/MacOS/' | grep -v "$ROOT/build" | grep -v 'Helper' | sed 's/^ *//' | cut -c1-160)"
 [[ -n "$OTHER_APPS" ]] && log "WARNING: other Dew apps running (numbers may be noisy):"$'\n'"$OTHER_APPS"
 LOAD="$(sysctl -n vm.loadavg)"
 
@@ -204,30 +264,35 @@ export PERF_WORK="$WORK" PERF_FX_URL="$FX_URL" PERF_RUNS="$RUNS" PERF_MOCK="$MOC
 
 # ---- real-profile mode: private per-run copies of the real profile ----
 RW_TMP=""
-rw_suite_cleanup() {   # the defaults suite the app keyed by the copy's path (AppDelegate.defaultsSuiteName)
-  local p suite
-  for p in "$1" "/private$1"; do
-    suite="com.dewbrowser.macos.profile.$(print -rn -- "$p" | shasum -a 256 | cut -c1-24)"
-    defaults delete "$suite" >/dev/null 2>&1
-    rm -f "$HOME/Library/Preferences/$suite.plist"
+rw_copy() {   # $1 = destination; the source is a closed, consistent full-profile snapshot.
+  local p prefs="$WORK/profile-preferences.plist"
+  for p in "${(@f)$(profile_paths "$RW_PROFILE")}"; do
+    pgrep -f -- "--user-data-dir=$p" >/dev/null && { log "source profile is open; refusing an inconsistent copy"; return 1; }
   done
-}
-rw_copy() {   # $1 = destination: a consistent snapshot of the database only (SQLite backup API; the source is opened
-                 # read-only — it may be open in the installed Dew, whose WAL is included)
   mkdir -m 700 "$1" || return 1
+  cp -cR "$RW_PROFILE/." "$1/" || return 1
+  chmod 700 "$1" || return 1
+  for p in "${(@f)$(profile_paths "$RW_PROFILE")}"; do
+    if (umask 077; defaults export "$(profile_suite "$p")" "$prefs" 2>/dev/null); then
+      local destination
+      for destination in "${(@f)$(profile_paths "$1")}"; do
+        defaults import "$(profile_suite "$destination")" "$prefs" >/dev/null 2>&1 || { rm -f "$prefs"; return 1; }
+      done
+      break
+    fi
+  done
+  rm -f "$prefs"
   ( umask 077; python3 -c '
 import sqlite3, sys, urllib.parse
-src = sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro", uri=True)
-dst = sqlite3.connect(sys.argv[2])
-src.backup(dst)
-ok = dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-dst.close(); src.close()
-sys.exit(0 if ok else 1)' "$RW_PROFILE/Dew.sqlite" "$1/Dew.sqlite" )
+con = sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro", uri=True)
+ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+con.close()
+sys.exit(0 if ok else 1)' "$1/Dew.sqlite" )
 }
 rw_cleanup_all() {
   [[ -n "$RW_TMP" && -d "$RW_TMP" ]] || return 0
   local d
-  for d in "$RW_TMP"/run*(N/); do rw_suite_cleanup "$d"; done
+  for d in "$RW_TMP"/run*(N/); do profile_suite_cleanup "$d"; done
   rm -rf "$RW_TMP"
 }
 
@@ -275,33 +340,36 @@ con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit()
       log "run $r/$RUNS: $1"
       "$ROOT/scripts/with-gui-lock.sh" "$0" --inner-one "$1" "$WORK/run$r-$2" "$profile" "$3"; lrc=$?
       (( lrc > RC )) && RC=$lrc
+      (( lrc >= 4 )) && { log "launch stopped; skipping remaining workload"; break; }
       [[ "$2" == seed && ! -s "$WORK/run$r-seed/results.json" ]] && { log "seed failed (rc $lrc) — skipping run $r"; break; }
     done
     if [[ -n "$RW_PROFILE" ]]; then
       # Privacy gate: no title / URL / host of the copy may appear in this run's outputs (counts printed, never strings).
       outs=("$WORK"/run$r-*(N/))
       lcrc=0
-      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" "$profile/Dew.sqlite" "${outs[@]}"; lcrc=$?; }
+      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$RW_PROFILE/Dew.sqlite" "${outs[@]}"; lcrc=$?; }
       if (( lcrc )); then
         log "run $r: privacy gate failed (rc $lcrc) — discarding this run's outputs"
         rm -rf "$WORK"/run$r-*(N/); RC=4
       fi
-      rw_suite_cleanup "$profile"
+      profile_suite_cleanup "$profile"
     fi
+    profile_suite_cleanup "$profile"
     rm -rf "$profile"
+    (( RC >= 4 )) && break
   done
   rw_cleanup_all
   PAUSED_COUNT="$(awk '{s+=$1} END {print s+0}' "$WORK/paused-count" 2>/dev/null || echo 0)"
   OUT="$ROOT/artifacts/perf/$KIND-$TS"
   RW_NOTE="${RW_PROFILE_DATA_NOTE:-not used}"
-  [[ -n "$RW_PROFILE" ]] && RW_NOTE="a real profile: a private copy per run (deleted afterwards); counts, sizes and timings only"
+  [[ -n "$RW_PROFILE" ]] && RW_NOTE="complete closed real profile copied per run, including Chromium cookies, extensions, site data and preferences (deleted afterwards); counts, sizes and timings only"
   if [[ -n "$CUSTOM_STEPS" ]]; then
     mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
     log "custom steps: no report; run directories in $OUT.runs (launch rc $RC)"
     rm -rf "$WORK"
     exit $RC
   fi
-  node "$ROOT/Tests/E2E/tools/realworld-report.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
+  node "$ROOT/Tests/E2E/tools/realworld-report.mjs" --work "$WORK" --out "$OUT" --runs "$RUNS" --config "$CONFIG" --load "$LOAD" \
     --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)" \
     --profile-data "$RW_NOTE" \
     --phases "${(j:,:)PHASES}" ${RW_PROFILE:+--profile-mode} $( (( FUNCTIONAL )) && echo --functional )
@@ -309,7 +377,7 @@ con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit()
   mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
   log "results: $OUT.json / $OUT.md (launch rc $RC, report rc $ARC)"
   rm -rf "$WORK"
-  (( RC > 1 )) && exit $RC
+  (( RC != 0 )) && exit $RC
   exit $ARC
 fi
 log "measuring: $RUNS run(s), $CONFIG, $( (( MOCK )) && echo mock || echo default) engine, fixtures $FX_URL, load $LOAD"
@@ -318,12 +386,12 @@ PAUSED_COUNT="$(cat "$WORK/paused-count" 2>/dev/null || echo 0)"
 
 # ---- aggregate ----
 OUT="$ROOT/artifacts/perf/$TS"
-node "$ROOT/Tests/E2E/tools/perf-aggregate.mjs" --work "$WORK" --out "$OUT" --config "$CONFIG" --load "$LOAD" \
+node "$ROOT/Tests/E2E/tools/perf-aggregate.mjs" --work "$WORK" --out "$OUT" --runs "$RUNS" --config "$CONFIG" --load "$LOAD" \
   --paused "$PAUSED_COUNT" --other-apps "$OTHER_APPS" --git "$(git -C "$ROOT" rev-parse --short HEAD)"
 ARC=$?
 mkdir -p "$OUT.runs" && rsync -a --exclude '*.png' "$WORK/" "$OUT.runs/" 2>/dev/null
 cp "$OUT.json" "$ROOT/artifacts/perf/latest.json" 2>/dev/null; cp "$OUT.md" "$ROOT/artifacts/perf/latest.md" 2>/dev/null
 log "results: $OUT.json / $OUT.md (launch rc $RC, aggregate rc $ARC)"
 rm -rf "$WORK"
-(( RC > 1 )) && exit $RC
+(( RC != 0 )) && exit $RC
 exit $ARC

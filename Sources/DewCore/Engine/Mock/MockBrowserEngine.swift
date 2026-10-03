@@ -175,6 +175,7 @@ public final class MockBrowserHandle: BrowserHandle {
 
   private func startLoad(_ url: URL) {
     loadTask?.cancel()
+    delegate?.browserDidStartMainDocument(self)
     state.isLoading = true
     state.progress = 0.1
     state.lastError = nil

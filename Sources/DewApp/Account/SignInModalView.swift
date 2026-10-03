@@ -1,4 +1,6 @@
 import AppKit
+import Observation
+import WebKit
 import DewCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,6 +10,25 @@ import UniformTypeIdentifiers
 /// the email may open in another browser), or "How should we call you?" for a new account. The link also works dropped
 /// on the modal or opened in any page.
 struct SignInModalView: View {
+  /// Full-window welcome sign-in; the existing account modal shares the transport and link handling.
+  var welcomeWindow = false
+  var startedLoggedIn = false
+  @State private var welcomeMode: WelcomeMode = .welcome
+  @State private var openEmailFields = false
+  @State private var completedTypingAnimation = false
+  @State private var startTyping = false
+  @State private var messageSize: CGSize = .zero
+  private enum WelcomeMode {
+    case welcome, signingUp, loggingIn
+    var actionText: String { self == .signingUp ? "Sign up" : "Continue" }
+  }
+  init(welcomeWindow: Bool = false, startedLoggedIn: Bool = false) {
+    self.welcomeWindow = welcomeWindow
+    self.startedLoggedIn = startedLoggedIn
+    _completedTypingAnimation = State(initialValue: startedLoggedIn)
+    _startTyping = State(initialValue: startedLoggedIn)
+  }
+
   @Environment(\.commandEnvironment) private var env
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -25,6 +46,25 @@ struct SignInModalView: View {
   private var account: DewAccount? { backend?.account }
 
   var body: some View {
+    Group {
+      if welcomeWindow {
+        originalWelcomeWindow
+      } else {
+        modalBody
+      }
+    }
+    .onDrop(of: [.url, .plainText], isTargeted: nil) { items in handleDrop(items) }
+    .onAppear {
+      if case .failed = account?.signInStep { account?.resetSignIn() }
+    }
+    .onDisappear {
+      providers.cancel()
+      if case .failed = account?.signInStep { account?.resetSignIn() }
+      if case .confirmLink = account?.signInStep { account?.resetSignIn() }
+    }
+  }
+
+  private var modalBody: some View {
     VStack(spacing: 0) {
       if let account {
         content(account)
@@ -35,16 +75,6 @@ struct SignInModalView: View {
     .frame(width: 432)
     .background(theme.background)
     .panelOverlay(showOverlay: true, cornerRadius: 18)
-    .onDrop(of: [.url, .plainText], isTargeted: nil) { items in handleDrop(items) }
-    .onAppear {
-      // A failure from an earlier attempt (e.g. a stale link opened in a page) isn't this attempt's.
-      if case .failed = account?.signInStep { account?.resetSignIn() }
-    }
-    .onDisappear {
-      providers.cancel()
-      if case .failed = account?.signInStep { account?.resetSignIn() }
-      if case .confirmLink = account?.signInStep { account?.resetSignIn() }
-    }
     .e2eFrame("signin.modal")
   }
 
@@ -59,10 +89,152 @@ struct SignInModalView: View {
     }
   }
 
+  // MARK: Full-window sign-in
+  // The sign-in view, not the onboarding glass panel. Keep its logo, 55 pt typing
+  // treatment, 250 pt stacked actions, provider order, deferred email fields, embedded Apple page and footer.
+
+  private var originalWelcomeWindow: some View {
+    GeometryReader { geometry in
+      ZStack(alignment: completedTypingAnimation ? .center : .leading) {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .fill(Color.staticBackground)
+          .frame(maxWidth: completedTypingAnimation ? .infinity : messageSize.width + (messageSize.width < 10 ? 80 : 60),
+                 maxHeight: completedTypingAnimation ? .infinity : messageSize.height + 35)
+          .padding(.leading, completedTypingAnimation ? 0 : max(0, (geometry.size.width - 435) / 2))
+          .padding(.bottom, completedTypingAnimation ? 0 : 120)
+          .opacity(startTyping ? 1 : 0)
+        VStack(spacing: 0) {
+          Spacer(minLength: 10)
+          if let account {
+            switch account.signInStep {
+            case .waitingForCode(let email): waiting(account, email: email).frame(width: 432)
+            case .confirmLink(let email, _): confirmLink(account, email: email).frame(width: 432)
+            case .askForName: askForName(account).frame(width: 360)
+            default: originalWelcomeActions(account)
+            }
+          }
+          Spacer(minLength: 10)
+          Button { NSWorkspace.shared.open(DewURLs.privacyPolicy) } label: {
+            (Text("© Computer Agent Labs, Inc. 2024 – ") + Text("Privacy Policy").underline())
+              .foregroundColor(.secondary.opacity(0.5)).font(.caption)
+          }
+          .buttonStyle(.borderless)
+          .padding(.bottom, 10)
+          .opacity(completedTypingAnimation ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity)
+      }
+      .frame(width: geometry.size.width, height: geometry.size.height)
+    }
+    .background(Color.staticBackground.opacity(completedTypingAnimation ? 1 : 0))
+    .animationWrapper(.easeInOut(duration: 1), value: completedTypingAnimation)
+    .animationWrapper(.easeInOut(duration: 0.1), value: welcomeMode)
+    .overlay {
+      if completedTypingAnimation { Color.clear.e2eFrame("signin.welcomeReady").allowsHitTesting(false) }
+    }
+    .e2eFrame("signin.welcomeWindow")
+  }
+
+  private func originalWelcomeActions(_ account: DewAccount) -> some View {
+    let working = account.signInStep == .working || providers.isWorking
+    let showingWebView = providers.appleWebView != nil
+    let validEmail = DewAccount.isValidEmail(email.trimmingCharacters(in: .whitespacesAndNewlines))
+    let validName = welcomeMode != .signingUp || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return VStack(spacing: 20) {
+      HStack(spacing: 6) {
+        DewImage.logoIcon.resizable().scaledToFit().frame(width: 39)
+        DewImage.symbol(.dewWatermarkFill).resizable().scaledToFit().frame(height: 26)
+        if showingWebView { Spacer() }
+      }
+      .foregroundColor(.primary)
+      .opacity(completedTypingAnimation ? 1 : 0)
+      .frame(width: 500)
+
+      if !showingWebView {
+        WelcomeToAppTypingView(completed: $completedTypingAnimation, welcomeMessageSize: $messageSize,
+                               startTyping: $startTyping, fullWelcomeMessage: "welcome home")
+          .padding(.trailing, 7)
+          .padding(.bottom, 25)
+      }
+
+      VStack(spacing: 10) {
+        if welcomeMode == .welcome {
+          Button { welcomeMode = .signingUp } label: { Text("I'm new!").frame(maxWidth: .infinity) }
+            .buttonStyle(WelcomeSignInButtonStyle(.signup)).e2eFrame("signin.new")
+          Button { welcomeMode = .loggingIn } label: { Text("Login").frame(maxWidth: .infinity) }
+            .buttonStyle(WelcomeSignInButtonStyle(.login)).e2eFrame("signin.login")
+        } else {
+          if let webView = providers.appleWebView {
+            WelcomeAppleWebView(webView: webView)
+              .frame(width: 500, height: 600)
+              .smoothCornerRadius(8)
+              .e2eFrame("signin.appleEmbedded")
+          } else {
+            Button { signInWithGoogle(account) } label: {
+              HStack {
+                Image("google").resizable().scaledToFit().frame(width: 13, height: 13)
+                Text("\(welcomeMode.actionText) with Google")
+              }.frame(maxWidth: .infinity)
+            }
+            .buttonStyle(WelcomeSignInButtonStyle(.google)).disabled(working).e2eFrame("signin.google")
+            Button { signInWithApple(account) } label: {
+              HStack {
+                Image(systemName: "applelogo").font(.system(size: 14)).frame(width: 13)
+                Text("\(welcomeMode.actionText) with Apple")
+              }.frame(maxWidth: .infinity)
+            }
+            .buttonStyle(WelcomeSignInButtonStyle(.apple)).disabled(working).e2eFrame("signin.apple")
+          }
+          HStack {
+            Rectangle().fill(Color.secondary.opacity(0.2)).frame(maxWidth: .infinity, maxHeight: 1)
+            Text("or").font(.callout).foregroundColor(.secondary)
+            Rectangle().fill(Color.secondary.opacity(0.2)).frame(maxWidth: .infinity, maxHeight: 1)
+          }.opacity(0.5)
+          if openEmailFields {
+            if welcomeMode == .signingUp {
+              TextField("Name", text: $name).contentSpaciousTextField(inModal: true)
+                .focused($focusedField, equals: .name).disabled(working).e2eFrame("signin.signupName")
+            }
+            TextField("Email", text: $email).contentSpaciousTextField(inModal: true)
+              .focused($focusedField, equals: .email).onSubmit { continueWithEmail(account) }
+              .disabled(working).e2eFrame("signin.email")
+          }
+          status(account)
+          Button {
+            guard openEmailFields && validEmail else {
+              openEmailFields = true
+              focusedField = welcomeMode == .signingUp ? .name : .email
+              return
+            }
+            continueWithEmail(account)
+          } label: {
+            HStack {
+              Image(systemName: "envelope.fill").font(.system(size: 14)).frame(width: 13)
+              Text("\(welcomeMode.actionText) with email")
+            }.frame(maxWidth: .infinity)
+          }
+          .buttonStyle(WelcomeSignInButtonStyle(.email(disabled: !(validEmail && validName))))
+          .disabled(working).e2eFrame("signin.continueEmail")
+          Button("← Back") {
+            providers.cancel()
+            account.resetSignIn()
+            if !showingWebView { welcomeMode = .welcome }
+            name = ""; email = ""; openEmailFields = false
+          }
+          .buttonStyle(.basic).opacity(0.51).disabled(account.signInStep == .working)
+          .e2eFrame("signin.back")
+        }
+      }
+      .frame(width: 250)
+      .opacity(completedTypingAnimation ? 1 : 0)
+    }
+    .onAppear { focusedField = .code }
+  }
+
   // MARK: Welcome
 
   private func welcome(_ account: DewAccount) -> some View {
-    let working = account.signInStep == .working
+    let working = account.signInStep == .working || providers.isWorking
     return VStack(spacing: 16) {
       VStack(spacing: 10) {
         Image(decorative: "dew_mark", bundle: Bundle(for: Palette.self)).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit)
@@ -119,6 +291,12 @@ struct SignInModalView: View {
 
   @ViewBuilder
   private func status(_ account: DewAccount) -> some View {
+    if providers.isWorking && providers.appleWebView == nil {
+      HStack {
+        LoadingEllipsisText(text: "Loading").font(.callout)
+        Button("Cancel") { providers.cancel() }.buttonStyle(.basic)
+      }
+    }
     switch account.signInStep {
     case .working:
       LoadingEllipsisText(text: "Loading").font(.callout)
@@ -171,9 +349,13 @@ struct SignInModalView: View {
           .keyboardShortcut(.cancelAction)
           .e2eFrame("signin.back")
       }
-      .buttonStyle(.plain)
-      .font(.callout)
-      .foregroundColor(.secondary)
+      .padding(.top, 6)
+      Button("Go back") {
+        account.resetSignIn()
+        if welcomeWindow { welcomeMode = .welcome; openEmailFields = false }
+      }
+        .buttonStyle(ActionButtonStyle(.cancelAction))
+        .keyboardShortcut(.cancelAction)
     }
     .padding(30)
     .onAppear { focusedField = .code }
@@ -250,7 +432,10 @@ struct SignInModalView: View {
         .buttonStyle(ActionButtonStyle(.mainAction))
         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         .e2eFrame("signin.nameSubmit")
-      Button("Go back") { account.resetSignIn() }
+      Button("Go back") {
+        account.resetSignIn()
+        if welcomeWindow { welcomeMode = .welcome; openEmailFields = false }
+      }
         .buttonStyle(ActionButtonStyle(.cancelAction))
         .e2eFrame("signin.skipName")
     }
@@ -276,7 +461,9 @@ struct SignInModalView: View {
 
   private func continueWithEmail(_ account: DewAccount) {
     let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard DewAccount.isValidEmail(trimmed), account.signInStep != .working else { return }
+    guard DewAccount.isValidEmail(trimmed), account.signInStep != .working, !providers.isWorking else { return }
+    let signUpName = welcomeWindow && welcomeMode == .signingUp ? name.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    guard signUpName != "" else { return }
     Task { await account.signIn(email: trimmed.lowercased()) }
   }
 
@@ -335,7 +522,7 @@ struct SignInModalView: View {
 
   private func signInWithApple(_ account: DewAccount) {
     guard let backend else { return }
-    providers.apple(config: backend.config, over: NSApp.keyWindow) { result in
+    providers.apple(config: backend.config, over: NSApp.keyWindow, embedded: welcomeWindow) { result in
       switch result {
       case .success(let identity):
         Task {
@@ -382,26 +569,34 @@ struct SignInModalView: View {
 
 /// Keeps the Apple window / Google session alive while the modal shows.
 @MainActor
+@Observable
 final class SignInProviders {
+  private(set) var isWorking = false
+  private(set) var appleWebView: WKWebView?
   private var appleWindow: AppleSignInWindow?
   private var googleSession: GoogleSignInSession?
 
-  func apple(config: DewBackendConfig, over window: NSWindow?,
+  func apple(config: DewBackendConfig, over window: NSWindow?, embedded: Bool = false,
              completion: @escaping @MainActor (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
-    appleWindow?.cancel()
+    guard !isWorking else { return }
+    isWorking = true
     let flow = AppleSignInWindow(config: config)
     appleWindow = flow
-    flow.start(over: window) { [weak self] result in
+    flow.start(over: window, embedded: embedded) { [weak self] result in
       self?.appleWindow = nil
+      self?.appleWebView = nil
+      self?.isWorking = false
       completion(result)
     }
+    if embedded { appleWebView = flow.embeddedWebView }
   }
 
   func google(config: DewBackendConfig, over window: NSWindow?) async throws -> String {
-    googleSession?.cancel()
+    guard !isWorking else { throw DewAPIError.invalidInput("A sign-in is already in progress.") }
+    isWorking = true
     let session = GoogleSignInSession(config: config)
     googleSession = session
-    defer { googleSession = nil }
+    defer { googleSession = nil; isWorking = false }
     return try await session.start(over: window)
   }
 

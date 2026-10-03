@@ -25,13 +25,22 @@
     const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
     document.getElementById('local').srcObject = stream;
     const pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
-    pc1.onicecandidate = e => e.candidate && pc2.addIceCandidate(e.candidate);
-    pc2.onicecandidate = e => e.candidate && pc1.addIceCandidate(e.candidate);
+    const pending1 = [], pending2 = [], iceErrors = [];
+    function relay(peer, pending, candidate) {
+      if (!candidate) return;
+      if (!peer.remoteDescription) { pending.push(candidate); return; }
+      peer.addIceCandidate(candidate).catch(e => iceErrors.push(e.name));
+    }
+    pc1.onicecandidate = e => relay(pc2, pending2, e.candidate);
+    pc2.onicecandidate = e => relay(pc1, pending1, e.candidate);
     const remote = document.getElementById('remote');
     pc2.ontrack = e => { remote.srcObject = e.streams[0]; };
     stream.getTracks().forEach(t => pc1.addTrack(t, stream));
     const offer = await pc1.createOffer(); await pc1.setLocalDescription(offer); await pc2.setRemoteDescription(offer);
+    for (const candidate of pending2.splice(0)) await pc2.addIceCandidate(candidate);
     const answer = await pc2.createAnswer(); await pc2.setLocalDescription(answer); await pc1.setRemoteDescription(answer);
+    for (const candidate of pending1.splice(0)) await pc1.addIceCandidate(candidate);
+    window.loopbackICEErrors = iceErrors;
     window.pcs = [pc1, pc2];
     for (let i = 0; i < 100; i++) {
       await new Promise(r => setTimeout(r, 100));

@@ -11,7 +11,39 @@ extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
 
-    s.test("preferences: Advanced switches take effect (Preview URL shows the link pill, Always show top bar, notifications Never / Current workspace)",
+    s.test("suspension: a typed form survives blur and a background suspension pass while an eligible control unloads",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let enabled = app.preferences.enableAutomaticPageSuspension
+      app.preferences.enableAutomaticPageSuspension = true
+      defer { app.preferences.enableAutomaticPageSuspension = enabled }
+      let tree = try await ctx.workspace(d, "Suspension", tree: [("form", []), ("control", []), ("visible", [])],
+                                         urls: [try ctx.fixture("/keyboard/typing.html"), try ctx.fixture("/tab"), try ctx.fixture("/tab")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: tree.ws) }
+      try await ctx.clickRow(d, w, tree["form"])
+      let form = try await ctx.readyBrowser(d, w, tree["form"], fixtureReady: false)
+      try await ctx.waitForJS(form, "!!document.querySelector('#plain')", timeout: 10)
+      _ = try await form.evaluateJavaScript("window.__suspensionToken = 'same-document'")
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: form), in: w)
+      try await ctx.waitUntil("editable focus reached the native engine", timeout: 3) { form.state.isEditableFocused }
+      await E2EInput.type("unsaved draft", in: w)
+      try await ctx.waitForJS(form, "document.querySelector('#plain').value === 'unsaved draft'", timeout: 3)
+      try await ctx.clickRow(d, w, tree["control"])
+      _ = try await ctx.readyBrowser(d, w, tree["control"])
+      try await ctx.clickRow(d, w, tree["visible"])
+      _ = try await ctx.readyBrowser(d, w, tree["visible"])
+      for id in [tree["form"], tree["control"]] {
+        try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "background page").lastAccessed = Date(timeIntervalSince1970: 1)
+      }
+      app.runtime.runSuspensionPass()
+      ctx.expect(d.e2eBrowser(tabID: tree["form"]) === form, "the typed page retains its exact browser")
+      ctx.expect(d.e2eBrowser(tabID: tree["control"]) == nil, "the independent eligible page really unloaded")
+      try await ctx.clickRow(d, w, tree["form"])
+      try await ctx.waitForJS(form, "window.__suspensionToken === 'same-document' && document.querySelector('#plain').value === 'unsaved draft'", timeout: 3)
+    }
+
+    s.test("settings: switches take effect (link address on hover shows the pill, always show the top bar, notifications Never / Current workspace)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

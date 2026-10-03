@@ -274,6 +274,7 @@ struct SidebarTextField: NSViewRepresentable {
     let field = SidebarNSTextField(fieldFont: font, autoFocus: autoFocus, accent: accent)
     field.focusOnDemand = focusOnDemand && !autoFocus
     field.drawsBackground = false
+    field.backgroundColor = .clear
     field.isBezeled = false
     field.isBordered = false
     field.focusRingType = .none
@@ -307,6 +308,10 @@ struct SidebarTextField: NSViewRepresentable {
   final class Coordinator: NSObject, NSTextFieldDelegate {
     var parent: SidebarTextField
     init(parent: SidebarTextField) { self.parent = parent }
+
+    func controlTextDidBeginEditing(_ notification: Notification) {
+      (notification.object as? SidebarNSTextField)?.configureEditor()
+    }
 
     func controlTextDidChange(_ notification: Notification) {
       guard let field = notification.object as? NSTextField else { return }
@@ -365,11 +370,19 @@ final class SidebarNSTextField: NSTextField {
 
   override func becomeFirstResponder() -> Bool {
     let result = super.becomeFirstResponder()
+    configureEditor()
+    return result
+  }
+
+  func configureEditor() {
     if let editor = currentEditor() as? NSTextView {
+      // AppKit reuses the window's field editor. Its background must stay transparent too, including when focus
+      // arrives by clicking rather than by the rename command; otherwise it paints a dark rectangle over the row.
+      editor.drawsBackground = false
+      editor.backgroundColor = .clear
       editor.insertionPointColor = accent
       editor.selectedTextAttributes[.backgroundColor] = accent.withAlphaComponent(0.3)
     }
-    return result
   }
 
   override func viewDidMoveToWindow() {
@@ -423,19 +436,5 @@ extension WorkspaceIcon {
   var isIconLike: Bool {
     if case .symbolOrEmoji = self { return true }
     return false
-  }
-}
-
-// MARK: - Window appearance for floating panels
-
-/// Applies the palette's colour scheme to the hosting window (drag preview panel lives outside the main window).
-struct WindowAppearanceSetter: NSViewRepresentable {
-  let scheme: ColorScheme?
-  func makeNSView(context: Context) -> NSView { NSView() }
-  func updateNSView(_ view: NSView, context: Context) {
-    let appearance: NSAppearance? = scheme.map { $0 == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua) } ?? nil
-    DispatchQueue.main.async { [weak view] in
-      MainActor.assumeIsolated { view?.window?.appearance = appearance }
-    }
   }
 }

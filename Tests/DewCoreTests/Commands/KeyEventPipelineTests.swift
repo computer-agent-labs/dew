@@ -36,6 +36,25 @@ final class KeyEventPipelineTests: XCTestCase {
     terminated = 0
   }
 
+  func testWelcomeGateLeavesTypingToAppKitAndBlocksBrowserCommands() {
+    env.allowsBrowserCommands = { false }
+    let snapshot = KeyboardFocusSnapshot(window: .main, responder: .window)
+    for character: Character in [" ", "d", "w", "k"] {
+      XCTAssertEqual(pipeline.handleKeyDown(down(character), snapshot: snapshot), .passThrough)
+      XCTAssertEqual(pipeline.handleKeyUp(up(character), snapshot: snapshot), .passThrough)
+    }
+    XCTAssertEqual(pipeline.handleKeyDown(down("v", .command), snapshot: snapshot), .passThrough,
+                   "AppKit still receives paste in the welcome fields")
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("k", .command), snapshot: snapshot))
+    env.run(.newPage)
+    env.performMenuCommand(.lazySearchCommands, keyEvent: nil)
+    XCTAssertNil(env.lastExecutedCommandID)
+    XCTAssertNil(env.modals.modal)
+    env.allowsBrowserCommands = { true }
+    env.run(.newPage)
+    XCTAssertEqual(env.lastExecutedCommandID, .newPage)
+  }
+
   // MARK: Synthetic events
 
   /// Real `NSEvent`s (as the local monitor receives them), converted with `KeyEvent(_:)`.
@@ -322,6 +341,16 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(terminated, 0)
     XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
     XCTAssertEqual(terminated, 1, "second ⌘Q while the modal shows quits")
+  }
+
+  func testCommandQSecondPressQuitsWhenTransitionDropsFirstKeyUp() {
+    XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
+    XCTAssertEqual(terminated, 0)
+    XCTAssertEqual(pipeline.handleKeyDown(down("q", .command, repeat: true), snapshot: page), .consume)
+    XCTAssertEqual(terminated, 0, "key auto-repeat must not confirm quit")
+    // No key-up reaches us during the transition, but the next hardware press is not an auto-repeat.
+    XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
+    XCTAssertEqual(terminated, 1, "a second deliberate press confirms quit despite the missing key-up")
   }
 
   func testCommandQTapThenWaitDismisses() async throws {

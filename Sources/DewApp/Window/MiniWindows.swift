@@ -14,6 +14,7 @@ final class MiniWindowRegistry {
   var tabs: [BrowserTab] { controllers.values.compactMap(\.tab) }
 
   func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false) {
+    guard !app.requiresSignIn else { return }
     if let existing = controllers[tab.id] {
       existing.window?.makeKeyAndOrderFront(nil)
       return

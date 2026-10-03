@@ -131,7 +131,10 @@ final class PreferencesRenderTests: XCTestCase {
 
   /// Calls `body` (row by row, left to right) for every pixel within 10 / 255 of `color` in sRGB, read from the bytes.
   private static func forEachPixel(in rep: NSBitmapImageRep, of color: NSColor, _ body: (_ x: Int, _ y: Int) -> Void) {
-    guard let target = color.usingColorSpace(.sRGB), let srgb = rep.converting(to: .sRGB, renderingIntent: .default),
+    // Match the explicit light appearance used by these pixel assertions, even when the Mac is in dark mode.
+    var resolved: NSColor?
+    NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.sRGB) }
+    guard let target = resolved, let srgb = rep.converting(to: .sRGB, renderingIntent: .default),
           srgb.bitsPerSample == 8, let data = srgb.bitmapData else { return XCTFail("no 8-bit sRGB pixels") }
     let goal = [target.redComponent, target.greenComponent, target.blueComponent].map { Int(($0 * 255).rounded()) }
     let bytesPerPixel = srgb.bitsPerPixel / 8

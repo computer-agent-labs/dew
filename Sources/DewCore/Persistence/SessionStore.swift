@@ -224,7 +224,7 @@ public final class SessionStore {
                  originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString,
                  originParentTabId: tab.appletOrigin?.parentTabID?.uuidString,
                  originPreviousSiblingId: tab.appletOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
-                 lockedURL: tab.lockedURL?.absoluteString)
+                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON)
   }
 
   static func record(for ws: Workspace) -> WorkspaceRecord {
@@ -241,7 +241,8 @@ public final class SessionStore {
               url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
               faviconURL: tab.faviconURL?.absoluteString, displayInSideView: tab.displayInSideView,
               locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
-              lastAccessed: tab.lastAccessed, createdAt: tab.createdAt)
+              lastAccessed: tab.lastAccessed, createdAt: tab.createdAt,
+              dewAgentReport: ws.isPrivate ? nil : tab.liveState.savedReportJSON)
   }
 
   static func record(for p: PagePreference) -> SiteRecord {
@@ -299,6 +300,14 @@ public final class SessionStore {
     }
   }
 
+  /// A page's saved report: shown when this build has Dew Agent (`restorePageReport`), else kept as it was saved
+  /// (`TabLiveState.keptReportJSON`) and written back, never dropped. A build without it keeps the report while its page
+  /// moves on, so a summary of another address goes here, as it would have on the move (`PageReport.isAbout`).
+  static func restoreReport(_ json: String, on tab: BrowserTab) {
+    guard let report = DewExtras.core?.restorePageReport(json) else { tab.liveState.keptReportJSON = json; return }
+    if tab.url.map(report.isAbout) ?? true { tab.liveState.pageReport = report }
+  }
+
   /// Rebuilds the graph from the database (session restore). Repairs tree invariants (depth ≤ 1,
   /// children contiguous after their parent, same area as the parent).
   public static func loadLibrary(from database: AppDatabase) throws -> BrowserLibrary {
@@ -339,6 +348,7 @@ public final class SessionStore {
           tab.lockedURL = tr.lockedURL.flatMap(URL.init(string:))
           tab.collapseChildren = tr.collapseChildren
           tab.lastAccessed = tr.lastAccessed
+          if !ws.isPrivate, let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
           tab.sortKey = tr.sortKey
           byID[tr.id] = tab
           tabs.append(tab)
@@ -417,6 +427,7 @@ public final class SessionStore {
     tab.lastAccessed = r.lastAccessed
     tab.locked = r.locked
     tab.lockedURL = r.lockedURL.flatMap(URL.init(string:))
+    if let report = r.dewAgentReport { Self.restoreReport(report, on: tab) }
     tab.sortKey = r.sortKey
     if let workspace = r.originWorkspaceId.flatMap(UUID.init(uuidString:)) {
       tab.appletOrigin = AppletOrigin(workspaceID: workspace, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),

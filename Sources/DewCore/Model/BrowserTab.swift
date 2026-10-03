@@ -60,6 +60,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     self.title = title
     self.createdAt = createdAt
     self.liveState = TabLiveState()
+    self.liveState.onReportChange = { [weak self] in self?.touch() }
   }
 
   // MARK: Identity
@@ -83,7 +84,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var isNewPage: Bool { urlString.hasPrefix(BrowserTab.newPageURLPrefix) }
   /// A New Page with nothing on it: a Look it up report an earlier build
   /// saved, and its sources (children), make it a page to keep.
-  public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && !children.contains { !$0.liveState.pendingDeletion } }
+  public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && liveState.keptReportJSON == nil && !children.contains { !$0.liveState.pendingDeletion } }
   public var isPrimary: Bool { workspace?.primaryTab === self }
   public var isSecondary: Bool { workspace?.secondaryTab === self }
   /// Not while an applet is shown in its (current) workspace's main pane: the main page is then only pseudo-active.

@@ -6,19 +6,27 @@
 set -u
 setopt nullglob
 ROOT="${0:A:h:h:h:h}"
+# Retain ownership through crash/process checks and profile cleanup. Otherwise the next launch of the same signed
+# bundle can be mistaken for surviving processes from this run.
+if [[ "${1:-}" != "--locked" ]]; then
+  exec "$ROOT/scripts/with-gui-lock.sh" "$0" --locked "$@"
+fi
+shift
 SUITE="${1:-smoke}"
 OUT="${2:-/tmp/dew-engine-selftest-$SUITE}"
 (( $# >= 2 )) && shift 2 || shift $#
 mkdir -p "$OUT"
-rm -f "$OUT"/engine-selftest-*.json "$OUT"/intentional-renderer-crashes.txt
+python3 "$ROOT/Tests/E2E/tools/build-manifest.py" "${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}" "$ROOT" "$OUT/build-identity.json" || exit 2
+rm -f "$OUT"/engine-selftest-*.json "$OUT"/intentional-renderer-crashes.txt "$OUT/killed" "$OUT/shutdown-forced"
 DATA="/tmp/dew-engine-data-$SUITE-$$"
-# The lock owner line must stay single-line: invoke the inner script with plain arguments.
-"$ROOT/scripts/with-gui-lock.sh" "$ROOT/Tests/Fixtures/engine/selftest-inner.sh" "$SUITE" "$OUT" "$DATA" "$@"
+"$ROOT/Tests/Fixtures/engine/selftest-inner.sh" "$SUITE" "$OUT" "$DATA" "$@"
+rc=$?
 cp "$DATA/Chromium/dew-engine.log" "$OUT/dew-engine.log" 2>/dev/null
 cp "$DATA/Chromium/chromium.log" "$OUT/chromium.log" 2>/dev/null
 # Crash reports written for this app process (or its helpers) — quitting must not crash.
 sleep 4
-python3 "$ROOT/Tests/Fixtures/engine/check-crash-reports.py" "$OUT"
+python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}" "$OUT/process-drain.json" || rc=1
+python3 "$ROOT/Tests/Fixtures/engine/check-crash-reports.py" "$OUT" || rc=1
 for f in "$OUT"/engine-selftest-*.json; do
   python3 - "$f" <<'PY'
 import json,sys
@@ -28,3 +36,24 @@ for c in d['checks']:
   if c['status']!='pass': print('  %s %s/%s: %s'%(c['status'].upper(),c['suite'],c['name'],c['detail'][:400]))
 PY
 done
+
+python3 - "$OUT" <<'PY_CHECK'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+reports = list(out.glob('engine-selftest-*.json'))
+failed = not reports or (out / 'killed').exists() or (out / 'shutdown-forced').exists()
+blocked = False
+for report in reports:
+    d = json.loads(report.read_text())
+    failed |= bool(d['fail'])
+    blocked |= bool(d['envBlocked'])
+log = out / 'dew-engine.log'
+log_text = log.read_text(errors='replace') if log.exists() else ''
+failed |= 'shutdown complete:' not in log_text or 'skipping CefShutdown' in log_text
+sys.exit(1 if failed else 3 if blocked else 0)
+PY_CHECK
+report_rc=$?
+if (( report_rc == 1 )); then rc=1
+elif (( report_rc == 3 && rc == 0 )); then rc=3; fi
+rm -rf "$DATA"
+exit $rc

@@ -409,10 +409,11 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("screen capture request", timeout: 8) { br.probe.mediaRequests.contains { $0.kinds.contains(.screenVideo) } }
         try await ctx.waitForJS(br.handle, "window.__result.pass !== undefined", timeout: 15)
         let r = try await ctx.pageResult(br.handle)
-        if r["gdmError"].string == "NotReadableError" {
-          try ctx.envBlocked("getDisplayMedia was allowed but capture failed with NotReadableError — Screen Recording (TCC) is not granted to this agent")
+        if r["gdmError"].string == "NotReadableError", !CGPreflightScreenCaptureAccess() {
+          try ctx.envBlocked("Screen Recording preflight is denied and getDisplayMedia returned NotReadableError")
         }
-        ctx.expect(r["gdmOk"] == .bool(true), "getDisplayMedia resolved", r["gdmError"].brief())
+        ctx.expect(r["gdmOk"] == .bool(true), "getDisplayMedia resolved",
+                   "\(r["gdmError"].brief()): \(r["gdmErrorMessage"].brief()); screen preflight=\(CGPreflightScreenCaptureAccess())")
         ctx.expect((r["frames"].int ?? 0) >= 5, "frames delivered", r["frames"].brief())
         if r["gdmOk"] == .bool(true) { try await ctx.waitUntil("state.isCapturingScreen", timeout: 5) { br.state.isCapturingScreen } }
       }
@@ -435,14 +436,16 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("media: WebRTC loopback (canvas source) — frames + getStats bytes", requires: web) { ctx in
-        let br = try await ctx.openBrowser(try ctx.fixture("/media/webrtc.html"))
+        // A MediaStream assigned during load can hold Chromium's load event until media flows. Start after the
+        // fixture is ready, so ICE failures reach the existing transport diagnostics instead of a load timeout.
+        let br = try await ctx.openBrowser(try ctx.fixture("/media/webrtc.html", ["auto": "0"]))
+        try await ctx.click("#start", in: br)
         let r = try await ctx.waitForJS(br.handle, "window.__result.pass !== undefined && window.__result", timeout: 25)
         if r["pass"] != .bool(true) {
-          // If not even a data-channel-only loopback connects, ICE over the host's mDNS candidates is
-          // blocked (macOS Local Network permission for this app identity) — ENV, not an engine failure.
+          // A failed independent transport probe blocks media validation without identifying the root cause.
           let dc = try? await ctx.js(br.handle, SelfTestRunner.dataChannelLoopbackJS, timeout: 10)
           if dc != .string("ping") {
-            try ctx.envBlocked("WebRTC: a data-channel-only loopback doesn't connect either (\(dc?.brief() ?? "nil")); macOS Local Network permission for this app identity?")
+            try ctx.envBlocked("WebRTC transport setup unresolved: data-channel-only probe=\(dc?.brief() ?? "nil")")
           }
         }
         ctx.expect(r["pass"] == .bool(true), "media flowed", r["stats"].brief())

@@ -33,7 +33,8 @@ enum E2EPrivacy {
     }
     for ws in library.workspaces + library.archivedWorkspaces {
       add(ws.title)
-      for tab in ws.tabs {
+    }
+    for tab in (library.workspaces + library.archivedWorkspaces).flatMap(\.tabs) + library.allApplets {
         add(tab.title)
         add(tab.overriddenTitle)
         for url in [tab.url, tab.faviconURL].compactMap({ $0 }) {
@@ -44,7 +45,6 @@ enum E2EPrivacy {
           add(url.query())
           add(url.fragment())
         }
-      }
     }
     return out.sorted { $0.count > $1.count }
   }
@@ -74,24 +74,61 @@ enum E2EPrivacy {
 
   private static func isWordCharacter(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
 
+  /// Most result strings cannot contain most profile secrets. Index their first four UTF-16 units once,
+  /// then run the existing longest-first redaction only for prefixes actually present in the text.
+  /// This avoids scanning thousands of URLs for every assertion/log line on every incremental result write.
+  @MainActor
+  struct IndexedScrubber {
+    private var buckets: [[UInt16]: [(rank: Int, secret: String)]] = [:]
+    private var cache: [String: String] = [:]
+
+    init(_ secrets: [String]) {
+      for (rank, secret) in secrets.enumerated() {
+        let units = Array(secret.utf16.prefix(4))
+        // Foundation matching is canonically equivalent for Unicode. Keep those prefixes on the
+        // conservative fallback path rather than assuming their UTF-16 spelling is identical.
+        let prefix = units.allSatisfy { $0 < 128 } ? units : []
+        buckets[prefix, default: []].append((rank, secret))
+      }
+    }
+
+    mutating func scrub(_ text: String) -> String {
+      if let cached = cache[text] { return cached }
+      let units = Array((text + E2EPrivacy.redacted).utf16)
+      var candidates: [(rank: Int, secret: String)] = []
+      var prefixes = Set<[UInt16]>()
+      if units.count >= 4 {
+        for i in 0...(units.count - 4) {
+          let prefix = Array(units[i..<(i + 4)])
+          if prefixes.insert(prefix).inserted, let matches = buckets[prefix] { candidates += matches }
+        }
+      }
+      // Unicode prefixes and shorter direct callers use the original full matching path.
+      for (prefix, matches) in buckets where prefix.count < 4 { candidates += matches }
+      let result = E2EPrivacy.scrub(text, candidates.sorted { $0.rank < $1.rank }.map(\.secret))
+      cache[text] = result
+      return result
+    }
+  }
+
   static func scrub(_ run: E2ERunResult, library: BrowserLibrary?) -> E2ERunResult {
-    let secrets = secrets(from: library)
+    var scrubber = IndexedScrubber(secrets(from: library))
     var run = run
     run.tests = run.tests.map { t in
       var t = t
-      t.reason = t.reason.map { scrub($0, secrets) }
-      t.log = t.log.map { scrub($0, secrets) }
+      t.reason = t.reason.map { scrubber.scrub($0) }
+      t.log = t.log.map { scrubber.scrub($0) }
       t.assertions = t.assertions.map { a in
         var a = a
-        a.description = scrub(a.description, secrets)
-        a.detail = a.detail.map { scrub($0, secrets) }
+        a.description = scrubber.scrub(a.description)
+        a.detail = a.detail.map { scrubber.scrub($0) }
         return a
       }
-      t.steps = t.steps.map { s in var s = s; s.name = scrub(s.name, secrets); return s }
+      t.steps = t.steps.map { s in var s = s; s.name = scrubber.scrub(s.name); return s }
       if var f = t.focusEvidence {
-        f.step = f.step.map { scrub($0, secrets) }
-        f.verdict = scrub(f.verdict, secrets)
-        f.focusLosses = f.focusLosses.map { scrub($0, secrets) }
+        f.step = f.step.map { scrubber.scrub($0) }
+        f.verdict = scrubber.scrub(f.verdict)
+        f.focusLosses = f.focusLosses.map { scrubber.scrub($0) }
         t.focusEvidence = f
       }
       return t

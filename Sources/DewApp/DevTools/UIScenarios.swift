@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import DewCore
 import SwiftUI
 
@@ -23,6 +24,21 @@ enum UIScenarios {
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
+    // Explicit, interactive setup for the signed app identity; never request persistent TCC grants during suites.
+    // Use only after authorizing camera, microphone and screen-recording permissions for testing.
+    if flags["ui-request-media-permissions"] != nil {
+      Task { @MainActor in
+        for kind: AVMediaType in [.audio, .video] {
+          if AVCaptureDevice.authorizationStatus(for: kind) == .notDetermined {
+            _ = await AVCaptureDevice.requestAccess(for: kind)
+          }
+        }
+        if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+        let status = "media permissions: microphone=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) camera=\(AVCaptureDevice.authorizationStatus(for: .video).rawValue) screen=\(CGPreflightScreenCaptureAccess())\n"
+        FileHandle.standardError.write(Data(status.utf8))
+      }
+      return
+    }
     if let out = flags["ui-dump-session"].flatMap({ $0 }) {
       // Session-restore check: dump what was restored (counts + structure), then quit.
       let lib = app.library

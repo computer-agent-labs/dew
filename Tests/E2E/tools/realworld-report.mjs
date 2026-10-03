@@ -10,6 +10,7 @@
 //   --functional         background-mode logic check: marked as such, timings not meaningful
 import fs from 'node:fs';
 import path from 'node:path';
+import {launchProblems, expectedRuns} from './perf-validation.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
@@ -33,13 +34,14 @@ const findFile = (dir, name) => {
 };
 
 const runs = [];
-for (const r of runIds) {
+for (const r of expectedRuns(opt('runs'), runIds)) {
   const run = {run: r, phases: {}, sites: null};
   for (const ph of PHASES) {
     const dir = path.join(work, `run${r}-${ph}`);
     const f = path.join(dir, 'results.json');
     if (!fs.existsSync(f)) { run.phases[ph] = {missing: true, killed: fs.existsSync(path.join(dir, 'killed'))}; continue; }
     run.phases[ph] = JSON.parse(fs.readFileSync(f, 'utf8'));
+    run.phases[ph].launchProblems = launchProblems(run.phases[ph], dir);
   }
   const sitesFile = findFile(path.join(work, `run${r}-web`), 'realworld-sites.json');
   if (sitesFile) run.sites = JSON.parse(fs.readFileSync(sitesFile, 'utf8')).sites;
@@ -58,9 +60,11 @@ for (const run of runs) {
     const res = run.phases[ph];
     if (!res || res.missing) { tests.push({run: run.run, phase: ph, name: '(launch)', status: res?.killed ? 'timeout' : 'missing'}); continue; }
     env0 = env0 || res.environment;
+    if (res.launchProblems.length) tests.push({run: run.run, phase: ph, name: '(launch integrity)', status: 'failed', reason: res.launchProblems.join('; ')});
     for (const t of res.tests || []) {
       tests.push({run: run.run, phase: ph, name: t.name, status: t.status, reason: t.reason || null, ms: Math.round(t.durationMs),
         failed: (t.assertions || []).filter((a) => !a.passed).map((a) => a.description + (a.detail ? ` — ${a.detail}` : '')).slice(0, 5)});
+      if (res.launchProblems.length || t.status !== 'passed') continue;
       for (const m of t.metrics || []) {
         if (!metrics.has(m.name)) metrics.set(m.name, {unit: m.unit, phase: ph, sampled: m.p50 !== undefined && m.p50 !== null, v: [], p95: [], max: []});
         const e = metrics.get(m.name);
@@ -91,7 +95,7 @@ const result = {
   heavyApps: runs[0].sites?.map((s) => ({name: s.name, url: s.url})) ?? [],
   runs: runs.map((r) => ({run: r.run, sites: r.sites, phases: Object.fromEntries(PHASES.map((ph) => {
     const p = r.phases[ph];
-    return [ph, p?.missing ? {missing: true, killed: p.killed} : {complete: p?.complete ?? false, exitCode: p?.exitCode ?? null, summary: p?.summary ?? null, crashReports: p?.crashReports ?? []}];
+    return [ph, p?.missing ? {missing: true, killed: p.killed} : {launchProblems: p?.launchProblems, complete: p?.complete ?? false, exitCode: p?.exitCode ?? null, summary: p?.summary ?? null, crashReports: p?.crashReports ?? []}];
   }))})),
   metrics: summary, tests,
 };
@@ -163,11 +167,11 @@ const fp = [
   [`launch (${PROFILE_MODE ? val('rw.launch.restored_pages') : '1,131'} pages restored), t≈0`, 'rw.launch', 'rw.launch.footprint_mb', 'rw.launch.live_browsers'],
   ['launch +15 s (settled)', 'rw.launch_settled', 'rw.launch_settled.footprint_mb', 'rw.launch_settled.live_browsers'],
   ['after 100 workspace switches', 'rw.after_switching', 'rw.after_switching.footprint_mb', 'rw.live_browsers_after_suspension_pass'],
-  ['heavy: 0 apps', 'rw.heavy.at_0', 'rw.heavy.footprint_mb_0_apps', null],
-  ['heavy: 5 apps live', 'rw.heavy.at_5', 'rw.heavy.footprint_mb_5_apps', 'rw.heavy.live_browsers_5_apps'],
-  ['heavy: 10 apps live', 'rw.heavy.at_10', 'rw.heavy.footprint_mb_10_apps', 'rw.heavy.live_browsers_10_apps'],
-  ['heavy: 20 apps live', 'rw.heavy.at_20', 'rw.heavy.footprint_mb_20_apps', 'rw.heavy.live_browsers_20_apps'],
-  ['heavy: all apps live', 'rw.heavy.at_all', 'rw.heavy.footprint_mb_all_apps', 'rw.heavy.live_before_suspension_pass'],
+  ['heavy: 0 apps', 'rw.heavy.at_0', 'rw.heavy.footprint_mb_0_targets', null],
+  ['heavy: 5 apps live', 'rw.heavy.at_5', 'rw.heavy.footprint_mb_5_targets', 'rw.heavy.live_browsers_5_targets'],
+  ['heavy: 10 apps live', 'rw.heavy.at_10', 'rw.heavy.footprint_mb_10_targets', 'rw.heavy.live_browsers_10_targets'],
+  ['heavy: 20 apps live', 'rw.heavy.at_20', 'rw.heavy.footprint_mb_20_targets', 'rw.heavy.live_browsers_20_targets'],
+  ['after all requested targets', 'rw.heavy.at_all', 'rw.heavy.footprint_mb_all_targets', 'rw.heavy.live_before_suspension_pass'],
   ['heavy: after suspension pass', 'rw.heavy.after_suspension', 'rw.heavy.footprint_mb_after_suspension_pass', 'rw.heavy.live_after_suspension_pass'],
   ['after churn', 'rw.churn.after', 'rw.churn.after.footprint_mb', 'rw.churn.after.live_browsers'],
 ];
@@ -176,16 +180,17 @@ for (const [label, p, total, liveKey] of fp) {
   md.push(`| ${label} | ${val(total)} | ${val(p + '.main_footprint_mb')} | ${val(p + '.gpu_footprint_mb')} | ${val(p + '.renderer_footprint_mb')} (${val(p + '.renderer_processes')}) | ${val(p + '.utility_footprint_mb')} (${val(p + '.utility_processes')}) | ${val(p + '.other_footprint_mb')} | ${liveKey ? val(liveKey) : ''} |`);
 }
 
-md.push('', '## B. Heavy web apps (loaded live, public URLs)', '');
+md.push('', '## B. Public targets (observed surfaces and explicit blocked/unverified outcomes)', '');
 const sites = runs[0].sites || [];
 if (sites.length) {
   md.push(`Run 1 per-site Performance API (ms from navigation start; ${runs.length > 1 ? 'other runs in the JSON' : 'single run'}). "wall" = tab created → engine stopped loading.`, '');
   md.push('| site | status | final host | TTFB | FP | FCP | LCP | DCL | load | wall | DOM nodes | resources | JS heap MB | started |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|');
   for (const s of sites) md.push(`| ${s.name} | ${s.status}${s.perfAPI ? ' (' + s.perfAPI + ')' : ''} | ${s.finalHost ?? ''} | ${s.ttfb ?? ''} | ${s.fp ?? ''} | ${s.fcp ?? ''} | ${s.lcp ?? ''} | ${s.dcl ?? ''} | ${s.load ?? ''} | ${s.wallCreateToLoadedMs ?? ''} | ${s.domNodes ?? ''} | ${s.resources ?? ''} | ${s.jsHeapMB ?? ''} | ${s.initialVisibility ?? ''} |`);
-  md.push('', 'Empty FCP/LCP = the page did not report the entry (e.g. canvas-only first paint); "started" = first `visibility-state` entry.');
-  const fcps = sites.map((s) => s.fcp).filter(Number.isFinite), lcps = sites.map((s) => s.lcp).filter(Number.isFinite);
+  md.push('', 'A structural surface observation does not establish authenticated app functionality or simultaneous live-renderer count. Empty FCP/LCP = the page did not report the entry (e.g. canvas-only first paint); "started" = first `visibility-state` entry.');
+  const verified = runs[0].phases.web?.launchProblems?.length === 0 ? sites.filter(s => s.status === 'public_surface_observed') : [];
+  const fcps = verified.map((s) => s.fcp).filter(Number.isFinite), lcps = verified.map((s) => s.lcp).filter(Number.isFinite);
   const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)] : null; };
-  md.push('', `Across sites: FCP p50 ${round(pct(fcps, 0.5), 0)} / p95 ${round(pct(fcps, 0.95), 0)} ms (n=${fcps.length}); LCP p50 ${round(pct(lcps, 0.5), 0)} / p95 ${round(pct(lcps, 0.95), 0)} ms (n=${lcps.length}); displayed ${val('rw.heavy.sites_displayed')}/${sites.length}, loaded ${val('rw.heavy.sites_loaded')}/${sites.length}.`);
+  md.push('', `Across observed public surfaces only: FCP p50 ${round(pct(fcps, 0.5), 0)} / p95 ${round(pct(fcps, 0.95), 0)} ms (n=${fcps.length}); LCP p50 ${round(pct(lcps, 0.5), 0)} / p95 ${round(pct(lcps, 0.95), 0)} ms (n=${lcps.length}); displayed ${val('rw.heavy.sites_displayed')}/${sites.length}, public surfaces observed ${val('rw.heavy.public_surfaces_observed')}/${sites.length}.`);
 } else md.push(PHASES.includes('web') ? 'No per-site data (the web launch did not complete).' : 'Web launch not run (--scale-only).');
 md.push('', '| Measurement | value (ms unless noted) |', '|---|---:|');
 const cpuKeys = Object.keys(summary).filter((k) => /^rw\.heavy\.cpu_[^.]*_percent$/.test(k));
@@ -195,9 +200,9 @@ const cpuRow = (k) => {
   return `${val(k, 1)}${parts.length ? ` (${parts.join(' / ')})` : ''}`;
 };
 const rows2 = [
-  ['switch between heavy apps: mouse-up → selected p50 / p95', p50p95('rw.heavy.switch_mouseup_to_selected', 1)],
-  ['switch between heavy apps: mouse-up → displayed p50 / p95', p50p95('rw.heavy.switch_mouseup_to_displayed', 1)],
-  ['switch between heavy apps: mouse-up → first page frame p50 / p95', p50p95('rw.heavy.switch_mouseup_to_page_frame', 1)],
+  ['switch between public targets: mouse-up → selected p50 / p95', p50p95('rw.heavy.switch_mouseup_to_selected', 1)],
+  ['switch between public targets: mouse-up → displayed p50 / p95', p50p95('rw.heavy.switch_mouseup_to_displayed', 1)],
+  ['switch between public targets: mouse-up → first page frame p50 / p95', p50p95('rw.heavy.switch_mouseup_to_page_frame', 1)],
   ...['wikipedia-large', 'reddit', 'github-large-pr'].flatMap((n) => [
     [`scroll ${n}: page frame p50 / p95`, p50p95(`rw.heavy.scroll.${n}.frame_ms`, 1)],
     [`scroll ${n}: hitch ratio`, val(`rw.heavy.scroll.${n}.hitch_ratio`, 3)]]),
@@ -223,4 +228,4 @@ for (const [name, s] of Object.entries(summary)) md.push(`| ${name}${s.sampled ?
 md.push('', '`*` sampled: median = median of per-run p50; p95 = max of per-run p95.');
 fs.writeFileSync(out + '.md', md.join('\n') + '\n');
 console.log(md.join('\n'));
-process.exit(tests.some((t) => ['failed', 'error', 'missing', 'timeout'].includes(t.status)) ? 1 : 0);
+process.exit(tests.some((t) => t.status !== 'passed') ? 1 : 0);
