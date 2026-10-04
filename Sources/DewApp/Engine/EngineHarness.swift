@@ -108,7 +108,9 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
       let runner = SelfTestRunner(harness: self, suite: name, output: options.e2eOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()))
       Task { @MainActor in
         await runner.run()
-        NSApp.terminate(nil)
+        // A just-dismissed Chrome sheet can make AppKit ignore terminate before consulting our delegate.
+        // The harness has finished its work: start the same bounded shutdown directly, then terminate after CEF.
+        beginShutdown()
       }
     } else {
       var start = fixtures.map { $0.baseURL.appendingPathComponent("index.html") } ?? URL(string: "about:blank")!
@@ -123,7 +125,12 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
   private var engineShutDown = false
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if engineShutDown { return .terminateNow }
-    if terminating { return .terminateCancel }
+    beginShutdown()
+    return .terminateCancel
+  }
+
+  private func beginShutdown() {
+    guard !terminating else { return }
     terminating = true
     // Keep the normal run loop alive while CEF drains, as the full app does. AppKit's terminateLater loop can
     // prevent the MainActor task from starting after a Chrome sheet has just closed.
@@ -136,9 +143,8 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     Task { @MainActor in
       await engine.shutdown()
       engineShutDown = true
-      sender.terminate(nil)
+      NSApp.terminate(nil)
     }
-    return .terminateCancel
   }
 
   func applicationWillTerminate(_ notification: Notification) {

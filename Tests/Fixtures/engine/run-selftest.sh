@@ -14,6 +14,8 @@ fi
 shift
 SUITE="${1:-smoke}"
 OUT="${2:-/tmp/dew-engine-selftest-$SUITE}"
+# Launch Services does not preserve this shell's working directory for app arguments.
+OUT="${OUT:A}"
 (( $# >= 2 )) && shift 2 || shift $#
 mkdir -p "$OUT"
 python3 "$ROOT/Tests/E2E/tools/build-manifest.py" "${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}" "$ROOT" "$OUT/build-identity.json" || exit 2

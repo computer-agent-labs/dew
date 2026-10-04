@@ -123,7 +123,7 @@ md.push('', '## A. Scale profile', '');
 if (PROFILE_MODE) {
   const ranks = [1, 2, 3, 4, 5].map((i) => val(`rw.ws_size_rank${i}`)).filter((v) => v !== '—').join(' / ');
   md.push(`Real profile: ${val('rw.workspaces')} active workspaces (+${val('rw.special_workspaces')} special) and ${val('rw.archived_workspaces')} archived; ` +
-    `${val('rw.pages')} pages in active workspaces + ${val('rw.archived_pages')} archived = ${val('rw.pages_total')} (${val('rw.subpages')} sub-pages, ${val('rw.locked')} locked, ` +
+    `${val('rw.pages')} pages in active workspaces, ${val('rw.archived_pages')} archived; ${val('rw.pages_total')} total including special workspaces (${val('rw.subpages')} sub-pages, ${val('rw.locked')} locked, ` +
     `${val('rw.side')} side); history ${val('rw.history_items')} items / ${val('rw.history_visits')} visits; ` +
     `largest active workspaces ${ranks} pages; restored at launch ${val('rw.launch.restored_pages')} of ${val('rw.persisted_pages')} persisted.`, '');
 } else {

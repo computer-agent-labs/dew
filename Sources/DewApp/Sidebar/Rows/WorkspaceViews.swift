@@ -169,7 +169,7 @@ struct WorkspaceTitleView: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(PillPressButtonStyle(pressed: $pressed))
-      .pointerStyle(.link)
+      .dewPointerStyle(.link)
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
       // ≤ 3 pinned icons, the ⋮ overflow when the row is narrow or more are pinned (on this row's width).

@@ -16,6 +16,13 @@ extension UISuites {
       let urls = [try ctx.fixture("/favicon/page", ["mode": "session", "color": "16a34a"]),
                   try ctx.fixture("/favicon/page", ["mode": "drawn", "color": "7c3aed"])]
       let t = try await ctx.workspace(d, "Persist Favicons", tree: [("session", []), ("drawn", [])], urls: urls)
+      if E2EPrivacy.enabled {
+        // The copied shared applet set may already be full. Keep it intact and give only these new fixtures
+        // their own cookie/profile scope, which also provides an empty applet set across the relaunch.
+        let workspace = try ctx.unwrap(UUID(uuidString: t.ws).flatMap(app.library.workspace(withID:)), "fixture workspace")
+        app.actions.editWorkspace(workspace, ownProfile: true, userInitiated: false)
+        ctx.expect(app.library.applets(for: workspace).isEmpty, "the fixture has its own empty applet set")
+      }
       let session = try ctx.unwrap(UUID(uuidString: t["session"]).flatMap(app.library.tab(withID:)), "session page")
       let drawn = try ctx.unwrap(UUID(uuidString: t["drawn"]).flatMap(app.library.tab(withID:)), "drawn page")
 
@@ -24,6 +31,10 @@ extension UISuites {
         drawn.liveState.faviconImage != nil && drawn.faviconURL?.scheme == "data"
       }
       try ctx.require(app.actions.pinAsApplet(drawn), "pinned as an applet, like Slack")
+      if E2EPrivacy.enabled {
+        ctx.expectEqual(drawn.appletScope, .workspace(try ctx.unwrap(UUID(uuidString: t.ws), "fixture workspace ID")),
+                        "the fixture applet does not change the copied shared set")
+      }
 
       app.actions.goToTab(session)
       try await ctx.waitUntil("the engine gives the icon only the page's session can fetch", timeout: 10) {

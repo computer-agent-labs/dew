@@ -89,7 +89,7 @@ struct TabRowView: View {
         .buttonStyle(BouncyButtonStyle.tab)
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
-        .pointerStyle(tab.isActiveInTabList ? nil : .link)
+        .dewPointerStyle(tab.isActiveInTabList ? nil : .link)
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -471,7 +471,7 @@ struct TabRowIcon: View {
     }
     .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
                 : .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
-    .pointerStyle(.grabIdle)
+    .dewPointerStyle(.grabIdle)
     .compositingGroup()
     .opacity(showActive ? 1 : 0.35)
     .saturation(showActive ? 1.1 : 0.2)
@@ -570,7 +570,7 @@ struct CollapseCaret: View {
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
     .animationWrapper(.interactiveSpring(), value: tab.collapseChildren)
-    .pointerStyle(.link)
+    .dewPointerStyle(.link)
   }
 }
 

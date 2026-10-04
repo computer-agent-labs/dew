@@ -25,7 +25,7 @@ struct SidebarResizeDivider: View {
     }
     .frame(width: 8, height: height)
     .contentShape(Rectangle())
-    .pointerStyle(.frameResize(position: .trailing))
+    .dewPointerStyle(.frameResize(position: .trailing))
     .onHover { inside in
       hoverTask?.cancel()
       if inside {
@@ -79,7 +79,7 @@ struct SplitHandleView: View {
       .frame(width: gutterWidth, height: 80)
       .contentShape(Rectangle())
       .onHover { hovering = $0 }
-      .pointerStyle(.frameResize(position: .leading))
+      .dewPointerStyle(.frameResize(position: .leading))
       .gesture(
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
           .onChanged { value in

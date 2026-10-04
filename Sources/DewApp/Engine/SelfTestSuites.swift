@@ -299,8 +299,14 @@ extension SelfTestRunner {
     let fsElement = await eval(f.handle, "!!document.fullscreenElement")
     let fd = DewEngineBootstrap.diagnostics(f.handle)
     let hostFS = harness.window.styleMask.contains(.fullScreen)
-    check("html-fullscreen-app-driven", fsOn && fsElement == "true" && !hostFS && (fd["ghostOnActiveSpace"] as? Bool) == true,
-          "req=\(fsr ?? "nil") state=\(f.handle.state.isFullscreen) element=\(fsElement ?? "nil") hostFS=\(hostFS)")
+    let fsStateOK = fsOn && fsElement == "true" && !hostFS
+    let fsDetail = "req=\(fsr ?? "nil") state=\(f.handle.state.isFullscreen) element=\(fsElement ?? "nil") hostFS=\(hostFS)"
+    if E2EBackground.enabled {
+      check("html-fullscreen-state-without-native-space", fsStateOK, fsDetail)
+      envBlocked("html-fullscreen-app-driven", "background mode: the ghost window is intentionally on the test desktop, not the active Space")
+    } else {
+      check("html-fullscreen-app-driven", fsStateOK && (fd["ghostOnActiveSpace"] as? Bool) == true, fsDetail)
+    }
     f.handle.exitFullscreen()
     let fsOff = await waitUntil(4) { !f.handle.state.isFullscreen }
     let fsEvents = await evalWait(f.handle, "fsEvents.join(',')", equals: "\"enter,exit\"", timeout: 3)

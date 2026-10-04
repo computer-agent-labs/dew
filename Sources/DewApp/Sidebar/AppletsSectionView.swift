@@ -140,7 +140,7 @@ private struct AppletTile: View {
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered || active)
-    .pointerStyle(active ? nil : .link)
+    .dewPointerStyle(active ? nil : .link)
     .help(tab.titleForTabRow)
     .contextMenu {
       Button { app.actions.unpinApplet(tab, otherwise: workspace) } label: { Label("Unpin", systemImage: "pin.slash") }

@@ -481,7 +481,7 @@ private struct TabActionModifier: ViewModifier {
       .animationWrapper(.easeInOut(duration: 0.1), value: hovering)
       .smoothCornerRadius(Metrics.tabActionCornerRadius)
       .onHover { hovering = $0 }
-      .pointerStyle(.link)
+      .dewPointerStyle(.link)
   }
 }
 

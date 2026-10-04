@@ -93,7 +93,7 @@ struct WorkspaceSwitcherHUD: View {
                   .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
               }
               .buttonStyle(BouncyButtonStyle.workspace)
-              .pointerStyle(.link)
+              .dewPointerStyle(.link)
               .help(ws.displayTitle)
             }
           }
