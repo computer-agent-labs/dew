@@ -78,6 +78,9 @@ extension AppDelegate {
       }
       return true
     }
+    // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
+    backend.account.onUserRefreshed = { [weak app] _, _ in app?.reconcileAccountOnboarding() }
+    app.reconcileAccountOnboarding()
     app.installCloudSync(backend: backend, modals: env.modals, userDataDirectory: options.resolvedUserDataDirectory)
     backend.start()
   }

@@ -108,9 +108,8 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
   }
 }
 
-/// "Continue with Google": Google's page in the user's browser through `ASWebAuthenticationSession`, which also catches
-/// the redirect to the client's reverse-DNS scheme — nothing registers that scheme with Launch Services, so it never
-/// competes with SigmaOS's registration.
+/// "Continue with Google": authorize through the system browser, or a dedicated Chromium window when Dew is itself the
+/// default browser; the result is Google's ID token, for Dew's server. Both capture the reverse-DNS callback without registering it with Launch Services.
 @MainActor
 final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContextProviding {
   private let google: GoogleSignIn
@@ -118,6 +117,7 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
   private weak var anchor: NSWindow?
   private var reply: WebAuthenticationReply?
   private var cancelled = false
+  private var browserWindow: GoogleBrowserSignInWindow?
 
   init(config: DewBackendConfig) {
     google = GoogleSignIn(config: config)
@@ -128,26 +128,27 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
     let verifier = GoogleSignIn.makeVerifier()
     let state = UUID().uuidString
     let url = google.authorizeURL(state: state, verifier: verifier)
-    defer { session = nil; reply = nil }
+    defer { session = nil; reply = nil; browserWindow = nil }
     let redirect: URL = try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        let reply = WebAuthenticationReply { continuation.resume(with: $0) }
-        self.reply = reply
-        let session = ASWebAuthenticationSession(url: url, callback: .customScheme(DewBackendConfig.googleRedirectScheme),
-                                                  completionHandler: reply.callback)
-        session.presentationContextProvider = self
-        session.prefersEphemeralWebBrowserSession = false
-        self.session = session
-        if Task.isCancelled {
-          cancel()
-        } else if !session.start() {
-          reply.finish(.failure(DewAPIError.invalidInput("Couldn't open Google sign-in.")))
-        }
+      // A browser cannot reliably ask macOS to authenticate through itself: the system may immediately return
+      // the outgoing URL as a successful callback, or never open a page. Use our browser directly in that case.
+      let defaultBrowser = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
+      if let appID = Bundle.main.bundleIdentifier, defaultBrowser == appID {
+        return try await authorizeInBrowser(url: url, over: window)
       }
+      let redirect = try await authorizeExternally(url: url)
+      try Task.checkCancellation()
+      if redirect == url {
+        session = nil
+        reply = nil
+        return try await authorizeInBrowser(url: url, over: window)
+      }
+      return redirect
     } onCancel: {
       Task { @MainActor [weak self] in self?.cancel() }
     }
     try Task.checkCancellation()
+    guard !cancelled else { throw DewAPIError.invalidInput("Google sign-in was cancelled.") }
     let code = try GoogleSignIn.code(fromRedirect: redirect, state: state)
     let idToken = try await google.idToken(code: code, verifier: verifier)
     guard !cancelled else { throw DewAPIError.invalidInput("Google sign-in was cancelled.") }
@@ -155,11 +156,44 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
     return idToken
   }
 
+  private func authorizeExternally(url: URL) async throws -> URL {
+    try await withCheckedThrowingContinuation { continuation in
+      let reply = WebAuthenticationReply { continuation.resume(with: $0) }
+      self.reply = reply
+      let session = ASWebAuthenticationSession(url: url, callback: .customScheme(DewBackendConfig.googleRedirectScheme),
+                                                completionHandler: reply.callback)
+      session.presentationContextProvider = self
+      session.prefersEphemeralWebBrowserSession = false
+      self.session = session
+      if cancelled || Task.isCancelled {
+        cancel()
+      } else if !session.start() {
+        reply.finish(.failure(DewAPIError.invalidInput("Couldn't open Google sign-in.")))
+      }
+    }
+  }
+
+  private func authorizeInBrowser(url: URL, over window: NSWindow?) async throws -> URL {
+    guard let engine = (NSApp.delegate as? AppDelegate)?.engine else {
+      throw DewAPIError.invalidInput("Couldn't open Google sign-in. Please try again.")
+    }
+    let browser = GoogleBrowserSignInWindow(engine: engine)
+    browserWindow = browser
+    return try await withCheckedThrowingContinuation { continuation in
+      if cancelled || Task.isCancelled {
+        continuation.resume(throwing: DewAPIError.invalidInput("Google sign-in was cancelled."))
+      } else {
+        browser.start(url: url, over: window) { continuation.resume(with: $0) }
+      }
+    }
+  }
+
   func cancel() {
     // Resolve ourselves: cancellation/start failure and a late framework callback must finish only once.
     cancelled = true
     reply?.finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled.")))
     session?.cancel()
+    browserWindow?.cancel()
   }
 
   nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

@@ -6,6 +6,13 @@ import DewCore
 /// `AppState+DewAgentChat.swift` (chat panel, explain, voice), `AppState+DewAgentReport.swift` (summaries) and
 /// `AppState+DewAgentRewrite.swift` (rewording and translating pages in place).
 extension AppState {
+  func reconcileAccountOnboarding() {
+    guard let account = backend?.account, account.isSignedIn, account.profile != nil, !account.isNewAccount, let onboarding else { return }
+    onboarding.completeForReturningAccount()
+    self.onboarding = nil
+    refreshDisplayedTabs(immediately: true)
+  }
+
   func performBackendAction(_ action: BackendAction) {
     switch action {
     // The command logs out at once; Preferences › Account asks first.

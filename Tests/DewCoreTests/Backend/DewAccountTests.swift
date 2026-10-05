@@ -77,6 +77,43 @@ final class DewAccountTests: XCTestCase {
     XCTAssertFalse(a.isSignedIn)
   }
 
+  func testResendAndTheServersRateLimit() async {
+    serve()
+    let a = account()
+    await a.signIn(email: "ann@x.com")
+    await a.resendCode()
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/start").count, 2)
+    XCTAssertEqual(a.signInStep, .waitingForCode(email: "ann@x.com"))
+    transport.set("POST", "/v1/auth/email/start", .json(["error": ["code": "rate_limited", "message": "Too many sign-in emails."]], status: 429))
+    await a.resendCode()
+    XCTAssertEqual(a.signInStep, .failed("Too many tries. Wait a few minutes, then try again."))
+  }
+
+  func testANewAccountWithoutANameIsAskedOnceSignedIn() async {
+    serve(name: "", isNew: true)
+    transport.set("PATCH", "/v1/me", .json(["user": DewTestConfig.user(email: "ann@x.com", name: "Ann")]))
+    let a = account()
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.signInStep, .askForName)
+    a.resetSignIn()
+    XCTAssertEqual(a.signInStep, .askForName, "Cancel doesn't drop the question: Skip does")
+    await a.continueSignIn(name: "  Ann ")
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").first?.jsonBody as? [String: String], ["name": "Ann"])
+    XCTAssertEqual(a.profile?.name, "Ann")
+    XCTAssertEqual(a.signInStep, .idle)
+
+    serve(name: "", isNew: true)
+    let b = account()
+    await b.signIn(email: "ann@x.com")
+    await b.submitCode("123456")
+    XCTAssertEqual(b.signInStep, .askForName)
+    b.skipName()
+    XCTAssertEqual(b.signInStep, .idle)
+    XCTAssertTrue(b.isSignedIn)
+  }
+
   func testTheSameLinkTwiceIsHandledOnce() async {
     serve()
     let a = account()

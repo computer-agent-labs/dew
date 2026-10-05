@@ -1,17 +1,16 @@
-// Mock Dew account API: sign-in (email link, Apple, Google), users, plans, limits, version gates.
-// See index.mjs for the conventions.
+// Mock Dew account API: sign-in (emailed code + link, Apple, Google through the server), /v1/me, sessions, app
+// status, and stand-ins for Apple's and Google's pages. See index.mjs for the conventions; the real routes are
+// the server's.
+//
+// Controls (under /mock-api):
+//   POST /__mock/apple   {email, sub, name, autoSubmitMs}: what the next Apple sign-in page answers
+//   POST /__mock/legacy  {token, email, name?, pictureUrl?}: a SigmaOS account the import accepts
+import crypto, {createHash, randomInt} from 'node:crypto';
 
 export function createAccountRoutes(ctx) {
   const {sendJSON, sendHTML, state} = ctx;
   let nextApple = {email: 'apple-user@example.com', sub: '001234.apple-sub.0001', name: 'Apple Tester', autoSubmitMs: 400};
-
-  const accountRecord = (u) => ({
-    id: 'rec' + u.id.slice(0, 8), fields: {
-      email: u.email, name: u.name, status: u.status, plan: u.plan, paid: u.paid, student: u.student,
-      cohorts: [], firstLogin: u.firstLogin, customerId: 'cus_mock',
-    },
-  });
-  const apiUser = (u) => ({id: u.id, name: u.name, email: u.email, profileUrl: u.profileUrl, lastDump: u.lastDump});
+  const googleCodes = new Map();
   const origin = () => ctx.origin();
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const claims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return null; } };
@@ -107,8 +106,31 @@ export function createAccountRoutes(ctx) {
         return ctx.send(res, 204, '');
       }
     }
-    // Apple web sign-in: the authorize page posts the identity to the redirect URI (the app intercepts that post).
-    if (m === 'POST' && path === '/__mock/apple') { nextApple = {...nextApple, ...(r.json() || {})}; return sendJSON(res, 200, nextApple); }
+    // --- Google: the real Chromium window and PKCE exchange, against a stand-in authorize page --------------------
+    if (m === 'GET' && path === '/__google/auth') {
+      if (r.q.get('response_type') !== 'code' || r.q.get('code_challenge_method') !== 'S256') return sendJSON(res, 400, {error: 'invalid_request'});
+      const redirect = new URL(r.q.get('redirect_uri'));
+      const code = crypto.randomUUID();
+      googleCodes.set(code, {redirect: redirect.href, challenge: r.q.get('code_challenge')});
+      redirect.searchParams.set('state', r.q.get('state'));
+      redirect.searchParams.set('code', code);
+      return sendHTML(res, 200, `<!doctype html><title>Sign in with Google (mock)</title><h1>Google authorization</h1>
+        <script>setTimeout(() => location.href = ${JSON.stringify(redirect.href)}, 200)</script>`);
+    }
+    if (m === 'POST' && path === '/__google/token') {
+      const form = new URLSearchParams(r.body.toString('utf8'));
+      const grant = googleCodes.get(form.get('code'));
+      const challenge = createHash('sha256').update(form.get('code_verifier') || '').digest('base64url');
+      if (!grant || grant.redirect !== form.get('redirect_uri') || grant.challenge !== challenge || form.get('grant_type') !== 'authorization_code') {
+        return sendJSON(res, 400, {error: 'invalid_grant'});
+      }
+      googleCodes.delete(form.get('code'));
+      const idToken = `${b64({alg: 'none'})}.${b64({iss: 'https://accounts.google.com', sub: 'mock-google-sub', email: 'google-user@example.com', email_verified: true, name: 'Google Tester'})}.sig`;
+      return sendJSON(res, 200, {access_token: 'mock-google-access-token', id_token: idToken});
+    }
+
+    // --- Apple web sign-in: the page posts its answer to the redirect URI (the app intercepts that post) -----------
+    if (m === 'POST' && path === '/__mock/apple') { nextApple = {...nextApple, ...body()}; return sendJSON(res, 200, nextApple); }
     if (m === 'GET' && path === '/__apple/auth/authorize') {
       const redirect = r.q.get('redirect_uri');
       const idToken = `${b64({alg: 'none'})}.${b64({email: nextApple.email, sub: nextApple.sub, iss: 'https://appleid.apple.com', nonce: r.q.get('nonce')})}.sig`;

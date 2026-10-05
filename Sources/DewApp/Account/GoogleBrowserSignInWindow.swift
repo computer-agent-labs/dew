@@ -1,0 +1,90 @@
+import AppKit
+import DewCore
+
+/// Google authorization in Dew itself when Dew is the default browser.
+/// The OAuth callback is intercepted before external-protocol handling; no Launch Services scheme is registered.
+@MainActor
+final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandleDelegate {
+  private let engine: any BrowserEngine
+  private(set) var window: NSWindow?
+  private(set) var browser: (any BrowserHandle)?
+  private var completion: ((Result<URL, any Error>) -> Void)?
+
+  init(engine: any BrowserEngine) { self.engine = engine }
+
+  func start(url: URL, over parent: NSWindow?, completion: @escaping (Result<URL, any Error>) -> Void) {
+    self.completion = completion
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.title = "Sign in with Google — \(url.host ?? "Google")"
+    window.isReleasedWhenClosed = false
+    window.delegate = self
+    let browser = engine.createBrowser(BrowserConfig(initialURL: nil))
+    browser.delegate = self
+    browser.view.frame = window.contentView!.bounds
+    browser.view.autoresizingMask = [.width, .height]
+    window.contentView!.addSubview(browser.view)
+    self.window = window
+    self.browser = browser
+    if let parent {
+      window.setFrameOrigin(NSPoint(x: parent.frame.midX - 300, y: parent.frame.midY - 350))
+    } else { window.center() }
+    window.makeKeyAndOrderFront(nil)
+    browser.setVisible(true)
+    browser.activate()
+    browser.load(url)
+  }
+
+  func cancel() { finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled."))) }
+
+  private func finish(_ result: Result<URL, any Error>) {
+    guard let completion else { return }
+    self.completion = nil
+    browser?.delegate = nil
+    browser?.setVisible(false)
+    browser?.close(force: true)
+    browser = nil
+    window?.delegate = nil
+    window?.close()
+    window = nil
+    completion(result)
+  }
+
+  func windowWillClose(_ notification: Notification) { cancel() }
+
+  func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy {
+    guard request.isMainFrame, request.url.scheme?.lowercased() == DewBackendConfig.googleRedirectScheme else { return .allow }
+    // Closing a browser during its synchronous navigation callback can re-enter Chromium. Finish on the next turn.
+    Task { @MainActor [weak self] in self?.finish(.success(request.url)) }
+    return .cancel
+  }
+
+  func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition,
+               features: PopupFeatures, userGesture: Bool) -> OpenDecision {
+    // Keep authorization steps in the same window, including redirects opened by a popup.
+    guard let url else { return .block }
+    Task { @MainActor [weak self] in self?.browser?.load(url) }
+    return .handled
+  }
+
+  func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
+    if let host = browser.state.url?.host { window?.title = "Sign in with Google — \(host)" }
+    if let error = browser.state.lastError, error.code != -3 {
+      Task { @MainActor [weak self] in
+        self?.finish(.failure(DewAPIError.invalidInput("Couldn't load Google sign-in. Check your connection and try again.")))
+      }
+    }
+  }
+
+  func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {
+    finish(.failure(DewAPIError.invalidInput("Google sign-in closed unexpectedly. Please try again.")))
+  }
+
+  func browserDidRequestClose(_ browser: any BrowserHandle) { cancel() }
+  func browserDidClose(_ browser: any BrowserHandle) { cancel() }
+
+  func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool {
+    // Chromium leaves standard editing shortcuts to AppKit. Use the same menu forwarding as ordinary pages.
+    (NSApp.delegate as? AppDelegate)?.commandSystem?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false
+  }
+}

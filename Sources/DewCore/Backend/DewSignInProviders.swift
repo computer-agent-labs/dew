@@ -95,11 +95,17 @@ public struct GoogleSignIn: Sendable {
 
   /// The `code` of the redirect, after checking its `state`.
   public static func code(fromRedirect url: URL, state: String) throws -> String {
-    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          components.scheme?.lowercased() == DewBackendConfig.googleRedirectScheme,
+          components.host == nil, components.path == "/oauthredirect" else {
+      throw DewAPIError.invalidInput("Google sign-in didn't finish in your browser. Please try again.")
+    }
+    let items = components.queryItems ?? []
     if let error = items.first(where: { $0.name == "error" })?.value {
       throw DewAPIError.invalidInput(error == "access_denied" ? "Google sign-in was cancelled." : "Google sign-in failed (\(error)).")
     }
-    guard items.first(where: { $0.name == "state" })?.value == state, let code = items.first(where: { $0.name == "code" })?.value else {
+    guard items.first(where: { $0.name == "state" })?.value == state,
+          let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
       throw DewAPIError.invalidInput("Google sign-in returned an unexpected answer.")
     }
     return code

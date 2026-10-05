@@ -28,7 +28,153 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(cancellations, 1, "late callback after cancellation is ignored")
       }
 
-      s.test("check-in after sign-in fills the profile and quota; requests carry the raw token", requires: [.fixtures]) { ctx in
+      s.test("Google browser fallback: real redirect, PKCE exchange and account sign-in", requires: [.realEngine, .fixtures]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        defer { backend.account.logOut() }
+        let google = GoogleSignIn(config: backend.config)
+        let state = UUID().uuidString
+        let verifier = GoogleSignIn.makeVerifier()
+        let window = GoogleBrowserSignInWindow(engine: ctx.engine)
+        ctx.onCleanup { window.cancel() }
+        var answers: [Result<URL, any Error>] = []
+        window.start(url: google.authorizeURL(state: state, verifier: verifier), over: nil) { answers.append($0) }
+        try await ctx.waitUntil("Chromium captures the Google redirect", timeout: 15) { !answers.isEmpty }
+        let redirect = try ctx.unwrap(answers.first, "authorization reply").get()
+        let code = try GoogleSignIn.code(fromRedirect: redirect, state: state)
+        let idToken = try await google.idToken(code: code, verifier: verifier)
+        let email = AppleSignInResponse.claims(ofJWT: idToken)?["email"] as? String
+        ctx.expectEqual(email, "google-user@example.com", "Google's ID token returned after a valid PKCE exchange")
+        await backend.account.signInWithGoogle(idToken: idToken)
+        ctx.expect(backend.account.isSignedIn, "Google's ID token signs in to the mock server")
+        ctx.expectEqual(backend.account.profile?.email, email, "the authorized Google account is used")
+        window.cancel()
+        ctx.expectEqual(answers.count, 1, "closing after success cannot reply again")
+        let exchange = try await E2EDew.requests(ctx, path: "/__google/token")
+        ctx.expectEqual(exchange.count, 1, "one code exchange")
+      }
+
+      s.test("Google browser fallback: cancel and a queued callback complete only once") { ctx in
+        let engine = MockBrowserEngine()
+        let window = GoogleBrowserSignInWindow(engine: engine)
+        var answers: [Result<URL, any Error>] = []
+        window.start(url: URL(string: "https://accounts.google.com")!, over: nil) { answers.append($0) }
+        let handle = engine.createBrowser(BrowserConfig(initialURL: nil))
+        defer { handle.close(force: true) }
+        let request = NavigationRequest(url: URL(string: "\(DewBackendConfig.googleRedirectURI)?state=st&code=C")!,
+                                        isMainFrame: true, userGesture: false, isRedirect: true, transition: "link")
+        ctx.expectEqual(window.browser(handle, decidePolicyFor: request), .cancel, "the callback never opens another app")
+        window.cancel()
+        await ctx.sleep(0.1)
+        ctx.expectEqual(answers.count, 1, "queued callback after cancellation is ignored")
+        if case .failure(let error) = answers.first {
+          ctx.expectEqual(error as? DewAPIError, .invalidInput("Google sign-in was cancelled."), "cancellation is preserved")
+        } else { ctx.expect(false, "cancellation must win over the late callback") }
+      }
+
+      s.test("Google session: Dew as default browser completes authorization", requires: [.realEngine, .fixtures]) { ctx in
+        let backend = try E2EDew.backend(ctx)
+        let browserID = NSWorkspace.shared.urlForApplication(toOpen: backend.config.googleAuthorizeURL)
+          .flatMap { Bundle(url: $0)?.bundleIdentifier }
+        guard let appID = Bundle.main.bundleIdentifier, browserID == appID else {
+          try ctx.skip("this regression requires Dew as the default browser; it does not change the default")
+        }
+        let session = GoogleSignInSession(config: backend.config)
+        ctx.onCleanup { session.cancel() }
+        let idToken = try await session.start(over: NSApp.keyWindow)
+        let claims = AppleSignInResponse.claims(ofJWT: idToken)
+        ctx.expectEqual(claims?["email"] as? String, "google-user@example.com", "the provider completes instead of returning the authorize URL")
+        ctx.expectEqual(claims?["sub"] as? String, "mock-google-sub", "the callback is exchanged for Google's ID token")
+      }
+
+      s.test("Google window: Command shortcuts copy, paste into a password, select all and undo", requires: [.realEngine, .fixtures, .foreground]) { ctx in
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let oldGate = app.enforcesAccountGate
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        app.enforcesAccountGate = true
+        let signIn = GoogleBrowserSignInWindow(engine: ctx.engine)
+        signIn.start(url: try ctx.fixture("/keyboard/typing.html"), over: nil) { _ in }
+        let window = try ctx.unwrap(signIn.window, "Google window")
+        let browser = try ctx.unwrap(signIn.browser, "Google browser")
+        // Preserve all pasteboard formats without printing their contents.
+        let savedClipboard = NSPasteboard.general.pasteboardItems?.map { item in
+          item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+        } ?? []
+        defer {
+          signIn.cancel()
+          app.enforcesAccountGate = oldGate
+          NSPasteboard.general.clearContents()
+          let restored = savedClipboard.map { formats in
+            let item = NSPasteboardItem()
+            for (type, data) in formats { item.setData(data, forType: type) }
+            return item
+          }
+          NSPasteboard.general.writeObjects(restored)
+        }
+        try await ctx.env.ensureForeground(window)
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        _ = try await browser.evaluateJavaScript("document.getElementById('plain').value = 'fixture-password'")
+        try await ctx.focusField("plain", in: browser, window: window)
+        await E2EInput.press("a", modifiers: .command, in: window)
+        await E2EInput.press("c", modifiers: .command, in: window)
+        try await ctx.waitUntil("Command-C copies fixture text", timeout: 5) {
+          NSPasteboard.general.string(forType: .string) == "fixture-password"
+        }
+        try await ctx.focusField("pw", in: browser, window: window)
+        await E2EInput.press("v", modifiers: .command, in: window)
+        let pasted = try await ctx.waitForJS(browser, "document.getElementById('pw').value || null", timeout: 5)
+        ctx.expectEqual(pasted.string, "fixture-password", "Command-V pastes into a secure input while signed out")
+        await E2EInput.press("a", modifiers: .command, in: window)
+        await ctx.typeKeys("x", in: window)
+        let selected = try await ctx.waitForJS(browser, "document.getElementById('pw').value === 'x' ? 'selected' : null", timeout: 5)
+        ctx.expectEqual(selected.string, "selected", "Command-A selects the whole password")
+        await E2EInput.press("z", modifiers: .command, in: window)
+        let undone = try await ctx.waitForJS(browser, "document.getElementById('pw').value === 'fixture-password' ? 'restored' : null", timeout: 5)
+        ctx.expectEqual(undone.string, "restored", "Command-Z undoes editing in the Google window")
+      }
+
+      s.test("account setup: returning Google accounts skip onboarding; new accounts retain it", requires: [.fixtures, .shellDriver]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let commands = try ctx.unwrap(app.commandSystem, "commands")
+        let oldOnboarding = app.onboarding
+        let oldGate = app.enforcesAccountGate
+        defer { app.onboarding = oldOnboarding; app.enforcesAccountGate = oldGate; backend.account.logOut() }
+        app.enforcesAccountGate = true
+        // A returning account (it exists before this sign-in) skips setup; one the server makes now goes through it.
+        for returning in [false, true] {
+          backend.account.logOut()
+          let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-account-setup-\(UUID().uuidString)")
+          defer { try? FileManager.default.removeItem(at: directory) }
+          let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, wallpaperCandidates: [])
+          app.onboarding = setup
+          var completions = 0
+          setup.onFinished = { completions += 1 }
+          let email = returning ? "returning@example.com" : "new-\(UUID().uuidString.prefix(8).lowercased())@example.com"
+          if returning { try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Returning Tester"]) }
+          await backend.account.signInWithGoogle(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email, name: "Google Tester"))
+          ctx.expect(backend.account.isSignedIn, "Google account signs in")
+          ctx.expectEqual(backend.account.isNewAccount, !returning, "the server says whether the account is new")
+          ctx.expect(!app.requiresSignIn, "the sign-in gate is gone")
+          if returning {
+            ctx.expect(app.onboarding == nil, "returning account enters the browser instead of onboarding")
+            ctx.expect(setup.store.load().completed, "the local profile remembers completed setup")
+            ctx.expectEqual(completions, 1, "setup dismisses once")
+            app.onboarding = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, wallpaperCandidates: [])
+            app.reconcileAccountOnboarding()
+            ctx.expect(app.onboarding == nil, "a cached returning account also routes to the browser")
+          } else {
+            ctx.expect(app.onboarding === setup, "an account still in setup retains onboarding")
+            ctx.expect(!setup.store.load().completed, "setup is not marked complete for a new account")
+            ctx.expectEqual(completions, 0, "setup is not dismissed")
+          }
+        }
+      }
+
+      s.test("check-in after sign-in fills the profile; requests carry the Bearer token and say which device", requires: [.fixtures]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let token = try await E2EDew.signIn(ctx, email: "checkin@example.com", name: "Check In")

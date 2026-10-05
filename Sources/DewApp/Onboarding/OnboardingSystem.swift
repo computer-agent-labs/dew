@@ -34,6 +34,7 @@ final class OnboardingSystem {
   @ObservationIgnored var allowsDefaultBrowserChange = true
   /// Snapshots: show the panel at once (no fade-in from black).
   @ObservationIgnored var skipsIntro = false
+  @ObservationIgnored private var startsWalkthroughOnCompletion = true
 
   var env: CommandEnvironment { commands.env }
 
@@ -93,8 +94,16 @@ final class OnboardingSystem {
 
   private func finish() {
     store.markCompleted()
-    env.context.startWalkthrough()
+    if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
     onFinished()
+  }
+
+  /// A returning account already completed setup on another profile/device.
+  func completeForReturningAccount() {
+    guard !model.completed else { return }
+    startsWalkthroughOnCompletion = false
+    onWillFinish()
+    model.complete()
   }
 
   // MARK: Default browser
