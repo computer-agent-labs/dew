@@ -147,7 +147,7 @@ public final class CommandEnvironment {
     // Typing in a web view — a page or an extension popup: no Dew shortcuts.
     let webViewFocused = (snapshot.isWebContent || snapshot.responder == .extensionPopup) && snapshot.editableFocused
     if case .miniWindow(let tabID) = snapshot.window {
-      let modalInMiniWindow = modals.modal?.canShowInMiniWindow(miniWindowTabID: tabID) == true
+      let modalInMiniWindow = modals.modal?.canShowInMiniWindow(miniWindowTabID: tabID) == true || context.isMiniWindowPrompting(tabID)
       return (!webViewFocused || override) && !appFieldFocused && !modalInMiniWindow ? .popout : nil
     }
     if modals.modal?.isPopup == true || context.popupModalTabID != nil {

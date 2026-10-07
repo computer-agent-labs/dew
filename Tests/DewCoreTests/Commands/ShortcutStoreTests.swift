@@ -150,6 +150,7 @@ final class ShortcutStoreTests: XCTestCase {
     let ids = Set(store.miniWindowMapping.ids)
     XCTAssertTrue(ids.isSubset(of: DefaultShortcuts.miniWindowCommands))
     XCTAssertTrue(ids.contains(.doneMainPage))
+    XCTAssertTrue(ids.isSuperset(of: [.doneActivePage, .goBackInActive, .goForwardInActive]), "⌘W, ⌘[ and ⌘] act on the mini-window's page")
     XCTAssertFalse(ids.contains(.lazySearch))
   }
 
@@ -163,6 +164,15 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.appMapping[.goBack], [Shortcut("(")])
     // The standard (display) mapping is unchanged.
     XCTAssertEqual(store.standardMapping[.goToWorkspace(0)], [Shortcut("1", .command)])
+  }
+
+  /// The mini-window mapping is converted through the layout like the main window's (⌘[ is ⌘( on French).
+  func testMiniWindowMappingFollowsTheKeyboardLayout() {
+    let (store, _) = makeStore(layoutID: "com.apple.keylayout.French")
+    XCTAssertEqual(store.miniWindowMapping[.goBack], [Shortcut("(")])
+    XCTAssertEqual(store.miniWindowMapping[.goBackInActive], [Shortcut("(", .command, layerBehind: true)])
+    let traps = Set(DefaultShortcuts.classic.map(\.trapID))
+    XCTAssertTrue(Set(store.miniWindowMapping.ids).isDisjoint(with: traps), "no classic traps")
   }
 
   func testNoTableForUSLayoutAndLayoutChangeRebuilds() {

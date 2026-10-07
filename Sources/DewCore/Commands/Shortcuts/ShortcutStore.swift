@@ -81,9 +81,10 @@ public final class ShortcutStore {
     return mapping
   }
 
-  /// Pop-out mini-window mapping (subset of the standard mapping).
+  /// Pop-out mini-window mapping: the mini-window commands of the app mapping (remaps applied and converted through the
+  /// keyboard layout like in the main window; the classic traps aren't among them).
   public var miniWindowMapping: ShortcutMapping {
-    standardMapping.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }
+    appMapping.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }
   }
 
   public func mapping(for state: ShortcutMappingState) -> ShortcutMapping {

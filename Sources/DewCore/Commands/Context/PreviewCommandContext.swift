@@ -318,6 +318,9 @@ public final class PreviewCommandContext: CommandContext {
   public func overrideModeDidChange(_ on: Bool) { record("overrideMode(\(on))") }
   public func insertModeDidChange(_ on: Bool, area: FocusArea) { record("insertMode(\(on),\(area))") }
   public var isShowingUIModal = false
+  /// Mini-window asking "Open subpage?" (tests).
+  public var promptingMiniWindowTabID: UUID?
+  public func isMiniWindowPrompting(_ tabID: UUID) -> Bool { promptingMiniWindowTabID == tabID }
   public var popupModalTabID: UUID?
 
   public func clearLog() { log = []; toasts = []; scripts = [] }

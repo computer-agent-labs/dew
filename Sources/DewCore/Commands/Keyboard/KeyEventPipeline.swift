@@ -188,6 +188,8 @@ public final class KeyEventPipeline {
   }
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
+    // A mini-window asking "Open subpage?": the page under the question keeps its keys from the shortcuts too.
+    if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID) { return .passThrough }
     let flags = event.relevantModifiers
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
@@ -235,7 +237,9 @@ public final class KeyEventPipeline {
           !isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { return nil }
 
     let shortcutsBlocked = env.shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) == .preferWebsite
-    let appChromeFocused = context.focusedArea == .app && snapshot.miniWindowTabID == nil
+    // Layer-behind shortcuts run now when no page has the key (none will hand it back): native UI of the main window,
+    // or a mini-window whose page doesn't hold the keyboard (the window itself, just opened or its header clicked).
+    let appChromeFocused = snapshot.miniWindowTabID == nil ? context.focusedArea == .app : !snapshot.isWebContent
     let pairs = env.shortcuts.mapping(for: state).pairs
     for character in [eventCharacter, baseEventCharacter].compactMap({ $0 }) {
       for pair in pairs {

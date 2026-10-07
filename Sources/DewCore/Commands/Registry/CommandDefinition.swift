@@ -39,6 +39,9 @@ public enum CommandTarget: Sendable {
   case miniWindowAndPrimaryTab
   case primaryTab
   case secondaryTab
+
+  /// Resolves to the key mini-window's tab when there is one.
+  public var includesMiniWindow: Bool { self == .activeTab || self == .miniWindowAndPrimaryTab }
 }
 
 /// A registered command.
@@ -89,10 +92,14 @@ public struct CommandInvocation {
     }
   }
 
-  /// Old `selectionTarget:` constructors: in multi-select mode pass the selection (and clear it afterwards, except
-  /// for the `.primaryTab` variant which relies on the command to clear), otherwise the target tab.
+  /// In multi-select mode pass the selection (and clear it afterwards, except for the `.primaryTab` variant which
+  /// relies on the command to clear), otherwise the target tab. For the targets that include it, the key
+  /// mini-window's page wins over the main window's selection, which stays (D / ⌘W in a mini-window act on its page,
+  /// not on the sidebar's selected pages).
   public func withSelectionTarget(_ target: CommandTarget, _ body: (ModalTarget) -> Void) {
-    if context.isSelectMode {
+    if let miniWindowTabID = context.miniWindowTabID, target.includesMiniWindow {
+      body(.tab(miniWindowTabID))
+    } else if context.isSelectMode {
       body(.selection(context.selectedTabIDs))
       if case .primaryTab = target {} else { context.selectedTabIDs = [] }
     } else if let tabID = tabID(target) {

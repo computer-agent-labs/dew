@@ -221,6 +221,8 @@ public protocol CommandContext: AnyObject {
   func insertModeDidChange(_ on: Bool, area: FocusArea)
   /// A UI-track modal (page prompt, confirmation, popup) is showing: app shortcuts are off like for any modal.
   var isShowingUIModal: Bool { get }
+  /// The mini-window showing `tabID` asks something over its page ("Open subpage?"): its shortcuts are off.
+  func isMiniWindowPrompting(_ tabID: UUID) -> Bool
   /// The `window.open` popup shown in the UI-track popup modal, if any (the popup mapping applies: D / ⇧→ / ⌥O).
   var popupModalTabID: UUID? { get }
 }
@@ -307,6 +309,7 @@ public extension CommandContext {
   func overrideModeDidChange(_ on: Bool) {}
   func insertModeDidChange(_ on: Bool, area: FocusArea) {}
   var isShowingUIModal: Bool { false }
+  func isMiniWindowPrompting(_ tabID: UUID) -> Bool { false }
   var popupModalTabID: UUID? { nil }
 }
 

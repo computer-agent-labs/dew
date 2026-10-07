@@ -27,7 +27,8 @@ final class KeyboardFocusResolver {
   func snapshot(for window: NSWindow?) -> KeyboardFocusSnapshot {
     guard let window else { return KeyboardFocusSnapshot(window: .none, responder: .window) }
     let kind: KeyboardFocusSnapshot.Window
-    if let tabID = miniWindowTabID(window) {
+    let miniTabID = miniWindowTabID(window)
+    if let tabID = miniTabID {
       kind = .miniWindow(tabID: tabID)
     } else if let fullscreenTabID = htmlFullscreenTabID(window) {
       // A page presented in HTML fullscreen (even inside the main window) behaves like the old separate fullscreen
@@ -38,27 +39,35 @@ final class KeyboardFocusResolver {
     } else {
       kind = .other(htmlFullscreenTabID: htmlFullscreenTabID(window))
     }
-    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window), editableFocused: editableFocused(in: window))
+    let isMiniWindow = miniTabID != nil
+    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window, isMiniWindow: isMiniWindow),
+                                 editableFocused: editableFocused(in: window, isMiniWindow: isMiniWindow))
   }
 
-  /// Editable focus of the browser holding the first responder; the focused tab's when no browser holds it (window /
-  /// native views, or right after focus moved to a page: the engine moves focus asynchronously).
-  private func editableFocused(in window: NSWindow) -> Bool {
+  /// Editable focus of the browser holding the first responder; when no browser holds it, the focused tab's (window /
+  /// native views, or right after focus moved to a page: the engine moves focus asynchronously). A mini-window's keys
+  /// never reach the main window's page: nothing is being typed in unless its own page holds the keyboard (a field
+  /// focused in the main window's page counted as typing there).
+  private func editableFocused(in window: NSWindow, isMiniWindow: Bool) -> Bool {
     if let firstResponder = window.firstResponder, firstResponder !== window, let browser = browserContaining(firstResponder) {
       return browser.state.isEditableFocused
     }
-    return context.isEditableFocused
+    return isMiniWindow ? false : context.isEditableFocused
   }
 
-  private func responder(in window: NSWindow) -> KeyboardFocusSnapshot.Responder {
+  private func responder(in window: NSWindow, isMiniWindow: Bool) -> KeyboardFocusSnapshot.Responder {
     guard let firstResponder = window.firstResponder, firstResponder !== window else { return .window }
     if isDevTools(firstResponder) { return .devTools }
     if isExtensionPopup(firstResponder) { return .extensionPopup }
     if let area = webArea(firstResponder) { return .webContent(area) }
+    // A mini-window's page: its only web content (`.primary`, as the pipeline treats it).
+    if isMiniWindow, browserContaining(firstResponder) != nil { return .webContent(.primary) }
     if let textView = firstResponder as? NSTextView {
       return .textField(isCommandBar: CommandBarFieldRegistry.isCommandBarFieldEditor(textView), isEmpty: textView.string.isEmpty)
     }
     if firstResponder is NSTextField { return .textField(isCommandBar: false, isEmpty: false) }
+    // The main window's focus is about its own panes; a mini-window's other views are its chrome.
+    if isMiniWindow { return .window }
     let area = context.focusedArea
     return area == .app ? .window : .webContent(area)
   }

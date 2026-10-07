@@ -518,6 +518,8 @@ extension AppState: CommandContext {
 
   var isShowingUIModal: Bool { modals.current != nil || effects.miniWindows.isPrompting }
 
+  func isMiniWindowPrompting(_ tabID: UUID) -> Bool { effects.miniWindows.prompt(for: tabID)?.request != nil }
+
   var popupModalTabID: UUID? {
     if case .popup(let handle, _) = modals.current { return Self.popupModalID(handle.id) }
     return nil

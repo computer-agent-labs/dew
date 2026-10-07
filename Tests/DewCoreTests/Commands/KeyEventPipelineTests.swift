@@ -639,6 +639,66 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: snapshot), .passThrough, "Lazy Search isn't in the mini-window mapping")
   }
 
+  /// Owner: ⌘W did nothing in a mini-window. Its page gets the key first (layer behind, as in the main window); left
+  /// unhandled — also while a field is being typed in — ⌘W marks the mini-window's page done, not the main page.
+  func testCommandWInAMiniWindowPageMarksItsPageDone() {
+    let minis = [context.tabs[2].id, context.tabs[3].id]
+    for (mini, editable) in zip(minis, [false, true]) {
+      context.miniWindowTabID = mini
+      let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary), editableFocused: editable)
+      let cmdW = down("w", .command)
+      XCTAssertEqual(pipeline.handleKeyDown(cmdW, snapshot: snapshot), .passThrough, "the page gets ⌘W first (editable: \(editable))")
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdW, snapshot: snapshot), "editable: \(editable)")
+    }
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, minis.map { "closeTab(\($0))" })
+  }
+
+  /// A just-opened mini-window, or one whose header was clicked, holds the keyboard itself: no page will hand a key
+  /// back, so its layer-behind shortcuts (⌘W, ⌘R, ⌘[) run at once.
+  func testLayerBehindShortcutsRunAtOnceWhenTheMiniWindowHoldsTheKeyboard() {
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    let window = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .window)
+    XCTAssertEqual(pipeline.handleKeyDown(down("r", .command), snapshot: window), .consume)
+    XCTAssertTrue(context.log.contains("reload(\(mini),ignoringCache:false)"))
+    XCTAssertEqual(pipeline.handleKeyDown(down("[", .command), snapshot: window), .consume)
+    XCTAssertTrue(context.log.contains("goBack(\(mini))"))
+    XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: window), .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, ["closeTab(\(mini))"])
+  }
+
+  /// D / ⌘W in a mini-window mark its page done even with pages selected in the sidebar, which stay selected.
+  func testMiniWindowShortcutsActOnItsPageNotTheSidebarSelection() {
+    let selected = [context.tabs[0].id, context.tabs[1].id]
+    context.selectedTabIDs = selected
+    let minis = [context.tabs[2].id, context.tabs[3].id]
+    for (mini, (key, flags)) in zip(minis, [(Character("d"), NSEvent.ModifierFlags()), ("w", .command)]) {
+      context.miniWindowTabID = mini
+      let window = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .window)
+      XCTAssertEqual(pipeline.handleKeyDown(down(key, flags), snapshot: window), .consume)
+    }
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, minis.map { "closeTab(\($0))" })
+    XCTAssertEqual(context.selectedTabIDs, selected, "the sidebar selection stays")
+  }
+
+  /// "Open subpage?" over a mini-window's page: D / ⌘W leave the page and the question alone, in either pass and
+  /// whether the window or the page holds the keyboard.
+  func testAMiniWindowAskingSomethingKeepsItsShortcutsOff() {
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    context.promptingMiniWindowTabID = mini
+    for responder in [KeyboardFocusSnapshot.Responder.window, .webContent(.primary)] {
+      let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: responder)
+      XCTAssertNil(env.strictMappingState(snapshot))
+      for (key, flags) in [(Character("d"), NSEvent.ModifierFlags()), ("w", .command)] {
+        let event = down(key, flags)
+        XCTAssertEqual(pipeline.handleKeyDown(event, snapshot: snapshot), .passThrough, "\(key) (\(responder))")
+        XCTAssertFalse(pipeline.handleUnconsumedKeyDown(event, snapshot: snapshot), "\(key) (\(responder))")
+      }
+    }
+    XCTAssertEqual(closedTabs(), 0)
+  }
+
   func testPopupModalUsesPopupMapping() {
     let popup = UUID()
     env.modals.present(.popup(tabID: popup))

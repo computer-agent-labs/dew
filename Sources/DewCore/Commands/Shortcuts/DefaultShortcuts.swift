@@ -268,10 +268,12 @@ public enum DefaultShortcuts {
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
   ]
 
-  /// Mini-window (pop-out) subset of the standard mapping.
+  /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands
+  /// (⌘W done, ⌘[ / ⌘] back / forward act on the active page, the mini-window's).
   public static let miniWindowCommands: Set<CommandID> = [
     .doneMainPage, .toggleMainPagePopOut, .reloadPage, .findText, .copyLinkMainPage, .favoriteExtensionsLauncher, .openPasswordManager,
     .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset,
     .goBackToMainLockedUrl, .mutePages, .accountPreferences,
+    .doneActivePage, .goBackInActive, .goForwardInActive,
   ]
 }
