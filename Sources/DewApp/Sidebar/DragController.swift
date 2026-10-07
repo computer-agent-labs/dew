@@ -38,8 +38,9 @@ final class DragController {
     guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
     let session = attachTabDrag(tab)
     app.layout.isDraggingSidebarItem = true
-    // Open the split-screen drop target in hover mode for main tabs (restored at the end).
-    if !tab.displayInSideView && !app.rightPanel.showing {
+    // Open the split-screen drop target in hover mode for main tabs (restored at the end). Not for a page of another
+    // workspace (dragged out of a hovered one's list): the split screen on screen is the current workspace's.
+    if !tab.displayInSideView && !app.rightPanel.showing && tab.workspace === app.currentWorkspace {
       app.rightPanel.showHover = true
       app.rightPanel.showing = true
       session.openedSplitScreenForDrag = true
@@ -145,16 +146,21 @@ final class DragController {
   }
 
   /// A page over the list (slot and indent, "New Page", empty sections, headers) or, with `otherTargets`, over a
-  /// workspace tile, the "+", the split screen or the applets.
+  /// workspace tile, the "+", the split screen or the applets. One target at a time, and what it shows is what a release
+  /// does (2026-10-07): a slot in the list, or one lit target with no slot; over no target, neither (the page back
+  /// in its place) and a release does nothing.
   private func trackTabDrag(_ session: TabDragSession, at point: CGPoint, outside: Bool, otherTargets: Bool) {
     if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
     guard !outside else {
-      if session.hoveredTarget != nil { session.hoveredTarget = nil }
+      session.leaveTargets()
       highlightTile(nil)
       return
     }
     var haptic = false
-    if let hit = tabListHit(point) {
+    // A page of another workspace can't land in this list (`TabDropResolver.dropOnList` cancels it): the list is no
+    // target for it. The current workspace's tile is.
+    let listTakesIt = app.sidebar.appletDrag != nil || session.draggingTab.workspace === app.currentWorkspace
+    if listTakesIt, let hit = tabListHit(point) {
       switch hit.row.kind {
       case .tab(let tab, _):
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
@@ -163,9 +169,12 @@ final class DragController {
           ? max(0, (hit.localX - Metrics.subTabIndent) / max(1, hit.width - Metrics.subTabIndent))
           : hit.localX / max(1, hit.width)
         haptic = session.updateHorizontal(fractionX: labelFraction) || haptic
-      case .createPage(let section):
-        if session.hoveredTarget != .createPage(section ?? .main), let ws = app.currentWorkspace {
-          session.enterCreatePage(section: section ?? .main, in: ws)
+      case .createPage(nil):
+        // The empty workspace's New Page row isn't shown during a drag (`SidebarRowsBuilder`); it would stand for Main.
+        haptic = session.enter(.emptyArea(.main))
+      case .createPage(let section?):
+        if session.hoveredTarget != .createPage(section), let ws = app.currentWorkspace {
+          session.enterCreatePage(section: section, in: ws)
         }
       case .emptyDropArea(.side) where tabList?.sideSectionHasPages(besides: session) == true:
         // Under side pages it's the end of the Side section, where the invisible New Side Page row was: the page lands
@@ -175,14 +184,15 @@ final class DragController {
           haptic = true
         }
       case .emptyDropArea(let section):
-        if session.hoveredTarget != .emptyArea(section) { session.hoveredTarget = .emptyArea(section); haptic = true }
-      case .header(let section):
-        if session.hoveredTarget != .sectionHeader(section) { session.hoveredTarget = .sectionHeader(section) }
+        haptic = session.enter(.emptyArea(section))
+      case .header:
+        // Only a header with no row under it (`tabListHit` takes the row under a header).
+        session.leaveTargets()
       }
     } else if otherTargets, let target = registryHit(point) {
       haptic = session.enter(target)
-    } else if session.hoveredTarget != nil {
-      session.hoveredTarget = nil
+    } else {
+      session.leaveTargets()
     }
     if haptic { performHaptic() }
     highlightTile(session.hoveredTarget)
@@ -259,7 +269,9 @@ final class DragController {
     var width: CGFloat
   }
 
-  /// The row under `point` in the Main part of the list or the Side section's (`TabListContainerView`).
+  /// The row under `point` in the Main part of the list or the Side section's (`TabListContainerView`). A section's
+  /// header is the top of its section: it hits the top edge of the row under it (a page dragged up
+  /// past Main's first row "is still on the area that would be considered main"; a header used to swallow the drop).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
@@ -269,17 +281,28 @@ final class DragController {
       let inScroll = scroll.convert(windowPoint, from: nil)
       // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
       guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
-      let index = table.row(at: local)
-      guard index >= 0, let row = tabList.row(index, in: table) else { return nil }
+      var index = table.row(at: local)
+      guard index >= 0, var row = tabList.row(index, in: table) else { return nil }
+      var underHeader = false
+      while case .header = row.kind, let next = tabList.row(index + 1, in: table) {
+        index += 1
+        row = next
+        underHeader = true
+      }
       let rect = table.rect(ofRow: index)
-      return ListHit(row: row, fractionY: Double((local.y - rect.minY) / max(1, rect.height)), localX: local.x - rect.minX, width: rect.width)
+      let fractionY = underHeader ? 0 : Double((local.y - rect.minY) / max(1, rect.height))
+      return ListHit(row: row, fractionY: fractionY, localX: local.x - rect.minX, width: rect.width)
     }
     return nil
   }
 
   private func registryHit(_ point: CGPoint) -> SidebarDropTarget? {
     let frames = app.sidebar.dropFrames
-    if let f = frames.splitScreen, f.contains(point) { return .splitScreen(toSide: true) }
+    // The current workspace's split screen: a page of another workspace (out of a hovered one's list) would go to its own
+    // workspace's side.
+    if let f = frames.splitScreen, f.contains(point), app.sidebar.tabDrag?.draggingTab.workspace === app.currentWorkspace {
+      return .splitScreen(toSide: true)
+    }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
     // Only into the set the tiles show (the current workspace's): a page of a workspace with another set would be pinned
     // where it can't be seen.
@@ -303,8 +326,8 @@ final class DragController {
     defer { signposter.endInterval("dropCommit", state) }
     if let session = app.sidebar.appletDrag {
       if let list = app.sidebar.tabDrag {
-        // Released over the pages: unpinned where it was dropped (anywhere else it stays pinned, in its place).
-        if let ws = app.currentWorkspace, let point = topLeftPoint(event), tabListHit(point) != nil || list.hoveredTarget != nil {
+        // Released on a place in the list: unpinned there (anywhere else it stays pinned, in its place).
+        if let ws = app.currentWorkspace, list.hoveredTarget != nil || list.draggedPosition != nil {
           TabDropResolver.dropAppletOnList(list, in: ws, actions: app.actions)
         }
       } else if let point = topLeftPoint(event), app.sidebar.dropFrames.applets?.contains(point) == true {
@@ -316,9 +339,9 @@ final class DragController {
       if session.isOutsideWindow {
         TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects)
       } else {
+        // What the drag shows is what happens (`trackTabDrag`): the lit target, else the slot in the list, else nothing.
         switch session.hoveredTarget {
         case .emptyArea(let section): TabDropResolver.dropOnSection(section, session: session, actions: actions)
-        case .sectionHeader: break // headers swallow drops
         case .workspace(let id):
           if let ws = app.library.workspace(withID: id) { TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions) }
         case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)
@@ -326,10 +349,10 @@ final class DragController {
         case .splitScreen:
           session.openedSplitScreenForDrag = false
           TabDropResolver.dropOnSplitScreen(session: session, actions: actions)
-        case .createPage, nil:
-          if let point = topLeftPoint(event), tabListHit(point) != nil || session.hoveredTarget != nil {
-            TabDropResolver.dropOnList(session, actions: actions)
-          }
+        case .createPage:
+          TabDropResolver.dropOnList(session, actions: actions)
+        case nil:
+          if session.draggedPosition != nil { TabDropResolver.dropOnList(session, actions: actions) }
         }
       }
     } else if let session = app.sidebar.workspaceDrag {

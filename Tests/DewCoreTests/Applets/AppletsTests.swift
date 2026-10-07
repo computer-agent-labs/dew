@@ -519,11 +519,8 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertTrue(x.displayInSideView)
   }
 
-  func testAHeaderNoPlaceOrAnotherSetLeavesItPinned() {
-    let a = tab("a")
+  func testNoPlaceOrAnotherSetLeavesItPinned() {
     let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
-    XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: a, above: true), target: .sectionHeader(.main)), in: ws,
-                                                    actions: actions), .cancelled)
     XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: nil), in: ws, actions: actions), .cancelled)
     other.separateCookies = true
     let o = tab("o", in: other)

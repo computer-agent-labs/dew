@@ -483,6 +483,8 @@ extension UISuites {
       await gesture.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.4)
       await gesture.hover(0.1)
       ctx.expectEqual(adapter.dragHoveredTarget(), "applets", "the applets are the drop target")
+      ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "the only one: no slot in the list (2026-10-07)",
+                 String(describing: d.e2eDragProjection()))
       _ = ctx.capture(w, "applets-drop-target")
       await gesture.release()
       try await ctx.waitUntil("the dropped page is an applet", timeout: 3) { page.isApplet }

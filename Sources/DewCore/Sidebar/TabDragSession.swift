@@ -12,7 +12,6 @@ public struct DropSlot: Equatable {
 /// Non-row drop targets.
 public enum SidebarDropTarget: Hashable {
   case emptyArea(TabListSection)
-  case sectionHeader(TabListSection)
   case createPage(TabListSection)
   case workspace(UUID)
   case newWorkspaceButton
@@ -105,35 +104,39 @@ public final class TabDragSession {
     return false
   }
 
-  /// Entering the "New Page" drop target: slot = below the last non-selected tab of that list.
+  /// Entering the "New Page" drop target: slot = below the last non-selected tab of that list (none when the dragged
+  /// pages are the list's only ones: the page is shown in its place there, in that list).
   public func enterCreatePage(section: TabListSection, in workspace: Workspace) {
     let list: [BrowserTab]
     switch section {
     case .main: list = workspace.primaryTabs
     case .side: list = workspace.secondaryTabs
     }
-    if let last = list.last(where: { !isSelected($0) }) {
-      draggedPosition = DropSlot(tab: last, above: false)
-    }
+    draggedPosition = list.last(where: { !isSelected($0) }).map { DropSlot(tab: $0, above: false) }
     hoveredTarget = .createPage(section)
   }
 
-  /// Entering a split-screen target clears the slot (dropping there must not also reorder).
-  public func enterSplitScreenTarget(toSide: Bool) {
-    draggedPosition = nil
-    hoveredTarget = .splitScreen(toSide: toSide)
-  }
-
-  /// Pointer on a drop target outside the list (workspace tile, "+", split screen, applets). Returns true when a haptic
-  /// `.alignment` should fire: each workspace tile the page moves onto, the "+" below them, and the applets tick like a
-  /// new slot in the list. The gap between two tiles is no target, so the next tile ticks again.
+  /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, applets, a section's
+  /// empty area). One target at a time: the list shows no slot meanwhile, the page in its place. Returns true when a
+  /// haptic `.alignment` should fire: each workspace tile the page moves onto, the "+" below them, the applets and an
+  /// empty area tick like a new slot in the list. The gap between two
+  /// tiles is no target, so the next tile ticks again.
   @discardableResult
   public func enter(_ target: SidebarDropTarget) -> Bool {
     guard hoveredTarget != target else { return false }
-    if case .splitScreen(let toSide) = target { enterSplitScreenTarget(toSide: toSide) } else { hoveredTarget = target }
+    hoveredTarget = target
+    if draggedPosition != nil { draggedPosition = nil }
     switch target {
-    case .workspace, .newWorkspaceButton, .applets: return true
-    case .splitScreen, .emptyArea, .sectionHeader, .createPage: return false
+    case .workspace, .newWorkspaceButton, .applets, .emptyArea: return true
+    case .splitScreen, .createPage: return false
     }
+  }
+
+  /// Pointer over no target (off every target "show nothing, cancel"): no slot and no target, the
+  /// page shown in its place with its own indent; released there, nothing happens.
+  public func leaveTargets() {
+    if hoveredTarget != nil { hoveredTarget = nil }
+    if draggedPosition != nil { draggedPosition = nil }
+    if draggedIsSubTab != nil { draggedIsSubTab = nil }
   }
 }

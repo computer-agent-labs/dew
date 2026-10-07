@@ -84,13 +84,11 @@ public enum TabDropResolver {
     }
   }
 
-  /// Drop on an empty section area: toggle shared / side for every root (position unchanged).
+  /// Drop on an empty section area: every root goes into that section with its children (position unchanged).
   @discardableResult
   public static func dropOnSection(_ section: TabListSection, session: TabDragSession, actions: BrowserActions) -> Outcome {
     for tab in session.roots {
-      if tab.displayInSideView != (section == .side) {
-        actions.toggleTabInSideView(tab)
-      }
+      if tab.displayInSideView != (section == .side) { actions.toggleTabInSideView(tab) }
       tab.collapseChildren = false
     }
     return .sectionChanged
@@ -116,10 +114,10 @@ public enum TabDropResolver {
     return actions.pinAsApplet(tab) ? .pinnedAsApplet : .cancelled
   }
 
-  /// An applet dragged off the tiles and released over `workspace`'s pages: it's unpinned where it was dropped — next
-  /// to the slot's page, a subpage when indented, in that page's section; on an empty section, in that section — not
-  /// where it was before it was pinned (Unpin in the tile's menu does that). A header, the snoozed list, a workspace
-  /// that can't take it (`BrowserActions.canUnpinApplet`), or no place in it, leaves it pinned.
+  /// An applet dragged off the tiles and released over `workspace`'s pages: it's unpinned where it was dropped — next to
+  /// the slot's page, a subpage when indented, in that page's section; on an empty section, in that section — not where
+  /// it was before it was pinned (Unpin in the tile's menu does that). A workspace that can't take it
+  /// (`BrowserActions.canUnpinApplet`), or no place in it, leaves it pinned.
   @discardableResult
   public static func dropAppletOnList(_ session: TabDragSession, in workspace: Workspace, actions: BrowserActions) -> Outcome {
     let tab = session.draggingTab
@@ -127,7 +125,7 @@ public enum TabDropResolver {
     var section: TabListSection?
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s
-    case .sectionHeader?, .workspace?, .newWorkspaceButton?, .splitScreen?, .applets?: return .cancelled
+    case .workspace?, .newWorkspaceButton?, .splitScreen?, .applets?: return .cancelled
     case .createPage?, nil: break
     }
     let slot = session.draggedPosition.flatMap { $0.tab.workspace === workspace ? $0 : nil }

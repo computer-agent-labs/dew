@@ -84,13 +84,17 @@ public enum SidebarRowsBuilder {
   public static func rows(from base: Base, drag: TabDragSession?) -> [SidebarRow] {
     let dragging = drag != nil
 
-    func project(_ list: [BrowserTab]) -> [BrowserTab] {
+    func project(_ list: [BrowserTab], _ section: TabListSection) -> [BrowserTab] {
       guard let drag else { return list }
       var out: [BrowserTab] = []
       out.reserveCapacity(list.count + 1)
       let position = drag.draggedPosition
+      // With no slot the dragged page is in its place, except while its own section's empty area is the target: the area
+      // is there because the page was shown elsewhere, and putting the page back would take the area (and the rows under
+      // it) from under the pointer, the target flipping at each move.
+      let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section)
       for tab in list {
-        let visible = !drag.isSelected(tab) || (position == nil && tab === drag.draggingTab)
+        let visible = !drag.isSelected(tab) || (inPlace && tab === drag.draggingTab)
         guard visible else { continue }
         if let pos = position, pos.tab === tab {
           if pos.above { out.append(drag.draggingTab); out.append(tab) } else { out.append(tab); out.append(drag.draggingTab) }
@@ -102,11 +106,12 @@ public enum SidebarRowsBuilder {
     }
 
     var rows: [SidebarRow] = []
+    let primary = project(base.primary, .main)
+    let secondary = project(base.secondary, .side)
 
-    let primary = project(base.primary)
-    let secondary = project(base.secondary)
-
-    if primary.isEmpty {
+    // Not while a page is dragged: Main's header and drop area stand for an empty Main then, and a row at the top that
+    // comes and goes with the page's slot moved every row under the pointer (the targets flipping at each move).
+    if primary.isEmpty && !dragging {
       rows.append(.init(kind: .createPage(nil)))
     }
     if (base.hasSecondaryTabs && base.hasPrimaryTabs) || dragging {

@@ -73,6 +73,73 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertNil(s.draggedPosition, "the split-screen target still clears the slot")
   }
 
+  /// One target at a time (2026-10-07): a target off the list takes the slot's place, over nothing there's
+  /// neither (the page back in its place, its own indent), and back over a row the slot returns.
+  func testATargetOffTheListOrNothingLeavesNoSlot() {
+    let one = Fixture.workspace("One", in: library)
+    let a = tab("a"); let b = tab("b"); tab("c")
+    let s = TabDragSession(draggingTab: ws.tabs[2])
+    for target in [SidebarDropTarget.workspace(one.id), .newWorkspaceButton, .applets, .emptyArea(.side), .splitScreen(toSide: true)] {
+      s.updateVertical(over: a, fractionY: 0.2)
+      XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true))
+      XCTAssertNil(s.hoveredTarget, "the slot is the target")
+      s.enter(target)
+      XCTAssertEqual(s.hoveredTarget, target)
+      XCTAssertNil(s.draggedPosition, "\(target): no slot in the list besides it")
+    }
+    XCTAssertTrue(s.enter(.emptyArea(.main)), "an empty area ticks")
+    s.updateVertical(over: b, fractionY: 0.8)
+    s.updateHorizontal(fractionX: 0.9)
+    XCTAssertEqual(s.draggedIsSubTab, true)
+    s.leaveTargets()
+    XCTAssertNil(s.hoveredTarget)
+    XCTAssertNil(s.draggedPosition)
+    XCTAssertNil(s.draggedIsSubTab, "its own indent")
+    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: s).compactMap(\.tab).map(\.title), ["a", "b", "c"],
+                   "over nothing the page is back in its place")
+  }
+
+  /// Its own section's empty area as the target keeps the page out of that section: the area (there because the page was
+  /// shown elsewhere) stays under the pointer. Putting the page back took it away, and the targets flipped at each move.
+  func testItsOwnSectionsEmptyAreaKeepsThePageOutOfIt() {
+    let a = tab("a"); let side = tab("s"); side.displayInSideView = true
+    let s = TabDragSession(draggingTab: a)
+    func rows() -> [String] { SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID) }
+    s.updateVertical(over: side, fractionY: 0.2)
+    XCTAssertTrue(rows().contains("empty.main"), "Main's only page shown in Side: Main's empty area")
+    s.enter(.emptyArea(.main))
+    XCTAssertTrue(rows().contains("empty.main"), "the area stays while it's the target")
+    XCTAssertFalse(rows().contains("tab.\(a.id).main"))
+    s.enter(.emptyArea(.side))
+    XCTAssertTrue(rows().contains("tab.\(a.id).main"), "another section's area: the page in its place")
+    s.leaveTargets()
+    XCTAssertFalse(rows().contains("empty.main"), "over nothing: back in Main")
+  }
+
+  /// The empty workspace's New Page row isn't shown during a drag: it came above every section when the page's slot left
+  /// Main empty and went with it, moving every row under the pointer (Shared's rows flipped targets).
+  func testTheEmptyWorkspacesNewPageRowIsntShownDuringADrag() {
+    let a = tab("a"); let side = tab("s"); side.displayInSideView = true
+    let s = TabDragSession(draggingTab: a)
+    s.updateVertical(over: side, fractionY: 0.2)
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID)
+    XCTAssertFalse(rows.contains("create.empty"))
+    XCTAssertEqual(rows.first, "header.main", "Main's header and drop area stand for the empty Main")
+    XCTAssertTrue(rows.contains("empty.main"))
+    a.displayInSideView = true
+    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).first?.debugID, "create.empty", "shown without a drag")
+  }
+
+  /// Main's New Page row while the dragged page is Main's only one: no slot left behind in the list it came over.
+  func testNewPageOfAListWithOnlyTheDraggedPageLeavesNoSlotElsewhere() {
+    let a = tab("a"); let side = tab("s"); side.displayInSideView = true
+    let s = TabDragSession(draggingTab: a)
+    s.updateVertical(over: side, fractionY: 0.8)
+    s.enterCreatePage(section: .main, in: ws)
+    XCTAssertEqual(s.hoveredTarget, .createPage(.main))
+    XCTAssertNil(s.draggedPosition, "the page in its place in Main, not in the Side section")
+  }
+
   func testProjectionShowsDraggedTabAtSlotAndHidesSelection() {
     let a = tab("a"); let b = tab("b"); tab("b1", parent: b); let c = tab("c")
     let s = TabDragSession(draggingTab: b)

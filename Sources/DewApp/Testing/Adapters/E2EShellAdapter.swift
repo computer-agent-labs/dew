@@ -255,7 +255,6 @@ final class E2EShellAdapter: E2EShellDriving {
     case .splitScreen: return "splitScreen"
     case .newWorkspaceButton: return "newWorkspaceButton"
     case .emptyArea: return "emptyArea"
-    case .sectionHeader: return "sectionHeader"
     case .createPage: return "createPage"
     case .applets: return "applets"
     }
