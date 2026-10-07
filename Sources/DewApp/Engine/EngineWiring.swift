@@ -11,6 +11,8 @@ enum EngineWiring {
 
   private static var liveEngine: (any BrowserEngine)?
   private static let introspection = EngineIntrospection()
+  /// Other browsers' native messaging hosts (1Password, Bitwarden, …) mirrored into the engine's user-data directory.
+  private(set) static var nativeMessagingHosts: NativeMessagingHostSync?
   static func makeEngine(_ options: LaunchOptions) -> any BrowserEngine {
     if options.mockEngine { return MockBrowserEngine() }
     var switches = options.passthroughSwitches.filter { !harnessOnlySwitches.contains($0.key) }
@@ -43,6 +45,10 @@ enum EngineWiring {
       liveEngine = engine
       introspection.engine = engine
       E2EDrivers.engineIntrospection = introspection
+      // After start: a second copy that loses the profile lock (exit 24 below) must not touch the folder.
+      let hosts = NativeMessagingHostSync(chromiumUserDataDirectory: engineOptions.userDataDirectory)
+      hosts.start()
+      nativeMessagingHosts = hosts
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
           if let e = EngineWiring.liveEngine { DewEngineBootstrap.shutdownNow(e) }

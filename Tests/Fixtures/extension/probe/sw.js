@@ -69,7 +69,45 @@ self.exec = async function (tabId) {
   catch (e) { return 'ERR ' + e.message; }
 };
 
+// Native messaging: a port round trip (ping → echo, then ack → acked: both directions on one port) and a one-shot
+// sendNativeMessage. Errors come back as {error} (e.g. "Specified native messaging host not found.").
+function nativePort(host) {
+  return new Promise(function (resolve) {
+    let port = null;
+    let settled = false;
+    function done(r) {
+      if (settled) return;
+      settled = true;
+      try { if (port) port.disconnect(); } catch (e) {}
+      resolve(r);
+    }
+    setTimeout(function () { done({error: 'timeout'}); }, 8000);
+    try { port = chrome.runtime.connectNative(host); } catch (e) { done({error: e.message}); return; }
+    port.onMessage.addListener(function (m) {
+      if (m.echo !== undefined) port.postMessage({ack: m.echo});
+      else if (m.acked !== undefined) done(m);
+    });
+    port.onDisconnect.addListener(function () {
+      const e = chrome.runtime.lastError;
+      done({error: e ? e.message : 'disconnected'});
+    });
+    port.postMessage({ping: 'port'});
+  });
+}
+async function nativeOneShot(host) {
+  try { return await withTimeout(chrome.runtime.sendNativeMessage(host, {ping: 'one-shot'}), 8000, {error: 'timeout'}); }
+  catch (e) { return {error: e.message}; }
+}
+
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+  if (msg.type === 'native-request' && typeof msg.host === 'string') {
+    (async function () {
+      const port = await nativePort(msg.host);
+      const oneShot = await nativeOneShot(msg.host);
+      sendResponse({id: chrome.runtime.id, port: port, oneShot: oneShot});
+    })();
+    return true;
+  }
   if (msg.type === 'cs-hello') {
     if (msg.origin && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(msg.origin)) {
       fixtureOrigin = msg.origin;

@@ -796,6 +796,73 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "popup's active tab is the page", r.brief())
       }
 
+      // A desktop app (1Password, Bitwarden, …) registers its native messaging host only with browsers it knows. Here
+      // a fixture "Chrome" folder holds the registration; NativeMessagingHostSync must make it reachable, and remove it
+      // again with its source, without touching a registration Dew didn't write.
+      s.test("extensions: native messaging reaches a host registered only with another browser", requires: web) { ctx in
+        let ext = try await ctx.probeExtension()
+        let sync = try ctx.unwrap(EngineWiring.nativeMessagingHosts, "native messaging host sync runs with the engine")
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("dew-e2e-nmh-\(UUID().uuidString)", isDirectory: true)
+        let source = tmp.appendingPathComponent("Chrome/NativeMessagingHosts", isDirectory: true)
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        let original = sync.registry
+        let destination = original.destination
+        // Unique names: nothing else in the profile is touched, and a leftover from an aborted run can't interfere.
+        let suffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(12)
+        let hostName = "com.dewbrowser.e2e_echo_\(suffix)"
+        let userFile = destination.appendingPathComponent("com.dewbrowser.e2e_user_\(suffix).json")
+        // The test drives sync() itself: no activation sync may run with the fixture sources in between.
+        sync.syncsOnActivation = false
+        ctx.onCleanup {
+          sync.registry = original
+          _ = await sync.sync()
+          sync.syncsOnActivation = true
+          try? fm.removeItem(at: userFile)
+          try? fm.removeItem(at: tmp)
+        }
+        let executable = tmp.appendingPathComponent("echo-host")
+        try E2EContext.echoNativeHost.write(to: executable, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let manifest: [String: Any] = ["name": hostName, "description": "Dew E2E echo host", "path": executable.path, "type": "stdio",
+                                       "allowed_origins": ["chrome-extension://\(ext.id)/"]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: source.appendingPathComponent(hostName + ".json"))
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["name": "com.dewbrowser.e2e_user_\(suffix)", "description": "registered by hand", "path": executable.path,
+                                                    "type": "stdio", "allowed_origins": ["chrome-extension://\(ext.id)/"]]).write(to: userFile)
+        // The fixture folder first, then the real ones, so other registrations in the profile stay as they are.
+        sync.registry.sources = [.init(name: "E2E Chrome", directory: source)] + original.sources
+
+        let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
+        _ = try await ctx.waitForJS(br.handle, "window.__result.csRan", timeout: 10)
+        try await ctx.step("not registered with Dew: Chromium can't find the host") {
+          let r = try await ctx.askNativeHost(br, hostName)
+          ctx.expect(r["port"]["error"].string?.contains("not found") ?? false, "connectNative fails before the import", r.brief())
+        }
+        try await ctx.step("import from the other browser's folder") {
+          let report = await sync.sync()
+          ctx.expectEqual(report.registered[hostName], source.appendingPathComponent(hostName + ".json").path, "host registered from the Chrome folder")
+          ctx.expect(report.errors.isEmpty, "no sync errors", report.errors.joined(separator: "; "))
+        }
+        try await ctx.step("extension ↔ host round trips") {
+          let r = try await ctx.askNativeHost(br, hostName)
+          ctx.expectEqual(r["port"]["acked"].string, "port", "connectNative: extension → host → extension → host on one port")
+          ctx.expectEqual(r["oneShot"]["echo"].string, "one-shot", "sendNativeMessage round trip")
+          ctx.expectEqual(r["port"]["origin"].string, "chrome-extension://\(ext.id)/", "the host is told which extension connected")
+          // Desktop apps that check the browser (1Password) look at the process that launched the host: Dew itself.
+          ctx.expectEqual(r["port"]["parentPid"].int, Int(getpid()), "Dew's own process launched the host")
+        }
+        try await ctx.step("source removed: Dew's copy goes too") {
+          try fm.removeItem(at: source.appendingPathComponent(hostName + ".json"))
+          let report = await sync.sync()
+          ctx.expect(report.removed.contains(hostName), "managed copy removed", "\(report.removed)")
+          ctx.expect(!fm.fileExists(atPath: destination.appendingPathComponent(hostName + ".json").path), "no manifest left for the host")
+          ctx.expect(fm.fileExists(atPath: userFile.path), "a registration Dew didn't write is kept")
+          let r = try await ctx.askNativeHost(br, hostName)
+          ctx.expect(r["port"]["error"].string?.contains("not found") ?? false, "connectNative fails again", r.brief())
+        }
+      }
+
       // MARK: Crash recovery & lifecycle
       s.test("crash: renderer crash → isCrashed/renderProcessTerminated → recovers on load", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
@@ -863,6 +930,39 @@ extension E2EContext {
     await engine.extensions.refresh()
     return try unwrap(engine.extensions.installed.first { $0.id == id }, "probe extension loaded (\(id))")
   }
+
+  /// Asks the probe extension (via its content script on extension/page.html) to talk to a native messaging host:
+  /// `{id, port: {acked, origin, parentPid} | {error}, oneShot: {echo, …} | {error}}`.
+  func askNativeHost(_ br: E2EBrowser, _ host: String) async throws -> JSONValue {
+    _ = try await js(br.handle, """
+      (window.__native = null, window.addEventListener('message', function h(e) {
+        if (!e.data || e.data.source !== 'dewprobe' || e.data.name !== 'native') return;
+        window.__native = e.data.value; window.removeEventListener('message', h);
+      }), window.postMessage({type: 'dewprobe-request', what: 'native', host: '\(host)'}, '*'), true)
+      """)
+    return try await waitForJS(br.handle, "window.__native", timeout: 25)
+  }
+
+  /// Native messaging host for the probe: echoes pings, acknowledges acks, and says who launched it.
+  static let echoNativeHost = """
+    #!/usr/bin/python3
+    import json, os, struct, sys
+    info = {'origin': sys.argv[1] if len(sys.argv) > 1 else None, 'parentPid': os.getppid()}
+    def send(message):
+        data = json.dumps(message).encode()
+        sys.stdout.buffer.write(struct.pack('<I', len(data)) + data)
+        sys.stdout.buffer.flush()
+    while True:
+        header = sys.stdin.buffer.read(4)
+        if len(header) < 4:
+            break
+        message = json.loads(sys.stdin.buffer.read(struct.unpack('<I', header)[0]))
+        if 'ping' in message:
+            send(dict(info, echo=message['ping']))
+        elif 'ack' in message:
+            send(dict(info, acked=message['ack']))
+
+    """
 }
 
 extension E2EContext {
