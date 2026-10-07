@@ -167,6 +167,13 @@ final class DragController {
         if session.hoveredTarget != .createPage(section ?? .main), let ws = app.currentWorkspace {
           session.enterCreatePage(section: section ?? .main, in: ws)
         }
+      case .emptyDropArea(.side) where tabList?.sideSectionHasPages(besides: session) == true:
+        // Under side pages it's the end of the Side section, where the invisible New Side Page row was: the page lands
+        // after the last one.
+        if session.hoveredTarget != .createPage(.side), let ws = app.currentWorkspace {
+          session.enterCreatePage(section: .side, in: ws)
+          haptic = true
+        }
       case .emptyDropArea(let section):
         if session.hoveredTarget != .emptyArea(section) { session.hoveredTarget = .emptyArea(section); haptic = true }
       case .header(let section):
@@ -252,18 +259,22 @@ final class DragController {
     var width: CGFloat
   }
 
+  /// The row under `point` in the Main part of the list or the Side section's (`TabListContainerView`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
-    guard let window, let tabList, let table = tabList.table, let content = window.contentView else { return nil }
+    guard let window, let tabList, let content = window.contentView else { return nil }
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
-    let local = table.convert(windowPoint, from: nil)
-    guard let scroll = table.enclosingScrollView else { return nil }
-    let inScroll = scroll.convert(windowPoint, from: nil)
-    // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
-    guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { return nil }
-    let index = table.row(at: local)
-    guard index >= 0, let row = tabList.row(at: index) else { return nil }
-    let rect = table.rect(ofRow: index)
-    return ListHit(row: row, fractionY: Double((local.y - rect.minY) / max(1, rect.height)), localX: local.x - rect.minX, width: rect.width)
+    for table in tabList.tables {
+      guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
+      let local = table.convert(windowPoint, from: nil)
+      let inScroll = scroll.convert(windowPoint, from: nil)
+      // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
+      guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
+      let index = table.row(at: local)
+      guard index >= 0, let row = tabList.row(index, in: table) else { return nil }
+      let rect = table.rect(ofRow: index)
+      return ListHit(row: row, fractionY: Double((local.y - rect.minY) / max(1, rect.height)), localX: local.x - rect.minX, width: rect.width)
+    }
+    return nil
   }
 
   private func registryHit(_ point: CGPoint) -> SidebarDropTarget? {
@@ -399,10 +410,9 @@ final class DragController {
 
   /// Window (top-left) frame of the row showing `tabID`, scrolling it into view first.
   func rowFrame(tabID: UUID) -> CGRect? {
-    guard let window, let content = window.contentView, let tabList, let table = tabList.table,
-          let i = tabList.rowIndex(ofTab: tabID) else { return nil }
+    guard let window, let content = window.contentView, let tabList, let i = tabList.rowIndex(ofTab: tabID) else { return nil }
     tabList.scrollRowToVisible(i)
-    let r = table.convert(table.rect(ofRow: i), to: nil)
+    guard let r = tabList.rowRectInWindow(i) else { return nil }
     return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
   }
 

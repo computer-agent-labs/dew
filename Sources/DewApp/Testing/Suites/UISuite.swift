@@ -510,6 +510,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: New Page row pinned to the bottom of a long list (UISidebarNewPagePinTests.swift)
       addNewPagePinTests(s)
 
+      // MARK: The Side section follows Main and stops at 70 % of the window (UISidebarSideSectionTests.swift)
+      addSideSectionTests(s)
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

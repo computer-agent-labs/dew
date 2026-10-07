@@ -45,8 +45,8 @@ final class E2EShellAdapter: E2EShellDriving {
   func e2eTreeContext() -> E2ETreeContext {
     var c = E2ETreeContext()
     c.orderedLockedTabList = app?.preferences.orderedLockedTabList ?? false
-    if let list = app?.dragController.tabList, let table = list.table, app?.sidebar.tabDrag == nil {
-      c.renderedTabRows = (0..<table.numberOfRows).compactMap { list.row(at: $0)?.tab?.id.uuidString }
+    if let list = app?.dragController.tabList, list.table != nil, app?.sidebar.tabDrag == nil {
+      c.renderedTabRows = list.rows.compactMap { $0.tab?.id.uuidString }
       c.renderedWorkspaceID = library?.currentWorkspace?.id.uuidString
     }
     return c
@@ -189,8 +189,9 @@ final class E2EShellAdapter: E2EShellDriving {
   }
 
   func e2eSidebarRowFrame(tabID: String) -> NSRect? {
-    guard let table = app?.dragController.tabList?.table, let i = rowIndex(tabID) else { return nil }
-    let r = table.rect(ofRow: i)
+    // The row's table: the Main part's or the Side section's (`TabListContainerView`).
+    guard let list = app?.dragController.tabList, let i = rowIndex(tabID), let (table, row) = list.place(ofRow: i) else { return nil }
+    let r = table.rect(ofRow: row)
     let visible = table.visibleRect
     guard visible.contains(NSPoint(x: r.midX, y: r.midY)) else { return nil }
     let frame = table.convert(r.intersection(visible), to: nil)

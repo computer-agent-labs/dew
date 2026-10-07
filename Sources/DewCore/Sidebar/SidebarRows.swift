@@ -9,7 +9,8 @@ public struct SidebarRow: Identifiable, Equatable {
     case tab(BrowserTab, section: TabListSection)
     /// "New Page" / "New Side Page" button (also a drop target: append to the end). `nil` = empty workspace button.
     case createPage(TabListSection?)
-    /// "Drop a page here …" area shown while dragging or when a section is empty.
+    /// "Drop a page here …" area shown while dragging or when a section is empty. The Side section's is its last row
+    /// during a drag, under any side pages, and fills the rest of the list (`SideSectionPlacement`).
     case emptyDropArea(TabListSection)
   }
 
@@ -117,11 +118,51 @@ public enum SidebarRowsBuilder {
 
     if !secondary.isEmpty || dragging {
       rows.append(.init(kind: .header(.side)))
-      if secondary.isEmpty { rows.append(.init(kind: .emptyDropArea(.side))) }
       rows += secondary.map { .init(kind: .tab($0, section: .side)) }
-      rows.append(.init(kind: .createPage(.side)))
+      // While a page is dragged the drop area takes the rest of the Side section, under its pages (
+      // the drop area covers the whole bottom half); it's also where the invisible New
+      // Side Page row was, a drop target for the end of the section.
+      rows.append(.init(kind: dragging ? .emptyDropArea(.side) : .createPage(.side)))
     }
     return rows
+  }
+
+  /// The index of the Side section's header in `rows`: from there on the rows are the Side section's
+  /// (`SideSectionPlacement`), or nil without one.
+  public static func sideSectionStart(in rows: [SidebarRow]) -> Int? {
+    rows.firstIndex { if case .header(.side) = $0.kind { return true } else { return false } }
+  }
+}
+
+/// Where the Side section sits in the tab list (pinned at mark 8, with the window's height split in ten). It follows
+/// the Main section, right under its last row as before, until it reaches 70 % of the window's height. From there Main
+/// scrolls above it, and the Side section keeps its place and scrolls on its own. While a page is dragged its drop area
+/// fills the rest of the list.
+public enum SideSectionPlacement {
+  /// The lowest the Side section's top goes, as a fraction of the window's height from its top edge: the top of the
+  /// eighth tenth (mark 8, 791 pt in a 1130 pt window).
+  public static let lowestFractionOfWindow: CGFloat = 0.7
+  /// Room the Main section keeps above a Side section stopped at the mark in a short window: two rows.
+  public static let minimumMainHeight: CGFloat = 80
+  /// Room the Side section keeps at the bottom of a short list: its header and one row.
+  public static let minimumSideHeight: CGFloat = 74
+
+  /// The Side section's top, from the list's top edge.
+  /// - Parameters:
+  ///   - mainHeight: the rows above the Side header (Main), laid out in full.
+  ///   - listTop: the list's top edge, from the window's top edge.
+  ///   - listHeight: the list's height.
+  ///   - windowHeight: the window's height.
+  public static func top(mainHeight: CGFloat, listTop: CGFloat, listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
+    let mark = windowHeight * lowestFractionOfWindow - listTop
+    let top = min(mainHeight, max(mark, min(mainHeight, minimumMainHeight)))
+    return max(0, min(top, listHeight - minimumSideHeight))
+  }
+
+  /// The height of the Side section's drop area during a drag: the rest of the section's room under its header and
+  /// pages (`others`), and never less than it needs for its text (`natural`).
+  public static func dropAreaHeight(natural: CGFloat, sideHeight: CGFloat, others: CGFloat) -> CGFloat {
+    max(natural, (sideHeight - others).rounded(.down))
   }
 }
 

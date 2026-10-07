@@ -46,11 +46,11 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertEqual(describe(StickyCreatePageRow.anchors(in: rows), in: rows), ["create.main from tab#1", "create.side from tab#5"])
   }
 
-  func testAnEmptySideSectionWhileDraggingStartsAtItsDropArea() {
+  func testWhileDraggingTheSideSectionEndsWithItsDropAreaInsteadOfItsNewPageRow() {
     let a = tab("a"); tab("b")
     let rows = rows(drag: TabDragSession(draggingTab: a))
-    let anchors = StickyCreatePageRow.anchors(in: rows)
-    XCTAssertEqual(describe(anchors, in: rows), ["create.main from tab#1", "create.side from empty#5"])
+    XCTAssertEqual(rows.map(\.debugID).filter { !$0.hasPrefix("tab.") }, ["header.main", "create.main", "header.side", "empty.side"])
+    XCTAssertEqual(describe(StickyCreatePageRow.anchors(in: rows), in: rows), ["create.main from tab#1"])
   }
 
   func testTheEmptyWorkspaceButtonDoesntPin() {

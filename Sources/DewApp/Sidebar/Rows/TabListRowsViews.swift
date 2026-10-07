@@ -68,29 +68,37 @@ struct TabListDividerView: View {
 }
 
 /// "Drop a page here …" (`TabList/EmptyTabsDropArea.swift`): body medium centred, colour section.highlighted(.mild),
-/// padding 18, bg section@0.1, r5, 4 pt stroke while a page hovers it, 5 pt top padding.
+/// padding 18, bg section@0.1, r5, 4 pt stroke while a page hovers it, 5 pt top padding. It fills its row: the Side
+/// section's takes the rest of the list during a drag (2026-10-07), with the split screen's drop icon above the
+/// text once it's tall.
 struct EmptyTabsDropAreaView: View {
   let section: TabListSection
   let isTargeted: Bool
-  /// Empty Quick's own line (`EmptyAreaCopy.quick`).
-  var quick = false
   @Environment(Palette.self) private var palette
 
   var body: some View {
     let color = sidebarSectionColor(section, palette: palette)
-    Text(EmptyAreaCopy.text(for: section))
-      .font(.system(.body).weight(.medium))
-      .multilineTextAlignment(.center)
+    GeometryReader { proxy in
+      VStack(spacing: 10) {
+        if section == .side && proxy.size.height > 140 {
+          Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
+            .font(.system(size: 22, weight: .regular))
+        }
+        Text(EmptyAreaCopy.text(for: section))
+          .font(.system(.body).weight(.medium))
+          .multilineTextAlignment(.center)
+      }
       .foregroundColor(color.highlighted(.mild))
       .padding(18)
-      .frame(maxWidth: .infinity, alignment: .center)
-      .background(color.opacity(0.1))
-      .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(color.opacity(isTargeted ? 1 : 0), lineWidth: 4))
-      .smoothCornerRadius(5)
-      .padding(.top, 5)
-      .onChange(of: isTargeted) { _, targeted in
-        if targeted { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
-      }
+      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+    }
+    .background(color.opacity(0.1))
+    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(color.opacity(isTargeted ? 1 : 0), lineWidth: 4))
+    .smoothCornerRadius(5)
+    .padding(.top, 5)
+    .onChange(of: isTargeted) { _, targeted in
+      if targeted { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+    }
   }
 }
 

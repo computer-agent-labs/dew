@@ -124,7 +124,7 @@ enum UIScenarios {
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
       wsextensions,
-      longlist, longlistend, longlistside, longlistfresh, longlistfade
+      longlist, longlistend, longlistside, longlistfresh, longlistfade, longlistdrag
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -144,18 +144,8 @@ enum UIScenarios {
       case .floating:
         app.layout.toggleLeftPanel(focusMode: false)
       case .drag:
-        guard let ws, ws.primaryTabs.count > 3, let table = app.dragController.tabList?.table else { return }
-        let tab = ws.primaryTabs[1]
-        // Start the drag and move over the 4th main row without releasing (snapshot shows the projection).
-        app.dragController.beginTabDrag(tab)
-        if let rowIndex = app.dragController.tabList?.rows.firstIndex(where: { $0.tab === ws.primaryTabs[3] }) {
-          let rect = table.rect(ofRow: rowIndex)
-          let inWindow = table.convert(NSPoint(x: rect.midX + rect.width * 0.3, y: rect.maxY - 6), to: nil)
-          if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: inWindow, modifierFlags: [], timestamp: 0,
-                                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
-            app.dragController.handleDragged(e)
-          }
-        }
+        guard let ws else { return }
+        UIScenarios.holdDrag(app: app, window: window, in: ws)
       case .error:
         if let ws, let t = app.actions.createTab(in: ws, url: URL(string: "https://error.test/-105")!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
@@ -381,8 +371,9 @@ enum UIScenarios {
         DemoContent.seedApplets(app: app, count: 6)
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
-      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade:
-        // The New Page row pinned to the bottom of a list too long for the window (2026-10-01).
+      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade, .longlistdrag:
+        // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages,
+        // or while a page is dragged, the Side section stopped at 70 % of the window's height (2026-10-07).
         guard let ws else { break }
         DemoContent.seedLongList(app: app, in: ws, sidePages: self == .longlistside ? 10 : 0)
         switch self {
@@ -394,9 +385,9 @@ enum UIScenarios {
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(400))
         guard let list = app.dragController.tabList, let table = list.table, let container = list.container else { break }
-        if self == .longlistside, let header = list.rows.firstIndex(where: { $0.debugID == "header.side" }) {
-          // The side section starts 25 pt above the bottom edge: its New Side Page row hangs under the header.
-          table.scroll(NSPoint(x: 0, y: table.rect(ofRow: header).maxY - (container.bounds.height - 25)))
+        if self == .longlistdrag {
+          // Held over the 4th page: the Side section on its mark, its drop area down to the footer.
+          UIScenarios.holdDrag(app: app, window: window, in: ws)
         } else if self == .longlistfade, let active = ws.activeTab.flatMap({ list.rowIndex(ofTab: $0.id) }), let pin = container.pin {
           // The selected page straddles the pinned row's top edge: its pill fades out over the last 5 pt above it.
           table.scroll(NSPoint(x: 0, y: table.rect(ofRow: active).midY - pin.top))
@@ -506,12 +497,28 @@ enum UIScenarios {
       case .appletsownprofile:
         if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         DemoContent.clearApplets(app: app)
-      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade:
+      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade, .longlistdrag:
+        if self == .longlistdrag { app.dragController.finish() }
         DemoContent.clearLongList(app: app)
       default:
         break
       }
       app.refreshDisplayedTabs(immediately: true)
+    }
+  }
+
+  /// Picks up the 2nd main page and holds it over the 4th main row without releasing (the snapshot shows the
+  /// projection).
+  @MainActor
+  static func holdDrag(app: AppState, window: NSWindow, in ws: Workspace) {
+    guard ws.primaryTabs.count > 3, let list = app.dragController.tabList else { return }
+    app.dragController.beginTabDrag(ws.primaryTabs[1])
+    guard let i = list.rows.firstIndex(where: { $0.tab === ws.primaryTabs[3] }), let (table, row) = list.place(ofRow: i) else { return }
+    let rect = table.rect(ofRow: row)
+    let inWindow = table.convert(NSPoint(x: rect.midX + rect.width * 0.3, y: rect.maxY - 6), to: nil)
+    if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: inWindow, modifierFlags: [], timestamp: 0,
+                                  windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+      app.dragController.handleDragged(e)
     }
   }
 }
