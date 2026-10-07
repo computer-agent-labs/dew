@@ -39,7 +39,7 @@ final class SelfTestRunner {
   static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "worlds", "chrometabs", "flicker", "cookies", "cookieimport",
                                  "profiles"]
   /// Suites that need the network; run only when named explicitly.
-  static let networkSuites: [String] = ["webstore"]
+  static let networkSuites: [String] = ["webstore", "drm"]
   /// M-E4 measurements (metrics only; run explicitly).
   static let perfSuites: [String] = ["perf"]
   /// Leaves everything open and quits through NSApp.terminate (must be the last suite); run-selftest.sh then checks
@@ -172,6 +172,7 @@ final class SelfTestRunner {
     case "chrometabs": await suiteChromeTabs()
     case "chrometabs-multi": await suiteChromeTabsMulti()
     case "webstore": await suiteWebStore()
+    case "drm": await suiteDRM()
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()
     case "cookieimport": await suiteCookieImport()

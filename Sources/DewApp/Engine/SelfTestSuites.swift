@@ -1013,6 +1013,49 @@ extension SelfTestRunner {
       check("webstore-uninstall", gone, "")
     }
   }
+
+  // MARK: drm (network)
+
+  /// Widevine: Chromium's component updater installs the CDM into the profile (needs Chromium patch 0005; stock CEF 154
+  /// never installs a component), then a Widevine-encrypted stream plays. Needs the network: Google's component servers,
+  /// Shaka Player's demo stream and license proxy. Run with `--component-updater=disable-background-downloads,fast-update`:
+  /// Chromium's macOS background downloader uses one NSURLSession identifier per bundle id, so its downloads can stall
+  /// while another Dew copy is running.
+  func suiteDRM() async {
+    func object(_ raw: String?) -> [String: Any]? {
+      guard let raw, let outer = try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed) as? String else { return nil }
+      return try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any]
+    }
+    let tab = harness.newTab(url: fixture("drm.html"))
+    _ = await waitLoaded(tab.handle)
+    let t0 = Date()
+    var access: [String: Any]?
+    // The first component update check runs shortly after launch; the CDM is about 20 MB.
+    while Date().timeIntervalSince(t0) < 240 {
+      access = object(await eval(tab.handle, "widevine()"))
+      if access?["ok"] as? Bool == true { break }
+      await sleepSeconds(2)
+    }
+    let ready = access?["ok"] as? Bool == true
+    metrics["drm.cdmReadyMs"] = Date().timeIntervalSince(t0) * 1000
+    check("widevine-key-system", ready, "access=\(access ?? [:]) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    guard ready else { return }
+    _ = await eval(tab.handle, "startWidevine()")
+    var play: [String: Any]?
+    let t1 = Date()
+    while Date().timeIntervalSince(t1) < 90 {
+      play = object(await eval(tab.handle, "drmResult()"))
+      if play?["done"] as? Bool == true { break }
+      await sleepSeconds(1)
+    }
+    let done = play?["done"] as? Bool == true
+    let time = play?["t"] as? Double ?? 0
+    let frames = play?["frames"] as? Int ?? 0
+    check("widevine-playback",
+          done && play?["keySystem"] as? String == "com.widevine.alpha" && (play?["licenses"] as? Int ?? 0) >= 1 && time >= 2 && frames > 0,
+          "\(done ? "" : "timed out after 90 s; ")play=\(play ?? [:])")
+  }
+
   // MARK: quit (no crash at quit)
 
   /// Opens a busy session — tabs, a script popup, a mini-window, DevTools, Document PiP, an extension-created tab —

@@ -1,0 +1,36 @@
+diff -ru a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+--- a/chrome/app/chrome_main_delegate.cc	2026-10-07 13:24:35
++++ b/chrome/app/chrome_main_delegate.cc	2026-10-07 13:24:35
+@@ -1447,22 +1447,31 @@
+   InitMacCrashReporter(command_line, process_type);
+   SetUpInstallerPreferences(command_line);
+ #endif
++#endif  // !BUILDFLAG(ENABLE_CEF)
+ 
+ #if !defined(BUILDING_CHROME_RENDERER)
++#if !BUILDFLAG(ENABLE_CEF)
+   // Initialize the user data dir for any process type that needs it.
+   if (chrome::ProcessNeedsProfileDir(process_type)) {
+     InitializeUserDataDir(base::CommandLine::ForCurrentProcess());
+   }
++#endif  // !BUILDFLAG(ENABLE_CEF)
+ 
++  // Dew: backport of CEF commit c6f60d143f (chromiumembedded/cef#4291).
++  // CEF overrides DIR_USER_DATA itself but must still register the
++  // component_updater path provider; without it DIR_COMPONENT_USER is
++  // unresolvable and every component install (Widevine CDM, CRLSet, ...)
++  // fails with NO_DIR_COMPONENT_USER.
+   // Register component_updater PathProvider after DIR_USER_DATA overridden by
+   // command line flags. Maybe move the chrome PathProvider down here also?
+   component_updater::RegisterPathProvider(chrome::DIR_COMPONENTS,
+                                           chrome::DIR_USER_DATA);
+ #else   // !defined(BUILDING_CHROME_RENDERER)
++#if !BUILDFLAG(ENABLE_CEF)
+   // Renderers on Windows never require a profile directory.
+   CHECK(!chrome::ProcessNeedsProfileDir(process_type));
+-#endif  // !defined(BUILDING_CHROME_RENDERER)
+ #endif  // !BUILDFLAG(ENABLE_CEF)
++#endif  // !defined(BUILDING_CHROME_RENDERER)
+ 
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_WIN)
+   // Android does InitLogging when library is loaded. Skip here.
