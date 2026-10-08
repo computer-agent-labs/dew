@@ -231,9 +231,12 @@ final class TabListContainerView: NSView {
     layer.add(slide, forKey: "dew.slide")
   }
 
+  /// The parts take the new size first: the controller reads the pins against their heights. Read against the old
+  /// ones, a pin that came out the same stayed where it was, and a list that grew in one step (at launch, or a workspace
+  /// without applets after one with them) stopped at its old bottom edge with the New Page row under it.
   override func resizeSubviews(withOldSize oldSize: NSSize) {
-    onResize?()
     place()
+    onResize?()
   }
 
   /// The Side section's mark is measured on the window: placed again once the list is in one.

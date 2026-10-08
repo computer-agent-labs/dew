@@ -90,5 +90,66 @@ extension UISuites {
       }
       ctx.checkTree(d, "after the pinned New Page row")
     }
+
+    // Found (with a screenshot): at launch, and going to some workspaces, the list stopped halfway
+    // down the sidebar with the New Page row pinned under it and nothing below. The list had grown in one step (the
+    // window coming up at its size, a workspace without applets after one with them), and the pin was read again
+    // against the part's previous height, so it stayed where it was until the list was scrolled.
+    s.test("sidebar: a list that grows or shrinks at once keeps its pinned New Page row on its bottom edge",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Long resize", tree: (1...40).map { ("\($0)", []) })
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
+      try await ctx.waitUntil("every page has a row", timeout: 3) {
+        t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
+      }
+      try await ctx.waitUntil("the New Page row pinned", timeout: 3) { container.pin?.section == .main }
+      let frame = w.frame
+      defer { w.setFrame(frame, display: true) }
+      @MainActor func onBottomEdge() -> Bool {
+        guard let pin = container.pin else { return false }
+        return abs(pin.top - (container.bounds.height - pin.height)) < 0.5 && abs(container.scroll.frame.height - pin.top) < 0.5
+      }
+      @MainActor func state() -> String {
+        "list \(container.bounds.height) pt, pinned at \(container.pin.map { "\($0.top)" } ?? "nil"), pages to \(container.scroll.frame.height)"
+      }
+      for (label, dh) in [("shorter", -200.0), ("taller again", 200.0)] {
+        // Each step from a right pin: a wrong one left by the step before would be corrected by this one.
+        list.updatePinnedRow()
+        try ctx.require(onBottomEdge(), "\(label): pinned on the bottom edge before", state())
+        let before = container.bounds.height
+        var f = w.frame
+        f.size.height += dh
+        f.origin.y -= dh
+        w.setFrame(f, display: true)
+        try await ctx.waitUntil("the list is \(label)", timeout: 3) { abs(container.bounds.height - (before + dh)) < 1 }
+        // Nothing scrolls the list here: a stale pin stays put.
+        let settled = await ctx.poll(timeout: 1) { onBottomEdge() }
+        ctx.expect(settled, "\(label): pinned on the list's new bottom edge, the pages ending at its top", state())
+      }
+
+      // The same growth from a workspace switch: a private workspace shows no applets, so its list starts higher up.
+      let shared = try await ctx.workspace(d, "Long applets", tree: (1...40).map { ("\($0)", []) })
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      ws.isPrivate = true
+      defer { ws.isPrivate = false }
+      for (label, tree, applets) in [("without applets", t, false), ("with applets", shared, true), ("without applets again", t, false)] {
+        let before = container.bounds.height
+        await d.e2eSelectWorkspace(id: tree.ws)
+        // The first page active: the list at its top, so nothing scrolls it to the active page.
+        await d.e2eSelectTab(id: tree.order[0])
+        try await ctx.waitUntil("\(label): current, the applets \(applets ? "shown" : "gone")", timeout: 3) {
+          d.e2eCurrentWorkspaceID() == tree.ws && (app.sidebar.dropFrames.applets != nil) == applets
+        }
+        // Read once the list has its new height: before it, the old pin still matches the old one.
+        try await ctx.waitUntil("\(label): the list is \(applets ? "shorter" : "taller")", timeout: 3) {
+          applets ? container.bounds.height < before - 1 : container.bounds.height > before + 1
+        }
+        let settled = await ctx.poll(timeout: 1) { onBottomEdge() }
+        ctx.expect(settled, "\(label): pinned on the list's bottom edge, the pages ending at its top", state())
+      }
+    }
   }
 }
