@@ -1,0 +1,125 @@
+diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/browser/download_manager_delegate_impl.cc
+index e5363cc46..1dca9ef8a 100644
+--- a/cef/libcef/browser/download_manager_delegate_impl.cc
++++ b/cef/libcef/browser/download_manager_delegate_impl.cc
+@@ -17,11 +17,14 @@
+ #include "cef/libcef/browser/context.h"
+ #include "cef/libcef/browser/download_item_impl.h"
+ #include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/download_item_utils.h"
++#include "content/public/browser/download_manager.h"
+ #include "content/public/browser/web_contents.h"
+ #include "net/base/filename_util.h"
+ #include "net/http/http_response_headers.h"
+@@ -539,3 +542,105 @@ void CefDownloadManagerDelegateImpl::ResetManager() {
+     OnDownloadDestroyed(item_browser_map_.begin()->first);
+   }
+ }
++
++// Dew: Safe Browsing verdicts for downloads that a CefDownloadHandler took
++// over. CEF reports a download's progress but neither its danger state nor a
++// way to keep a flagged file, and Chrome holds such a file until someone
++// validates it. The app looks these up with dlsym (UI thread only) and keeps a
++// download's GUID: unlike its id, it identifies the download in any profile,
++// also after the page that started it closed.
++namespace {
++
++std::vector<Profile*> DewLoadedProfiles() {
++  std::vector<Profile*> all;
++  for (Profile* profile :
++       g_browser_process->profile_manager()->GetLoadedProfiles()) {
++    all.push_back(profile);
++    for (Profile* otr : profile->GetAllOffTheRecordProfiles()) {
++      all.push_back(otr);
++    }
++  }
++  return all;
++}
++
++download::DownloadItem* DewFindDownload(const char* guid) {
++  if (!CEF_CURRENTLY_ON_UIT() || !guid || !*guid) {
++    return nullptr;
++  }
++  for (Profile* profile : DewLoadedProfiles()) {
++    if (auto* item = profile->GetDownloadManager()->GetDownloadByGuid(guid)) {
++      return item;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace
++
++// Copies the GUID of download |download_id| of the page |browser_id| (36
++// characters and a NUL) into |out|; false if the page is gone or |out| is too
++// small.
++extern "C" __attribute__((visibility("default"))) bool dew_download_guid(
++    int browser_id,
++    uint32_t download_id,
++    char* out,
++    size_t out_size) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return false;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  auto* context = browser ? browser->GetBrowserContext() : nullptr;
++  auto* item =
++      context ? context->GetDownloadManager()->GetDownload(download_id)
++              : nullptr;
++  if (!item || item->GetGuid().size() >= out_size) {
++    return false;
++  }
++  strlcpy(out, item->GetGuid().c_str(), out_size);
++  return true;
++}
++
++// The download's state, read without its page (CEF stops reporting a download
++// once the page that started it closes): |out| = {state
++// (download::DownloadItem::DownloadState), paused, received bytes, total bytes,
++// danger type as dew_download_danger_type, interrupt reason
++// (download::DownloadInterruptReason)}. False if no loaded profile has it
++// (e.g. its private profile closed).
++extern "C" __attribute__((visibility("default"))) bool dew_download_info(
++    const char* guid,
++    int64_t out[6]) {
++  download::DownloadItem* item = DewFindDownload(guid);
++  if (!item) {
++    return false;
++  }
++  out[0] = item->GetState();
++  out[1] = item->IsPaused();
++  out[2] = item->GetReceivedBytes();
++  out[3] = item->GetTotalBytes();
++  out[4] = item->IsDangerous() ? static_cast<int>(item->GetDangerType()) : 0;
++  out[5] = item->GetLastReason();
++  return true;
++}
++
++// The download's danger type (download::DownloadDangerType) while it waits for
++// the user to keep it, 0 if it doesn't, -1 if the download is unknown.
++extern "C" __attribute__((visibility("default"))) int
++dew_download_danger_type(const char* guid) {
++  download::DownloadItem* item = DewFindDownload(guid);
++  if (!item) {
++    return -1;
++  }
++  return item->IsDangerous() ? static_cast<int>(item->GetDangerType()) : 0;
++}
++
++// Keeps a flagged download (Chrome's "Keep" in its download warning).
++extern "C" __attribute__((visibility("default"))) bool
++dew_download_keep_dangerous(const char* guid) {
++  download::DownloadItem* item = DewFindDownload(guid);
++  if (!item || !item->IsDangerous() ||
++      item->GetState() != download::DownloadItem::IN_PROGRESS) {
++    return false;
++  }
++  item->ValidateDangerousDownload();
++  return true;
++}

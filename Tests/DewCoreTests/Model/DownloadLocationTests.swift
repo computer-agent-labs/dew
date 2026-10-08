@@ -9,11 +9,13 @@ final class DownloadLocationTests: XCTestCase {
     var asked: [String] = []
     var answer: URL?
     var started: [any DownloadItem] = []
+    var updates: [(DownloadState, DownloadDanger)] = []
     func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) {
       asked.append(suggestedFilename)
       completion(answer)
     }
     func downloadStarted(_ item: any DownloadItem) { started.append(item) }
+    func downloadUpdated(_ item: any DownloadItem) { updates.append((item.state, item.danger)) }
   }
 
   private var engine: MockBrowserEngine!
@@ -64,5 +66,25 @@ final class DownloadLocationTests: XCTestCase {
     XCTAssertEqual(host.asked, ["x.dmg"])
     XCTAssertTrue(host.started.isEmpty)
     XCTAssertTrue(engine.cancelledDownloads.contains { $0 === item })
+  }
+
+  /// Safe Browsing flags a download: it stays in progress, reported as flagged, until it's kept or deleted.
+  func testFlaggedDownloadWaitsForKeepOrDelete() async throws {
+    let kept = engine.simulateDownload(filename: "setup.command", duration: .milliseconds(50), flagged: .dangerous)
+    let deleted = engine.simulateDownload(filename: "invoice.pkg", duration: .milliseconds(50), flagged: .uncommon)
+    for _ in 0..<100 where kept.danger == .none || deleted.danger == .none { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(kept.state, .inProgress)
+    XCTAssertEqual(kept.danger, .dangerous)
+    XCTAssertEqual(deleted.danger, .uncommon)
+    XCTAssertTrue(host.updates.contains { $0.0 == .inProgress && $0.1 == .dangerous }, "the host hears about the flag")
+
+    XCTAssertTrue(kept.keepDangerous())
+    XCTAssertEqual(kept.state, .completed)
+    XCTAssertEqual(kept.danger, .none)
+    deleted.cancel()
+    XCTAssertEqual(deleted.state, .cancelled)
+    XCTAssertEqual(deleted.danger, .none)
+    XCTAssertFalse(deleted.keepDangerous(), "a deleted download can't be kept")
+    XCTAssertEqual(deleted.state, .cancelled)
   }
 }

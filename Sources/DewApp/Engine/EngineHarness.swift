@@ -488,7 +488,12 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) {
     downloads[item.id] = item
-    if item.state == .completed { downloadEvents.append("complete \(item.suggestedFilename)") }
+    switch item.state {
+    case .completed: downloadEvents.append("complete \(item.suggestedFilename)")
+    case .cancelled: downloadEvents.append("cancelled \(item.suggestedFilename)")
+    case .failed: downloadEvents.append("failed \(item.suggestedFilename)")
+    default: break
+    }
   }
 
   func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {

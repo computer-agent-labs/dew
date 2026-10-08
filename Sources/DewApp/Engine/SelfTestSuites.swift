@@ -507,6 +507,22 @@ extension SelfTestRunner {
     harness.permissionHandler = { r in r.respond(r.kinds.contains(.multipleDownloads) ? .allow : .deny, remember: false) }
     t.handle.load(fixture("downloads.html"))
     _ = await waitLoaded(t.handle)
+    // Chrome's download UI (patch 0008 keeps it off screen): the bubble opens once downloads finish and closes itself
+    // after 5 s, a "download started" animation flies to the hidden toolbar; never seen while the app is inactive.
+    // Every Chromium widget window that shows up from the first download until 6 s after the last one counts.
+    let visibleWidgets = { NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") } }
+    let widgetsBefore = Set(visibleWidgets().map(ObjectIdentifier.init))
+    let activeForBubble = inputReady()
+    final class WidgetWatch { var seen: [ObjectIdentifier: String] = [:] }
+    let watch = WidgetWatch()
+    let watcher = Task { @MainActor in
+      while !Task.isCancelled {
+        for w in visibleWidgets() where !widgetsBefore.contains(ObjectIdentifier(w)) {
+          watch.seen[ObjectIdentifier(w)] = "\(w.className) \(w.frame)"
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+    }
     for i in 0..<2 {
       _ = await eval(t.handle, "document.getElementById('attach').click(); true", gesture: true)
       _ = await waitUntil(10) { self.harness.downloadEvents.filter { $0.hasPrefix("complete") }.count >= i + 1 }
@@ -516,6 +532,119 @@ extension SelfTestRunner {
     check("downloads", files.contains("dew-fixture.txt") && files.contains("dew-fixture (1).txt"),
           "files=\(files) events=\(harness.downloadEvents) mime=\(item?.mimeType ?? "") origin=\(String(describing: item?.originatingBrowser))")
     check("download-originating-browser", item?.originatingBrowser == t.handle.id, "\(String(describing: item?.originatingBrowser)) vs \(t.handle.id)")
+    _ = await waitUntil(6) { !watch.seen.isEmpty }
+    watcher.cancel()
+    if !noDownloadUIPatchApplied {
+      envBlocked("download-no-chrome-bubble", "CEF without patch 0008 (Chrome's download bubble is the fallback there)")
+    } else if !activeForBubble || !inputReady() {
+      envBlocked("download-no-chrome-bubble", "host window not key")
+    } else {
+      check("download-no-chrome-bubble", watch.seen.isEmpty, "visible=\(watch.seen.values.sorted())")
+    }
+    // A download Safe Browsing flags (its hash is on the manual blocklist, EngineWiring): Chrome holds it until it's
+    // kept or deleted, and patch 0007 tells the engine. Kept: saved; deleted: gone; kept after the page that started it
+    // closed (CEF stops reporting then): Chrome still finds and keeps it; flagged only after its page closed: the
+    // engine reads the verdict and the end itself.
+    if downloadDangerPatchApplied {
+      var outcomes: [String] = []
+      for (n, (keep, closeFirst)) in [(true, false), (false, false), (true, true)].enumerated() {
+        let flaggedName = "dew-flagged-\(n).command"
+        // A tab each: Chrome limits automatic downloads per tab.
+        let tab = await openTab(fixture("downloads.html"), select: false)
+        defer { tab.handle.close(force: true) }
+        let known = Set(harness.downloads.keys)
+        _ = await eval(tab.handle, """
+          const a = document.createElement('a');
+          a.href = '/download?name=\(flaggedName)&size=\(FixtureServer.flaggedDownloadSize)';
+          document.body.append(a); a.click(); a.remove(); true
+          """, gesture: true)
+        var flagged: (any DownloadItem)?
+        _ = await waitUntil(15) {
+          flagged = self.harness.downloads.first { !known.contains($0.key) && $0.value.danger != .none }?.value
+          return flagged != nil
+        }
+        guard let item = flagged else {
+          // Why Safe Browsing's download check finished (DownloadCheckResultReason, e.g. 13 = ping disabled).
+          let (stats, _) = await DewEngineBootstrap.devTools(tab.handle, method: "Browser.getHistogram",
+                                                                params: "{\"name\":\"SBClientDownload.CheckDownloadStats\"}")
+          outcomes.append("not flagged: \(harness.downloads.values.filter { !known.contains($0.id) }.map { "\($0.suggestedFilename) \($0.state) \($0.danger)" }) check reasons: \(stats ?? "none")")
+          break
+        }
+        let held = item.danger == .dangerous && item.state == .inProgress
+        if closeFirst {
+          tab.handle.close(force: true)
+          _ = await waitUntil(3) { false }
+          let kept = item.keepDangerous()
+          // CEF no longer reports it: the engine's poll must report its completion, once.
+          _ = await waitUntil(10) { item.state == .completed }
+          let completions = harness.downloadEvents.filter { $0 == "complete \(flaggedName)" }.count
+          let saved = item.destination.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+          let ok = held && kept && item.state == .completed && completions == 1 && saved
+          outcomes.append("keep after the page closed \(ok ? "ok" : "FAIL") held=\(held) kept=\(kept) state=\(item.state) completions=\(completions) saved=\(saved)")
+          continue
+        }
+        if keep { item.keepDangerous() } else { item.cancel() }
+        _ = await waitUntil(10) { keep ? item.state == .completed : item.state == .cancelled }
+        let saved = item.destination.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let ok = held && item.danger == .none && (keep ? item.state == .completed && saved : item.state == .cancelled && !saved)
+        outcomes.append("\(keep ? "keep" : "delete") \(ok ? "ok" : "FAIL") held=\(held) state=\(item.state) danger=\(item.danger) saved=\(saved)")
+      }
+      // The page closes while the download is still receiving data: Chrome cancels it then (it couldn't have been
+      // flagged yet), and the engine reports that end itself since CEF stops reporting with the page gone.
+      do {
+        let tab = await openTab(fixture("downloads.html"), select: false)
+        let known = Set(harness.downloads.keys)
+        _ = await eval(tab.handle, """
+          const a = document.createElement('a');
+          a.href = '/download?name=dew-held.bin&size=5000&hold=1500';
+          document.body.append(a); a.click(); a.remove(); true
+          """, gesture: true)
+        var started: (any DownloadItem)?
+        _ = await waitUntil(10) {
+          started = self.harness.downloads.first { !known.contains($0.key) }?.value
+          return started != nil
+        }
+        tab.handle.close(force: true)
+        if let item = started {
+          _ = await waitUntil(8) { item.state != .inProgress && item.state != .paused }
+          let reported = harness.downloadEvents.contains { $0.hasSuffix(" dew-held.bin") && !$0.hasPrefix("start ") }
+          let left = item.destination.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+          let ok = item.state != .inProgress && item.state != .paused && item.danger == .none && reported && !left
+          outcomes.append("page closed mid-download \(ok ? "ok" : "FAIL") state=\(item.state) reported=\(reported) left=\(left)")
+        } else {
+          outcomes.append("page closed mid-download FAIL: no download")
+        }
+      }
+      // A flagged download in a private page whose page closes: its private profile goes with the page (and Chrome
+      // deletes its downloads), so the engine reports it ended instead of polling it forever.
+      do {
+        let tab = harness.newTab(url: fixture("downloads.html"), profile: .incognito(id: UUID().uuidString), select: false)
+        _ = await waitLoaded(tab.handle)
+        let known = Set(harness.downloads.keys)
+        _ = await eval(tab.handle, """
+          const a = document.createElement('a');
+          a.href = '/download?name=dew-flagged-private.command&size=\(FixtureServer.flaggedDownloadSize)';
+          document.body.append(a); a.click(); a.remove(); true
+          """, gesture: true)
+        var flagged: (any DownloadItem)?
+        _ = await waitUntil(15) {
+          flagged = self.harness.downloads.first { !known.contains($0.key) && $0.value.danger != .none }?.value
+          return flagged != nil
+        }
+        tab.handle.close(force: true)
+        if let item = flagged {
+          _ = await waitUntil(10) { item.state != .inProgress }
+          let ended = harness.downloadEvents.contains("cancelled dew-flagged-private.command")
+          let ok = item.state == .cancelled && item.danger == .none && ended && !item.keepDangerous()
+          outcomes.append("private page closed while flagged \(ok ? "ok" : "FAIL") state=\(item.state) danger=\(item.danger) reported=\(ended)")
+        } else {
+          outcomes.append("private page closed while flagged FAIL: not flagged")
+        }
+      }
+      check("download-flagged-keep-delete", outcomes.count == 5 && outcomes.allSatisfy { $0.contains(" ok ") }, outcomes.joined(separator: "; "))
+    } else {
+      envBlocked("download-flagged-keep-delete", "CEF without patch 0007")
+    }
     harness.permissionHandler = nil
 
     // Context menu: app actions appended, Chrome's "open in new tab/window" items removed, selection routed.
@@ -2537,6 +2666,16 @@ extension SelfTestRunner {
     let (res, _) = await DewEngineBootstrap.devTools(h, method: "Browser.getHistogram",
                                                        params: "{\"name\":\"Startup.BrowserStartupCompleteReason\"}")
     return res != nil
+  }
+
+  var downloadDangerPatchApplied: Bool {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    return patches.contains { $0.contains("download-danger-verdicts") }
+  }
+
+  var noDownloadUIPatchApplied: Bool {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    return patches.contains { $0.contains("no-download-ui-without-toolbar") }
   }
 
   var permissionReentrancyPatchApplied: Bool {

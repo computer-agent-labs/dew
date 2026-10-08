@@ -84,6 +84,8 @@ final class DownloadEntry: Identifiable {
   var received: Int64 = 0
   var total: Int64 = -1
   var state: DownloadState = .inProgress
+  /// Safe Browsing flagged the file: it waits for Keep (`item.keepDangerous()`) or delete (`item.cancel()`).
+  var danger: DownloadDanger = .none
   let startedAt = Date()
   @ObservationIgnored weak var item: (any DownloadItem)?
   init(item: any DownloadItem) {
@@ -97,6 +99,7 @@ final class DownloadEntry: Identifiable {
     received = item.receivedBytes
     total = item.totalBytes
     state = item.state
+    danger = item.danger
   }
   var progress: Double { total > 0 ? Double(received) / Double(total) : 0 }
   var isActive: Bool { state == .inProgress || state == .paused }
@@ -347,11 +350,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func downloadUpdated(_ item: any DownloadItem) {
     guard let entry = app.downloads.entry(for: item) else { return }
+    let wasFlagged = entry.danger != .none
     entry.update(from: item)
     let id = "download.\(item.id)"
+    if wasFlagged, entry.danger == .none {
+      app.toasts.dismiss(id: id + ".danger")
+    }
     switch item.state {
     case .inProgress, .paused:
-      app.toasts.update(id: id) { $0.progress = entry.progress }
+      if entry.danger != .none {
+        if !wasFlagged { downloadFlagged(entry, toastID: id) }
+      } else {
+        app.toasts.update(id: id) { $0.progress = entry.progress }
+      }
     case .completed:
       app.toasts.dismiss(id: id)
       let isPDF = item.mimeType == "application/pdf" || item.suggestedFilename.lowercased().hasSuffix(".pdf")
@@ -368,10 +379,30 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       }))
     case .failed, .cancelled:
       app.toasts.dismiss(id: id)
+      app.toasts.dismiss(id: id + ".danger")
       if case .failed = item.state {
         app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: item.suggestedFilename, icon: "rays", iconColorRole: .failure))
       }
     }
+  }
+
+  /// Keep on a flagged download (its warning toast or downloads row). Applied at once, warning toast included.
+  func keepDownload(_ entry: DownloadEntry) {
+    guard let item = entry.item, item.keepDangerous() else { return }
+    downloadUpdated(item)
+  }
+
+  /// Safe Browsing flagged the download (Chrome holds the file): its "Downloading…" toast becomes a warning with Keep.
+  /// Closing the toast leaves the file waiting in the downloads view (Keep or delete there); Chrome deletes a file
+  /// nobody kept when the app quits.
+  private func downloadFlagged(_ entry: DownloadEntry, toastID id: String) {
+    app.toasts.dismiss(id: id)
+    let title = entry.danger == .uncommon ? "This file isn’t commonly downloaded" : "This file may be harmful"
+    app.toasts.post(Toast(id: id + ".danger", title: title, text: entry.filename, icon: "exclamationmark.triangle.fill",
+                          iconColorRole: .failure, sticky: true, showsDismissButton: true,
+                          action: Toast.Action(title: "Keep") { [weak self, weak entry] in
+                            if let entry { self?.keepDownload(entry) }
+                          }))
   }
 
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}

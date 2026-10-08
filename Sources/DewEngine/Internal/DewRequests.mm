@@ -1,9 +1,55 @@
 // Value objects and one-shot request objects bridging CEF callbacks to the app.
 #import "DewInternal.h"
 
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+
 #include "include/cef_x509_certificate.h"
 
 using namespace dew;
+
+namespace {
+
+// Chromium patch 0007 (docs/engine-cef-patches): a handled download's Safe Browsing verdict and "keep" for a flagged
+// one. CEF has neither; Chrome holds a flagged file until it's kept or deleted. A download is identified by its GUID
+// (its id is only unique per profile, and only the page that started it can resolve that).
+struct DownloadDangerExports {
+  bool (*guid)(int browserID, uint32_t downloadID, char* out, size_t outSize) = nullptr;
+  int (*dangerType)(const char* guid) = nullptr;  // download::DownloadDangerType, 0, -1 unknown
+  bool (*keep)(const char* guid) = nullptr;
+  // {state (IN_PROGRESS, COMPLETE, CANCELLED, INTERRUPTED), paused, received, total, danger type, interrupt reason}
+  bool (*info)(const char* guid, int64_t out[6]) = nullptr;
+};
+
+const DownloadDangerExports& DangerExports() {
+  static const DownloadDangerExports exports = [] {
+    DownloadDangerExports e;
+    // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by.
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
+      const char* name = _dyld_get_image_name(i);
+      if (!name || !strstr(name, "/Chromium Embedded Framework.framework/")) {
+        continue;
+      }
+      if (void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD)) {
+        e.guid = (bool (*)(int, uint32_t, char*, size_t))dlsym(handle, "dew_download_guid");
+        e.dangerType = (int (*)(const char*))dlsym(handle, "dew_download_danger_type");
+        e.keep = (bool (*)(const char*))dlsym(handle, "dew_download_keep_dangerous");
+        e.info = (bool (*)(const char*, int64_t*))dlsym(handle, "dew_download_info");
+      }
+      break;
+    }
+    return e;
+  }();
+  return exports;
+}
+
+}  // namespace
+
+namespace dew {
+bool DownloadDangerSupported() {
+  return DangerExports().guid && DangerExports().dangerType && DangerExports().keep && DangerExports().info;
+}
+}  // namespace dew
 
 @implementation DewPopupFeatures
 @end
@@ -438,6 +484,7 @@ using namespace dew;
 
 @implementation DewDownload {
   uint32_t _cefId;
+  char _guid[64];  // Chromium's download GUID (patch 0007), empty until known
 }
 
 - (instancetype)initWithIdentifier:(uint32_t)identifier {
@@ -504,5 +551,67 @@ using namespace dew;
   if (_itemCallback) {
     _itemCallback->Resume();
   }
+}
+
+- (void)applyDangerType:(int)type {
+  // download::DownloadDangerType: 5 = UNCOMMON_CONTENT; any other type that waits for the user is a threat.
+  const DewDownloadDanger danger = _state != DewDownloadStateInProgress ? DewDownloadDangerNone
+                                  : type <= 0                        ? DewDownloadDangerNone
+                                  : type == 5                        ? DewDownloadDangerUncommon
+                                                                     : DewDownloadDangerDangerous;
+  if (danger != _danger) {
+    Log("download %u: %s (Safe Browsing danger type %d)", _cefId,
+        danger == DewDownloadDangerNone ? "not flagged" : "flagged, waiting for keep or delete", type);
+  }
+  _danger = danger;
+}
+
+- (void)refreshDanger {
+  if (!_guid[0] && dew::DownloadDangerSupported()) {
+    DangerExports().guid((int)self.browserIdentifier, _cefId, _guid, sizeof(_guid));
+  }
+  [self applyDangerType:_state == DewDownloadStateInProgress && _guid[0] ? DangerExports().dangerType(_guid) : 0];
+}
+
+- (DewDownloadRefresh)refreshFromChrome {
+  int64_t info[6] = {};
+  if (!_guid[0]) {
+    return DewDownloadRefreshUnchanged;
+  }
+  if (!DangerExports().info(_guid, info)) {
+    // No loaded profile has it any more (e.g. its private profile closed, which deletes its downloads).
+    _state = DewDownloadStateCancelled;
+    _danger = DewDownloadDangerNone;
+    return DewDownloadRefreshGone;
+  }
+  const DewDownloadState was = _state;
+  const int64_t received = _receivedBytes, total = _totalBytes;
+  const DewDownloadDanger danger = _danger;
+  switch (info[0]) {
+    case 1: _state = DewDownloadStateCompleted; break;
+    case 2: _state = DewDownloadStateCancelled; break;
+    case 3:
+      _state = DewDownloadStateFailed;
+      _failureReason = [NSString stringWithFormat:@"interrupted (%d)", (int)info[5]];
+      break;
+    default: _state = info[1] ? DewDownloadStatePaused : DewDownloadStateInProgress; break;
+  }
+  _receivedBytes = info[2];
+  _totalBytes = info[3] > 0 ? info[3] : -1;
+  [self applyDangerType:(int)info[4]];
+  const BOOL changed = _state != was || _receivedBytes != received || _totalBytes != total || _danger != danger;
+  return changed ? DewDownloadRefreshChanged : DewDownloadRefreshUnchanged;
+}
+
+- (BOOL)keepDangerous {
+  if (_danger == DewDownloadDangerNone || !_guid[0]) {
+    return NO;
+  }
+  const bool kept = DangerExports().keep(_guid);
+  Log("download %u: keep flagged file -> %s", _cefId, kept ? "kept" : "nothing to keep");
+  if (kept) {
+    _danger = DewDownloadDangerNone;  // no update follows if the page that started it closed (CEF stops reporting)
+  }
+  return kept;
 }
 @end

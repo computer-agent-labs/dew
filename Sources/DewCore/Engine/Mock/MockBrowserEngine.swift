@@ -83,9 +83,11 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// Starts a fake download that progresses to completion (or failure) over `duration`.
   @discardableResult
+  /// `flagged`: Safe Browsing's verdict once all bytes are in; the download then waits for `keepDangerous()` or `cancel()`.
   public func simulateDownload(filename: String, totalBytes: Int64 = 5_000_000, duration: Duration = .seconds(2),
-                               fails: Bool = false, from browser: BrowserID? = nil) -> MockDownloadItem {
+                               fails: Bool = false, flagged: DownloadDanger = .none, from browser: BrowserID? = nil) -> MockDownloadItem {
     let item = MockDownloadItem(id: downloads.count + 1, filename: filename, totalBytes: totalBytes, originatingBrowser: browser)
+    item.flagged = flagged
     downloads.append(item)
     let start: @MainActor (URL?) -> Void = { [weak self] folder in
       guard let self else { return }
@@ -625,6 +627,8 @@ public final class MockDownloadItem: DownloadItem {
   public private(set) var state: DownloadState = .inProgress
   public var mimeType: String { suggestedFilename.hasSuffix(".pdf") ? "application/pdf" : "application/octet-stream" }
   public let originatingBrowser: BrowserID?
+  public private(set) var danger: DownloadDanger = .none
+  var flagged: DownloadDanger = .none
   private var task: Task<Void, Never>?
   private var onUpdate: (@MainActor () -> Void)?
 
@@ -644,13 +648,22 @@ public final class MockDownloadItem: DownloadItem {
         guard let self, self.state == .inProgress else { return }
         if fails && step == 6 { self.state = .failed("NETWORK_FAILED"); onUpdate(); return }
         self.receivedBytes = self.totalBytes * Int64(step) / 10
-        if step == 10 { self.state = .completed }
+        if step == 10 {
+          if self.flagged != .none { self.danger = self.flagged } else { self.state = .completed }
+        }
         onUpdate()
       }
     }
   }
 
-  public func cancel() { task?.cancel(); state = .cancelled; onUpdate?() }
+  public func cancel() { task?.cancel(); danger = .none; state = .cancelled; onUpdate?() }
+  @discardableResult public func keepDangerous() -> Bool {
+    guard danger != .none, state == .inProgress else { return false }
+    danger = .none
+    state = .completed
+    onUpdate?()
+    return true
+  }
   public func pause() { if state == .inProgress { state = .paused; onUpdate?() } }
   public func resume() { if state == .paused { state = .inProgress; onUpdate?() } }
 }

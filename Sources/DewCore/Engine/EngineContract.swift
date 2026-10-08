@@ -200,6 +200,10 @@ public struct NavigationEntry: Sendable, Equatable, Identifiable {
 
 public enum DownloadState: Sendable, Equatable { case inProgress, paused, completed, cancelled, failed(String) }
 
+/// Safe Browsing's verdict on a download: a flagged file stays in progress until it's kept (`keepDangerous()`) or
+/// deleted (`cancel()`).
+public enum DownloadDanger: Sendable, Equatable { case none, dangerous, uncommon }
+
 @MainActor public protocol DownloadItem: AnyObject {
   var id: Int { get }
   var url: URL? { get }
@@ -211,9 +215,12 @@ public enum DownloadState: Sendable, Equatable { case inProgress, paused, comple
   var mimeType: String { get }
   /// Browser that started the download (e.g. to close a blank tab that turned into a download).
   var originatingBrowser: BrowserID? { get }
+  var danger: DownloadDanger { get }
   func cancel()
   func pause()
   func resume()
+  /// Keeps a flagged download; false if there was nothing to keep.
+  @discardableResult func keepDangerous() -> Bool
 }
 
 public enum JSDialogKind: Sendable { case alert, confirm, prompt, beforeUnload }

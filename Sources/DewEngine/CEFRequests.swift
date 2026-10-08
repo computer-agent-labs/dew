@@ -200,9 +200,17 @@ final class CEFDownloadItem: DownloadItem {
   }
   var mimeType: String { core.mimeType }
   var originatingBrowser: BrowserID? { core.browserIdentifier != 0 ? BrowserID(core.browserIdentifier) : nil }
+  var danger: DownloadDanger {
+    switch core.danger {
+    case .dangerous: return .dangerous
+    case .uncommon: return .uncommon
+    default: return .none
+    }
+  }
   func cancel() { core.cancel() }
   func pause() { core.pause() }
   func resume() { core.resume() }
+  @discardableResult func keepDangerous() -> Bool { core.keepDangerous() }
 }
 
 @MainActor

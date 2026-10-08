@@ -117,7 +117,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, extensions, miniwindow,
+    case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
@@ -209,6 +209,14 @@ enum UIScenarios {
         (app.engine as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
         app.rightPanel.sideViewType = .downloadManager
         app.rightPanel.showing = true
+      case .flaggeddownload:
+        // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows.
+        let mock = app.engine as? MockBrowserEngine
+        mock?.simulateDownload(filename: "Setup Assistant.command", duration: .milliseconds(300), flagged: .dangerous)
+        mock?.simulateDownload(filename: "invoice-0042.pkg", duration: .milliseconds(300), flagged: .uncommon)
+        app.rightPanel.sideViewType = .downloadManager
+        app.rightPanel.showing = true
+        try? await Task.sleep(for: .seconds(1))
       case .extensions:
         app.rightPanel.sideViewType = .extensions
         app.rightPanel.showing = true
@@ -417,7 +425,10 @@ enum UIScenarios {
         app.onboarding = nil
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
-      case .split, .downloads, .extensions, .cheatsheet:
+      case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
+        if self == .flaggeddownload {
+          for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
+        }
         app.rightPanel.showing = false
         app.rightPanel.sideViewType = .home
       case .floating:

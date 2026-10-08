@@ -157,9 +157,15 @@ private struct DownloadRow: View {
             .fontWeight(.medium)
             .strikethrough(entry.state == .cancelled)
             .lineLimit(2)
-          Text(RelativeTimeCopy.string(for: entry.startedAt))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+          if entry.danger != .none, entry.isActive {
+            Text(entry.danger == .uncommon ? "Not commonly downloaded" : "May be harmful")
+              .foregroundStyle(Color.alert)
+              .lineLimit(1)
+          } else {
+            Text(RelativeTimeCopy.string(for: entry.startedAt))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
         }
 
         Spacer(minLength: 0)
@@ -170,16 +176,22 @@ private struct DownloadRow: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(hovering ? palette.accent : Color.secondary)
         } else if entry.isActive {
+          if entry.danger != .none {
+            Button("Keep") { app.effects.keepDownload(entry) }
+              .buttonStyle(.plain)
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(hovering ? palette.accent : Color.secondary)
+          }
           Button { entry.item?.cancel() } label: {
             Image(systemName: "multiply.circle.fill")
           }
           .buttonStyle(.plain)
           .foregroundStyle(.secondary)
-          .opacity(hovering ? 1 : 0)
+          .opacity(hovering || entry.danger != .none ? 1 : 0)
         }
       }
 
-      if entry.state == .inProgress {
+      if entry.state == .inProgress, entry.danger == .none {
         GeometryReader { proxy in
           ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 1.5).fill(palette.background)

@@ -23,6 +23,8 @@ enum EngineWiring {
       if options.passthroughSwitches["real-media"] == nil {
         switches["use-fake-device-for-media-stream"] = .some(nil)
       }
+      // Safe Browsing calls the `prompts` suite's flagged download dangerous, as if Google's server had (no network).
+      switches["safebrowsing-manual-download-blacklist"] = .some(FixtureServer.flaggedDownloadSHA256)
     }
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
     let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: AppDelegate.defaultsSuiteName(forProfile: $0)) } ?? .standard

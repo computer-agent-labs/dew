@@ -448,6 +448,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSInteger _incognitoCreated;
   NSInteger _incognitoReleased;
   NSMutableDictionary<NSNumber*, DewDownload*>* _downloads;
+  NSTimer* _orphanedDownloadsTimer;
   std::map<std::pair<int, uint32_t>, CefRefPtr<CefDownloadItemCallback>> _webStoreDownloads;
   NSInteger _nextHandle;
   NSArray<DewUserScript*>* _userScripts;
@@ -572,6 +573,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String
                                                                       : "none (stock CEF: a second Chrome-created tab can crash)");
+  if (!dew::DownloadDangerSupported()) {
+    dew::Log("download warnings: no patch 0007 exports; Chrome's download bubble shows them unless patch 0008 hides it");
+  }
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
@@ -1505,9 +1509,11 @@ static NSString* const kWebStoreInterceptScript =
   [d updateFromItem:item];
   [d setSuggestedName:name];
   _downloads[@(item->GetId())] = d;
+  [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
   dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);
   [self.delegate engine:self didStartDownload:d];
+  [self watchOrphanedDownloads];
   return YES;
 }
 
@@ -1528,9 +1534,53 @@ static NSString* const kWebStoreInterceptScript =
   NSURL* dest = [self uniqueDestinationIn:directory name:name];
   d.destination = dest;
   d.awaitingDestination = NO;
+  [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
   dew::Log("download %u -> %s", itemID, dest.path.UTF8String);
   [self.delegate engine:self didStartDownload:d];
+  [self watchOrphanedDownloads];
+}
+
+// CEF stops reporting a download once the page that started it closes (CefDownloadManagerDelegateImpl::
+// OnBrowserDestroyed): its progress, Safe Browsing verdict and end are then read by GUID (patch 0007) every second.
+- (void)watchOrphanedDownloads {
+  if (_orphanedDownloadsTimer || !dew::DownloadDangerSupported()) {
+    return;
+  }
+  __weak DewEngineCore* weakSelf = self;
+  _orphanedDownloadsTimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer* timer) {
+    [weakSelf pollOrphanedDownloads];
+  }];
+  [NSRunLoop.mainRunLoop addTimer:_orphanedDownloadsTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)pollOrphanedDownloads {
+  if (_quitting || _shutDown || !_downloads.count) {
+    [_orphanedDownloadsTimer invalidate];
+    _orphanedDownloadsTimer = nil;
+    return;
+  }
+  NSMutableSet<NSNumber*>* livePages = [NSMutableSet set];
+  for (DewBrowser* b in _browsers.allValues) {
+    [livePages addObject:@(b.cefIdentifier)];
+  }
+  for (NSNumber* key in _downloads.allKeys) {
+    DewDownload* d = _downloads[key];
+    if (d.awaitingDestination || [livePages containsObject:@(d.browserIdentifier)]) {
+      continue;
+    }
+    const DewDownloadRefresh refresh = [d refreshFromChrome];
+    if (refresh == DewDownloadRefreshUnchanged) {
+      continue;
+    }
+    [self.delegate engine:self downloadDidUpdate:d];
+    if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
+      dew::Log("download %u: ended after its page closed (state %ld%s)", key.unsignedIntValue, (long)d.state,
+              refresh == DewDownloadRefreshGone ? ", gone from Chrome" : "");
+      d.itemCallback = nullptr;
+      [_downloads removeObjectForKey:key];
+    }
+  }
 }
 
 - (NSURL*)uniqueDestinationIn:(NSURL*)dir name:(NSString*)name {
@@ -1582,6 +1632,7 @@ static NSString* const kWebStoreInterceptScript =
   }
   d.itemCallback = callback;
   [d updateFromItem:item];
+  [d refreshDanger];
   if (d.awaitingDestination) {
     return;  // reported once a folder is chosen
   }

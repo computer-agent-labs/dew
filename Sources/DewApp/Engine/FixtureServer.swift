@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 
@@ -93,8 +94,21 @@ final class FixtureServer: @unchecked Sendable {
     case "/download":
       let name = query["name"] ?? "fixture-download.txt"
       let size = Int(query["size"] ?? "") ?? 2048
-      let body = Data((0..<size).map { UInt8(truncatingIfNeeded: 65 + ($0 % 26)) })
-      send(200, "OK", body, "application/octet-stream", extra: ["Content-Disposition": "attachment; filename=\"\(name)\""])
+      let body = Self.downloadBody(size: size)
+      let disposition = ["Content-Disposition": "attachment; filename=\"\(name)\""]
+      guard let hold = Int(query["hold"] ?? ""), hold > 0 else {
+        send(200, "OK", body, "application/octet-stream", extra: disposition)
+        return
+      }
+      // `hold` ms between the first half of the body and the rest: the download is under way meanwhile.
+      var head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\n"
+      for (k, v) in disposition { head += "\(k): \(v)\r\n" }
+      var first = Data((head + "\r\n").utf8)
+      first.append(body.prefix(body.count / 2))
+      conn.send(content: first, completion: .contentProcessed { _ in })
+      queue.asyncAfter(deadline: .now() + .milliseconds(hold)) {
+        conn.send(content: body.suffix(from: body.count / 2), completion: .contentProcessed { _ in conn.cancel() })
+      }
     case "/auth":
       if let auth = headers["authorization"], auth.hasPrefix("Basic "),
          let decoded = Data(base64Encoded: String(auth.dropFirst(6))).map({ String(decoding: $0, as: UTF8.self) }),
@@ -126,6 +140,16 @@ final class FixtureServer: @unchecked Sendable {
       }
       send(200, "OK", data, Self.mime(file.pathExtension))
     }
+  }
+
+  /// `/download` body: `size` bytes of A…Z.
+  static func downloadBody(size: Int) -> Data { Data((0..<size).map { UInt8(truncatingIfNeeded: 65 + ($0 % 26)) }) }
+
+  /// Size of the self-tests' flagged download: Safe Browsing treats a body of this size as dangerous (its SHA-256 is
+  /// on Chromium's manual download blocklist in self-test runs, see EngineWiring).
+  static let flaggedDownloadSize = 4242
+  static var flaggedDownloadSHA256: String {
+    SHA256.hash(data: downloadBody(size: flaggedDownloadSize)).map { String(format: "%02x", $0) }.joined()
   }
 
   static func mime(_ ext: String) -> String {

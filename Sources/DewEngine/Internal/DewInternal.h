@@ -43,6 +43,8 @@ std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
 double NowMs();
+// Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
+bool DownloadDangerSupported();
 
 // External message pump integrated with the main CFRunLoop (common modes).
 void PumpInstall();                   // before CefInitialize
@@ -352,6 +354,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)cancelFromEngine;
 @end
 
+typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, DewDownloadRefreshChanged, DewDownloadRefreshGone };
+
 @interface DewDownload ()
 - (instancetype)initWithIdentifier:(uint32_t)identifier;
 - (void)updateFromItem:(CefRefPtr<CefDownloadItem>)item;
@@ -359,6 +363,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
 @property(nonatomic, readwrite) NSInteger browserIdentifier;
 @property(nonatomic, readwrite, copy, nullable) NSURL* destination;
+/// Reads the danger state through patch 0007's exports (in-progress downloads only).
+- (void)refreshDanger;
+/// Reads state, progress and danger through patch 0007 without the page that started the download (CEF stops
+/// reporting once it closes). Gone: no loaded profile has it any more; it's then reported cancelled.
+- (DewDownloadRefresh)refreshFromChrome;
 /// Waiting for the app to choose a folder ("Ask me first"): not reported to the delegate yet.
 @property(nonatomic) BOOL awaitingDestination;
 @end

@@ -143,6 +143,13 @@ typedef NS_ENUM(NSInteger, DewDownloadState) {
   DewDownloadStateFailed,
 };
 
+/// Safe Browsing's verdict on a download that waits for the user (Chrome holds the file until it's kept or deleted).
+typedef NS_ENUM(NSInteger, DewDownloadDanger) {
+  DewDownloadDangerNone = 0,
+  DewDownloadDangerDangerous,  // malware, a dangerous site, unwanted software…
+  DewDownloadDangerUncommon,   // not commonly downloaded
+};
+
 NS_SWIFT_UI_ACTOR
 @interface DewPopupFeatures : NSObject
 @property(nonatomic) BOOL hasX, hasY, hasWidth, hasHeight;
@@ -213,9 +220,13 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSString* mimeType;
 /// CEF browser identifier of the page that started the download (0 if unknown).
 @property(nonatomic, readonly) NSInteger browserIdentifier;
+/// Needs Chromium patch 0007 (docs/engine-cef-patches); always None on a CEF without it.
+@property(nonatomic, readonly) DewDownloadDanger danger;
 - (void)cancel;
 - (void)pause;
 - (void)resume;
+/// Keeps a download Safe Browsing flagged (`danger` != None); `cancel` deletes it. NO if Chrome had nothing to keep.
+- (BOOL)keepDangerous;
 @end
 
 NS_SWIFT_UI_ACTOR
