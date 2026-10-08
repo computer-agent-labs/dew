@@ -5,6 +5,44 @@ import SwiftUI
 /// Quick, the one inbox Q goes to: one workspace, kept when empty, never a new one for each Q.
 extension UISuites {
   func addQuickWorkspaceTests(_ s: E2ESuite) {
+    s.test("Quick: cancelling Q with Esc or click-out returns to the previous page and Quick stays", timeout: 60,
+           requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let home = try await ctx.workspace(d, "Cancel Q", tree: [("home", [])], urls: [try ctx.fixture("/nav/a.html")])
+      await d.e2eSelectTab(id: home["home"])
+      _ = try await ctx.readyBrowser(d, w, home["home"])
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick, made at launch")
+      let before = Set(app.library.workspaces.map(\.id))
+      for escape in [true, false, true, false] {
+        try await ctx.env.ensureForeground(w)
+        await E2EInput.press("q", in: w)
+        try await ctx.waitUntil("Q goes to Quick and opens Lazy Search", timeout: 3) {
+          app.currentWorkspace === quick && commands.e2eIsCommandBarOpen
+        }
+        ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "Q makes no workspace")
+        ctx.expect(d.e2eNewWorkspaceButtonFrame() != nil, "the create button stays: no tile stands for it")
+        if escape { ctx.capture(w, "quick-q-open") }
+        try await ctx.env.ensureForeground(w)
+        if escape {
+          await E2EInput.press(.escape, in: w)
+        } else {
+          let content = try ctx.unwrap(w.contentView, "window content")
+          await E2EInput.click(at: NSPoint(x: content.bounds.maxX - 30, y: 80), in: w)
+        }
+        try await ctx.waitUntil("cancel returns to the previous page", timeout: 4) {
+          d.e2eCurrentWorkspaceID() == home.ws && ctx.isDisplayed(d, w, home["home"])
+        }
+        ctx.expect(!commands.e2eIsCommandBarOpen, "Lazy Search closed")
+        ctx.expect(app.library.workspaces.contains(quick), "Quick stays")
+        ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "Q's unused New Page goes")
+        ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "no workspace made or deleted")
+      }
+      ctx.capture(w, "quick-cancel-restored")
+      ctx.checkTree(d, "after cancelling Q")
+    }
+
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let library = BrowserLibrary()
@@ -67,6 +105,7 @@ extension UISuites {
       let homeID = home.id.uuidString
       _ = try await ctx.readyBrowser(d, w, homeID)
       for iteration in 0..<5 {
+        try await ctx.env.ensureForeground(w)
         await E2EInput.press("q", in: w)
         try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick }
         try await ctx.waitUntil("Q opens the command bar", timeout: 3) { commands.e2eIsCommandBarOpen }
@@ -76,6 +115,8 @@ extension UISuites {
         let page = try ctx.unwrap(quick.primaryTab, "page in Quick")
         let browser = try await ctx.readyBrowser(d, w, page.id.uuidString)
         ctx.expect(browser.view.window === w, "the page is on screen")
+        ctx.expect(d.e2eNewWorkspaceButtonFrame() != nil, "the create button is there")
+        try await ctx.env.ensureForeground(w)
         await E2EInput.press("d", in: w)
         try await ctx.waitUntil("its last page closes and Quick stays, empty", timeout: 5) {
           page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === quick

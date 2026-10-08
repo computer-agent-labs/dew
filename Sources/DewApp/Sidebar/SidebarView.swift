@@ -307,6 +307,7 @@ struct NewWorkspaceButton: View {
       Color.clear
         .onAppear { app.sidebar.dropFrames.newWorkspaceButton = g.frame(in: .global).insetBy(dx: 3, dy: 3) }
         .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.newWorkspaceButton = f.insetBy(dx: 3, dy: 3) }
+        .onDisappear { app.sidebar.dropFrames.newWorkspaceButton = nil }
     })
   }
 }

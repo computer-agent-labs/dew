@@ -70,6 +70,37 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertNil(context.tabs.first { $0.id == fresh }, "the fresh new page is removed without undo")
   }
 
+  /// An incognito workspace that closes when emptied (the only kind) is left once empty.
+  func testCancellingLazySearchLeavesAnEmptyIncognitoWorkspaceThatCloses() {
+    for keyboardShortcut in [true, false] {
+      context = PreviewCommandContext.sample()
+      env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+      context.workspaces[0].isPrivate = true
+      context.workspaces[0].closesWhenEmpty = true
+      context.tabs.removeAll()
+      let fresh = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions())!
+      env.presentLazySearch()
+      env.modals.clickOut(keyboardShortcut: keyboardShortcut)
+      XCTAssertFalse(context.tabs.contains { $0.id == fresh })
+      XCTAssertTrue(context.log.contains("goToLastAccessedWorkspace"), "Esc and click-out both leave the empty incognito workspace")
+      XCTAssertNil(env.modals.modal)
+    }
+  }
+
+  func testCancellingLazySearchKeepsPermanentOrNonemptyIncognitoWorkspaces() {
+    for closesWhenEmpty in [false, true] {
+      context = PreviewCommandContext.sample()
+      env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+      context.workspaces[0].isPrivate = closesWhenEmpty
+      context.workspaces[0].closesWhenEmpty = closesWhenEmpty
+      if !closesWhenEmpty { context.tabs.removeAll() }
+      _ = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions())
+      env.presentLazySearch()
+      env.modals.clickOut(keyboardShortcut: true)
+      XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"), "keep a permanent workspace or an incognito one containing a real page")
+    }
+  }
+
   func testLayout() {
     XCTAssertEqual(ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width, 822)
     XCTAssertEqual(ModalLayout.dimensions(for: .archivedWorkspaces).width, 840)
