@@ -154,6 +154,7 @@ final class SelfTestRunner {
     switch name {
     case "smoke": await suiteSmoke()
     case "core": await suiteCore()
+    case "textinput": await suiteTextInput()
     case "popups": await suitePopups()
     case "prompts": await suitePrompts()
     case "media": await suiteMedia()
