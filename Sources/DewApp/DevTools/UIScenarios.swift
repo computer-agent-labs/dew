@@ -124,7 +124,7 @@ enum UIScenarios {
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
       wsextensions,
-      longlist, longlistend, longlistside, longlistfresh, longlistfade, longlistdrag
+      longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -371,11 +371,12 @@ enum UIScenarios {
         DemoContent.seedApplets(app: app, count: 6)
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
-      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade, .longlistdrag:
-        // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages,
-        // or while a page is dragged, the Side section stopped at 70 % of the window's height (2026-10-07).
+      case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag:
+        // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages
+        // the Side section on the list's bottom edge, as tall as its pages (`longlistsideone`) or stopped at 70 % of the
+        // window's height (`longlistside`), and there too while a page is dragged (2026-10-07 and 2026-10-08).
         guard let ws else { break }
-        DemoContent.seedLongList(app: app, in: ws, sidePages: self == .longlistside ? 10 : 0)
+        DemoContent.seedLongList(app: app, in: ws, sidePages: self == .longlistside ? 10 : self == .longlistsideone ? 1 : 0)
         switch self {
         case .longlistend: if let last = ws.primaryTabs.last { app.actions.goToTab(last) }
         case .longlistfresh: if let fresh = app.actions.newPage(openCommandBar: false) { DemoContent.longListTabs.append(fresh) }
@@ -497,7 +498,7 @@ enum UIScenarios {
       case .appletsownprofile:
         if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         DemoContent.clearApplets(app: app)
-      case .longlist, .longlistend, .longlistside, .longlistfresh, .longlistfade, .longlistdrag:
+      case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag:
         if self == .longlistdrag { app.dragController.finish() }
         DemoContent.clearLongList(app: app)
       default:

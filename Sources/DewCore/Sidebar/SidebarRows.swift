@@ -140,13 +140,14 @@ public enum SidebarRowsBuilder {
 }
 
 /// Where the Side section sits in the tab list (pinned at mark 8, with the window's height split in ten). It follows
-/// the Main section, right under its last row as before, until it reaches 70 % of the window's height. From there Main
-/// scrolls above it, and the Side section keeps its place and scrolls on its own. While a page is dragged its drop area
-/// fills the rest of the list.
+/// the Main section, right under its last row as before. Once Main reaches the bottom of the list, the Side section
+/// sits on the list's bottom edge, as tall as its pages, and grows up as pages are added until it reaches 70 % of the
+/// window's height. Main scrolls above it, and past the mark the Side section scrolls on its own. While a page is
+/// dragged its drop area fills the rest of the list, up to the mark.
 public enum SideSectionPlacement {
-  /// The lowest the Side section's top goes, as a fraction of the window's height from its top edge: the top of the
-  /// eighth tenth (mark 8, 791 pt in a 1130 pt window).
-  public static let lowestFractionOfWindow: CGFloat = 0.7
+  /// The highest the Side section grows under a long Main, as a fraction of the window's height from its top edge: the
+  /// top of the eighth tenth (mark 8, 791 pt in a 1130 pt window).
+  public static let markFractionOfWindow: CGFloat = 0.7
   /// Room the Main section keeps above a Side section stopped at the mark in a short window: two rows.
   public static let minimumMainHeight: CGFloat = 80
   /// Room the Side section keeps at the bottom of a short list: its header and one row.
@@ -155,12 +156,17 @@ public enum SideSectionPlacement {
   /// The Side section's top, from the list's top edge.
   /// - Parameters:
   ///   - mainHeight: the rows above the Side header (Main), laid out in full.
+  ///   - sideHeight: the Side section's rows, laid out in full; nil while a page is dragged (its drop area takes the
+  ///     room up to the mark).
   ///   - listTop: the list's top edge, from the window's top edge.
   ///   - listHeight: the list's height.
   ///   - windowHeight: the window's height.
-  public static func top(mainHeight: CGFloat, listTop: CGFloat, listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
-    let mark = windowHeight * lowestFractionOfWindow - listTop
-    let top = min(mainHeight, max(mark, min(mainHeight, minimumMainHeight)))
+  public static func top(mainHeight: CGFloat, sideHeight: CGFloat?, listTop: CGFloat, listHeight: CGFloat,
+                         windowHeight: CGFloat) -> CGFloat {
+    let mark = windowHeight * markFractionOfWindow - listTop
+    // As tall as its rows, on the list's bottom edge, and no taller than down from the mark.
+    let fitted = sideHeight.map { max(mark, listHeight - $0) } ?? mark
+    let top = min(mainHeight, max(fitted, min(mainHeight, minimumMainHeight)))
     return max(0, min(top, listHeight - minimumSideHeight))
   }
 
