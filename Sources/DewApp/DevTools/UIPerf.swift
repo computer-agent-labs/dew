@@ -26,6 +26,8 @@ enum UIPerf {
     #else
     report["build"] = "Release"
     #endif
+    // The sidebar draws some things differently in a light and a dark window (the selected page's emboss).
+    report["appearance"] = window.effectiveAppearance.isDark ? "dark" : "light"
 
     // 1. Row build
     var build: [Double] = []

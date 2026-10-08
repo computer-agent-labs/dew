@@ -4,7 +4,8 @@ import DewCore
 /// The selected page's pill is embossed like an applet tile (`EmbossedEdges`): a thin light inside its top edge, a soft
 /// shadow past its bottom and right edges and none above it. The shadow isn't cut off by the row (`NSTableRowView`
 /// clips) or by the list's scroll view (it has room on its sides). Each check compares the same pixels with the page
-/// selected and with another page selected, so the glass and what's behind it cancel out.
+/// selected and with another page selected, so the glass and what's behind it cancel out. In a light sidebar, Magic's light frames included, the light is
+/// subtle and takes the page's colour (2026-10-08): well short of white, and as tinted as the pill under it.
 extension UISuites {
   func addSidebarEmbossTests(_ s: E2ESuite) {
     s.test("sidebar: the selected page is embossed like an applet tile (inner light, shadow past its bottom and right edges)",
@@ -20,51 +21,27 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Emboss", tree: [("page", []), ("middle", []), ("other", [])])
       let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
       let other = try ctx.unwrap(UUID(uuidString: t["other"]).flatMap(app.library.tab(withID:)), "other page")
-      if NSApp.isActive && !E2EBackground.enabled, let content = w.contentView {
-        // The real pointer off the sidebar: a hovered row is tinted.
-        await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
-      }
-      try await ctx.waitUntil("no row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab == nil }
+      try await embossPointerOffSidebar(ctx, app, w)
 
-      // Luminance around the page's pill (36 pt, 2 pt down its 40 pt row, as wide as the row), from one capture.
-      struct Sample: CustomStringConvertible {
-        var light, inside, above, below1, below25, right1: Double
-        var values: [Double] { [light, inside, above, below1, below25, right1] }
-        var description: String {
-          String(format: "light %.1f inside %.1f above %.1f below %.1f / %.1f right %.1f", light, inside, above, below1, below25, right1)
-        }
-      }
-      var last: Sample?, previous: Sample?
-      @MainActor func sample() -> Sample? {
-        guard let row = d.e2eSidebarRowFrame(tabID: page.id.uuidString), let image = E2ECapture.windowImage(w) else { return nil }
-        let scale = CGFloat(image.width) / w.frame.width
-        let top = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
-        let bottom = top + Metrics.tabPillHeight, midY = top + Metrics.tabPillHeight / 2
-        func lum(_ x: CGFloat, _ y: CGFloat) -> Double? {
-          E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale)
-            .map { 0.299 * Double($0.r) + 0.587 * Double($0.g) + 0.114 * Double($0.b) }
-        }
-        guard let light = lum(row.midX, top + 0.25), let inside = lum(row.midX, top + 4), let above = lum(row.midX, top - 1),
-              let below1 = lum(row.midX, bottom + 1), let below25 = lum(row.midX, bottom + 2.5),
-              let right1 = lum(row.maxX + 1, midY) else { return nil }
-        previous = last
-        last = Sample(light: light, inside: inside, above: above, below1: below1, below25: below25, right1: right1)
-        return last
-      }
+      var last: EmbossSample?, previous: EmbossSample?
       /// A sample that matches `condition` and the one before it: nothing around the row is still changing (the new
       /// workspace's wallpaper cross-fade darkens the whole sidebar for a moment).
-      @MainActor func settled(_ condition: (Sample) -> Bool) -> Bool {
-        guard let s = sample(), let p = previous, condition(s) else { return false }
+      @MainActor func settled(_ condition: (EmbossSample) -> Bool) -> Bool {
+        guard let s = EmbossSample(d, w, tabID: page.id.uuidString) else { return false }
+        previous = last
+        last = s
+        guard let p = previous, condition(s) else { return false }
         return zip(s.values, p.values).allSatisfy { abs($0 - $1) < 1.5 }
       }
 
       app.actions.goToTab(page)
-      ctx.expect(await ctx.poll(timeout: 3, interval: 0.15) { settled { $0.light - $0.inside >= 12 } },
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.15) { settled { $0.lift >= 8 } },
                  "selected: a light inside the pill's top edge", "\(String(describing: last))")
       let selected = try ctx.unwrap(last, "sample while selected")
       ctx.capture(w, "emboss-selected")
+      expectSubtleTintedLight(ctx, selected)
       app.actions.goToTab(other)
-      ctx.expect(await ctx.poll(timeout: 3, interval: 0.15) { settled { abs($0.light - $0.inside) < 6 } },
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.15) { settled { abs($0.lift) < 6 } },
                  "another page selected: no light", "\(String(describing: last))")
       let unselected = try ctx.unwrap(last, "sample while another page is selected")
       ctx.log("selected: \(selected); unselected: \(unselected)")
@@ -79,5 +56,101 @@ extension UISuites {
                  "\(selected) vs \(unselected)")
       ctx.expect(abs(unselected.above - selected.above) < 4, "no shadow above the pill", "\(selected) vs \(unselected)")
     }
+
+    // The reported case: Magic turns a pastel page colour into a light frame. The page's colours go in as its own live
+    // state (the palette's updates keep them): the screenshot's light green frame and tan accent. Magic shows a light
+    // page's colour under a light system only (under a dark one it's the dark static background), so the palette is
+    // told the system is light.
+    s.test("sidebar: in a light Magic frame the selected page's light is subtle and takes the page's colour",
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let (previousScheme, systemIsDark) = (app.preferences.colorScheme, app.palette.systemIsDark)
+      app.colorScheme = .magic
+      app.palette.systemIsDark = false
+      defer { app.palette.systemIsDark = systemIsDark; app.colorScheme = previousScheme }
+      let t = try await ctx.workspace(d, "Emboss Magic", tree: [("page", [])])
+      let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
+      app.actions.goToTab(page)
+      _ = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      await ctx.sleep(1)   // the page's own colours arrive after it shows
+      let top = try ctx.unwrap(RGBA(hex: "C9DBA9"), "frame colour"), theme = try ctx.unwrap(RGBA(hex: "D9874A"), "accent")
+      page.liveState.pageTopColor = top
+      page.liveState.themeColor = theme
+      page.liveState.pageBackgroundColor = top
+      try await ctx.waitUntil("Magic chose a light window from the page's colour", timeout: 3) {
+        app.palette.appliedPage?.sampledTop == top && app.palette.preferredColorScheme == .light && !w.effectiveAppearance.isDark
+      }
+      try await embossPointerOffSidebar(ctx, app, w)
+      var last: EmbossSample?
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.15) {
+        guard let s = EmbossSample(d, w, tabID: page.id.uuidString) else { return false }
+        defer { last = s }
+        return s.lift >= 6 && last.map { zip(s.values, $0.values).allSatisfy { abs($0 - $1) < 1.5 } } == true
+      }, "selected: a light inside the pill's top edge", "\(String(describing: last))")
+      let selected = try ctx.unwrap(last, "sample while selected")
+      ctx.capture(w, "emboss-magic-light")
+      ctx.log("magic light frame: \(selected)")
+      expectSubtleTintedLight(ctx, selected)
+    }
+  }
+}
+
+/// The real pointer off the sidebar (a hovered row is tinted), and no row left hovered.
+@MainActor private func embossPointerOffSidebar(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow) async throws {
+  if NSApp.isActive && !E2EBackground.enabled, let content = w.contentView {
+    await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+  }
+  try await ctx.waitUntil("no row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab == nil }
+}
+
+/// A light sidebar's light: along the top and down the right side it lifts the pill toward white by well under the old
+/// white light's ~85 % of the way, and keeps a good part of the pill's tint (the old one was a white line: a tenth of
+/// it).
+@MainActor private func expectSubtleTintedLight(_ ctx: E2EContext, _ s: EmbossSample) {
+  for (name, light, inside) in [("top", s.lightPixel, s.insidePixel), ("right side", s.rightLightPixel, s.rightInsidePixel)] {
+    let lift = EmbossSample.luminance(light) - EmbossSample.luminance(inside)
+    let room = 255 - EmbossSample.luminance(inside)
+    ctx.expect(lift > 0 && lift <= 0.72 * room, "\(name): the light lifts the pill part of the way to white, subtly",
+               "lift \(String(format: "%.1f", lift)) of \(String(format: "%.1f", room)): \(light) over \(inside)")
+    ctx.expect(Double(EmbossSample.spread(light)) >= 0.25 * Double(EmbossSample.spread(inside)),
+               "\(name): the light keeps the pill's colour", "\(light) over \(inside)")
+  }
+}
+
+/// Pixels in and around a page's pill (36 pt, 2 pt down its 40 pt row, as wide as the row), from one capture: the light
+/// inside its top edge (0.25 pt in) and right side, the pill 4 pt further in, and the shadow's spots outside it.
+private struct EmbossSample: CustomStringConvertible {
+  var lightPixel, insidePixel, rightLightPixel, rightInsidePixel: E2ECapture.Pixel
+  var above, below1, below25, right1: Double
+
+  static func luminance(_ p: E2ECapture.Pixel) -> Double { 0.299 * Double(p.r) + 0.587 * Double(p.g) + 0.114 * Double(p.b) }
+  /// Its tint: how far apart its channels are (0 for white or grey).
+  static func spread(_ p: E2ECapture.Pixel) -> Int { max(p.r, p.g, p.b) - min(p.r, p.g, p.b) }
+
+  /// How much brighter the light is than the pill under it.
+  var lift: Double { Self.luminance(lightPixel) - Self.luminance(insidePixel) }
+  var values: [Double] {
+    [Self.luminance(lightPixel), Self.luminance(insidePixel), Self.luminance(rightLightPixel), Self.luminance(rightInsidePixel),
+     above, below1, below25, right1]
+  }
+  var description: String {
+    String(format: "light %@ inside %@ right %@ / %@ above %.1f below %.1f / %.1f right %.1f", lightPixel.description,
+           insidePixel.description, rightLightPixel.description, rightInsidePixel.description, above, below1, below25, right1)
+  }
+
+  @MainActor init?(_ d: any E2EShellDriving, _ w: NSWindow, tabID: String) {
+    guard let row = d.e2eSidebarRowFrame(tabID: tabID), let image = E2ECapture.windowImage(w) else { return nil }
+    let scale = CGFloat(image.width) / w.frame.width
+    let top = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    let bottom = top + Metrics.tabPillHeight, midY = top + Metrics.tabPillHeight / 2
+    func px(_ x: CGFloat, _ y: CGFloat) -> E2ECapture.Pixel? { E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale) }
+    guard let light = px(row.midX, top + 0.25), let inside = px(row.midX, top + 4),
+          let rightLight = px(row.maxX - 0.25, midY), let rightInside = px(row.maxX - 4, midY),
+          let above = px(row.midX, top - 1), let below1 = px(row.midX, bottom + 1), let below25 = px(row.midX, bottom + 2.5),
+          let right1 = px(row.maxX + 1, midY) else { return nil }
+    lightPixel = light; insidePixel = inside; rightLightPixel = rightLight; rightInsidePixel = rightInside
+    self.above = Self.luminance(above); self.below1 = Self.luminance(below1); self.below25 = Self.luminance(below25)
+    self.right1 = Self.luminance(right1)
   }
 }

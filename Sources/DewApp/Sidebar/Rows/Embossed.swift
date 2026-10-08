@@ -8,6 +8,12 @@ import SwiftUI
 /// doesn't show through a translucent fill). The shadow reaches `EmbossedEdges.shadowReach` beyond the shape's right
 /// and bottom edges. Off, the content is left alone (same identity, so turning it on or off doesn't restart the
 /// content's animations).
+///
+/// In a light sidebar (the light theme, and Magic's light frames) the light is white at 55 % (it was 90 %, a near-white
+/// line on a tinted pill): over the translucent pill a partly white line is the pill's own colour lifted toward white,
+/// so it takes the tab's hue in every theme, over the solid frame and the glass alike, and costs nothing more to draw.
+/// A light mixed from the tab's tint instead vanished on the light theme's pale pills, which carry as much tint as it
+/// does.
 struct EmbossedEdges: ViewModifier {
   var isOn = true
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
@@ -38,7 +44,7 @@ struct EmbossedEdges: ViewModifier {
   func body(content: Content) -> some View {
     let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    let peak = dark ? 0.2 : 0.9
+    let peak = dark ? 0.2 : 0.55
     content
       .background {
         if isOn {
