@@ -3,11 +3,12 @@ import DewCore
 
 /// The Side section follows Main, and under a long Main sits on the list's bottom edge as tall as its pages, growing
 /// with them up to 70 % of the window's height (`SideSectionPlacement`): in a short workspace it's right under Main as
-/// before, in a long one Main scrolls above it. While a page is dragged its drop area fills the rest of the list up to
-/// the mark, and a page dropped there lands at the Side section's end.
+/// before, in a long one Main scrolls above it. While a page is dragged it works as Main: with pages, the placeholder
+/// where the page lands among them and no drop area; empty, a drop area the size of Main's, which fills the rest of the
+/// list up to the mark only once Main fills the list.
 extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {
-    s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and its drop area fills the rest while dragging",
+    s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
@@ -31,26 +32,39 @@ extension UISuites {
       @MainActor func sideTopInWindow() -> CGFloat? {
         container.sideTop.map { content.bounds.height - container.convert(NSPoint(x: 0, y: $0), to: nil).y }
       }
-      /// The Side section's drop area (its last row while dragging), in the side table.
+      /// An empty Side section's drop area (its last row while dragging), in the side table.
       @MainActor func dropArea() -> NSRect? {
         let last = sideTable.numberOfRows - 1
         guard last >= 0, list.row(last, in: sideTable)?.debugID == "empty.side" else { return nil }
         return sideTable.rect(ofRow: last)
       }
+      /// An empty Main's drop area while dragging, in the main table.
+      @MainActor func mainDropArea() -> NSRect? {
+        (0..<table.numberOfRows).first { list.row($0, in: table)?.debugID == "empty.main" }.map { table.rect(ofRow: $0) }
+      }
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
       @MainActor func makeSidePages(_ ids: some Sequence<String>) {
         for id in ids { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       }
-      /// Picks up row `id`, then holds it over `point` (window coordinates) and returns the gesture, not released.
+      /// Picks up row `id`, then holds it over `point` (window coordinates, read once the list shows the drag) and returns
+      /// the gesture, not released.
       @MainActor func pickUp(_ id: String, over point: @MainActor () -> NSPoint?) async throws -> E2EDragGesture {
         let src = try ctx.unwrap(await ctx.rowFrame(d, id), "row \(ctx.name(d, id))")
         let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
         await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
         try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-        try await ctx.waitUntil("the drop area is shown", timeout: 2) { dropArea() != nil }
+        await ctx.sleep(0.2)
         await g.move(to: try ctx.unwrap(point(), "drop point"), duration: 0.35)
         await g.hover(0.15)
         return g
+      }
+      /// A point in the lower quarter of row `id`, in window coordinates.
+      @MainActor func lowerPart(_ id: String) -> NSPoint? {
+        d.e2eSidebarRowFrame(tabID: id).map { NSPoint(x: $0.minX + $0.width * 0.3, y: $0.minY + $0.height * 0.25) }
+      }
+      /// Row `id` is in the Side section's table.
+      @MainActor func inSideTable(_ id: String) -> Bool {
+        UUID(uuidString: id).flatMap(list.rowIndex(ofTab:)).flatMap(list.place(ofRow:))?.0 === sideTable
       }
       /// The drop area's middle, in window coordinates.
       @MainActor func dropAreaMiddle() -> NSPoint? {
@@ -67,13 +81,16 @@ extension UISuites {
       ctx.log("window \(content.bounds.height) pt, mark \(mark) pt; short: Side at \(sideTopInWindow() ?? -1) pt, Main \(mainHeight()) pt")
       ctx.expect((sideTopInWindow() ?? .infinity) < mark - 100, "a short Main keeps it well above the mark")
 
-      // Dragging there: the drop area runs from under the side pages down to the bottom of the list.
-      var g = try await pickUp(short["a"], over: dropAreaMiddle)
-      let shortDrop = try ctx.unwrap(dropArea(), "drop area while dragging")
-      ctx.log("short: drop area \(shortDrop.minY)–\(shortDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
-      ctx.expect(abs(shortDrop.maxY - container.side.frame.height) < 1, "the drop area reaches the bottom of the list")
-      ctx.expect(shortDrop.height > 300, "and takes the rest of it", "\(shortDrop.height) pt")
-      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "createPage", "under side pages it's the end of the Side section")
+      // Dragging a main page onto the side pages: as Main, a Side section with pages shows no drop area, only the
+      // placeholder where the page lands among them. On the lower half of its last page: after it, the section's end.
+      let lastShortSide = try ctx.unwrap(order(short.ws, .side).last, "last side page")
+      var g = try await pickUp(short["a"]) { lowerPart(lastShortSide) }
+      ctx.expect(dropArea() == nil, "no drop area in a Side section with pages")
+      ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, lastShortSide, "the placeholder at its last page")
+      ctx.expectEqual(d.e2eDragProjection()?.above, false, "after it")
+      ctx.expect(inSideTable(short["a"]), "the placeholder in the Side section")
+      ctx.expect(container.sideTop.map { abs($0 - mainHeight()) < 0.5 } == true, "the Side section stays right under Main")
+      await g.hover(0.3)  // the slides (0.1 s) settled
       ctx.capture(w, "side-short-drag")
       let before = d.e2eWorkspaces()
       let sideBefore = order(short.ws, .side)
@@ -82,6 +99,94 @@ extension UISuites {
       ctx.expectEqual(order(short.ws, .side), sideBefore + [short["a"]], "dropped at the end of the Side section")
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the short Side section")
+
+      // An empty Side section under a short Main: while a page is dragged its header and drop area show right under Main,
+      // the drop area as tall as its text needs and the rest of the list empty under it.
+      let sideEmpty = try await ctx.workspace(d, "SideEmpty", tree: [("m1", []), ("m2", []), ("m3", [])])
+      try await ctx.waitUntil("its rows", timeout: 3) { UUID(uuidString: sideEmpty["m3"]).flatMap(list.rowIndex(ofTab:)) != nil }
+      await ctx.sleep(0.2)
+      g = try await pickUp(sideEmpty["m1"], over: dropAreaMiddle)
+      let emptyDrop = try ctx.unwrap(dropArea(), "the empty Side section's drop area while dragging")
+      ctx.log("empty side: drop area \(emptyDrop.minY)–\(emptyDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
+      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")
+      ctx.expect(container.sideTop.map { abs($0 - mainHeight()) < 0.5 } == true, "right under Main")
+      ctx.expect(emptyDrop.height < 120, "as tall as its text needs", "\(emptyDrop.height) pt")
+      ctx.expect(container.side.frame.height - emptyDrop.maxY > 300, "not down to the bottom of the list")
+      ctx.capture(w, "side-empty-drag")
+      await g.release()
+      try await ctx.waitUntil("m1 is a side page", timeout: 3) { ctx.tab(d, sideEmpty["m1"])?.area == .side }
+
+      // An empty Main (only side pages, one of them dragged): Main's drop area is the empty Side section's size, and
+      // the Side section, with a page besides it, shows the placeholder among its pages.
+      let mainEmpty = try await ctx.workspace(d, "MainEmpty", tree: [("x", []), ("y", [])])
+      makeSidePages([mainEmpty["x"], mainEmpty["y"]])
+      try await ctx.waitUntil("their rows in the Side section", timeout: 3) { inSideTable(mainEmpty["x"]) && inSideTable(mainEmpty["y"]) }
+      await ctx.sleep(0.2)
+      let sideOrder = order(mainEmpty.ws, .side)
+      let (first, last) = (try ctx.unwrap(sideOrder.first, "first side page"), try ctx.unwrap(sideOrder.last, "last side page"))
+      g = try await pickUp(first) { lowerPart(last) }
+      let mainDrop = try ctx.unwrap(mainDropArea(), "Main's drop area while dragging")
+      ctx.log("empty main: Main's drop area \(mainDrop.height) pt, the empty Side section's \(emptyDrop.height) pt")
+      ctx.expectEqual(mainDrop.height, emptyDrop.height, "Main's drop area and the empty Side section's are the same size")
+      ctx.expect(dropArea() == nil, "no drop area in the Side section with a page besides it")
+      ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, last, "the placeholder at the other side page")
+      await g.hover(0.3)  // the slides (0.1 s) settled
+      ctx.capture(w, "side-only-drag")
+      await g.release()
+      try await ctx.waitUntil("dropped after the other one", timeout: 3) { order(mainEmpty.ws, .side) == [last, first] }
+
+      // The only side page dragged into Main and back onto the Side section's drop area: the target takes
+      // its slot out of Main, and the Side section stays where it is instead of moving up with Main's rows, which left the
+      // pointer under the area, over nothing.
+      let back = try await ctx.workspace(d, "SideBack", tree: [("m", []), ("s", [])])
+      makeSidePages([back["s"]])
+      try await ctx.waitUntil("its row in the Side section", timeout: 3) { inSideTable(back["s"]) }
+      await ctx.sleep(0.2)
+      g = try await pickUp(back["s"]) { lowerPart(back["m"]) }
+      try await ctx.waitUntil("the Side section's drop area", timeout: 2) { dropArea() != nil }
+      let backTop = try ctx.unwrap(container.sideTop, "Side section")
+      await g.move(to: try ctx.unwrap(dropArea().map { sideTable.convert(NSPoint(x: $0.midX, y: $0.maxY - 10), to: nil) }, "lower part of the area"),
+                   duration: 0.2)
+      await g.hover(0.15)
+      await g.move(to: NSPoint(x: g.position.x + 6, y: g.position.y + 3), duration: 0.1)
+      await g.hover(0.15)
+      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "the drop area stays the target")
+      ctx.expectEqual(container.sideTop, backTop, "the Side section stays where it was")
+      ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "no slot in Main besides it")
+      await g.hover(0.3)  // the slides (0.1 s) settled
+      ctx.capture(w, "side-back-drag")
+      await g.release()
+      try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
+      ctx.expectEqual(ctx.tab(d, back["s"])?.area, .side, "still a side page")
+
+      // The same with Main just short of filling the list: the slot in Main grows the Side section's drop
+      // area to the mark, and entering it takes the slot out. The Side section stays on the mark instead of going back
+      // under Main, which put a Main page under the pointer and the slot back, at each move.
+      let pitch = Metrics.tabRowPitch
+      let fitting = Int(((container.bounds.height - 34 - pitch - 34 - emptyDrop.height) / pitch).rounded(.down))
+      let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })
+      makeSidePages([threshold["t0"]])
+      try await ctx.waitUntil("its row in the Side section", timeout: 3) { inSideTable(threshold["t0"]) }
+      let firstMain = try ctx.unwrap(order(threshold.ws, .main).first, "first main page")
+      try await ctx.clickRow(d, w, firstMain)
+      await ctx.sleep(0.35)
+      g = try await pickUp(threshold["t0"]) { lowerPart(firstMain) }
+      try await ctx.waitUntil("the drop area grown to the mark", timeout: 2) {
+        dropArea() != nil && sideTopInWindow().map { abs($0 - mark) < 1 } == true
+      }
+      ctx.log("threshold: \(fitting) main pages, Main \(mainHeight()) pt with the slot in a \(container.bounds.height) pt list")
+      // Over the area where Main's rows would be without the slot.
+      let overMain = try ctx.unwrap(dropArea().map { sideTable.convert(NSPoint(x: $0.midX, y: $0.minY + 30), to: nil) }, "area")
+      await g.move(to: overMain, duration: 0.2)
+      await g.hover(0.15)
+      await g.move(to: NSPoint(x: g.position.x + 6, y: g.position.y - 3), duration: 0.1)
+      await g.hover(0.15)
+      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "the grown drop area stays the target")
+      ctx.expect(sideTopInWindow().map { abs($0 - mark) < 1 } == true, "the Side section stays on the mark")
+      ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "no slot in Main besides it")
+      await g.release()
+      try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
+      ctx.expectEqual(ctx.tab(d, threshold["t0"])?.area, .side, "still a side page")
 
       // A long workspace with two side pages: Main runs past the bottom of the list, so the Side section sits on that
       // edge as tall as its pages, under the mark, and Main scrolls above it.
@@ -134,14 +239,16 @@ extension UISuites {
       // The last page moved back is Main's active page now: the list slides to it (0.2 s) before a row is picked up.
       await ctx.sleep(0.35)
 
-      // Dragging a page in the long workspace: the Side section takes the room up to the mark, and its drop area fills
-      // it under the side pages.
+      // Dragging a main page onto the side pages in the long workspace: no drop area, the placeholder after the last
+      // side page, and the Side section one row taller on the bottom edge.
       let dragged = mainOrder[1]
-      g = try await pickUp(dragged, over: dropAreaMiddle)
-      let longDrop = try ctx.unwrap(dropArea(), "drop area while dragging")
-      ctx.log("long: drop area \(longDrop.minY)–\(longDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
-      ctx.expect(sideTopInWindow().map { abs($0 - mark) < 1 } == true, "the Side section goes up to the mark while dragging")
-      ctx.expect(abs(longDrop.maxY - container.side.frame.height) < 1, "the drop area reaches the bottom of the list")
+      let lastSide = try ctx.unwrap(order(long.ws, .side).last, "last side page")
+      g = try await pickUp(dragged) { lowerPart(lastSide) }
+      ctx.expect(dropArea() == nil, "no drop area in a Side section with pages")
+      ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, lastSide, "the placeholder at the last side page")
+      ctx.expect(sideFitsItsPages(), "on the bottom edge, as tall as its rows")
+      ctx.expectEqual(sideHeight(), 34 + 4 * Metrics.tabRowPitch, "its header, the two pages, the placeholder and New Side Page")
+      await g.hover(0.3)  // the slides (0.1 s) settled
       ctx.capture(w, "side-long-drag")
       let beforeLong = d.e2eWorkspaces()
       let sideBeforeLong = order(long.ws, .side)
@@ -152,6 +259,26 @@ extension UISuites {
       ctx.checkTree(d, "after the drop on the long Side section")
       try await ctx.waitUntil("the Side section back on the bottom edge, as tall as its three pages", timeout: 3) {
         sideFitsItsPages() && abs(sideHeight() - (34 + 4 * Metrics.tabRowPitch)) < 0.5
+      }
+
+      // No side pages under the long Main: while a page is dragged the empty Side section's drop area grows over Main's
+      // pages up to the mark, down to the footer (only once the main page list fills the
+      // visible area).
+      makeSidePages(order(long.ws, .side))
+      try await ctx.waitUntil("no Side section", timeout: 3) { order(long.ws, .side).isEmpty && container.sideTop == nil }
+      await ctx.sleep(0.35)
+      let toSide = try ctx.unwrap(order(long.ws, .main).dropFirst().first, "a main page")
+      g = try await pickUp(toSide, over: dropAreaMiddle)
+      let longDrop = try ctx.unwrap(dropArea(), "drop area while dragging")
+      ctx.log("long, no side pages: drop area \(longDrop.minY)–\(longDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
+      ctx.expect(sideTopInWindow().map { abs($0 - mark) < 1 } == true, "the Side section goes up to the mark while dragging")
+      ctx.expect(abs(longDrop.maxY - container.side.frame.height) < 1, "the drop area reaches the bottom of the list")
+      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")
+      ctx.capture(w, "side-long-empty-drag")
+      await g.release()
+      try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, toSide)?.area == .side }
+      try await ctx.waitUntil("the Side section on the bottom edge, as tall as its page", timeout: 3) {
+        sideFitsItsPages() && abs(sideHeight() - (34 + 2 * Metrics.tabRowPitch)) < 0.5
       }
     }
   }

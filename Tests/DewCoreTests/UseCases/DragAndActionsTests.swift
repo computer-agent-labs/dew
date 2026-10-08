@@ -116,6 +116,27 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertFalse(rows().contains("empty.main"), "over nothing: back in Main")
   }
 
+  /// The Side section as Main: while a page is dragged, a Side section with pages shows no drop area, only the slot
+  /// among its pages, its New Side Page row the end of the section. One that looks empty shows its drop area, which as
+  /// the target keeps its own page out of it.
+  func testTheSideSectionShowsItsDropAreaOnlyWhenItLooksEmptyAsMain() {
+    let a = tab("a"); let side = tab("s"); side.displayInSideView = true
+    func rows(_ s: TabDragSession) -> [String] { SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID) }
+    let main = TabDragSession(draggingTab: a)
+    XCTAssertEqual(rows(main).suffix(3), ["header.side", "tab.\(side.id).side", "create.side"], "pages: no drop area")
+    main.updateVertical(over: side, fractionY: 0.8)
+    XCTAssertEqual(rows(main).suffix(4), ["header.side", "tab.\(side.id).side", "tab.\(a.id).side", "create.side"],
+                   "the slot among them")
+    let own = TabDragSession(draggingTab: side)
+    XCTAssertFalse(rows(own).contains("empty.side"), "its only page in its place: no drop area")
+    own.updateVertical(over: a, fractionY: 0.8)
+    XCTAssertEqual(rows(own).suffix(2), ["header.side", "empty.side"], "its only page shown in Main: its drop area")
+    own.enter(.emptyArea(.side))
+    XCTAssertEqual(rows(own).suffix(2), ["header.side", "empty.side"], "the area stays while it's the target")
+    own.leaveTargets()
+    XCTAssertEqual(rows(own).suffix(3), ["header.side", "tab.\(side.id).side", "create.side"], "over nothing: back in Side")
+  }
+
   /// The empty workspace's New Page row isn't shown during a drag: it came above every section when the page's slot left
   /// Main empty and went with it, moving every row under the pointer (Shared's rows flipped targets).
   func testTheEmptyWorkspacesNewPageRowIsntShownDuringADrag() {

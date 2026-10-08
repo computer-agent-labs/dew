@@ -98,8 +98,8 @@ struct TabRowView: View {
         .accessibilityIdentifier("tabRow.\(tab.id.uuidString)")
       }
       if isDragPlaceholder {
-        RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-          .fill(tabColor(opaqueAccent: false).opacity(0.5))
+        // Where the page lands: dashed like a section's drop area, lit, in its section's colour (2026-10-08).
+        PageDropOutline(color: sidebarSectionColor(section, palette: palette), isLit: true)
           .padding(.vertical, 2)
           .padding(.leading, isSubTab ? leftIconWidth + 6 : 0)
           .allowsHitTesting(false)

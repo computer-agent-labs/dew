@@ -653,39 +653,62 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let text = EmptyAreaCopy.text(for: section) as NSString
     let h = text.boundingRect(with: NSSize(width: width, height: 200), options: [.usesLineFragmentOrigin],
                               attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
-    return ceil(h) + 36 + 5
+    return ceil(h) + 36 + 2 * EmptyTabsDropAreaView.verticalInset
   }
 
   // MARK: The Side section's place
 
-  /// The Side section's drop area during a drag: the rest of its part (`SideSectionPlacement.dropAreaHeight`).
+  /// The Side section's drop area's height during a drag (`placeSideSection`).
   private var sideDropAreaHeight: CGFloat?
+  /// Whether that drop area took the rest of the list up to the mark (`SideSectionPlacement.dropAreaGrows`).
+  private var sideDropAreaGrows = false
 
   /// Puts the Side section right under Main, or on the list's bottom edge as tall as its pages once Main reaches it, up
-  /// to 70 % of the window's height, and sizes its drop area to the rest of the list (`SideSectionPlacement`). Runs
+  /// to 70 % of the window's height, and sizes an empty Side section's drop area during a drag: as tall as its text
+  /// needs, like Main's, or the rest of the list up to the mark once Main fills the list (`SideSectionPlacement`). Runs
   /// after every row change and when the list's size changes.
   func placeSideSection(animated: Bool) {
     guard let container, let table, let sideTable else { return }
     guard sideStart < rows.count else {
       container.setSideTop(nil, animated: false)
       sideDropAreaHeight = nil
+      sideDropAreaGrows = false
       return
     }
     let windowHeight = container.window?.contentView?.bounds.height ?? container.bounds.height
     let listTop = container.window?.contentView.map { $0.bounds.height - container.convert(NSPoint.zero, to: nil).y } ?? 0
-    // While a page is dragged the drop area takes the room up to the mark, whatever the side pages need.
-    let sideHeight = app.sidebar.tabDrag == nil ? Self.contentHeight(of: sideTable) : nil
-    let top = SideSectionPlacement.top(mainHeight: Self.contentHeight(of: table), sideHeight: sideHeight, listTop: listTop,
-                                       listHeight: container.bounds.height, windowHeight: windowHeight)
+    let listHeight = container.bounds.height
+    let mainHeight = Self.contentHeight(of: table)
+    // While a page is dragged an empty Side section is its header and drop area, counted at the height its text needs.
+    let drop = (0..<sideTable.numberOfRows).last.flatMap { i -> Int? in
+      if case .emptyDropArea(.side)? = row(i, in: sideTable)?.kind { return i } else { return nil }
+    }
+    let others = drop.map { drop in
+      (0..<drop).reduce(CGFloat(0)) { sum, i in sum + (row(i, in: sideTable).map { rowHeight($0, in: sideTable) } ?? 0) }
+    }
+    let natural = naturalDropAreaHeight(.side, in: sideTable)
+    let sideHeight = others.map { $0 + natural } ?? Self.contentHeight(of: sideTable)
+    // While its drop area is the target the Side section stays where it is, grown or not. The area is
+    // there because the dragged side pages are shown elsewhere; as the target it takes their slot out of Main, and
+    // following Main's rows would move it from under the pointer: up with a short Main, leaving the pointer under it,
+    // or down from the mark when Main no longer fills the list without the slot, the next move making the slot again.
+    let held = drop != nil && app.sidebar.tabDrag?.hoveredTarget == .emptyArea(.side)
+      ? container.sideTop.map { max(0, min($0, listHeight - SideSectionPlacement.minimumSideHeight)) } : nil
+    let top = held ?? SideSectionPlacement.top(mainHeight: mainHeight, sideHeight: sideHeight, dragging: drop != nil,
+                                               listTop: listTop, listHeight: listHeight, windowHeight: windowHeight)
     container.setSideTop(top, animated: animated)
-    guard let drop = (0..<sideTable.numberOfRows).last,
-          case .emptyDropArea(.side)? = row(drop, in: sideTable)?.kind else {
+    guard let drop, let others else {
       sideDropAreaHeight = nil
+      sideDropAreaGrows = false
       return
     }
-    let others = (0..<drop).reduce(CGFloat(0)) { sum, i in sum + (row(i, in: sideTable).map { rowHeight($0, in: sideTable) } ?? 0) }
-    let height = SideSectionPlacement.dropAreaHeight(natural: naturalDropAreaHeight(.side, in: sideTable),
-                                                     sideHeight: container.bounds.height - top, others: others)
+    let grows = held != nil
+      ? sideDropAreaGrows
+      : SideSectionPlacement.dropAreaGrows(mainHeight: mainHeight, sideHeight: sideHeight, listHeight: listHeight)
+    sideDropAreaGrows = grows
+    let height = grows
+      ? SideSectionPlacement.dropAreaHeight(natural: natural, sideHeight: listHeight - top, others: others)
+      : natural
     guard height != sideDropAreaHeight else { return }
     sideDropAreaHeight = height
     NSAnimationContext.runAnimationGroup { ctx in
@@ -859,17 +882,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  /// Whether the Side section lists a page besides the dragged ones: its drop area is then the section's end
-  /// (`DragController`). From the end of the section, so it stops at the row above the drop area (or the placeholder's).
-  func sideSectionHasPages(besides session: TabDragSession) -> Bool {
-    var i = rows.count - 1
-    while i > sideStart {
-      if let tab = rows[i].tab, !session.isSelected(tab) { return true }
-      i -= 1
-    }
-    return false
-  }
-
   /// Row `index` of `rows`.
   func row(at index: Int) -> SidebarRow? { rows[safe: index] }
 
@@ -953,9 +965,7 @@ struct EmptyAreaCell: View {
   let section: TabListSection
   @Environment(AppState.self) private var app
   var body: some View {
-    // Under side pages the Side drop area is the end of the section (`DragController`): targeted as its New Side Page.
-    let target = app.sidebar.tabDrag?.hoveredTarget
-    EmptyTabsDropAreaView(section: section, isTargeted: target == .emptyArea(section) || section == .side && target == .createPage(.side))
+    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section))
   }
 }
 

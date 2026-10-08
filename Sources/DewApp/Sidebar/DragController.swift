@@ -176,13 +176,6 @@ final class DragController {
         if session.hoveredTarget != .createPage(section), let ws = app.currentWorkspace {
           session.enterCreatePage(section: section, in: ws)
         }
-      case .emptyDropArea(.side) where tabList?.sideSectionHasPages(besides: session) == true:
-        // Under side pages it's the end of the Side section, where the invisible New Side Page row was: the page lands
-        // after the last one.
-        if session.hoveredTarget != .createPage(.side), let ws = app.currentWorkspace {
-          session.enterCreatePage(section: .side, in: ws)
-          haptic = true
-        }
       case .emptyDropArea(let section):
         haptic = session.enter(.emptyArea(section))
       case .header:

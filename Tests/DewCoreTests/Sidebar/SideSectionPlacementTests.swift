@@ -3,8 +3,8 @@ import XCTest
 @testable import DewCore
 
 /// The Side section follows Main; under a long Main it sits on the list's bottom edge, as tall as its pages, and grows
-/// with them up to 70 % of the window's height (mark 8); while a page is dragged its drop area is its last row and
-/// fills the rest of the list, up to the mark.
+/// with them up to 70 % of the window's height (mark 8). While a page is dragged it shows a drop area only when it's
+/// empty, as Main: the size of Main's, and only once Main fills the list does it grow over Main's pages up to the mark.
 @MainActor
 final class SideSectionPlacementTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -30,14 +30,23 @@ final class SideSectionPlacementTests: XCTestCase {
   // MARK: Where the Side section starts
 
   /// A real window: 1130 pt tall, the list from 199 pt to 1087 pt (888 pt); mark 8 is 791 pt from the window's top.
-  /// `side` is the Side section's rows (nil while a page is dragged).
-  private func top(main: CGFloat, side: CGFloat?, listTop: CGFloat = 199, listHeight: CGFloat = 888,
-                   window: CGFloat = 1130) -> CGFloat {
-    SideSectionPlacement.top(mainHeight: main, sideHeight: side, listTop: listTop, listHeight: listHeight, windowHeight: window)
+  /// `side` is the Side section's rows (`dragSide` while a page is dragged and it shows its drop area).
+  private func top(main: CGFloat, side: CGFloat, dragging: Bool = false, listTop: CGFloat = 199,
+                   listHeight: CGFloat = 888, window: CGFloat = 1130) -> CGFloat {
+    SideSectionPlacement.top(mainHeight: main, sideHeight: side, dragging: dragging, listTop: listTop,
+                             listHeight: listHeight, windowHeight: window)
   }
 
   /// The Side section's rows with `pages` side pages: its header, the pages and its New Side Page row.
   private func side(_ pages: Int) -> CGFloat { 34 + CGFloat(pages) * 40 + 40 }
+
+  /// An empty Side section's rows while a page is dragged: its header and its drop area as tall as its text needs (two
+  /// lines, 78 pt, the height of Main's).
+  private let dragSide: CGFloat = 34 + 78
+
+  private func grows(main: CGFloat, side: CGFloat, listHeight: CGFloat = 888) -> Bool {
+    SideSectionPlacement.dropAreaGrows(mainHeight: main, sideHeight: side, listHeight: listHeight)
+  }
 
   /// Mark 8 in that window, from the list's top edge.
   private let mark: CGFloat = 1130 * 0.7 - 199
@@ -65,9 +74,32 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertEqual(top(main: mark - 1, side: side(40)), mark - 1, "Main just above the mark: still under Main")
   }
 
-  func testWhileDraggingTheSideSectionTakesTheRoomUpToTheMark() {
-    XCTAssertEqual(top(main: 30_000, side: nil), mark, "its drop area fills the room under the mark")
-    XCTAssertEqual(top(main: mark - 1, side: nil), mark - 1, "under a short Main: right under it, as before")
+  /// An empty Side section under a short Main while a page is dragged: right under Main, its drop area the size of
+  /// Main's, not down to the footer (2026-10-08).
+  func testWhileDraggingUnderAShortMainTheDropAreaIsTheSizeOfMains() {
+    XCTAssertEqual(top(main: 154, side: dragSide, dragging: true), 154, "right under Main")
+    XCTAssertFalse(grows(main: 154, side: dragSide), "its drop area as tall as its text needs")
+    XCTAssertEqual(top(main: 888 - dragSide, side: dragSide, dragging: true), 888 - dragSide,
+                   "Main down to where the Side section with its drop area just fits: still right under Main")
+    XCTAssertFalse(grows(main: 888 - dragSide, side: dragSide))
+  }
+
+  /// Once Main fills the list the drop area grows over Main's pages under it, up to the mark (only once the
+  /// main page list fills the visible area).
+  func testWhileDraggingUnderALongMainTheDropAreaGrowsToTheMark() {
+    XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true), mark, "its drop area fills the room under the mark")
+    XCTAssertTrue(grows(main: 30_000, side: dragSide))
+    XCTAssertEqual(top(main: 888 - dragSide + 1, side: dragSide, dragging: true), mark,
+                   "the Side section with its drop area one point too tall to fit under Main")
+    XCTAssertTrue(grows(main: 888 - dragSide + 1, side: dragSide))
+  }
+
+  /// A Side section with pages shows no drop area while a page is dragged: it sits as it does without a drag, and grows
+  /// with the slot where the page lands among its pages.
+  func testWhileDraggingASideSectionWithPagesSitsAsItsRows() {
+    XCTAssertEqual(top(main: 30_000, side: side(2)), 888 - 154, "on the bottom edge, as tall as its rows")
+    XCTAssertEqual(top(main: 30_000, side: side(3)), 888 - 194, "a slot among its pages: one row taller")
+    XCTAssertEqual(top(main: 154, side: side(3)), 154, "under a short Main: right under it")
   }
 
   func testTheMarkFollowsTheWindowsHeight() {
@@ -104,13 +136,11 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertEqual(top(main: 2000, side: side(10), listTop: 300, listHeight: 50, window: 400), 0)
   }
 
-  func testTheDropAreaFillsTheRestOfTheSideSection() {
+  func testAGrownDropAreaFillsTheRestOfTheSideSection() {
     // On the mark (296 pt to the footer), under the header: 262 pt.
-    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 73, sideHeight: 296, others: 34), 262)
-    // Right under a short Main: down to the footer.
-    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 73, sideHeight: 734.5, others: 34), 700)
-    // Side pages fill the section: never smaller than its text needs.
-    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 73, sideHeight: 296, others: 34 + 6 * 40), 73)
+    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 296.5, others: 34), 262)
+    // A short window with less room under the mark: never smaller than its text needs.
+    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 100, others: 34), 78)
   }
 
   // MARK: The Side section's rows
@@ -126,10 +156,10 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertEqual(rows(), ["header.main", "tab", "create.main", "header.side", "tab", "create.side"])
   }
 
-  func testWhileDraggingTheDropAreaComesAfterTheSidePages() {
+  func testWhileDraggingASideSectionWithPagesHasNoDropAreaAsMain() {
     let a = tab("a"); tab("b"); tab("s1", side: true); tab("s2", side: true)
     XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)),
-                   ["header.main", "tab", "tab", "create.main", "header.side", "tab", "tab", "empty.side"])
+                   ["header.main", "tab", "tab", "create.main", "header.side", "tab", "tab", "create.side"])
   }
 
   func testWhileDraggingAnEmptySideSectionIsItsHeaderAndDropArea() {

@@ -9,8 +9,9 @@ public struct SidebarRow: Identifiable, Equatable {
     case tab(BrowserTab, section: TabListSection)
     /// "New Page" / "New Side Page" button (also a drop target: append to the end). `nil` = empty workspace button.
     case createPage(TabListSection?)
-    /// "Drop a page here …" area shown while dragging or when a section is empty. The Side section's is its last row
-    /// during a drag, under any side pages, and fills the rest of the list (`SideSectionPlacement`).
+    /// "Drop a page here …" area shown while dragging or when a section is empty. An empty Side section's is the size of
+    /// Main's during a drag, and fills the rest of the list up to the mark once Main fills the list
+    /// (`SideSectionPlacement`).
     case emptyDropArea(TabListSection)
   }
 
@@ -121,13 +122,14 @@ public enum SidebarRowsBuilder {
     rows += primary.map { .init(kind: .tab($0, section: .main)) }
     if !primary.isEmpty { rows.append(.init(kind: .createPage(.main))) }
 
+    // The Side section as Main: while a page is dragged an empty Side section shows its drop area (growing over Main's
+    // pages up to the mark once Main fills the list, `SideSectionPlacement`), and one with pages shows where the page
+    // lands among them, its invisible New Side Page row the end of the section.
     if !secondary.isEmpty || dragging {
       rows.append(.init(kind: .header(.side)))
+      if secondary.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.side))) }
       rows += secondary.map { .init(kind: .tab($0, section: .side)) }
-      // While a page is dragged the drop area takes the rest of the Side section, under its pages (
-      // the drop area covers the whole bottom half); it's also where the invisible New
-      // Side Page row was, a drop target for the end of the section.
-      rows.append(.init(kind: dragging ? .emptyDropArea(.side) : .createPage(.side)))
+      if !secondary.isEmpty { rows.append(.init(kind: .createPage(.side))) }
     }
     return rows
   }
@@ -143,7 +145,8 @@ public enum SidebarRowsBuilder {
 /// the Main section, right under its last row as before. Once Main reaches the bottom of the list, the Side section
 /// sits on the list's bottom edge, as tall as its pages, and grows up as pages are added until it reaches 70 % of the
 /// window's height. Main scrolls above it, and past the mark the Side section scrolls on its own. While a page is
-/// dragged its drop area fills the rest of the list, up to the mark.
+/// dragged an empty Side section shows its drop area, the size of Main's, and only once Main fills the list does it
+/// grow over Main's pages up to the mark. A Side section with pages shows no drop area, as Main.
 public enum SideSectionPlacement {
   /// The highest the Side section grows under a long Main, as a fraction of the window's height from its top edge: the
   /// top of the eighth tenth (mark 8, 791 pt in a 1130 pt window).
@@ -156,22 +159,36 @@ public enum SideSectionPlacement {
   /// The Side section's top, from the list's top edge.
   /// - Parameters:
   ///   - mainHeight: the rows above the Side header (Main), laid out in full.
-  ///   - sideHeight: the Side section's rows, laid out in full; nil while a page is dragged (its drop area takes the
-  ///     room up to the mark).
+  ///   - sideHeight: the Side section's rows, laid out in full; with its drop area, the height its text needs.
+  ///   - dragging: a page is dragged and the Side section shows its drop area (it's empty). Once Main fills the list
+  ///     (`dropAreaGrows`), the drop area takes the room up to the mark.
   ///   - listTop: the list's top edge, from the window's top edge.
   ///   - listHeight: the list's height.
   ///   - windowHeight: the window's height.
-  public static func top(mainHeight: CGFloat, sideHeight: CGFloat?, listTop: CGFloat, listHeight: CGFloat,
-                         windowHeight: CGFloat) -> CGFloat {
+  public static func top(mainHeight: CGFloat, sideHeight: CGFloat, dragging: Bool = false, listTop: CGFloat,
+                         listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
     let mark = windowHeight * markFractionOfWindow - listTop
-    // As tall as its rows, on the list's bottom edge, and no taller than down from the mark.
-    let fitted = sideHeight.map { max(mark, listHeight - $0) } ?? mark
+    // As tall as its rows, on the list's bottom edge, and no taller than down from the mark; a growing drop area takes
+    // it up to the mark.
+    let grows = dragging && dropAreaGrows(mainHeight: mainHeight, sideHeight: sideHeight, listHeight: listHeight)
+    let fitted = grows ? mark : max(mark, listHeight - sideHeight)
     let top = min(mainHeight, max(fitted, min(mainHeight, minimumMainHeight)))
     return max(0, min(top, listHeight - minimumSideHeight))
   }
 
-  /// The height of the Side section's drop area during a drag: the rest of the section's room under its header and
-  /// pages (`others`), and never less than it needs for its text (`natural`).
+  /// Whether the empty Side section's drop area grows over Main's pages up to the mark during a drag: only once Main
+  /// fills the list, so the section with its drop area doesn't fit under Main's rows. In a shorter workspace the section
+  /// stays right under Main and its drop area is the height its text needs, like Main's.
+  /// - Parameters:
+  ///   - mainHeight: the rows above the Side header (Main), laid out in full.
+  ///   - sideHeight: the Side section's rows, with its drop area the height its text needs.
+  ///   - listHeight: the list's height.
+  public static func dropAreaGrows(mainHeight: CGFloat, sideHeight: CGFloat, listHeight: CGFloat) -> Bool {
+    mainHeight + sideHeight > listHeight
+  }
+
+  /// The height of a grown drop area (`dropAreaGrows`): the rest of the section's room under its header (`others`),
+  /// and never less than it needs for its text (`natural`).
   public static func dropAreaHeight(natural: CGFloat, sideHeight: CGFloat, others: CGFloat) -> CGFloat {
     max(natural, (sideHeight - others).rounded(.down))
   }

@@ -67,14 +67,33 @@ struct TabListDividerView: View {
   }
 }
 
+/// The dashed outline of a place a dragged page can go: a section's "Drop a page here" area and the placeholder where
+/// the page lands in the list. 2 pt rounded dashes all around in `color`, the page rows' corners; lit (the target):
+/// full colour and a 0.12 fill.
+struct PageDropOutline: View {
+  let color: Color
+  let isLit: Bool
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+    shape
+      .fill(color.opacity(isLit ? 0.12 : 0))
+      .overlay(shape.strokeBorder(color.opacity(isLit ? 1 : 0.5), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6])))
+  }
+}
+
 /// "Drop a page here …" (`TabList/EmptyTabsDropArea.swift`): body medium centred, colour section.highlighted(.mild),
-/// padding 18, bg section@0.1, r5, 4 pt stroke while a page hovers it, 5 pt top padding. It fills its row: the Side
-/// section's takes the rest of the list during a drag (2026-10-07), with the split screen's drop icon above the
-/// text once it's tall.
+/// padding 18, in a `PageDropOutline` lit while a page hovers it. 5 pt above and below it in its row: the list fades
+/// its last 5 pt, which took the outline's bottom edge under an empty Main. It fills its row: an empty Side section's
+/// is the size of Main's during a drag, and once Main fills the list it takes the rest of the list up to the mark
+/// (2026-10-07 and 2026-10-08), with the split screen's drop icon above the text once it's tall.
 struct EmptyTabsDropAreaView: View {
   let section: TabListSection
   let isTargeted: Bool
   @Environment(Palette.self) private var palette
+
+  /// The room above and below the outline in its row.
+  static let verticalInset: CGFloat = 5
 
   var body: some View {
     let color = sidebarSectionColor(section, palette: palette)
@@ -92,10 +111,8 @@ struct EmptyTabsDropAreaView: View {
       .padding(18)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
     }
-    .background(color.opacity(0.1))
-    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(color.opacity(isTargeted ? 1 : 0), lineWidth: 4))
-    .smoothCornerRadius(5)
-    .padding(.top, 5)
+    .background(PageDropOutline(color: color, isLit: isTargeted))
+    .padding(.vertical, Self.verticalInset)
     .onChange(of: isTargeted) { _, targeted in
       if targeted { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     }
