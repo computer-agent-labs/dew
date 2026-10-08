@@ -1,0 +1,99 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// Quick, the one inbox Q goes to: one workspace, kept when empty, never a new one for each Q.
+extension UISuites {
+  func addQuickWorkspaceTests(_ s: E2ESuite) {
+    s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let library = BrowserLibrary()
+      let workspace = Workspace(title: "Host race")
+      library.addToWorkspaces(workspace)
+      library.currentWorkspace = workspace
+      let actions = BrowserActions(library: library, preferences: app.preferences)
+      let runtime = TabRuntime(engine: MockBrowserEngine(), library: library, actions: actions, preferences: app.preferences, history: nil)
+      let old = BrowserTab(url: URL(string: "https://old.test/"))
+      let current = BrowserTab(url: URL(string: "https://current.test/"))
+      workspace.addToTabs(old)
+      workspace.addToTabs(current)
+      defer { runtime.unload(old); runtime.unload(current) }
+      let browser = try ctx.unwrap(runtime.ensureBrowser(for: current), "current browser")
+      let frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+      let view = BrowserContainerView(frame: frame)
+      let coordinator = BrowserHostView.Coordinator()
+      let oldHost = BrowserHostView(tab: old, runtime: runtime, contentFrame: frame, cornerRadius: 0)
+      let currentHost = BrowserHostView(tab: current, runtime: runtime, contentFrame: frame, cornerRadius: 0)
+
+      // The container is reused for B before A's deferred browser creation runs.
+      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      currentHost.updateBrowser(in: view, coordinator: coordinator)
+      await ctx.sleep(0.05)
+      ctx.expect(runtime.browser(for: old) == nil, "superseded request never creates its browser")
+      ctx.expect(view.subviews.first === browser.view, "the newer page stays in the pane")
+
+      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      BrowserHostView.dismantleNSView(view, coordinator: coordinator)
+      await ctx.sleep(0.05)
+      ctx.expect(runtime.browser(for: old) == nil && view.subviews.isEmpty, "dismantle invalidates queued creation")
+
+      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      old.liveState.pendingDeletion = true
+      await ctx.sleep(0.05)
+      ctx.expect(runtime.browser(for: old) == nil && view.subviews.isEmpty, "Done invalidates queued creation")
+
+      old.liveState.pendingDeletion = false
+      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      old.liveState.miniWindowID = UUID()
+      await ctx.sleep(0.05)
+      ctx.expect(runtime.browser(for: old) == nil && view.subviews.isEmpty, "a popped-out page is not created by the main pane")
+
+      old.liveState.miniWindowID = nil
+      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      await ctx.sleep(0.05)
+      let created = try ctx.unwrap(runtime.browser(for: old), "browser from the current request")
+      ctx.expect(created.view === view.subviews.first, "the current request still creates and hosts its page")
+      BrowserHostView.dismantleNSView(view, coordinator: coordinator)
+    }
+
+    s.test("Quick: marking its last page done leaves Quick empty, and the previous page comes back whole", timeout: 90,
+           requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let shared = try ctx.unwrap(app.library.workspaces.first(where: \.isSharedWithMe), "Shared with me workspace")
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      let home = try ctx.unwrap(app.actions.createTab(in: shared, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "return page")
+      let homeID = home.id.uuidString
+      _ = try await ctx.readyBrowser(d, w, homeID)
+      for iteration in 0..<5 {
+        await E2EInput.press("q", in: w)
+        try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick }
+        try await ctx.waitUntil("Q opens the command bar", timeout: 3) { commands.e2eIsCommandBarOpen }
+        await E2EInput.type(try ctx.fixture("/nav/b.html").absoluteString, in: w)
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("the page opens in Quick", timeout: 5) { quick.primaryTab?.isNewPage == false }
+        let page = try ctx.unwrap(quick.primaryTab, "page in Quick")
+        let browser = try await ctx.readyBrowser(d, w, page.id.uuidString)
+        ctx.expect(browser.view.window === w, "the page is on screen")
+        await E2EInput.press("d", in: w)
+        try await ctx.waitUntil("its last page closes and Quick stays, empty", timeout: 5) {
+          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === quick
+        }
+        ctx.expect(app.library.workspaces.contains(quick), "Quick isn't deleted when emptied")
+        await ctx.sleep(0.3)
+        ctx.expect(app.runtime.browser(for: page) == nil, "closed page stays unloaded")
+        ctx.expect(browser.view.window == nil, "closed browser stays detached")
+        app.actions.goToWorkspace(shared)
+        try await ctx.waitUntil("the previous page is displayed again", timeout: 5) {
+          app.displayedPrimaryTab === home && ctx.isDisplayed(d, w, homeID)
+        }
+        let restored = try ctx.unwrap(d.e2eBrowser(tabID: homeID), "restored browser")
+        ctx.expect(restored.view.superview?.subviews.count == 1, "only the restored browser occupies its pane")
+        try await ctx.waitForJS(restored, "location.pathname === '/nav/a.html'", timeout: 5)
+        ctx.capture(w, "quick-done-restored-\(iteration)")
+      }
+      ctx.checkTree(d, "after emptying Quick")
+    }
+  }
+}

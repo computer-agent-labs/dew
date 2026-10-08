@@ -142,6 +142,8 @@ public final class TabRuntime {
   /// Returns the tab's browser, creating it (and loading the tab URL) if needed. New Pages have no browser.
   @discardableResult
   public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false) -> (any BrowserHandle)? {
+    // A pane can still reference the page during its display debounce after Done. It must not reload that page.
+    guard !tab.liveState.pendingDeletion else { return nil }
     if let b = browsers[tab.id] { return b }
     guard let url = tab.url, !tab.isNewPage else { return nil }
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),

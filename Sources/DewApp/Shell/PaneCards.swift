@@ -285,15 +285,27 @@ struct BrowserHostView: NSViewRepresentable {
   /// host even when nothing else about the page changed.
   var browserGeneration = 0
 
+  final class Coordinator {
+    var updateGeneration = 0
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
   func makeNSView(context: Context) -> BrowserContainerView {
     BrowserContainerView()
   }
 
   func updateNSView(_ view: BrowserContainerView, context: Context) {
+    updateBrowser(in: view, coordinator: context.coordinator)
+  }
+
+  func updateBrowser(in view: BrowserContainerView, coordinator: Coordinator) {
+    coordinator.updateGeneration &+= 1
+    let generation = coordinator.updateGeneration
     view.layer?.cornerRadius = cornerRadius
     // Ownership: a popped-out page belongs to its mini-window's host, otherwise to the main pane. The other host
     // releases it (never re-claims), whichever of the two SwiftUI updates first.
-    guard (tab.liveState.miniWindowID != nil) == isMiniWindow else {
+    guard !tab.liveState.pendingDeletion, (tab.liveState.miniWindowID != nil) == isMiniWindow else {
       view.show(nil, frame: contentFrame)
       return
     }
@@ -304,16 +316,20 @@ struct BrowserHostView: NSViewRepresentable {
       view.show(nil, frame: contentFrame)
       let runtime = self.runtime, tab = self.tab, frame = contentFrame, containerSize = self.containerSize
       let isMiniWindow = self.isMiniWindow
-      DispatchQueue.main.async {
+      DispatchQueue.main.async { [weak view] in
         MainActor.assumeIsolated {
-          guard let b = runtime.ensureBrowser(for: tab), (tab.liveState.miniWindowID != nil) == isMiniWindow else { return }
+          // A later update (or dismantle) owns the container now. Check before creating or attaching any browser.
+          guard let view, coordinator.updateGeneration == generation,
+                !tab.liveState.pendingDeletion, (tab.liveState.miniWindowID != nil) == isMiniWindow,
+                let b = runtime.ensureBrowser(for: tab) else { return }
           view.show(b.view, frame: frame, containerSize: containerSize)
         }
       }
     }
   }
 
-  static func dismantleNSView(_ view: BrowserContainerView, coordinator: ()) {
+  static func dismantleNSView(_ view: BrowserContainerView, coordinator: Coordinator) {
+    coordinator.updateGeneration &+= 1
     view.hideAll()
   }
 

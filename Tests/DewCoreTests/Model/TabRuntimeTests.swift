@@ -95,6 +95,15 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(tab.liveState.hasBrowser)
   }
 
+  func testClosedPageCannotRecreateItsBrowserBeforeThePaneUpdates() {
+    let tab = openTab("https://closed.test/")
+    tab.liveState.pendingDeletion = true
+    runtime.unload(tab)
+    XCTAssertNil(runtime.ensureBrowser(for: tab), "a stale pane must not resurrect a page marked done")
+    XCTAssertFalse(tab.liveState.hasBrowser)
+    XCTAssertEqual(runtime.loadedTabCount, 0)
+  }
+
   func testTargetBlankOpensForegroundChildTabKeepingTheBrowser() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
