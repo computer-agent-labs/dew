@@ -544,6 +544,8 @@ struct PendingPopup {
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
   BOOL _topSampleInFlight;
+  NSUInteger _topColorSampleCount;
+  NSUInteger _pageColorReportCount;
   BOOL _topSampleScheduled;
   BOOL _topSamplePending;
   NSUInteger _documentGeneration;
@@ -2285,6 +2287,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (!args || args->GetSize() < 2 || (frame && !frame->IsMain())) {
       return;
     }
+    ++_pageColorReportCount;
     NSColor* theme = ParseCSSColor(ToNS(args->GetString(0)));
     NSColor* bg = ParseCSSColor(ToNS(args->GetString(1)));
     if (args->GetSize() > 2) {
@@ -2370,8 +2373,9 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
   _topSampleScheduled = YES;
   const NSUInteger generation = _documentGeneration;
-  // Coalesce appearance changes and limit full-surface captures to two per second per visible page.
-  delay = MAX(delay, 0.5 - (NSDate.timeIntervalSinceReferenceDate - _lastTopSampleTime));
+  // Full-surface PNG encoding runs on Chromium's UI thread. Bound continuous changes to one capture per second;
+  // an isolated change still uses the caller's short settling delay when no recent sample needs spacing.
+  delay = MAX(delay, 1.0 - (NSDate.timeIntervalSinceReferenceDate - _lastTopSampleTime));
   __weak DewBrowser* weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
@@ -2396,6 +2400,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     return;
   }
   _topSampleInFlight = YES;  // one screenshot at a time per browser
+  ++_topColorSampleCount;
   _lastTopSampleTime = NSDate.timeIntervalSinceReferenceDate;
   const NSUInteger generation = _documentGeneration;
   NSString* params = [NSString stringWithFormat:@"{\"format\":\"png\",\"optimizeForSpeed\":true,\"fromSurface\":%@}",
@@ -3372,6 +3377,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
   d[@"reattachCount"] = @(_reattachCount);
+  d[@"topColorSampleCount"] = @(_topColorSampleCount);
+  d[@"pageColorReportCount"] = @(_pageColorReportCount);
   d[@"reparentMs"] = @(_reparentedAtMs > 0 ? _reparentedAtMs - _createdAtMs : -1);
   d[@"ghostVisible"] = @(_ghostVisible);
   d[@"ghostWindowVisible"] = @(_ghostNSWindow.isVisible);
