@@ -47,6 +47,33 @@ extension UISuites {
       try await ctx.waitUntil("⋯ and ✓ go away with the hover", timeout: 2) { control("options") == nil && control("done") == nil }
     }
 
+    s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let ids = try await ctx.workspace(d, "Lock hit area", tree: [("a", []), ("b", [])])
+      let id = try ctx.unwrap(ids["b"], "row b")
+      let activeID = d.e2eActiveTabID()
+      try await ctx.env.ensureForeground(w)
+      @MainActor func buttonFrame() -> NSRect? { E2EViewFrames.frame("tabRow.lock.\(id)", in: w) }
+      for (edge, x, y) in [("left", 0.05, 0.5), ("right", 0.95, 0.5), ("top", 0.5, 0.95), ("bottom", 0.5, 0.05)] {
+        // Locking moves the row and removes its Done button; reacquire its geometry for each click.
+        for locked in [true, false] {
+          let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
+          await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+          try await ctx.waitUntil("lock button visible", timeout: 2) { buttonFrame() != nil }
+          await ctx.sleep(0.4)   // wait for the hover / row movement animations
+          let frame = try ctx.unwrap(buttonFrame(), "lock button frame")
+          let point = NSPoint(x: frame.minX + frame.width * x, y: frame.minY + frame.height * y)
+          await E2EInput.hover(to: point, in: w)
+          await ctx.sleep(0.35)   // the icon's hover flip must not shrink the target
+          await E2EInput.click(at: point, in: w)
+          try await ctx.waitUntil("\(edge) edge sets locked=\(locked)", timeout: 2) { ctx.tab(d, id)?.isLocked == locked }
+          ctx.expectEqual(d.e2eActiveTabID(), activeID, "the lock click does not select the page row")
+        }
+      }
+      ctx.capture(w, "lock-button-edges")
+      ctx.checkTree(d, "after toggling the lock at every edge")
+    }
+
     // Found: a rename opened with the page title already filled in (and selected). A rename starts from the page's
     // custom title — empty when it has none, the title showing as the placeholder. The context-menu path never reset
     // the field, and recycled table cells kept the previous page's text.

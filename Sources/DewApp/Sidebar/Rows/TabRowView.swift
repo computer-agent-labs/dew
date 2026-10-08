@@ -611,13 +611,12 @@ struct LockToggle: View {
       .offset(x: looksClosed ? 0 : 1.5)
       .padding(.leading, looksClosed ? 0 : 2)
       .rotation3DEffect(.degrees((looksClosed ? -180 : 0) - (isOn ? 0 : 180)), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-      .contentShape(Rectangle())
       .animationWrapper(.easeInOut(duration: 0.3), value: isOn)
       .animationWrapper(.easeInOut(duration: isOn ? 0.1 : 0.3), value: hovered)
+      .tabActionStyle(.icon, hovering: $hovered)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .tabActionStyle(.icon)
-    .onHover { hovered = $0 }
     .help(tab.locked ? "Unlock page" : "Lock page")
     .accessibilityIdentifier("tabRow.lock")
   }
