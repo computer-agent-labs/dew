@@ -57,6 +57,7 @@ final class AppState {
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
   @ObservationIgnored private var lastWorkspaceID: UUID?
+  @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
 
   // Window state
   var isFullScreen = false
@@ -124,6 +125,12 @@ final class AppState {
       FaviconLoader.shared.store(image, for: url)
     }
     engine.setUserScripts(PageScripts.all)
+    // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
+    appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+      Task { @MainActor [weak self] in
+        self?.palette.updateSystemAppearance(NSApp.effectiveAppearance)
+      }
+    }
   }
 
   /// First launch: seed a workspace; then restore the active pages and start autosave.
@@ -273,6 +280,7 @@ final class AppState {
   }
 
   func updatePalette() {
+    enginePreferences.applyColorScheme()
     palette.setting = preferences.colorScheme
     palette.includeFaviconColor = paletteIncludesFaviconColor
     // Only on a change: every sidebar row reads it, and this runs at every page switch.

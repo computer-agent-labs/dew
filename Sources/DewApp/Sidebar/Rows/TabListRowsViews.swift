@@ -170,6 +170,7 @@ struct CreatePageButtonView: View {
 /// multi-drags, morphing into a mini-window mock outside the window. Drawing and geometry: DewCore `TabDragPreview`
 /// / `TabDragPreviewLayout`; this view feeds it the session and animates the stack in one run loop after appearing.
 struct TabDragPreviewView: View {
+  @Environment(\.colorScheme) private var colorScheme
   let session: TabDragSession
   let width: CGFloat
   @Environment(Palette.self) private var palette
@@ -181,7 +182,7 @@ struct TabDragPreviewView: View {
                    isOutsideWindow: session.isOutsideWindow, showsStack: showStack) { size in
       TabFaviconView(tab: tab, size: size)
     }
-    .environment(\.colorScheme, palette.preferredColorScheme ?? .light)
+    .environment(\.colorScheme, palette.preferredColorScheme ?? colorScheme)
     .onAppear { DispatchQueue.main.async { withAppAnimation(.interactiveSpring()) { showStack = true } } }
   }
 }

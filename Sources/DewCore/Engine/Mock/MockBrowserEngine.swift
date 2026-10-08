@@ -74,6 +74,8 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   /// Last values passed to the profile-wide settings (nil = never set).
   public private(set) var thirdPartyCookiesAllowed: Bool?
+  public private(set) var colorScheme: BrowserColorScheme?
+  public func setColorScheme(_ scheme: BrowserColorScheme) { colorScheme = scheme }
   public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
   public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }

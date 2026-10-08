@@ -72,6 +72,12 @@ typedef NS_ENUM(NSInteger, DewFileChooserMode) {
   DewFileChooserModeSave,
 };
 
+typedef NS_ENUM(NSInteger, DewColorScheme) {
+  DewColorSchemeSystem = 0,
+  DewColorSchemeLight,
+  DewColorSchemeDark,
+};
+
 typedef NS_ENUM(NSInteger, DewContentSetting) {
   DewContentSettingCamera = 0,
   DewContentSettingMicrophone,

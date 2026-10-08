@@ -119,6 +119,8 @@ NS_SWIFT_UI_ACTOR
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)
 /// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// Page appearance for every existing and future profile, including incognito.
+- (void)setColorScheme:(DewColorScheme)scheme;
 /// Default value of a content setting for every site in every non-incognito profile (per-site settings keep
 /// precedence); `DewContentSettingValueDefault` restores Chromium's own default.
 - (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value;

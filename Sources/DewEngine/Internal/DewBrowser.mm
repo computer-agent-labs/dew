@@ -544,6 +544,10 @@ struct PendingPopup {
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
   BOOL _topSampleInFlight;
+  BOOL _topSampleScheduled;
+  BOOL _topSamplePending;
+  NSUInteger _documentGeneration;
+  NSTimeInterval _lastTopSampleTime;
   NSInteger _fillCorrections;
   BOOL _foreignWindow;  // lives in a Chrome-created (adopted) window, not our own CefWindow
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
@@ -2072,6 +2076,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadStartMainFrame {
+  ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
+  _topSampleScheduled = NO;
+  _topSamplePending = NO;
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
   _contentMIMEType = nil;
@@ -2096,7 +2103,14 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   // The first frame of the new page may not be on the surface yet at 0.25 s: sample again once it has painted.
   // (A rendered-strip fallback, fromSurface:false, hit a CHECK in CefDevToolsController with DevTools open.)
   [self scheduleTopColorSample:0.25];
-  [self scheduleTopColorSample:1.2];
+  const NSUInteger generation = _documentGeneration;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_documentGeneration == generation) {
+      [s scheduleTopColorSample:0];
+    }
+  });
   if (_webContentsView.superview != _container || _compositorView.superview != _container) {
     [self tryReparent];
   }
@@ -2286,6 +2300,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (changed) {
       [self notify:DewStateFieldColors];
     }
+    [self scheduleTopColorSample:0.2];
   } else if (name == "dew.framedetached") {
     bool changed = _editableFrames.erase(frameId) > 0;
     if (_mediaFrames.erase(frameId)) {
@@ -2350,9 +2365,21 @@ static NSColor* ParseCSSColor(NSString* s) {
 // tab switch, and our content-fill "corrected" the RWHV frame mid-capture: the F18 "corrections"). The whole surface
 // is captured instead (fast PNG) and the strip is cropped and analysed off the main thread.
 - (void)scheduleTopColorSample:(double)delay {
+  if (_topSampleScheduled || _closed || !_active || !_ghostVisible) {
+    return;
+  }
+  _topSampleScheduled = YES;
+  const NSUInteger generation = _documentGeneration;
+  // Coalesce appearance changes and limit full-surface captures to two per second per visible page.
+  delay = MAX(delay, 0.5 - (NSDate.timeIntervalSinceReferenceDate - _lastTopSampleTime));
   __weak DewBrowser* weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    [weakSelf sampleTopColor];
+    DewBrowser* s = weakSelf;
+    if (!s || s->_documentGeneration != generation) {
+      return;
+    }
+    s->_topSampleScheduled = NO;
+    [s sampleTopColor];
   });
 }
 
@@ -2361,10 +2388,16 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
-  if (!_cefBrowser || !_active || !_ghostVisible || _closed || _topSampleInFlight) {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed) {
+    return;
+  }
+  if (_topSampleInFlight) {
+    _topSamplePending = YES;
     return;
   }
   _topSampleInFlight = YES;  // one screenshot at a time per browser
+  _lastTopSampleTime = NSDate.timeIntervalSinceReferenceDate;
+  const NSUInteger generation = _documentGeneration;
   NSString* params = [NSString stringWithFormat:@"{\"format\":\"png\",\"optimizeForSpeed\":true,\"fromSurface\":%@}",
                                                 fromSurface ? @"true" : @"false"];
   NSColorSpace* screenSpace = (_hostView.window.screen ?: NSScreen.mainScreen).colorSpace;
@@ -2374,10 +2407,10 @@ static NSColor* ParseCSSColor(NSString* s) {
                    paramsJSON:params
                    completion:^(NSString* json, NSString* error) {
                      DewBrowser* s = weakSelf;
-                     if (s) {
-                       s->_topSampleInFlight = NO;
-                     }
                      if (!s || !json) {
+                       if (s) {
+                         [s finishTopColorSample];
+                       }
                        return;
                      }
                      dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -2388,8 +2421,12 @@ static NSColor* ParseCSSColor(NSString* s) {
                                                                                  color:&c];
                        dispatch_async(dispatch_get_main_queue(), ^{
                          DewBrowser* s2 = weakSelf;
-                         if (!s2 || s2->_closed || (!c && decoded)) {
-                           return;  // surface not painted yet: keep the previous value; a later sample retries
+                         if (!s2) {
+                           return;
+                         }
+                         [s2 finishTopColorSample];
+                         if (s2->_closed || s2->_documentGeneration != generation || !decoded) {
+                           return;  // failed/unpainted/old document: keep the value; a later sample retries
                          }
                          if (![c isEqual:s2->_pageTopColor]) {
                            s2->_pageTopColor = c;
@@ -2400,8 +2437,16 @@ static NSColor* ParseCSSColor(NSString* s) {
                    }];
 }
 
+- (void)finishTopColorSample {
+  _topSampleInFlight = NO;
+  if (_topSamplePending) {
+    _topSamplePending = NO;
+    [self scheduleTopColorSample:0];
+  }
+}
+
 // Background queue: decodes a full-surface CDP screenshot and returns the dominant colour of its top 4 CSS pixels.
-// Returns NO if there was no image.
+// Returns NO for failed or unpainted captures. YES + nil colour is a painted, nonuniform strip: clear the old sample.
 + (BOOL)topStripColorFromScreenshotJSON:(NSString*)json
                              pageHeight:(CGFloat)pageHeight
                             screenSpace:(NSColorSpace*)screenSpace
@@ -2429,11 +2474,13 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
   NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:strip];
   CGImageRelease(strip);
-  *color = [DewBrowser dominantColorIn:rep screenSpace:screenSpace];
-  return YES;
+  BOOL painted = NO;
+  *color = [DewBrowser dominantColorIn:rep screenSpace:screenSpace painted:&painted];
+  return painted;
 }
 
-+ (NSColor*)dominantColorIn:(NSBitmapImageRep*)rep screenSpace:(NSColorSpace*)screenSpace {
++ (NSColor*)dominantColorIn:(NSBitmapImageRep*)rep screenSpace:(NSColorSpace*)screenSpace painted:(BOOL*)painted {
+  *painted = NO;
   if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
     return nil;
   }
@@ -2453,6 +2500,7 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
   std::map<uint32_t, int> hist;
   int total = 0;
+  int opaque = 0;
   for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
     for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
       NSUInteger p[4] = {0, 0, 0, 255};
@@ -2464,8 +2512,13 @@ static NSColor* ParseCSSColor(NSString* s) {
       // Quantise to 5-level tolerance like WebKit's "max difference 5".
       uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
       hist[key]++;
+      opaque++;
       total++;
     }
+  }
+  *painted = total > 0 && opaque >= total * 0.9;
+  if (!*painted) {
+    return nil;
   }
   uint32_t best = 0;
   int bestCount = 0;

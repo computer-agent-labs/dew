@@ -178,6 +178,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
 
+  func setColorScheme(_ scheme: BrowserColorScheme) {
+    switch scheme {
+    case .system: core.setColorScheme(.system)
+    case .light: core.setColorScheme(.light)
+    case .dark: core.setColorScheme(.dark)
+    }
+  }
+
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {
     DewEngineCore.setPictureInPictureCornerRadius(radius, continuous: continuous)
   }

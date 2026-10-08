@@ -762,11 +762,13 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 static NSNumber* g_thirdPartyCookiesAllowed = nil;
 static NSMutableDictionary<NSNumber*, NSNumber*>* g_defaultContentSettings = nil;  // cef_content_setting_types_t -> value
 static BOOL g_globalContextReady = NO;
+static cef_color_variant_t g_colorScheme = CEF_COLOR_VARIANT_SYSTEM;
 
 static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
   if (!context) {
     return;
   }
+  context->SetChromeColorScheme(g_colorScheme, 0);
   if (g_thirdPartyCookiesAllowed) {
     // Chrome's "Block third-party cookies" (CookieControlsMode: 0 = allow, 1 = block third-party).
     CefRefPtr<CefValue> value = CefValue::Create();
@@ -804,6 +806,15 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
+  [self applyProfileSettingsToLoadedProfiles];
+}
+
+- (void)setColorScheme:(DewColorScheme)scheme {
+  switch (scheme) {
+    case DewColorSchemeLight: g_colorScheme = CEF_COLOR_VARIANT_LIGHT; break;
+    case DewColorSchemeDark: g_colorScheme = CEF_COLOR_VARIANT_DARK; break;
+    default: g_colorScheme = CEF_COLOR_VARIANT_SYSTEM; break;
+  }
   [self applyProfileSettingsToLoadedProfiles];
 }
 
@@ -910,6 +921,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
       _initializedContextKeys = [NSMutableSet set];
     }
     [_initializedContextKeys addObject:readyKey];
+    ApplyProfileSettings(context, YES);
     dew::Log("unknown off-the-record context adopted as incognito %s", adopted.UTF8String);
     *profileID = adopted;
     return DewProfileKindIncognito;

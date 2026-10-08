@@ -1,6 +1,7 @@
 import Foundation
 
 /// Engine-wide settings that follow the user's preferences (applied at launch and whenever they change):
+/// - Appearance: Light/Dark override page appearance; System/Magic follow macOS in every profile.
 /// - Advanced › "Third-party cookies": Chrome's "Block third-party cookies" when off.
 /// - Websites › Default: the default permission of every site (Chrome gets it as the default content setting of every
 /// profile; site rows are per-origin settings on top).
@@ -10,6 +11,7 @@ public final class EnginePreferences {
   public let engine: any BrowserEngine
   public let preferences: Preferences
   private let defaultPreference: () -> PagePreference
+  private var appliedColorScheme: BrowserColorScheme?
 
   public init(engine: any BrowserEngine, preferences: Preferences, defaultPreference: @escaping () -> PagePreference) {
     self.engine = engine
@@ -18,8 +20,22 @@ public final class EnginePreferences {
   }
 
   public func applyAll() {
+    applyColorScheme()
     applyThirdPartyCookies()
     applyDefaultContentSettings()
+  }
+
+  /// Magic follows macOS for pages; only its native frame follows the sampled page colour.
+  public func applyColorScheme() {
+    let scheme: BrowserColorScheme
+    switch preferences.colorScheme {
+    case .light: scheme = .light
+    case .dark: scheme = .dark
+    case .system, .magic: scheme = .system
+    }
+    guard scheme != appliedColorScheme else { return }
+    engine.setColorScheme(scheme)
+    appliedColorScheme = scheme
   }
 
   public func applyThirdPartyCookies() {

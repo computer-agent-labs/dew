@@ -334,17 +334,34 @@ const char kColorObserver[] = R"JS((function (report) {
   const send = () => {
     timer = 0;
     const v = [theme(), bg(), document.contentType || ''];
-    const k = v.join('|');
+    // Header-only theme changes need a new native top-strip sample even when body/theme-color stay the same.
+    // Compare visible styles instead of sending every DOM mutation (feeds and clocks can change continuously).
+    const top = [];
+    for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+      let el = document.elementFromPoint(innerWidth * fraction, 1);
+      while (el) {
+        const s = getComputedStyle(el);
+        top.push(el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
+          s.color, s.opacity, s.borderTopColor, s.borderTopWidth, s.filter, s.transform);
+        el = el.parentElement;
+      }
+    }
+    const k = v.join('|') + '|' + top.join('|');
     if (k !== last) { last = k; report(v[0], v[1], v[2]); }
   };
-  const later = () => { if (!timer) timer = setTimeout(send, 100); };
+  const later = () => { if (!timer) timer = setTimeout(send, 250); };
   const start = () => {
     send();
     try {
       new MutationObserver(later).observe(document.documentElement,
-        { subtree: true, childList: true, attributes: true, attributeFilter: ['content', 'media', 'style', 'class'] });
+        // Sites also switch themes through custom attributes, e.g. data-theme / data-color-mode.
+        { subtree: true, childList: true, characterData: true, attributes: true });
     } catch (e) {}
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', later);
+    document.addEventListener('load', later, true);
+    document.addEventListener('transitionend', later, true);
+    document.addEventListener('animationend', later, true);
+    window.addEventListener('resize', later);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

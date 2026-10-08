@@ -134,6 +134,20 @@ final class PreferencesParityTests: XCTestCase {
 
   // MARK: Engine: third-party cookies, default site permissions, "Never" notifications
 
+  func testPageAppearanceFollowsTheAppSettingAndMagicFollowsSystem() {
+    let engine = MockBrowserEngine()
+    let prefs = Preferences(defaults: defaults)
+    let sync = EnginePreferences(engine: engine, preferences: prefs) { PagePreference.makeBaseDefault() }
+    sync.applyAll()
+    XCTAssertEqual(engine.colorScheme, .system, "Magic's native tint must not force the page's appearance")
+    for (setting, expected) in [(ColorSchemeSetting.light, BrowserColorScheme.light), (.dark, .dark),
+                                (.system, .system), (.light, .light), (.magic, .system)] {
+      prefs.colorScheme = setting
+      sync.applyColorScheme()
+      XCTAssertEqual(engine.colorScheme, expected, "\(setting)")
+    }
+  }
+
   func testThirdPartyCookiesFollowThePreference() {
     let engine = MockBrowserEngine()
     let prefs = Preferences(defaults: defaults)
