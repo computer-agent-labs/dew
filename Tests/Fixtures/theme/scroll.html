@@ -31,6 +31,37 @@ if (interval > 0) {
     if (tick % 5 === 0) { const extra = document.createElement('div'); extra.className = 'item'; extra.textContent = 'Loaded later'; feed.appendChild(extra); }
   }, interval);
 }
+// ?hover=1: the header turns blue under the pointer. ?img=1: an image at the very top of the header (its pixels can
+// change without a style change). ?app=1: the page scrolls in a full-window element (an app shell), not the viewport.
+if (F.params.get('hover')) {
+  const st = document.createElement('style'); st.textContent = '#header:hover{background:#0b2a6f !important}'; document.head.appendChild(st);
+}
+if (F.params.get('bodypseudo')) {
+  // The top painted by body's generated content (fixed over the page's top), repainted by a class on body.
+  const st = document.createElement('style');
+  st.textContent = '#header{background:transparent !important} body::before{content:"";position:fixed;left:0;right:0;top:0;height:64px;background:#111111;z-index:0;pointer-events:none} body.blue::before{background:#0b2a6f}';
+  document.head.appendChild(st);
+}
+if (F.params.get('pseudo')) {
+  // The header's colour painted by generated content; the class "blue" repaints it.
+  const st = document.createElement('style');
+  st.textContent = '#header{position:relative;background:transparent !important} #header::before{content:"";position:absolute;inset:0;background:#111111;z-index:-1} #header.blue::before{background:#0b2a6f} #header{z-index:0}';
+  document.head.appendChild(st);
+}
+if (F.params.get('img')) {
+  const img = new Image(); img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#111111"/></svg>');
+  img.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:8px';
+  document.getElementById('header').style.position = 'relative';
+  document.getElementById('header').appendChild(img);
+}
+if (F.params.get('app')) {
+  const st = document.createElement('style');
+  st.textContent = 'html,body{height:100%;overflow:hidden} #app{position:fixed;inset:0;overflow:auto}';
+  document.head.appendChild(st);
+  const app = document.createElement('div'); app.id = 'app';
+  app.appendChild(document.getElementById('header')); app.appendChild(feed);
+  document.body.appendChild(app);
+}
 // ?header=<hex> colours the header; ?start=<px> opens the page scrolled (like a restored scroll position).
 if (F.params.get('header')) document.getElementById('header').style.background = '#' + F.params.get('header');
 const start = Number(F.params.get('start') || 0);

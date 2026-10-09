@@ -218,7 +218,9 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
       msg->GetArgumentList()->SetString(3, str(3));
-      msg->GetArgumentList()->SetString(4, str(4));
+      for (size_t i = 4; i < 9; ++i) {
+        msg->GetArgumentList()->SetString(i, str(i));
+      }
       frame->SendProcessMessage(PID_BROWSER, msg);
     }
     return true;
@@ -307,12 +309,77 @@ const char kMediaObserver[] = R"JS((function (report) {
 
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
 // CSS px (left out of the top bar band's measurement; negative when it's on the left; fixed under a resize, so resizing
-// alone reports nothing), and whether the page is scrolled to its top ("1" / "0"): the page's top colour is
-// the top of the document (WebKit), so the engine samples only there.
+// alone reports nothing), and where the page's top stands. The page's top colour is the top of the document,
+// measured by the engine only once the page has settled there; this observer says when that is.
+// Report: [theme, background, MIME, gutter, at top "1"/"0", settled "1"/"0", top signature, reusable "1"/"0", kind].
+// kind "report": the state above, sent when it changes. kind "dirty": something at the page's top just changed (a
+// capture under way must not be used); a "report" follows within 250 ms.
 const char kColorObserver[] = R"JS((function (report) {
-  let ctx = null, last = null, timer = 0, atTop = true;
-  // The document scrolls in the viewport, or in a viewport-sized body (html overflow hidden). Cheap: run on every scroll.
-  const isAtTop = () => scrollY <= 0.5 && (!document.body || document.body.scrollTop <= 0.5);
+  let ctx = null, last = null, timer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
+  let forced = false;  // a "dirty" went out: the next report is sent even if nothing it carries changed
+  // Elements under the page's top edge (not html / body / page-sized wrappers): changes inside them change the top.
+  let contributors = [];
+  // Scrollers whose position moves the page's top: the document (viewport or a viewport-sized body) and inner
+  // scrollers covering the top of the viewport (app shells scrolling in a full-window element).
+  let scrollers = new WeakMap();
+  const owners = new Set();
+  // Spans the top of the viewport (not moved off it) over most of it, and scrolls.
+  const coversTop = el => {
+    const r = el.getBoundingClientRect();
+    return r.top <= 1 && r.bottom >= innerHeight * 0.8 && r.left <= 1 && r.right >= innerWidth * 0.8 &&
+      el.scrollHeight > el.clientHeight + 1;
+  };
+  // ...and holds what's under the top edge now.
+  const classify = el => {
+    const hit = document.elementFromPoint(innerWidth / 2, 1);
+    return coversTop(el) && !!hit && el.contains(hit);
+  };
+  // The page's layout may have changed: other scrollers are classified again on their next scroll; tracked ones keep
+  // their place (their offset is what says where the top is) unless they no longer move the page's top.
+  const revalidate = () => {
+    scrollers = new WeakMap();
+    // A tracked scroller stays while it is still in place, even under an overlay covering the top for a while.
+    for (const el of owners) {
+      if (!el.isConnected || !coversTop(el)) owners.delete(el);
+      else scrollers.set(el, true);
+    }
+    // And scrollers holding what's under the top edge now are found from there (one not scrolled since a reload, or
+    // back from under an overlay).
+    for (let el = document.elementFromPoint(innerWidth / 2, 1); el && el !== document.body && el !== document.documentElement;
+         el = el.parentElement) {
+      if (!owners.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY) &&
+          coversTop(el)) {
+        owners.add(el);
+        scrollers.set(el, true);
+      }
+    }
+  };
+  const covers = el => {
+    let c = scrollers.get(el);
+    if (c === undefined) {
+      c = classify(el);
+      scrollers.set(el, c);
+      if (c) owners.add(el);
+    }
+    return c;
+  };
+  const relevantScroll = t => t === document || t === document.documentElement || t === document.body ||
+    (t instanceof Element && covers(t));
+  // Within 2 CSS px of the scroll origin (a fling can rest at 1 px), for every scroller that moves the top.
+  const near = v => Math.abs(v) <= 2;
+  const isAtTop = () => {
+    if (!near(scrollY) || (document.body && !near(document.body.scrollTop))) return false;
+    for (const el of owners) {
+      if (!el.isConnected) { owners.delete(el); continue; }
+      if (!near(el.scrollTop)) return false;
+    }
+    return true;
+  };
+  const offsets = () => {
+    let o = scrollY + ',' + (document.body ? document.body.scrollTop : 0);
+    for (const el of owners) o += ',' + el.scrollTop;
+    return o;
+  };
   const norm = c => {
     if (!c) return '';
     ctx = ctx || document.createElement('canvas').getContext('2d');
@@ -358,49 +425,144 @@ const char kColorObserver[] = R"JS((function (report) {
     if (!g && overlayScrollbar()) g = 16;
     return getComputedStyle(root).direction === 'rtl' ? -g : g;
   };
+  const hash = str => {
+    let h = 5381;
+    for (let i = 0; i < str.length; i++) h = (h * 33) ^ str.charCodeAt(i);
+    return (h >>> 0).toString(16) + ':' + str.length;
+  };
   const send = () => {
     if (timer) { clearTimeout(timer); timer = 0; }
+    dirtySent = false;
+    revalidate();  // before deciding where the top is: a scroller that no longer moves it doesn't count
     atTop = isAtTop();
-    const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0'];
-    // Header-only theme changes need a new native top-strip sample even when body/theme-color stay the same.
-    // Compare visible styles instead of sending every DOM mutation (feeds and clocks can change continuously).
-    // Scrolled away from the top, what's under the top edge isn't the page's top: nothing to compare.
-    const top = [];
-    if (atTop) for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
-      let el = document.elementFromPoint(innerWidth * fraction, 1);
-      while (el) {
+    // What's under the page's top edge, compared instead of sending every DOM mutation (feeds and clocks can change all
+    // the time): only once settled at the top; scrolling or away, it isn't the page's top. Reusable: nothing there that
+    // can change its pixels without changing these styles (images, video, canvas, frames, SVG, animations, blending).
+    const top = [], found = [];
+    let reusable = true;
+    if (atTop && !scrolling) for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+      const hit = document.elementFromPoint(innerWidth * fraction, 1);
+      if (hit && hit.getAnimations && hit.getAnimations({ subtree: true }).length) reusable = false;
+      for (let el = hit; el; el = el.parentElement) {
         const s = getComputedStyle(el);
         top.push(el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
-          s.color, s.opacity, s.borderTopColor, s.borderTopWidth, s.filter, s.transform);
-        el = el.parentElement;
+          s.color, s.opacity, s.visibility, s.borderTopColor, s.borderTopWidth, s.filter, s.transform);
+        if (/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || /url\(/.test(s.backgroundImage) ||
+            (s.backdropFilter && s.backdropFilter !== 'none') || s.mixBlendMode !== 'normal') reusable = false;
+        // Any running animation on the way up (a page-sized wrapper's, body's) can repaint the top.
+        if (el !== hit && el.getAnimations && el.getAnimations().length) reusable = false;
+        // Generated content anywhere up the chain (a hero's, body's) can paint the top too: its paint is part of the
+        // signature, and anything there that isn't plain colour is unknown.
+        for (const pseudo of ['::before', '::after']) {
+          const p = getComputedStyle(el, pseudo);
+          if (p.content === 'none' || p.content === 'normal') continue;
+          top.push(pseudo, p.content, p.display, p.visibility, p.position, p.top, p.left, p.right, p.bottom, p.width, p.height,
+            p.marginTop, p.marginLeft, p.marginRight, p.marginBottom, p.translate, p.scale, p.rotate, p.transformOrigin,
+            p.perspective, p.zIndex, p.clipPath,
+            p.backgroundColor, p.backgroundImage, p.color, p.opacity, p.transform, p.filter, p.borderTopColor, p.borderTopWidth);
+          if (/url\(/.test(p.backgroundImage) || p.animationName !== 'none' || /url\(/.test(p.content)) reusable = false;
+        }
+        if (el !== document.documentElement && el !== document.body && el.getBoundingClientRect().height < innerHeight / 2) {
+          found.push(el);
+        }
       }
     }
-    const k = v.join('|') + '|' + top.join('|');
-    if (k !== last) { last = k; report(v[0], v[1], v[2], v[3], v[4]); }
+    contributors = found;
+    const sig = top.length ? hash(top.join('|')) : '';
+    const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0', scrolling ? '0' : '1', sig,
+      reusable ? '1' : '0'];
+    const k = v.join('|');
+    if (k !== last || forced) { last = k; forced = false; report(...v, 'report'); }
   };
   const later = () => { if (!timer) timer = setTimeout(send, 250); };
+  // Something at the page's top changed: tell the engine at once (coalesced until the next report), report within 250 ms.
+  const dirty = () => {
+    later();
+    if (dirtySent || !atTop || scrolling) return;
+    dirtySent = true;
+    forced = true;
+    report('', '', '', '', '', '', '', '', 'dirty');
+  };
+  // The innermost element under the page's top edge containing `t` (null: none).
+  const topOf = t => {
+    let best = null;
+    if (t) for (const el of contributors) if ((el === t || el.contains(t)) && (!best || best.contains(el))) best = el;
+    return best;
+  };
+  const inTop = t => topOf(t) !== null;
+  // A mutation that can restyle the page's top: inside the top's own elements, an attribute of html / body (theme
+  // classes, data-theme), or a stylesheet coming, going or changing. A title, scripts or nodes added further down the
+  // page (as pages do all the time while loading) are not.
+  const sheet = n => n.nodeName === 'STYLE' || (n.nodeName === 'LINK' && /stylesheet/i.test(n.rel || ''));
+  const relevantMutation = r => {
+    const t = r.target;
+    if (sheet(t) || (t.parentNode && sheet(t.parentNode))) return true;
+    if (r.type === 'childList') {
+      for (const n of r.addedNodes) {
+        if (sheet(n)) return true;
+        // A new first element of body or of an element holding the top (a header put in place).
+        if (n.nodeType === 1 && !n.previousElementSibling &&
+            (t === document.body || contributors.some(c => t.contains(c)))) return true;
+      }
+      for (const n of r.removedNodes) if (sheet(n)) return true;
+      // An element of the top taken out (replaced).
+      if (r.removedNodes.length && contributors.some(c => !c.isConnected)) return true;
+    }
+    if (t === document.documentElement || t === document.body) return r.type === 'attributes';
+    return inTop(t);
+  };
+  // Settled: no scroll of a top-moving scroller for 200 ms (or a scrollend), then two frames with the same offsets.
+  const settle = () => {
+    const o = offsets();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!scrolling) return;
+      if (performance.now() - lastScroll < 200 || offsets() !== o) { if (!settleTimer) settleTimer = setTimeout(check, 200); return; }
+      scrolling = false;
+      send();
+    }));
+  };
+  const check = () => {
+    settleTimer = 0;
+    const idle = performance.now() - lastScroll;
+    if (idle < 200) { settleTimer = setTimeout(check, 200 - idle); return; }
+    settle();
+  };
+  const onScroll = e => {
+    if (!relevantScroll(e.target)) return;
+    lastScroll = performance.now();
+    if (!scrolling) { scrolling = true; send(); }  // moving: reported at once (a capture under way is dropped)
+    else if (isAtTop() !== atTop) send();
+    if (!settleTimer) settleTimer = setTimeout(check, 200);
+  };
   const start = () => {
     send();
     try {
-      new MutationObserver(later).observe(document.documentElement,
+      new MutationObserver(records => {
+        later();
+        if (!dirtySent && atTop && !scrolling && records.some(relevantMutation)) dirty();
+      }).observe(document.documentElement,
         // Sites also switch themes through custom attributes, e.g. data-theme / data-color-mode.
         { subtree: true, childList: true, characterData: true, attributes: true });
     } catch (e) {}
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', later);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dirty);
     document.addEventListener('load', later, true);
-    document.addEventListener('transitionend', later, true);
-    document.addEventListener('animationend', later, true);
-    // Leaving or reaching the top is reported at once (a capture already under way must not be taken for the top);
-    // other scrolls only compare a boolean.
-    // Captured on the document: also a scrolling body's events, which don't reach the window.
-    document.addEventListener('scroll', () => { if (isAtTop() !== atTop) send(); }, { passive: true, capture: true });
+    const ended = e => { if (inTop(e.target)) dirty(); else later(); };
+    document.addEventListener('transitionend', ended, true);
+    document.addEventListener('animationend', ended, true);
+    // Hover and focus restyle the top without a mutation or a transition: only for the top's own elements.
+    // Only crossing into, out of or between the top's elements: moving within one restyles nothing new there.
+    const pointer = e => { if (atTop && !scrolling && topOf(e.target) !== topOf(e.relatedTarget)) dirty(); };
+    for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) document.addEventListener(type, pointer, true);
+    // Captured on the document: also a scrolling body's and inner scrollers' events, which don't reach the window.
+    document.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    document.addEventListener('scrollend', e => { if (scrolling && relevantScroll(e.target)) settle(); }, { capture: true });
     // Back / forward from the back-forward cache shows this page again without a load: report it afresh.
     window.addEventListener('pageshow', e => { if (e.persisted) { last = null; send(); } });
-    window.addEventListener('resize', later);
+    window.addEventListener('resize', () => { revalidate(); later(); });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
-  window.addEventListener('load', later, { once: true });
+  window.addEventListener('load', () => { revalidate(); later(); }, { once: true });
 }))JS";
 
 // Hosted extension action popup: the popup lives in its own (hidden) Chrome window, so "current window" would

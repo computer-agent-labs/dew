@@ -15,6 +15,7 @@
 #import <ImageIO/ImageIO.h>
 #include <cmath>
 #import "DewClient.h"
+#import "DewScrollInput.h"
 
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -30,6 +31,20 @@ static constexpr double kTopSampleWidthSettle = 0.5;
 // A finished capture is used only once the document has reported no scroll away from its top for this long after it:
 // the compositor can scroll the surface a little before the page's scroll event reaches the engine.
 static constexpr double kTopSampleScrollGrace = 0.12;
+// Native scroll input (wheel, trackpad gesture, momentum) must have been quiet this long: a fling into the page's top
+// rubber-bands for a moment after the page already reports offset 0, showing its background above it.
+static constexpr double kTopSampleInputSettle = 0.5;
+// A gesture or momentum whose end never arrived stops counting as active after this long.
+static constexpr double kTopSampleInputStale = 1.5;
+// An accepted measurement is reused (no capture on getting back to the top, showing the page again) for this long when
+// the page's top has nothing that can change its pixels without changing its styles; then it is verified once.
+static constexpr double kTopSampleReuseFor = 60;
+// A top that can (images, video, canvas, animations): verified this often while the page is shown at its top.
+static constexpr double kTopSampleDynamicRefresh = 5;
+
+static NSTimeInterval DewUptime() {
+  return NSProcessInfo.processInfo.systemUptime;
+}
 
 // MARK: - Ghost NSWindow runtime subclass
 
@@ -554,8 +569,6 @@ struct PendingPopup {
   BOOL _topSampleInFlight;
   NSUInteger _topColorSampleCount;
   NSUInteger _pageColorReportCount;
-  BOOL _topSampleScheduled;
-  BOOL _topSamplePending;
   NSUInteger _documentGeneration;
   NSTimeInterval _lastTopSampleTime;
   DewTopEdge* _topEdge;
@@ -568,7 +581,27 @@ struct PendingPopup {
   NSColor* _topEdgeSampleBackgroundColor;
   BOOL _pageScrolledFromTop;  // from the renderer: the page's top colour is sampled only at the top of the document
   BOOL _scrollStateKnown;     // the document has said whether it's at its top (nothing is sampled before)
-  NSUInteger _scrollGeneration;  // bumped when the document leaves or reaches its top: a capture spanning it is stale
+  BOOL _pageScrollSettled;    // the renderer: no scroll of a top-moving scroller lately (and two stable frames)
+  BOOL _topDirty;             // the renderer: something at the page's top changed; its new signature is on the way
+  NSTimeInterval _topDirtyAt;
+  NSTimeInterval _lastDirtyAt, _topChurnSince;  // changes at the top arriving without a pause since then
+  NSUInteger _churnEndCheck;
+  // Bumped by anything that makes a capture under way stale: scrolling, reaching or leaving the top, the top changing,
+  // a resize or zoom. Checked at a capture's completion and again after the grace.
+  NSUInteger _activityGeneration;
+  BOOL _topSampleWanted;             // a measurement is due; kept through deferrals and discarded captures
+  NSTimeInterval _topSampleNotBefore;  // uptime: a requester's own delay (a first paint, a page shown again)
+  NSUInteger _topSamplePump;         // the one pending readiness deadline
+  NSUInteger _topSampleFailures;     // failed / unpainted captures in a row (bounded retries)
+  NSString* _topSignature;           // the renderer's latest signature of what's under the page's top edge
+  BOOL _topReusable;
+  NSString* _acceptedSignature;      // the signature at the start of the last accepted capture, with its look
+  BOOL _acceptedReusable;
+  NSTimeInterval _acceptedAt;
+  CGFloat _acceptedBacking;
+  double _acceptedGutter;
+  NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
+  NSUInteger _topSampleReuses, _topSampleInputDeferrals;
   BOOL _topEdgeSampled;
   CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
   double _topEdgeZoom;     // and zoom level
@@ -1330,7 +1363,8 @@ struct PendingPopup {
 // laid out in pixels, a responsive header): measure it once more after the change has settled. Nothing is captured
 // while it keeps changing (`scheduleTopColorSample:` defers captures until it settles).
 - (void)topEdgeLayoutChanged {
-  _lastWidthChangeTime = NSDate.timeIntervalSinceReferenceDate;
+  _lastWidthChangeTime = DewUptime();
+  ++_activityGeneration;
   _topSampleGeometryRetries = 0;
   if (!_topEdgeSampled) {
     return;  // the document's own samples are still to come
@@ -1370,7 +1404,12 @@ struct PendingPopup {
   }
   [self updateGhostVisibility];
   if (visible) {
-    [self scheduleTopColorSample:0.35];
+    // Shown again: measured once it has painted, unless the accepted measurement still stands (or one is due anyway).
+    if (_topSampleWanted || ![self acceptedMeasurementStands]) {
+      [self requestTopSample:0.35];
+    } else {
+      ++_topSampleReuses;
+    }
   }
 }
 
@@ -2181,15 +2220,24 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)onLoadStartMainFrame:(NSURL*)documentURL {
   ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
-  _topSampleScheduled = NO;
-  _topSamplePending = NO;
+  ++_topSamplePump;  // a pending deadline belongs to the previous document
+  ++_topSampleRefresh;
+  _topSampleWanted = NO;
+  _topSampleNotBefore = 0;
+  _topSampleFailures = 0;
+  _topDirty = NO;
+  _lastDirtyAt = 0;
+  ++_churnEndCheck;
+  _pageScrollSettled = YES;
+  _topSignature = nil;
+  _acceptedSignature = nil;
   _documentURL = documentURL;
   _topEdgePageURL = nil;
   _topSampleGeometryRetries = 0;
   // Unknown until the new document reports it (it may open scrolled: a restored position, an anchor).
   _pageScrolledFromTop = NO;
   _scrollStateKnown = NO;
-  ++_scrollGeneration;
+  ++_activityGeneration;
   // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
   _scrollbarGutter = 0;
   if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled) {
@@ -2403,6 +2451,37 @@ static NSColor* ParseCSSColor(NSString* s) {
       return;
     }
     ++_pageColorReportCount;
+    if (args->GetSize() > 8 && args->GetString(8).ToString() == "dirty") {
+      const NSTimeInterval now = DewUptime();
+      if (now - _lastDirtyAt > 1.0) {
+        _topChurnSince = now;
+      }
+      _lastDirtyAt = now;
+      if ([self topChurning]) {
+        // Changing all the time: sampled at the capture limit as it goes (see topChurning), and verified once it stops.
+        const NSUInteger check = ++_churnEndCheck;
+        const NSUInteger document = _documentGeneration;
+        __weak DewBrowser* weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          DewBrowser* s = weakSelf;
+          if (s && s->_churnEndCheck == check && s->_documentGeneration == document && ![s topChurning]) {
+            [s requestTopSample:0];
+          }
+        });
+        return;
+      }
+      // Something at the page's top just changed: a capture under way is stale, and none is taken until the new
+      // signature arrives (within 250 ms) and says whether one is needed.
+      ++_activityGeneration;
+      _topDirty = YES;
+      _topDirtyAt = now;
+      // Its report is due within 250 ms; should it never come, the flag lapses (see topSamplingAllowed).
+      __weak DewBrowser* weakSelf = self;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf pumpTopSample];
+      });
+      return;
+    }
     NSColor* theme = ParseCSSColor(ToNS(args->GetString(0)));
     NSColor* bg = ParseCSSColor(ToNS(args->GetString(1)));
     if (args->GetSize() > 2) {
@@ -2417,21 +2496,46 @@ static NSColor* ParseCSSColor(NSString* s) {
       _scrollbarGutter = std::isfinite(gutter) ? MAX(-200.0, MIN(200.0, gutter)) : 0;
     }
     BOOL changed = ![theme isEqual:_themeColor] || ![bg isEqual:_pageBackgroundColor];
+    BOOL wanted = NO;
     if (args->GetSize() > 4) {
       const BOOL scrolled = args->GetString(4).ToString() == "0";
-      if (!_scrollStateKnown || scrolled != _pageScrolledFromTop) {
-        ++_scrollGeneration;
+      const BOOL settled = args->GetSize() <= 5 || args->GetString(5).ToString() != "0";
+      NSString* signature = args->GetSize() > 6 ? ToNS(args->GetString(6)) : @"";
+      const BOOL reusable = args->GetSize() > 7 && args->GetString(7).ToString() == "1";
+      if (!_scrollStateKnown || scrolled != _pageScrolledFromTop || settled != _pageScrollSettled ||
+          (signature.length && ![signature isEqualToString:_topSignature ?: @""] && ![self topChurning])) {
+        ++_activityGeneration;  // moved, or the top changed: a capture under way is stale
       }
       changed |= scrolled != _pageScrolledFromTop;
       _pageScrolledFromTop = scrolled;
+      _pageScrollSettled = settled;
       _scrollStateKnown = YES;
+      _topDirty = NO;
+      if (signature.length) {
+        _topSignature = signature;
+        _topReusable = reusable;
+      }
+      // Settled at the top: measure, unless the accepted measurement still stands for what's there now.
+      if (!scrolled && settled && signature.length > 0) {
+        // Changing all the time: measured as it goes, whatever the last report happened to see.
+        wanted = [self topChurning] || ![self acceptedMeasurementStands];
+        if (!wanted) {
+          ++_topSampleReuses;  // back at the top, nothing changed there: the shown look stands, no capture
+        }
+      }
+    } else {
+      wanted = YES;
     }
     _themeColor = theme;
     _pageBackgroundColor = bg;
     if (changed) {
       [self notify:DewStateFieldColors];
     }
-    [self scheduleTopColorSample:0.2];
+    if (wanted) {
+      [self requestTopSample:0.2];
+    } else {
+      [self pumpTopSample];
+    }
   } else if (name == "dew.framedetached") {
     bool changed = _editableFrames.erase(frameId) > 0;
     if (_mediaFrames.erase(frameId)) {
@@ -2495,38 +2599,102 @@ static NSColor* ParseCSSColor(NSString* s) {
 // (RenderWidgetHostView::SetSize — the page saw a W/2 × 2 viewport, relaid out and flickered on every page open and
 // tab switch, and our content-fill "corrected" the RWHV frame mid-capture: the F18 "corrections"). The whole surface
 // is captured instead (fast PNG) and the strip is cropped and analysed off the main thread.
-// The page's top colour is the top of the document (as in WebKit): sampled only while the page is at its top,
-// so scrolling never changes it, and once more on getting back there.
+// The page's top colour is the top of the document, measured only once the page has settled
+// there: at its top, its scrolling done (the renderer), no wheel / trackpad / momentum input in its window for a moment
+// (a fling into the top rubber-bands while the page already reports offset 0), its width and zoom settled, and nothing at
+// the top mid-change. A due measurement (`_topSampleWanted`) waits for all of that, through discarded captures too.
+// Scroll input reaching the page: its host window's and, before or around reparenting, Chromium's own (ghost) window's.
+- (DewScrollInputState)scrollInput {
+  DewScrollInputState host = DewScrollInputForWindow(_hostView.window);
+  if (!_ghostNSWindow || _ghostNSWindow == _hostView.window) {
+    return host;
+  }
+  const DewScrollInputState ghost = DewScrollInputForWindow(_ghostNSWindow);
+  host.lastInput = MAX(host.lastInput, ghost.lastInput);
+  host.gestureActive = host.gestureActive || ghost.gestureActive;
+  host.momentumActive = host.momentumActive || ghost.momentumActive;
+  host.generation += ghost.generation;
+  return host;
+}
+
 - (BOOL)topSamplingAllowed {
-  return _scrollStateKnown && !_pageScrolledFromTop;
+  return _scrollStateKnown && !_pageScrolledFromTop && _pageScrollSettled &&
+         (!_topDirty || DewUptime() - _topDirtyAt > 1.0 || [self topChurning]);
+}
+
+// The page's top has been changing without a pause for over a second (an animated header, a ticker): waiting for it to
+// be still would never end, so changes there neither hold nor void captures; it is measured at the capture limit (once a
+// second) as it goes, each capture a moment old at most. Isolated changes keep the immediate invalidation.
+- (BOOL)topChurning {
+  const NSTimeInterval now = DewUptime();
+  return _lastDirtyAt > 0 && now - _lastDirtyAt < 1.0 && now - _topChurnSince >= 1.0;
+}
+
+// The accepted measurement still stands for the page as it is: same signature of what's under its top edge, nothing
+// there that can change pixels without changing styles (then and now), same width and zoom, and recent enough.
+- (BOOL)acceptedMeasurementStands {
+  return _topEdgeSampled && _acceptedSignature && [_acceptedSignature isEqualToString:_topSignature ?: @""] &&
+         _acceptedReusable && _topReusable && DewUptime() - _acceptedAt < kTopSampleReuseFor &&
+         fabs(_hostView.bounds.size.width - _topEdgeWidth) < 0.5 && fabs(_zoomLevel - _topEdgeZoom) <= 0.0001 &&
+         (_hostView.window.backingScaleFactor ?: 1) == _acceptedBacking && _scrollbarGutter == _acceptedGutter;
+}
+
+// Asks for a measurement no earlier than `delay` from now (a first frame to paint, a page just shown).
+- (void)requestTopSample:(double)delay {
+  _topSampleWanted = YES;
+  _topSampleNotBefore = MAX(_topSampleNotBefore, DewUptime() + delay);
+  [self pumpTopSample];
 }
 
 - (void)scheduleTopColorSample:(double)delay {
-  if (_topSampleScheduled || _closed || !_active || !_ghostVisible || ![self topSamplingAllowed]) {
+  [self requestTopSample:delay];
+}
+
+// Takes the due measurement if everything allows it now; otherwise arms the one deadline at which the time-based
+// conditions clear (scrolling, the top's state and the page being shown re-run this when they change).
+- (void)pumpTopSample {
+  if (!_topSampleWanted || _closed || !_active || !_ghostVisible || _topSampleInFlight || ![self topSamplingAllowed]) {
     return;
   }
-  _topSampleScheduled = YES;
-  const NSUInteger generation = _documentGeneration;
-  // Full-surface PNG encoding runs on Chromium's UI thread. Bound continuous changes to one capture per second;
-  // an isolated change still uses the caller's short settling delay when no recent sample needs spacing.
-  delay = MAX(delay, 1.0 - (NSDate.timeIntervalSinceReferenceDate - _lastTopSampleTime));
+  const NSTimeInterval now = DewUptime();
+  NSTimeInterval readyAt = MAX(_topSampleNotBefore, _lastTopSampleTime + 1.0);  // one full-surface capture a second
+  readyAt = MAX(readyAt, _lastWidthChangeTime + kTopSampleWidthSettle);
+  const DewScrollInputState input = [self scrollInput];
+  if (input.lastInput > 0) {
+    readyAt = MAX(readyAt, input.lastInput + kTopSampleInputSettle);
+    if ((input.gestureActive || input.momentumActive) && now - input.lastInput < kTopSampleInputStale) {
+      readyAt = MAX(readyAt, now + 0.25);  // fingers on the trackpad or momentum running: look again shortly
+    }
+    if (readyAt == input.lastInput + kTopSampleInputSettle && readyAt > now) {
+      ++_topSampleInputDeferrals;
+    }
+  }
+  if (readyAt > now + 0.001) {
+    const NSUInteger pump = ++_topSamplePump;
+    __weak DewBrowser* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((readyAt - now) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DewBrowser* s = weakSelf;
+      if (s && s->_topSamplePump == pump) {
+        [s pumpTopSample];
+      }
+    });
+    return;
+  }
+  _topSampleWanted = NO;
+  _topSampleNotBefore = 0;
+  [self sampleTopColor];
+}
+
+// Verifies the accepted measurement after a while, if the page is still shown at its top (else when it gets back there).
+- (void)armTopSampleRefresh {
+  const NSUInteger refresh = ++_topSampleRefresh;
+  const double after = _acceptedReusable ? kTopSampleReuseFor : kTopSampleDynamicRefresh;
   __weak DewBrowser* weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
-    if (!s || s->_documentGeneration != generation) {
-      return;
+    if (s && s->_topSampleRefresh == refresh && !s->_closed && s->_active && s->_ghostVisible) {
+      [s requestTopSample:0];
     }
-    s->_topSampleScheduled = NO;
-    if (![s topSamplingAllowed]) {
-      return;  // scrolled away meanwhile: getting back to the top schedules another
-    }
-    // Still resizing (a live window drag, a sidebar or split-screen animation): wait for the width to settle.
-    const NSTimeInterval sinceResize = NSDate.timeIntervalSinceReferenceDate - s->_lastWidthChangeTime;
-    if (sinceResize < kTopSampleWidthSettle) {
-      [s scheduleTopColorSample:kTopSampleWidthSettle - sinceResize];
-      return;
-    }
-    [s sampleTopColor];
   });
 }
 
@@ -2536,15 +2704,16 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
   if (!_cefBrowser || !_active || !_ghostVisible || _closed || ![self topSamplingAllowed]) {
+    _topSampleWanted = YES;  // still due: taken when the page is shown / back at its top
     return;
   }
   if (_topSampleInFlight) {
-    _topSamplePending = YES;
+    _topSampleWanted = YES;
     return;
   }
   _topSampleInFlight = YES;  // one screenshot at a time per browser
   ++_topColorSampleCount;
-  _lastTopSampleTime = NSDate.timeIntervalSinceReferenceDate;
+  _lastTopSampleTime = DewUptime();
   const NSUInteger generation = _documentGeneration;
   NSString* params = [NSString stringWithFormat:@"{\"format\":\"png\",\"optimizeForSpeed\":true,\"fromSurface\":%@}",
                                                 fromSurface ? @"true" : @"false"];
@@ -2554,16 +2723,24 @@ static NSColor* ParseCSSColor(NSString* s) {
   const CGFloat backing = _hostView.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
   const double zoom = _zoomLevel;
   const double gutter = _scrollbarGutter * pow(1.2, zoom);  // CSS px → points
-  const NSUInteger scrollGeneration = _scrollGeneration;
+  const NSUInteger activity = _activityGeneration;
+  const BOOL churning = [self topChurning];
+  const NSUInteger inputGeneration = [self scrollInput].generation;
+  NSString* signature = _topSignature;
+  const BOOL reusable = _topReusable;
   NSURL* pageURL = [self committedMainFrameURL];
   __weak DewBrowser* weakSelf = self;
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
                    completion:^(NSString* json, NSString* error) {
                      DewBrowser* s = weakSelf;
-                     if (!s || !json) {
-                       if (s) {
-                         [s finishTopColorSample];
+                     if (!s) {
+                       return;
+                     }
+                     if (!json) {
+                       [s finishTopColorSample];
+                       if (s->_documentGeneration == generation) {
+                         [s topSampleFailed];
                        }
                        return;
                      }
@@ -2588,37 +2765,59 @@ static NSColor* ParseCSSColor(NSString* s) {
                          if (!s2) {
                            return;
                          }
-                         [s2 finishTopColorSample];
                          s2->_topStripAnalysisMicros += micros;
                          s2->_topEdgeMeasureMicros += measureMicros;
-                         if (s2->_closed || s2->_documentGeneration != generation || !decoded) {
-                           return;  // failed/unpainted/old document: keep the value; a later sample retries
+                         if (s2->_closed || s2->_documentGeneration != generation) {
+                           [s2 finishTopColorSample];
+                           return;  // an old document's
                          }
-                         // Scrolled away (or away and back) since the capture began: it may show the page's middle.
-                         // Keep the colours sampled at the top; getting back there samples again.
-                         if (s2->_scrollGeneration != scrollGeneration || ![s2 topSamplingAllowed]) {
+                         if (!decoded) {
+                           [s2 finishTopColorSample];
+                           [s2 topSampleFailed];  // not painted yet, or unreadable
+                           return;
+                         }
+                         s2->_topSampleFailures = 0;
+                         // Moved (scrolled, a rubber-band, the top changing, a resize) since the capture began: it may
+                         // not show the page's settled top. Keep what's shown; measure again once settled.
+                         if (![s2 topSampleStillValid:activity input:inputGeneration]) {
                            ++s2->_topSampleScrollDiscards;
+                           [s2 finishTopColorSample];
+                           [s2 requestTopSample:0];
                            return;
                          }
                          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTopSampleScrollGrace * NSEC_PER_SEC)),
                                         dispatch_get_main_queue(), ^{
                                           DewBrowser* s3 = weakSelf;
-                                          if (!s3 || s3->_closed || s3->_documentGeneration != generation) {
+                                          if (!s3) {
                                             return;
                                           }
-                                          if (s3->_scrollGeneration != scrollGeneration || ![s3 topSamplingAllowed]) {
+                                          // The capture stays in flight until this decision (no other one starts).
+                                          [s3 finishTopColorSampleQuietly];
+                                          if (s3->_closed || s3->_documentGeneration != generation) {
+                                            [s3 pumpTopSample];
+                                            return;
+                                          }
+                                          if (![s3 topSampleStillValid:activity input:inputGeneration]) {
                                             ++s3->_topSampleScrollDiscards;
+                                            [s3 requestTopSample:0];
                                             return;
                                           }
                                           // A same-document navigation meanwhile: the capture's page is unknown.
                                           NSURL* now = [s3 committedMainFrameURL];
+                                          // A capture amid changes may not show what its signature describes: never
+                                          // reused (and verified once the changes stop).
+                                          const BOOL settledCapture = !churning && ![s3 topChurning] &&
+                                                                      [signature ?: @"" isEqualToString:s3->_topSignature ?: @""];
                                           [s3 publishTopColor:c
                                                          edge:edge
+                                                    signature:signature
+                                                     reusable:reusable && settledCapture
                                                       pageURL:[now isEqual:pageURL] ? pageURL : nil
                                                     pageWidth:pageWidth
                                                          zoom:zoom
                                                       backing:backing
                                                  surfaceWidth:surfaceWidth];
+                                          [s3 pumpTopSample];
                                         });
                        });
                      });
@@ -2627,8 +2826,27 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 // A capture of the page at its top, as it is now laid out: Magic's sample (from any such capture, as before), and the
 // band's measurement only when the capture lines up with the page now (width, zoom, surface).
+// A capture failed (no screenshot, or nothing painted yet): keep what's shown and try again, a few times; after that,
+// the periodic verification of an accepted measurement tries later still (a dynamic top must not go stale for good).
+- (void)topSampleFailed {
+  if (++_topSampleFailures <= 3) {
+    [self requestTopSample:0.5];
+  } else if (_acceptedSignature) {
+    _topSampleFailures = 0;
+    [self armTopSampleRefresh];
+  }
+}
+
+// No movement since a capture began (activity in the page, input in its window) and the page still settled at its top.
+- (BOOL)topSampleStillValid:(NSUInteger)activity input:(NSUInteger)inputGeneration {
+  return _activityGeneration == activity && [self scrollInput].generation == inputGeneration &&
+         [self topSamplingAllowed];
+}
+
 - (void)publishTopColor:(NSColor*)c
                    edge:(DewTopEdge*)edge
+              signature:(NSString*)signature
+               reusable:(BOOL)reusable
                 pageURL:(NSURL*)pageURL
               pageWidth:(CGFloat)pageWidth
                    zoom:(double)zoom
@@ -2655,10 +2873,17 @@ static NSColor* ParseCSSColor(NSString* s) {
     _topEdgeWidth = pageWidth;
     _topEdgeZoom = zoom;
     ++_topEdgeSampleSerial;
+    // The accepted baseline: what was under the top edge when this capture began, promoted with its look.
+    _acceptedSignature = signature;
+    _acceptedReusable = reusable && signature.length > 0;
+    _acceptedAt = DewUptime();
+    _acceptedBacking = backing;
+    _acceptedGutter = _scrollbarGutter;
+    [self armTopSampleRefresh];
     _topEdgeSampleTopColor = _pageTopColor;
     _topEdgeSampleThemeColor = _themeColor;
     _topEdgeSampleBackgroundColor = _pageBackgroundColor;
-    changed = YES;
+    // Announced with the next change only: a capture confirming what's shown changes nothing for the app.
     if (!_topEdgeSampled) {
       _topEdgeSampled = YES;
       changed = YES;
@@ -2685,10 +2910,11 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 - (void)finishTopColorSample {
   _topSampleInFlight = NO;
-  if (_topSamplePending) {
-    _topSamplePending = NO;
-    [self scheduleTopColorSample:0];
-  }
+  [self pumpTopSample];
+}
+
+- (void)finishTopColorSampleQuietly {
+  _topSampleInFlight = NO;
 }
 
 // Background queue: decodes a full-surface CDP screenshot, returns the dominant colour of its top 4 CSS pixels and the same
@@ -3659,6 +3885,10 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"topSampleGeometryDiscards"] = @(_topSampleGeometryDiscards);
   d[@"topSampleScrollDiscards"] = @(_topSampleScrollDiscards);
   d[@"pageScrolledFromTop"] = @(_pageScrolledFromTop);
+  d[@"pageScrollSettled"] = @(_pageScrollSettled);
+  d[@"topSampleReuses"] = @(_topSampleReuses);
+  d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);
+  d[@"topSampleWanted"] = @(_topSampleWanted);
   d[@"lastTopSampleSurfaceWidth"] = @(_lastTopSampleSurfaceWidth);
   d[@"lastTopSampleExpectedWidth"] = @(_lastTopSampleExpectedWidth);
   d[@"topStripAnalysisMicros"] = @(_topStripAnalysisMicros);

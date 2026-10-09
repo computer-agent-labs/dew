@@ -179,8 +179,9 @@ enum E2EInput {
 
   /// Scroll-wheel event at a window point. Built by retyping an AppKit mouse event's CGEvent (keeps windowNumber and
   /// locationInWindow; a fresh Quartz scroll event would be window-less and dropped). `precise` = trackpad-style pixels.
+  /// `momentum`: Quartz momentum phase (1 begin, 2 continue, 3 end), as after a trackpad fling.
   static func scroll(dx: CGFloat = 0, dy: CGFloat, at point: NSPoint, in window: NSWindow, precise: Bool = true,
-                     phase: NSEvent.Phase = [], via: Delivery? = nil) {
+                     phase: NSEvent.Phase = [], momentum: Int64? = nil, via: Delivery? = nil) {
     guard let base = mouseEvent(.mouseMoved, at: point, in: window, clickCount: 0, pressure: 0), let cg = base.cgEvent else { return }
     cg.type = .scrollWheel
     let lines = { (v: CGFloat) -> Int64 in Int64((v / 10).rounded(.towardZero)) }
@@ -192,6 +193,7 @@ enum E2EInput {
     cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(dx))
     cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: precise ? 1 : 0)
     if !phase.isEmpty { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
+    if let momentum { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum) }
     if let e = NSEvent(cgEvent: cg) { dispatch(e, via: via) }
   }
 

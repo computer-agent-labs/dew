@@ -97,9 +97,12 @@ extension UISuites {
       }
       let t = try await ctx.workspace(d, "Fill", tree: [("page", [])])
       try await ctx.clickRow(d, w, t["page"])
-      _ = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      let browser = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
       let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap { app.library.tab(withID: $0) }, "page")
-      await ctx.sleep(1)   // the page's own colours arrive after it shows
+      // The page's own colours arrive after it shows (its top is measured once it has settled): wait for them, so they
+      // don't replace the colours set below.
+      try await ctx.waitUntil("the page's own top measured", timeout: 8) { browser.state.topEdgeSampled }
+      await ctx.sleep(0.5)
 
       /// The bottom margin's mean colour (0–255) with `colour` as the page's colour.
       @MainActor func margin(_ colour: String, solid: Bool, dark: Bool) async throws -> [Double] {

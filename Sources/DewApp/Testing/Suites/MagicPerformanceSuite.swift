@@ -109,6 +109,16 @@ final class MagicPerformanceSuites: E2ESuiteProvider {
         await ctx.sleep(1.5)
         try await Self.measure(ctx, browser: browser, window: w, prefix: "magic.scroll_churn", seconds: 12)
         _ = try await ctx.js(browser, "(clearInterval(window.__dewMagicScroll), scrollTo(0, 0), true)")
+
+        // Away from the top and back again and again, the top unchanged (reading down a page and going back up): nothing
+        // to measure each time the page is back at its top.
+        _ = try await ctx.js(browser, """
+          (() => { let t = 0; window.__dewMagicReturn = setInterval(() => { t++; scrollTo(0, t % 2 ? 900 : 0); }, 700); return true; })()
+          """)
+        ctx.onCleanup { _ = try? await browser.evaluateJavaScript("clearInterval(window.__dewMagicReturn)") }
+        await ctx.sleep(1.5)
+        try await Self.measure(ctx, browser: browser, window: w, prefix: "magic.return_churn", seconds: 12)
+        _ = try await ctx.js(browser, "(clearInterval(window.__dewMagicReturn), scrollTo(0, 0), true)")
       }
     }]
   }

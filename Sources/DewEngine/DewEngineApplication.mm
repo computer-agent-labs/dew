@@ -1,6 +1,7 @@
 #import "DewEngineApplication.h"
 
 #include "include/cef_application_mac.h"
+#import "Internal/DewScrollInput.h"
 
 @interface DewEngineApplication () <CefAppProtocol> {
   BOOL _handlingSendEvent;
@@ -18,6 +19,9 @@
 }
 
 - (void)sendEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeScrollWheel) {
+    DewNoteScrollInput(event);  // the page's top colour waits for scrolling (and a rubber-band) to settle
+  }
   CefScopedSendingEvent sendingEventScoper;
   [super sendEvent:event];
 }

@@ -346,6 +346,200 @@ extension UISuites {
       ctx.expect(last.map { $0.b > 0x55 } ?? false, "ends on the blue", "\(last?.description ?? "-") (model \(band()?.hex ?? "-"))")
     }
 
+    // The moment the bar picks its colour must be right. A trackpad fling into the page's
+    // top rubber-bands, showing the page's background above it while the page already reports offset 0; a capture then
+    // took that white. The page's top is measured only once it has settled there.
+    s.test("unified top bar timing: a fling into the page's top: nothing is captured while the input lasts, then once",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0"])
+      @MainActor func stat(_ k: String) -> Int { (DewEngineBootstrap.diagnostics(browser)[k] as? NSNumber)?.intValue ?? -1 }
+      let page = browser.view.convert(browser.view.bounds, to: nil)
+      let point = NSPoint(x: page.midX, y: page.midY)
+      let captures = stat("topColorSampleCount"), deferrals = stat("topSampleInputDeferrals")
+      // The header changes while momentum from a fling keeps arriving at the top (the page can't move further up).
+      _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
+      for i in 0..<30 {
+        E2EInput.scroll(dy: 6, at: point, in: w, momentum: i == 0 ? 1 : 2)
+        await ctx.sleep(0.04)
+      }
+      let during = stat("topColorSampleCount") - captures
+      ctx.log("during the fling: captures +\(during), input deferrals +\(stat("topSampleInputDeferrals") - deferrals), \(Self.look(tab))")
+      ctx.expect(during == 0, "nothing captured while the fling's input lasts", "+\(during)")
+      ctx.expect(stat("topSampleInputDeferrals") > deferrals, "the engine saw the input (and waited for it)")
+      ctx.expect(Self.isBlack(Self.band(tab)), "the band keeps the header's black meanwhile", Self.look(tab))
+      E2EInput.scroll(dy: 0, at: point, in: w, momentum: 3)
+      let blue = await ctx.poll(timeout: 3) { Self.isBlue(Self.band(tab)) }
+      ctx.log("after the fling: captures +\(stat("topColorSampleCount") - captures), \(Self.look(tab))")
+      ctx.expect(blue, "once the input is quiet, the header's new blue", Self.look(tab))
+      ctx.expect(stat("topColorSampleCount") - captures == 1, "one capture", "+\(stat("topColorSampleCount") - captures)")
+    }
+
+    s.test("unified top bar timing: back at the top with nothing changed there, no capture; a 1 px rest is the top",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0"])
+      @MainActor func stat(_ k: String) -> Int { (DewEngineBootstrap.diagnostics(browser)[k] as? NSNumber)?.intValue ?? -1 }
+      let captures = stat("topColorSampleCount"), reuses = stat("topSampleReuses")
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 1500); 1")
+      try await ctx.waitUntil("away from the top", timeout: 3) { browser.state.pageScrolledFromTop }
+      await ctx.sleep(0.8)
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 1); 1")
+      try await ctx.waitUntil("1 px down counts as the top", timeout: 3) { !browser.state.pageScrolledFromTop }
+      await ctx.sleep(1.5)
+      ctx.log("back at the top: captures +\(stat("topColorSampleCount") - captures), reuses +\(stat("topSampleReuses") - reuses)")
+      ctx.expect(stat("topColorSampleCount") == captures, "no capture: what's there is unchanged",
+                 "+\(stat("topColorSampleCount") - captures)")
+      ctx.expect(stat("topSampleReuses") > reuses, "the shown look stands")
+      ctx.expect(Self.isBlack(Self.band(tab)), "black throughout", Self.look(tab))
+      // Changed at the 1 px rest: measured there.
+      _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
+      let blue = await ctx.poll(timeout: 3) { Self.isBlue(Self.band(tab)) }
+      ctx.expect(blue, "a change at the 1 px rest is measured", Self.look(tab))
+    }
+
+    s.test("unified top bar timing: an image at the page's top is verified on getting back and every 5 s at the top",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (browser, _, _) = try await Self.timingPage(ctx, ["mutate": "0", "img": "1"])
+      @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+      let before = captures()
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 1500); 1")
+      try await ctx.waitUntil("away from the top", timeout: 3) { browser.state.pageScrolledFromTop }
+      await ctx.sleep(0.8)
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
+      let verified = await ctx.poll(timeout: 3) { captures() > before }
+      ctx.expect(verified, "verified once back at the top (an image's pixels can change without its styles)")
+      let after = captures()
+      await ctx.sleep(11)
+      ctx.log("11 s idle at the top: captures +\(captures() - after)")
+      ctx.expect((1...3).contains(captures() - after), "verified every 5 s while shown at the top", "+\(captures() - after)")
+    }
+
+    s.test("unified top bar timing: hovering the header restyles it; the band follows once the pointer has crossed",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0", "hover": "1"])
+      let page = browser.view.convert(browser.view.bounds, to: nil)
+      // `hover` moves the real cursor too: a posted move alone doesn't hover the page (AppKit re-checks the cursor).
+      await E2EInput.hover(to: NSPoint(x: page.midX, y: page.maxY - 30), in: w)
+      let blue = await ctx.poll(timeout: 3) { Self.isBlue(Self.band(tab)) }
+      if !blue {
+        let hovered = try await browser.evaluateJavaScript("document.getElementById('header').matches(':hover') + ' ' + getComputedStyle(document.getElementById('header')).backgroundColor")
+        let stats = DewEngineBootstrap.diagnostics(browser)
+        ctx.log("not blue: header hovered/bg \(hovered ?? "?"), reports \(stats["pageColorReportCount"] ?? "-"), captures \(stats["topColorSampleCount"] ?? "-"), wanted \(stats["topSampleWanted"] ?? "-"), settled \(stats["pageScrollSettled"] ?? "-"), window key \(w.isKeyWindow)")
+      }
+      ctx.expect(blue, "the header's hover blue", Self.look(tab))
+      await E2EInput.hover(to: NSPoint(x: page.midX, y: page.midY), in: w)
+      let black = await ctx.poll(timeout: 3) { Self.isBlack(Self.band(tab)) }
+      ctx.expect(black, "black again when the pointer leaves", Self.look(tab))
+    }
+
+    s.test("unified top bar timing: an app scrolling in a full-window element keeps its top colour while scrolled",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0", "app": "1"])
+      @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+      _ = try await browser.evaluateJavaScript("document.getElementById('app').scrollTop = 1500; 1")
+      try await ctx.waitUntil("the app's scroller left the top", timeout: 3) { browser.state.pageScrolledFromTop }
+      // Settled down there, then the page changes (a feed loading more): still away from the top, nothing captured.
+      await ctx.sleep(1)
+      let settled = captures()
+      _ = try await browser.evaluateJavaScript("document.getElementById('feed').appendChild(document.createElement('div')); 1")
+      await ctx.sleep(1.2)
+      ctx.expect(browser.state.pageScrolledFromTop && captures() == settled, "a change after settling down there keeps it away from the top",
+                 "scrolled \(browser.state.pageScrolledFromTop), captures +\(captures() - settled)")
+      // The window resized while the app is scrolled (no scroll since): still away from its top.
+      let frame = w.frame
+      var wider = frame
+      wider.size.width -= 80
+      w.setFrame(wider, display: true)
+      await ctx.sleep(1.5)
+      w.setFrame(frame, display: true)
+      await ctx.sleep(1.5)
+      ctx.expect(browser.state.pageScrolledFromTop && Self.isBlack(Self.band(tab)), "a resize while scrolled keeps it away from the top",
+                 "scrolled \(browser.state.pageScrolledFromTop), \(Self.look(tab))")
+      // An overlay covers the top for a while (a dialog), then goes, the app still scrolled: still away from its top.
+      _ = try await browser.evaluateJavaScript("""
+        const o = document.createElement('div'); o.id = 'overlay'; o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:5';
+        document.body.appendChild(o); 1
+        """)
+      await ctx.sleep(1)
+      _ = try await browser.evaluateJavaScript("document.getElementById('overlay').remove(); 1")
+      await ctx.sleep(1.5)
+      ctx.expect(browser.state.pageScrolledFromTop && Self.isBlack(Self.band(tab)), "an overlay come and gone keeps it away from the top",
+                 "scrolled \(browser.state.pageScrolledFromTop), \(Self.look(tab))")
+      let away = captures()
+      _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
+      await ctx.sleep(1.5)
+      ctx.expect(captures() == away && Self.isBlack(Self.band(tab)), "nothing captured while the app is scrolled", Self.look(tab))
+      _ = try await browser.evaluateJavaScript("document.getElementById('app').scrollTop = 0; 1")
+      let blue = await ctx.poll(timeout: 3) { Self.isBlue(Self.band(tab)) }
+      ctx.expect(blue, "back at its top: the header's new blue", Self.look(tab))
+    }
+
+    s.test("unified top bar timing: a header painted by generated content changes colour: the band follows",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      for (query, change, label) in [(["mutate": "0", "pseudo": "1"], "document.getElementById('header').classList.add('blue')", "the header's ::before"),
+                                     (["mutate": "0", "bodypseudo": "1"], "document.body.classList.add('blue')", "body's ::before")] {
+        let (browser, tab, _) = try await Self.timingPage(ctx, query)
+        _ = try await browser.evaluateJavaScript("\(change); 1")
+        let blue = await ctx.poll(timeout: 3) { Self.isBlue(Self.band(tab)) }
+        ctx.expect(blue, "\(label): its new blue (its paint is part of what's compared)", Self.look(tab))
+      }
+      // Generated content moved off the top (its geometry is compared too, by position, margin or rotation): the page's
+      // light background shows there.
+      for move in ["top:-64px", "margin-top:64px", "transform-origin:0 0;rotate:180deg"] {
+        let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0", "bodypseudo": "1"])
+        _ = try await browser.evaluateJavaScript("document.head.appendChild(Object.assign(document.createElement('style'), { textContent: 'body.off::before{\(move)}' })); document.body.classList.add('off'); 1")
+        let moved = await ctx.poll(timeout: 3) { Self.band(tab).map { $0.r > 0.8 && $0.g > 0.8 && $0.b > 0.8 } ?? false }
+        ctx.expect(moved, "body's ::before moved off the top (\(move)): the page's light background there", Self.look(tab))
+      }
+    }
+
+    s.test("unified top bar timing: a header that keeps changing is measured as it goes, at the capture limit",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0"])
+      @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+      let before = captures()
+      // A new colour every 80 ms (an animated header): waiting for it to be still would never end.
+      _ = try await browser.evaluateJavaScript("""
+        let t = 0; window.__churn = setInterval(() => { document.getElementById('header').style.background = `hsl(${(++t * 23) % 360} 70% 35%)`; }, 80); 1
+        """)
+      var looks = Set<String>()
+      let end = Date().addingTimeInterval(4)
+      while Date() < end { looks.insert(Self.look(tab)); await ctx.sleep(0.1) }
+      _ = try await browser.evaluateJavaScript("clearInterval(window.__churn); 1")
+      let made = captures() - before
+      ctx.log("4 s of a changing header: captures +\(made), \(looks.count) looks")
+      ctx.expect((2...5).contains(made), "measured as it goes, at most once a second", "+\(made)")
+      ctx.expect(looks.count >= 3, "the band follows (not stuck on the first colour)", "\(looks.count) looks")
+      // Two colours alternating fast, then it stops: the band ends on the colour it stopped on (a capture amid the
+      // changes is never reused for a look its signature doesn't describe).
+      for final in ["#0b2a6f", "#111111"] {
+        _ = try await browser.evaluateJavaScript("""
+          (() => {
+            let u = 0; const h = document.getElementById('header');
+            window.__flip = setInterval(() => { h.style.background = (++u % 2) ? '#0b2a6f' : '#111111'; }, 70);
+            setTimeout(() => { clearInterval(window.__flip); h.style.background = '\(final)'; }, 3000); return 1;
+          })()
+          """)
+        await ctx.sleep(3)
+        let settled = await ctx.poll(timeout: 4) { final == "#0b2a6f" ? Self.isBlue(Self.band(tab)) : Self.isBlack(Self.band(tab)) }
+        ctx.expect(settled, "stopped on \(final): the band ends there", Self.look(tab))
+      }
+      // From a static, reusable look: two colours alternating in step with the observer's reports (which can then see the
+      // same one each time): still measured as it goes.
+      do {  // on a page of its own, shown last
+        let (browser2, _, _) = try await Self.timingPage(ctx, ["mutate": "0"])
+        @MainActor func captures2() -> Int { (DewEngineBootstrap.diagnostics(browser2)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+        let start = captures2()
+        _ = try await browser2.evaluateJavaScript("""
+          (() => { let u = 0; const h = document.getElementById('header');
+            window.__flip = setInterval(() => { h.style.background = (++u % 2) ? '#0b2a6f' : '#111111'; }, 125); return 1; })()
+          """)
+        await ctx.sleep(3.5)
+        let during = captures2() - start
+        _ = try await browser2.evaluateJavaScript("clearInterval(window.__flip); 1")
+        ctx.expect(during >= 2, "alternating in step with the reports: still measured as it goes", "+\(during)")
+      }
+    }
+
     s.test("unified top bar: a hard split, detail along the top or a light-to-dark ramp keep a flat band",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -634,4 +828,28 @@ extension E2ERegion {
     let n = max(count, 1)
     return E2ECapture.Pixel(r: (sum.r + n / 2) / n, g: (sum.g + n / 2) / n, b: (sum.b + n / 2) / n)
   }
+}
+
+extension UISuites {
+  /// A `/theme/scroll.html` page (black header) shown in a workspace of its own, its top sampled, settled for 1.5 s.
+  @MainActor
+  static func timingPage(_ ctx: E2EContext, _ query: [String: String]) async throws -> (any BrowserHandle, BrowserTab, NSWindow) {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let ids = try await ctx.workspace(d, "Timing", tree: [("t", [])], urls: [try ctx.fixture("/theme/scroll.html", query)])
+    let tabID = try ctx.unwrap(ids["t"], "tab")
+    try await ctx.clickRow(d, w, tabID)
+    let browser = try await ctx.readyBrowser(d, w, tabID)
+    let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+    try await ctx.waitUntil("the header's black", timeout: 8) { isBlack(band(tab)) }
+    await ctx.sleep(1.5)
+    return (browser, tab, w)
+  }
+
+  @MainActor static func band(_ tab: BrowserTab) -> RGBA? {
+    if case .solid(let c)? = tab.liveState.toolbarAppearance { return c } else { return nil }
+  }
+  @MainActor static func look(_ tab: BrowserTab) -> String { band(tab)?.hex ?? String(describing: tab.liveState.toolbarAppearance) }
+  static func isBlack(_ c: RGBA?) -> Bool { c.map { $0.r < 0.15 && $0.g < 0.15 && $0.b < 0.15 } ?? false }
+  static func isBlue(_ c: RGBA?) -> Bool { c.map { $0.r < 0.12 && $0.b > 0.3 } ?? false }
 }
