@@ -13,6 +13,7 @@
 // While hidden it is ordered out, which suspends its compositor.
 #import "DewInternal.h"
 #import <ImageIO/ImageIO.h>
+#include <cmath>
 #import "DewClient.h"
 
 #import <objc/message.h>
@@ -22,6 +23,10 @@
 #include "include/wrapper/cef_helpers.h"
 
 using namespace dew;
+
+// A width change must have settled this long before the page top is captured (window drags, split-screen and sidebar
+// animations), and a settled change is measured once more.
+static constexpr double kTopSampleWidthSettle = 0.5;
 
 // MARK: - Ghost NSWindow runtime subclass
 
@@ -550,6 +555,20 @@ struct PendingPopup {
   BOOL _topSamplePending;
   NSUInteger _documentGeneration;
   NSTimeInterval _lastTopSampleTime;
+  DewTopEdge* _topEdge;
+  NSURL* _documentURL;
+  BOOL _topEdgeSampled;
+  CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
+  double _topEdgeZoom;     // and zoom level
+  CGFloat _lastHostWidth;
+  NSTimeInterval _lastWidthChangeTime;
+  NSUInteger _topSampleGeometryRetries;  // since the last accepted capture (bounded: no perpetual retry loop)
+  double _lastTopSampleSurfaceWidth, _lastTopSampleExpectedWidth;  // device px, for diagnostics
+  double _scrollbarGutter;  // classic scrollbar's width in CSS px (negative: on the left), from the renderer
+  NSUInteger _topEdgeSettleCount;
+  NSUInteger _topSampleGeometryDiscards;
+  double _topStripAnalysisMicros;  // off-main decode + analysis, cumulative
+  double _topEdgeMeasureMicros;    // of which the column measurement
   NSInteger _fillCorrections;
   BOOL _foreignWindow;  // lives in a Chrome-created (adopted) window, not our own CefWindow
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
@@ -714,6 +733,15 @@ struct PendingPopup {
 // an accent candidate), so the background is reported separately rather than standing in for the sample.
 - (NSColor*)pageTopColor {
   return _pageTopColor;
+}
+- (DewTopEdge*)topEdge {
+  return _topEdge;
+}
+- (BOOL)topEdgeSampled {
+  return _topEdgeSampled;
+}
+- (NSURL*)documentURL {
+  return _documentURL;
 }
 - (NSColor*)pageBackgroundColor {
   return _pageBackgroundColor;
@@ -1255,6 +1283,36 @@ struct PendingPopup {
 
 - (void)hostViewGeometryChanged {
   [self syncGeometry];
+  [self topEdgeGeometryChanged];
+}
+
+- (void)topEdgeGeometryChanged {
+  const CGFloat width = _hostView.bounds.size.width;
+  if (fabs(width - _lastHostWidth) < 0.5) {
+    return;
+  }
+  _lastHostWidth = width;
+  [self topEdgeLayoutChanged];
+}
+
+// The page's top can look different at another layout width (split screen, window or sidebar resize, zoom; a gradient
+// laid out in pixels, a responsive header): measure it once more after the change has settled. Nothing is captured
+// while it keeps changing (`scheduleTopColorSample:` defers captures until it settles).
+- (void)topEdgeLayoutChanged {
+  _lastWidthChangeTime = NSDate.timeIntervalSinceReferenceDate;
+  _topSampleGeometryRetries = 0;
+  if (!_topEdgeSampled) {
+    return;  // the document's own samples are still to come
+  }
+  const NSUInteger settle = ++_topEdgeSettleCount;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTopSampleWidthSettle * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_topEdgeSettleCount == settle &&
+        (fabs(s->_hostView.bounds.size.width - s->_topEdgeWidth) >= 0.5 || fabs(s->_zoomLevel - s->_topEdgeZoom) > 0.0001)) {
+      [s scheduleTopColorSample:0];
+    }
+  });
 }
 
 - (void)hostViewWindowChanged {
@@ -1850,6 +1908,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     s->_cefBrowser->GetHost()->SetZoomLevel(level);
     s->_zoomLevel = level;
     [s notify:DewStateFieldZoom];
+    [s topEdgeLayoutChanged];
   }];
 }
 
@@ -1861,6 +1920,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (fabs(z - _zoomLevel) > 0.0001) {
     _zoomLevel = z;
     [self notify:DewStateFieldZoom];
+    [self topEdgeLayoutChanged];
   }
 }
 
@@ -2088,10 +2148,22 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
-- (void)onLoadStartMainFrame {
+- (void)onLoadStartMainFrame:(NSURL*)documentURL {
   ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
   _topSampleScheduled = NO;
   _topSamplePending = NO;
+  _documentURL = documentURL;
+  _topSampleGeometryRetries = 0;
+  // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
+  _scrollbarGutter = 0;
+  if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled) {
+    _themeColor = nil;
+    _pageTopColor = nil;
+    _topEdge = nil;
+    _topEdgeSampled = NO;
+    _pageBackgroundColor = nil;
+    [self notify:DewStateFieldColors];
+  }
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
   _contentMIMEType = nil;
@@ -2101,12 +2173,6 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (_isEditableFocused) {
     _isEditableFocused = NO;
     [self notify:DewStateFieldFocus];
-  }
-  if (_themeColor || _pageTopColor || _pageBackgroundColor) {
-    _themeColor = nil;
-    _pageTopColor = nil;
-    _pageBackgroundColor = nil;
-    [self notify:DewStateFieldColors];
   }
 }
 
@@ -2308,6 +2374,10 @@ static NSColor* ParseCSSColor(NSString* s) {
         [self notify:DewStateFieldLoading];
       }
     }
+    if (args->GetSize() > 3) {
+      const double gutter = ToNS(args->GetString(3)).doubleValue;
+      _scrollbarGutter = std::isfinite(gutter) ? MAX(-200.0, MIN(200.0, gutter)) : 0;
+    }
     BOOL changed = ![theme isEqual:_themeColor] || ![bg isEqual:_pageBackgroundColor];
     _themeColor = theme;
     _pageBackgroundColor = bg;
@@ -2394,6 +2464,12 @@ static NSColor* ParseCSSColor(NSString* s) {
       return;
     }
     s->_topSampleScheduled = NO;
+    // Still resizing (a live window drag, a sidebar or split-screen animation): wait for the width to settle.
+    const NSTimeInterval sinceResize = NSDate.timeIntervalSinceReferenceDate - s->_lastWidthChangeTime;
+    if (sinceResize < kTopSampleWidthSettle) {
+      [s scheduleTopColorSample:kTopSampleWidthSettle - sinceResize];
+      return;
+    }
     [s sampleTopColor];
   });
 }
@@ -2418,6 +2494,10 @@ static NSColor* ParseCSSColor(NSString* s) {
                                                 fromSurface ? @"true" : @"false"];
   NSColorSpace* screenSpace = (_hostView.window.screen ?: NSScreen.mainScreen).colorSpace;
   const CGFloat pageHeight = MAX(1, _hostView.bounds.size.height);
+  const CGFloat pageWidth = _hostView.bounds.size.width;
+  const CGFloat backing = _hostView.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
+  const double zoom = _zoomLevel;
+  const double gutter = _scrollbarGutter * pow(1.2, zoom);  // CSS px → points
   __weak DewBrowser* weakSelf = self;
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
@@ -2431,21 +2511,61 @@ static NSColor* ParseCSSColor(NSString* s) {
                      }
                      dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                        NSColor* c = nil;
-                       const BOOL decoded = [DewBrowser topStripColorFromScreenshotJSON:json
-                                                                            pageHeight:pageHeight
-                                                                           screenSpace:screenSpace
-                                                                                 color:&c];
+                       DewTopEdge* edge = nil;
+                       double measureMicros = 0;
+                       size_t surfaceWidth = 0;
+                       const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+                       const BOOL decoded = [DewBrowser topStripFromScreenshotJSON:json
+                                                                        pageWidth:pageWidth
+                                                                       pageHeight:pageHeight
+                                                                          gutter:gutter
+                                                                      screenSpace:screenSpace
+                                                                            color:&c
+                                                                             edge:&edge
+                                                                     surfaceWidth:&surfaceWidth
+                                                                    measureMicros:&measureMicros];
+                       const double micros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
                        dispatch_async(dispatch_get_main_queue(), ^{
                          DewBrowser* s2 = weakSelf;
                          if (!s2) {
                            return;
                          }
                          [s2 finishTopColorSample];
+                         s2->_topStripAnalysisMicros += micros;
+                         s2->_topEdgeMeasureMicros += measureMicros;
                          if (s2->_closed || s2->_documentGeneration != generation || !decoded) {
                            return;  // failed/unpainted/old document: keep the value; a later sample retries
                          }
-                         if (![c isEqual:s2->_pageTopColor]) {
+                         BOOL changed = NO;
+                         if (![c isEqual:s2->_pageTopColor]) {  // Magic's sample: as before, from any capture
                            s2->_pageTopColor = c;
+                           changed = YES;
+                         }
+                         s2->_lastTopSampleSurfaceWidth = (double)surfaceWidth;
+                         s2->_lastTopSampleExpectedWidth = pageWidth * backing;
+                         // The band's measurement only from a capture of the page as it is now laid out: not one resized
+                         // or zoomed during the capture, nor a surface that hasn't caught up with the view (its columns
+                         // wouldn't line up with the band). Measure again, a bounded number of times.
+                         if (fabs(s2->_hostView.bounds.size.width - pageWidth) >= 0.5 || fabs(s2->_zoomLevel - zoom) > 0.0001 ||
+                             fabs((double)surfaceWidth - pageWidth * backing) > 2 * backing) {
+                           ++s2->_topSampleGeometryDiscards;
+                           if (s2->_topSampleGeometryRetries++ < 2) {
+                             [s2 scheduleTopColorSample:kTopSampleWidthSettle];
+                           }
+                         } else {
+                           s2->_topSampleGeometryRetries = 0;
+                           s2->_topEdgeWidth = pageWidth;
+                           s2->_topEdgeZoom = zoom;
+                           if (!s2->_topEdgeSampled) {
+                             s2->_topEdgeSampled = YES;
+                             changed = YES;
+                           }
+                           if (edge != s2->_topEdge && ![edge isEqual:s2->_topEdge]) {
+                             s2->_topEdge = edge;
+                             changed = YES;
+                           }
+                         }
+                         if (changed) {
                            [s2 notify:DewStateFieldColors];
                          }
                        });
@@ -2461,13 +2581,22 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
 }
 
-// Background queue: decodes a full-surface CDP screenshot and returns the dominant colour of its top 4 CSS pixels.
-// Returns NO for failed or unpainted captures. YES + nil colour is a painted, nonuniform strip: clear the old sample.
-+ (BOOL)topStripColorFromScreenshotJSON:(NSString*)json
-                             pageHeight:(CGFloat)pageHeight
-                            screenSpace:(NSColorSpace*)screenSpace
-                                  color:(NSColor**)color {
+// Background queue: decodes a full-surface CDP screenshot, returns the dominant colour of its top 4 CSS pixels and the same
+// strip measured column by column for the toolbar band (`DewMeasureTopEdge`). Returns NO for failed or unpainted
+// captures. YES + nil colour is a painted, nonuniform strip: clear the old sample.
++ (BOOL)topStripFromScreenshotJSON:(NSString*)json
+                         pageWidth:(CGFloat)pageWidth
+                        pageHeight:(CGFloat)pageHeight
+                            gutter:(double)gutter  // points
+                       screenSpace:(NSColorSpace*)screenSpace
+                             color:(NSColor**)color
+                              edge:(DewTopEdge**)edge
+                      surfaceWidth:(size_t*)surfaceWidth
+                     measureMicros:(double*)measureMicros {
   *color = nil;
+  *edge = nil;
+  *surfaceWidth = 0;
+  *measureMicros = 0;
   NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
   NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
   if (!png.length) {
@@ -2482,26 +2611,51 @@ static NSColor* ParseCSSColor(NSString* s) {
     return NO;
   }
   const size_t w = CGImageGetWidth(full), h = CGImageGetHeight(full);
+  *surfaceWidth = w;
   const size_t rows = MAX((size_t)2, (size_t)ceil(4.0 * (double)h / pageHeight));  // 4 CSS px at the surface's scale
   CGImageRef strip = CGImageCreateWithImageInRect(full, CGRectMake(0, 0, w, MIN(rows, h)));
   CGImageRelease(full);
   if (!strip) {
     return NO;
   }
-  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:strip];
+  NSBitmapImageRep* rep = [DewBrowser sRGBStrip:[[NSBitmapImageRep alloc] initWithCGImage:strip] screenSpace:screenSpace];
   CGImageRelease(strip);
+  if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
+    return NO;
+  }
+  // One read of the strip, shared by both analyses.
+  const size_t sw = (size_t)rep.pixelsWide, sh = (size_t)rep.pixelsHigh;
+  std::vector<uint8_t> rgba(sw * sh * 4);
+  const BOOL hasAlpha = rep.hasAlpha;
+  for (size_t y = 0; y < sh; ++y) {
+    for (size_t x = 0; x < sw; ++x) {
+      NSUInteger p[4] = {0, 0, 0, 255};
+      [rep getPixel:p atX:(NSInteger)x y:(NSInteger)y];
+      uint8_t* o = &rgba[(y * sw + x) * 4];
+      o[0] = (uint8_t)MIN(p[0], 255u);
+      o[1] = (uint8_t)MIN(p[1], 255u);
+      o[2] = (uint8_t)MIN(p[2], 255u);
+      o[3] = hasAlpha ? (uint8_t)MIN(p[3], 255u) : 255;
+    }
+  }
   BOOL painted = NO;
-  *color = [DewBrowser dominantColorIn:rep screenSpace:screenSpace painted:&painted];
+  *color = [DewBrowser dominantColorIn:rgba.data() width:sw height:sh painted:&painted];
+  if (painted) {
+    const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+    const size_t gutterPx = pageWidth > 0 ? (size_t)llround(fabs(gutter) * (double)sw / pageWidth) : 0;
+    *edge = DewMeasureTopEdge(rgba.data(), sw, sh, gutter < 0 ? gutterPx : 0, gutter > 0 ? gutterPx : 0,
+                             pageWidth > 0 ? (double)sw / pageWidth : 1);
+    *measureMicros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
+  }
   return painted;
 }
 
-+ (NSColor*)dominantColorIn:(NSBitmapImageRep*)rep screenSpace:(NSColorSpace*)screenSpace painted:(BOOL*)painted {
-  *painted = NO;
+// CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: #ffcc00 read raw as
+// (249, 207, 69). Tag it with the screen's space, then sample in sRGB (CSS colours / Dew themes).
++ (NSBitmapImageRep*)sRGBStrip:(NSBitmapImageRep*)rep screenSpace:(NSColorSpace*)screenSpace {
   if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
     return nil;
   }
-  // CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: #ffcc00 read
-  // raw as (249, 207, 69). Tag it with the screen's space, then sample in sRGB (CSS colours / Dew themes).
   if (screenSpace && ![screenSpace isEqual:NSColorSpace.sRGBColorSpace]) {
     if (NSBitmapImageRep* tagged = [rep bitmapImageRepByRetaggingWithColorSpace:screenSpace]) {
       rep = tagged;
@@ -2514,23 +2668,26 @@ static NSColor* ParseCSSColor(NSString* s) {
       rep = srgb;
     }
   }
+  return rep;
+}
+
+// The Magic theme's sampled top (unchanged algorithm): the colour of a 6-wide RGB bin holding ≥60% of the strip.
++ (NSColor*)dominantColorIn:(const uint8_t*)rgba width:(size_t)width height:(size_t)height painted:(BOOL*)painted {
+  *painted = NO;
   std::map<uint32_t, int> hist;
   int total = 0;
   int opaque = 0;
-  for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
-    for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
-      NSUInteger p[4] = {0, 0, 0, 255};
-      [rep getPixel:p atX:x y:y];
-      if (rep.hasAlpha && p[3] < 128) {
-        total++;  // not painted yet: counts against dominance, never as a colour
-        continue;
-      }
-      // Quantise to 5-level tolerance like WebKit's "max difference 5".
-      uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
-      hist[key]++;
-      opaque++;
-      total++;
+  for (size_t i = 0; i < width * height; ++i) {
+    const uint8_t* p = rgba + i * 4;
+    if (p[3] < 128) {
+      total++;  // not painted yet: counts against dominance, never as a colour
+      continue;
     }
+    // Quantise to 5-level tolerance like WebKit's "max difference 5".
+    uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
+    hist[key]++;
+    opaque++;
+    total++;
   }
   *painted = total > 0 && opaque >= total * 0.9;
   if (!*painted) {
@@ -3389,6 +3546,11 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
   d[@"reattachCount"] = @(_reattachCount);
   d[@"topColorSampleCount"] = @(_topColorSampleCount);
+  d[@"topSampleGeometryDiscards"] = @(_topSampleGeometryDiscards);
+  d[@"lastTopSampleSurfaceWidth"] = @(_lastTopSampleSurfaceWidth);
+  d[@"lastTopSampleExpectedWidth"] = @(_lastTopSampleExpectedWidth);
+  d[@"topStripAnalysisMicros"] = @(_topStripAnalysisMicros);
+  d[@"topEdgeMeasureMicros"] = @(_topEdgeMeasureMicros);
   d[@"pageColorReportCount"] = @(_pageColorReportCount);
   d[@"reparentMs"] = @(_reparentedAtMs > 0 ? _reparentedAtMs - _createdAtMs : -1);
   d[@"ghostVisible"] = @(_ghostVisible);

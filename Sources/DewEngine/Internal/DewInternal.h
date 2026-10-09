@@ -32,9 +32,15 @@
 #define DEW_MSG_SCRIPT "dew.msg"            // [name, body]
 #define DEW_MSG_FOCUS "dew.focus"           // [editable(bool)]
 #define DEW_MSG_MEDIA "dew.media"           // [audible, hasVideo, inPiP]
-#define DEW_MSG_COLORS "dew.colors"         // [themeColor css or "", bgColor css or ""]
+#define DEW_MSG_COLORS "dew.colors"         // [themeColor css or "", bgColor css or "", MIME type, classic scrollbar width CSS px (negative: on the left)]
 #define DEW_MSG_SCRIPTS_UPDATE "dew.scripts" // [version, list]
 #define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]
+
+/// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
+/// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
+/// when too narrow to measure.
+DewTopEdge* DewMeasureTopEdge(const uint8_t* rgba, size_t width, size_t height, size_t gutterLeft, size_t gutterRight,
+                                      double scale);
 
 namespace dew {
 
@@ -236,7 +242,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onFullscreen:(BOOL)fullscreen;
 - (void)onLoadingProgress:(double)progress;
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward;
-- (void)onLoadStartMainFrame;
+- (void)onLoadStartMainFrame:(nullable NSURL*)documentURL;
 - (void)onLoadEndMainFrame:(int)httpStatus;
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
 - (void)onRenderProcessTerminated:(int)status;

@@ -95,6 +95,19 @@ public final class TabRuntime {
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
   public private(set) var visibleTabIDs: Set<UUID> = []
   private var lastRecordedURL: [UUID: URL] = [:]
+  /// Same-site navigation: the band keeps the previous page's look until the next page's top has been sampled, for at most
+  /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
+  /// header differs from its background, e.g. white under Slack's dark header).
+  private var toolbarHolds: [UUID: ToolbarHold] = [:]
+  /// Origin of the page whose sampled top the band shows (none while it shows colours reported before any sample).
+  private var toolbarOrigins: [UUID: String] = [:]
+  private var toolbarHoldCount = 0
+  private struct ToolbarHold {
+    var origin: String
+    var until: ContinuousClock.Instant
+    var id: Int
+  }
+  var toolbarHoldDuration: TimeInterval = 1.5
   private let delegateProxy = DelegateProxy()
   private let log = Logger(subsystem: "com.dewbrowser.macos", category: "runtime")
 
@@ -217,6 +230,8 @@ public final class TabRuntime {
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     editableTabs.remove(tab.id)
+    toolbarHolds[tab.id] = nil
+    toolbarOrigins[tab.id] = nil
     appliedUserAgents[tab.id] = nil
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
@@ -464,7 +479,7 @@ public final class TabRuntime {
       live.themeColor = state.themeColor
       live.pageTopColor = state.pageTopColor
       live.pageBackgroundColor = state.pageBackgroundColor
-      if let toolbar = PageColors(state: state, background: state.pageBackgroundColor).toolbarColor { live.toolbarColor = toolbar }
+      updateToolbar(of: tab, state: state)
     }
     if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
     if changed.contains(.crash) { live.isCrashed = state.isCrashed }
@@ -474,6 +489,45 @@ public final class TabRuntime {
       if state.isEditableFocused { editableTabs.insert(tab.id) }
     }
     live.isSecure = state.isSecure
+  }
+
+  /// The band's look from the page's colours (`PageColors.toolbarAppearance(edge:)`), unless a same-site hold keeps the
+  /// previous page's. No colours at all (a navigation cleared them) keep it too.
+  private func updateToolbar(of tab: BrowserTab, state: BrowserState) {
+    // The committed document's origin: `url` can already show a pending navigation.
+    let origin = Self.origin(of: state.documentURL)
+    if let hold = toolbarHolds[tab.id] {
+      if !state.topEdgeSampled, hold.origin == origin, ContinuousClock.now < hold.until { return }
+      toolbarHolds[tab.id] = nil
+    }
+    let colors = PageColors(state: state, background: state.pageBackgroundColor)
+    guard let appearance = colors.toolbarAppearance(edge: state.pageTopEdge) else { return }
+    if tab.liveState.toolbarAppearance != appearance { tab.liveState.toolbarAppearance = appearance }
+    toolbarOrigins[tab.id] = state.topEdgeSampled ? origin : nil
+  }
+
+  /// A new document started: on the site whose sampled top the band shows, hold the band until the new page's top is
+  /// sampled or the hold runs out (then it takes the page's reported colours).
+  fileprivate func holdToolbar(of tab: BrowserTab) {
+    toolbarHolds[tab.id] = nil
+    guard let origin = toolbarOrigins[tab.id], tab.liveState.toolbarAppearance != nil else { return }
+    toolbarHoldCount += 1
+    let id = toolbarHoldCount
+    toolbarHolds[tab.id] = ToolbarHold(origin: origin, until: .now + .seconds(toolbarHoldDuration), id: id)
+    let duration = toolbarHoldDuration
+    Task { @MainActor [weak self, weak tab] in
+      try? await Task.sleep(for: .seconds(duration))
+      guard let self, let tab, self.toolbarHolds[tab.id]?.id == id else { return }
+      self.toolbarHolds[tab.id] = nil
+      if let browser = self.browsers[tab.id] { self.updateToolbar(of: tab, state: browser.state) }
+    }
+  }
+
+  /// Scheme, host and effective port.
+  private static func origin(of url: URL?) -> String? {
+    guard let url, let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return nil }
+    let port = url.port ?? (scheme == "https" || scheme == "wss" ? 443 : scheme == "http" || scheme == "ws" ? 80 : -1)
+    return "\(scheme)://\(host):\(port)"
   }
 
   private func recordHistory(for tab: BrowserTab, state: BrowserState) {
@@ -638,6 +692,8 @@ public final class TabRuntime {
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
       editableTabs.remove(id)
+      toolbarHolds[id] = nil
+      toolbarOrigins[id] = nil
       appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }
@@ -713,6 +769,7 @@ public final class TabRuntime {
     func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) { runtime?.stateChanged(browser, changed) }
     func browserDidStartMainDocument(_ browser: any BrowserHandle) {
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      runtime.holdToolbar(of: tab)
       runtime.onDocumentLoadStarted?(tab.id)
     }
     func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) { runtime?.faviconChanged(browser, image) }

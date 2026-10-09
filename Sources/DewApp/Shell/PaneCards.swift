@@ -36,7 +36,9 @@ struct PaneCard: View {
         // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
         // drags go to the top bar laid over it.
         let tint = PaneToolbarTint(tab: tab, palette: palette)
-        tint.color
+        // A gradient runs from the page's left edge to its right, 1 pt inside the band's.
+        let width = max(1, clip.width)
+        tint.fill(from: contentInClip.minX / width, to: contentInClip.maxX / width)
           .frame(width: max(0, clip.width), height: band)
           .overlay(alignment: .bottom) { ToolbarBandDivider(colorScheme: tint.colorScheme) }
           .allowsHitTesting(false)
@@ -139,14 +141,16 @@ struct SidePaneCard: View {
   }
 }
 
-/// The toolbar band's look for a card (unified top bar): the page's own top colour, so the URL row and the page read as
-/// one piece, and the appearance the top bar's controls take on it.
+/// The toolbar band's look for a card (unified top bar): the page's own top colour, or the gradient along its top edge,
+/// so the URL row and the page read as one piece, and the appearance the top bar's controls take on it.
 struct PaneToolbarTint {
   var color: Color
+  /// Left to right across the band, instead of `color` (a page whose top is a smooth ramp, e.g. Slack's header).
+  var gradient: Gradient?
   /// nil = the window's appearance.
   var colorScheme: ColorScheme?
 
-  /// A page card's band: the page's top colour (`TabLiveState.toolbarColor`). Before a new page's first colours: the
+  /// A page card's band: the page's top (`TabLiveState.toolbarAppearance`). Before a new page's first colours: the
   /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
   /// they're drawn on; New Page: the title-bar colour (the wallpaper's in Magic).
   @MainActor init(tab: BrowserTab?, palette: Palette) {
@@ -155,17 +159,36 @@ struct PaneToolbarTint {
         self = .frame(palette)
         return
       }
-      if let rgba = live.toolbarColor {
-        self.init(color: Color(rgba: rgba), colorScheme: rgba.prefersLightScheme ? .light : .dark)
+      if let appearance = live.toolbarAppearance {
+        let scheme: ColorScheme = appearance.prefersLightScheme ? .light : .dark
+        switch appearance {
+        case .solid(let rgba):
+          self.init(color: Color(rgba: rgba), colorScheme: scheme)
+        case .gradient(let stops):
+          // Static stops in sRGB, mixed like the page's CSS gradient; the card's band spans the page's width.
+          self.init(color: Color(rgba: appearance.color(at: 0.5)),
+                    gradient: Gradient(stops: stops.map { .init(color: Color(rgba: $0.color), location: $0.location) }),
+                    colorScheme: scheme)
+        }
         return
       }
     }
     self.init(color: palette.titleBar, colorScheme: palette.titleBarColorScheme ?? palette.preferredColorScheme)
   }
 
-  init(color: Color, colorScheme: ColorScheme?) {
+  init(color: Color, gradient: Gradient? = nil, colorScheme: ColorScheme?) {
     self.color = color
+    self.gradient = gradient
     self.colorScheme = colorScheme
+  }
+
+  /// The band's fill; a gradient runs from `start` to `end` (fractions of the band's width) and carries its end colours on.
+  @ViewBuilder func fill(from start: CGFloat = 0, to end: CGFloat = 1) -> some View {
+    if let gradient {
+      LinearGradient(gradient: gradient, startPoint: UnitPoint(x: start, y: 0.5), endPoint: UnitPoint(x: end, y: 0.5))
+    } else {
+      color
+    }
   }
 
   /// A card drawn on the frame colour (side views, error page, mini-window placeholder).

@@ -157,6 +157,28 @@ typedef NS_ENUM(NSInteger, DewDownloadDanger) {
 };
 
 NS_SWIFT_UI_ACTOR
+/// The page's top edge measured column by column from the top-colour capture (`PageTopEdge` in the engine contract): the
+/// unified top bar's band continues it. Immutable; equal measurements compare equal.
+@interface DewTopEdge : NSObject
+/// `columnCount` × 11 floats, sRGB 0...1: mean r g b, first-row r g b, last-row r g b, RMS deviation (channel that varies
+/// most), share of pixels within 8/255 of the mean.
+@property(nonatomic, readonly) NSData* columns;
+@property(nonatomic, readonly) NSInteger columnCount;
+/// 6 floats: mean r g b of the first and of the last few pixel columns.
+@property(nonatomic, readonly) NSData* ends;
+/// Measured part of the page's width (0...1; a classic scrollbar's gutter is left out).
+@property(nonatomic, readonly) double start;
+@property(nonatomic, readonly) double end;
+/// The columns aren't all one colour: what the band should show can change with the page's width.
+@property(nonatomic, readonly) BOOL varies;
+- (instancetype)initWithColumns:(NSData*)columns
+                          count:(NSInteger)count
+                           ends:(NSData*)ends
+                          start:(double)start
+                            end:(double)end
+                         varies:(BOOL)varies;
+@end
+
 @interface DewPopupFeatures : NSObject
 @property(nonatomic) BOOL hasX, hasY, hasWidth, hasHeight;
 @property(nonatomic) NSInteger x, y, width, height;

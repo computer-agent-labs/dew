@@ -82,11 +82,66 @@ final class TabRuntimeTests: XCTestCase {
   func testToolbarColourFollowsThePageAndOutlivesTheNextLoad() async {
     let tab = openTab("https://theme.test/")
     let themed = MockPage.themeColor(for: URL(string: "https://theme.test/")!)
-    XCTAssertEqual(tab.liveState.toolbarColor, themed, "the page's top colour")
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(themed), "the page's top colour")
     mock(tab).load(URL(string: "https://slow.test/")!)
     XCTAssertTrue(tab.liveState.isLoading)
     XCTAssertNil(tab.liveState.pageTopColor, "the engine cleared the colours for the next page")
-    XCTAssertEqual(tab.liveState.toolbarColor, themed, "…the band keeps the previous page's until they arrive")
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(themed), "…the band keeps the previous page's until they arrive")
+  }
+
+  /// A dark header over a white page (Slack): its background is reported before its top is sampled.
+  private let header = RGBA(hex: "4A154B")!
+  private let white = RGBA(r: 1, g: 1, b: 1)
+  private func gradientEdge() -> PageTopEdge {
+    let a = RGBA(hex: "7A2501")!, b = RGBA(hex: "310104")!
+    return PageTopEdge(columns: (0..<32).map { PageTopEdge.Column(mean: a.mixed(with: b, fraction: (Double($0) + 0.5) / 32)) },
+                       leading: a, trailing: b)
+  }
+
+  func testSameSiteLinkHoldsTheBandUntilTheNextTopIsSampled() async {
+    let tab = openTab("https://site.test/")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://site.test/next")!)
+    XCTAssertEqual(tab.liveState.pageBackgroundColor, white, "the Magic inputs still follow the page")
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "not the next page's white background before its top is sampled")
+    browser.simulateColors(background: white, edge: gradientEdge(), sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, gradientEdge().toolbarAppearance(), "the sampled top replaces it")
+    if case .gradient? = tab.liveState.toolbarAppearance {} else { XCTFail("a gradient band") }
+  }
+
+  func testHoldEndsWithABusyTopOrTheDeadline() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://site.test/")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    browser.samplesTopOnLoad = false
+    // A busy top (sampled, nothing measurable) releases the hold at once.
+    browser.load(URL(string: "https://site.test/busy")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
+    browser.simulateColors(background: white, sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
+    // No sample at all: the deadline gives the band the page's reported colours.
+    browser.simulateColors(background: white, top: header, sampled: true)
+    browser.load(URL(string: "https://site.test/slow-sample")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
+  }
+
+  func testOtherSitesAndUnsampledBandsAreNotHeld() async {
+    let tab = openTab("https://site.test/")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://other.test/")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "another site's colours show as they arrive")
+    // The band now shows colours reported before any sample: the next same-site link isn't held either.
+    browser.simulateColors(theme: header, background: white, sampled: false)
+    browser.load(URL(string: "https://other.test/2")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
   func testNewPagesHaveNoBrowser() {

@@ -179,17 +179,22 @@ public final class MockBrowserHandle: BrowserHandle {
 
   private func startLoad(_ url: URL) {
     loadTask?.cancel()
+    // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it, and the previous page's are
+    // cleared before the new document is announced.
+    state.documentURL = url
+    state.themeColor = nil
+    state.pageTopColor = nil
+    state.pageTopEdge = nil
+    state.topEdgeSampled = false
+    state.pageBackgroundColor = nil
+    notify(.colors)
     delegate?.browserDidStartMainDocument(self)
     state.isLoading = true
     state.progress = 0.1
     state.lastError = nil
     state.isCrashed = false
     state.url = url
-    // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it.
-    state.themeColor = nil
-    state.pageTopColor = nil
-    state.pageBackgroundColor = nil
-    notify([.loading, .url, .colors])
+    notify([.loading, .url])
     let duration = url.host() == "slow.test" ? Duration.seconds(2) : (engine?.loadDuration ?? .zero)
     if duration == .zero {
       finishLoad(url)
@@ -226,7 +231,13 @@ public final class MockBrowserHandle: BrowserHandle {
     state.faviconURL = MockPage.faviconURL(for: url)
     // Most real pages have a white top and no theme-color; a few hosts get a colourful one (Magic theme testing).
     state.themeColor = MockPage.hasThemeColor(url) ? MockPage.themeColor(for: url) : nil
-    state.pageTopColor = state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
+    if samplesTopOnLoad {
+      state.pageTopColor = state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
+      state.topEdgeSampled = true
+    } else {
+      // Like the renderer's colour report, which arrives before the engine's first top capture.
+      state.pageBackgroundColor = RGBA(r: 1, g: 1, b: 1)
+    }
     state.isAudible = url.path.contains("audio")
     state.hasVideo = url.path.contains("video")
     (view as? MockPageView)?.render(title: entry.title, url: url, error: nil)
@@ -363,6 +374,17 @@ public final class MockBrowserHandle: BrowserHandle {
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
   /// The pointer entered (`url`) or left (nil) a link (CEF `OnStatusMessage`).
   public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }
+  /// False: a finished load reports only the page's background, and the top is sampled later (`simulateColors`).
+  public var samplesTopOnLoad = true
+  /// A colour report: the renderer's theme colour / background, or an analysed top capture (`sampled`).
+  public func simulateColors(theme: RGBA? = nil, background: RGBA? = nil, top: RGBA? = nil, edge: PageTopEdge? = nil, sampled: Bool) {
+    state.themeColor = theme
+    state.pageBackgroundColor = background
+    state.pageTopColor = top
+    state.pageTopEdge = edge
+    state.topEdgeSampled = sampled
+    notify(.colors)
+  }
 
   /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close
   /// notifications of a page that called `window.close()`.

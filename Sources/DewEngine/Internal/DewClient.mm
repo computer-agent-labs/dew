@@ -403,7 +403,7 @@ void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fram
     return;
   }
   if (DewBrowser* b = Resolve(browser)) {
-    [b onLoadStartMainFrame];
+    [b onLoadStartMainFrame:ToURL(frame->GetURL())];
   }
 }
 

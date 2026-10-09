@@ -77,6 +77,12 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL isFullscreen;
 @property(nonatomic, readonly, nullable) NSColor* themeColor;
 @property(nonatomic, readonly, nullable) NSColor* pageTopColor;
+/// The same capture measured column by column (the unified top bar's band); nil until measured.
+@property(nonatomic, readonly, nullable) DewTopEdge* topEdge;
+/// A painted top capture of the current document has been analysed.
+@property(nonatomic, readonly) BOOL topEdgeSampled;
+/// The committed main document's URL (from its load start; `url` can already show a pending navigation).
+@property(nonatomic, readonly, copy, nullable) NSURL* documentURL;
 /// The page's background colour (body / root, else the default canvas colour).
 @property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;

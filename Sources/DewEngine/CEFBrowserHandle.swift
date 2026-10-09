@@ -6,6 +6,8 @@ import DewCore
 final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   let core: DewBrowser
   private weak var engine: CEFBrowserEngine?
+  /// `core.topEdge` converted once per measurement (state is read on every engine notification).
+  private var topEdgeCache: (source: DewTopEdge, edge: PageTopEdge?)?
   weak var delegate: (any BrowserHandleDelegate)?
 
   init(core: DewBrowser, engine: CEFBrowserEngine) {
@@ -34,6 +36,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isFullscreen = core.isFullscreen
     s.themeColor = core.themeColor.flatMap(Self.rgba)
     s.pageTopColor = core.pageTopColor.flatMap(Self.rgba)
+    s.pageTopEdge = topEdge
+    s.topEdgeSampled = core.topEdgeSampled
+    s.documentURL = core.documentURL
     s.pageBackgroundColor = core.pageBackgroundColor.flatMap(Self.rgba)
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed
@@ -51,6 +56,30 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     let auto = core.autoSize
     s.preferredContentSize = auto.width > 0 && auto.height > 0 ? auto : nil
     return s
+  }
+
+  private var topEdge: PageTopEdge? {
+    guard let source = core.topEdge else { return nil }
+    if let cache = topEdgeCache, cache.source === source { return cache.edge }
+    let edge = Self.pageTopEdge(source)
+    topEdgeCache = (source, edge)
+    return edge
+  }
+
+  /// `DewTopEdge`'s packed floats (see DewTypes.h) as the engine contract's `PageTopEdge`.
+  static func pageTopEdge(_ e: DewTopEdge) -> PageTopEdge? {
+    let count = e.columnCount, perColumn = 11
+    guard count > 0, e.columns.count == count * perColumn * MemoryLayout<Float>.size,
+          e.ends.count == 6 * MemoryLayout<Float>.size else { return nil }
+    let v = e.columns.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    let ends = e.ends.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    func color(_ f: [Float], _ i: Int) -> RGBA { RGBA(r: Double(f[i]), g: Double(f[i + 1]), b: Double(f[i + 2])) }
+    let columns = (0..<count).map { c in
+      let o = c * perColumn
+      return PageTopEdge.Column(mean: color(v, o), top: color(v, o + 3), bottom: color(v, o + 6),
+                                deviation: Double(v[o + 9]), withinTolerance: Double(v[o + 10]))
+    }
+    return PageTopEdge(columns: columns, leading: color(ends, 0), trailing: color(ends, 3), start: e.start, end: e.end)
   }
 
   static func rgba(_ c: NSColor) -> RGBA? {

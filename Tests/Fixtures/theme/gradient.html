@@ -1,0 +1,38 @@
+<!doctype html>
+<html data-fixture="theme.gradient">
+<head>
+<meta charset="utf-8">
+<title>Theme gradient</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* No theme-color and a white page under a coloured header, like Slack: the top bar's band must follow the header. */
+html,body{margin:0;background:#ffffff;font:15px system-ui}
+#band{height:120px}
+/* Slack's header as measured in a screenshot (2026-10-08): rises, then falls, then flattens. */
+[data-kind=slack] #band{background:linear-gradient(90deg,#732201 0%,#7a2501 12%,#5e1702 55%,#310104 85%,#370305 100%)}
+[data-kind=ramp] #band{background:linear-gradient(90deg,#1d4ed8,#0f172a)}
+/* Flat up to `flat` CSS px, then a ramp to `to` px (query parameters): one colour on a narrow page, a gradient on a wide
+   one. */
+[data-kind=wide] #band{background:#1d2b53}
+/* Kept on the flat fallback: a hard two-colour split, detail along the top, a ramp from light to dark. */
+[data-kind=split] #band{background:linear-gradient(90deg,#3f0e40 0,#3f0e40 30%,#ffffff 30%,#ffffff 100%)}
+[data-kind=busy] #band{background:repeating-linear-gradient(90deg,#222222 0,#222222 3px,#eeeeee 3px,#eeeeee 6px)}
+[data-kind=mixed] #band{background:linear-gradient(90deg,#ffffff,#000000)}
+p{padding:16px}
+</style>
+</head>
+<body><div id="band"></div><p>Top: <span id="kind"></span> (no theme-color, white background).</p>
+<script>
+const kind = F.params.get('kind') || 'slack';
+document.documentElement.dataset.kind = kind;
+document.getElementById('kind').textContent = kind;
+if (kind === 'wide') {
+  const flat = Number(F.params.get('flat') || 560), to = Number(F.params.get('to') || 760);
+  document.getElementById('band').style.background = `linear-gradient(90deg,#1d2b53 0,#1d2b53 ${flat}px,#7e2553 ${to}px)`;
+}
+F.report('kind', kind);
+F.ready();
+</script>
+</body>
+</html>

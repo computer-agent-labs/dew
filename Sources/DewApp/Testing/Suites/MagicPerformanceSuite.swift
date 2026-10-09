@@ -67,6 +67,22 @@ final class MagicPerformanceSuites: E2ESuiteProvider {
         try await Self.measure(ctx, browser: browser, window: w, prefix: "magic.theme_churn", seconds: 12,
                                maxCaptures: twoHz ? 26 : 13, requireCaptures: !baseline)
         _ = try await ctx.js(browser, "(clearInterval(window.__dewMagicTheme), true)")
+
+        // The same churn as gradients (the unified top bar's band then draws a gradient after every capture).
+        _ = try await ctx.js(browser, """
+          (() => {
+          let tick = 0;
+          window.__dewMagicGradient = setInterval(() => {
+            const h = (++tick * 17) % 360;
+            document.getElementById('band').style.background =
+              `linear-gradient(90deg, hsl(${h} 70% 32%), hsl(${(h + 50) % 360} 70% 18%))`;
+          }, 80); return true;
+          })()
+          """)
+        ctx.onCleanup { _ = try? await browser.evaluateJavaScript("clearInterval(window.__dewMagicGradient)") }
+        try await Self.measure(ctx, browser: browser, window: w, prefix: "magic.gradient_churn", seconds: 12,
+                               maxCaptures: twoHz ? 26 : 13, requireCaptures: !baseline)
+        _ = try await ctx.js(browser, "(clearInterval(window.__dewMagicGradient), true)")
       }
     }]
   }
@@ -111,6 +127,12 @@ final class MagicPerformanceSuites: E2ESuiteProvider {
     let captures = ((latest["topColorSampleCount"] as? NSNumber)?.intValue ?? captureStart) - captureStart
     let reports = ((latest["pageColorReportCount"] as? NSNumber)?.intValue ?? reportStart) - reportStart
     ctx.metric(prefix + ".captures", Double(captures), unit: "count")
+    // Off-main decode + analysis per capture, and the top bar band's column measurement within it.
+    for (key, name) in [("topStripAnalysisMicros", "analysis_us_per_capture"), ("topEdgeMeasureMicros", "edge_measure_us_per_capture")] {
+      if captures > 0, let start = (stats[key] as? NSNumber)?.doubleValue, let end = (latest[key] as? NSNumber)?.doubleValue {
+        ctx.metric(prefix + "." + name, (end - start) / Double(captures), unit: "us")
+      }
+    }
     ctx.metric(prefix + ".reports", Double(reports), unit: "count")
     ctx.metric(prefix + ".largest_blank_strip", Double(geometry.worstGap), unit: "pt")
     let page = try await ctx.js(browser, "window.__dewMagicPerfProbe.finish()")

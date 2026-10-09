@@ -217,6 +217,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(0, str(0));
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
+      msg->GetArgumentList()->SetString(3, str(3));
       frame->SendProcessMessage(PID_BROWSER, msg);
     }
     return true;
@@ -303,7 +304,9 @@ const char kMediaObserver[] = R"JS((function (report) {
   window.addEventListener('pagehide', () => { if (last && last !== '000') { last = '000'; report('000'); } });
 }))JS";
 
-// theme-color (media-aware), computed page background and MIME type for the "Magic" theme.
+// theme-color (media-aware), computed page background and MIME type for the "Magic" theme, and the width of a classic
+// scrollbar in CSS px (left out of the top bar band's measurement; negative when it's on the left). Fixed under a resize,
+// so resizing alone reports nothing.
 const char kColorObserver[] = R"JS((function (report) {
   let ctx = null, last = null, timer = 0;
   const norm = c => {
@@ -331,9 +334,15 @@ const char kColorObserver[] = R"JS((function (report) {
       /dark/.test(getComputedStyle(document.documentElement).colorScheme || '');
     return dark ? '#121212' : '#ffffff';
   };
+  const gutter = () => {
+    const root = document.documentElement;
+    if (!root || !innerWidth) return 0;
+    const g = Math.max(0, innerWidth - root.clientWidth);
+    return getComputedStyle(root).direction === 'rtl' ? -g : g;
+  };
   const send = () => {
     timer = 0;
-    const v = [theme(), bg(), document.contentType || ''];
+    const v = [theme(), bg(), document.contentType || '', String(gutter())];
     // Header-only theme changes need a new native top-strip sample even when body/theme-color stay the same.
     // Compare visible styles instead of sending every DOM mutation (feeds and clocks can change continuously).
     const top = [];
@@ -347,7 +356,7 @@ const char kColorObserver[] = R"JS((function (report) {
       }
     }
     const k = v.join('|') + '|' + top.join('|');
-    if (k !== last) { last = k; report(v[0], v[1], v[2]); }
+    if (k !== last) { last = k; report(v[0], v[1], v[2], v[3]); }
   };
   const later = () => { if (!timer) timer = setTimeout(send, 250); };
   const start = () => {

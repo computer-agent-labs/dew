@@ -66,9 +66,10 @@ public final class TabLiveState {
   /// Site-specific page accent (Slack's sidebar theme colour).
   public var accentOverride: RGBA?
   public var faviconAccentColor: RGBA?
-  /// The page card's toolbar band (`PageColors.toolbarColor`). A navigation clears the engine's colours; this keeps the
-  /// previous page's until the next page's arrive, so the band doesn't flash on every link.
-  public var toolbarColor: RGBA?
+  /// The page card's toolbar band (`PageColors.toolbarAppearance(edge:)`). A navigation clears the engine's colours; this
+  /// keeps the previous page's until the next page's arrive, and on the same site until the next page's top has been
+  /// sampled (`TabRuntime`), so the band doesn't flash on every link.
+  public var toolbarAppearance: ToolbarAppearance?
 
   public var faviconImage: NSImage?
 

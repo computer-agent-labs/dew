@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Unified top bar (request, 2026-09-29): the URL row sits on the page's own card, on a band coloured like the
 /// page's top, so the bar and the page read as one piece — in every theme, not only Magic. Read from a window capture:
@@ -20,7 +21,7 @@ extension UISuites {
       let browser = try await ctx.readyBrowser(d, w, tabID)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
       try await ctx.waitUntil("the band has the page's top colour (#ff0000)", timeout: 8) {
-        guard let c = tab.liveState.toolbarColor else { return false }
+        guard case .solid(let c)? = tab.liveState.toolbarAppearance else { return false }
         return c.r > 0.9 && c.g < 0.1 && c.b < 0.1
       }
 
@@ -56,6 +57,258 @@ extension UISuites {
         ctx.expect(!line.dominant.close(to: aboveLine.dominant, tolerance: 4) && line.dominant.close(to: aboveLine.dominant, tolerance: 24),
                    "\(scheme.rawValue): a faint divider along the band's bottom", "divider \(line.dominant), band \(aboveLine.dominant)")
       }
+    }
+
+    // The url/top bar must follow themes, blending with
+    // the web app". Slack's header is a gradient over a white page without a theme colour: the band showed the white.
+    s.test("unified top bar: a gradient header carries on across the band, end to end, in every theme",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previous = app.preferences.colorScheme
+      defer { app.preferences.colorScheme = previous; app.updatePalette() }
+      let ids = try await ctx.workspace(d, "Gradient", tree: [("t", [])], urls: [try ctx.fixture("/theme/gradient.html", ["kind": "slack"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      try await ctx.waitUntil("the band takes the header's gradient", timeout: 8) {
+        if case .gradient? = tab.liveState.toolbarAppearance { return true }
+        return false
+      }
+      guard case .gradient(let stops)? = tab.liveState.toolbarAppearance else { throw E2EFailure(description: "no gradient") }
+      ctx.log("stops: " + stops.map { String(format: "%.3f %@", $0.location, $0.color.hex) }.joined(separator: ", "))
+      ctx.metric("topbar.gradient_stops", Double(stops.count), unit: "count")
+      ctx.expect(stops.count <= 8, "a handful of stops", "\(stops.count)")
+      // The real ends of the page's edge (the fixture's CSS end colours), not the outer columns' centres.
+      for (label, stop, css) in [("left", stops.first, "732201"), ("right", stops.last, "370305")] {
+        let expected = try ctx.unwrap(RGBA(hex: css), "colour")
+        let c = try ctx.unwrap(stop?.color, "\(label) stop")
+        ctx.expect(max(abs(c.r - expected.r), abs(c.g - expected.g), abs(c.b - expected.b)) <= 2.5 / 255,
+                   "the \(label) stop is the page's \(label) end (#\(css))", c.hex)
+      }
+      ctx.expect(browser.state.pageTopColor == nil, "Magic's sampled top is unchanged: no dominant colour in a gradient")
+      ctx.expect(PaneToolbarTint.main(app, palette: app.palette).colorScheme == .dark, "light controls on the dark header")
+      // The classification runs on the main thread at each analysed capture: it must stay negligible.
+      if let edge = browser.state.pageTopEdge {
+        let t0 = e2eNowNs()
+        for _ in 0..<100 { _ = edge.toolbarAppearance() }
+        ctx.metric("topbar.classify_ms", Double(e2eNowNs() - t0) / 1e6 / 100)
+        ctx.metric("topbar.edge_columns", Double(edge.columns.count), unit: "count")
+      }
+      let stats = DewEngineBootstrap.diagnostics(browser)
+      for key in ["topColorSampleCount", "topStripAnalysisMicros", "topEdgeMeasureMicros", "lastTopSampleSurfaceWidth",
+                  "lastTopSampleExpectedWidth", "topSampleGeometryDiscards"] {
+        ctx.log("\(key) = \((stats[key] as? NSNumber)?.doubleValue ?? -1)")
+      }
+
+      for scheme in [ColorSchemeSetting.magic, .light] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.6)
+        let image = try ctx.unwrap(ctx.capture(w, "gradient-band-\(scheme.rawValue)"), "window capture")
+        let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
+        let page = browser.view.convert(browser.view.bounds, to: nil)
+        // Across the band: above the controls (the pill leaves the band's top 5 pt), clear of the card's rounded corners.
+        for f in [0.02, 0.25, 0.5, 0.75, 0.98] {
+          let x = page.minX + (page.width - 4) * f
+          let band = E2ERegion(image, NSRect(x: x, y: page.maxY + 36.5, width: 4, height: 2), windowHeight: height, scale: scale)
+          let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
+          guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
+          ctx.log("\(scheme.rawValue) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
+          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(scheme.rawValue): at \(Int(f * 100))% the band is the page's top colour",
+                     "band \(band.mean), page \(top.mean)")
+        }
+      }
+    }
+
+    s.test("unified top bar: in split screen each card's band carries on its own page's gradient",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Split gradients", tree: [("t", [])], urls: [try ctx.fixture("/theme/gradient.html", ["kind": "slack"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let mainBrowser = try await ctx.readyBrowser(d, w, tabID)
+      let main = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let ws = try ctx.unwrap(app.currentWorkspace, "workspace")
+      let side = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/theme/gradient.html", ["kind": "ramp"]),
+                                                      switchToTab: true, displayInSideView: true), "side page")
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        guard let b = app.runtime.browser(for: side) else { return false }
+        return b.view.window === w && !b.state.isLoading && b.state.url?.path == "/theme/gradient.html"
+      }
+      let sideBrowser = try ctx.unwrap(app.runtime.browser(for: side), "side browser")
+      // Both pages are narrower now: each is measured again at its new width once the panel has settled.
+      @MainActor func measuredWidth(_ b: any BrowserHandle) -> Double {
+        (DewEngineBootstrap.diagnostics(b)["lastTopSampleExpectedWidth"] as? NSNumber)?.doubleValue ?? 0
+      }
+      @MainActor func state() -> String {
+        "main \(String(describing: main.liveState.toolbarAppearance)) measured \(measuredWidth(mainBrowser)) of \(mainBrowser.view.bounds.width) pt; "
+          + "side \(String(describing: side.liveState.toolbarAppearance)) measured \(measuredWidth(sideBrowser)) of \(sideBrowser.view.bounds.width) pt"
+      }
+      let both = await ctx.poll(timeout: 8) {
+        guard case .gradient(let m)? = main.liveState.toolbarAppearance, case .gradient(let s)? = side.liveState.toolbarAppearance,
+              let mainFirst = m.first?.color, let sideFirst = s.first?.color else { return false }
+        return mainFirst.r > sideFirst.r && sideFirst.b > mainFirst.b
+          && abs(measuredWidth(mainBrowser) - Double(mainBrowser.view.bounds.width * w.backingScaleFactor)) < 2
+      }
+      ctx.log(state())
+      try ctx.require(both, "both bands are their own page's gradient, the main one measured at its split width", state())
+      await ctx.sleep(0.6)
+      let image = try ctx.unwrap(ctx.capture(w, "split-gradients"), "window capture")
+      let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
+      for (label, browser) in [("main", mainBrowser), ("side", sideBrowser)] {
+        let page = browser.view.convert(browser.view.bounds, to: nil)
+        for f in [0.04, 0.5, 0.96] {
+          let x = page.minX + (page.width - 4) * f
+          let band = E2ERegion(image, NSRect(x: x, y: page.maxY + 36.5, width: 4, height: 2), windowHeight: height, scale: scale)
+          let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
+          guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
+          ctx.log("\(label) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
+          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(label) card at \(Int(f * 100))%: the band is its page's top colour",
+                     "band \(band.mean), page \(top.mean)")
+        }
+      }
+    }
+
+    s.test("unified top bar: a hard split, detail along the top or a light-to-dark ramp keep a flat band",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Flat band", tree: [("t", [])], urls: [try ctx.fixture("/theme/gradient.html", ["kind": "ramp"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      try await ctx.waitUntil("a smooth ramp is a gradient", timeout: 8) {
+        if case .gradient? = tab.liveState.toolbarAppearance { return true }
+        return false
+      }
+      for (kind, expected) in [("split", "the dominant white"), ("busy", "the white background"), ("mixed", "the white background")] {
+        browser.load(try ctx.fixture("/theme/gradient.html", ["kind": kind]))
+        try await ctx.waitUntil("\(kind): the new page's top is analysed", timeout: 8) {
+          browser.state.documentURL?.query?.contains("kind=\(kind)") == true && browser.state.topEdgeSampled
+        }
+        await ctx.sleep(0.3)
+        let appearance = tab.liveState.toolbarAppearance
+        ctx.log("\(kind): \(String(describing: appearance)), edge columns \(browser.state.pageTopEdge?.columns.count ?? 0)")
+        guard case .solid(let c)? = appearance else {
+          ctx.expect(false, "\(kind): a flat band", String(describing: appearance))
+          continue
+        }
+        ctx.expect(c.r > 0.9 && c.g > 0.9 && c.b > 0.9, "\(kind): \(expected)", c.hex)
+      }
+    }
+
+    s.test("unified top bar: a link on the same site keeps the band until the next page's top is sampled",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Hold", tree: [("t", [])], urls: [try ctx.fixture("/theme/gradient.html", ["kind": "slack"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      try await ctx.waitUntil("the band takes the header's gradient", timeout: 8) {
+        if case .gradient? = tab.liveState.toolbarAppearance { return true }
+        return false
+      }
+      for round in 1...3 {
+        let kind = round % 2 == 1 ? "ramp" : "slack"
+        browser.load(try ctx.fixture("/theme/gradient.html", ["kind": kind, "n": "\(round)"]))
+        // Every run-loop turn until the new page's gradient shows: never the page's white background in between.
+        var looks: [String] = []
+        let arrived = await ctx.poll(timeout: 6, interval: 0.004) {
+          let look: String
+          switch tab.liveState.toolbarAppearance {
+          case .solid(let c)?: look = "solid \(c.hex)"
+          case .gradient(let stops)?: look = "gradient from \(stops.first?.color.hex ?? "-")"
+          case nil: look = "none"
+          }
+          if looks.last != look { looks.append(look) }
+          return browser.state.documentURL?.query?.contains("n=\(round)") == true && browser.state.topEdgeSampled
+            && look.hasPrefix("gradient from \(kind == "ramp" ? "1D" : "73")")
+        }
+        ctx.log("round \(round) (\(kind)): " + looks.joined(separator: " → "))
+        ctx.expect(arrived, "round \(round): the next page's gradient shows")
+        ctx.expect(!looks.contains { $0.hasPrefix("solid") || $0 == "none" }, "round \(round): no flat band in between", looks.joined(separator: " → "))
+      }
+    }
+
+    s.test("unified top bar: a page's top is measured again once a resize or zoom settles, never during it",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Resize", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let original = w.frame
+      defer { w.setFrame(original, display: true); browser.setZoomLevel(0) }
+      @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+      @MainActor func pageWidth() -> CGFloat { browser.view.bounds.width }
+      /// The header's flat part, within the display → sRGB conversion's unit either way.
+      @MainActor func isFlatHeader() -> Bool {
+        guard case .solid(let c)? = tab.liveState.toolbarAppearance else { return false }
+        return abs(c.r - 0x1D / 255.0) < 2.5 / 255 && abs(c.g - 0x2B / 255.0) < 2.5 / 255 && abs(c.b - 0x53 / 255.0) < 2.5 / 255
+      }
+      @MainActor func look() -> String { String(describing: tab.liveState.toolbarAppearance) }
+      /// A live drag: a new window width every few frames.
+      @MainActor func drag(by delta: CGFloat, steps: Int = 16) async {
+        let start = w.frame
+        for i in 1...steps {
+          var f = start
+          f.size.width = start.width + delta * CGFloat(i) / CGFloat(steps)
+          w.setFrame(f, display: true)
+          await ctx.sleep(0.06)
+        }
+      }
+      // As narrow as the window goes, and room to widen it by 360 pt.
+      let screen = try ctx.unwrap(w.screen?.visibleFrame, "screen")
+      var narrow = w.frame
+      narrow.size.width = max(w.minSize.width, 400)
+      narrow.origin.x = screen.minX
+      w.setFrame(narrow, display: true)
+      await ctx.sleep(0.8)
+      if w.frame.maxX + 360 > screen.maxX { try ctx.skip("no room on this screen to widen the window by 360 pt") }
+      let narrowPage = pageWidth()
+      // Flat up to 40 CSS px past the narrow page's right edge, then a ramp: one colour now, a gradient 360 pt wider.
+      browser.load(try ctx.fixture("/theme/gradient.html", ["kind": "wide", "flat": "\(Int(narrowPage) + 40)", "to": "\(Int(narrowPage) + 240)"]))
+      try await ctx.waitForJS(browser, "document.documentElement.dataset.kind === 'wide' && window.__ready === true", timeout: 10)
+      ctx.log("narrow page \(narrowPage) pt")
+      let flat = await ctx.poll(timeout: 6) { isFlatHeader() }
+      ctx.log("narrow: \(look())")
+      try ctx.require(flat, "a narrow page's top is one colour", look())
+      await ctx.sleep(1.5)
+
+      @MainActor func check(_ label: String, expectGradient: Bool, _ change: () async -> Void) async throws {
+        let before = captures()
+        await change()
+        let during = captures() - before
+        ctx.metric("topbar.captures_while_changing", Double(during), unit: "count")
+        ctx.expect(during == 0, "\(label): nothing captured while it keeps changing", "\(during)")
+        let measured = await ctx.poll(timeout: 4) {
+          if case .gradient? = tab.liveState.toolbarAppearance { return expectGradient }
+          return !expectGradient && isFlatHeader()
+        }
+        ctx.log("\(label): \(look())")
+        ctx.expect(measured, "\(label): measured once it settles", look())
+        await ctx.sleep(1.5)
+        let settled = captures() - before
+        ctx.metric("topbar.captures_after_settling", Double(settled), unit: "count")
+        ctx.expect(settled >= 1 && settled <= 2, "\(label): one capture after it settles", "\(settled)")
+      }
+      try await check("wider: the ramp comes into view", expectGradient: true) { await drag(by: 360) }
+      // Zoomed in, the same page is narrower in CSS px: the ramp leaves the view without any width change.
+      try await check("zoomed to 175 %", expectGradient: false) { browser.setZoomLevel(log(1.75) / log(1.2)); await ctx.sleep(0.1) }
+      try await check("zoomed back", expectGradient: true) { browser.setZoomLevel(0); await ctx.sleep(0.1) }
+      try await check("narrower again", expectGradient: false) { await drag(by: -360) }
     }
 
     // Found (2026-09-29): after the first navigation there was no back button, and a page with both a previous
@@ -200,5 +453,15 @@ extension UISuites {
       let back = try ctx.unwrap(frame("topbar.splitScreen"), "split screen button, panel closed again")
       ctx.expect(back.minX >= mainCard.minX && back.maxX <= mainCard.maxX, "the right-hand buttons are back on the main card", NSStringFromRect(back))
     }
+  }
+}
+
+extension E2ERegion {
+  /// The region's average colour (exact, unlike `dominant`'s 8-level bins: a gradient's colour can sit on a bin edge).
+  var mean: E2ECapture.Pixel {
+    var sum = (r: 0, g: 0, b: 0)
+    for i in 0..<count { sum.r += Int(pixels[i * 4]); sum.g += Int(pixels[i * 4 + 1]); sum.b += Int(pixels[i * 4 + 2]) }
+    let n = max(count, 1)
+    return E2ECapture.Pixel(r: (sum.r + n / 2) / n, g: (sum.g + n / 2) / n, b: (sum.b + n / 2) / n)
   }
 }

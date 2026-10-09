@@ -101,6 +101,14 @@ public struct BrowserState: Equatable, Sendable {
   public var themeColor: RGBA?
   /// Sampled color of the top rows of the rendered page ("Magic" theme input); nil when the strip isn't uniform.
   public var pageTopColor: RGBA?
+  /// The same capture measured column by column (the unified top bar's band continues it); nil until measured and when
+  /// the strip wasn't measurable.
+  public var pageTopEdge: PageTopEdge?
+  /// A painted top-colour capture of the current document has been analysed (a nil `pageTopColor` / `pageTopEdge` then
+  /// means "not uniform / not smooth" rather than "not sampled yet").
+  public var topEdgeSampled: Bool = false
+  /// The committed main document's URL, from its load start (`url` can already show a pending navigation).
+  public var documentURL: URL?
   /// The page's background (body / root, else the default canvas colour): the Magic
   /// fallback after the sampled top and the theme colour.
   public var pageBackgroundColor: RGBA?
@@ -135,7 +143,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let favicon = Fields(rawValue: 1 << 4)
     public static let audio = Fields(rawValue: 1 << 5)
     public static let fullscreen = Fields(rawValue: 1 << 6)
-    public static let colors = Fields(rawValue: 1 << 7)     // themeColor / pageTopColor / pageBackgroundColor
+    public static let colors = Fields(rawValue: 1 << 7)     // themeColor / pageTopColor / pageTopEdge / topEdgeSampled / pageBackgroundColor
     public static let zoom = Fields(rawValue: 1 << 8)
     public static let crash = Fields(rawValue: 1 << 9)
     public static let media = Fields(rawValue: 1 << 10)     // hasVideo / isInPictureInPicture
