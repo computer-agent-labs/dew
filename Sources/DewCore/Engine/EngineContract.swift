@@ -99,6 +99,15 @@ public struct TopEdgeSample: Equatable, Sendable {
   }
 }
 
+/// What's under the top bar while the page is scrolled from its top (`BrowserState.pageUnderBar`), read from the page's
+/// layout as it moves, never from its pixels.
+public enum PageUnderBar: Equatable, Sendable {
+  /// What was under the bar at the page's top is there again (a header still in view, a sticky one): the top's look.
+  case top
+  /// The colour of the page's backgrounds there.
+  case color(RGBA)
+}
+
 /// Snapshot of page state. `BrowserHandleDelegate.browserDidUpdateState` reports which fields changed.
 public struct BrowserState: Equatable, Sendable {
   public var url: URL?
@@ -123,17 +132,26 @@ public struct BrowserState: Equatable, Sendable {
   /// A painted top-colour capture of the current document has been analysed (a nil `pageTopColor` / `pageTopEdge` then
   /// means "not uniform / not smooth" rather than "not sampled yet").
   public var topEdgeSampled: Bool = false
+  /// The sampled top showed only the window's default background while the page was loading (it cleared its own and
+  /// hasn't painted yet): the top bar's band keeps its look until a capture once loaded.
+  public var topEdgeIsProvisional: Bool = false
   /// The committed main document's URL, from its load start (`url` can already show a pending navigation).
   public var documentURL: URL?
   /// The last accepted top measurement: which page it was captured on and the page's colours then (the look remembered
   /// for that page). Colour reports from the page don't change it.
   public var topEdgeSample: TopEdgeSample?
   /// The page is scrolled away from its top. The page's top colour is the top of the document (as in WebKit):
-  /// it isn't sampled meanwhile, and the colours sampled at the top stay.
+  /// it isn't sampled meanwhile, and the colours sampled at the top stay (Magic's).
   public var pageScrolledFromTop: Bool = false
+  /// Scrolled from the top: what's under the top bar now (the band follows it); nil when it can't be told (an image, a
+  /// gradient), or at the top.
+  public var pageUnderBar: PageUnderBar?
   /// The page's background (body / root, else the default canvas colour): the Magic
   /// fallback after the sampled top and the theme colour.
   public var pageBackgroundColor: RGBA?
+  /// `pageBackgroundColor` is the default canvas (the page sets no background): the top bar's band never takes it (it
+  /// shows while a page loads, then the page's real top replaces it: a flash).
+  public var pageBackgroundIsDefault: Bool = false
   /// Chromium zoom level (0 == 100%, each step ≈ 20%).
   public var zoomLevel: Double = 0
   public var isCrashed: Bool = false

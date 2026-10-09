@@ -580,6 +580,16 @@ struct PendingPopup {
   NSColor* _topEdgeSampleThemeColor;
   NSColor* _topEdgeSampleBackgroundColor;
   BOOL _pageScrolledFromTop;  // from the renderer: the page's top colour is sampled only at the top of the document
+  // From the renderer while scrolled from the top: what's under the top bar (its layout's colour there), or what was
+  // under it at the top (`_underBarTop`); neither: unknown.
+  NSColor* _underBarColor;
+  BOOL _underBarTop;
+  // The renderer's key of what's under the bar at the top (its colour, or what styles can't tell), and the one the
+  // accepted capture was taken with: scrolled, the same key under the bar means the accepted look is still what's there.
+  NSString* _topKey;
+  NSString* _acceptedTopKey;
+  BOOL _topEdgeProvisional;  // the accepted capture saw only the window's default background while the page was loading
+  BOOL _pageBackgroundDefault;  // the reported background is the default canvas (the page sets none)
   BOOL _scrollStateKnown;     // the document has said whether it's at its top (nothing is sampled before)
   BOOL _pageScrollSettled;    // the renderer: no scroll of a top-moving scroller lately (and two stable frames)
   BOOL _topDirty;             // the renderer: something at the page's top changed; its new signature is on the way
@@ -806,6 +816,18 @@ struct PendingPopup {
 }
 - (BOOL)pageScrolledFromTop {
   return _pageScrolledFromTop;
+}
+- (NSColor*)underBarColor {
+  return _underBarColor;
+}
+- (BOOL)pageBackgroundIsDefault {
+  return _pageBackgroundDefault;
+}
+- (BOOL)topEdgeIsProvisional {
+  return _topEdgeProvisional;
+}
+- (BOOL)underBarShowsTop {
+  return _underBarTop;
 }
 - (NSColor*)pageBackgroundColor {
   return _pageBackgroundColor;
@@ -2192,6 +2214,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   DewStateFields f = 0;
   if (_isLoading != loading) {
     _isLoading = loading;
+    if (!loading && _topEdgeProvisional) {
+      [self requestTopSample:0.25];  // a held provisional sample is replaced by one taken now the page has loaded
+    }
     f |= DewStateFieldLoading;
     if (!loading) {
       _progress = 1.0;
@@ -2240,12 +2265,18 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   ++_activityGeneration;
   // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
   _scrollbarGutter = 0;
-  if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled) {
+  if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled || _underBarColor || _underBarTop) {
     _themeColor = nil;
     _pageTopColor = nil;
     _topEdge = nil;
     _topEdgeSampled = NO;
     _pageBackgroundColor = nil;
+    _underBarColor = nil;
+    _underBarTop = NO;
+    _pageBackgroundDefault = NO;
+    _topKey = nil;
+    _acceptedTopKey = nil;
+    _topEdgeProvisional = NO;
     [self notify:DewStateFieldColors];
   }
   [self.delegate browserDidStartMainDocument:self];
@@ -2496,6 +2527,10 @@ static NSColor* ParseCSSColor(NSString* s) {
       _scrollbarGutter = std::isfinite(gutter) ? MAX(-200.0, MIN(200.0, gutter)) : 0;
     }
     BOOL changed = ![theme isEqual:_themeColor] || ![bg isEqual:_pageBackgroundColor];
+    // The default canvas (the page sets no background): Magic's fallback; the band never takes it.
+    const BOOL bgDefault = args->GetSize() > 10 && args->GetString(10).ToString() == "0";
+    changed |= bgDefault != _pageBackgroundDefault;
+    _pageBackgroundDefault = bgDefault;
     BOOL wanted = NO;
     if (args->GetSize() > 4) {
       const BOOL scrolled = args->GetString(4).ToString() == "0";
@@ -2508,6 +2543,27 @@ static NSColor* ParseCSSColor(NSString* s) {
       }
       changed |= scrolled != _pageScrolledFromTop;
       _pageScrolledFromTop = scrolled;
+      // What's under the bar. At the top, the key of what's there (taken with the next capture). Scrolled, the key of
+      // what's under the bar now and its colour once it's settled under it: the accepted capture's key again means its
+      // look is what's there (a header still in view, a sticky one); else the colour; else unknown. The band follows it
+      // as the page moves.
+      NSString* key = args->GetSize() > 9 ? ToNS(args->GetString(9)) : @"";
+      NSString* agreed = args->GetSize() > 11 ? ToNS(args->GetString(11)) : @"";
+      BOOL underTop = NO;
+      NSColor* underColor = nil;
+      if (!scrolled) {
+        if (key.length) {
+          _topKey = key;
+        }
+      } else {
+        underTop = key.length > 0 && [key isEqualToString:_acceptedTopKey ?: @""];
+        underColor = underTop ? nil : ParseCSSColor(agreed);
+      }
+      if (underTop != _underBarTop || !(underColor == _underBarColor || [underColor isEqual:_underBarColor])) {
+        _underBarTop = underTop;
+        _underBarColor = underColor;
+        changed = YES;
+      }
       _pageScrollSettled = settled;
       _scrollStateKnown = YES;
       _topDirty = NO;
@@ -2727,6 +2783,8 @@ static NSColor* ParseCSSColor(NSString* s) {
   const BOOL churning = [self topChurning];
   const NSUInteger inputGeneration = [self scrollInput].generation;
   NSString* signature = _topSignature;
+  NSString* topKey = _topKey;
+  const BOOL loadingAtStart = _isLoading;
   const BOOL reusable = _topReusable;
   NSURL* pageURL = [self committedMainFrameURL];
   __weak DewBrowser* weakSelf = self;
@@ -2811,6 +2869,8 @@ static NSColor* ParseCSSColor(NSString* s) {
                                           [s3 publishTopColor:c
                                                          edge:edge
                                                     signature:signature
+                                                       topKey:topKey
+                                               loadingAtStart:loadingAtStart
                                                      reusable:reusable && settledCapture
                                                       pageURL:[now isEqual:pageURL] ? pageURL : nil
                                                     pageWidth:pageWidth
@@ -2846,6 +2906,8 @@ static NSColor* ParseCSSColor(NSString* s) {
 - (void)publishTopColor:(NSColor*)c
                    edge:(DewTopEdge*)edge
               signature:(NSString*)signature
+                 topKey:(NSString*)topKey
+         loadingAtStart:(BOOL)loadingAtStart
                reusable:(BOOL)reusable
                 pageURL:(NSURL*)pageURL
               pageWidth:(CGFloat)pageWidth
@@ -2875,6 +2937,18 @@ static NSColor* ParseCSSColor(NSString* s) {
     ++_topEdgeSampleSerial;
     // The accepted baseline: what was under the top edge when this capture began, promoted with its look.
     _acceptedSignature = signature;
+    _acceptedTopKey = topKey;
+    // Only the window's default background under the bar in a capture begun while the page was loading (it cleared its
+    // own and hasn't painted yet): the band keeps its look until a capture begun once loaded (one is requested when
+    // loading ends).
+    const BOOL provisional = [topKey isEqualToString:@"~"] && loadingAtStart;
+    if (provisional != _topEdgeProvisional) {
+      _topEdgeProvisional = provisional;
+      changed = YES;
+    }
+    if (provisional && !_isLoading) {
+      [self requestTopSample:0.25];  // loading ended while it was taken: replaced by one taken now
+    }
     _acceptedReusable = reusable && signature.length > 0;
     _acceptedAt = DewUptime();
     _acceptedBacking = backing;
@@ -2882,7 +2956,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     [self armTopSampleRefresh];
     _topEdgeSampleTopColor = _pageTopColor;
     _topEdgeSampleThemeColor = _themeColor;
-    _topEdgeSampleBackgroundColor = _pageBackgroundColor;
+    _topEdgeSampleBackgroundColor = _pageBackgroundDefault ? nil : _pageBackgroundColor;
     // Announced with the next change only: a capture confirming what's shown changes nothing for the app.
     if (!_topEdgeSampled) {
       _topEdgeSampled = YES;
@@ -3885,6 +3959,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"topSampleGeometryDiscards"] = @(_topSampleGeometryDiscards);
   d[@"topSampleScrollDiscards"] = @(_topSampleScrollDiscards);
   d[@"pageScrolledFromTop"] = @(_pageScrolledFromTop);
+  d[@"underBar"] = _underBarTop ? @"top" : _underBarColor ? _underBarColor.description : @"";
+  d[@"acceptedTopKey"] = _acceptedTopKey ?: @"";
   d[@"pageScrollSettled"] = @(_pageScrollSettled);
   d[@"topSampleReuses"] = @(_topSampleReuses);
   d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);

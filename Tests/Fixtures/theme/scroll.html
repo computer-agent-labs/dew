@@ -33,6 +33,7 @@ if (interval > 0) {
 }
 // ?hover=1: the header turns blue under the pointer. ?img=1: an image at the very top of the header (its pixels can
 // change without a style change). ?app=1: the page scrolls in a full-window element (an app shell), not the viewport.
+// ?sections=1: a dark section under the header. ?sticky=1: a sticky header that turns yellow once scrolled.
 if (F.params.get('hover')) {
   const st = document.createElement('style'); st.textContent = '#header:hover{background:#0b2a6f !important}'; document.head.appendChild(st);
 }
@@ -47,6 +48,21 @@ if (F.params.get('pseudo')) {
   const st = document.createElement('style');
   st.textContent = '#header{position:relative;background:transparent !important} #header::before{content:"";position:absolute;inset:0;background:#111111;z-index:-1} #header.blue::before{background:#0b2a6f} #header{z-index:0}';
   document.head.appendChild(st);
+}
+if (F.params.get('sections')) {
+  // A dark section between the header and the feed (a landing page): the band takes each as it passes under the bar.
+  const section = document.createElement('div'); section.id = 'section';
+  section.style.cssText = 'height:600px;background:#2a0b3d;color:#fff;padding:16px;box-sizing:border-box';
+  section.textContent = 'Section';
+  feed.before(section);
+}
+if (F.params.get('sticky')) {
+  // A header that stays at the top and changes colour once the page is scrolled (as many sites' do; yellow here, unlike
+  // anything else on the page).
+  const st = document.createElement('style');
+  st.textContent = '#header{position:sticky;top:0;z-index:2} #header.scrolled{background:#ffcc00 !important;color:#111}';
+  document.head.appendChild(st);
+  addEventListener('scroll', () => document.getElementById('header').classList.toggle('scrolled', scrollY > 100), { passive: true });
 }
 if (F.params.get('img')) {
   const img = new Image(); img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#111111"/></svg>');

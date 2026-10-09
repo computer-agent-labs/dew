@@ -224,6 +224,60 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
+  /// Scrolled from the top, the band follows what's under the bar as the page moves; back at the top, the top's look.
+  func testScrolledTheBandFollowsWhatsUnderTheBar() {
+    let tab = openTab("https://site.test/")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, edge: gradientEdge(), sampled: true)
+    let top = gradientEdge().toolbarAppearance()
+    XCTAssertEqual(tab.liveState.toolbarAppearance, top)
+    browser.simulateScroll(fromTop: true, underBar: .top)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, top, "the header still under the bar: the top's measured look")
+    let feed = RGBA(hex: "F5F5F5")!
+    browser.simulateScroll(fromTop: true, underBar: .color(feed))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(feed), "the header gone: the page under the bar")
+    browser.simulateScroll(fromTop: true, underBar: nil)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(feed), "unknown there (an image): what's shown stays")
+    browser.simulateScroll(fromTop: true, underBar: .top)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, top, "the header back under the bar")
+    browser.simulateScroll(fromTop: true, underBar: .color(header))
+    browser.simulateScroll(fromTop: false)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, top, "at the top: the top's look")
+  }
+
+  func testAPageOpenedScrolledShowsWhatsUnderTheBarRatherThanAHold() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://site.test/a")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://site.test/b")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "held")
+    let blue = RGBA(hex: "0B2A6F")!
+    browser.simulateScroll(fromTop: true, underBar: .color(blue))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "opened scrolled: what's under the bar")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "the hold's deadline doesn't take it back")
+  }
+
+  /// No sudden white may show first while the page is loading. A page that
+  /// sets no background reports the default canvas (white): the band never takes it.
+  func testTheBandNeverTakesTheDefaultCanvas() {
+    let tab = openTab("https://chat.test/")
+    let browser = mock(tab)
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://work.test/client")!)
+    let loading = RGBA(hex: "1A1D21")!
+    browser.simulateColorReport(background: loading)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(loading), "the loading screen's own background")
+    browser.simulateColorReport(background: white, defaultBackground: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(loading), "not the default white once the app clears it")
+    browser.simulateColors(background: white, top: white, sampled: true, provisional: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(loading), "nor a capture of it while loading")
+    browser.simulateColors(background: white, edge: gradientEdge(), sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, gradientEdge().toolbarAppearance(), "the measured top")
+  }
+
   func testNewPagesHaveNoBrowser() {
     let tab = actions.createTab(in: ws, url: BrowserTab.newPageURL, switchToTab: true)!
     XCTAssertNil(runtime.ensureBrowser(for: tab))

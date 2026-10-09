@@ -88,12 +88,21 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy, nullable) NSURL* topEdgePageURL;
 /// Bumped by every accepted top measurement (not by colour reports from the page).
 @property(nonatomic, readonly) NSUInteger topEdgeSampleSerial;
-/// The page's top / theme / background colours when the last measurement was accepted.
+/// The page's top / theme / background colours when the last measurement was accepted (no background when it was the
+/// default canvas).
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleTopColor;
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleThemeColor;
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleBackgroundColor;
 /// The page is scrolled away from its top: its top colour (sampled only at the top of the document) isn't measured.
 @property(nonatomic, readonly) BOOL pageScrolledFromTop;
+/// Scrolled from the top: the colour under the top bar, from the page's layout (nil: unknown, or `underBarShowsTop`).
+@property(nonatomic, readonly, nullable) NSColor* underBarColor;
+/// Scrolled from the top, what was under the top bar at the top is under it again (a header still in view, a sticky one).
+@property(nonatomic, readonly) BOOL underBarShowsTop;
+/// `pageBackgroundColor` is the default canvas: the page sets no background of its own.
+@property(nonatomic, readonly) BOOL pageBackgroundIsDefault;
+/// The accepted top capture saw only the window's default background while the page was loading.
+@property(nonatomic, readonly) BOOL topEdgeIsProvisional;
 /// The page's background colour (body / root, else the default canvas colour).
 @property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;

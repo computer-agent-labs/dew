@@ -188,6 +188,10 @@ public final class MockBrowserHandle: BrowserHandle {
     state.topEdgeSampled = false
     state.topEdgeSample = nil
     state.pageBackgroundColor = nil
+    state.pageScrolledFromTop = false
+    state.pageUnderBar = nil
+    state.pageBackgroundIsDefault = false
+    state.topEdgeIsProvisional = false
     notify(.colors)
     delegate?.browserDidStartMainDocument(self)
     state.isLoading = true
@@ -381,20 +385,30 @@ public final class MockBrowserHandle: BrowserHandle {
   /// A colour report: the renderer's theme colour / background, or an analysed top capture (`sampled`).
   /// `page`: the URL the sample was taken on (default: the document's; a same-document navigation can change it).
   /// `deliver: false` holds the notification back (the engine coalesces notifications until its run loop turn ends).
+  /// `provisional`: the capture saw only the window's default background while the page was loading.
   public func simulateColors(theme: RGBA? = nil, background: RGBA? = nil, top: RGBA? = nil, edge: PageTopEdge? = nil, sampled: Bool,
-                             page: URL? = nil, deliver: Bool = true) {
+                             page: URL? = nil, provisional: Bool = false, deliver: Bool = true) {
     state.themeColor = theme
     state.pageBackgroundColor = background
     state.pageTopColor = top
     state.pageTopEdge = edge
     state.topEdgeSampled = sampled
+    state.topEdgeIsProvisional = provisional
     if sampled { recordSample(page: page ?? state.documentURL) }
     if deliver { notify(.colors) }
   }
+  /// The page scrolled from its top (or back), and what's under the top bar then (the renderer's colour report).
+  public func simulateScroll(fromTop scrolled: Bool, underBar: PageUnderBar? = nil) {
+    state.pageScrolledFromTop = scrolled
+    state.pageUnderBar = scrolled ? underBar : nil
+    notify(.colors)
+  }
   /// The page's own colour report (theme colour / background) after a capture: the capture's state stays.
-  public func simulateColorReport(theme: RGBA? = nil, background: RGBA?) {
+  /// `defaultBackground`: the background is the default canvas (the page sets none).
+  public func simulateColorReport(theme: RGBA? = nil, background: RGBA?, defaultBackground: Bool = false) {
     state.themeColor = theme
     state.pageBackgroundColor = background
+    state.pageBackgroundIsDefault = defaultBackground
     notify(.colors)
   }
   /// Counts accepted samples for the browser's lifetime, across navigations (like the CEF engine's).
@@ -403,7 +417,7 @@ public final class MockBrowserHandle: BrowserHandle {
     sampleSerial += 1
     state.topEdgeSample = TopEdgeSample(serial: sampleSerial, pageURL: page,
                                         colors: PageColors(sampledTop: state.pageTopColor, themeColor: state.themeColor,
-                                                           background: state.pageBackgroundColor))
+                                                           background: state.pageBackgroundIsDefault ? nil : state.pageBackgroundColor))
   }
 
   /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close

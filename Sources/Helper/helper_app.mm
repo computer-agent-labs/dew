@@ -218,7 +218,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
       msg->GetArgumentList()->SetString(3, str(3));
-      for (size_t i = 4; i < 9; ++i) {
+      for (size_t i = 4; i < 12; ++i) {  // … kind, key under the top bar, background is the page's own, colour there
         msg->GetArgumentList()->SetString(i, str(i));
       }
       frame->SendProcessMessage(PID_BROWSER, msg);
@@ -310,13 +310,19 @@ const char kMediaObserver[] = R"JS((function (report) {
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
 // CSS px (left out of the top bar band's measurement; negative when it's on the left; fixed under a resize, so resizing
 // alone reports nothing), and where the page's top stands. The page's top colour is the top of the document,
-// measured by the engine only once the page has settled there; this observer says when that is.
-// Report: [theme, background, MIME, gutter, at top "1"/"0", settled "1"/"0", top signature, reusable "1"/"0", kind].
-// kind "report": the state above, sent when it changes. kind "dirty": something at the page's top just changed (a
-// capture under way must not be used); a "report" follows within 250 ms.
+// measured by the engine only once the page has settled there; this observer says when that is. Scrolled
+// from its top, it says what's under the top bar instead (see `underBar`).
+// Report: [theme, background, MIME, gutter, at top "1"/"0", settled "1"/"0", top signature, reusable "1"/"0", kind,
+// key of what's under the bar, background is the page's own "1" / the default canvas "0", colour under the bar]. kind
+// "report": the state above, sent when it changes. kind "dirty": something at the page's top just changed (a capture
+// under way must not be used); a "report" follows within 250 ms.
 const char kColorObserver[] = R"JS((function (report) {
   let ctx = null, last = null, timer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
   let forced = false;  // a "dirty" went out: the next report is sent even if nothing it carries changed
+  // Scrolled from the top, what's under the bar: the key of what's at its edge (its colour, or what styles can't tell)
+  // and its colour once that's 24 px below too ('' when not); the elements painting it. At the top, the key of what's
+  // there (the engine keeps the one its accepted capture was taken with, and matches it).
+  let underKey = '', underColor = '', underEls = [], topKey = '', lastProbe = -1e9, probeQueued = false;
   // Elements under the page's top edge (not html / body / page-sized wrappers): changes inside them change the top.
   let contributors = [];
   // Scrollers whose position moves the page's top: the document (viewport or a viewport-sized body) and inner
@@ -331,8 +337,9 @@ const char kColorObserver[] = R"JS((function (report) {
   };
   // ...and holds what's under the top edge now.
   const classify = el => {
-    const hit = document.elementFromPoint(innerWidth / 2, 1);
-    return coversTop(el) && !!hit && el.contains(hit);
+    const hit = deepHit(innerWidth / 2, 1);
+    for (let n = hit; n; n = composedParent(n)) if (n === el) return coversTop(el);
+    return false;
   };
   // The page's layout may have changed: other scrollers are classified again on their next scroll; tracked ones keep
   // their place (their offset is what says where the top is) unless they no longer move the page's top.
@@ -345,8 +352,8 @@ const char kColorObserver[] = R"JS((function (report) {
     }
     // And scrollers holding what's under the top edge now are found from there (one not scrolled since a reload, or
     // back from under an overlay).
-    for (let el = document.elementFromPoint(innerWidth / 2, 1); el && el !== document.body && el !== document.documentElement;
-         el = el.parentElement) {
+    for (let el = deepHit(innerWidth / 2, 1); el && el !== document.body && el !== document.documentElement;
+         el = composedParent(el)) {
       if (!owners.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY) &&
           coversTop(el)) {
         owners.add(el);
@@ -393,12 +400,15 @@ const char kColorObserver[] = R"JS((function (report) {
     }
     return '';
   };
+  let bgOwn = false;  // the background `bg` returned is the page's own (not the default canvas)
   const bg = () => {
+    bgOwn = true;
     for (const el of [document.body, document.documentElement]) {
       if (!el) continue;
       const c = getComputedStyle(el).backgroundColor;
       if (c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return norm(c);
     }
+    bgOwn = false;
     // No background of its own: the default canvas (white; Chromium's dark canvas for a dark-scheme page), like
     // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's colour).
     const dark = matchMedia('(prefers-color-scheme: dark)').matches &&
@@ -430,7 +440,324 @@ const char kColorObserver[] = R"JS((function (report) {
     for (let i = 0; i < str.length; i++) h = (h * 33) ^ str.charCodeAt(i);
     return (h >>> 0).toString(16) + ':' + str.length;
   };
-  const send = () => {
+  // A computed CSS colour as [r, g, b (0...255), alpha], parsed once (a page uses a handful).
+  const parsed = new Map();
+  let pixel = null;
+  const rgba = c => {
+    let v = parsed.get(c);
+    if (v) return v;
+    const fn = /^rgba?\(([\d.]+), *([\d.]+), *([\d.]+)(?:, *([\d.]+))?\)$/.exec(c);
+    if (fn) v = [+fn[1], +fn[2], +fn[3], fn[4] === undefined ? 1 : +fn[4]];
+    else {
+      // Another colour space (oklch, color()): drawn once and read back in sRGB.
+      v = [0, 0, 0, 0];
+      pixel = pixel || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      if (c && c !== 'transparent' && pixel) {
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = '#0000';
+        pixel.fillStyle = c;
+        pixel.fillRect(0, 0, 1, 1);
+        const d = pixel.getImageData(0, 0, 1, 1).data;
+        v = [d[0], d[1], d[2], d[3] / 255];
+      }
+    }
+    if (parsed.size > 256) parsed.clear();
+    parsed.set(c, v);
+    return v;
+  };
+  // Open shadow roots met under the bar: their changes reach no document observer, so they are observed too (`watch` is
+  // set once the observer exists).
+  const watched = new WeakSet();
+  let watch = () => {};
+  // Elements under a point, topmost first, open shadow trees' own elements before their hosts.
+  const layersAt = (root, x, y, out) => {
+    for (const el of root.elementsFromPoint(x, y)) {
+      if (el.getRootNode() !== root) continue;
+      if (el.shadowRoot) { watch(el.shadowRoot); layersAt(el.shadowRoot, x, y, out); }
+      out.push(el);
+    }
+    return out;
+  };
+  // A key for what styles can't tell, naming the very element (two banners with the same classes differ).
+  const ids = new WeakMap();
+  let nextId = 0;
+  const unknownKey = (el, s) => {
+    let id = ids.get(el);
+    if (!id) ids.set(el, id = ++nextId);
+    return '?' + id + ' ' + (el.currentSrc || el.getAttribute('src') || '') + ' ' + (s ? s.backgroundImage : '');
+  };
+  // An element's generated content as a layer over it at a point: {color: [r, g, b, alpha], z} (its z-index, 0 for
+  // auto), null when it paints nothing there (none, hidden, no background, small like a divider or an underline, or
+  // elsewhere), 'unknown' when what or where it paints can't be told from styles (an image, a transform, a clip, below
+  // its element, in the page's flow, an unusual containing block).
+  const pseudoLayer = (el, s, pseudo, x, y) => {
+    const p = getComputedStyle(el, pseudo);
+    if (p.content === 'none' || p.content === 'normal' || p.display === 'none' || p.visibility !== 'visible' || !(+p.opacity > 0)) return null;
+    const c = rgba(p.backgroundColor);
+    const backdrop = p.backdropFilter && p.backdropFilter !== 'none';  // paints even without a background
+    if (!(c[3] > 0) && p.backgroundImage === 'none' && !backdrop) return null;
+    const px = v => /px$/.test(v) ? parseFloat(v) : NaN;
+    const w = px(p.width), h = px(p.height);
+    if (w < innerWidth / 4 || h < 24) return null;
+    const z = p.zIndex === 'auto' ? 0 : +p.zIndex;
+    if (p.backgroundImage !== 'none' || p.filter !== 'none' || p.mixBlendMode !== 'normal' || p.transform !== 'none' ||
+        p.translate !== 'none' || p.scale !== 'none' || p.rotate !== 'none' || p.clipPath !== 'none' || z < 0) return 'unknown';
+    // Placed over its element (absolutely, in the element itself: its padding box) or over the window (fixed, unless
+    // the element makes itself the containing block).
+    const fixed = p.position === 'fixed';
+    if (fixed ? s.transform !== 'none' || s.filter !== 'none' || s.perspective !== 'none' || /paint|layout|strict|content/.test(s.contain) ||
+                /transform|filter|perspective/.test(s.willChange)
+              : p.position !== 'absolute' || s.position === 'static') return 'unknown';
+    let cb = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    if (!fixed) {
+      const r = el.getBoundingClientRect();
+      cb = { left: r.left + px(s.borderLeftWidth), top: r.top + px(s.borderTopWidth), right: r.right - px(s.borderRightWidth),
+             bottom: r.bottom - px(s.borderBottomWidth) };
+    }
+    let left = cb.left + px(p.left) + px(p.marginLeft), top = cb.top + px(p.top) + px(p.marginTop);
+    if (isNaN(left)) left = cb.right - px(p.right) - px(p.marginRight) - w;
+    if (isNaN(top)) top = cb.bottom - px(p.bottom) - px(p.marginBottom) - h;
+    if ([w, h, left, top].some(isNaN)) return 'unknown';
+    if (!(left <= x && x < left + w && top <= y && y < top + h)) return null;
+    // A backdrop blur keeps the colour of what's behind it (read approximately); other backdrop filters change it.
+    if (backdrop && !/^blur\([^()]*\)$/.test(p.backdropFilter)) return 'unknown';
+    return { color: [c[0], c[1], c[2], c[3] * +p.opacity], z, approx: backdrop };
+  };
+  // The parent it's painted inside: through slots and shadow roots.
+  const composedParent = n => n.assignedSlot || (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentElement);
+  // The element under a point, inside open shadow trees too (the document's hit is a web component's host).
+  const deepHit = (x, y) => {
+    let hit = document.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot) {
+      watch(hit.shadowRoot);
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit || inner.getRootNode() !== hit.shadowRoot) break;
+      hit = inner;
+    }
+    return hit;
+  };
+  // Body's box holds the point: a hit of nothing but the root there means the point is off the page's content (a
+  // rubber-band's overscroll, a scrollbar shown over it), not the canvas showing.
+  const inBody = (x, y) => {
+    const b = document.body && document.body.getBoundingClientRect();
+    return !!b && b.left <= x && x < b.right && b.top <= y && y < b.bottom;
+  };
+  // ...believed for 2 s from the first such hit at that point (an overscroll's bounce, a scrollbar's fade): past that the
+  // root really is what's there (a body clipped or not hit-testable there) and is read as such.
+  const staleSince = new Map();
+  const rootOnly = (hitRootOnly, x, y) => {
+    const point = Math.round(x) + ',' + y;
+    if (!hitRootOnly || !inBody(x, y)) { staleSince.delete(point); return false; }
+    const now = performance.now();
+    if (!staleSince.has(point)) {
+      if (staleSince.size > 32) staleSince.clear();
+      staleSince.set(point, now);
+    }
+    return now - staleSince.get(point) < 2000;
+  };
+  // A background image that is one gradient whose colour stops are all close and equally opaque (a subtle shade, a
+  // vignette): its average [r, g, b, alpha]; null for images, several layers, varying transparency, or gradients
+  // spanning colours (Slack's header), which styles can't tell at a point. Parsed once per value.
+  const shades = new Map();
+  const gradientColor = img => {
+    let v = shades.get(img);
+    if (v !== undefined) return v;
+    v = null;
+    if ((img.match(/gradient\(/g) || []).length === 1 && /^(repeating-)?(linear|radial|conic)-gradient\(.*\)$/.test(img) &&
+        !/url\(|image-set|element\(|cross-fade|paint\(/.test(img)) {
+      const stops = (img.match(/(?:rgba?|hsla?|oklab|oklch|lab|lch|color)\([^()]*\)|#[0-9a-fA-F]{3,8}\b/g) || []).map(rgba);
+      if (stops.length) {
+        const lo = [255, 255, 255, 1], hi = [0, 0, 0, 0];
+        let r = 0, g = 0, b = 0;
+        for (const c of stops) {
+          for (let i = 0; i < 4; i++) { lo[i] = Math.min(lo[i], c[i]); hi[i] = Math.max(hi[i], c[i]); }
+          r += c[0]; g += c[1]; b += c[2];
+        }
+        if ([0, 1, 2].every(i => hi[i] - lo[i] <= 48) && hi[3] - lo[3] <= 0.02) {
+          v = [r / stops.length, g / stops.length, b / stops.length, (lo[3] + hi[3]) / 2];
+        }
+      }
+    }
+    if (shades.size > 128) shades.clear();
+    shades.set(img, v);
+    return v;
+  };
+  // An element's background image fills its box at the point: not clipped to its text, not blended, and sized to the box
+  // or repeated without gaps both ways (not along one edge, `repeat-x`, nor spaced out).
+  const fills = s => !/text/.test(s.backgroundClip) && (s.backgroundBlendMode || 'normal').split(',').every(m => m.trim() === 'normal') &&
+    (/^(auto|cover)( auto)?$|^100% 100%$/.test(s.backgroundSize) || /^(repeat|round)( (repeat|round))?$/.test(s.backgroundRepeat));
+  const opaque = 0.998;
+  // At least this much covered by what's read, what's under it that can't be read changes the colour by 15 % at most:
+  // the reading stands for the point (a 90 % header over a hero image).
+  const mostly = 0.85;
+  // The colour the page's backgrounds paint at a point, from its styles: {color: '#rrggbb', key} or, where styles can't
+  // tell (an image, a gradient spanning colours, a frame, a filter, blending, a group's opacity), {color: '', key}
+  // naming what's there. Small elements (a button, an avatar, a divider) are looked through. Approximations (a subtle
+  // gradient's average, a backdrop blur read as what's behind it, what's under a mostly opaque cover) are keyed by the
+  // elements read that way, so they never match an exact colour.
+  const paintAt = (x, y, els) => {
+    const root = document.documentElement, body = document.body;
+    const layers = layersAt(document, x, y, []);
+    // Nothing but the root where body's box is: the point is off the page's content (a rubber-band's overscroll, a
+    // scrollbar shown over it): no reading.
+    if (rootOnly(!layers.some(el => el !== root), x, y)) return { color: '', key: '', stale: true };
+    // The canvas takes the root's background, else body's (body then paints none of its own).
+    const rootStyle = getComputedStyle(root);
+    const rootPaints = rgba(rootStyle.backgroundColor)[3] > 0 || rootStyle.backgroundImage !== 'none';
+    let r = 0, g = 0, b = 0, a = 0;
+    const add = (c, alpha) => { const f = (1 - a) * alpha; r += f * c[0]; g += f * c[1]; b += f * c[2]; a += f; };
+    const approx = [];
+    const hex = (cr, cg, cb) => '#' + [cr, cg, cb].map(v => Math.min(255, Math.round(v)).toString(16).padStart(2, '0')).join('');
+    const result = () => {
+      const color = hex(r, g, b);
+      return { color, key: approx.length ? '~' + approx.join('|') + '|' + color : color };
+    };
+    // What can't be read: unknown, unless what's read already mostly covers it.
+    const cover = key => {
+      approx.push(key);
+      r /= a; g /= a; b /= a; a = 1;
+      return result();
+    };
+    const unknown = (el, s) => a >= mostly ? cover(unknownKey(el, s)) : { color: '', key: unknownKey(el, s) };
+    // What an element is painted inside: 0 when invisible, -1 when that changes how it's painted (a group's opacity,
+    // which applies to the group as a whole; a filter; blending).
+    const groups = new Map();
+    const group = el => {
+      const p = composedParent(el);
+      if (!p) return 1;
+      let v = groups.get(p);
+      if (v === undefined) {
+        const s = getComputedStyle(p), up = group(p), o = +s.opacity;
+        v = up === 0 || o === 0 ? 0 : up < 0 || o < 1 || s.filter !== 'none' || s.mixBlendMode !== 'normal' ? -1 : 1;
+        groups.set(p, v);
+      }
+      return v;
+    };
+    // An element's generated content over it, in stacking order (::after over ::before at the same z-index): false
+    // when it can't be read (or, with the element's own opacity, would need it applied to the two together).
+    const pseudos = (el, s, own) => {
+      const found = [];
+      for (const pseudo of ['::after', '::before']) {
+        const l = pseudoLayer(el, s, pseudo, x, y);
+        if (l === 'unknown') return false;
+        if (l) found.push(l);
+      }
+      if (found.length && own < 1) return false;
+      found.sort((p, q) => q.z - p.z);
+      for (const l of found) {
+        if (l.approx && a < opaque) approx.push(unknownKey(el, s) + ':' + l.z);
+        if (a < opaque && l.color[3] > 0) add(l.color, l.color[3]);
+      }
+      return true;
+    };
+    for (const el of layers) {
+      if (el === root) continue;  // the canvas's, below
+      const box = el.getBoundingClientRect();
+      if (box.width < innerWidth / 4 || box.height < 24) continue;
+      const s = getComputedStyle(el), g0 = group(el), own = +s.opacity;
+      if (g0 === 0 || own === 0) continue;  // invisible
+      if (g0 < 0) return unknown(el, s);
+      if (el === body && !rootPaints) {  // its background is the canvas's (below); its generated content is here
+        if (!pseudos(el, s, own)) return unknown(el, s);
+        if (a >= opaque) break;
+        continue;
+      }
+      const blur = s.backdropFilter && s.backdropFilter !== 'none';
+      if (/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || s.filter !== 'none' || s.mixBlendMode !== 'normal' ||
+          (blur && !/^blur\([^()]*\)$/.test(s.backdropFilter)) || !pseudos(el, s, own)) return unknown(el, s);
+      // Its own background (a background image over its colour), unless clipped to its text (the glyphs': looked
+      // through). A backdrop blur keeps the colour of what's behind it: read as that, approximately.
+      if (!/text/.test(s.backgroundClip)) {
+        // The image over the colour first, the element's opacity once on the two together.
+        let c = rgba(s.backgroundColor);
+        if (s.backgroundImage !== 'none') {
+          const shade = gradientColor(s.backgroundImage);
+          if (!shade || !fills(s)) return unknown(el, s);
+          approx.push(unknownKey(el, s));
+          const k = shade[3] + c[3] * (1 - shade[3]);
+          if (k > 0) c = [0, 1, 2].map(i => (shade[i] * shade[3] + c[i] * c[3] * (1 - shade[3])) / k).concat(k);
+        }
+        const alpha = c[3] * own;
+        if (alpha > 0 && a < opaque) {
+          if (els && box.height < innerHeight / 2) els.push(el);
+          add(c, alpha);
+        }
+      }
+      if (blur && a < opaque) approx.push(unknownKey(el, s));
+      if (a >= opaque) break;
+    }
+    if (a < opaque) {
+      // The canvas: the propagated background (body's opacity and filters are its content's, not the canvas's).
+      // Showing through to the window's default background (which pages don't set): not read, unless what's over it
+      // mostly covers it.
+      const own = rootPaints ? root : body;
+      if (own) {
+        const s = own === root ? rootStyle : getComputedStyle(own);
+        if (own === root && !pseudos(own, s, 1)) return unknown(own, s);
+        if (s.backgroundImage !== 'none') {
+          const shade = gradientColor(s.backgroundImage);
+          if (!shade || !fills(s)) return unknown(own, s);
+          approx.push(unknownKey(own, s));
+          if (shade[3] > 0) add(shade, shade[3]);
+        }
+        const c = rgba(s.backgroundColor);
+        if (c[3] > 0) add(c, c[3]);
+      }
+      if (a < opaque) return a >= mostly ? cover('canvas') : { color: '', key: '', canvas: true };  // the latter matches nothing
+    }
+    return result();
+  };
+  // What's under the top bar while the page is scrolled from its top, from the page's layout and styles, never its
+  // pixels: the window's default background (a rubber-band's overscroll, a page that sets none) is never read, and text
+  // crossing under the bar doesn't count. Read near the page's trailing edge, 32 px in (clear of a classic scrollbar and
+  // of the overlay one shown while scrolling, which hit-tests as the scroller), where the page's background shows rather
+  // than its content (cards, a centred column). [key, colour]: the key of what's at the bar's edge (the engine matches
+  // it against its accepted capture's: a header still in view, a sticky one, keeps the measured look, gradients
+  // included); its colour once it's 24 px below too (a gap between cards, a thin strip, the last bit of a section leaving
+  // keep the look), '' when not or unknown (an image, a gradient: the look shown stays).
+  const probeX = () => {
+    const root = document.documentElement;
+    let classic = Math.max(0, innerWidth - root.clientWidth);
+    for (const el of owners) {  // an app shell's own classic scrollbar along the window's edge
+      if (el.isConnected && el.getBoundingClientRect().right >= innerWidth - 1) classic = Math.max(classic, el.offsetWidth - el.clientWidth);
+    }
+    return innerWidth < 96 ? innerWidth / 2 : innerWidth - 32 - (getComputedStyle(root).direction === 'rtl' ? 0 : Math.min(classic, 64));
+  };
+  // Two readings within a few shades of each other.
+  const alike = (p, q) => !!p && !!q && [1, 3, 5].every(i => Math.abs(parseInt(p.slice(i, i + 2), 16) - parseInt(q.slice(i, i + 2), 16)) <= 12);
+  const underBar = () => {
+    lastProbe = performance.now();
+    if (!document.documentElement || !document.body || !innerWidth) { underEls = []; return ['', '']; }
+    const x = probeX(), els = [];
+    const edge = paintAt(x, 2, els);
+    if (edge.stale) return [underKey, underColor];  // no reading: what's reported stands
+    let color = '';
+    if (edge.color) {
+      const below = paintAt(x, 26, els);
+      if (below.stale) return [underKey, underColor];
+      // Exactly the same, or within a few shades for an approximate reading (a blurred header over changing content);
+      // a gap between cards, a shade off its page, doesn't count.
+      if (below.color === edge.color || (edge.key[0] === '~' && alike(below.color, edge.color))) color = edge.color;
+    }
+    underEls = els;
+    return [edge.key, color];
+  };
+  // Scrolling from the top: looked at again at most every 100 ms, just after a frame is drawn (its layout is fresh, so
+  // reading it adds no layout work), and reported when it changes.
+  const probeSoon = () => {
+    if (probeQueued) return;
+    probeQueued = true;
+    setTimeout(() => requestAnimationFrame(() => setTimeout(() => {
+      probeQueued = false;
+      if (atTop) return;
+      if (performance.now() - lastProbe < 100) { probeSoon(); return; }  // read meanwhile: this one waits its turn
+      const u = underBar();
+      if (u[0] !== underKey || u[1] !== underColor) send(u);
+      else contributors = underEls;
+    })), Math.max(0, 100 - (performance.now() - lastProbe)));
+  };
+  // `pre`: what's under the bar, just read (by `probeSoon`).
+  const send = pre => {
     if (timer) { clearTimeout(timer); timer = 0; }
     dirtySent = false;
     revalidate();  // before deciding where the top is: a scroller that no longer moves it doesn't count
@@ -440,10 +767,14 @@ const char kColorObserver[] = R"JS((function (report) {
     // can change its pixels without changing these styles (images, video, canvas, frames, SVG, animations, blending).
     const top = [], found = [];
     let reusable = true;
+    let stale = false;
     if (atTop && !scrolling) for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
-      const hit = document.elementFromPoint(innerWidth * fraction, 1);
+      // What paints there, inside a web component too, and everything it's painted inside.
+      const hit = deepHit(innerWidth * fraction, 1);
+      // Only the root under the top edge with body's box there: a rubber-band's overscroll or a scrollbar over it.
+      if (rootOnly(hit === document.documentElement, innerWidth * fraction, 1)) stale = true;
       if (hit && hit.getAnimations && hit.getAnimations({ subtree: true }).length) reusable = false;
-      for (let el = hit; el; el = el.parentElement) {
+      for (let el = hit; el; el = composedParent(el)) {
         const s = getComputedStyle(el);
         top.push(el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
           s.color, s.opacity, s.visibility, s.borderTopColor, s.borderTopWidth, s.filter, s.transform);
@@ -467,12 +798,33 @@ const char kColorObserver[] = R"JS((function (report) {
         }
       }
     }
-    contributors = found;
+    // Settled at the top: the key of what's under the bar there (part of the signature: a header replaced by a lookalike
+    // is measured again); '~' for the window's default background. Scrolled: what's under it now (its elements then
+    // count as the top's for changes and hover).
+    if (atTop) {
+      underKey = underColor = '';
+      if (top.length && document.body && innerWidth) {
+        const t = paintAt(probeX(), 2);
+        if (t.stale) stale = true;
+        else topKey = t.canvas ? '~' : t.key;
+        top.push('key', topKey);
+      }
+    } else {
+      // At most one read every 100 ms (a later one is queued): a burst of changes doesn't repeat it.
+      const u = Array.isArray(pre) ? pre : performance.now() - lastProbe >= 100 ? underBar() : (probeSoon(), [underKey, underColor]);
+      underKey = u[0];
+      underColor = u[1];
+    }
+    if (stale) reusable = false;
+    contributors = atTop ? found : underEls;
     const sig = top.length ? hash(top.join('|')) : '';
-    const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0', scrolling ? '0' : '1', sig,
+    // A stale reading (the page not under the point yet) isn't settled: nothing is captured until a fresh one.
+    const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0', scrolling || stale ? '0' : '1', sig,
       reusable ? '1' : '0'];
-    const k = v.join('|');
-    if (k !== last || forced) { last = k; forced = false; report(...v, 'report'); }
+    const key = atTop ? topKey : underKey;
+    const k = v.join('|') + '|' + key + '|' + bgOwn + '|' + underColor;
+    if (k !== last || forced) { last = k; forced = false; report(...v, 'report', key, bgOwn ? '1' : '0', underColor); }
+    if (stale) later();  // read again once the page is back under the point
   };
   const later = () => { if (!timer) timer = setTimeout(send, 250); };
   // Something at the page's top changed: tell the engine at once (coalesced until the next report), report within 250 ms.
@@ -532,30 +884,47 @@ const char kColorObserver[] = R"JS((function (report) {
     lastScroll = performance.now();
     if (!scrolling) { scrolling = true; send(); }  // moving: reported at once (a capture under way is dropped)
     else if (isAtTop() !== atTop) send();
+    if (!atTop) probeSoon();  // what's under the bar, as the page moves under it
     if (!settleTimer) settleTimer = setTimeout(check, 200);
   };
   const start = () => {
-    send();
+    // Hover and focus restyle the top without a mutation or a transition: only for the top's own elements (scrolled,
+    // those under the bar: looked at again within 250 ms).
+    // Only crossing into, out of or between the top's elements: moving within one restyles nothing new there.
+    const pointer = e => { if (!scrolling && topOf(e.target) !== topOf(e.relatedTarget)) dirty(); };
+    const scrollEnded = e => { if (scrolling && relevantScroll(e.target)) settle(); };
+    // On the document (captured: also a scrolling body's and inner scrollers' events, which don't reach the window) and
+    // on each open shadow root met: inside one, events keep their own targets (a crossing between a web component's
+    // children) and its scrollers' events (which don't leave it) are seen.
+    const listen = target => {
+      for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) target.addEventListener(type, pointer, true);
+      target.addEventListener('scroll', onScroll, { passive: true, capture: true });
+      target.addEventListener('scrollend', scrollEnded, { capture: true });
+    };
     try {
-      new MutationObserver(records => {
+      const mo = new MutationObserver(records => {
         later();
         if (!dirtySent && atTop && !scrolling && records.some(relevantMutation)) dirty();
-      }).observe(document.documentElement,
-        // Sites also switch themes through custom attributes, e.g. data-theme / data-color-mode.
-        { subtree: true, childList: true, characterData: true, attributes: true });
+      });
+      // Sites also switch themes through custom attributes, e.g. data-theme / data-color-mode.
+      const options = { subtree: true, childList: true, characterData: true, attributes: true };
+      mo.observe(document.documentElement, options);
+      watch = sr => {
+        if (watched.has(sr)) return;
+        watched.add(sr);
+        try { mo.observe(sr, options); } catch (e) {}
+        sr.addEventListener('transitionend', later, true);
+        sr.addEventListener('animationend', later, true);
+        listen(sr);
+      };
     } catch (e) {}
+    send();  // after `watch` is set: shadow roots met in the first report are observed
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dirty);
     document.addEventListener('load', later, true);
     const ended = e => { if (inTop(e.target)) dirty(); else later(); };
     document.addEventListener('transitionend', ended, true);
     document.addEventListener('animationend', ended, true);
-    // Hover and focus restyle the top without a mutation or a transition: only for the top's own elements.
-    // Only crossing into, out of or between the top's elements: moving within one restyles nothing new there.
-    const pointer = e => { if (atTop && !scrolling && topOf(e.target) !== topOf(e.relatedTarget)) dirty(); };
-    for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) document.addEventListener(type, pointer, true);
-    // Captured on the document: also a scrolling body's and inner scrollers' events, which don't reach the window.
-    document.addEventListener('scroll', onScroll, { passive: true, capture: true });
-    document.addEventListener('scrollend', e => { if (scrolling && relevantScroll(e.target)) settle(); }, { capture: true });
+    listen(document);
     // Back / forward from the back-forward cache shows this page again without a load: report it afresh.
     window.addEventListener('pageshow', e => { if (e.persisted) { last = null; send(); } });
     window.addEventListener('resize', () => { revalidate(); later(); });

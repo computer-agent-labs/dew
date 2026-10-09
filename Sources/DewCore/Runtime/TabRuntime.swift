@@ -502,8 +502,24 @@ public final class TabRuntime {
 
   /// The band's look from the page's colours (`PageColors.toolbarAppearance(edge:)`). Until the page's top is sampled:
   /// the page's own last sampled look if it was shown before, else a same-site hold keeps the previous page's. No colours
-  /// at all (a navigation cleared them) keep it too.
+  /// at all (a navigation cleared them) keep it too. Scrolled from the top, the colour under the bar (`pageUnderBar`).
   private func updateToolbar(of tab: BrowserTab, state: BrowserState) {
+    // Scrolled from its top: what's under the bar now, as the page moves (the top's look while that's what is there);
+    // unknown keeps what's shown.
+    if state.pageScrolledFromTop {
+      switch state.pageUnderBar {
+      case .color(let c)?:
+        toolbarHolds[tab.id] = nil
+        if tab.liveState.toolbarAppearance != .solid(c) { tab.liveState.toolbarAppearance = .solid(c) }
+        return
+      case nil where tab.liveState.toolbarAppearance != nil:
+        return
+      default:
+        break
+      }
+    }
+    // Sampled while loading with nothing but the window's default background under the bar: what's shown stays.
+    if state.topEdgeSampled, state.topEdgeIsProvisional, tab.liveState.toolbarAppearance != nil { return }
     // The committed document's origin: `url` can already show a pending navigation.
     let origin = Self.origin(of: state.documentURL)
     let page = Self.pageKey(of: state.documentURL)
@@ -517,7 +533,8 @@ public final class TabRuntime {
       if !state.topEdgeSampled, hold.origin == origin, ContinuousClock.now < hold.until { return }
       toolbarHolds[tab.id] = nil
     }
-    let colors = PageColors(state: state, background: state.pageBackgroundColor)
+    // Never the window's default background (a page that sets none, Slack while it loads): measured or declared only.
+    let colors = PageColors(state: state, background: state.pageBackgroundIsDefault ? nil : state.pageBackgroundColor)
     guard let appearance = colors.toolbarAppearance(edge: state.pageTopEdge) else { return }
     if tab.liveState.toolbarAppearance != appearance { tab.liveState.toolbarAppearance = appearance }
     toolbarOrigins[tab.id] = state.topEdgeSampled ? origin : nil
