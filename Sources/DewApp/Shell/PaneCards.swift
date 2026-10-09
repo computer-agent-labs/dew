@@ -38,7 +38,8 @@ struct PaneCard: View {
         let tint = PaneToolbarTint(tab: tab, palette: palette)
         // A gradient runs from the page's left edge to its right, 1 pt inside the band's.
         let width = max(1, clip.width)
-        tint.fill(from: contentInClip.minX / width, to: contentInClip.maxX / width)
+        ToolbarBandFill(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width)
+          .id(tab?.id)  // another page in the pane: its look at once, like its controls (fades are within a page)
           .frame(width: max(0, clip.width), height: band)
           .overlay(alignment: .bottom) { ToolbarBandDivider(colorScheme: tint.colorScheme) }
           .allowsHitTesting(false)
@@ -143,10 +144,12 @@ struct SidePaneCard: View {
 
 /// The toolbar band's look for a card (unified top bar): the page's own top colour, or the gradient along its top edge,
 /// so the URL row and the page read as one piece, and the appearance the top bar's controls take on it.
-struct PaneToolbarTint {
+struct PaneToolbarTint: Equatable {
   var color: Color
   /// Left to right across the band, instead of `color` (a page whose top is a smooth ramp, e.g. Slack's header).
   var gradient: Gradient?
+  /// The page's look it was made from (nil: the frame or title-bar colour).
+  var appearance: ToolbarAppearance?
   /// nil = the window's appearance.
   var colorScheme: ColorScheme?
 
@@ -170,6 +173,7 @@ struct PaneToolbarTint {
                     gradient: Gradient(stops: stops.map { .init(color: Color(rgba: $0.color), location: $0.location) }),
                     colorScheme: scheme)
         }
+        self.appearance = appearance
         return
       }
     }
@@ -208,6 +212,129 @@ struct PaneToolbarTint {
   @MainActor static func sideShowsPage(_ app: AppState) -> Bool {
     app.rightPanel.sideViewType == .sideWebView && app.displayedSecondaryTab != nil
   }
+}
+
+/// A card's band fill. A new look fades in over the previous one (0.2 s), which stays opaque underneath, so the page never
+/// shows through midway; Reduce Motion switches at once. Only the fill fades: the controls' appearance switches at once.
+/// Core Animation layers: the fade runs in the render server (a SwiftUI animation re-rendered the window's SwiftUI tree
+/// every frame on the main thread, about 5 points of main-thread CPU in the Magic perf churn phases).
+struct ToolbarBandFill: NSViewRepresentable {
+  let tint: PaneToolbarTint
+  let start: CGFloat
+  let end: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  func makeNSView(context: Context) -> ToolbarBandFillView { ToolbarBandFillView() }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: ToolbarBandFillView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+
+  func updateNSView(_ view: ToolbarBandFillView, context: Context) {
+    view.show(ToolbarBandFillView.Look(tint: tint, start: start, end: end), fade: !reduceMotion)
+  }
+}
+
+final class ToolbarBandFillView: NSView {
+  struct Look: Equatable {
+    var tint: PaneToolbarTint
+    var start: CGFloat
+    var end: CGFloat
+  }
+
+  static let fadeDuration: CFTimeInterval = 0.2
+  private var look: Look?
+  /// The visible look's layer (on top); layers under it are earlier looks still fading out from under it.
+  private var top: CAGradientLayer?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = true
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for sublayer in layer?.sublayers ?? [] { sublayer.frame = bounds }
+    CATransaction.commit()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    // Frame and title-bar colours resolve per appearance.
+    if let look, let top { configure(top, look) }
+  }
+
+  func show(_ new: Look, fade: Bool) {
+    guard new != look, let host = layer else { return }
+    let previous = look
+    look = new
+    let fill = CAGradientLayer()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fill.frame = bounds
+    configure(fill, new)
+    host.addSublayer(fill)
+    CATransaction.commit()
+    top = fill
+    // A new page in the pane, or only the gradient's span moved (a resize): at once.
+    guard fade, let previous, previous.tint != new.tint else {
+      removeLayers(under: fill)
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self, weak fill] in
+      guard let self, let fill, fill.superlayer != nil else { return }
+      self.removeLayers(under: fill)
+    }
+    let animation = CABasicAnimation(keyPath: "opacity")
+    animation.fromValue = 0
+    animation.toValue = 1
+    animation.duration = Self.fadeDuration
+    animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    fill.add(animation, forKey: "fadeIn")
+    CATransaction.commit()
+  }
+
+  private func removeLayers(under fill: CALayer) {
+    guard let sublayers = layer?.sublayers, let index = sublayers.firstIndex(of: fill) else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for below in sublayers[..<index] { below.removeFromSuperlayer() }
+    CATransaction.commit()
+  }
+
+  private func configure(_ fill: CAGradientLayer, _ look: Look) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fill.startPoint = CGPoint(x: look.start, y: 0.5)
+    fill.endPoint = CGPoint(x: look.end, y: 0.5)
+    if let appearance = look.tint.appearance, case .gradient = appearance {
+      // Sampled densely from the encoded-sRGB interpolation (the page's CSS one), whatever space Core Animation mixes in.
+      let count = 33
+      fill.colors = (0..<count).map { appearance.color(at: Double($0) / Double(count - 1)).cgColor }
+      fill.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
+    } else {
+      var cg = CGColor(gray: 1, alpha: 1)
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        cg = (NSColor(look.tint.color).usingColorSpace(.sRGB) ?? NSColor(look.tint.color)).cgColor
+      }
+      fill.colors = [cg, cg]
+      fill.locations = nil
+    }
+    CATransaction.commit()
+  }
+}
+
+private extension RGBA {
+  var cgColor: CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }
 
 /// The faint line along the bottom of a card's toolbar band, in the band's appearance: one pixel of primary@5 %,

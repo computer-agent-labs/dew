@@ -218,6 +218,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
       msg->GetArgumentList()->SetString(3, str(3));
+      msg->GetArgumentList()->SetString(4, str(4));
       frame->SendProcessMessage(PID_BROWSER, msg);
     }
     return true;
@@ -304,11 +305,14 @@ const char kMediaObserver[] = R"JS((function (report) {
   window.addEventListener('pagehide', () => { if (last && last !== '000') { last = '000'; report('000'); } });
 }))JS";
 
-// theme-color (media-aware), computed page background and MIME type for the "Magic" theme, and the width of a classic
-// scrollbar in CSS px (left out of the top bar band's measurement; negative when it's on the left). Fixed under a resize,
-// so resizing alone reports nothing.
+// theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
+// CSS px (left out of the top bar band's measurement; negative when it's on the left; fixed under a resize, so resizing
+// alone reports nothing), and whether the page is scrolled to its top ("1" / "0"): the page's top colour is
+// the top of the document (WebKit), so the engine samples only there.
 const char kColorObserver[] = R"JS((function (report) {
-  let ctx = null, last = null, timer = 0;
+  let ctx = null, last = null, timer = 0, atTop = true;
+  // The document scrolls in the viewport, or in a viewport-sized body (html overflow hidden). Cheap: run on every scroll.
+  const isAtTop = () => scrollY <= 0.5 && (!document.body || document.body.scrollTop <= 0.5);
   const norm = c => {
     if (!c) return '';
     ctx = ctx || document.createElement('canvas').getContext('2d');
@@ -334,19 +338,35 @@ const char kColorObserver[] = R"JS((function (report) {
       /dark/.test(getComputedStyle(document.documentElement).colorScheme || '');
     return dark ? '#121212' : '#ffffff';
   };
+  // The document can scroll with a scrollbar along the page's edge: the viewport (not hidden), or a viewport-wide body.
+  const overlayScrollbar = () => {
+    const root = document.documentElement, body = document.body;
+    const rs = getComputedStyle(root);
+    if (rs.scrollbarWidth === 'none') return false;
+    if (!/hidden|clip/.test(rs.overflowY) && (document.scrollingElement || root).scrollHeight > innerHeight + 1) return true;
+    if (!body) return false;
+    const bs = getComputedStyle(body);
+    return bs.scrollbarWidth !== 'none' && /auto|scroll|overlay/.test(bs.overflowY) && body.scrollHeight > body.clientHeight + 1 &&
+      body.clientWidth >= innerWidth - 20;
+  };
   const gutter = () => {
     const root = document.documentElement;
     if (!root || !innerWidth) return 0;
-    const g = Math.max(0, innerWidth - root.clientWidth);
+    let g = Math.max(0, innerWidth - root.clientWidth);
+    // An overlay scrollbar takes no room but shows over the page's edge for a moment after each scroll (also at the top,
+    // when the page is sampled again): left out too where one can show.
+    if (!g && overlayScrollbar()) g = 16;
     return getComputedStyle(root).direction === 'rtl' ? -g : g;
   };
   const send = () => {
-    timer = 0;
-    const v = [theme(), bg(), document.contentType || '', String(gutter())];
+    if (timer) { clearTimeout(timer); timer = 0; }
+    atTop = isAtTop();
+    const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0'];
     // Header-only theme changes need a new native top-strip sample even when body/theme-color stay the same.
     // Compare visible styles instead of sending every DOM mutation (feeds and clocks can change continuously).
+    // Scrolled away from the top, what's under the top edge isn't the page's top: nothing to compare.
     const top = [];
-    for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+    if (atTop) for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
       let el = document.elementFromPoint(innerWidth * fraction, 1);
       while (el) {
         const s = getComputedStyle(el);
@@ -356,7 +376,7 @@ const char kColorObserver[] = R"JS((function (report) {
       }
     }
     const k = v.join('|') + '|' + top.join('|');
-    if (k !== last) { last = k; report(v[0], v[1], v[2], v[3]); }
+    if (k !== last) { last = k; report(v[0], v[1], v[2], v[3], v[4]); }
   };
   const later = () => { if (!timer) timer = setTimeout(send, 250); };
   const start = () => {
@@ -370,6 +390,12 @@ const char kColorObserver[] = R"JS((function (report) {
     document.addEventListener('load', later, true);
     document.addEventListener('transitionend', later, true);
     document.addEventListener('animationend', later, true);
+    // Leaving or reaching the top is reported at once (a capture already under way must not be taken for the top);
+    // other scrolls only compare a boolean.
+    // Captured on the document: also a scrolling body's events, which don't reach the window.
+    document.addEventListener('scroll', () => { if (isAtTop() !== atTop) send(); }, { passive: true, capture: true });
+    // Back / forward from the back-forward cache shows this page again without a load: report it afresh.
+    window.addEventListener('pageshow', e => { if (e.persisted) { last = null; send(); } });
     window.addEventListener('resize', later);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });

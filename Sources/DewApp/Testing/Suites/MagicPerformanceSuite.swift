@@ -83,6 +83,32 @@ final class MagicPerformanceSuites: E2ESuiteProvider {
         try await Self.measure(ctx, browser: browser, window: w, prefix: "magic.gradient_churn", seconds: 12,
                                maxCaptures: twoHz ? 26 : 13, requireCaptures: !baseline)
         _ = try await ctx.js(browser, "(clearInterval(window.__dewMagicGradient), true)")
+
+        // Scrolling a long page (never back to its top) while its content keeps changing, like a feed: what passes under
+        // the top edge isn't the page's top.
+        _ = try await ctx.js(browser, """
+          (() => {
+          const feed = document.createElement('div');
+          for (let i = 0; i < 60; i++) {
+            const item = document.createElement('div');
+            item.style.cssText = `height:120px;margin:12px;background:hsl(${i * 37 % 360} 60% 85%)`;
+            item.textContent = 'item ' + i;
+            feed.appendChild(item);
+          }
+          document.body.appendChild(feed);
+          scrollTo(0, 400);
+          let t = 0;
+          window.__dewMagicScroll = setInterval(() => {
+            t++;
+            scrollTo(0, 400 + Math.round(600 * (1 + Math.sin(t / 20))));
+            feed.children[t % 60].textContent = 'item ' + t;
+          }, 16); return true;
+          })()
+          """)
+        ctx.onCleanup { _ = try? await browser.evaluateJavaScript("clearInterval(window.__dewMagicScroll)") }
+        await ctx.sleep(1.5)
+        try await Self.measure(ctx, browser: browser, window: w, prefix: "magic.scroll_churn", seconds: 12)
+        _ = try await ctx.js(browser, "(clearInterval(window.__dewMagicScroll), scrollTo(0, 0), true)")
       }
     }]
   }

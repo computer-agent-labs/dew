@@ -39,6 +39,13 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.pageTopEdge = topEdge
     s.topEdgeSampled = core.topEdgeSampled
     s.documentURL = core.documentURL
+    s.pageScrolledFromTop = core.pageScrolledFromTop
+    if core.topEdgeSampleSerial > 0 {
+      s.topEdgeSample = TopEdgeSample(serial: Int(core.topEdgeSampleSerial), pageURL: core.topEdgePageURL,
+                                      colors: PageColors(sampledTop: core.topEdgeSampleTopColor.flatMap(Self.rgba),
+                                                         themeColor: core.topEdgeSampleThemeColor.flatMap(Self.rgba),
+                                                         background: core.topEdgeSampleBackgroundColor.flatMap(Self.rgba)))
+    }
     s.pageBackgroundColor = core.pageBackgroundColor.flatMap(Self.rgba)
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed

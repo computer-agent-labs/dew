@@ -1,0 +1,41 @@
+<!doctype html>
+<html data-fixture="theme.scroll">
+<head>
+<meta charset="utf-8">
+<title>Theme scroll</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* Like Bookface: a black header that scrolls away over a light feed that keeps changing (relative times, lazy items). */
+html,body{margin:0;background:#f5f5f5;font:15px system-ui}
+#header{height:64px;background:#111111;color:#fff;display:flex;align-items:center;padding:0 16px}
+.item{margin:12px 16px;padding:16px;background:#ffffff;border-radius:8px;height:120px}
+</style>
+</head>
+<body><div id="header">Header</div><div id="feed"></div>
+<script>
+const feed = document.getElementById('feed');
+for (let i = 0; i < 80; i++) {
+  const item = document.createElement('div');
+  item.className = 'item';
+  item.innerHTML = `Post ${i} · <span class="time">just now</span>`;
+  feed.appendChild(item);
+}
+// The feed changes all the time, wherever the page is scrolled.
+let tick = 0;
+const interval = Number(F.params.get('mutate') || 200);
+if (interval > 0) {
+  setInterval(() => {
+    tick++;
+    for (const t of document.querySelectorAll('.time')) t.textContent = `${tick} s ago`;
+    if (tick % 5 === 0) { const extra = document.createElement('div'); extra.className = 'item'; extra.textContent = 'Loaded later'; feed.appendChild(extra); }
+  }, interval);
+}
+// ?header=<hex> colours the header; ?start=<px> opens the page scrolled (like a restored scroll position).
+if (F.params.get('header')) document.getElementById('header').style.background = '#' + F.params.get('header');
+const start = Number(F.params.get('start') || 0);
+if (start > 0) addEventListener('load', () => { scrollTo(0, start); F.ready(); }, { once: true });
+else F.ready();
+</script>
+</body>
+</html>

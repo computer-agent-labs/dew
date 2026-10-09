@@ -83,6 +83,17 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL topEdgeSampled;
 /// The committed main document's URL (from its load start; `url` can already show a pending navigation).
 @property(nonatomic, readonly, copy, nullable) NSURL* documentURL;
+/// The page the accepted top measurement was captured on (the main frame's committed URL then, same-document
+/// navigations included); nil when unknown.
+@property(nonatomic, readonly, copy, nullable) NSURL* topEdgePageURL;
+/// Bumped by every accepted top measurement (not by colour reports from the page).
+@property(nonatomic, readonly) NSUInteger topEdgeSampleSerial;
+/// The page's top / theme / background colours when the last measurement was accepted.
+@property(nonatomic, readonly, nullable) NSColor* topEdgeSampleTopColor;
+@property(nonatomic, readonly, nullable) NSColor* topEdgeSampleThemeColor;
+@property(nonatomic, readonly, nullable) NSColor* topEdgeSampleBackgroundColor;
+/// The page is scrolled away from its top: its top colour (sampled only at the top of the document) isn't measured.
+@property(nonatomic, readonly) BOOL pageScrolledFromTop;
 /// The page's background colour (body / root, else the default canvas colour).
 @property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;

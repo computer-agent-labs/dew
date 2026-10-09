@@ -131,6 +131,86 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
+  func testAPageShownAgainStartsWithItsOwnLook() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://site.test/a")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
+    browser.load(URL(string: "https://site.test/b")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "page b: its own white top")
+    // Back to a, restored scrolled down: its top isn't sampled until it gets there, but it was seen before.
+    browser.samplesTopOnLoad = false
+    browser.goBack()
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "a's own look at once")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "…and past the same-site hold's deadline")
+    browser.simulateColors(background: white, top: RGBA(hex: "0B2A6F")!, sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(RGBA(hex: "0B2A6F")!), "sampled at its top again: the new look")
+  }
+
+  func testASampleAfterASameDocumentNavigationIsRememberedForThatPage() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://app.test/a")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    // pushState to /b (the document's URL stays /a): b's header is blue.
+    let blue = RGBA(hex: "0B2A6F")!
+    browser.simulateColors(background: white, top: blue, sampled: true, page: URL(string: "https://app.test/b")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue))
+    // /a loaded again, restored scrolled down: its own black, not b's blue.
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://app.test/a")!)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
+  }
+
+  func testAColourReportAfterASameDocumentNavigationIsntRememberedForThePreviousPage() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://app.test/a")
+    let browser = mock(tab)
+    // /a's top is busy: its look comes from its background.
+    browser.simulateColors(background: white, sampled: true)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
+    // pushState to /b, whose background is reported before its top is captured.
+    let blue = RGBA(hex: "0B2A6F")!
+    browser.simulateColorReport(background: blue)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "the band follows the report")
+    // /a loaded again, restored scrolled down: /a's own look, not /b's background.
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://app.test/a")!)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
+  }
+
+  func testACaptureAndALaterReportDeliveredTogetherRememberTheCapturesColours() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://app.test/a")
+    let browser = mock(tab)
+    // /a's busy top accepted (its background white), then, before the engine's notification goes out, a pushState and
+    // /b's blue background: one notification for both.
+    let blue = RGBA(hex: "0B2A6F")!
+    browser.simulateColors(background: white, sampled: true, deliver: false)
+    browser.simulateColorReport(background: blue)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "the band shows what the page reports now")
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://app.test/a")!)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "/a remembered with its colours at the capture")
+  }
+
+  func testAnotherPageOfTheSameSiteIsntGivenThisPagesLookForLong() async throws {
+    runtime.toolbarHoldDuration = 0.05
+    let tab = openTab("https://site.test/a")
+    let browser = mock(tab)
+    browser.simulateColors(background: white, top: header, sampled: true)
+    browser.samplesTopOnLoad = false
+    browser.load(URL(string: "https://site.test/never-seen#section")!)
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "held briefly")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "then its own reported colours, not a's look")
+  }
+
   func testOtherSitesAndUnsampledBandsAreNotHeld() async {
     let tab = openTab("https://site.test/")
     let browser = mock(tab)

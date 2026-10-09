@@ -176,6 +176,176 @@ extension UISuites {
       }
     }
 
+    // The top bar must not jump to white when scrolling stops, or stay stuck on white. The page's top colour is the top of the document (WebKit): a black header that scrolls
+    // away over a changing light feed keeps the band black; back at the top, the top is sampled again.
+    s.test("unified top bar: scrolling keeps the page's top colour; back at the top it is sampled again",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Scroll", tree: [("t", [])], urls: [try ctx.fixture("/theme/scroll.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      @MainActor func stats() -> [String: Any] { DewEngineBootstrap.diagnostics(browser) }
+      @MainActor func captures() -> Int { (stats()["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+      @MainActor func band() -> RGBA? { if case .solid(let c)? = tab.liveState.toolbarAppearance { return c } else { return nil } }
+      @MainActor func look() -> String { "band \(band()?.hex ?? String(describing: tab.liveState.toolbarAppearance)), Magic \(browser.state.pageTopColor?.hex ?? "nil")" }
+      @MainActor func isBlack(_ c: RGBA?) -> Bool { c.map { $0.r < 0.15 && $0.g < 0.15 && $0.b < 0.15 } ?? false }
+      @MainActor func isBlue(_ c: RGBA?) -> Bool { c.map { $0.r < 0.12 && $0.b > 0.3 } ?? false }
+      try await ctx.waitUntil("the band and Magic take the black header", timeout: 8) { isBlack(band()) && isBlack(browser.state.pageTopColor) }
+      await ctx.sleep(1.5)
+
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 1500); scrollY")
+      try await ctx.waitUntil("the page reports it left its top", timeout: 3) { browser.state.pageScrolledFromTop }
+      let away = captures()
+      let reportsAway = (stats()["pageColorReportCount"] as? NSNumber)?.intValue ?? -1
+      ctx.log("left the top: reports \(reportsAway)")
+      // The feed keeps changing (every 200 ms) under the top edge.
+      await ctx.sleep(3)
+      ctx.log("scrolled down 3 s: \(look()), captures +\(captures() - away)")
+      ctx.expect(captures() == away, "nothing captured while the page is away from its top", "+\(captures() - away)")
+      ctx.expect(isBlack(band()) && isBlack(browser.state.pageTopColor), "the band and Magic keep the top's black", look())
+      // The header changes out of view: nothing to see until the page is back at its top.
+      _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
+      await ctx.sleep(1.5)
+      ctx.expect(isBlack(band()) && captures() == away, "a change out of view changes nothing yet", look())
+
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 0); scrollY")
+      let back = await ctx.poll(timeout: 3) { isBlue(band()) && isBlue(browser.state.pageTopColor) }
+      let diag = stats()
+      ctx.log("back at the top: \(look()), captures +\(captures() - away), scrolled \(browser.state.pageScrolledFromTop), sampled "
+              + "\(browser.state.topEdgeSampled), reports \(diag["pageColorReportCount"] ?? "-"), scroll discards \(diag["topSampleScrollDiscards"] ?? "-"), "
+              + "geometry discards \(diag["topSampleGeometryDiscards"] ?? "-"), page scrollY \(try await browser.evaluateJavaScript("scrollY") ?? "?")")
+      if let edge = browser.state.pageTopEdge {
+        let tail = edge.columns.suffix(3).map { String(format: "%@ dev %.3f in %.2f", $0.mean.hex, $0.deviation, $0.withinTolerance) }
+        ctx.log("edge after the return: \(edge.columns.count) columns, end \(edge.end), trailing \(edge.trailing.hex), last columns \(tail), "
+                + "classified \(String(describing: edge.toolbarAppearance()))")
+      }
+      ctx.expect(back, "back at the top, the band and Magic take the header's new blue", look())
+      ctx.expect(captures() - away >= 1 && captures() - away <= 2, "sampled once back at the top", "+\(captures() - away)")
+
+      // Scrolling down and back again and again (a capture can be under way when the page leaves its top): never the feed.
+      _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#111111'; 1")
+      var looks: [String] = []
+      for i in 0..<12 {
+        _ = try await browser.evaluateJavaScript("scrollTo(0, \(i % 2 == 0 ? 900 : 0)); 1")
+        for _ in 0..<(i % 3 == 0 ? 40 : 12) {
+          let l = look()
+          if looks.last != l { looks.append(l) }
+          if let c = band(), c.r > 0.5 { looks.append("✗ light band \(c.hex)") }
+          if let c = browser.state.pageTopColor, c.r > 0.5 { looks.append("✗ light Magic \(c.hex)") }
+          await ctx.sleep(0.01)
+        }
+      }
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
+      let settled = await ctx.poll(timeout: 3) { isBlack(band()) && isBlack(browser.state.pageTopColor) }
+      ctx.log("down and back: " + looks.joined(separator: " → ") + "; scroll discards \((stats()["topSampleScrollDiscards"] as? NSNumber)?.intValue ?? -1)")
+      ctx.expect(!looks.contains { $0.hasPrefix("✗") }, "never the feed's light colour", looks.filter { $0.hasPrefix("✗") }.joined(separator: ", "))
+      ctx.expect(settled, "at the top again: the header's black", look())
+    }
+
+    s.test("unified top bar: a page opened scrolled down isn't sampled until it reaches its top; going back shows its own look",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Scrolled", tree: [("t", [])], urls: [try ctx.fixture("/theme/scroll.html", ["n": "a"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
+      @MainActor func band() -> RGBA? { if case .solid(let c)? = tab.liveState.toolbarAppearance { return c } else { return nil } }
+      @MainActor func state() -> String {
+        "band \(band()?.hex ?? "-"), Magic \(browser.state.pageTopColor?.hex ?? "nil"), document \(browser.state.documentURL?.query ?? "-"), "
+          + "scrolled \(browser.state.pageScrolledFromTop), sampled \(browser.state.topEdgeSampled)"
+      }
+      @MainActor func isBlack(_ c: RGBA?) -> Bool { c.map { $0.r < 0.15 && $0.g < 0.15 && $0.b < 0.15 } ?? false }
+      @MainActor func isBlue(_ c: RGBA?) -> Bool { c.map { $0.r < 0.12 && $0.b > 0.3 } ?? false }
+      try await ctx.waitUntil("page A's black header", timeout: 8) { isBlack(band()) }
+      await ctx.sleep(1.5)
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 1200); 1")
+      try await ctx.waitUntil("A scrolled down", timeout: 3) { browser.state.pageScrolledFromTop }
+
+      // A page never shown before, opened scrolled down (like an anchor): its top isn't sampled until it gets there.
+      browser.load(try ctx.fixture("/theme/scroll.html", ["n": "b", "header": "0b2a6f", "start": "1500"]))
+      try await ctx.waitUntil("page B is scrolled down", timeout: 8) {
+        browser.state.documentURL?.query?.contains("n=b") == true && browser.state.pageScrolledFromTop
+      }
+      let opened = captures()
+      await ctx.sleep(2.5)
+      ctx.log("B opened scrolled, 2.5 s: \(state()), captures +\(captures() - opened)")
+      ctx.expect(captures() == opened && !browser.state.topEdgeSampled, "nothing sampled while B is away from its top", state())
+      _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
+      try await ctx.waitUntil("at its top, B's blue", timeout: 3) { isBlue(band()) }
+
+      // Back to A, its scroll position restored: A's own look, not B's blue or the feed's light colour.
+      var looks: [String] = []
+      browser.goBack()
+      let deadline = Date().addingTimeInterval(3.5)
+      while Date() < deadline {
+        let l = state()
+        if looks.last != l { looks.append(l) }
+        await ctx.sleep(0.01)
+      }
+      ctx.log("back to A: " + looks.joined(separator: "\n    → "))
+      ctx.expect(browser.state.url?.query?.contains("n=a") == true, "back on A", state())
+      let scrolled = try await browser.evaluateJavaScript("scrollY")
+      ctx.log("A's scroll position after going back: \(scrolled ?? "?")")
+      ctx.expect(isBlack(band()), "A's own black, 3.5 s after going back", state())
+    }
+
+    s.test("unified top bar: the band fades from one look to the next without showing what's under it",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previous = app.preferences.colorScheme
+      defer { app.preferences.colorScheme = previous; app.updatePalette() }
+      app.preferences.colorScheme = .light  // a light frame around the card: showing through would be plain to see
+      app.updatePalette()
+      let ids = try await ctx.workspace(d, "Fade", tree: [("t", [])], urls: [try ctx.fixture("/theme/scroll.html", ["mutate": "0"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      @MainActor func band() -> RGBA? { if case .solid(let c)? = tab.liveState.toolbarAppearance { return c } else { return nil } }
+      try await ctx.waitUntil("the black header", timeout: 8) { band().map { $0.r < 0.15 && $0.b < 0.15 } ?? false }
+      await ctx.sleep(1.5)
+      _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
+      try await ctx.waitUntil("the new look arrives", timeout: 4) { band().map { $0.b > 0.3 } ?? false }
+      // Read the band as often as the window can be captured through the fade (0.2 s) and a little after.
+      var samples: [E2ECapture.Pixel] = []
+      let end = Date().addingTimeInterval(0.45)
+      while Date() < end {
+        guard let image = ctx.capture(w, "fade-\(samples.count)") else { break }
+        let scale = CGFloat(image.width) / w.frame.width
+        let page = browser.view.convert(browser.view.bounds, to: nil)
+        if let r = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + 36.5, width: 40, height: 2), windowHeight: w.frame.height, scale: scale) {
+          samples.append(r.mean)
+        }
+      }
+      ctx.log("band through the fade: " + samples.map(\.description).joined(separator: " "))
+      ctx.metric("topbar.fade_captures", Double(samples.count), unit: "count")
+      ctx.expect(samples.count >= 3, "several reads through the fade", "\(samples.count)")
+      // Ends on the blue: within a second (a capture can lag the screen when the system is busy), never stuck.
+      var last = samples.last
+      let settleEnd = Date().addingTimeInterval(1)
+      while !(last.map { $0.b > 0x55 } ?? false), Date() < settleEnd, let image = ctx.capture(w, "fade-settle") {
+        let scale = CGFloat(image.width) / w.frame.width
+        let page = browser.view.convert(browser.view.bounds, to: nil)
+        last = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + 36.5, width: 40, height: 2), windowHeight: w.frame.height,
+                         scale: scale)?.mean
+        if let last { samples.append(last) }
+        await ctx.sleep(0.05)
+      }
+      ctx.log("band through the fade and after: " + samples.map(\.description).joined(separator: " "))
+      // Every frame between black (#111111) and the blue (#0b2a6f), never toward the light frame.
+      let leaks = samples.filter { $0.r > 0x30 || $0.g > 0x45 || $0.b > 0x80 }
+      ctx.expect(leaks.isEmpty, "never lighter than the two looks", leaks.map(\.description).joined(separator: " "))
+      ctx.expect(last.map { $0.b > 0x55 } ?? false, "ends on the blue", "\(last?.description ?? "-") (model \(band()?.hex ?? "-"))")
+    }
+
     s.test("unified top bar: a hard split, detail along the top or a light-to-dark ramp keep a flat band",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

@@ -27,6 +27,9 @@ using namespace dew;
 // A width change must have settled this long before the page top is captured (window drags, split-screen and sidebar
 // animations), and a settled change is measured once more.
 static constexpr double kTopSampleWidthSettle = 0.5;
+// A finished capture is used only once the document has reported no scroll away from its top for this long after it:
+// the compositor can scroll the surface a little before the page's scroll event reaches the engine.
+static constexpr double kTopSampleScrollGrace = 0.12;
 
 // MARK: - Ghost NSWindow runtime subclass
 
@@ -557,6 +560,15 @@ struct PendingPopup {
   NSTimeInterval _lastTopSampleTime;
   DewTopEdge* _topEdge;
   NSURL* _documentURL;
+  NSURL* _topEdgePageURL;  // the main frame's committed URL when the accepted measurement was captured
+  NSUInteger _topEdgeSampleSerial;  // counts accepted measurements (colour reports alone don't)
+  // The page's colours when the last measurement was accepted (the look remembered for `_topEdgePageURL`).
+  NSColor* _topEdgeSampleTopColor;
+  NSColor* _topEdgeSampleThemeColor;
+  NSColor* _topEdgeSampleBackgroundColor;
+  BOOL _pageScrolledFromTop;  // from the renderer: the page's top colour is sampled only at the top of the document
+  BOOL _scrollStateKnown;     // the document has said whether it's at its top (nothing is sampled before)
+  NSUInteger _scrollGeneration;  // bumped when the document leaves or reaches its top: a capture spanning it is stale
   BOOL _topEdgeSampled;
   CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
   double _topEdgeZoom;     // and zoom level
@@ -567,6 +579,7 @@ struct PendingPopup {
   double _scrollbarGutter;  // classic scrollbar's width in CSS px (negative: on the left), from the renderer
   NSUInteger _topEdgeSettleCount;
   NSUInteger _topSampleGeometryDiscards;
+  NSUInteger _topSampleScrollDiscards;
   double _topStripAnalysisMicros;  // off-main decode + analysis, cumulative
   double _topEdgeMeasureMicros;    // of which the column measurement
   NSInteger _fillCorrections;
@@ -742,6 +755,24 @@ struct PendingPopup {
 }
 - (NSURL*)documentURL {
   return _documentURL;
+}
+- (NSURL*)topEdgePageURL {
+  return _topEdgePageURL;
+}
+- (NSUInteger)topEdgeSampleSerial {
+  return _topEdgeSampleSerial;
+}
+- (NSColor*)topEdgeSampleTopColor {
+  return _topEdgeSampleTopColor;
+}
+- (NSColor*)topEdgeSampleThemeColor {
+  return _topEdgeSampleThemeColor;
+}
+- (NSColor*)topEdgeSampleBackgroundColor {
+  return _topEdgeSampleBackgroundColor;
+}
+- (BOOL)pageScrolledFromTop {
+  return _pageScrolledFromTop;
 }
 - (NSColor*)pageBackgroundColor {
   return _pageBackgroundColor;
@@ -2153,7 +2184,12 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _topSampleScheduled = NO;
   _topSamplePending = NO;
   _documentURL = documentURL;
+  _topEdgePageURL = nil;
   _topSampleGeometryRetries = 0;
+  // Unknown until the new document reports it (it may open scrolled: a restored position, an anchor).
+  _pageScrolledFromTop = NO;
+  _scrollStateKnown = NO;
+  ++_scrollGeneration;
   // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
   _scrollbarGutter = 0;
   if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled) {
@@ -2187,6 +2223,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
     if (s && s->_documentGeneration == generation) {
+      // A document the colour observer doesn't run in never reports its scroll: take it as at its top, as before.
+      s->_scrollStateKnown = YES;
       [s scheduleTopColorSample:0];
     }
   });
@@ -2379,6 +2417,15 @@ static NSColor* ParseCSSColor(NSString* s) {
       _scrollbarGutter = std::isfinite(gutter) ? MAX(-200.0, MIN(200.0, gutter)) : 0;
     }
     BOOL changed = ![theme isEqual:_themeColor] || ![bg isEqual:_pageBackgroundColor];
+    if (args->GetSize() > 4) {
+      const BOOL scrolled = args->GetString(4).ToString() == "0";
+      if (!_scrollStateKnown || scrolled != _pageScrolledFromTop) {
+        ++_scrollGeneration;
+      }
+      changed |= scrolled != _pageScrolledFromTop;
+      _pageScrolledFromTop = scrolled;
+      _scrollStateKnown = YES;
+    }
     _themeColor = theme;
     _pageBackgroundColor = bg;
     if (changed) {
@@ -2448,8 +2495,14 @@ static NSColor* ParseCSSColor(NSString* s) {
 // (RenderWidgetHostView::SetSize — the page saw a W/2 × 2 viewport, relaid out and flickered on every page open and
 // tab switch, and our content-fill "corrected" the RWHV frame mid-capture: the F18 "corrections"). The whole surface
 // is captured instead (fast PNG) and the strip is cropped and analysed off the main thread.
+// The page's top colour is the top of the document (as in WebKit): sampled only while the page is at its top,
+// so scrolling never changes it, and once more on getting back there.
+- (BOOL)topSamplingAllowed {
+  return _scrollStateKnown && !_pageScrolledFromTop;
+}
+
 - (void)scheduleTopColorSample:(double)delay {
-  if (_topSampleScheduled || _closed || !_active || !_ghostVisible) {
+  if (_topSampleScheduled || _closed || !_active || !_ghostVisible || ![self topSamplingAllowed]) {
     return;
   }
   _topSampleScheduled = YES;
@@ -2464,6 +2517,9 @@ static NSColor* ParseCSSColor(NSString* s) {
       return;
     }
     s->_topSampleScheduled = NO;
+    if (![s topSamplingAllowed]) {
+      return;  // scrolled away meanwhile: getting back to the top schedules another
+    }
     // Still resizing (a live window drag, a sidebar or split-screen animation): wait for the width to settle.
     const NSTimeInterval sinceResize = NSDate.timeIntervalSinceReferenceDate - s->_lastWidthChangeTime;
     if (sinceResize < kTopSampleWidthSettle) {
@@ -2479,7 +2535,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
-  if (!_cefBrowser || !_active || !_ghostVisible || _closed) {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed || ![self topSamplingAllowed]) {
     return;
   }
   if (_topSampleInFlight) {
@@ -2498,6 +2554,8 @@ static NSColor* ParseCSSColor(NSString* s) {
   const CGFloat backing = _hostView.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
   const double zoom = _zoomLevel;
   const double gutter = _scrollbarGutter * pow(1.2, zoom);  // CSS px → points
+  const NSUInteger scrollGeneration = _scrollGeneration;
+  NSURL* pageURL = [self committedMainFrameURL];
   __weak DewBrowser* weakSelf = self;
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
@@ -2536,41 +2594,93 @@ static NSColor* ParseCSSColor(NSString* s) {
                          if (s2->_closed || s2->_documentGeneration != generation || !decoded) {
                            return;  // failed/unpainted/old document: keep the value; a later sample retries
                          }
-                         BOOL changed = NO;
-                         if (![c isEqual:s2->_pageTopColor]) {  // Magic's sample: as before, from any capture
-                           s2->_pageTopColor = c;
-                           changed = YES;
+                         // Scrolled away (or away and back) since the capture began: it may show the page's middle.
+                         // Keep the colours sampled at the top; getting back there samples again.
+                         if (s2->_scrollGeneration != scrollGeneration || ![s2 topSamplingAllowed]) {
+                           ++s2->_topSampleScrollDiscards;
+                           return;
                          }
-                         s2->_lastTopSampleSurfaceWidth = (double)surfaceWidth;
-                         s2->_lastTopSampleExpectedWidth = pageWidth * backing;
-                         // The band's measurement only from a capture of the page as it is now laid out: not one resized
-                         // or zoomed during the capture, nor a surface that hasn't caught up with the view (its columns
-                         // wouldn't line up with the band). Measure again, a bounded number of times.
-                         if (fabs(s2->_hostView.bounds.size.width - pageWidth) >= 0.5 || fabs(s2->_zoomLevel - zoom) > 0.0001 ||
-                             fabs((double)surfaceWidth - pageWidth * backing) > 2 * backing) {
-                           ++s2->_topSampleGeometryDiscards;
-                           if (s2->_topSampleGeometryRetries++ < 2) {
-                             [s2 scheduleTopColorSample:kTopSampleWidthSettle];
-                           }
-                         } else {
-                           s2->_topSampleGeometryRetries = 0;
-                           s2->_topEdgeWidth = pageWidth;
-                           s2->_topEdgeZoom = zoom;
-                           if (!s2->_topEdgeSampled) {
-                             s2->_topEdgeSampled = YES;
-                             changed = YES;
-                           }
-                           if (edge != s2->_topEdge && ![edge isEqual:s2->_topEdge]) {
-                             s2->_topEdge = edge;
-                             changed = YES;
-                           }
-                         }
-                         if (changed) {
-                           [s2 notify:DewStateFieldColors];
-                         }
+                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTopSampleScrollGrace * NSEC_PER_SEC)),
+                                        dispatch_get_main_queue(), ^{
+                                          DewBrowser* s3 = weakSelf;
+                                          if (!s3 || s3->_closed || s3->_documentGeneration != generation) {
+                                            return;
+                                          }
+                                          if (s3->_scrollGeneration != scrollGeneration || ![s3 topSamplingAllowed]) {
+                                            ++s3->_topSampleScrollDiscards;
+                                            return;
+                                          }
+                                          // A same-document navigation meanwhile: the capture's page is unknown.
+                                          NSURL* now = [s3 committedMainFrameURL];
+                                          [s3 publishTopColor:c
+                                                         edge:edge
+                                                      pageURL:[now isEqual:pageURL] ? pageURL : nil
+                                                    pageWidth:pageWidth
+                                                         zoom:zoom
+                                                      backing:backing
+                                                 surfaceWidth:surfaceWidth];
+                                        });
                        });
                      });
                    }];
+}
+
+// A capture of the page at its top, as it is now laid out: Magic's sample (from any such capture, as before), and the
+// band's measurement only when the capture lines up with the page now (width, zoom, surface).
+- (void)publishTopColor:(NSColor*)c
+                   edge:(DewTopEdge*)edge
+                pageURL:(NSURL*)pageURL
+              pageWidth:(CGFloat)pageWidth
+                   zoom:(double)zoom
+                backing:(CGFloat)backing
+           surfaceWidth:(size_t)surfaceWidth {
+  BOOL changed = NO;
+  if (![c isEqual:_pageTopColor]) {  // Magic's sample: as before, from any capture (at the page's top)
+    _pageTopColor = c;
+    changed = YES;
+  }
+  _lastTopSampleSurfaceWidth = (double)surfaceWidth;
+  _lastTopSampleExpectedWidth = pageWidth * backing;
+  // The band's measurement only from a capture of the page as it is now laid out: not one resized or zoomed during the
+  // capture, nor a surface that hasn't caught up with the view (its columns wouldn't line up with the band). Measure
+  // again, a bounded number of times.
+  if (fabs(_hostView.bounds.size.width - pageWidth) >= 0.5 || fabs(_zoomLevel - zoom) > 0.0001 ||
+      fabs((double)surfaceWidth - pageWidth * backing) > 2 * backing) {
+    ++_topSampleGeometryDiscards;
+    if (_topSampleGeometryRetries++ < 2) {
+      [self scheduleTopColorSample:kTopSampleWidthSettle];
+    }
+  } else {
+    _topSampleGeometryRetries = 0;
+    _topEdgeWidth = pageWidth;
+    _topEdgeZoom = zoom;
+    ++_topEdgeSampleSerial;
+    _topEdgeSampleTopColor = _pageTopColor;
+    _topEdgeSampleThemeColor = _themeColor;
+    _topEdgeSampleBackgroundColor = _pageBackgroundColor;
+    changed = YES;
+    if (!_topEdgeSampled) {
+      _topEdgeSampled = YES;
+      changed = YES;
+    }
+    if (edge != _topEdge && ![edge isEqual:_topEdge]) {
+      _topEdge = edge;
+      changed = YES;
+    }
+    if (pageURL != _topEdgePageURL && ![pageURL isEqual:_topEdgePageURL]) {
+      _topEdgePageURL = pageURL;
+      changed = YES;
+    }
+  }
+  if (changed) {
+    [self notify:DewStateFieldColors];
+  }
+}
+
+// The main frame's committed URL, same-document navigations (pushState) included.
+- (NSURL*)committedMainFrameURL {
+  CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+  return main ? ToURL(main->GetURL()) : nil;
 }
 
 - (void)finishTopColorSample {
@@ -3547,6 +3657,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"reattachCount"] = @(_reattachCount);
   d[@"topColorSampleCount"] = @(_topColorSampleCount);
   d[@"topSampleGeometryDiscards"] = @(_topSampleGeometryDiscards);
+  d[@"topSampleScrollDiscards"] = @(_topSampleScrollDiscards);
+  d[@"pageScrolledFromTop"] = @(_pageScrolledFromTop);
   d[@"lastTopSampleSurfaceWidth"] = @(_lastTopSampleSurfaceWidth);
   d[@"lastTopSampleExpectedWidth"] = @(_lastTopSampleExpectedWidth);
   d[@"topStripAnalysisMicros"] = @(_topStripAnalysisMicros);

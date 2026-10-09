@@ -102,6 +102,13 @@ public final class TabRuntime {
   /// Origin of the page whose sampled top the band shows (none while it shows colours reported before any sample).
   private var toolbarOrigins: [UUID: String] = [:]
   private var toolbarHoldCount = 0
+  /// Each page's last sampled look, per tab (most recent last): a page shown again (back / forward, a reload, a page
+  /// restored scrolled down, whose top isn't sampled until it's back at its top) starts with its own look.
+  private var toolbarLooks: [UUID: [(page: String, look: ToolbarAppearance)]] = [:]
+  private static let toolbarLooksPerTab = 32
+  /// The engine's last measurement remembered per tab: a page's look is remembered once per capture, with the colours
+  /// it was resolved with then, never from a later colour report (after a pushState it would be another page's).
+  private var toolbarLookSerials: [UUID: Int] = [:]
   private struct ToolbarHold {
     var origin: String
     var until: ContinuousClock.Instant
@@ -232,6 +239,8 @@ public final class TabRuntime {
     editableTabs.remove(tab.id)
     toolbarHolds[tab.id] = nil
     toolbarOrigins[tab.id] = nil
+    toolbarLooks[tab.id] = nil
+    toolbarLookSerials[tab.id] = nil
     appliedUserAgents[tab.id] = nil
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
@@ -491,11 +500,19 @@ public final class TabRuntime {
     live.isSecure = state.isSecure
   }
 
-  /// The band's look from the page's colours (`PageColors.toolbarAppearance(edge:)`), unless a same-site hold keeps the
-  /// previous page's. No colours at all (a navigation cleared them) keep it too.
+  /// The band's look from the page's colours (`PageColors.toolbarAppearance(edge:)`). Until the page's top is sampled:
+  /// the page's own last sampled look if it was shown before, else a same-site hold keeps the previous page's. No colours
+  /// at all (a navigation cleared them) keep it too.
   private func updateToolbar(of tab: BrowserTab, state: BrowserState) {
     // The committed document's origin: `url` can already show a pending navigation.
     let origin = Self.origin(of: state.documentURL)
+    let page = Self.pageKey(of: state.documentURL)
+    if !state.topEdgeSampled, let page, let look = toolbarLooks[tab.id]?.last(where: { $0.page == page })?.look {
+      toolbarHolds[tab.id] = nil
+      if tab.liveState.toolbarAppearance != look { tab.liveState.toolbarAppearance = look }
+      toolbarOrigins[tab.id] = origin
+      return
+    }
     if let hold = toolbarHolds[tab.id] {
       if !state.topEdgeSampled, hold.origin == origin, ContinuousClock.now < hold.until { return }
       toolbarHolds[tab.id] = nil
@@ -504,6 +521,23 @@ public final class TabRuntime {
     guard let appearance = colors.toolbarAppearance(edge: state.pageTopEdge) else { return }
     if tab.liveState.toolbarAppearance != appearance { tab.liveState.toolbarAppearance = appearance }
     toolbarOrigins[tab.id] = state.topEdgeSampled ? origin : nil
+    // Remembered once per accepted capture, from the colours the page had then and under the page it was taken on: a
+    // later colour report (another page's, after a pushState) never reaches it, even delivered with the capture.
+    if state.topEdgeSampled, let sample = state.topEdgeSample, toolbarLookSerials[tab.id] != sample.serial {
+      toolbarLookSerials[tab.id] = sample.serial
+      if let sampled = Self.pageKey(of: sample.pageURL), let look = sample.colors.toolbarAppearance(edge: state.pageTopEdge) {
+        rememberLook(look, of: sampled, in: tab)
+      }
+    }
+  }
+
+  private func rememberLook(_ look: ToolbarAppearance, of page: String, in tab: BrowserTab) {
+    var looks = toolbarLooks[tab.id] ?? []
+    if looks.last?.page == page, looks.last?.look == look { return }
+    looks.removeAll { $0.page == page }
+    looks.append((page, look))
+    if looks.count > Self.toolbarLooksPerTab { looks.removeFirst(looks.count - Self.toolbarLooksPerTab) }
+    toolbarLooks[tab.id] = looks
   }
 
   /// A new document started: on the site whose sampled top the band shows, hold the band until the new page's top is
@@ -521,6 +555,13 @@ public final class TabRuntime {
       self.toolbarHolds[tab.id] = nil
       if let browser = self.browsers[tab.id] { self.updateToolbar(of: tab, state: browser.state) }
     }
+  }
+
+  /// A page's identity for its remembered look: the URL without its fragment.
+  private static func pageKey(of url: URL?) -> String? {
+    guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    parts.fragment = nil
+    return parts.string
   }
 
   /// Scheme, host and effective port.
@@ -694,6 +735,8 @@ public final class TabRuntime {
       editableTabs.remove(id)
       toolbarHolds[id] = nil
       toolbarOrigins[id] = nil
+      toolbarLooks[id] = nil
+      toolbarLookSerials[id] = nil
       appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }

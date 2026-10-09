@@ -186,6 +186,7 @@ public final class MockBrowserHandle: BrowserHandle {
     state.pageTopColor = nil
     state.pageTopEdge = nil
     state.topEdgeSampled = false
+    state.topEdgeSample = nil
     state.pageBackgroundColor = nil
     notify(.colors)
     delegate?.browserDidStartMainDocument(self)
@@ -234,6 +235,7 @@ public final class MockBrowserHandle: BrowserHandle {
     if samplesTopOnLoad {
       state.pageTopColor = state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
       state.topEdgeSampled = true
+      recordSample(page: url)
     } else {
       // Like the renderer's colour report, which arrives before the engine's first top capture.
       state.pageBackgroundColor = RGBA(r: 1, g: 1, b: 1)
@@ -377,13 +379,31 @@ public final class MockBrowserHandle: BrowserHandle {
   /// False: a finished load reports only the page's background, and the top is sampled later (`simulateColors`).
   public var samplesTopOnLoad = true
   /// A colour report: the renderer's theme colour / background, or an analysed top capture (`sampled`).
-  public func simulateColors(theme: RGBA? = nil, background: RGBA? = nil, top: RGBA? = nil, edge: PageTopEdge? = nil, sampled: Bool) {
+  /// `page`: the URL the sample was taken on (default: the document's; a same-document navigation can change it).
+  /// `deliver: false` holds the notification back (the engine coalesces notifications until its run loop turn ends).
+  public func simulateColors(theme: RGBA? = nil, background: RGBA? = nil, top: RGBA? = nil, edge: PageTopEdge? = nil, sampled: Bool,
+                             page: URL? = nil, deliver: Bool = true) {
     state.themeColor = theme
     state.pageBackgroundColor = background
     state.pageTopColor = top
     state.pageTopEdge = edge
     state.topEdgeSampled = sampled
+    if sampled { recordSample(page: page ?? state.documentURL) }
+    if deliver { notify(.colors) }
+  }
+  /// The page's own colour report (theme colour / background) after a capture: the capture's state stays.
+  public func simulateColorReport(theme: RGBA? = nil, background: RGBA?) {
+    state.themeColor = theme
+    state.pageBackgroundColor = background
     notify(.colors)
+  }
+  /// Counts accepted samples for the browser's lifetime, across navigations (like the CEF engine's).
+  private var sampleSerial = 0
+  private func recordSample(page: URL?) {
+    sampleSerial += 1
+    state.topEdgeSample = TopEdgeSample(serial: sampleSerial, pageURL: page,
+                                        colors: PageColors(sampledTop: state.pageTopColor, themeColor: state.themeColor,
+                                                           background: state.pageBackgroundColor))
   }
 
   /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close

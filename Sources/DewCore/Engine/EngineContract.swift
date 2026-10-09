@@ -83,6 +83,22 @@ public struct LoadError: Hashable, Sendable {
   public init(code: Int, description: String, failedURL: URL?) { self.code = code; self.description = description; self.failedURL = failedURL }
 }
 
+/// An accepted top measurement (`BrowserState.topEdgeSample`).
+public struct TopEdgeSample: Equatable, Sendable {
+  /// Bumped by every accepted measurement.
+  public var serial: Int
+  /// The main frame's committed URL at the capture (same-document navigations included); nil if it changed meanwhile.
+  public var pageURL: URL?
+  /// The page's colours when it was accepted.
+  public var colors: PageColors
+
+  public init(serial: Int, pageURL: URL?, colors: PageColors) {
+    self.serial = serial
+    self.pageURL = pageURL
+    self.colors = colors
+  }
+}
+
 /// Snapshot of page state. `BrowserHandleDelegate.browserDidUpdateState` reports which fields changed.
 public struct BrowserState: Equatable, Sendable {
   public var url: URL?
@@ -109,6 +125,12 @@ public struct BrowserState: Equatable, Sendable {
   public var topEdgeSampled: Bool = false
   /// The committed main document's URL, from its load start (`url` can already show a pending navigation).
   public var documentURL: URL?
+  /// The last accepted top measurement: which page it was captured on and the page's colours then (the look remembered
+  /// for that page). Colour reports from the page don't change it.
+  public var topEdgeSample: TopEdgeSample?
+  /// The page is scrolled away from its top. The page's top colour is the top of the document (as in WebKit):
+  /// it isn't sampled meanwhile, and the colours sampled at the top stay.
+  public var pageScrolledFromTop: Bool = false
   /// The page's background (body / root, else the default canvas colour): the Magic
   /// fallback after the sampled top and the theme colour.
   public var pageBackgroundColor: RGBA?
