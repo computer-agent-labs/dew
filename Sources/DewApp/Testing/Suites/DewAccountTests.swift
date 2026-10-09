@@ -413,13 +413,22 @@ final class DewAccountSuites: E2ESuiteProvider {
         let codeField = try await ctx.visibleControl("signin.code", in: w, "code field")
         ctx.capture(w, "signin-waiting-for-code")
 
-        let link = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/magic-link?email=ui@example.com")["url"].string, "mailed link")
-        let linkField = try await ctx.visibleControl("signin.link", in: w, "link field")
-        await E2EInput.click(at: NSPoint(x: linkField.midX, y: linkField.midY), in: w)
-        await E2EInput.type(link, in: w, interval: 0.004)
-        let submit = try await ctx.visibleControl("signin.linkSubmit", in: w, "Sign in (link)")
-        await E2EInput.click(at: NSPoint(x: submit.midX, y: submit.midY), in: w)
-        try await ctx.waitUntil("signed in with the pasted link", timeout: 10) { backend.account.isSignedIn }
+        let code = try await E2EDew.mailedCode(ctx, email: "ui@example.com")
+        let wrong = code == "000000" ? "111111" : "000000"
+        await E2EInput.click(at: NSPoint(x: codeField.midX, y: codeField.midY), in: w)
+        await E2EInput.type(wrong, in: w)
+        _ = try await ctx.visibleControl("signin.error", in: w, "wrong-code error", timeout: 5)
+        ctx.expect(!backend.account.isSignedIn, "a wrong code doesn't sign in")
+        ctx.expect(backend.account.signInStep == .failed("That code isn't right, or it has expired. Check the email or ask for a new one."),
+                   "the server's words", "\(backend.account.signInStep)")
+        ctx.capture(w, "signin-wrong-code")
+        // Back to the code (the email's flow keeps going): a new code, typed this time.
+        await backend.account.signIn(email: "ui@example.com")
+        let fresh = try await E2EDew.mailedCode(ctx, email: "ui@example.com")
+        let again = try await ctx.visibleControl("signin.code", in: w, "code field again")
+        await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
+        await E2EInput.type(fresh, in: w)
+        try await ctx.waitUntil("signed in with the code", timeout: 10) { backend.account.isSignedIn }
         try await ctx.waitUntil("the modal closed", timeout: 3) { env.modals.modal == nil }
         ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Signed in to Dew" }, "a toast says so")
         ctx.expect(!backend.account.isNewAccount, "an existing account is a returning one")
