@@ -411,6 +411,9 @@ public enum ActivationReason: Sendable, Equatable {
   func stopFinding(clearSelection: Bool)
 
   func setZoomLevel(_ level: Double)
+  /// Hosted extension popups: the page lays out between these sizes and reports the size it wants in
+  /// `state.preferredContentSize` (a page wider than `maximum` scrolls).
+  func setAutoResize(minimum: CGSize, maximum: CGSize)
   func setAudioMuted(_ muted: Bool)
   /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on (nil = the engine's own).
   /// `completion` runs once it applies (load after it so the request carries it).

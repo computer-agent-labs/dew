@@ -128,6 +128,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
   func stopFinding(clearSelection: Bool) { core.stopFindingClearSelection(clearSelection) }
   func setZoomLevel(_ level: Double) { core.setZoomLevel(level) }
+  func setAutoResize(minimum: CGSize, maximum: CGSize) { core.enableAutoResizeMin(minimum, max: maximum) }
   func setAudioMuted(_ muted: Bool) { core.setAudioMuted(muted) }
 
   func evaluateJavaScript(_ script: String) async throws -> String? {

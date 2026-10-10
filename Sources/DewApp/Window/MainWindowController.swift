@@ -124,6 +124,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.defaults.set(false, forKey: Self.fullScreenKey)
   }
 
+  func windowWillClose(_ notification: Notification) { app.extensions?.mainWindowWillClose() }
+
   func windowDidBecomeKey(_ notification: Notification) { app.isKeyWindow = true }
   func windowDidResignKey(_ notification: Notification) { app.isKeyWindow = false }
 }

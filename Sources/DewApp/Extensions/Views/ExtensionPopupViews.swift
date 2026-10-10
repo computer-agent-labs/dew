@@ -5,22 +5,33 @@ import SwiftUI
 extension ExtensionsSystem {
   /// Docked popup for the right panel (show while `sidePopupExtensionID != nil`).
   func sidePopupView() -> some View { ExtensionSidePopupView(system: self) }
+
+  /// The popup hanging from its icon in the sidebar. Put it over the pages and the sidebar, below modals.
+  func anchoredPopupLayer(windowSize: CGSize, topBarBottom: CGFloat) -> some View {
+    ExtensionAnchoredPopupLayer(system: self, windowSize: windowSize, topBarBottom: topBarBottom)
+  }
 }
 
 /// Embeds a `BrowserHandle`'s view (the engine keeps Chromium in sync with the frame).
 struct ExtensionBrowserHost: NSViewRepresentable {
   let handle: any BrowserHandle
+  var cornerRadius: CGFloat = 8
+  /// Round the bottom corners only (the page under a header).
+  var roundsTopCorners = true
 
-  func makeNSView(context: Context) -> NSView {
-    let container = NSView()
+  func makeNSView(context: Context) -> ExtensionBrowserContainer {
+    let container = ExtensionBrowserContainer()
     container.wantsLayer = true
-    container.layer?.cornerRadius = 8
     container.layer?.masksToBounds = true
+    container.cornerRadius = cornerRadius
+    container.roundsTopCorners = roundsTopCorners
     attach(to: container)
     return container
   }
 
-  func updateNSView(_ container: NSView, context: Context) {
+  func updateNSView(_ container: ExtensionBrowserContainer, context: Context) {
+    container.cornerRadius = cornerRadius
+    container.roundsTopCorners = roundsTopCorners
     if handle.view.superview !== container { attach(to: container) }
   }
 
@@ -34,8 +45,252 @@ struct ExtensionBrowserHost: NSViewRepresentable {
     handle.focusContent()
   }
 
-  static func dismantleNSView(_ container: NSView, coordinator: ()) {
+  static func dismantleNSView(_ container: ExtensionBrowserContainer, coordinator: ()) {
     container.subviews.forEach { $0.removeFromSuperview() }
+  }
+}
+
+/// Layer-clipped (Chromium's compositor layers are rounded too), with a choice of rounded corners.
+final class ExtensionBrowserContainer: NSView {
+  var cornerRadius: CGFloat = 8 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  var roundsTopCorners = true { didSet { if roundsTopCorners != oldValue { needsLayout = true } } }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    guard let layer else { return }
+    layer.cornerRadius = cornerRadius
+    layer.cornerCurve = .continuous
+    // Corners are named in the layer's own coordinates: its bottom is max Y when it renders flipped.
+    let flipped = layer.contentsAreFlipped()
+    let bottom: CACornerMask = flipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    let top: CACornerMask = flipped ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    layer.maskedCorners = roundsTopCorners ? bottom.union(top) : bottom
+  }
+}
+
+// MARK: - Anchored popup (hangs from the extension's icon)
+
+/// Where the anchored popup goes: its top just under the icon with the arrow pointing at it, at least
+/// `ExtensionsSystem.popupMinWidth` wide (wider pages get their width), kept inside the window. Without its icon on screen
+/// it sits under the top bar on the left, without the arrow.
+struct ExtensionPopoverLayout: Equatable {
+  static let headerHeight: CGFloat = 38
+  static let arrowSize = CGSize(width: 20, height: 9)
+  static let margin: CGFloat = 8
+  /// From the card's left edge to the arrow when the card can start left of the icon.
+  static let arrowInset: CGFloat = 28
+  static let cornerRadius: CGFloat = 12
+
+  /// The card (header + page) in window coordinates, top-left origin; the arrow sits above it.
+  var card: CGRect
+  /// The arrow's tip in card coordinates (nil: no arrow).
+  var arrowX: CGFloat?
+  var page: CGSize
+  /// Room for the page in the window (it scrolls past it).
+  var maxPage: CGSize
+
+  static func make(anchor: CGRect?, content: CGSize, window: CGSize, topBarBottom: CGFloat) -> Self {
+    let anchor = anchor.flatMap { a in
+      a.maxX > 0 && a.minX < window.width && a.maxY > 0 && a.minY < window.height ? a : nil
+    }
+    let top = anchor.map { $0.maxY + arrowSize.height + 2 } ?? topBarBottom + margin
+    let maxPage = CGSize(width: max(0, window.width - 2 * margin), height: max(0, window.height - margin - top - headerHeight))
+    let width = min(max(ExtensionsSystem.popupMinWidth, content.width), maxPage.width)
+    let height = min(content.height, maxPage.height)
+    var x = margin
+    var arrowX: CGFloat?
+    if let anchor {
+      x = min(max(margin, anchor.midX - arrowInset), window.width - margin - width)
+      let edge = cornerRadius + arrowSize.width / 2
+      arrowX = min(max(anchor.midX - x, edge), width - edge)
+    }
+    return Self(card: CGRect(x: x, y: top, width: width, height: headerHeight + height), arrowX: arrowX,
+                page: CGSize(width: width, height: height), maxPage: maxPage)
+  }
+}
+
+/// The anchored popup over the window: the card, and the monitor closing it on a click elsewhere or Esc.
+struct ExtensionAnchoredPopupLayer: View {
+  let system: ExtensionsSystem
+  let windowSize: CGSize
+  let topBarBottom: CGFloat
+
+  var body: some View {
+    if let session = system.popup, session.placement == .anchored, let handle = session.handle {
+      let anchor = system.popupAnchor
+      let layout = ExtensionPopoverLayout.make(anchor: anchor, content: session.contentSize, window: windowSize, topBarBottom: topBarBottom)
+      ZStack(alignment: .topLeading) {
+        ExtensionPopoverEventMonitor(card: layout.card, anchor: anchor,
+                                     blocked: { system.env.modals.modal != nil || system.context.isShowingUIModal }) { refocus in
+          system.closePopup(refocusPage: refocus)
+        }
+        .frame(width: windowSize.width, height: windowSize.height)
+        ExtensionPopoverCard(system: system, session: session, handle: handle, layout: layout)
+          .offset(x: layout.card.minX, y: layout.card.minY)
+      }
+      .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)
+      .onChange(of: layout.maxPage, initial: true) { _, size in system.updatePopupMaxSize(size) }
+    }
+  }
+}
+
+/// Styled like the Workspace Settings popover (palette background, arrow, popover shadow): a slim header (icon, name,
+/// send to side, close) over the extension's page, edge to edge.
+struct ExtensionPopoverCard: View {
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
+  let system: ExtensionsSystem
+  let session: ExtensionsSystem.PopupSession
+  let handle: any BrowserHandle
+  let layout: ExtensionPopoverLayout
+
+  var body: some View {
+    let shape = ExtensionPopoverShape(cornerRadius: ExtensionPopoverLayout.cornerRadius, arrowX: layout.arrowX,
+                                      arrowSize: ExtensionPopoverLayout.arrowSize)
+    VStack(spacing: 0) {
+      header
+        .frame(height: ExtensionPopoverLayout.headerHeight)
+      Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
+      ExtensionBrowserHost(handle: handle, cornerRadius: ExtensionPopoverLayout.cornerRadius, roundsTopCorners: false)
+        .frame(width: layout.page.width, height: max(0, layout.page.height - 1))
+    }
+    .frame(width: layout.card.width, height: layout.card.height, alignment: .top)
+    .background {
+      shape.fill(theme.background)
+        .withElevation(.high)
+    }
+    .overlay {
+      shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+        .allowsHitTesting(false)
+    }
+    .e2eFrame("extension.popover")
+  }
+
+  private var header: some View {
+    HStack(spacing: 8) {
+      ExtensionPopupIcon(system: system, id: session.extensionID, size: 16)
+      Text(system.model.info(session.extensionID)?.name ?? "")
+        .font(.system(size: 13, weight: .semibold))
+        .lineLimit(1)
+        .truncationMode(.tail)
+      Spacer(minLength: 4)
+      if system.canDockPopup {
+        headerButton("rectangle.rightthird.inset.filled", help: "Send to side") { system.movePopup(to: .side) }
+          .e2eFrame("extension.popover.sendToSide")
+      }
+      headerButton("xmark", help: "Close") { system.closePopup(refocusPage: true) }
+    }
+    .padding(.leading, 12)
+    .padding(.trailing, 6)
+  }
+
+  private func headerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .frame(width: 26, height: 26)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.standard(color: .clear, hoveredColor: .primary.opacity(0.08), pressedColor: .primary.opacity(0.05), radius: 6,
+                           horizontalPadding: 0, verticalPadding: 0))
+    .help(help)
+  }
+}
+
+/// A rounded card with an arrow on its top edge pointing up at `arrowX` (drawn above the shape's rect).
+struct ExtensionPopoverShape: Shape {
+  var cornerRadius: CGFloat
+  var arrowX: CGFloat?
+  var arrowSize: CGSize
+
+  func path(in rect: CGRect) -> Path {
+    let card = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
+    guard let arrowX else { return card }
+    let x = rect.minX + arrowX
+    let half = arrowSize.width / 2
+    let tipY = rect.minY - arrowSize.height
+    var arrow = Path()
+    arrow.move(to: CGPoint(x: x - half, y: rect.minY + 1))
+    arrow.addCurve(to: CGPoint(x: x - 2, y: tipY + 1), control1: CGPoint(x: x - half + 4, y: rect.minY + 1),
+                   control2: CGPoint(x: x - 4, y: tipY + 3))
+    arrow.addQuadCurve(to: CGPoint(x: x + 2, y: tipY + 1), control: CGPoint(x: x, y: tipY - 0.5))
+    arrow.addCurve(to: CGPoint(x: x + half, y: rect.minY + 1), control1: CGPoint(x: x + 4, y: tipY + 3),
+                   control2: CGPoint(x: x + half - 4, y: rect.minY + 1))
+    arrow.closeSubpath()
+    return card.union(arrow)
+  }
+}
+
+/// Closes the anchored popup on a click elsewhere in its window (the click still goes through) or on Esc (not while an
+/// input method is composing). Covers the window at its origin so event locations convert to window coordinates; never
+/// takes clicks itself.
+struct ExtensionPopoverEventMonitor: NSViewRepresentable {
+  let card: CGRect
+  let anchor: CGRect?
+  /// A modal or a dialog (permission prompt, a page's alert…) is up: Esc and clicks are its own.
+  let blocked: () -> Bool
+  let close: (_ refocusPage: Bool) -> Void
+
+  func makeNSView(context: Context) -> MonitorView { update(MonitorView()) }
+  func updateNSView(_ view: MonitorView, context: Context) { _ = update(view) }
+  static func dismantleNSView(_ view: MonitorView, coordinator: ()) { view.stop() }
+
+  private func update(_ view: MonitorView) -> MonitorView {
+    view.card = card
+    view.anchor = anchor
+    view.blocked = blocked
+    view.close = close
+    return view
+  }
+
+  final class MonitorView: NSView {
+    var card = CGRect.zero
+    var anchor: CGRect?
+    var blocked: () -> Bool = { false }
+    var close: (Bool) -> Void = { _ in }
+    private var monitor: Any?
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      stop()
+      guard window != nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+        guard let self else { return event }
+        return self.handle(event)
+      }
+    }
+
+    func stop() {
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+      guard let window, event.window === window, !blocked() else { return event }
+      if event.type == .keyDown {
+        guard event.keyCode == 53 else { return event }  // Esc
+        // Esc during an input method's composition cancels the composition.
+        if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return event }
+        close(true)
+        return nil
+      }
+      let point = convert(event.locationInWindow, from: nil)
+      // The arrow sits above the card; a click on the icon toggles the popup itself.
+      let arrow = ExtensionPopoverLayout.arrowSize.height
+      let popover = CGRect(x: card.minX, y: card.minY - arrow, width: card.width, height: card.height + arrow)
+      if popover.contains(point) || anchor?.contains(point) == true { return event }
+      close(false)
+      return event
+    }
   }
 }
 
@@ -110,11 +365,12 @@ struct ExtensionSidePopupView: View {
           }
           .font(.title2.bold())
           Spacer()
-          Button { system.movePopup(to: .center) } label: {
-            Image(systemName: "rectangle.center.inset.fill").font(.title2).foregroundColor(.secondary)
+          Button { system.movePopup(to: .anchored) } label: {
+            Image(systemName: "rectangle.inset.topleft.filled").font(.title2).foregroundColor(.secondary)
           }
           .buttonStyle(.basic)
-          .help("Send to center")
+          .help("Back to its icon")
+          .e2eFrame("extension.side.backToIcon")
         }
         .padding(.vertical, 10)
         GeometryReader { proxy in

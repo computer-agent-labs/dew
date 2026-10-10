@@ -3377,8 +3377,11 @@ static NSColor* ParseCSSColor(NSString* s) {
   [self whenCreated:^{
     DewBrowser* s = weakSelf;
     if (s && s->_cefBrowser) {
-      s->_cefBrowser->GetHost()->SetAutoResizeEnabled(true, CefSize((int)min.width, (int)min.height),
-                                                      CefSize((int)max.width, (int)max.height));
+      // CEF ignores new bounds while auto-resize is on: turn it off first (a no-op the first time).
+      CefRefPtr<CefBrowserHost> host = s->_cefBrowser->GetHost();
+      host->SetAutoResizeEnabled(false, CefSize(), CefSize());
+      host->SetAutoResizeEnabled(true, CefSize((int)s->_autoResizeMin.width, (int)s->_autoResizeMin.height),
+                                 CefSize((int)s->_autoResizeMax.width, (int)s->_autoResizeMax.height));
     }
   }];
 }

@@ -10,7 +10,7 @@ import SQLite3
 final class CommandTrackSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("cmd") { s in
-      s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, docked popup's active tab), browser import from a fixture Chrome profile, command bar over a page (captures)."
+      s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, the popover hanging from its icon and its active tab, send to side), browser import from a fixture Chrome profile, command bar over a page (captures)."
       // No `.foreground`: when the app can't be brought to the front (a system alert owns it), clicks / keys fall back
       // to the same actions called directly — logged as such — and everything else still runs through the engine.
       let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
@@ -186,7 +186,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         await d.e2eCloseTab(id: tabID)
       }
 
-      s.test("extensions: manager tile, pin / unpin round trip, clicking the pinned icon docks the popup on the page's tab", timeout: 90,
+      s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 120,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -269,23 +269,66 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "extensions-pinned-icon")
         }
 
-        try await ctx.step("click the pinned icon → docked popup; chrome.tabs.query({active, currentWindow}) = this tab") {
+        /// The popover hangs from the icon: its card right under it (the arrow sits above the card's frame), the icon's
+        /// centre within the card's width. Window coordinates, y up.
+        @MainActor func popoverHangsFromIcon() -> Bool {
+          guard let card = E2EViewFrames.frame("extension.popover", in: w), let icon = E2EViewFrames.frame(pinnedIconID, in: w) else { return false }
+          return card.maxY <= icon.minY && icon.minY - card.maxY < 24 && card.minX <= icon.midX && icon.midX <= card.maxX
+        }
+
+        try await ctx.step("click the pinned icon → the popover hangs from it; chrome.tabs.query({active, currentWindow}) = this tab") {
           system.env.context.toggleSideView(.extensions)   // close the manager
           try await ctx.waitUntil("manager closed", timeout: 5) { !app.rightPanel.showing }
           await f.clearReport("ext.popup")
           try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
-          try await ctx.waitUntil("popup docked in the right panel", timeout: 10) { extensions.sidePopupExtensionID == probe.id }
-          // The panel opens in two steps (content width, then the card 10 ms later): wait for it on both input paths.
-          try await ctx.waitUntil("right panel shows the popup", timeout: 5) { app.rightPanel.showing }
+          try await ctx.waitUntil("popover open", timeout: 10) { extensions.popup?.placement == .anchored && extensions.popup?.handle != nil }
+          try await ctx.waitUntil("popover hangs from the pinned icon", timeout: 5) { popoverHangsFromIcon() }
+          let card = E2EViewFrames.frame("extension.popover", in: w)
+          ctx.expect((card?.width ?? 0) >= ExtensionsSystem.popupMinWidth, "popover at least the Workspace Settings popover's width",
+                     String(describing: card))
+          ctx.expect(!app.rightPanel.showing, "the right panel stays closed")
           try await ctx.waitUntil("popup reported", timeout: 20) { await f.report("ext.popup") != .null }
           let r = await f.report("ext.popup")
           ctx.expectEqual(r["cur"].array?.first?["id"].int, pageTabID, "popup's active tab is the page's tab (same id as the content script's sender.tab.id)")
           if pageTabID != browser.id.rawValue { ctx.log("note: extension tab id \(String(describing: pageTabID)) ≠ BrowserID \(browser.id.rawValue) in the Dew window") }
           ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "active tab url", r.brief())
           await ctx.sleep(0.6)
+          ctx.capture(w, "extensions-popover")
+        }
+
+        try await ctx.step("Send to side docks the same page in the right panel; its button sends it back to its icon") {
+          let handle = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+          _ = try await ctx.js(handle, "(document.getElementById('q').value = 'kept', true)")
+          try await click("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
+          try await ctx.waitUntil("popup docked in the right panel", timeout: 5) { extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing }
+          ctx.expect(extensions.popup?.handle === handle, "the same page moved (not reopened)")
+          let docked = try await ctx.js(handle, "document.getElementById('q').value")
+          ctx.expectEqual(docked.string, "kept", "what was typed stays")
+          await ctx.sleep(0.4)
           ctx.capture(w, "extensions-popup-docked")
+          try await ctx.waitUntil("the side view's button laid out", timeout: 5) { E2EViewFrames.frame("extension.side.backToIcon", in: w) != nil }
+          try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
+          try await ctx.waitUntil("back under its icon, the panel closed", timeout: 5) { popoverHangsFromIcon() && !app.rightPanel.showing }
+          ctx.expect(extensions.popup?.handle === handle, "still the same page")
+          let back = try await ctx.js(handle, "document.getElementById('q').value")
+          ctx.expectEqual(back.string, "kept", "what was typed still stays")
           try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
-          try await ctx.waitUntil("second click closes the popup", timeout: 5) { extensions.popup == nil }
+          try await ctx.waitUntil("a second click on the icon closes the popover", timeout: 5) { extensions.popup == nil }
+        }
+
+        try await ctx.step("not pinned: opened (as P or the launcher do), its icon shows in the title row only while open") {
+          model.setPinned(probe.id, in: workspace, pinned: false)
+          try await ctx.waitUntil("unpinned: no icon in the title row", timeout: 5) { !pinnedIconShown() }
+          extensions.togglePopup(probe.id)
+          try await ctx.waitUntil("the open popover's icon shows, the popover hangs from it", timeout: 10) {
+            extensions.popup?.handle != nil && pinnedIconShown() && popoverHangsFromIcon()
+          }
+          ctx.expect(!model.isPinned(probe.id, in: workspace), "showing the icon didn't pin it")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "extensions-popover-unpinned")
+          if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { extensions.closePopup(refocusPage: true) }
+          try await ctx.waitUntil("Esc closes the popover, the icon goes", timeout: 5) { extensions.popup == nil && !pinnedIconShown() }
+          ctx.expect(!model.isPinned(probe.id, in: workspace), "still not pinned")
         }
       }
 

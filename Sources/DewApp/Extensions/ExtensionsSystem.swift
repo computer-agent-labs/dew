@@ -13,25 +13,38 @@ import SwiftUI
 @MainActor
 @Observable
 final class ExtensionsSystem {
-  enum Placement: Equatable { case side, center }
+  /// `anchored`: hangs from the extension's icon in the workspace title row (the default); `side`: docked in the right
+  /// panel; `center`: the centered card (mini-windows).
+  enum Placement: Equatable { case anchored, side, center }
 
   struct PopupSession {
     var extensionID: String
     var placement: Placement
+    /// The workspace whose title row shows the icon the popup hangs from.
+    var workspaceID: UUID?
     var handle: (any BrowserHandle)?
     /// Content size reported by the popup page (min 50×50, max 800×600).
-    var contentSize = CGSize(width: 300, height: 200)
+    var contentSize = CGSize(width: ExtensionsSystem.popupMinWidth, height: 200)
   }
+
+  /// The anchored popup is at least this wide (the Workspace Settings popover's width); wider pages get their width.
+  nonisolated static let popupMinWidth: CGFloat = 310
 
   @ObservationIgnored let commands: CommandSystem
   @ObservationIgnored let controller: any ExtensionsController
   let model: ExtensionsModel
   private(set) var popup: PopupSession?
+  /// The current workspace's title-row extension icons in window coordinates (top-left origin), for the anchored popup.
+  private(set) var iconFrames: [String: CGRect] = [:]
   /// Pending Web Store install shown in the Dew prompt.
   @ObservationIgnored private(set) var pendingInstall: (any ExtensionInstallRequest)?
   @ObservationIgnored private let iconDirectory: URL
   @ObservationIgnored private var icons: [String: NSImage] = [:]
   @ObservationIgnored private var popupDelegate: ExtensionPopupDelegate?
+  /// The latest popup being created (an older one finishing later is dropped).
+  @ObservationIgnored private var pendingOpen: UUID?
+  /// Largest size the anchored popup's page may take in the window (it scrolls past it).
+  @ObservationIgnored private var popupMaxSize = CGSize(width: 800, height: 600)
   /// Defaults chosen before their extension was installed (adopted when the install completes).
   @ObservationIgnored var pendingDefaultIDs: Set<String> = []
 
@@ -47,6 +60,8 @@ final class ExtensionsSystem {
   @ObservationIgnored var setSidePopupVisible: ((Bool) -> Void)?
   /// Show the left panel (floating) before the "New extension!" popover when it's hidden.
   @ObservationIgnored var revealLeftPanel: () -> Void = {}
+  /// Keep the sidebar on screen (shown if hidden) while a popup hangs from its icon there.
+  @ObservationIgnored var holdSidebarOpen: (Bool) -> Void = { _ in }
   /// Relaunch into the "Workspace Settings" popover of a workspace (overflow menu item).
   @ObservationIgnored var openWorkspaceSettings: (UUID) -> Void = { _ in }
 
@@ -55,6 +70,20 @@ final class ExtensionsSystem {
   var currentWorkspaceID: UUID? { context.currentWorkspaceID }
   /// Extension shown docked in the right panel.
   var sidePopupExtensionID: String? { popup?.placement == .side ? popup?.extensionID : nil }
+
+  /// The extension whose popup is open, for the title row of `workspaceID` (it shows the icon even when not pinned).
+  func openExtensionID(in workspaceID: UUID) -> String? {
+    guard let popup, popup.workspaceID == workspaceID, workspaceID == currentWorkspaceID else { return nil }
+    return popup.extensionID
+  }
+
+  /// The icon the anchored popup hangs from, in window coordinates.
+  var popupAnchor: CGRect? { popup.flatMap { iconFrames[$0.extensionID] } }
+
+  func reportIconFrame(_ id: String, frame: CGRect?) {
+    guard iconFrames[id] != frame else { return }
+    iconFrames[id] = frame
+  }
 
   init(commands: CommandSystem, controller: any ExtensionsController, userDataDirectory: URL) {
     self.commands = commands
@@ -123,22 +152,35 @@ final class ExtensionsSystem {
 
   /// Workspace switch: docked popups go back to the manager, Chrome enable state follows the workspace scope.
   func workspaceDidChange() {
+    pendingOpen = nil
     closePopup(returnToManager: true)
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
-  /// Main tab changed: the docked popup goes back to the manager.
+  /// Main tab changed: the docked popup goes back to the manager; an anchored one closes, and one still being created is
+  /// dropped (they act on the old page).
   func activeTabDidChange() {
-    if popup?.placement == .side { closePopup(returnToManager: true) }
+    pendingOpen = nil
+    switch popup?.placement {
+    case .side: closePopup(returnToManager: true)
+    case .anchored: closePopup()
+    default: break
+    }
+  }
+
+  /// The main window is closing (a mini-window can keep the app running): the popup hanging from its sidebar goes too.
+  func mainWindowWillClose() {
+    pendingOpen = nil
+    if popup?.placement == .anchored { closePopup() }
   }
 
   // MARK: Popups
 
-  /// Old `togglePopup`: close if open; else open the popup (right panel by default; centered from a mini-window or
-  /// when the right panel shows a split page), or run the action for popup-less extensions.
+  /// Close if open; else open the popup (hanging from the extension's icon in the sidebar by default;
+  /// centered from a mini-window), or run the action for popup-less extensions.
   func togglePopup(_ id: String, placement override: Placement? = nil) {
     if popup?.extensionID == id {
-      closePopup(returnToManager: popup?.placement == .side)
+      closePopup(returnToManager: popup?.placement == .side, refocusPage: true)
       return
     }
     guard let info = model.info(id) else { return }
@@ -146,22 +188,56 @@ final class ExtensionsSystem {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
     }
-    let dockable = setSidePopupVisible != nil
-    let placement = override ?? (dockable && !isKeyWindowMiniWindow() && !isRightPanelShowingSplitPage() ? .side : .center)
+    let placement = override ?? (isKeyWindowMiniWindow() ? .center : .anchored)
+    let request = UUID()
+    pendingOpen = request
+    let workspace = currentWorkspaceID
     Task { [weak self] in
       guard let self else { return }
       let handle = try? await self.controller.openAction(id, for: tab, presentation: .hosted)
       guard info.hasPopup, let handle else { return }  // popup-less: the engine dispatched action.onClicked
+      // Opened again, closed, or the workspace or page changed while the popup was being created.
+      guard self.pendingOpen == request, self.currentWorkspaceID == workspace, self.activeBrowser() === tab else {
+        handle.close(force: true)
+        return
+      }
+      self.pendingOpen = nil
       if self.popup != nil { self.closePopup() }
       let delegate = ExtensionPopupDelegate(system: self, extensionID: id)
       handle.delegate = delegate
       self.popupDelegate = delegate
-      self.popup = PopupSession(extensionID: id, placement: placement, handle: handle)
-      switch placement {
-      case .side: self.setSidePopupVisible?(true)
-      case .center: self.env.modals.present(.extensionPopup(extensionID: id))
-      }
+      self.applyPopupSizeLimits(to: handle, placement: placement)
+      self.popup = PopupSession(extensionID: id, placement: placement, workspaceID: workspace, handle: handle)
+      if let size = handle.state.preferredContentSize { self.popupContentSizeDidChange(size) }
+      self.enter(placement, extensionID: id)
     }
+  }
+
+  private func enter(_ placement: Placement, extensionID: String) {
+    switch placement {
+    case .anchored: holdSidebarOpen(true)
+    case .side: setSidePopupVisible?(true)
+    case .center: env.modals.present(.extensionPopup(extensionID: extensionID))
+    }
+  }
+
+  /// The anchored popup's room in the window (the page scrolls past it).
+  func updatePopupMaxSize(_ size: CGSize) {
+    let size = CGSize(width: min(800, size.width.rounded(.down)), height: min(600, (size.height / 10).rounded(.down) * 10))
+    guard size != popupMaxSize else { return }
+    popupMaxSize = size
+    if let popup, popup.placement == .anchored, let handle = popup.handle { applyPopupSizeLimits(to: handle, placement: .anchored) }
+  }
+
+  /// The sizes Chromium lays the popup's page out between: hanging from its icon, at least the Workspace Settings
+  /// popover's width and within its room in the window; docked or centred, the engine's defaults (their hosts clamp it).
+  private func applyPopupSizeLimits(to handle: any BrowserHandle, placement: Placement) {
+    guard placement == .anchored else {
+      handle.setAutoResize(minimum: CGSize(width: 25, height: 25), maximum: CGSize(width: 800, height: 600))
+      return
+    }
+    let max = popupMaxSize
+    handle.setAutoResize(minimum: CGSize(width: min(Self.popupMinWidth, max.width), height: min(25, max.height)), maximum: max)
   }
 
   /// The popup's browser when `responder` is (inside) its web view (keyboard focus: typing in a popup's field is typing,
@@ -176,28 +252,36 @@ final class ExtensionsSystem {
     }
   }
 
-  /// Send the popup between the right panel and the centered card.
+  /// Whether "Send to side" can dock the popup (the right panel isn't showing a split page).
+  var canDockPopup: Bool { setSidePopupVisible != nil && !isRightPanelShowingSplitPage() }
+
+  /// Move the popup between its icon, the right panel and the centered card (the same page: what was typed stays).
   func movePopup(to placement: Placement) {
     guard var session = popup, session.placement != placement else { return }
-    if placement == .center {
-      setSidePopupVisible?(false)
-      session.placement = .center
-      popup = session
-      env.modals.present(.extensionPopup(extensionID: session.extensionID))
-    } else if setSidePopupVisible != nil {
-      session.placement = .side
-      popup = session
-      if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }
-      setSidePopupVisible?(true)
+    if placement == .side && setSidePopupVisible == nil { return }
+    let previous = session.placement
+    session.placement = placement
+    popup = session
+    switch previous {
+    case .anchored: holdSidebarOpen(false)
+    case .side: setSidePopupVisible?(false)
+    case .center: if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }
     }
+    if let handle = session.handle { applyPopupSizeLimits(to: handle, placement: placement) }
+    enter(placement, extensionID: session.extensionID)
   }
 
-  func closePopup(returnToManager: Bool = false) {
+  /// - Parameter refocusPage: give the page back the keyboard (closed with its button or Esc, not by a click elsewhere).
+  func closePopup(returnToManager: Bool = false, refocusPage: Bool = false) {
+    pendingOpen = nil
     guard let session = popup else { return }
     popup = nil
     popupDelegate = nil
     session.handle?.close(force: true)
     switch session.placement {
+    case .anchored:
+      holdSidebarOpen(false)
+      if refocusPage { activeBrowser()?.focusContent() }
     case .center:
       if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }
     case .side:
@@ -208,7 +292,9 @@ final class ExtensionsSystem {
 
   func popupContentSizeDidChange(_ size: CGSize) {
     guard var session = popup else { return }
-    session.contentSize = CGSize(width: min(max(size.width, 50), 800), height: min(max(size.height, 50), 600))
+    let size = CGSize(width: min(max(size.width, 50), 800), height: min(max(size.height, 50), 600))
+    guard size != session.contentSize else { return }
+    session.contentSize = size
     popup = session
   }
 
@@ -316,6 +402,8 @@ extension ExtensionsSystem: ExtensionCommandHandling {
 final class ExtensionPopupDelegate: BrowserHandleDelegate {
   weak var system: ExtensionsSystem?
   let extensionID: String
+  /// Chromium's auto-resize reported a size: it follows the page live, the script measurement isn't needed.
+  private var autoSized = false
 
   init(system: ExtensionsSystem, extensionID: String) {
     self.system = system
@@ -323,7 +411,11 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
   }
 
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
-    guard changed.contains(.loading), !browser.state.isLoading else { return }
+    if changed.contains(.preferredSize), let size = browser.state.preferredContentSize {
+      autoSized = true
+      system?.popupContentSizeDidChange(size)
+    }
+    guard changed.contains(.loading), !browser.state.isLoading, !autoSized else { return }
     measure(browser)
     Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 300_000_000)
@@ -333,14 +425,17 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
 
   private func measure(_ browser: any BrowserHandle) {
     Task { @MainActor [weak self] in
+      guard self?.autoSized == false else { return }
       let script = "[Math.ceil(document.documentElement.scrollWidth), Math.ceil(document.documentElement.scrollHeight)]"
       guard let json = try? await browser.evaluateJavaScript(script),
             let array = try? JSONDecoder().decode([Double].self, from: Data(json.utf8)), array.count == 2 else { return }
-      self?.system?.popupContentSizeDidChange(CGSize(width: array[0], height: array[1]))
+      // Chromium's size may have come in meanwhile, or the popup closed.
+      guard let self, !self.autoSized, let system = self.system, system.popup?.handle === browser else { return }
+      system.popupContentSizeDidChange(CGSize(width: array[0], height: array[1]))
     }
   }
 
-  func browserDidRequestClose(_ browser: any BrowserHandle) { system?.closePopup(returnToManager: true) }
+  func browserDidRequestClose(_ browser: any BrowserHandle) { system?.closePopup(returnToManager: true, refocusPage: true) }
 
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
     // Old behaviour: links from a popup open as a Dew tab in the current workspace and the popup closes.

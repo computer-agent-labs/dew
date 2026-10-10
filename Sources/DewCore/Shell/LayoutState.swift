@@ -133,13 +133,17 @@ public final class LayoutState {
   /// A popover anchored in the sidebar is open (keeps a floating sidebar open).
   public var showingLeftPanelPopover: Bool = false
 
+  /// An extension popup hangs from its icon in the sidebar: keeps a floating sidebar open, and shows a hidden one
+  /// (opened with a shortcut while the sidebar is hidden) until the popup closes.
+  public var showingExtensionPopover: Bool = false
+
   /// A tab or workspace drag is in progress (keeps a floating sidebar open, commit 01e530caf).
   public var isDraggingSidebarItem: Bool = false
 
   /// `true` while a tab/workspace drag or a sidebar popover is active: a hidden floating sidebar is laid
   /// out at `savedLeftPanelWidth` instead of collapsing under the drag/popover.
   public var keepsFloatingSidebarOpen: Bool {
-    isDraggingSidebarItem || showingLeftPanelPopover
+    isDraggingSidebarItem || showingLeftPanelPopover || showingExtensionPopover
   }
 
   /// The sidebar is on screen: shown, or a hidden floating one held open by a drag or a popover.

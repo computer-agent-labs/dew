@@ -142,6 +142,9 @@ NS_SWIFT_UI_ACTOR
 - (void)find:(NSString*)text forward:(BOOL)forward matchCase:(BOOL)matchCase findNext:(BOOL)findNext;
 - (void)stopFindingClearSelection:(BOOL)clearSelection;
 - (void)setZoomLevel:(double)level;
+/// Chromium auto-resize (hosted extension popups): the page lays out between these sizes and reports the size it
+/// wants in `autoSize`. Calling it again applies new bounds.
+- (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;
 - (void)setAudioMuted:(BOOL)muted;
 
 /// Evaluates `script` in the main frame's main world via CDP Runtime.evaluate (awaits promises).

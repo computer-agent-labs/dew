@@ -26,14 +26,25 @@ struct ExtensionTitleRowCluster: View {
     let model = system.model
     let pinned = model.pinnedExtensions(in: workspaceID)
     let layout = ExtensionTitleRowLayout.make(rowWidth: Double(rowWidth), pinnedCount: pinned.count)
+    let inline = Array(pinned.prefix(layout.inlineCount))
+    // The open popup hangs from its icon: an extension that isn't pinned (or is in the ⋮ menu) shows here while open,
+    // left of the pinned ones so they don't move. It isn't saved as pinned.
+    let openID = system.openExtensionID(in: workspaceID)
+    let temporary = openID.flatMap { id in inline.contains { $0.id == id } ? nil : model.info(id) }
     let newID = model.newlyInstalledID
-    let showGhost = newID != nil && workspaceID == system.currentWorkspaceID && !model.isPinned(newID!, in: workspaceID)
+    let showGhost = newID != nil && newID != temporary?.id && workspaceID == system.currentWorkspaceID
+      && !model.isPinned(newID!, in: workspaceID)
     HStack(spacing: 0) {
       if layout.showsMenu {
-        ExtensionOverflowMenu(system: system, workspaceID: workspaceID, extensions: Array(pinned.dropFirst(layout.inlineCount)),
+        ExtensionOverflowMenu(system: system, workspaceID: workspaceID,
+                              extensions: pinned.dropFirst(layout.inlineCount).filter { $0.id != temporary?.id },
                               visible: rowHovered || layout.inlineCount == 0)
       }
-      ForEach(Array(pinned.prefix(layout.inlineCount).reversed())) { info in
+      if let temporary {
+        ExtensionIconButton(system: system, info: temporary, workspaceID: workspaceID, isTemporary: !model.isPinned(temporary.id, in: workspaceID))
+          .transition(.opacity)
+      }
+      ForEach(Array(inline.reversed())) { info in
         ExtensionIconButton(system: system, info: info, workspaceID: workspaceID)
           .transition(.opacity)
       }
@@ -48,20 +59,26 @@ struct ExtensionTitleRowCluster: View {
 }
 
 /// Pinned icon: 17 pt icon in a 29 pt button, tab-text style, tooltip with the E keycap hint,
-/// right-click menu: name / Unpin / Manage extensions.
+/// right-click menu: name / Unpin (Pin for the icon of an open, unpinned extension) / Manage extensions. The icon of the
+/// open popup is highlighted and reports its frame: the popup hangs from it.
 struct ExtensionIconButton: View {
   let system: ExtensionsSystem
   let info: ExtensionInfo
   let workspaceID: UUID?
   var interactive = true
+  /// Shown only while its popup is open (not pinned).
+  var isTemporary = false
 
   var body: some View {
+    let isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
     let button = Button { if interactive { system.togglePopup(info.id) } } label: {
       ExtensionIconImage(system: system, id: info.id, size: 17).padding(6)
     }
     .buttonStyle(.tabText)
+    .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: 29)
     .help(info.name)
+    .modifier(IconFrameReporter(system: system, id: info.id, enabled: interactive && workspaceID != nil && workspaceID == system.currentWorkspaceID))
     if interactive {
       button.e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {
         Button {} label: {
@@ -69,12 +86,33 @@ struct ExtensionIconButton: View {
           Text(info.name)
         }
         .disabled(true)
-        Button { system.model.setPinned(info.id, in: workspaceID, pinned: false) } label: { Label("Unpin", systemImage: "pin.slash") }
+        if isTemporary {
+          Button { system.model.setPinned(info.id, in: workspaceID, pinned: true) } label: { Label("Pin", systemImage: "pin") }
+        } else {
+          Button { system.model.setPinned(info.id, in: workspaceID, pinned: false) } label: { Label("Unpin", systemImage: "pin.slash") }
+        }
         Divider()
         Button { system.toggleManager() } label: { Label("Manage extensions", systemImage: "puzzlepiece.extension") }
       }
     } else {
       button
+    }
+  }
+}
+
+/// Reports a title-row icon's frame in the window (the anchored popup points at it).
+private struct IconFrameReporter: ViewModifier {
+  let system: ExtensionsSystem
+  let id: String
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    if enabled {
+      content
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { system.reportIconFrame(id, frame: $0) }
+        .onDisappear { system.reportIconFrame(id, frame: nil) }
+    } else {
+      content
     }
   }
 }

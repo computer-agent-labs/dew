@@ -62,4 +62,5 @@ public extension ExtensionsController {
 
 public extension BrowserHandle {
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
+  func setAutoResize(minimum: CGSize, maximum: CGSize) {}
 }

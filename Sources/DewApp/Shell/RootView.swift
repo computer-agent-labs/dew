@@ -25,6 +25,10 @@ struct RootView: View {
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
+        // An extension popup hanging from its icon in the sidebar: over the pages and the floating sidebar, under modals.
+        if !app.requiresSignIn, app.htmlFullscreenTab == nil, let extensions = app.extensions {
+          extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
+        }
         if !app.requiresSignIn, let onboarding = app.onboarding {
           onboarding.view()
             .frame(width: proxy.size.width, height: proxy.size.height)

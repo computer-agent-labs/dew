@@ -232,6 +232,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app, !app.layout.showLeftPanel else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
+    extensions.holdSidebarOpen = { [weak app] hold in
+      guard let app, app.layout.showingExtensionPopover != hold else { return }
+      withAppAnimation(.fastSnap) { app.layout.showingExtensionPopover = hold }
+    }
     extensions.openWorkspaceSettings = { [weak app] id in app?.startEditingWorkspace(id, attribute: .settings) }
   }
 

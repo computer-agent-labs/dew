@@ -79,7 +79,7 @@ extension CommandTrackSuites {
       }
     }
 
-    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts", timeout: 90, requires: web) { ctx in
+    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts", timeout: 120, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
@@ -89,38 +89,56 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
       let tabsBefore = d.e2eWorkspaces().flatMap(\.tabs).count
 
-      try await ctx.step("open the docked popup, focus its field") {
-        extensions.togglePopup(probe.id)
-        try await ctx.waitUntil("popup docked", timeout: 15) { extensions.popup?.handle != nil }
-        let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
-        try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
-        try await ctx.focusField("q", in: popup, window: w)
-        // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave the
-        // keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (seen with a
-        // password manager's popup; the earlier background-mode passes never had a key window, so no refocus happened).
-        await ctx.sleep(0.5)
-        ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "the popup keeps the keyboard focus once the panel settles",
-                   w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")
-        try await ctx.waitUntil("engine reports the popup's field focused", timeout: 5) { popup.state.isEditableFocused }
-        let snapshot = system.resolver.snapshot(for: w)
-        ctx.expectEqual(snapshot.responder, .extensionPopup, "keyboard focus: the extension popup")
-        ctx.expect(snapshot.editableFocused, "keyboard focus: its field is being edited")
-        ctx.expect(system.env.strictMappingState(snapshot) == nil, "no Dew shortcut mapping while typing in the popup")
-      }
-
-      try await ctx.step("type single-key shortcut letters (d = mark as done, t, x…) into the popup") {
-        let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
-        let lastCommand = system.env.lastExecutedCommandID
-        await ctx.typeKeys("dtxz", in: w)
-        if extensions.popup?.handle !== popup || !((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false) {
-          ctx.log("after typing: popup open \(extensions.popup?.handle === popup), first responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"), last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil")")
+      // The popover hanging from its icon (the default) and the popup sent to the side panel.
+      for (placement, label) in [(ExtensionsSystem.Placement.anchored, "popover"), (.side, "docked popup")] {
+        try await ctx.step("\(label): open it, focus its field") {
+          extensions.togglePopup(probe.id, placement: placement)
+          try await ctx.waitUntil("\(label) open", timeout: 15) { extensions.popup?.placement == placement && extensions.popup?.handle != nil }
+          let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+          try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
+          try await ctx.focusField("q", in: popup, window: w)
+          // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave the
+          // keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (seen with a
+          // password manager's popup; the earlier background-mode passes never had a key window, so no refocus happened).
+          // The popover holds the sidebar open: the same settling must leave the focus in it.
+          await ctx.sleep(0.5)
+          ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "\(label): keeps the keyboard focus once the window settles",
+                     w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")
+          try await ctx.waitUntil("engine reports the popup's field focused", timeout: 5) { popup.state.isEditableFocused }
+          let snapshot = system.resolver.snapshot(for: w)
+          ctx.expectEqual(snapshot.responder, .extensionPopup, "\(label): keyboard focus is the extension popup")
+          ctx.expect(snapshot.editableFocused, "\(label): its field is being edited")
+          ctx.expect(system.env.strictMappingState(snapshot) == nil, "\(label): no Dew shortcut mapping while typing in it")
         }
-        let value = try await ctx.waitForJS(popup, "document.getElementById('q').value.length >= 4 ? document.getElementById('q').value : null", timeout: 5)
-        ctx.expectEqual(value.string, "dtxz", "the popup's field got the text")
-        ctx.expect(system.env.lastExecutedCommandID == lastCommand, "no Dew command ran",
-                   system.env.lastExecutedCommandID?.rawValue ?? "nil")
-        ctx.expectEqual(d.e2eWorkspaces().flatMap(\.tabs).count, tabsBefore, "no page was closed / opened")
-        ctx.capture(w, "popup-typing")
+
+        try await ctx.step("\(label): type single-key shortcut letters (d = mark as done, t, x…) into it") {
+          let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+          let lastCommand = system.env.lastExecutedCommandID
+          await ctx.typeKeys("dtxz", in: w)
+          if extensions.popup?.handle !== popup || !((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false) {
+            ctx.log("after typing: popup open \(extensions.popup?.handle === popup), first responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"), last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil")")
+          }
+          let value = try await ctx.waitForJS(popup, "document.getElementById('q').value.length >= 4 ? document.getElementById('q').value : null", timeout: 5)
+          ctx.expectEqual(value.string, "dtxz", "\(label): its field got the text")
+          ctx.expect(system.env.lastExecutedCommandID == lastCommand, "\(label): no Dew command ran",
+                     system.env.lastExecutedCommandID?.rawValue ?? "nil")
+          ctx.expectEqual(d.e2eWorkspaces().flatMap(\.tabs).count, tabsBefore, "\(label): no page was closed / opened")
+          ctx.capture(w, "popup-typing-\(placement == .side ? "docked" : "popover")")
+          // Esc while an input method composes cancels the composition and leaves the popover open (a real Esc: foreground only).
+          if placement == .anchored, NSApp.isActive, w.isKeyWindow, let input = ctx.pageView(in: popup.view) as? NSTextInputClient {
+            input.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            if input.hasMarkedText() {
+              await E2EInput.press(.escape, in: w)
+              await ctx.sleep(0.3)
+              ctx.expect(extensions.popup?.handle === popup, "popover: Esc during a composition leaves it open")
+              input.unmarkText()
+            } else {
+              ctx.log("popover: no marked text after setMarkedText; the Esc-during-composition check was skipped")
+            }
+          }
+          extensions.closePopup(returnToManager: false)
+          try await ctx.waitUntil("\(label) closed", timeout: 5) { extensions.popup == nil }
+        }
       }
     }
 
