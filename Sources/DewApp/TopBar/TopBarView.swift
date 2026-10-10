@@ -62,6 +62,10 @@ struct TopBarView: View {
           .padding(.top, rowTop)
           .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
           .background(chrome)
+          // A main card narrower than the row (a small window with a wide sidebar and split screen) cuts the row off rather
+          // than pushing the whole bar past the window's edges, stoplights and right-hand buttons with it.
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+          .clipped()
           .transition(.opacity)
         // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
         // title pill (nothing before them over a side view: downloads…).

@@ -229,4 +229,17 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.topBar.minY, 30)
     XCTAssertEqual(g.mainHole.minY, 78)
   }
+
+  func testSideCardNeverCoversTheDockedSidebar() {
+    // A width that doesn't fit (an 810 pt panel in a 1020 pt window): the side card stops at the main card's edge.
+    let window = CGSize(width: 1020, height: 879)
+    let g = ShellGeometry(.init(windowSize: window, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 810))
+    XCTAssertEqual(g.mainCard.minX, 315)
+    XCTAssertEqual(g.mainCard.width, 0)
+    XCTAssertEqual(g.sideCard?.minX, 315 + ShellGeometry.handleColumn)
+    XCTAssertEqual(g.handle.minX, 315 + 2)
+
+    let fits = ShellGeometry(.init(windowSize: window, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 459))
+    XCTAssertEqual(fits.sideCard?.minX, 1020 - 459, "a width that fits is untouched")
+  }
 }

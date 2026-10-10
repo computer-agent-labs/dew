@@ -6,7 +6,8 @@ import Observation
 ///
 
 /// - Width: min 200, initial 400, max = window width × `sideViewType.maxFraction`; anything below 200
-///   becomes 0 (closed). `showing` is `width ≥ 200`.
+///   becomes 0 (closed). `showing` is `width ≥ 200`. An open panel is re-fitted to the window at launch, on
+///   resize and when the side view changes (`fitToWindow()`).
 /// - Two-step open (`showing = true`): `contentWidth` (the side content's frame) is set first, then
 ///   `width` (the hole/card) one `openStepDelay` (10 ms) later, so the main web view is resized once.
 ///   Closing sets `width = 0` at once and keeps `contentWidth` until the UI reports the close animation
@@ -68,7 +69,8 @@ public final class RightPanelState {
 
   // MARK: - Side view type
 
-  /// What the panel shows. Persisted; an extension popup is persisted as `.extensions`.
+  /// What the panel shows. Persisted; an extension popup is persisted as `.extensions`. An open panel takes the new
+  /// side view's share of the window (`fitToWindow()`).
   public var sideViewType: SideViewType {
     didSet {
       let persisted: SideViewType
@@ -78,6 +80,7 @@ public final class RightPanelState {
         persisted = sideViewType
       }
       ShellDefaults.set(persisted.rawValue, defaults, DefaultsKey.sideViewType)
+      fitToWindow()
     }
   }
 
@@ -118,6 +121,21 @@ public final class RightPanelState {
   public var showing: Bool {
     get { storedWidth >= Self.minWidth }
     set { setShowing(newValue) }
+  }
+
+  /// Re-fits an open panel to the window: the width the user chose (`savedWidth`), capped at the window's share for the
+  /// side view (`maxWidth`) and never below `minWidth`, so resizing never closes it. Call once the window's width is known
+  /// at launch (the saved width is restored as is) and on every resize: a panel opened in a wide window would otherwise
+  /// keep its width after the window shrinks and cover the sidebar. Widening the window gives the chosen width back.
+  /// Nothing is persisted (the preference stays).
+  public func fitToWindow() {
+    guard storedWidth > 0, pendingOpen == nil else { return }
+    let width = max(Self.minWidth, min(savedWidth, maxWidth))
+    guard width != storedWidth else { return }
+    storedWidth = width
+    if !contentCollapsePending {
+      contentWidth = width
+    }
   }
 
   /// Completes a close: collapses `contentWidth` to 0 once the UI's close animation has finished.

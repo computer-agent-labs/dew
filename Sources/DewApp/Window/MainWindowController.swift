@@ -70,6 +70,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     app.windowWidth = window.frame.width
     app.layout.updateWindowWidth(window.frame.width)
+    fitRightPanelToWindow()
   }
 
   func showAndRestoreFullScreen() {
@@ -78,6 +79,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if app.defaults.bool(forKey: Self.fullScreenKey), !window.styleMask.contains(.fullScreen) {
       window.toggleFullScreen(nil)
     }
+  }
+
+  /// Re-fits an open side panel to the window without the shell's split-screen animation (`RootView`): during a live
+  /// resize it follows the window's edge instead of trailing it on a spring.
+  private func fitRightPanelToWindow() {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { app.rightPanel.fitToWindow() }
   }
 
   private func saveFrame() {
@@ -91,6 +100,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard let window else { return }
     app.windowWidth = window.frame.width
     app.layout.updateWindowWidth(window.frame.width)
+    fitRightPanelToWindow()
     saveFrame()
   }
 

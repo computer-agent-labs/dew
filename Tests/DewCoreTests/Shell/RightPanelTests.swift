@@ -157,6 +157,69 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertTrue(panel.showing)
   }
 
+  // MARK: - Re-fitting to the window (launch, resize, side view change)
+
+  /// A side page opened at 45% of an 1800 pt window, restored into a 1020 pt one.
+  func testRestoredPanelIsFittedOnceTheWindowIsKnown() {
+    testDefaults.set(810.0, forKey: "rightPanelWidth")
+    testDefaults.set(true, forKey: "showRightPanel")
+    let panel = makePanel(windowWidth: nil, sideViewType: .sideWebView)
+    XCTAssertEqual(panel.width, 810, "restored as saved until the window's width is known")
+
+    windowWidth = 1020
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 459, "1020 × 0.45")
+    XCTAssertEqual(panel.contentWidth, 459)
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 810, "the chosen width isn't overwritten")
+    XCTAssertTrue(testDefaults.bool(forKey: "showRightPanel"))
+  }
+
+  func testWideningTheWindowGivesTheChosenWidthBack() {
+    let panel = makePanel(windowWidth: 1800, sideViewType: .sideWebView)
+    panel.width = 810
+    windowWidth = 1020
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 459)
+
+    windowWidth = 1440
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 648, "1440 × 0.45, still below the chosen 810")
+    windowWidth = 2400
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 810, "never wider than the user chose")
+  }
+
+  func testFittingNeverClosesThePanel() {
+    let panel = makePanel(windowWidth: 1000, sideViewType: .downloadManager)  // max = 220
+    panel.width = 220
+    windowWidth = 700
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, RightPanelState.minWidth, "700 × 0.22 = 154 floors at the minimum")
+    XCTAssertTrue(panel.showing)
+  }
+
+  func testFittingLeavesAClosedOrOpeningPanelAlone() {
+    let panel = makePanel(windowWidth: 1000)
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 0)
+
+    panel.showing = true
+    windowWidth = 800
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 0, "the open's second step sets the width")
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, 320, "800 × 0.4 at the time of the second step")
+  }
+
+  func testChangingTheSideViewTakesItsShareOfTheWindow() {
+    let panel = makePanel(windowWidth: 1000, sideViewType: .sideWebView)  // max = 450
+    panel.width = 450
+    panel.sideViewType = .downloadManager
+    XCTAssertEqual(panel.width, 220, "1000 × 0.22")
+    panel.sideViewType = .sideWebView
+    XCTAssertEqual(panel.width, 450, "back to the chosen width")
+  }
+
   func testNarrowSideViewDoesNotShrinkSavedWidth() {
     let panel = makePanel(windowWidth: 1000, sideViewType: .downloadManager) // max = 220
     panel.width = 400

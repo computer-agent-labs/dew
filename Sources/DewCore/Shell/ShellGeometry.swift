@@ -175,7 +175,9 @@ public struct ShellGeometry: Equatable, Sendable {
     let cardTop: CGFloat = topBarShown ? topBar.minY + m : holeTop
     toolbarBand = holeTop - cardTop
 
-    let rightW = input.rightPanelWidth
+    // Never past the main card's left edge (plus the handle's gutter): the side card can't cover the docked sidebar, even
+    // for a width that doesn't fit the window (`RightPanelState.fitToWindow()` keeps it to the window's share).
+    let rightW = min(input.rightPanelWidth, max(0, w - holeLeft - Self.handleColumn))
     let splitShrinksMain = rightW > 0 && !input.rightPanelOverlay
     let mainRight = splitShrinksMain ? w - rightW - Self.handleColumn : w - m
     mainContent = CGRect(x: holeLeft, y: contentTop, width: max(0, mainRight - holeLeft), height: max(0, bottom - contentTop))
