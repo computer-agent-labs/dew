@@ -391,7 +391,8 @@ private struct OpenInWorkspaceList: View {
 
   var body: some View {
     let current = tab.workspace
-    let workspaces = (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current }
+    // Only workspaces the page can move to (none across the private browsing boundary, `BrowserActions.canMove`).
+    let workspaces = (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
     VStack(alignment: .leading, spacing: 5) {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(spacing: 0) {

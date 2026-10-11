@@ -153,8 +153,11 @@ public final class SessionStore {
   static func batch(for drained: ModelChangeLog.Drained, in library: BrowserLibrary) -> ChangeBatch {
     var batch = ChangeBatch()
     let live = Set((library.workspaces + library.archivedWorkspaces).map(ObjectIdentifier.init))
+    // Private workspaces are never written (nothing of private browsing is kept): a workspace turning private has
+    // its row deleted (its pages' rows go with it, and each of its pages is touched too), one turning normal is written
+    // from then on (`Workspace.isPrivate`).
     for ws in drained.workspaces {
-      if live.contains(ObjectIdentifier(ws)) {
+      if !ws.isPrivate, live.contains(ObjectIdentifier(ws)) {
         // (A workspace re-added by undo has its tabs touched by `BrowserLibrary.attach`.)
         batch.upsertWorkspaces.append(record(for: ws))
       } else {
@@ -162,14 +165,17 @@ public final class SessionStore {
       }
     }
     for tab in drained.tabs {
-      if let ws = tab.workspace, live.contains(ObjectIdentifier(ws)), !tab.liveState.pendingDeletion {
+      if let ws = tab.workspace, !ws.isPrivate, live.contains(ObjectIdentifier(ws)), !tab.liveState.pendingDeletion {
         batch.upsertTabs.append(record(for: tab, in: ws))
       } else {
         batch.deleteTabIds.append(tab.id.uuidString)
       }
     }
     if drained.currentWorkspace || drained.library {
-      batch.appState.append(AppStateRecord(key: AppStateKey.currentWorkspaceId, value: library.currentWorkspace?.id.uuidString))
+      // Never a private workspace: while one is current the stored value stays the last normal one written.
+      if library.currentWorkspace?.isPrivate != true {
+        batch.appState.append(AppStateRecord(key: AppStateKey.currentWorkspaceId, value: library.currentWorkspace?.id.uuidString))
+      }
     }
     guard !drained.library else {
       batch.libraryRows = libraryRows(library)
@@ -311,6 +317,7 @@ public final class SessionStore {
   /// Rebuilds the graph from the database (session restore). Repairs tree invariants (depth ≤ 1,
   /// children contiguous after their parent, same area as the parent).
   public static func loadLibrary(from database: AppDatabase) throws -> BrowserLibrary {
+    try discardPrivateWorkspaces(in: database)
     let rows = try database.writer.read(StoredRows.fetch)
     let library = BrowserLibrary()
     var tabsByWorkspace: [String: [TabRecord]] = [:]
@@ -386,6 +393,22 @@ public final class SessionStore {
     }
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
     return library
+  }
+
+  /// What becomes of private workspaces found at launch: they are deleted, with their pages, and the current workspace
+  /// no longer points at one. `makeBatch` never writes them, so only a database from before that rule has any (another
+  /// migration may still be chosen for the private workspaces SigmaOS users bring along: this is the one place to
+  /// change).
+  static func discardPrivateWorkspaces(in database: AppDatabase) throws {
+    try database.writer.write { db in
+      let ids = try String.fetchAll(db, sql: "SELECT id FROM workspace WHERE isPrivate")
+      guard !ids.isEmpty else { return }
+      _ = try TabRecord.filter(ids.contains(Column("workspaceId"))).deleteAll(db)
+      _ = try WorkspaceRecord.deleteAll(db, keys: ids)
+      if let current = try AppStateRecord.fetchOne(db, key: AppStateKey.currentWorkspaceId)?.value, ids.contains(current) {
+        _ = try AppStateRecord.deleteOne(db, key: AppStateKey.currentWorkspaceId)
+      }
+    }
   }
 
   /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages and place, its

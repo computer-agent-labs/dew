@@ -101,7 +101,9 @@ struct FindBarView: View {
     }
   }
 
+  /// The system-wide Find pasteboard (other apps' ⌘G, the next find here) gets the query, not from a private page.
   private func writeFindPasteboard(_ query: String) {
+    guard !app.runtime.isPrivate(tab) else { return }
     let pasteboard = NSPasteboard(name: .find)
     pasteboard.clearContents()
     pasteboard.setString(query, forType: .string)

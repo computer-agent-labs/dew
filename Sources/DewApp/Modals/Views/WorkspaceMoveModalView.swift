@@ -18,7 +18,13 @@ struct WorkspaceMoveModalView: View {
     }
   }
 
-  private var workspaces: [WorkspaceSummary] { env?.context.visibleWorkspaces ?? [] }
+  /// The pages are private: they only move to private workspaces, and the others only to normal ones
+  /// (`BrowserActions.canMove`).
+  private var movesPrivatePages: Bool {
+    target.tabIDs.first.flatMap { env?.context.tab($0)?.isPrivate } ?? (env?.context.currentWorkspace?.isPrivate ?? false)
+  }
+
+  private var workspaces: [WorkspaceSummary] { (env?.context.visibleWorkspaces ?? []).filter { $0.isPrivate == movesPrivatePages } }
 
   private var options: [ModalOption] {
     workspaces.enumerated().map { index, workspace in
@@ -32,12 +38,8 @@ struct WorkspaceMoveModalView: View {
     [ModalOption(id: createOptionID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
       guard let env else { return }
       let newWorkspaceID: UUID?
-      if searchText.isEmpty, let app = env.context as? AppState {
-        // Named for its pages, never a throwaway quick workspace.
-        let pages = rootIDs.compactMap { id in app.library.allTabs.first { $0.id == id } }
-        app.actions.createWorkspace(movingIn: pages)
-        env.context.selectedTabIDs = []
-        return
+      if searchText.isEmpty, movesPrivatePages {
+        newWorkspaceID = env.context.createWorkspace(title: "Private", icon: "✋", isPrivate: true, switchTo: true)
       } else if searchText.isEmpty {
         return
       } else {
@@ -47,7 +49,7 @@ struct WorkspaceMoveModalView: View {
         } else {
           icon = Self.favoriteEmoji.randomElement() ?? "🫥"
         }
-        newWorkspaceID = env.context.createWorkspace(title: searchText, icon: icon, isPrivate: false, switchTo: true)
+        newWorkspaceID = env.context.createWorkspace(title: searchText, icon: icon, isPrivate: movesPrivatePages, switchTo: true)
       }
       guard let newWorkspaceID else { return }
       moveTabs(to: newWorkspaceID)

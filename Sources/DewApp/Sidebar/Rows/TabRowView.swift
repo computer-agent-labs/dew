@@ -491,18 +491,20 @@ struct TabFaviconView: View {
 
   /// The engine's favicon, else the page's favicon URL's (a `data:` URL, the disk cache, the network: shown at launch
   /// before the page loads), else Google's S2 service for the site: for a page without
-  /// a favicon URL, or one whose icon failed unless the page is private (that would send its host to Google). Pages of
-  /// private workspaces leave nothing in the disk cache (like their history).
+  /// a favicon URL, or one whose icon failed. Never for a private page (that would send its host to Google): its row
+  /// shows the fallback. Private pages leave nothing in the disk cache (like their history); the loader's own
+  /// session keeps nothing on disk either.
   private var image: NSImage? {
     if let image = tab.liveState.faviconImage { return image }
-    let isPrivate = tab.isInPrivateWorkspace
+    let isPrivate = tab.isPrivatePage
     if let favicon = tab.faviconURL {
       let entry = loader.entry(for: favicon, persist: !isPrivate)
       if let image = entry.image { return image }
       guard entry.failed, !isPrivate else { return nil }
     }
-    guard let url = tab.url, ["http", "https"].contains(url.scheme ?? ""), let site = FaviconLoader.faviconURL(forSite: url) else { return nil }
-    return loader.entry(for: site, persist: !isPrivate).image
+    guard !isPrivate, let url = tab.url, ["http", "https"].contains(url.scheme ?? ""), let site = FaviconLoader.faviconURL(forSite: url)
+    else { return nil }
+    return loader.entry(for: site, persist: true).image
   }
 
   var body: some View {

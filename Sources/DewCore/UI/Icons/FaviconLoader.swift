@@ -120,12 +120,13 @@ public final class FaviconLoader {
 
   /// An icon for another cache (`CommandImageCache`, which keeps its own copy): this cache's image if it has one, else
   /// one try of its own that stays out of this cache and off the disk: a `data:` URL, a file, the disk cache, then the
-  /// network through `URLSession.shared` (whose HTTP cache the command bar's icons always used).
-  public func image(for url: URL) async -> NSImage? {
+  /// network through `URLSession.shared` (whose HTTP cache the command bar's icons always used), or, for a private page's
+  /// icon (`ephemeral`), through this cache's session, which keeps nothing on disk.
+  public func image(for url: URL, ephemeral: Bool = false) async -> NSImage? {
     if let image = entries[url]?.image { return image }
-    let store = diskCache
+    let store = diskCache, session = ephemeral ? self.session : .shared
     return await Task.detached(priority: .userInitiated) {
-      guard case .image(let image, _) = await Self.fetch(url, store: store, session: .shared) else { return nil }
+      guard case .image(let image, _) = await Self.fetch(url, store: store, session: session) else { return nil }
       return image
     }.value
   }

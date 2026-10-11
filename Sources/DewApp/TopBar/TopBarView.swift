@@ -518,7 +518,7 @@ struct TitleBarPill: View {
     }
     .popover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
       if let host = tab.url?.host(), let commands = app.commandSystem {
-        commands.sitePreferencesPopover(host: host, isSideTab: side)
+        commands.sitePreferencesPopover(host: host, isSideTab: side, privateProfile: app.privateProfile(of: tab))
           .environment(palette)
           .accessibilityIdentifier("topbar.sitePreferences")
       }

@@ -406,7 +406,7 @@ struct PaneContent: View {
             FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
           }
           if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
-            PageLinkPreview(link: link, page: tab.url)
+            PageLinkPreview(link: link, page: tab.url, isPrivate: app.runtime.isPrivate(tab))
               .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
               .offset(x: contentFrame.minX, y: contentFrame.minY)
           }
@@ -547,17 +547,19 @@ final class BrowserContainerView: NSView {
 }
 
 /// Preferences › Advanced "Preview URL": the hovered link's destination over the page's bottom-left corner, on the
-/// right while the pointer is in that corner; the site's icon once loaded; ⌘ / ⇧ name where it opens.
+/// right while the pointer is in that corner; the site's icon once loaded (not on a private page: Google's favicon
+/// service would get the link's site); ⌘ / ⇧ name where it opens.
 struct PageLinkPreview: View {
   let link: URL
   let page: URL?
+  var isPrivate = false
   @Environment(AppState.self) private var app
 
   var body: some View {
     GeometryReader { geo in
       let frame = geo.frame(in: .global)
       LinkPreviewBubble(link: link, page: page, modifiers: app.commandSystem?.env.keyboard.currentModifiers ?? [],
-                        icon: FaviconURL.forPage(link).flatMap { app.commandSystem?.imageCache.image(for: $0) },
+                        icon: isPrivate ? nil : FaviconURL.forPage(link).flatMap { app.commandSystem?.imageCache.image(for: $0) },
                         movesRight: LinkPreview.movesRight(pointer: pointer(in: frame), in: frame.size))
     }
   }

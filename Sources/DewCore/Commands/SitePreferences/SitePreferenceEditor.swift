@@ -11,6 +11,18 @@ public protocol SitePreferenceStore: AnyObject {
   /// A preference changed (`nil` = the default row): persist, and apply live to open pages (zoom, user agent,
   /// notification permission, ad blocking).
   func didChange(_ preference: PagePreference?)
+  /// The row an edit of `host` changes, `current` being the row the editor shows: `current`, or a new row (added)
+  /// when `current` is the default row.
+  func row(forEditing current: PagePreference, host: String) -> PagePreference
+}
+
+extension SitePreferenceStore {
+  public func row(forEditing current: PagePreference, host: String) -> PagePreference {
+    guard current.isDefault else { return current }
+    let site = PagePreference(host: host)
+    add(site)
+    return site
+  }
 }
 
 /// `SitePreferenceStore` over the shared `BrowserLibrary`.
@@ -27,6 +39,42 @@ public final class LibrarySitePreferenceStore: SitePreferenceStore {
   public func add(_ preference: PagePreference) { library.addPagePreference(preference) }
   public func remove(_ preference: PagePreference) { library.removePagePreference(preference) }
   public func didChange(_ preference: PagePreference?) { onChange(preference) }
+}
+
+/// Site settings edited on a private page (nothing of private browsing is kept). The saved rows are read, but an
+/// edit goes to the site's row of the session (`BrowserLibrary.privatePagePreferences`, starting from the saved row's
+/// values), which is never saved or synced and applies to private pages only. The default row is a copy: editing it
+/// changes nothing.
+@MainActor
+public final class PrivateSitePreferenceStore: SitePreferenceStore {
+  public let library: BrowserLibrary
+  public var onChange: (PagePreference?) -> Void
+
+  public init(library: BrowserLibrary, onChange: @escaping (PagePreference?) -> Void = { _ in }) {
+    self.library = library
+    self.onChange = onChange
+  }
+
+  public var defaultPreference: PagePreference { library.defaultPagePreference.copy(host: nil) }
+
+  public var sitePreferences: [PagePreference] { library.privatePagePreferences + library.pagePreferencesArray }
+  public func add(_ preference: PagePreference) { library.addPrivatePagePreference(preference) }
+
+  /// A row back to the defaults stays while its site has a saved row: it still hides that row from private pages.
+  public func remove(_ preference: PagePreference) {
+    guard library.pagePreferencesArray.allSatisfy({ PagePreference.normalizedHost($0.host) != PagePreference.normalizedHost(preference.host) })
+    else { return }
+    library.removePrivatePagePreference(preference)
+  }
+
+  public func didChange(_ preference: PagePreference?) { onChange(preference) }
+
+  public func row(forEditing current: PagePreference, host: String) -> PagePreference {
+    if let own = library.privatePagePreferences.first(where: { PagePreference.normalizedHost($0.host) == host }) { return own }
+    let own = current.isDefault ? PagePreference(host: host) : current.copy(host: host)
+    add(own)
+    return own
+  }
 }
 
 public enum SitePermissionKind: String, CaseIterable, Sendable {
@@ -181,6 +229,8 @@ public final class SitePreferenceEditor {
   }
 
   public var title: String { host.map { "Settings for \($0)" } ?? "Default settings" }
+  /// Editing a private page's settings (`PrivateSitePreferenceStore`).
+  public var isPrivate: Bool { store is PrivateSitePreferenceStore }
   private var defaultPreference: PagePreference { store.defaultPreference }
   public var isDefaultRow: Bool { host == nil }
 
@@ -241,7 +291,8 @@ public final class SitePreferenceEditor {
   /// makes it match the default, so it is deleted).
   public func reset() {
     let reference = preference.isDefault ? PagePreference.makeBaseDefault() : defaultPreference
-    let target = preference
+    let target = preference.isDefault ? preference : host.map { store.row(forEditing: preference, host: $0) } ?? preference
+    preference = target
     for kind in SitePermissionKind.allCases { SitePreferenceRules.setPermission(kind, SitePreferenceRules.permission(kind, of: reference), on: target) }
     target.adBlockSetting = reference.adBlockSetting
     target.zoomFactor = reference.zoomFactor
@@ -252,11 +303,7 @@ public final class SitePreferenceEditor {
   }
 
   private func mutate(_ change: (PagePreference) -> Void) {
-    if let host, preference.isDefault {
-      let site = PagePreference(host: host)
-      store.add(site)
-      preference = site
-    }
+    if let host { preference = store.row(forEditing: preference, host: host) }
     change(preference)
     finishEdit()
   }

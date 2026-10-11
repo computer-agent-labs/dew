@@ -100,7 +100,8 @@ struct LazySearchOptionsBuilder {
   private func goToSection(_ urlString: String) -> LazySearchSection {
     let websiteURL = urlString.components(separatedBy: "://").count == 1 ? "https://\(urlString)" : urlString
     let url = URL(string: websiteURL)
-    let icon: IconSpec = url.map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe")
+    // In private browsing the typed site isn't sent to Google's favicon service.
+    let icon: IconSpec = model.isPrivate ? .symbol("globe") : url.map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe")
     return section("Go to", [LazySearchOption(id: "Go to|\(urlString)", action: .goTo(urlString), title: urlString, icon: icon, url: url)])
   }
 
@@ -113,7 +114,8 @@ struct LazySearchOptionsBuilder {
     var options = [LazySearchOption(
       id: "Search|query", action: .search(query: query), title: query.isEmpty ? "Start typing" : query,
       subtitle: "– on \(engine.name)", icon: icon, disabled: query.isEmpty)]
-    if model.omniboxExtension == nil {
+    // No extension omnibox in private browsing: the extension would get what's typed.
+    if model.omniboxExtension == nil, !model.isPrivate {
       for ext in snapshot.extensions where ext.omniboxKeyword != nil {
         options.append(LazySearchOption(
           id: "Search|omnibox:\(ext.id)", action: .optionFilter(.omnibox(extensionID: ext.id, name: ext.name)), title: query,
@@ -214,15 +216,16 @@ struct LazySearchOptionsBuilder {
       id: "\(section)|\(tab.map { "tab:\($0.id.uuidString)" } ?? hit.url.absoluteString)",
       action: .historyItem(url: hit.url, openTabID: tab?.id, pendingDeletion: pending),
       secondaryAction: tab != nil ? .duplicate : nil, title: hit.title, subtitle: subtitle, subtitleIcon: subtitleIcon,
-      icon: Self.pageIcon(favicon: tab?.faviconURL ?? hit.entry?.faviconURL, page: hit.url),
+      icon: Self.pageIcon(favicon: tab?.faviconURL ?? hit.entry?.faviconURL, page: hit.url, isPrivate: tab?.isPrivate == true),
       url: hit.url)
   }
 
   // MARK: Rows
 
-  static func pageIcon(favicon: URL?, page: URL?) -> IconSpec {
+  /// A private page's icon is its own favicon or the globe: its site isn't sent to Google's favicon service.
+  static func pageIcon(favicon: URL?, page: URL?, isPrivate: Bool = false) -> IconSpec {
     if let favicon { return .image(favicon, fallback: "globe") }
-    if let page, page.host != nil { return .favicon(page: page, fallback: "globe") }
+    if !isPrivate, let page, page.host != nil { return .favicon(page: page, fallback: "globe") }
     return .symbol("globe")
   }
 
@@ -250,7 +253,7 @@ struct LazySearchOptionsBuilder {
         id: "Active Media|tab:\(tab.id.uuidString)", action: .tab(id: tab.id, pendingDeletion: tab.isPendingDeletion), secondaryAction: .duplicate,
         title: tab.rowTitle, subtitle: tab.isAudioMuted ? "– muted" : "– currently playing",
         subtitleIcon: .symbol(tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"),
-        icon: Self.pageIcon(favicon: tab.faviconURL, page: tab.url), url: tab.url)
+        icon: Self.pageIcon(favicon: tab.faviconURL, page: tab.url, isPrivate: tab.isPrivate), url: tab.url)
     }
     if playing.contains(where: { !$0.isAudioMuted }) { options.append(commandOption(mute, section: "Active Media")) }
     return section("Active Media", options)
@@ -274,7 +277,8 @@ struct LazySearchOptionsBuilder {
     }
     return LazySearchOption(
       id: "Recent Pages|tab:\(tab.id.uuidString)", action: .tab(id: tab.id, pendingDeletion: pending), secondaryAction: .duplicate,
-      title: tab.rowTitle, subtitle: subtitle, subtitleIcon: subtitleIcon, icon: Self.pageIcon(favicon: tab.faviconURL, page: tab.url),
+      title: tab.rowTitle, subtitle: subtitle, subtitleIcon: subtitleIcon,
+      icon: Self.pageIcon(favicon: tab.faviconURL, page: tab.url, isPrivate: tab.isPrivate),
       url: tab.url)
   }
 

@@ -85,7 +85,9 @@ struct TabRowMenuContent: View {
         .disabled(!app.actions.canPinAsApplet(tab))
     }
     Menu {
-      ForEach(app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSpecial }) { target in
+      // Not across the private browsing boundary (`BrowserActions.canMove`).
+      // Quick takes pages too (pages without a home yet; 2026-11-16), not Shared with me.
+      ForEach(app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) }) { target in
         Button(target.titleWithIcon()) {
           for (i, t) in selectionOrTab.enumerated() where t.parent.map({ !selectionOrTab.contains($0) }) ?? true {
             app.actions.moveTab(t, to: target, stackUndo: i != 0)
@@ -95,7 +97,14 @@ struct TabRowMenuContent: View {
       Divider()
       Button("Create new workspace") {
         let roots = selectionOrTab.filter { t in t.parent.map { !selectionOrTab.contains($0) } ?? true }
-        app.actions.createWorkspace(movingIn: roots)
+        // Private pages go to a new private workspace.
+        if tab.isPrivatePage {
+          let ws = app.actions.createPrivateWorkspace(goTo: false)
+          for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
+          app.actions.goToWorkspace(ws)
+        } else {
+          app.actions.createWorkspace(movingIn: roots)
+        }
       }
     } label: {
       Label("Move to…", systemImage: "arrow.left.arrow.right")

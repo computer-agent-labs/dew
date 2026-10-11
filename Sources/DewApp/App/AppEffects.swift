@@ -248,9 +248,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// site's "Add to workspace" becomes that workspace (Preferences › Websites; a row equal to the defaults is dropped);
   /// the page moves there and returns to the main window.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
-    if remember, let host = tab.url?.host(), let sites = app.commandSystem?.sitePreferences {
-      SitePreferenceEditor(host: host, store: sites.store, engine: sites.engine)
-        .setOpenIn(workspace.isSharedWithMe ? .sharedWithMe : .workspace(workspaceId: workspace.id.uuidString))
+    // On a private page it's remembered for the session only (`CommandSystem.sitePreferenceEditor`).
+    if remember, let host = tab.url?.host(), let editor = app.commandSystem?.sitePreferenceEditor(host: host, privateProfile: app.privateProfile(of: tab)) {
+      editor.setOpenIn(workspace.isSharedWithMe ? .sharedWithMe : .workspace(workspaceId: workspace.id.uuidString))
     }
     if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
     tab.liveState.openingFromExternalLink = false

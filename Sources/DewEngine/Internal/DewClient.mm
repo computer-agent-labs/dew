@@ -132,6 +132,23 @@ DewContextMenuContext* ContextFromParams(CefRefPtr<CefContextMenuParams> params)
 
 constexpr int kUserMenuBase = MENU_ID_USER_FIRST + 100;
 
+// A browser whose request context is off the record (a private page's, or one Chrome created in it): nothing of its
+// pages (URLs, origins, console text) goes to dew-engine.log, which stays on disk (nothing of private browsing
+// is tracked). Chromium's own chromium.log leaves their console out too (`LogConsoleMessage`).
+bool IsOffTheRecord(DewBrowser* b, CefRefPtr<CefBrowser> browser) {
+  if (b && b.profileKind == DewProfileKindIncognito) {
+    return true;
+  }
+  CefRefPtr<CefBrowserHost> host = browser ? browser->GetHost() : nullptr;
+  CefRefPtr<CefRequestContext> context = host ? host->GetRequestContext() : nullptr;
+  return context && !context->IsGlobal() && context->GetCachePath().empty();
+}
+
+// `s` as the log shows it: "(private)" for an off-the-record browser.
+std::string Loggable(bool offTheRecord, const CefString& s) {
+  return offTheRecord ? std::string("(private)") : s.ToString();
+}
+
 }  // namespace
 
 CefRefPtr<Client> Client::DefaultClient() {
@@ -180,8 +197,8 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
                            CefRefPtr<CefDictionaryValue>& extra_info,
                            bool* no_javascript_access) {
   DewBrowser* b = Resolve(browser);
-  Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", target_url.ToString().c_str(), target_disposition,
-      user_gesture, popup_id);
+  Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", Loggable(IsOffTheRecord(b, browser), target_url).c_str(),
+      target_disposition, user_gesture, popup_id);
   if (!b) {
     return true;  // Never let Chrome create stray windows for unknown openers.
   }
@@ -358,7 +375,9 @@ bool Client::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
                               const CefString& message,
                               const CefString& source,
                               int line) {
-  Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), source.ToString().c_str(), line);
+  if (!IsOffTheRecord(Resolve(browser), browser)) {
+    Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), source.ToString().c_str(), line);
+  }
   return false;
 }
 
@@ -424,7 +443,8 @@ void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
   if (!frame->IsMain()) {
     return;
   }
-  Log("OnLoadError %d %s %s", errorCode, errorText.ToString().c_str(), failedUrl.ToString().c_str());
+  Log("OnLoadError %d %s %s", errorCode, errorText.ToString().c_str(),
+      Loggable(IsOffTheRecord(Resolve(browser), browser), failedUrl).c_str());
   if (errorCode == ERR_ABORTED) {
     return;  // Navigations replaced by another navigation / downloads.
   }
@@ -586,7 +606,7 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                               WindowOpenDisposition target_disposition,
                               bool user_gesture) {
   DewBrowser* b = Resolve(browser);
-  Log("OnOpenURLFromTab url=%s disp=%d", target_url.ToString().c_str(), target_disposition);
+  Log("OnOpenURLFromTab url=%s disp=%d", Loggable(IsOffTheRecord(b, browser), target_url).c_str(), target_disposition);
   if (target_disposition == CEF_WOD_CURRENT_TAB || target_disposition == CEF_WOD_SAVE_TO_DISK) {
     return false;
   }
@@ -622,7 +642,8 @@ bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
                                             uint32_t requested_permissions,
                                             CefRefPtr<CefMediaAccessCallback> callback) {
   DewBrowser* b = Resolve(browser);
-  Log("OnRequestMediaAccessPermission origin=%s perms=0x%x", requesting_origin.ToString().c_str(), requested_permissions);
+  Log("OnRequestMediaAccessPermission origin=%s perms=0x%x", Loggable(IsOffTheRecord(b, browser), requesting_origin).c_str(),
+      requested_permissions);
   if (!b) {
     callback->Cancel();
     return true;
@@ -650,7 +671,8 @@ bool Client::OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser,
                                     uint32_t requested_permissions,
                                     CefRefPtr<CefPermissionPromptCallback> callback) {
   DewBrowser* b = Resolve(browser);
-  Log("OnShowPermissionPrompt origin=%s perms=0x%x", requesting_origin.ToString().c_str(), requested_permissions);
+  Log("OnShowPermissionPrompt origin=%s perms=0x%x", Loggable(IsOffTheRecord(b, browser), requesting_origin).c_str(),
+      requested_permissions);
   if (!b) {
     callback->Continue(CEF_PERMISSION_RESULT_DENY);
     return true;

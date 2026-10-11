@@ -25,6 +25,8 @@ public final class LazySearchModel {
   @ObservationIgnored public private(set) var computeCount = 0
 
   public let createLastTab: Bool
+  /// The request came from a private page (`LazySearchRequest.isPrivate`).
+  @ObservationIgnored private let requestIsPrivate: Bool
   public private(set) var text: String
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
@@ -55,6 +57,7 @@ public final class LazySearchModel {
     self.filterValue = request.filter
     self.lockedModifiers = request.modifiers ?? []
     self.createLastTab = request.createLastTab
+    self.requestIsPrivate = request.isPrivate
     if filterValue == .history { loadVisits() }
     recompute()
     scheduleSuggestions()
@@ -83,8 +86,8 @@ public final class LazySearchModel {
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
     showAllOmniboxResults = false
-    // "{keyword} " switches into that extension's omnibox.
-    if omniboxExtension == nil,
+    // "{keyword} " switches into that extension's omnibox (not in private browsing: the extension would get the text).
+    if omniboxExtension == nil, !isPrivate,
        let ext = snapshot.extensions.first(where: { $0.omniboxKeyword.map { newValue == "\($0) " } ?? false }) {
       setOmniboxExtension(ext)
       text = ""
@@ -135,6 +138,10 @@ public final class LazySearchModel {
   }
 
   // MARK: - Derived state
+
+  /// Private browsing: a private workspace is current, or the bar edits a private page's URL. Nothing typed leaves the
+  /// app then: no search suggestions, no extension omnibox, no Dew Agent (and no icon requests for typed sites).
+  public var isPrivate: Bool { requestIsPrivate || snapshot.isPrivateWorkspace }
 
   public var selectedOption: LazySearchOption? { flatOptions[safe: highlightedIndex] }
   public func sectionTitle(ofOptionAt index: Int) -> String { flatSectionTitles[safe: index] ?? "" }
@@ -319,11 +326,13 @@ public final class LazySearchModel {
 
     case let .reword(prompt, inSide):
       finish()
+      if isPrivate { return ctx.showToast(.dewAgentOffInIncognito) }
       ctx.rewordPage(inSide ? ctx.secondaryTabID : ctx.primaryTabID, prompt: prompt)
 
     case .optionFilter(let filter):
       switch filter {
       case .omnibox(let extensionID, _):
+        guard !isPrivate else { return }
         if omniboxExtension?.id == extensionID {
           showAllOmniboxResults = true
           recompute()
@@ -344,6 +353,7 @@ public final class LazySearchModel {
       }
 
     case let .omnibox(extensionID, _, string):
+      guard !isPrivate else { return }
       ctx.omniboxInputEntered(extensionID: extensionID, text: string, currentTab: here, inSide: side)
       finish()
     }
@@ -355,7 +365,12 @@ public final class LazySearchModel {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) {
-      if let url = tab.url { open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side) }
+      guard let url = tab.url else { return }
+      if tab.isPrivate {
+        reopenPrivate(tab, url: url, side: side, here: here)
+      } else {
+        open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
+      }
     } else if duplicate {
       ctx.duplicateTabHere(id, inSide: side)
     } else if side {
@@ -366,6 +381,17 @@ public final class LazySearchModel {
       }
     } else {
       ctx.goToTab(id)
+    }
+  }
+
+  /// A closed private page opens again only in a private workspace: the one it was closed from while it's open, else the
+  /// current one when it's private; never in a normal workspace (it would be saved and synced there).
+  private func reopenPrivate(_ tab: TabSummary, url: URL, side: Bool, here: Bool) {
+    let origin = tab.privateWorkspaceID.flatMap { snapshot.workspaceByID[$0] }.flatMap { $0.isPrivate && $0.archivedAt == nil ? $0 : nil }
+    if let origin, origin.id != snapshot.currentWorkspaceID {
+      env.context.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab, workspaceID: origin.id))
+    } else if snapshot.isPrivateWorkspace {
+      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
     }
   }
 
@@ -386,7 +412,7 @@ public final class LazySearchModel {
     suggestionsTask?.cancel()
     suggestionsTask = nil
     let query = text
-    guard filterValue == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !snapshot.isPrivateWorkspace else { return }
+    guard filterValue == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
     let client = suggestionsClient
     let delay = suggestionsDebounce
     suggestionsTask = Task { [weak self] in
@@ -399,7 +425,7 @@ public final class LazySearchModel {
 
   private func requestOmniboxSuggestions() {
     omniboxTask?.cancel()
-    guard let ext = omniboxExtension else { return }
+    guard let ext = omniboxExtension, !isPrivate else { return }
     let query = text
     let ctx = env.context
     omniboxTask = Task { [weak self] in

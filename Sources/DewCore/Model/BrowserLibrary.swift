@@ -289,4 +289,20 @@ public final class BrowserLibrary {
     guard let host = PagePreference.normalizedHost(url?.host()) else { return nil }
     return pagePreferences.first { PagePreference.normalizedHost($0.host) == host }
   }
+
+  /// Site settings changed on private pages (`PrivateSitePreferenceStore`): kept until quit, never saved or synced
+  /// (they aren't in `pagePreferences`), and read by private pages only, before the saved ones.
+  @ObservationIgnored public private(set) var privatePagePreferences: [PagePreference] = []
+
+  public func addPrivatePagePreference(_ preference: PagePreference) { privatePagePreferences.append(preference) }
+  public func removePrivatePagePreference(_ preference: PagePreference) { privatePagePreferences.removeAll { $0 === preference } }
+
+  /// `pagePreference(for:)` for a page, private or not: a private page's own settings first.
+  public func pagePreference(for url: URL?, isPrivate: Bool) -> PagePreference? {
+    if isPrivate, let host = PagePreference.normalizedHost(url?.host()),
+       let own = privatePagePreferences.first(where: { PagePreference.normalizedHost($0.host) == host }) {
+      return own
+    }
+    return pagePreference(for: url)
+  }
 }

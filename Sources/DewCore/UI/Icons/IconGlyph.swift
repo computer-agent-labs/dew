@@ -94,6 +94,8 @@ public final class CommandImageCache {
     }
   }
 
+  private static let fallbackSession = URLSession(configuration: .ephemeral)
+
   private func load(_ url: URL, into entry: Entry) {
     guard !entry.loading, !entry.failed else { return }
     entry.loading = true
@@ -101,7 +103,8 @@ public final class CommandImageCache {
       var image = url.isFileURL ? NSImage(contentsOf: url) : nil
       if image == nil { image = await self?.loader?(url) }
       if image == nil, self?.allowsNetwork == true, url.scheme == "https" || url.scheme == "http" {
-        if let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200 {
+        // Ephemeral: the loader (shared HTTP cache) already failed for this URL, and it may be a private page's icon.
+        if let (data, response) = try? await Self.fallbackSession.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200 {
           image = NSImage(data: data)
         }
       }

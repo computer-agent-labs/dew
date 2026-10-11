@@ -182,7 +182,7 @@ final class DragController {
         // Only a header with no row under it (`tabListHit` takes the row under a header).
         session.leaveTargets()
       }
-    } else if otherTargets, let target = registryHit(point) {
+    } else if otherTargets, let target = registryHit(point), acceptsDrop(of: session.draggingTab, on: target) {
       haptic = session.enter(target)
     } else {
       session.leaveTargets()
@@ -242,6 +242,12 @@ final class DragController {
   private func performHaptic() {
     hapticCount += 1
     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+  }
+
+  /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).
+  private func acceptsDrop(of tab: BrowserTab, on target: SidebarDropTarget) -> Bool {
+    guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else { return true }
+    return app.actions.canMove(tab, to: workspace)
   }
 
   /// The workspace tile under a dragged page (per-workspace flag: only the tiles that change re-render).

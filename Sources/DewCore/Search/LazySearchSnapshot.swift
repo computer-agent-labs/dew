@@ -106,12 +106,29 @@ public struct LazySearchSnapshot: Sendable {
        commands: [CommandRowSnapshot], extensions: [ExtensionSummary], searchEngine: SearchEngine,
        walkthroughOnPagesStep: Bool, now: Date, historyTokens: [UUID: LazySearchIndexCache.Cached], domains: [String]?,
        precomputed: Precomputed?) {
-    self.workspaces = workspaces; self.currentWorkspaceID = currentWorkspaceID; self.tabs = tabs; self.recentlyClosedTabs = recentlyClosedTabs
+    let shown = Self.excludingPrivate(workspaces: workspaces, currentWorkspaceID: currentWorkspaceID, tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
+    self.workspaces = shown.workspaces; self.currentWorkspaceID = currentWorkspaceID; self.tabs = shown.tabs
+    self.recentlyClosedTabs = shown.recentlyClosedTabs
     self.primaryTabID = primaryTabID; self.secondaryTabID = secondaryTabID
     self.history = Self.sortedByScore(history)
     self.currentWorkspaceTopHits = currentWorkspaceTopHits; self.commands = commands; self.extensions = extensions
     self.searchEngine = searchEngine; self.walkthroughOnPagesStep = walkthroughOnPagesStep
     buildIndexes(now: now, historyTokens: historyTokens, domains: domains, precomputed: precomputed)
+  }
+
+  /// Private browsing stays in private workspaces (nothing of it is tracked, "including history or suggestions in
+  /// the lazy search"): with a normal workspace current, private pages (open, pending deletion or closed) and private
+  /// workspaces are left out, so no section can list them. With a private workspace current nothing is left out (the
+  /// summaries keep `isPrivate` for whatever that view decides to show).
+  static func excludingPrivate(workspaces: [WorkspaceSummary], currentWorkspaceID: UUID?, tabs: [TabSummary], recentlyClosedTabs: [TabSummary])
+    -> (workspaces: [WorkspaceSummary], tabs: [TabSummary], recentlyClosedTabs: [TabSummary]) {
+    let privateIDs = Set(workspaces.filter(\.isPrivate).map(\.id))
+    guard !privateIDs.isEmpty || tabs.contains(where: \.isPrivate) || recentlyClosedTabs.contains(where: \.isPrivate) else {
+      return (workspaces, tabs, recentlyClosedTabs)
+    }
+    if let currentWorkspaceID, privateIDs.contains(currentWorkspaceID) { return (workspaces, tabs, recentlyClosedTabs) }
+    let isNormal: (TabSummary) -> Bool = { !$0.isPrivate && !($0.workspaceID.map(privateIDs.contains) ?? false) }
+    return (workspaces.filter { !$0.isPrivate }, tabs.filter(isNormal), recentlyClosedTabs.filter(isNormal))
   }
 
   /// Tabs that are recently closed or pending deletion.
@@ -130,7 +147,9 @@ public struct LazySearchSnapshot: Sendable {
   public static func prewarm(_ env: CommandEnvironment) async {
     let ctx = env.context
     let history = sortedByScore(await env.lazySearchCache.prewarmHistory(ctx.historyEntries(), merging: env.syntheticHistory))
-    let pending = pendingTabIDs(tabs: ctx.tabs, recentlyClosedTabs: ctx.recentlyClosedTabs)
+    let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs,
+                                 recentlyClosedTabs: ctx.recentlyClosedTabs)
+    let pending = pendingTabIDs(tabs: shown.tabs, recentlyClosedTabs: shown.recentlyClosedTabs)
     await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now())
   }
 
@@ -147,14 +166,17 @@ public struct LazySearchSnapshot: Sendable {
     cache.commandRows = Dictionary(commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let history = sortedByScore(cache.history(ctx.historyEntries(), merging: env.syntheticHistory))
     cache.update(history)
-    let tabs = ctx.tabs
-    let closed = ctx.recentlyClosedTabs
+    // (Filtered here too, so the cached history candidates are built for the tabs the snapshot keeps.)
+    let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs,
+                                 recentlyClosedTabs: ctx.recentlyClosedTabs)
+    let tabs = shown.tabs
+    let closed = shown.recentlyClosedTabs
     let now = env.now()
     let precomputed = Precomputed(positions: cache.historyPositions(history),
                                   candidates: cache.historyCandidates(history, pendingTabIDs: pendingTabIDs(tabs: tabs, recentlyClosedTabs: closed)),
                                   tabTokens: cache.tabTokens)
     let snapshot = LazySearchSnapshot(
-      workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
+      workspaces: shown.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
       primaryTabID: ctx.primaryTabID, secondaryTabID: ctx.secondaryTabID, history: history,
       currentWorkspaceTopHits: ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [], commands: commands,
       extensions: env.activeExtensions, searchEngine: env.settings.settings.preferredSearchEngine,

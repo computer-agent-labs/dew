@@ -319,7 +319,7 @@ public final class BrowserActions {
   @discardableResult
   public func duplicateTab(_ tab: BrowserTab, in workspace: Workspace? = nil, belowTab: BrowserTab? = nil, switchToTab: Bool = false,
                            openInSide: Bool? = nil) -> BrowserTab? {
-    guard let url = tab.url, let workspace = workspace ?? tab.workspace else { return nil }
+    guard let url = tab.url, let workspace = workspace ?? tab.workspace, canMove(tab, to: workspace) else { return nil }
     var title: String?
     if let overridden = tab.overriddenTitle {
       let count = library.allTabs.filter { $0.overriddenTitle?.hasPrefix(overridden) == true }.count
@@ -408,6 +408,8 @@ public final class BrowserActions {
     }
   }
 
+  /// A closed page of a private workspace keeps that workspace in `BrowserTab.privateWorkspaceID`: Lazy Search offers it
+  /// again only in private workspaces, and it is forgotten with its workspace (`forgetClosedPages(of:)`).
   private func noteClosed(_ tabs: [BrowserTab]) {
     let ids = Set(tabs.map(\.id))
     recentlyClosed.removeAll { ids.contains($0.id) }
@@ -422,6 +424,22 @@ public final class BrowserActions {
   private func noteReopened(_ tabs: [BrowserTab]) {
     let ids = Set(tabs.map(\.id))
     recentlyClosed.removeAll { ids.contains($0.id) }
+  }
+
+  /// A private workspace closed: its closed pages leave Recent Pages with it (nothing of it is kept).
+  private func forgetClosedPages(of workspace: Workspace) {
+    guard workspace.isPrivate else { return }
+    recentlyClosed.removeAll { $0.privateWorkspaceID == workspace.id }
+  }
+
+  // MARK: - Private browsing boundary
+
+  /// Pages don't cross between private and normal workspaces (nothing of private browsing is tracked). A private
+  /// page moved or copied into a normal workspace would be saved, synced and added to history; a normal one moved into a
+  /// private workspace keeps its shared-profile browser (cookies, storage) there. Moves and copies between workspaces of
+  /// the same kind are unchanged.
+  public func canMove(_ tab: BrowserTab, to workspace: Workspace) -> Bool {
+    tab.isPrivatePage == workspace.isPrivate
   }
 
   // MARK: - Lock / rename / collapse
@@ -616,7 +634,7 @@ public final class BrowserActions {
 
   /// Moves a page (and its non-side children) to another workspace; undoable.
   public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true) {
-    guard let source = tab.workspace, source !== target else { return }
+    guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return }
     let primary = !tab.displayInSideView
     var continuation: (@MainActor () -> Void)?
     if tab === (primary ? source.primaryTab : source.secondaryTab) {
@@ -806,8 +824,8 @@ public final class BrowserActions {
 
   /// ⌃W: "Private" ✋ (incognito + auto-closing).
   @discardableResult
-  public func createPrivateWorkspace() -> Workspace {
-    createWorkspace(title: "Private", icon: "✋", isPrivate: true, closesWhenEmpty: true)
+  public func createPrivateWorkspace(goTo: Bool = true) -> Workspace {
+    createWorkspace(title: "Private", icon: "✋", isPrivate: true, goTo: goTo)
   }
 
   /// Rename / icon / settings; a user edit keeps an incognito workspace that closes when emptied. A profile change (Separate Profiles /
@@ -853,6 +871,8 @@ public final class BrowserActions {
   }
 
   public func archiveWorkspace(_ ws: Workspace) {
+    // A private workspace is never kept in Archived Workspaces (nothing of private browsing is kept): archiving deletes it.
+    if ws.isPrivate { return deleteWorkspace(ws) }
     guard !ws.isSpecial, let originalIndex = library.workspaces.firstIndex(of: ws) else { return }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
@@ -886,6 +906,7 @@ public final class BrowserActions {
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.remove(ws, from: library)
     if library.currentWorkspace === ws { library.currentWorkspace = library.workspaces.first }
+    forgetClosedPages(of: ws)
     unloadUnshownApplets()
     guard undoable, let originalIndex else { return }
     fx.registerUndo(title: "Workspace deleted", stack: false, undo: { [weak self] in

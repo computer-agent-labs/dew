@@ -75,8 +75,12 @@ public struct LazySearchRequest: Equatable, Sendable {
   public var filter: LazySearchFilter?
   public var modifiers: LazySearchModifiers?
   public var createLastTab: Bool
-  public init(text: String? = nil, filter: LazySearchFilter? = nil, modifiers: LazySearchModifiers? = nil, createLastTab: Bool = false) {
-    self.text = text; self.filter = filter; self.modifiers = modifiers; self.createLastTab = createLastTab
+  /// Opened on a private page (editing its URL, e.g. ⌘L in a mini-window while the main window shows a normal
+  /// workspace): no remote suggestions, no extension omnibox, no Dew Agent, as in a private workspace.
+  public var isPrivate: Bool
+  public init(text: String? = nil, filter: LazySearchFilter? = nil, modifiers: LazySearchModifiers? = nil, createLastTab: Bool = false,
+              isPrivate: Bool = false) {
+    self.text = text; self.filter = filter; self.modifiers = modifiers; self.createLastTab = createLastTab; self.isPrivate = isPrivate
   }
 }
 

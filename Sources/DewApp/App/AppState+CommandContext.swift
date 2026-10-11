@@ -134,8 +134,11 @@ extension AppState: CommandContext {
   func goToTab(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     if let ws = tab.workspace, ws.archivedTimestamp != nil {
-      // A page of an archived workspace: open a copy here rather than jumping into the archive.
-      if let url = tab.url { actions.createTab(in: currentWorkspace, url: url, switchToTab: true, createLastTab: true) }
+      // A page of an archived workspace: open a copy here rather than jumping into the archive (not across the private
+      // browsing boundary, `BrowserActions.canMove`).
+      if let url = tab.url, let here = currentWorkspace, actions.canMove(tab, to: here) {
+        actions.createTab(in: here, url: url, switchToTab: true, createLastTab: true)
+      }
       return
     }
     actions.goToTab(tab)
@@ -445,9 +448,11 @@ extension AppState: CommandContext {
 
   // MARK: Optional
 
-  /// Through the favicon cache: `data:` URLs (pages that draw their icon), the icons kept on disk, network retries.
+  /// Through the favicon cache: `data:` URLs (pages that draw their icon), the icons kept on disk, network retries. A
+  /// private page's icon is fetched without the shared HTTP cache (nothing on disk).
   func image(for url: URL) async -> NSImage? {
-    await FaviconLoader.shared.image(for: url)
+    let isPrivateIcon = (library.allTabs + actions.recentlyClosed).contains { $0.faviconURL == url && runtime.isPrivate($0) }
+    return await FaviconLoader.shared.image(for: url, ephemeral: isPrivateIcon)
   }
 
   /// While a command modal is up the window (not the page) is first responder and pages ignore mouse moves; afterwards
@@ -599,6 +604,13 @@ extension AppState: CommandContext {
     return nil
   }
 
+  /// The off-the-record profile of a private page (`TabRuntime.isPrivate`): its browser's, else the one it gets; nil for
+  /// a page that isn't private.
+  func privateProfile(of tab: BrowserTab) -> ProfileKind? {
+    guard runtime.isPrivate(tab) else { return nil }
+    return runtime.browser(for: tab)?.profile ?? runtime.expectedProfile(for: tab)
+  }
+
   /// Open tab, or a recently closed one still in limbo.
   func findTab(_ id: UUID) -> BrowserTab? {
     library.tab(withID: id) ?? actions.recentlyClosed.first { $0.id == id }
@@ -625,6 +637,7 @@ extension AppState: CommandContext {
                       isAudioMuted: tab.liveState.isMuted, lastAccessed: tab.lastAccessed, isFreshNewPage: tab.isFreshNewPage,
                       isPendingDeletion: tab.liveState.pendingDeletion, timeDeleted: tab.liveState.timeDeleted,
                       isPoppedOut: tab.liveState.miniWindowID != nil,
-                      historyEntryID: entry)
+                      historyEntryID: entry,
+                      isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
   }
 }

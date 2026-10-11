@@ -56,6 +56,18 @@ public final class PagePreference: Identifiable {
 
   public var isDefault: Bool { host == nil }
 
+  /// A new row for `host` with this row's values (a private page's own row starts from the saved one).
+  public func copy(host: String?) -> PagePreference {
+    let p = PagePreference(host: host)
+    p.camera = camera; p.microphone = microphone; p.location = location; p.notifications = notifications; p.autoPlay = autoPlay
+    p.adBlockSetting = adBlockSetting
+    p.popOutSetting = popOutSetting
+    p.zoomFactor = zoomFactor
+    p.userAgent = userAgent
+    p.openInWorkspace = openInWorkspace
+    return p
+  }
+
   /// Base defaults (`PagePreference.basePreference`): zoom 100 %, ad block on, autoplay always,
   /// camera/mic/location/notifications ask, pop-outs on, open in Junk drawer.
   public static func makeBaseDefault() -> PagePreference {

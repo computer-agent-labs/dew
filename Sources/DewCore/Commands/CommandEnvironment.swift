@@ -251,7 +251,7 @@ public final class CommandEnvironment {
     guard let tab = context.tab(tabID), var text = tab.url?.absoluteString else { return }
     if let terms = settings.settings.preferredSearchEngine.searchTerms(in: text) { text = terms }
     let modifiers: LazySearchModifiers = tab.isInSideView ? [.here, .side] : .here
-    let request = LazySearchRequest(text: text, modifiers: modifiers)
+    let request = LazySearchRequest(text: text, modifiers: modifiers, isPrivate: tab.isPrivate)
     if modals.modal == .lazySearch(request) {
       modals.dismiss()
     } else {

@@ -150,7 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The default row is every site's default in the engine.
         if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
       },
-      engine: app.engine)
+      engine: app.engine,
+      // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
+      privateStore: PrivateSitePreferenceStore(library: app.library) { [weak app] preference in
+        app?.runtime.sitePreferenceDidChange(host: preference?.host)
+      })
     return commands
   }
 

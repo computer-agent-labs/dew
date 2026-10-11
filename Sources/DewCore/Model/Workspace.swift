@@ -27,9 +27,13 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isPrivate: Bool = false {
     didSet {
       guard oldValue != isPrivate else { return }
+      // Its rows and its pages' rows are deleted (turning private) or written again (turning normal): `SessionStore`
+      // never saves a private workspace.
       touch()
-      // Re-snapshot reports when changing privacy, so a previously saved report is removed from the tab row.
-      for tab in tabs { library?.changeLog.touch(tab) }
+      for tab in tabs {
+        tab.privateWorkspaceID = isPrivate ? id : nil
+        library?.changeLog.touch(tab)
+      }
     }
   }
   public var separateCookies: Bool = false { didSet { if oldValue != separateCookies { touch() } } }

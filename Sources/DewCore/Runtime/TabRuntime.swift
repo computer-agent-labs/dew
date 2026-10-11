@@ -176,8 +176,8 @@ public final class TabRuntime {
     let handle = engine.createBrowser(config)
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
-    applySiteZoom(to: handle, url: url)
-    if let userAgent = userAgent(for: url) {
+    applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
+    if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
       // "Load page as": the first request already carries the site's user agent.
       appliedUserAgents[tab.id] = userAgent
       handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
@@ -201,6 +201,13 @@ public final class TabRuntime {
   }
 
   // MARK: Profiles
+
+  /// Private browsing for `tab`: a private page (`BrowserTab.isPrivatePage`), or one whose browser is off the record
+  /// wherever the page is (a page Chrome opened in a private page's context, adopted after that page was closed).
+  /// Nothing of it is kept (history, icons, site settings) or given to Dew Agent.
+  public func isPrivate(_ tab: BrowserTab) -> Bool {
+    tab.isPrivatePage || browsers[tab.id]?.profile.isIncognito == true
+  }
 
   /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
   /// private workspace gives each page an off-the-record context of its own).
@@ -374,7 +381,7 @@ public final class TabRuntime {
       SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
                                  isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
                                  isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
-                                 notificationsAlwaysAllowed: library.pagePreference(for: tab.url)?.notifications == .always,
+                                 notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
                                  hasPopup: tab.liveState.popupBrowserID != nil,
                                  hasNonRestorableState: editableTabs.contains(tab.id) || tab.liveState.canGoBack || tab.liveState.canGoForward,
                                  isInPictureInPicture: tab.liveState.isInPictureInPicture,
@@ -393,9 +400,10 @@ public final class TabRuntime {
     }
   }
 
-  /// Site zoom (Settings for <domain> › Zoom, else the default row): Chromium level = log(factor) / log(1.2).
-  func applySiteZoom(to browser: any BrowserHandle, url: URL?) {
-    let factor = library.pagePreference(for: url)?.zoomFactor ?? library.defaultPagePreference.zoomFactor ?? 1
+  /// Site zoom (Settings for <domain> › Zoom, else the default row): Chromium level = log(factor) / log(1.2). A private
+  /// page reads the settings changed on private pages first (`BrowserLibrary.privatePagePreferences`).
+  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool) {
+    let factor = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor ?? library.defaultPagePreference.zoomFactor ?? 1
     let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
     if abs(browser.state.zoomLevel - level) > 0.0001 { browser.setZoomLevel(level) }
   }
@@ -407,8 +415,8 @@ public final class TabRuntime {
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
       guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
-      applySiteZoom(to: browser, url: tab.url)
-      let wanted = userAgent(for: tab.url)
+      applySiteZoom(to: browser, url: tab.url, isPrivate: isPrivate(tab))
+      let wanted = userAgent(for: tab.url, isPrivate: isPrivate(tab))
       if wanted != appliedUserAgents[id] {
         appliedUserAgents[id] = wanted
         browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
@@ -422,8 +430,8 @@ public final class TabRuntime {
   private var appliedUserAgents: [UUID: String] = [:]
 
   /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew).
-  public func userAgent(for url: URL?) -> String? {
-    SiteUserAgent.value(for: library.pagePreference(for: url)?.userAgent ?? library.defaultPagePreference.userAgent)
+  public func userAgent(for url: URL?, isPrivate: Bool = false) -> String? {
+    SiteUserAgent.value(for: library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent)
   }
 
   /// Each main-frame navigation uses its site's user agent.
@@ -431,7 +439,7 @@ public final class TabRuntime {
   /// otherwise (back to the default, reloads, form posts, redirects) the override changes without holding it up.
   fileprivate func userAgentPolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
     guard !request.isRedirect, let tab = tab(for: browser) else { return .allow }
-    let wanted = userAgent(for: request.url)
+    let wanted = userAgent(for: request.url, isPrivate: isPrivate(tab))
     guard wanted != appliedUserAgents[tab.id] else { return .allow }
     appliedUserAgents[tab.id] = wanted
     guard wanted != nil, !["form_submit", "reload"].contains(request.transition) else {
@@ -451,7 +459,7 @@ public final class TabRuntime {
       if tab.url != url {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
-        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url) }
+        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab)) }
         if live.openingFromExternalLink { live.externalLinkRedirected = true }
       }
     }
@@ -595,7 +603,8 @@ public final class TabRuntime {
 
   private func recordHistory(for tab: BrowserTab, state: BrowserState) {
     // An Incognito workspace saves no history ("History won't be saved").
-    guard !tab.isInPrivateWorkspace else { return }
+    // Nor does a page whose browser is off the record wherever it is (`isPrivate(_:)`).
+    guard !isPrivate(tab) else { return }
     guard let history, let url = state.url, HistoryStore.shouldRecord(url), lastRecordedURL[tab.id] != url else { return }
     lastRecordedURL[tab.id] = url
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
@@ -810,13 +819,22 @@ public final class TabRuntime {
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
     let url = browser.state.url ?? URL(string: "about:blank")!
     // A tab Chrome created in a separate-cookies workspace's profile (its extensions) belongs to that workspace; one
-    // created in a private page's context (an extension acting on it) to that page's workspace.
+    // created in a private page's context (an extension acting on it) to that page's workspace. Never to a normal
+    // workspace (it would be saved and synced): with that page gone, to the workspace it was closed from, else to a
+    // private workspace, a new one if there is none.
     var workspace = library.currentWorkspace
     switch browser.profile {
     case .isolated(let id):
       if let uuid = UUID(uuidString: id), let owner = library.workspace(withID: uuid) { workspace = owner }
     case .incognito(let id):
-      if let uuid = UUID(uuidString: id), let owner = library.tab(withID: uuid)?.workspace { workspace = owner }
+      let uuid = UUID(uuidString: id)
+      let closedFrom = uuid.flatMap { uuid in actions.recentlyClosed.first { $0.id == uuid }?.privateWorkspaceID }
+      let open = library.workspaces.filter { $0.isPrivate && $0.archivedTimestamp == nil }
+      workspace = uuid.flatMap { library.tab(withID: $0)?.workspace }.flatMap { $0.isPrivate ? $0 : nil }
+        ?? closedFrom.flatMap { id in open.first { $0.id == id } }
+        ?? (library.currentWorkspace?.isPrivate == true ? library.currentWorkspace : nil)
+        ?? open.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
+        ?? actions.createPrivateWorkspace(goTo: false)
     case .shared:
       break
     }

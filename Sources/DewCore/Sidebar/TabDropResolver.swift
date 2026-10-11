@@ -97,7 +97,7 @@ public enum TabDropResolver {
   /// Drop on another workspace's tile: move the roots (children travel), stacked undo.
   @discardableResult
   public static func dropOnWorkspace(_ target: Workspace, session: TabDragSession, actions: BrowserActions) -> Outcome {
-    guard let source = session.draggingTab.workspace, source !== target else { return .cancelled }
+    guard let source = session.draggingTab.workspace, source !== target, actions.canMove(session.draggingTab, to: target) else { return .cancelled }
     for (i, tab) in session.roots.enumerated() {
       tab.collapseChildren = false
       actions.moveTab(tab, to: target, stackUndo: i != 0)
@@ -147,8 +147,16 @@ public enum TabDropResolver {
   public static func dropOnNewWorkspaceButton(session: TabDragSession, actions: BrowserActions) -> Outcome {
     let roots = session.roots
     let source = session.draggingTab.workspace
-    actions.createWorkspace(movingIn: roots)
-    source?.liveState.selection = []
+    // Private pages go to a new private workspace (`BrowserActions.canMove`).
+    if session.draggingTab.isPrivatePage {
+      let ws = actions.createPrivateWorkspace(goTo: false)
+      for (i, tab) in roots.enumerated() { actions.moveTab(tab, to: ws, stackUndo: i != 0) }
+      source?.liveState.selection = []
+      actions.goToWorkspace(ws)
+    } else {
+      actions.createWorkspace(movingIn: roots)
+      source?.liveState.selection = []
+    }
     if let first = roots.first { actions.goToTab(first, userInitiated: false) }
     return .createdWorkspace
   }

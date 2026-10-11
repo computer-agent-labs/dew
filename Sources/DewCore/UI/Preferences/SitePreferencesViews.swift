@@ -5,9 +5,12 @@ import SwiftUI
 public struct SitePreferencesHost {
   public var store: any SitePreferenceStore
   public var engine: (any BrowserEngine)?
-  public init(store: any SitePreferenceStore, engine: (any BrowserEngine)?) {
+  /// Where a private page's edits go (`PrivateSitePreferenceStore`); nil: private pages edit `store` too.
+  public var privateStore: (any SitePreferenceStore)?
+  public init(store: any SitePreferenceStore, engine: (any BrowserEngine)?, privateStore: (any SitePreferenceStore)? = nil) {
     self.store = store
     self.engine = engine
+    self.privateStore = privateStore
   }
 }
 
@@ -131,7 +134,8 @@ public struct SitePreferencesView: View {
     VStack(spacing: 10) {
       HStack(alignment: .top, spacing: 6) {
         if let host = editor.host, let url = URL(string: "https://\(host)") {
-          IconGlyph(icon: .favicon(page: url, fallback: "globe"), size: 15)
+          // A private page's site isn't sent to Google's favicon service.
+          IconGlyph(icon: editor.isPrivate ? .symbol("globe") : .favicon(page: url, fallback: "globe"), size: 15)
         }
         Text(editor.title).font(.system(size: 13, weight: .semibold))
         Spacer()
@@ -345,6 +349,7 @@ private final class SitePreferenceStoreObserver: SitePreferenceStore {
   var sitePreferences: [PagePreference] { base.sitePreferences }
   func add(_ preference: PagePreference) { base.add(preference) }
   func remove(_ preference: PagePreference) { base.remove(preference) }
+  func row(forEditing current: PagePreference, host: String) -> PagePreference { base.row(forEditing: current, host: host) }
   func didChange(_ preference: PagePreference?) {
     base.didChange(preference)
     changed()

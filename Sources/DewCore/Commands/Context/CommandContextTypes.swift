@@ -45,13 +45,19 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var isPoppedOut: Bool
   /// History entry of the tab's current page (joins Lazy Search top hits with open tabs).
   public var historyEntryID: UUID?
+  /// Private browsing (`TabRuntime.isPrivate`): in a private workspace, closed from one, or with an off-the-record
+  /// browser. Lazy Search leaves such pages out unless the current workspace is private.
+  public var isPrivate: Bool
+  /// The private workspace the page is in or was closed from (a closed private page opens again only there).
+  public var privateWorkspaceID: UUID?
 
   public init(
     id: UUID = UUID(), workspaceID: UUID? = nil, title: String = "", overriddenTitle: String? = nil, url: URL? = nil,
     faviconURL: URL? = nil, isInSideView: Bool = false, parentID: UUID? = nil, childIDs: [UUID] = [], isLocked: Bool = false,
     lockedURL: URL? = nil, canGoBackToLockedURL: Bool = false, isPlayingAudio: Bool = false,
     isAudioMuted: Bool = false, lastAccessed: Date? = nil, isFreshNewPage: Bool = false, isPendingDeletion: Bool = false,
-    timeDeleted: Date? = nil, isPoppedOut: Bool = false, historyEntryID: UUID? = nil
+    timeDeleted: Date? = nil, isPoppedOut: Bool = false, historyEntryID: UUID? = nil,
+    isPrivate: Bool = false, privateWorkspaceID: UUID? = nil
   ) {
     self.id = id; self.workspaceID = workspaceID; self.title = title; self.overriddenTitle = overriddenTitle; self.url = url
     self.faviconURL = faviconURL; self.isInSideView = isInSideView; self.parentID = parentID; self.childIDs = childIDs
@@ -59,6 +65,7 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
     self.isPlayingAudio = isPlayingAudio; self.isAudioMuted = isAudioMuted; self.lastAccessed = lastAccessed
     self.isFreshNewPage = isFreshNewPage; self.isPendingDeletion = isPendingDeletion; self.timeDeleted = timeDeleted
     self.isPoppedOut = isPoppedOut; self.historyEntryID = historyEntryID
+    self.isPrivate = isPrivate || privateWorkspaceID != nil; self.privateWorkspaceID = privateWorkspaceID
   }
 
   /// `dew://newpage…`
@@ -239,6 +246,11 @@ public struct ToastRequest: Sendable, Hashable {
     self.id = id; self.title = title; self.subtitle = subtitle; self.icon = icon; self.importance = importance; self.sentiment = sentiment
     self.decaying = decaying; self.shortcut = shortcut; self.shortcutText = shortcutText; self.showDismiss = showDismiss; self.primary = primary
   }
+
+  /// A Dew Agent feature asked for on a private page (nothing of private browsing goes to the backend). Passive
+  /// features (Magic Previews, the translator offer) just don't run there.
+  public static let dewAgentOffInIncognito = ToastRequest(id: "dewAgent.offInIncognito", title: "Dew Agent is off in incognito", icon: "sparkles",
+                                                       sentiment: .negative)
 }
 
 /// App-owned boolean preferences surfaced by commands and the Preferences modal.

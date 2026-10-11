@@ -97,6 +97,13 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// In a private workspace: the page leaves nothing on disk (history, icons). Unlike `isPrivate`, a page without a
   /// workspace (an applet, a popup) isn't.
   public var isInPrivateWorkspace: Bool { workspace?.isPrivate == true }
+  /// The private workspace the page is in, or was in when it last left a list. A closed page (or one being moved) has no
+  /// `workspace`, so `isInPrivateWorkspace` is false for it; this keeps it private (Recent Pages, reopening it).
+  @ObservationIgnored public internal(set) var privateWorkspaceID: UUID?
+  /// Private browsing (nothing of it is tracked): in a private workspace, or out of any list after being in one.
+  /// Such a page is never saved, synced, added to history, given to Dew Agent or offered outside private workspaces.
+  /// `TabRuntime.isPrivate(_:)` also counts a page whose browser is off the record.
+  public var isPrivatePage: Bool { workspace.map(\.isPrivate) ?? (privateWorkspaceID != nil) }
 
   public var canGoBackToLockedURL: Bool {
     guard locked, let lockedURL, let url else { return false }
@@ -140,6 +147,8 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// moved row (and everything else reading `workspace`) for nothing.
   func _setWorkspace(_ workspace: Workspace?) {
     if self.workspace !== workspace { self.workspace = workspace }
+    // Leaving a list (nil) keeps the last workspace's privacy.
+    if let workspace { privateWorkspaceID = workspace.isPrivate ? workspace.id : nil }
   }
 }
 

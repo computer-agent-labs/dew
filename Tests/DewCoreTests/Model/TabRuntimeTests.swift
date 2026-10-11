@@ -654,6 +654,29 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.browser(for: tab)?.profile, .isolated(id: separate.id.uuidString))
   }
 
+  func testChromeCreatedTabInAClosedPrivatePagesContextNeverJoinsANormalWorkspace() async throws {
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: false)
+    let page = actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: page)
+    let keep = actions.createTab(in: priv, url: URL(string: "https://keep.com")!, switchToTab: false)!
+    actions.removeTab(page)
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .incognito(id: page.id.uuidString))
+    let adopted = try XCTUnwrap(priv.tabs.first { $0.url?.host() == "ext.example" }, "the workspace it was closed from")
+    XCTAssertFalse(ws.tabs.contains { $0.url?.host() == "ext.example" })
+
+    // No private workspace at all: a new one, never the (normal) current workspace.
+    actions.deleteWorkspace(priv, undoable: false)
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext2.example")!, profile: .incognito(id: UUID().uuidString))
+    XCTAssertFalse(ws.tabs.contains { $0.url?.host() == "ext2.example" })
+    let landed = try XCTUnwrap(library.workspaces.flatMap(\.tabs).first { $0.url?.host() == "ext2.example" })
+    XCTAssertEqual(landed.workspace?.isPrivate, true)
+    XCTAssertTrue(runtime.isPrivate(landed))
+    try await Task.sleep(for: .milliseconds(100))
+    let count = try await HistoryStore(database: db).itemCount()
+    XCTAssertEqual(count, 0, "an off-the-record page saves no history")
+    _ = (adopted, keep)
+  }
+
   func testChromeCreatedTabInAPrivatePagesContextJoinsThatPagesWorkspace() {
     let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: false)
     let page = actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false)!
