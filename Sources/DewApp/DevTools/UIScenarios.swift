@@ -123,7 +123,7 @@ enum UIScenarios {
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
-      wsextensions,
+      wsextensions, privatews, privatesearch,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag
 
     @MainActor
@@ -193,6 +193,18 @@ enum UIScenarios {
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
+      case .privatews, .privatesearch:
+        // A private workspace with one page open (⌃W, then a page), and for `privatesearch` Lazy Search typed into.
+        let ws = app.actions.createPrivateWorkspace()
+        if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+          app.runtime.ensureBrowser(for: t)
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        if self == .privatesearch {
+          app.openCommandBar?(CommandBarRequest(mode: .search))
+          try? await Task.sleep(for: .milliseconds(400))
+          for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+        }
       case .htmlfullscreen:
         // Page asks for element fullscreen (mock: state flip; real engine: element.requestFullscreen()).
         if let tab = app.displayedPrimaryTab, let browser = app.runtime.browser(for: tab) {
@@ -425,6 +437,9 @@ enum UIScenarios {
         app.onboarding = nil
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+      case .privatews, .privatesearch:
+        app.commandSystem?.env.modals.dismiss()
+        if let ws = app.currentWorkspace, ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
