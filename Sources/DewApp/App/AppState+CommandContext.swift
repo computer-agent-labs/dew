@@ -265,7 +265,7 @@ extension AppState: CommandContext {
   func printPage(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.printPage() }
 
   func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
-    guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) else { return }
+    guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) ?? popupModalBrowser(id: tabID) else { return }
     Task { @MainActor in _ = try? await browser.evaluateJavaScript(script, userGesture: true) }
   }
 
@@ -455,6 +455,8 @@ extension AppState: CommandContext {
   func modalPresentationDidChange(isPresented: Bool) {
     updateMouseShield()
     if isPresented {
+      // A modal shown in a mini-window takes the keyboard there (`MiniWindowController.questionDidChange`).
+      if commandSystem?.env.modals.showingInMiniWindow == true { return }
       if let window = mainWindow, !(window.firstResponder is NSTextView) { window.makeFirstResponder(nil) }
     } else {
       refocusDisplayedPage()
@@ -497,6 +499,7 @@ extension AppState: CommandContext {
   func importUnpackedExtension() { extensions?.loadUnpacked() }
 
   func handlePopup(_ popupID: UUID, action: PopupAction) {
+    let modals = keyWindowModals
     guard case .popup(let handle, let sourceID) = modals.current else { return }
     switch action {
     case .close:
@@ -516,13 +519,24 @@ extension AppState: CommandContext {
   func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
   func insertModeDidChange(_ on: Bool, area: FocusArea) { focus.inInsertMode = on }
 
-  var isShowingUIModal: Bool { modals.current != nil || effects.miniWindows.isPrompting }
+  /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
+  var isShowingUIModal: Bool { modals.current != nil }
 
-  func isMiniWindowPrompting(_ tabID: UUID) -> Bool { effects.miniWindows.prompt(for: tabID)?.request != nil }
+  func isMiniWindowPrompting(_ tabID: UUID) -> Bool { effects.miniWindows.isPrompting(tabID) }
 
+  /// The popup on top in the key window: the main window's, or a mini-window's over its page. Not while something
+  /// covers it ("Open subpage?", a command modal): its commands stand down then.
   var popupModalTabID: UUID? {
-    if case .popup(let handle, _) = modals.current { return Self.popupModalID(handle.id) }
-    return nil
+    let miniTabID = miniWindowTabID
+    if let miniTabID, effects.miniWindows.prompt(for: miniTabID)?.request != nil { return nil }
+    if let commandModals = commandSystem?.env.modals, CommandModalLayer.showsContent(commandModals, miniWindowTabID: miniTabID) { return nil }
+    guard case .popup(let handle, _) = keyWindowModals.current else { return nil }
+    return Self.popupModalID(handle.id)
+  }
+
+  /// The questions of the key window: the key mini-window's (`MiniWindowController.modals`), else the main window's.
+  private var keyWindowModals: ModalPresenter {
+    miniWindowTabID.flatMap { effects.miniWindows.modals(for: $0) } ?? modals
   }
 
   /// Stable pseudo tab id for a popup browser (popups have no model tab until adopted).
@@ -562,8 +576,26 @@ extension AppState: CommandContext {
     }
     if let b = owns(displayedPrimaryTab) ?? owns(displayedSecondaryTab) { return b }
     if let window = view.window, let tabID = effects.miniWindows.tabID(for: window), let b = owns(findTab(tabID)) { return b }
-    if let id = popupModalTabID, let b = owns(findTab(id)) { return b }
+    if let b = popupModalBrowser(containing: responder) { return b }
     for tab in library.allTabs + library.allApplets { if let b = owns(tab) { return b } }
+    return nil
+  }
+
+  /// The popup modal behind a `popupModalID`, in the main window or a mini-window.
+  func popupModalBrowser(id: UUID) -> (any BrowserHandle)? {
+    for presenter in [modals] + effects.miniWindowTabs.compactMap({ effects.miniWindows.modals(for: $0.id) }) {
+      for case .popup(let handle, _) in presenter.stack where Self.popupModalID(handle.id) == id { return handle }
+    }
+    return nil
+  }
+
+  /// A popup modal's page (it has no tab) whose view contains `responder`, in the main window or its mini-window.
+  func popupModalBrowser(containing responder: NSResponder) -> (any BrowserHandle)? {
+    guard let view = responder as? NSView else { return nil }
+    let presenters = [modals] + (view.window.flatMap { effects.miniWindows.tabID(for: $0) }.flatMap { effects.miniWindows.modals(for: $0) }.map { [$0] } ?? [])
+    for presenter in presenters {
+      for case .popup(let handle, _) in presenter.stack where view.isDescendant(of: handle.view) { return handle }
+    }
     return nil
   }
 

@@ -101,6 +101,46 @@ final class ModalCenterTests: XCTestCase {
     }
   }
 
+  /// Quick stays when it's empty: Esc on a New Page there leaves the window on it.
+  func testCancellingLazySearchInAnEmptyQuickStaysThere() {
+    context.workspaces[0].isSpecial = true
+    context.workspaces[0].isQuick = true
+    context.tabs.removeAll()
+    let fresh = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions())!
+    env.presentLazySearch()
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertFalse(context.tabs.contains { $0.id == fresh })
+    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
+  }
+
+  func testModalsPresentedFromAMiniWindowShowThere() {
+    let mini = UUID()
+    context.miniWindowTabID = mini
+    env.modals.present(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
+    XCTAssertEqual(env.modals.showingInMiniWindowTabID, mini, "a modal that may show in the key mini-window shows there")
+    XCTAssertTrue(env.modals.showingInMiniWindow)
+    env.modals.present(.help)
+    XCTAssertNil(env.modals.showingInMiniWindowTabID, "the others show in the main window")
+    context.miniWindowTabID = nil
+    env.modals.present(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
+    XCTAssertNil(env.modals.showingInMiniWindowTabID, "the main window is key")
+  }
+
+  func testAMiniWindowClosingTakesItsModalAlongOrHandsItToTheMainWindow() {
+    let mini = UUID()
+    context.miniWindowTabID = mini
+    env.modals.present(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
+    env.modals.miniWindowDidClose(tabID: UUID(), pageReturns: false)
+    XCTAssertEqual(env.modals.showingInMiniWindowTabID, mini, "another mini-window closing changes nothing")
+    env.modals.miniWindowDidClose(tabID: mini, pageReturns: true)
+    XCTAssertTrue(env.modals.isPresented, "the page went back to the main window: the modal shows there")
+    XCTAssertNil(env.modals.showingInMiniWindowTabID)
+
+    env.modals.present(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
+    env.modals.miniWindowDidClose(tabID: mini, pageReturns: false)
+    XCTAssertFalse(env.modals.isPresented, "the page closed: so does the modal")
+  }
+
   func testLayout() {
     XCTAssertEqual(ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width, 822)
     XCTAssertEqual(ModalLayout.dimensions(for: .archivedWorkspaces).width, 840)

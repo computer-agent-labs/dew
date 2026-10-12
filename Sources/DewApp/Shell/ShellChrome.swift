@@ -254,78 +254,93 @@ struct ModalLayer: View {
     if let modal = app.modals.current {
       ZStack {
         Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
-          .onTapGesture { backdropTapped(modal) }
-        switch modal {
-        case .popup(let handle, let sourceID):
-          PopupModalContainer(handle: handle, sourceTabID: sourceID, windowSize: geometry.input.windowSize)
-        default:
-          PromptModalView(modal: modal)
-        }
+          .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
+        // A popup's card is centred below the top bar.
+        PresentedModalView(modal: modal, presenter: app.modals, popupSize: Metrics.popupModalSize)
+          .offset(y: modal.isPopup ? Metrics.topBarHeight / 2 : 0)
       }
       .frame(width: geometry.input.windowSize.width, height: geometry.input.windowSize.height)
       .transition(.opacity)
     }
   }
 
-  private func backdropTapped(_ modal: ModalPresenter.Modal) {
+  /// A click beside `presenter`'s modal (the main window's or a mini-window's): no to a prompt; a popup asks "Close
+  /// pop-up?" first, Cancel re-shows the popup.
+  static func backdropTapped(_ modal: ModalPresenter.Modal, in presenter: ModalPresenter, app: AppState) {
     if case .popup(let handle, _) = modal {
-      // "Close pop-up?" confirmation; Cancel re-shows the popup.
-      app.modals.present(.confirmation(ConfirmationRequest(
+      presenter.present(.confirmation(ConfirmationRequest(
         title: "Close pop-up?", message: "Are you sure you want to close this pop-up?", icon: "macwindow",
         buttons: [
-          .init(title: "Yes, close pop-up", style: .main) { [weak app] in
-            guard let app else { return }
-            app.modals.remove(id: "confirm.Close pop-up?")
+          .init(title: "Yes, close pop-up", style: .main) { [weak app, weak presenter] in
+            guard let app, let presenter else { return }
+            presenter.remove(id: "confirm.Close pop-up?")
             app.runtime.closePopup(handle)
-            app.modals.dismissPopup(browserID: handle.id)
+            presenter.dismissPopup(browserID: handle.id)
           },
-          .init(title: "Cancel", style: .cancel) { [weak app] in app?.modals.remove(id: "confirm.Close pop-up?") }
+          .init(title: "Cancel", style: .cancel) { [weak presenter] in presenter?.remove(id: "confirm.Close pop-up?") }
         ])))
     } else {
-      app.modals.dismiss()
+      presenter.dismiss()
     }
   }
 }
 
-/// Popup modal: 548×548 page card centred below the top bar with the floating action bar.
+/// A UI-track modal's card: a prompt, or a popup (`popupSize`) under its action bar.
+struct PresentedModalView: View {
+  let modal: ModalPresenter.Modal
+  let presenter: ModalPresenter
+  let popupSize: CGSize
+
+  var body: some View {
+    if case .popup(let handle, let sourceID) = modal {
+      PopupModalContainer(handle: handle, sourceTabID: sourceID, presenter: presenter, size: popupSize)
+    } else {
+      PromptModalView(modal: modal, presenter: presenter)
+    }
+  }
+}
+
+/// Popup modal: a 548×548 page card (smaller in a mini-window) with the floating action bar.
 struct PopupModalContainer: View {
   let handle: any BrowserHandle
   let sourceTabID: UUID
-  let windowSize: CGSize
+  let presenter: ModalPresenter
+  let size: CGSize
   @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
 
   var body: some View {
-    let size = Metrics.popupModalSize
     VStack(alignment: .trailing, spacing: 8) {
       PopupActionBar(
-        onDone: { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) },
+        onDone: { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) },
         onPopOut: {
           let source = app.library.tab(withID: sourceTabID)
-          app.modals.dismissPopup(browserID: handle.id)
+          presenter.dismissPopup(browserID: handle.id)
           if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) { app.effects.openMiniWindows(for: [tab]) }
         },
         onSendToSide: {
-          app.modals.dismissPopup(browserID: handle.id)
+          presenter.dismissPopup(browserID: handle.id)
           app.runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
         })
-      PopupBrowserView(handle: handle, size: size)
+      PopupBrowserView(handle: handle, presenter: presenter, size: size)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
         .panelOverlay(showOverlay: true)
         .withElevation(.high)
     }
-    .offset(y: Metrics.topBarHeight / 2)
   }
 }
 
 /// Hosts a popup's browser view (not a model tab).
 struct PopupBrowserView: NSViewRepresentable {
   let handle: any BrowserHandle
+  /// The window's questions holding the popup (the main window's or a mini-window's).
+  let presenter: ModalPresenter
   let size: CGSize
   func makeNSView(context: Context) -> BrowserContainerView { BrowserContainerView() }
   func updateNSView(_ view: BrowserContainerView, context: Context) {
     view.layer?.cornerRadius = 8
+    // A window that just handed the popup to the other (its card still fading out) must not take the page back.
+    guard presenter.holds(handle) else { return }
     handle.setVisible(true)
     view.show(handle.view, frame: CGRect(origin: .zero, size: size))
   }

@@ -152,7 +152,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eBrowser(tabID: String) -> (any BrowserHandle)? {
     if tabID.hasPrefix("popup:"), let raw = Int(tabID.dropFirst(6)), let app {
-      for m in app.modals.stack { if case .popup(let b, _) = m, b.id.rawValue == raw { return b } }
+      for m in presentedModals(app) { if case .popup(let b, _) = m, b.id.rawValue == raw { return b } }
       return nil
     }
     guard let app, let t = tab(tabID) else { return nil }
@@ -262,8 +262,13 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2ePresentedPopupTabID() -> String? {
     guard let app else { return nil }
-    for m in app.modals.stack.reversed() { if case .popup(let b, _) = m { return "popup:\(b.id.rawValue)" } }
+    for m in presentedModals(app).reversed() { if case .popup(let b, _) = m { return "popup:\(b.id.rawValue)" } }
     return nil
+  }
+
+  /// The main window's UI-track modals, then each mini-window's (a popped-out page's popup shows there).
+  private func presentedModals(_ app: AppState) -> [ModalPresenter.Modal] {
+    app.modals.stack + app.effects.miniWindowTabs.flatMap { app.effects.miniWindows.modals(for: $0.id)?.stack ?? [] }
   }
 
   func e2eMiniWindow(tabID: String) -> NSWindow? {

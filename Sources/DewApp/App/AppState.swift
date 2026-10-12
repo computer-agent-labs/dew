@@ -243,8 +243,12 @@ final class AppState {
   /// A command modal closed: give the page its keyboard focus back.
   func refocusDisplayedPage() { focusDisplayedPage() }
 
-  /// Any modal (UI-track prompt/popup or command-bar modal) is up.
-  var isAnyModalShowing: Bool { modals.current != nil || commandSystem?.env.modals.modal != nil }
+  /// Any modal (UI-track prompt/popup or command-bar modal) is up in the main window.
+  var isAnyModalShowing: Bool {
+    if modals.current != nil { return true }
+    guard let commandModals = commandSystem?.env.modals else { return false }
+    return commandModals.modal != nil && !commandModals.showingInMiniWindow
+  }
 
   /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
   /// (rename field, command bar) or a modal is up (old InternalWebView behaviour). A refresh that isn't a page switch

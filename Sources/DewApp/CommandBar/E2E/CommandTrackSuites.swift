@@ -186,6 +186,39 @@ final class CommandTrackSuites: E2ESuiteProvider {
         await d.e2eCloseTab(id: tabID)
       }
 
+      s.test("passwords: a login in a mini-window asks \"Save password?\" there, not in the main window", timeout: 60,
+             requires: web.union([.foreground])) { ctx in
+        let (d, _, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+
+        let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/passwords/login.html")
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        try await ctx.waitUntil("the content script reports the login form", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab.id) }
+        let host = tab.url?.host() ?? ""
+        _ = try await ctx.js(browser, """
+          (function () { var u = document.getElementById('u'), p = document.getElementById('p');
+            u.value = 'e2e-mini-user'; p.value = 'e2e-mini-pass'; document.getElementById('login').requestSubmit(); return true; })()
+          """)
+        try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
+        ctx.expectEqual(system.env.modals.showingInMiniWindowTabID, tab.id, "shown in the mini-window")
+        ctx.expect(!CommandModalLayer.showsContent(system.env.modals), "not in the main window")
+        await ctx.sleep(0.4)
+        ctx.capture(mini, "mini-window-save-password")
+        await E2EInput.press(.returnKey, in: mini)
+        try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+        try await ctx.waitUntil("⏎ saved the login", timeout: 5) {
+          (try? passwords.controller.store.password(host: host, username: "e2e-mini-user")) == "e2e-mini-pass"
+        }
+      }
+
       s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 120,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()

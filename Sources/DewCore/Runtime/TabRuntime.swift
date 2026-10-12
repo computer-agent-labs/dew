@@ -15,6 +15,7 @@ public protocol TabRuntimeHost: AnyObject {
   /// Return true when the host asks the user; it then calls `decide(true)` once the
   /// mini-window is closed (open the subpage in the main window) or `decide(false)` (drop it). False: open as usual.
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool
+  /// A page's questions; `tab` is the asking page's (`TabRuntime.askingTab(for:)`: a popup's are its opener's).
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?)
@@ -136,6 +137,10 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser[registeredID(of: browser)] else { return nil }
     return findTab(id)
   }
+
+  /// The page `browser`'s questions belong to: its tab, or for a popup the tab that opened it (they show where that
+  /// page is, e.g. its mini-window).
+  public func askingTab(for browser: any BrowserHandle) -> BrowserTab? { tab(for: browser) ?? popupSource(of: browser) }
 
   /// The id `browser` was registered under. A handle's `id` isn't stable for its whole life (the CEF engine reports
   /// `-handleIdentifier` once the Chromium browser is gone, i.e. in close notifications), so unknown ids fall back to
@@ -849,23 +854,23 @@ public final class TabRuntime {
       runtime.onScriptMessage?(name, body, origin, isMainFrame, tab.id)
     }
     func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
-      if let host = runtime?.host { host.present(permission: request, for: runtime?.tab(for: browser)) } else { request.respond(.deny, remember: false) }
+      if let host = runtime?.host { host.present(permission: request, for: runtime?.askingTab(for: browser)) } else { request.respond(.deny, remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
-      if let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.tab(for: browser)) } else { request.respond(allowed: [], remember: false) }
+      if let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.askingTab(for: browser)) } else { request.respond(allowed: [], remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) {
-      if let host = runtime?.host { host.present(httpAuth: request, for: runtime?.tab(for: browser)) } else { request.respond(username: nil, password: nil) }
+      if let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser)) } else { request.respond(username: nil, password: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
-      if let host = runtime?.host { host.present(certificateError: request, for: runtime?.tab(for: browser)) } else { request.respond(proceed: false) }
+      if let host = runtime?.host { host.present(certificateError: request, for: runtime?.askingTab(for: browser)) } else { request.respond(proceed: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }
     func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
       if let host = runtime?.host { host.present(fileChooser: request, for: runtime?.tab(for: browser)) } else { request.respond(urls: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) {
-      if let host = runtime?.host { host.present(externalProtocol: request, for: runtime?.tab(for: browser)) } else { request.respond(open: false, remember: false) }
+      if let host = runtime?.host { host.present(externalProtocol: request, for: runtime?.askingTab(for: browser)) } else { request.respond(open: false, remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
@@ -875,7 +880,7 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { runtime?.renderProcessTerminated(browser) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
-      runtime?.host?.present(jsDialog: request, for: runtime?.tab(for: browser)) ?? false
+      runtime?.host?.present(jsDialog: request, for: runtime?.askingTab(for: browser)) ?? false
     }
     func browser(_ browser: any BrowserHandle, findResult: FindResult) { runtime?.findResult(browser, findResult) }
     func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool {

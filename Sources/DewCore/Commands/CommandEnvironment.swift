@@ -147,7 +147,9 @@ public final class CommandEnvironment {
     // Typing in a web view — a page or an extension popup: no Dew shortcuts.
     let webViewFocused = (snapshot.isWebContent || snapshot.responder == .extensionPopup) && snapshot.editableFocused
     if case .miniWindow(let tabID) = snapshot.window {
-      let modalInMiniWindow = modals.modal?.canShowInMiniWindow(miniWindowTabID: tabID) == true || context.isMiniWindowPrompting(tabID)
+      // A sign-in popup over the mini-window's page: its own commands, like the main window's.
+      if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? .popup : nil }
+      let modalInMiniWindow = modals.showingInMiniWindowTabID == tabID || context.isMiniWindowPrompting(tabID)
       return (!webViewFocused || override) && !appFieldFocused && !modalInMiniWindow ? .popout : nil
     }
     if modals.modal?.isPopup == true || context.popupModalTabID != nil {
@@ -160,7 +162,7 @@ public final class CommandEnvironment {
   }
 
   public func guaranteedMappingState(_ snapshot: KeyboardFocusSnapshot) -> ShortcutMappingState {
-    if case .miniWindow = snapshot.window { return .popout }
+    if case .miniWindow = snapshot.window { return context.popupModalTabID != nil ? .popup : .popout }
     if modals.modal?.isPopup == true || context.popupModalTabID != nil { return .popup }
     return .app
   }

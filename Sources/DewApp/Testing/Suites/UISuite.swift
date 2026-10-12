@@ -527,6 +527,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: D / ⌘W mark its page as done (UIMiniWindowShortcutTests.swift)
       addMiniWindowShortcutTests(s)
 
+      // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
+      addMiniWindowPromptTests(s)
+
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
 

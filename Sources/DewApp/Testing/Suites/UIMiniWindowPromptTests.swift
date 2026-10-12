@@ -1,0 +1,186 @@
+import AppKit
+import DewCore
+
+/// Found: a sign-in page opened from another app's link shows in a mini-window, and when it sent the user back to
+/// the app ("Open T3 Code?") the question appeared in the main window, behind it. What a page asks (another app, JS
+/// dialogs, permissions, sign-in pop-ups) shows over the page in its mini-window,
+/// follows the page when it goes back to the main window, and is answered no when the page is done.
+extension UISuites {
+  func addMiniWindowPromptTests(_ s: E2ESuite) {
+    s.test("mini-window: what its page asks (alert, open another app, a sign-in pop-up) shows there, not in the main window",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
+      let id = tab.id.uuidString
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      // A sign-in pop-up left open by a failed step must not cover the next tests' main window.
+      ctx.onCleanup {
+        for presenter in [app.modals] + app.effects.miniWindowTabs.compactMap({ app.effects.miniWindows.modals(for: $0.id) }) {
+          while case .popup(let handle, _)? = presenter.current {
+            app.runtime.closePopup(handle)
+            presenter.dismissPopup(browserID: handle.id)
+          }
+        }
+      }
+
+      try await ctx.step("alert() shows in the mini-window; Return answers it there") {
+        _ = try await ctx.js(b, "(setTimeout(function () { document.getElementById('alert').click(); }, 0), true)")
+        try await ctx.waitUntil("the alert shows in the mini-window", timeout: 5) {
+          if case .jsDialog? = questions.current { return true } else { return false }
+        }
+        ctx.expect(app.modals.current == nil, "nothing is asked in the main window")
+        await ctx.sleep(0.4)   // the 0.2 s fade-in
+        ctx.capture(mini, "mini-window-alert")
+        await E2EInput.press(.returnKey, in: mini)
+        try await ctx.waitUntil("Return answers it", timeout: 3) { questions.current == nil }
+        try await ctx.waitForJS(b, "window.__result.alertDone === true", timeout: 5)
+      }
+
+      try await ctx.step("a link to another app asks \"Open <app>?\" in the mini-window; Esc cancels") {
+        let mailto = "mailto:e2e@example.invalid"
+        guard NSWorkspace.shared.urlForApplication(toOpen: URL(string: mailto)!) != nil else {
+          ctx.log("no mailto: handler on this Mac: the open-app question isn't checked")
+          return
+        }
+        _ = try await ctx.js(b, """
+          (function () { var a = document.createElement('a'); a.href = \(ctx.jsString(mailto));
+            document.body.appendChild(a); a.click(); return true; })()
+          """, userGesture: true)
+        try await ctx.waitUntil("\"Open <app>?\" shows in the mini-window", timeout: 5) {
+          if case .externalProtocol? = questions.current { return true } else { return false }
+        }
+        ctx.expect(app.modals.current == nil, "nothing is asked in the main window")
+        await ctx.sleep(0.4)
+        ctx.capture(mini, "mini-window-open-app")
+        await E2EInput.press(.escape, in: mini)
+        try await ctx.waitUntil("Esc cancels", timeout: 3) { questions.current == nil }
+      }
+
+      var popupID = ""
+      try await ctx.step("a sign-in pop-up shows in the mini-window, inside it") {
+        try await ctx.loadFixture(b, "/popup/opener.html")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: mini)
+        try await ctx.waitUntil("the pop-up shows in the mini-window", timeout: 5) { questions.current?.isPopup == true }
+        popupID = try ctx.unwrap(d.e2ePresentedPopupTabID(), "pop-up")
+        let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
+        try await ctx.waitUntil("the pop-up page is hosted in the mini-window", timeout: 3) { popup.view.window === mini }
+        ctx.expect(app.modals.current == nil, "nothing is asked in the main window")
+        let frame = popup.view.convert(popup.view.bounds, to: nil)
+        let bounds = try ctx.unwrap(mini.contentView?.bounds, "mini-window content")
+        ctx.expect(bounds.contains(frame), "the pop-up fits in the mini-window", "\(frame) in \(bounds)")
+        try await ctx.waitForJS(popup, "window.__ready === true", timeout: 10)
+        await ctx.sleep(0.4)
+        ctx.capture(mini, "mini-window-popup")
+      }
+
+      try await ctx.step("what the pop-up asks shows in the mini-window too; Return answers it") {
+        let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
+        _ = try await ctx.js(popup, "(setTimeout(function () { alert('From the pop-up'); window.__alertDone = true; }, 0), true)")
+        try await ctx.waitUntil("the pop-up's alert shows in the mini-window", timeout: 5) {
+          if case .jsDialog? = questions.current { return true } else { return false }
+        }
+        ctx.expect(app.modals.current == nil, "nothing is asked in the main window")
+        await ctx.sleep(0.4)
+        ctx.capture(mini, "mini-window-popup-alert")
+        await E2EInput.press(.returnKey, in: mini)
+        try await ctx.waitUntil("Return answers it; the pop-up shows again", timeout: 3) { questions.current?.isPopup == true }
+        try await ctx.waitForJS(popup, "window.__alertDone === true", timeout: 5)
+      }
+
+      try await ctx.step("typing in the pop-up's field is text, not the pop-up's shortcuts (D closes it)") {
+        let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
+        _ = try await ctx.js(popup, """
+          (function () { var i = document.createElement('input'); i.id = 'e2e-user'; document.body.prepend(i); return true; })()
+          """)
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#e2e-user", handle: popup), in: mini)
+        try await ctx.waitForJS(popup, "document.activeElement && document.activeElement.id === 'e2e-user'", timeout: 3)
+        try await ctx.waitUntil("the engine reports the field focused", timeout: 3) { popup.state.isEditableFocused }
+        await E2EInput.type("dd", in: mini)
+        try await ctx.waitForJS(popup, "document.getElementById('e2e-user').value === 'dd'", timeout: 3)
+        ctx.expect(questions.current?.isPopup == true, "the pop-up stays")
+      }
+
+      try await ctx.step("the page goes back to the main window and out again: its pop-up follows; finishing the sign-in closes it") {
+        let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
+        app.effects.returnFromMiniWindow(tab)
+        try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+        try await ctx.waitUntil("the pop-up shows in the main window", timeout: 3) {
+          app.modals.current?.isPopup == true && popup.view.window === w
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "popup-followed-the-page")
+        app.effects.openMiniWindows(for: [tab])
+        let again = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "the page's new mini-window")
+        ctx.env.registerOwnWindow(again)
+        try await ctx.waitUntil("the pop-up is back in the mini-window", timeout: 3) {
+          app.effects.miniWindows.modals(for: tab.id)?.current?.isPopup == true && popup.view.window === again
+        }
+        ctx.expect(app.modals.current == nil, "nothing is left in the main window")
+        // The native close button (shown in full screen) is the close light: the questions follow the page too.
+        again.performClose(nil)
+        try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+        try await ctx.waitUntil("the pop-up shows in the main window again", timeout: 3) {
+          app.modals.current?.isPopup == true && popup.view.window === w
+        }
+        try await ctx.waitForJS(popup, "window.__ready === true", timeout: 10)
+        // Typing in its field in the main window is text too.
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#e2e-user", handle: popup), in: w)
+        try await ctx.waitUntil("the engine reports the field focused (main window)", timeout: 3) { popup.state.isEditableFocused }
+        await E2EInput.type("dd", in: w)
+        try await ctx.waitForJS(popup, "document.getElementById('e2e-user').value === 'dddd'", timeout: 3)
+        ctx.expect(app.modals.current?.isPopup == true, "the pop-up stays (main window)")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#authorize", handle: popup), in: w)
+        try await ctx.waitForJS(b, "window.__result.pass === true", timeout: 15)
+        try await ctx.waitUntil("the pop-up closes", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
+      }
+      ctx.checkTree(d, "after the mini-window's questions")
+    }
+
+    s.test("mini-window: Done answers what its page was asking no; nothing moves to the main window",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
+      let mainQuestions = app.modals.stack.count
+      let id = tab.id.uuidString
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+
+      _ = try await ctx.js(b, "(setTimeout(function () { document.getElementById('confirm').click(); }, 0), true)")
+      try await ctx.waitUntil("confirm() shows in the mini-window", timeout: 5) {
+        if case .jsDialog? = questions.current { return true } else { return false }
+      }
+      let done = try ctx.unwrap(E2EViewFrames.frame("miniWindow.done.\(id)", in: mini), "Done")
+      await E2EInput.click(at: NSPoint(x: done.midX, y: done.midY), in: mini)
+      try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+      ctx.expect(questions.current == nil, "the question went with the page")
+      ctx.expectEqual(app.modals.stack.count, mainQuestions, "nothing moved to the main window")
+      ctx.checkTree(d, "after Done")
+    }
+  }
+}
+
+extension E2EContext {
+  /// A fixture page opened from another app: its mini-window, key, with the page in it.
+  func externalMiniWindow(_ d: any E2EShellDriving, _ path: String) async throws -> (AppState, BrowserTab, NSWindow) {
+    let delegate = try unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+    let app = try unwrap(delegate.appState, "app state")
+    let url = try fixture(path, ["via": "external-\(UUID().uuidString.prefix(8))"])
+    if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut {
+      try skip("this profile opens links from other apps in the main window")
+    }
+    delegate.open(url)
+    try await waitUntil("the link's mini-window is open", timeout: 3) { app.effects.miniWindowTabs.contains { $0.url == url } }
+    let tab = try unwrap(app.effects.miniWindowTabs.first { $0.url == url }, "the link's page")
+    onCleanup { app.actions.removeTab(tab, canUndo: false) }
+    let mini = try unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "mini-window")
+    env.registerOwnWindow(mini)
+    mini.makeKeyAndOrderFront(nil)
+    try await waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
+    let b = try unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+    try await waitUntil("the page shows in the mini-window", timeout: 3) { b.view.window === mini }
+    return (app, tab, mini)
+  }
+}

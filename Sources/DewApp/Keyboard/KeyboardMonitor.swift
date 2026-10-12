@@ -18,6 +18,8 @@ final class KeyboardFocusResolver {
   var isDevTools: (NSResponder) -> Bool = { _ in false }
   /// Responder belongs to an extension popup hosted by Dew (docked in the right panel or centered).
   var isExtensionPopup: (NSResponder) -> Bool = { _ in false }
+  /// Responder belongs to a page's popup modal (window.open), in the main window or a mini-window.
+  var isPopupModal: (NSResponder) -> Bool = { _ in false }
   /// Engine browser whose view contains the responder — any page (main, split, pop-out, popup modal) or an extension
   /// popup. Its editable-focus state is the one that counts for this key (not the workspace's focused tab).
   var browserContaining: (NSResponder) -> (any BrowserHandle)? = { _ in nil }
@@ -60,8 +62,10 @@ final class KeyboardFocusResolver {
     if isDevTools(firstResponder) { return .devTools }
     if isExtensionPopup(firstResponder) { return .extensionPopup }
     if let area = webArea(firstResponder) { return .webContent(area) }
-    // A mini-window's page: its only web content (`.primary`, as the pipeline treats it).
+    // A mini-window's page: its only web content (`.primary`, as the pipeline treats it). A popup modal's page too, in
+    // either window: typing in its fields is typing.
     if isMiniWindow, browserContaining(firstResponder) != nil { return .webContent(.primary) }
+    if isPopupModal(firstResponder) { return .webContent(.primary) }
     if let textView = firstResponder as? NSTextView {
       return .textField(isCommandBar: CommandBarFieldRegistry.isCommandBarFieldEditor(textView), isEmpty: textView.string.isEmpty)
     }

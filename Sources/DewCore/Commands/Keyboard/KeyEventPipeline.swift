@@ -109,7 +109,8 @@ public final class KeyEventPipeline {
 
     // 8. Esc.
     if event.keyCode == KeyCode.escape {
-      if let modal = env.modals.modal, !modal.isPopup {
+      // Only from the window the modal shows in (the main window's Help stays when Esc is pressed in a mini-window).
+      if let modal = env.modals.modal, !modal.isPopup, env.modals.showingInMiniWindowTabID == snapshot.miniWindowTabID {
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }
@@ -188,8 +189,9 @@ public final class KeyEventPipeline {
   }
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
-    // A mini-window asking "Open subpage?": the page under the question keeps its keys from the shortcuts too.
-    if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID) { return .passThrough }
+    // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
+    // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
+    if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return .passThrough }
     let flags = event.relevantModifiers
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
@@ -377,7 +379,8 @@ public final class KeyEventPipeline {
   }
 
   private func scheduleEscapeUnfocus(area: FocusArea, snapshot: KeyboardFocusSnapshot) {
-    let tabID = snapshot.miniWindowTabID ?? (area == .secondary ? context.secondaryTabID : context.primaryTabID)
+    // A popup on top holds the window's web keyboard (the page under it can't take it): its field is the one left.
+    let tabID = context.popupModalTabID ?? snapshot.miniWindowTabID ?? (area == .secondary ? context.secondaryTabID : context.primaryTabID)
     guard let tabID else { return }
     let isGoogleDocs = PageFocusScripts.isGoogleDocs(host: context.focusedPageHost)
     escapeUnfocus.schedule(after: isGoogleDocs ? env.timing.escapeUnfocusGoogleDocsDelay : env.timing.escapeUnfocusDelay) { [weak self] in

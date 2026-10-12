@@ -5,7 +5,8 @@ import SwiftUI
 
 /// Modals owned by the UI track: confirmations ("sensitive operation"), page prompts (JS dialogs, permissions,
 /// HTTP auth, external protocol) and the popup modal. The command-bar track owns the general modal system;
-/// these present in the same layer.
+/// these present in the same layer. The main window has one (`AppState.modals`); each mini-window has its own for the
+/// prompts of its page (`AppEffects.modals(for:)`).
 @MainActor
 @Observable
 final class ModalPresenter {
@@ -37,10 +38,15 @@ final class ModalPresenter {
 
   private(set) var stack: [Modal] = []
   var current: Modal? { stack.last }
+  /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`), so a page's questions can
+  /// follow it between the main window and its mini-window (`take(for:)`).
+  @ObservationIgnored private var askers: [String: UUID] = [:]
 
-  func present(_ modal: Modal) {
+  func present(_ modal: Modal, for tabID: UUID? = nil) {
     stack.removeAll { $0.id == modal.id }
     stack.append(modal)
+    askers = askers.filter { id, _ in stack.contains { $0.id == id } }
+    askers[modal.id] = tabID
   }
 
   func dismiss() {
@@ -51,8 +57,25 @@ final class ModalPresenter {
   /// Removes without answering (the answer was already given).
   func remove(id: String) { stack.removeAll { $0.id == id } }
 
+  /// Removes `tabID`'s questions (all of them for nil) without answering: the caller settles each modal.
+  func take(for tabID: UUID? = nil) -> [Modal] {
+    let taken = stack.filter { tabID == nil || asker(of: $0) == tabID }
+    stack.removeAll { modal in taken.contains { $0.id == modal.id } }
+    return taken
+  }
+
+  private func asker(of modal: Modal) -> UUID? {
+    if case .popup(_, let sourceTabID) = modal { return sourceTabID }
+    return askers[modal.id]
+  }
+
   func dismissPopup(browserID: BrowserID) {
     stack.removeAll { if case .popup(let b, _) = $0 { return b.id == browserID } else { return false } }
+  }
+
+  /// `popup` is among these questions.
+  func holds(_ popup: any BrowserHandle) -> Bool {
+    stack.contains { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
   }
 
   /// By identity (a closing handle's `id` may already have changed).
@@ -213,10 +236,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// The way out of a mini-window everywhere but Done and "Open subpage?" (its
   /// close light and pip.exit, "Open in", ⌥O, the sidebar's mini-window button and menu, the pane's "Bring back page"):
   /// the window closes, the page is shown in the main window (its workspace switched to) and the main window comes
-  /// forward.
+  /// forward. Questions the page was asking there follow it.
   func returnFromMiniWindow(_ tab: BrowserTab) {
     guard miniWindows.isOpen(tab) else { return }
-    miniWindows.close(tabID: tab.id)
+    miniWindows.close(tabID: tab.id, handingPromptsTo: app.modals)
     app.actions.goToTab(tab)
     app.mainWindow?.makeKeyAndOrderFront(nil)
   }
@@ -240,12 +263,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   // MARK: TabRuntimeHost
 
+  /// Where `tab`'s page asks things: its mini-window while the page is popped out (the
+  /// question shows where the page is), else the main window.
+  func modals(for tab: BrowserTab?) -> ModalPresenter {
+    tab.flatMap { miniWindows.modals(for: $0.id) } ?? app.modals
+  }
+
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
-    app.modals.present(.popup(popup, sourceTabID: source.id))
+    modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
   func popupDidClose(_ popup: any BrowserHandle) {
     app.modals.dismissPopup(popup)
+    miniWindows.dismissPopup(popup)
     app.updateMouseShield()
   }
 
@@ -277,34 +307,36 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       buttons: [
         .init(title: "Close popout & open subpage", style: .main) { [weak prompt] in prompt?.answer(true) },
         .init(title: "Cancel", style: .cancel) { [weak prompt] in prompt?.answer(false) },
-      ])) { [weak self, weak source] open in
-      if let self, let source { self.app.runtime.browser(for: source)?.setIgnoresMouseMoves(false) }
+      ])) { [weak self] open in
       guard open, let self else { decide(false); return }
-      self.miniWindows.close(tabID: tabID)
+      self.miniWindows.close(tabID: tabID, handingPromptsTo: self.app.modals)
       decide(true)
       self.app.mainWindow?.makeKeyAndOrderFront(nil)
     }
-    app.runtime.browser(for: source)?.setIgnoresMouseMoves(true)   // no hover effects under the scrim
     return true
   }
 
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool {
     guard jsDialog.kind != .beforeUnload else { return false }
-    app.modals.present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()))
+    modals(for: tab).present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab?.id)
     return true
   }
 
   func present(permission: any PermissionRequest, for tab: BrowserTab?) {
-    app.modals.present(.permission(permission, tabTitle: tab?.titleForTabRow))
+    modals(for: tab).present(.permission(permission, tabTitle: tab?.titleForTabRow), for: tab?.id)
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    app.modals.present(.mediaCapture(mediaCapture, tabTitle: tab?.titleForTabRow))
+    modals(for: tab).present(.mediaCapture(mediaCapture, tabTitle: tab?.titleForTabRow), for: tab?.id)
   }
 
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { app.modals.present(.httpAuth(httpAuth)) }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) { app.modals.present(.certificate(certificateError)) }
-  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { app.modals.present(.externalProtocol(externalProtocol)) }
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id) }
+  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
+    modals(for: tab).present(.certificate(certificateError), for: tab?.id)
+  }
+  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
+    modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
+  }
 
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {
     switch fileChooser.mode {

@@ -8,17 +8,20 @@ struct CommandModalLayer: View {
   let system: CommandSystem
   let windowSize: CGSize
   var topBarHeight: CGFloat = 0
+  /// The mini-window (by its page's tab) whose page card this layer covers; nil: the main window.
+  var miniWindowTabID: UUID?
 
-  /// Whether the layer shows a modal (popups are the shell's; mini-window modals show in the mini-window).
-  static func showsContent(_ modals: ModalCenter) -> Bool {
-    guard let modal = modals.modal else { return false }
-    return !modal.isPopup && !modals.showingInMiniWindow
+  /// Whether the layer shows a modal: popups are the shell's; a modal presented from a mini-window shows there
+  /// (`ModalCenter.showingInMiniWindowTabID`), the others in the main window.
+  static func showsContent(_ modals: ModalCenter, miniWindowTabID: UUID? = nil) -> Bool {
+    guard let modal = modals.modal, !modal.isPopup else { return false }
+    return modals.showingInMiniWindowTabID == miniWindowTabID
   }
 
   var body: some View {
     let modals = system.env.modals
     ZStack(alignment: .top) {
-      if let modal = modals.modal, Self.showsContent(modals) {
+      if let modal = modals.modal, Self.showsContent(modals, miniWindowTabID: miniWindowTabID) {
         ModalBackdrop(blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
           modals.clickOut(keyboardShortcut: false)
         }
@@ -64,7 +67,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.sizingOptions = []
     view.safeAreaRegions = []
     let modals = system.env.modals
-    view.receivesEvents = { [weak modals] in modals.map(CommandModalLayer.showsContent) ?? false }
+    view.receivesEvents = { [weak modals] in modals.map { CommandModalLayer.showsContent($0) } ?? false }
     return view
   }
 

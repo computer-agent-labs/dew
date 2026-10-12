@@ -195,9 +195,11 @@ final class PasswordsSystem {
 
   // MARK: Save prompts
 
-  /// Prompts right away for the visible page(s); background tabs keep theirs for the key button.
+  /// Prompts right away for the page(s) of the key window: the key mini-window's (it asks there), else the main
+  /// window's visible pages. Other tabs keep theirs for the key button.
   private func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
-    guard !showsSavePromptInTitleBar, env.modals.modal == nil, tabID == context.primaryTabID || tabID == context.secondaryTabID else { return }
+    let keyWindowTabs = context.miniWindowTabID.map { [$0] } ?? [context.primaryTabID, context.secondaryTabID].compactMap { $0 }
+    guard !showsSavePromptInTitleBar, env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
     presentSaveModal(pending)
   }
 

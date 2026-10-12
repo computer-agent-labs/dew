@@ -23,7 +23,10 @@ public final class ModalCenter {
   public private(set) var modal: Modal?
   public private(set) var modalID = UUID()
   public var blurBackground = false
-  public var showingInMiniWindow = false
+  /// The mini-window (by its page's tab) the modal shows in instead of the main window:
+  /// the key mini-window when it was presented, for the modals that may show there.
+  public private(set) var showingInMiniWindowTabID: UUID?
+  public var showingInMiniWindow: Bool { showingInMiniWindowTabID != nil }
   /// Modal was opened with a keyboard shortcut (analytics / nudges only).
   @ObservationIgnored public var keyboardShortcutModal: Bool?
   @ObservationIgnored public weak var delegate: (any ModalCenterDelegate)?
@@ -40,12 +43,19 @@ public final class ModalCenter {
     modal = newValue
     blurBackground = false
     if case .lazySearch(let request) = newValue { blurBackground = delegate?.modalCenterShouldBlur(for: request) ?? false }
-    showingInMiniWindow = newValue?.canShowInMiniWindow(miniWindowTabID: miniWindowTabID()) ?? false
+    let miniWindowTab = miniWindowTabID()
+    showingInMiniWindowTabID = newValue?.canShowInMiniWindow(miniWindowTabID: miniWindowTab) == true ? miniWindowTab : nil
     keyboardShortcutModal = nil
     delegate?.modalCenterDidChange(from: oldValue, to: newValue)
   }
 
   public func dismiss() { present(nil) }
+
+  /// `tabID`'s mini-window closed: a modal shown there follows the page to the main window, or goes away with it.
+  public func miniWindowDidClose(tabID: UUID, pageReturns: Bool) {
+    guard showingInMiniWindowTabID == tabID else { return }
+    if pageReturns { showingInMiniWindowTabID = nil } else { dismiss() }
+  }
 
   /// Presents immediately (replacing the current modal).
   public func enqueue(_ modal: Modal) { present(modal) }
@@ -109,6 +119,7 @@ public enum ModalLayout {
     case .lazySearch: return (822, nil)
     case .none, .extensionPopup, .spinner, .accountPreferences, .sensitiveOperation, .modalAlert: return (nil, nil)
     case .archivedWorkspaces: return (840, nil)
+    case .report, .reports: return (590, nil)
     case .appletPicker: return (740, nil)
     case .proFallbackModal, .planUpdated, .workspaceInvite, .signIn: return (432, nil)
     default: return (548, nil)
@@ -125,6 +136,7 @@ public enum ModalLayout {
     case .lazySearch: return height * 0.26
     case .accountPreferences: return height * 0.15
     case .archivedWorkspaces: return max(0, height - 700) / 2
+    case .report, .reports: return max(40, height * 0.15)
     case .appletPicker: return max(0, height - AppletPicker.modalHeight - 48) / 2
     case .none, .extensionPopup: return 0
     default: return height * 0.30

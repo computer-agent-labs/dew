@@ -699,6 +699,59 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0)
   }
 
+  /// "Save password?" shown in mini-window A holds only A's keys: B keeps its shortcuts, and Esc closes it from A only.
+  func testAModalInOneMiniWindowLeavesTheOthersKeysAlone() {
+    let (a, b) = (context.tabs[2].id, context.tabs[3].id)
+    context.miniWindowTabID = a
+    env.modals.present(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
+    func esc() -> KeyEvent { event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}") }
+    context.miniWindowTabID = b
+    let inB = KeyboardFocusSnapshot(window: .miniWindow(tabID: b), responder: .window)
+    XCTAssertEqual(env.strictMappingState(inB), .popout)
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: inB), .passThrough)
+    context.miniWindowTabID = nil
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: page), .passThrough)
+    XCTAssertTrue(env.modals.isPresented, "Esc elsewhere leaves A's modal")
+    context.miniWindowTabID = a
+    let inA = KeyboardFocusSnapshot(window: .miniWindow(tabID: a), responder: .window)
+    XCTAssertNil(env.strictMappingState(inA))
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: inA), .consume)
+    XCTAssertFalse(env.modals.isPresented)
+
+    context.miniWindowTabID = nil
+    env.modals.present(.help)
+    context.miniWindowTabID = b
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: inB), .passThrough)
+    XCTAssertTrue(env.modals.isPresented, "Esc in a mini-window leaves the main window's Help")
+    context.miniWindowTabID = nil
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: page), .consume)
+    XCTAssertFalse(env.modals.isPresented)
+  }
+
+  /// Esc in a popup's field leaves that field, not one of the page under the popup.
+  func testEscapeInAPopupFieldLeavesThePopupsField() async throws {
+    let popup = UUID()
+    context.popupModalTabID = popup
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: typingInPage), .passThrough)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.unfocus)
+    XCTAssertEqual(context.scripts.last?.tabID, popup)
+  }
+
+  /// A sign-in popup over a mini-window's page takes the popup commands there, like in the main window.
+  func testAPopupInAMiniWindowUsesThePopupMapping() {
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    context.promptingMiniWindowTabID = mini
+    context.popupModalTabID = UUID()
+    let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .window)
+    XCTAssertEqual(env.strictMappingState(snapshot), .popup)
+    XCTAssertEqual(env.guaranteedMappingState(snapshot), .popup)
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: snapshot), .consume)
+    XCTAssertTrue(context.log.contains("handlePopup(close)"))
+    XCTAssertEqual(closedTabs(), 0, "the page stays")
+  }
+
   func testPopupModalUsesPopupMapping() {
     let popup = UUID()
     env.modals.present(.popup(tabID: popup))

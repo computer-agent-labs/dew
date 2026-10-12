@@ -111,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
     }
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
+    commands.resolver.isPopupModal = { [weak app] responder in app?.popupModalBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak app] window in window is MainWindow ? app?.htmlFullscreenTab?.id : nil }
     app.focus.shortcutModeProvider = { [weak env] in env?.currentShortcutMode ?? .preferDew }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in

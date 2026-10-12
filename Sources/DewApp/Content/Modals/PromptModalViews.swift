@@ -2,10 +2,11 @@ import DewCore
 import SwiftUI
 
 /// Renders the UI-track modals presented through `ModalPresenter` (confirmations, page prompts). `.popup` is
-/// rendered by the shell itself (it hosts a live `BrowserHandle`), so it is a no-op here.
+/// rendered by `PopupModalContainer` (it hosts a live `BrowserHandle`), so it is a no-op here.
 struct PromptModalView: View {
   let modal: ModalPresenter.Modal
-  @Environment(AppState.self) private var app
+  /// The main window's or a mini-window's (`AppEffects.modals(for:)`).
+  let presenter: ModalPresenter
 
   var body: some View {
     switch modal {
@@ -28,7 +29,7 @@ struct PromptModalView: View {
     }
   }
 
-  private func dismiss() { app.modals.remove(id: modal.id) }
+  private func dismiss() { presenter.remove(id: modal.id) }
 }
 
 /// Floating action bar above the popup modal: done ·

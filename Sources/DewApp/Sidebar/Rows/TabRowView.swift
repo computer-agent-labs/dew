@@ -346,7 +346,7 @@ struct TabRowView: View {
     guard let workspace else { return }
     if let popup = app.runtime.popupHandle(for: tab) {
       app.actions.goToTab(tab)
-      app.modals.present(.popup(popup, sourceTabID: tab.id))
+      app.effects.presentPopup(popup, for: tab)
       return
     }
     // A page of another workspace than the window's goes to that workspace and page.
