@@ -187,6 +187,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     return "Unnamed workspace"
   }
 
+  /// A new incognito workspace's title and icon (⇧W; "Private" ✋ until 2026-10-12). The icon names the hat
+  /// and glasses in the design-system catalog (`DewSymbol.incognito`), which the icon views draw like an SF Symbol.
+  public nonisolated static let incognitoTitle = "Incognito"
+  public nonisolated static let incognitoIcon = DewSymbol.incognito.rawValue
+
   /// Icon resolution order: image, YC rule, icon, "<first letter>.circle.fill".
   public var workspaceIcon: WorkspaceIcon {
     let letterFallback = title?.lowercased().first.map { "\($0).circle.fill" } ?? ""

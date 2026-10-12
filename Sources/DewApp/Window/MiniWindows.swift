@@ -375,7 +375,7 @@ struct MiniWindowRootView: View {
     .ignoresSafeArea()
     // The chrome, toasts and lists follow the
     // theme like the main window (a dark theme under a light system drew dark text on the dark toast cards).
-    .preferredColorScheme(palette.preferredColorScheme)
+    .preferredColorScheme(palette.resolvedColorScheme)
     .onAppear { app.refreshDisplayedTabs(immediately: true) }
   }
 

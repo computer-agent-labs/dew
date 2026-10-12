@@ -37,7 +37,10 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(newPage[0].layerBehind)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
     XCTAssertNil(store.standardMapping[.nextPageInActive], "⌃⇥ is Traditional-only")
-    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .control)])
+    // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
+    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
+    XCTAssertTrue(store.shortcuts(for: .createPrivateWorkspace)[2].layerBehind)
+    XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("w", .shift))
     XCTAssertEqual(store.shortcuts(for: .makeSubpage), [Shortcut(.rightArrow, .option), Shortcut(">", .shift)])
   }
 
@@ -47,7 +50,8 @@ final class ShortcutStoreTests: XCTestCase {
     let (store, _) = makeStore(settings)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
     XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut(.tab, .control), Shortcut("]", [.command, .shift])])
-    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .control), Shortcut("n", [.command, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
+    XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("w", .shift))
   }
 
   func testClassicTrapsAreAppendedToAppMappingOnly() {

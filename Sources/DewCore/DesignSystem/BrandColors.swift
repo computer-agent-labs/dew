@@ -118,6 +118,11 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   case dewLogoFill = "dew.logo.fill"
   /// Sign-in wordmark (height 26).
   case dewWatermarkFill = "dew.watermark.fill"
+  /// Incognito's hat and glasses: SF Symbols' `hat.widebrim.fill` over `eyeglasses` (bold),
+  /// from their own outlines, in Ultralight, Regular and Black. The
+  /// incognito workspace's tile badge and sidebar title, its top-bar tag, Lazy Search's banner and the command that makes
+  /// one.
+  case incognito = "dew.incognito"
 }
 
 /// Images from the DewCore asset catalog.

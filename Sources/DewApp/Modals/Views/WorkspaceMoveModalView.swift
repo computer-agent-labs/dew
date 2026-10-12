@@ -39,7 +39,8 @@ struct WorkspaceMoveModalView: View {
       guard let env else { return }
       let newWorkspaceID: UUID?
       if searchText.isEmpty, movesPrivatePages {
-        newWorkspaceID = env.context.createWorkspace(title: "Private", icon: "✋", isPrivate: true, switchTo: true)
+        newWorkspaceID = env.context.createWorkspace(title: Workspace.incognitoTitle, icon: Workspace.incognitoIcon, isPrivate: true,
+                                                      switchTo: true)
       } else if searchText.isEmpty {
         return
       } else {

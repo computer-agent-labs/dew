@@ -12,7 +12,8 @@ struct RootView: View {
   var body: some View {
     GeometryReader { proxy in
       let geo = ShellGeometry(input(size: proxy.size))
-      let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic
+      // Not in incognito: Magic takes no colour from the page there.
+      let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
         if app.requiresSignIn {
@@ -81,7 +82,7 @@ struct RootView: View {
         app.refreshDisplayedTabs(immediately: true)
       }
     }
-    .preferredColorScheme(palette.preferredColorScheme)
+    .preferredColorScheme(palette.resolvedColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
@@ -95,6 +96,7 @@ struct RootView: View {
     // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
     if app.showsStandInDesktop { StandInDesktopView() }
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
+    if palette.incognito { IncognitoWindowOutline(cornerRadius: app.layout.windowCornerRadius) }
 
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).
@@ -163,7 +165,8 @@ struct RootView: View {
   }
 }
 
-/// Feeds the palette when one of its inputs changes (the displayed page's colours, the theme, the glass frame).
+/// Feeds the palette when one of its inputs changes (the displayed page's colours, the theme, the glass frame, an incognito
+/// workspace).
 private struct PaletteInputs: ViewModifier {
   let app: AppState
 
@@ -173,6 +176,7 @@ private struct PaletteInputs: ViewModifier {
       .onChange(of: app.paletteIncludesFaviconColor) { _, _ in app.updatePalette() }
       .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
       .onChange(of: app.frameIsGlass) { _, _ in app.updatePalette() }
+      .onChange(of: app.showsIncognito) { _, _ in app.updatePalette() }
   }
 }
 

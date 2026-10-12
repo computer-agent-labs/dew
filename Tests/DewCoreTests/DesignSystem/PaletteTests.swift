@@ -268,6 +268,41 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(Palette.glassFillOpacity(dark: false), 0.65)
   }
 
+  /// Incognito (Ink glass): dark whatever the theme and the Mac's appearance, the ink frame and bands, the brand accents,
+  /// no colour from the page or the wallpaper in Magic, neutral selections and an almost opaque glass; web content isn't
+  /// forced dark. Leaving incognito brings the theme's colours back.
+  func testIncognitoIsInkGlassWhateverTheThemeAndPage() {
+    for setting in ColorSchemeSetting.allCases {
+      for systemIsDark in [false, true] {
+        let palette = Palette(setting: setting, systemIsDark: systemIsDark, incognito: true)
+        palette.apply(page: colourful)
+        palette.apply(wallpaper: WallpaperColors(average: RGBA(hex: "C0392B"), accent: RGBA(hex: "42CA7C")))
+        palette.showsWallpaper = true
+        let name = "\(setting), \(systemIsDark ? "dark" : "light") Mac"
+        XCTAssertEqual(palette.preferredColorScheme, .dark, name)
+        XCTAssertEqual(palette.titleBarColorScheme, .dark, name)
+        assertHex(palette.background.rgba(for: Appearances.light), "121216", tolerance: 0)
+        assertHex(palette.titleBar.rgba(for: Appearances.light), "18181C", tolerance: 0)
+        XCTAssertEqual(palette.accent, .accentMain, name)
+        XCTAssertEqual(palette.accentAlt, .accentSide, name)
+        XCTAssertEqual(palette.webContentColorScheme, setting.webViewColorScheme, "pages keep their own colours: \(name)")
+      }
+    }
+    let palette = Palette(setting: .magic, incognito: true)
+    XCTAssertEqual(palette.frameGlassFillOpacity(dark: true), InkGlass.glassFillOpacity)
+    XCTAssertEqual(palette.frameGlassFillOpacity(dark: false), InkGlass.glassFillOpacity)
+    XCTAssertGreaterThan(InkGlass.glassFillOpacity, Palette.glassFillOpacity(dark: true), "almost opaque: more than a dark window's glass")
+    XCTAssertEqual(palette.neutralSelection?.page, InkGlass.selection)
+    XCTAssertEqual(palette.neutralSelection?.tile, InkGlass.tileSelection)
+
+    palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
+    palette.incognito = false
+    let expected = RGBA(hex: "3B5998")!.roundedToAccent(targetSaturation: palette.colorfulTargetSaturation)!
+    assertHex(palette.accent.rgba(for: Appearances.light), expected.hex)
+    XCTAssertNil(palette.neutralSelection)
+    XCTAssertEqual(palette.frameGlassFillOpacity(dark: true), Palette.glassFillOpacity(dark: true))
+  }
+
   /// The order (`Tab.pageColor`, `updatePageAccentColor`): sampled top → theme colour → background for the page colour;
   /// the background never becomes the accent. The engine used to report the background as the sampled top, which put
   /// it ahead of the theme colour and made it an accent candidate.

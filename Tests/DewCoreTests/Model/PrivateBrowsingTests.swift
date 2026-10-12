@@ -177,6 +177,48 @@ final class PrivateBrowsingTests: XCTestCase {
     _ = keep
   }
 
+  // MARK: Incognito workspaces (⇧W)
+
+  func testANewIncognitoWorkspaceIsCalledIncognitoAndShowsTheHat() {
+    let ws = actions.createPrivateWorkspace()
+    XCTAssertTrue(ws.isPrivate && ws.closesWhenEmpty)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertEqual(ws.title, "Incognito")
+    XCTAssertEqual(ws.icon, "dew.incognito")
+    XCTAssertEqual(SidebarGlyph.resolve(ws.icon ?? ""), .custom(.incognito), "tiles, headers and breadcrumbs draw the symbol")
+    XCTAssertEqual(IconTextKind.classify(ws.icon ?? ""), .custom(.incognito))
+    let summary = WorkspaceSummary(title: ws.displayTitle, icon: ws.icon ?? "", isPrivate: true)
+    XCTAssertEqual(summary.iconSpec, .custom("dew.incognito"), "Lazy Search and the modals draw the symbol")
+    XCTAssertEqual(IconText.titleWithIcon(summary), "Incognito", "the symbol's name is never shown as text")
+    XCTAssertEqual(ws.titleWithIcon(), "Incognito")
+  }
+
+  func testClosingAnIncognitoWorkspacesLastPageRemovesIt() throws {
+    // Only ever a New Page: Quick stays, an incognito workspace goes.
+    let quickPage = actions.openQuick()
+    let quick = try XCTUnwrap(quickPage?.workspace)
+    XCTAssertTrue(quick.isQuick)
+    quickPage.map { actions.removeTab($0, userInitiated: false) }
+    XCTAssertTrue(library.workspaces.contains(quick), "Quick never closes when emptied")
+
+    let quiet = actions.createPrivateWorkspace()
+    let newPage = actions.newPage(openCommandBar: false)
+    XCTAssertTrue(newPage?.workspace === quiet)
+    newPage.map { actions.removeTab($0, userInitiated: false) }
+    XCTAssertFalse(library.workspaces.contains(quiet), "its only New Page closed")
+    XCTAssertFalse(library.currentWorkspace === quiet)
+
+    // Pages visited, the last one marked as done.
+    let visited = actions.createPrivateWorkspace()
+    let first = Fixture.tab("https://one.example", in: visited)
+    let second = Fixture.tab("https://two.example", in: visited)
+    actions.noteNavigation(in: visited)
+    actions.removeTab(first)
+    XCTAssertTrue(library.workspaces.contains(visited), "a page is left")
+    actions.removeTab(second)
+    XCTAssertFalse(library.workspaces.contains(visited), "its last page closed")
+  }
+
   func testArchivingAPrivateWorkspaceDeletesIt() {
     Fixture.tab("https://secret.example", in: incognito)
     actions.archiveWorkspace(incognito)

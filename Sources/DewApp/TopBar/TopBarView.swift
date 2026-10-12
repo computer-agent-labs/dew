@@ -411,7 +411,8 @@ final class HistoryMenuTarget: NSObject {
 /// (2026-09-29); centre: [workspace
 /// breadcrumb when the sidebar floats] + favicon + title (or URL mode); icon buttons
 /// (24 pt, body bold, secondary@50 % → accent@80 %): reload/stop (hover only), PiP (video), copy link; focus
-/// indicator; click → command bar "edit link".
+/// indicator; click → command bar "edit link". An incognito page's pill has the "Incognito" tag at its left, right of
+/// the summarize button or in its place (the mockup's "In the top bar", moved off the title).
 struct TitleBarPill: View {
   let tab: BrowserTab
   /// The side page's pill (side accent, tooltips and shortcuts "in side").
@@ -445,7 +446,9 @@ struct TitleBarPill: View {
   var body: some View {
     ZStack {
       HStack(spacing: 5) {
-        Spacer(minLength: CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth)
+        // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
+        Spacer(minLength: CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth
+                 + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0))
         HStack(spacing: 5) {
           if showsWorkspace, app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
@@ -485,6 +488,11 @@ struct TitleBarPill: View {
             .font(.system(size: 15, weight: .semibold))
             .frame(width: iconWidth, height: 30)
             .help(tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")
+        }
+        if showsIncognitoTag {
+          IncognitoTag()
+            .padding(.leading, IncognitoTag.leading)
+            .frame(height: 30)
         }
         Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
           .onHover { hoveringTitle = $0 ? .center : nil }
@@ -527,6 +535,8 @@ struct TitleBarPill: View {
     .onChange(of: tab.id) { showingSitePreferences = false }
     .accessibilityIdentifier("topbar.titleBar")
   }
+
+  private var showsIncognitoTag: Bool { app.runtime.isPrivate(tab) }
 
   /// On the focused page's pill only (split screen has one per pane).
   private var showFocusIndicator: Bool {
@@ -589,6 +599,38 @@ private struct TitleBarIconButton: View {
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
+  }
+}
+
+/// The "Incognito" tag on an incognito page's title pill (the mockup's `.tag`, Ink glass colours): the hat and glasses
+/// and the word, 21 pt high, r5, fig at 16 % under light fig text.
+struct IncognitoTag: View {
+  /// Its space from the control before it.
+  static let leading: CGFloat = 2
+  static let symbolWidth: CGFloat = 13
+  static let fontSize: CGFloat = 11.5
+  /// Its width: 7 pt on each side, the symbol, 5 pt, the word (the pill keeps the title clear of it).
+  static let width: CGFloat = {
+    let word = ("Incognito" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width
+    return 7 + symbolWidth + 5 + ceil(word) + 7
+  }()
+
+  var body: some View {
+    HStack(spacing: 5) {
+      DewImage.symbol(.incognito)
+        .font(.system(size: 12.5))
+        .frame(width: Self.symbolWidth)
+      Text("Incognito")
+        .font(.system(size: Self.fontSize, weight: .semibold))
+        .lineLimit(1)
+        .fixedSize()
+    }
+    .foregroundStyle(InkGlass.tagText)
+    .padding(.horizontal, 7)
+    .frame(width: Self.width, height: 21)
+    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(InkGlass.tag))
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("topbar.incognitoTag")
   }
 }
 

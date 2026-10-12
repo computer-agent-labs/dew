@@ -130,6 +130,8 @@ enum GlyphClipAudit {
       switch IconTextKind.classify(icon) {
       case .emoji(let emoji):
         Text(emoji).font(style.font)
+      case .custom(let symbol):
+        DewImage.symbol(symbol).font(style.font)
       case .symbol(let symbol):
         if style.fitted {
           Image(systemName: symbol).renderingMode(.template).resizable().aspectRatio(contentMode: .fit).font(style.font)

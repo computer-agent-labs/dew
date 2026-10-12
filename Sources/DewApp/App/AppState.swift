@@ -289,8 +289,13 @@ final class AppState {
     palette.includeFaviconColor = paletteIncludesFaviconColor
     // Only on a change: every sidebar row reads it, and this runs at every page switch.
     if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }
+    if palette.incognito != showsIncognito { palette.incognito = showsIncognito }
     palette.apply(page: displayedPageColors)
   }
+
+  /// The window is in an incognito workspace: its chrome takes the Ink glass look (`Palette.incognito`) until another
+  /// workspace is current.
+  var showsIncognito: Bool { currentWorkspace?.isPrivate == true }
 
   /// The window's frame is Liquid Glass wherever the OS has it (macOS 26+; 2026-10-01: no setting). Not in full
   /// screen, where the glass would only show the black behind a full-screen window.

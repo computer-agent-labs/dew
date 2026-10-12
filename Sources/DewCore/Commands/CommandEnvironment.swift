@@ -383,7 +383,8 @@ public enum IconText {
     if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = "Unnamed workspace" }
     let icon = workspace.icon
     let titleAndIcon: String
-    if !icon.isEmpty, !isSFSymbol(icon) {
+    // Symbols (SF or the catalog's: the incognito hat) aren't text.
+    if !icon.isEmpty, !isSFSymbol(icon), DewSymbol(rawValue: icon) == nil {
       titleAndIcon = titleFirst ? "\(title) \(icon)" : "\(icon) \(title)"
     } else {
       titleAndIcon = title

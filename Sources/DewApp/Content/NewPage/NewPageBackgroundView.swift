@@ -50,6 +50,35 @@ struct NewPageBackgroundView: View {
   }
 }
 
+/// A new page (or an empty workspace) in incognito, "Quiet" (pick, 2026-10-12;
+/// new page B): plain ink with a faint hat and glasses and one line, under Lazy Search, which opens with it (⇧W's
+/// command, New Page). Nothing is loaded for it: no wallpaper, and the palette takes no colours from one.
+struct IncognitoNewPageView: View {
+  static let text = "Nothing here is saved. Websites and your network can still see what you visit."
+
+  var body: some View {
+    ZStack {
+      InkGlass.newPage
+      // The mockup's 200 pt symbol at 7 %, a little above the middle (the 24-point grid's −62 %).
+      DewImage.symbol(.incognito)
+        .font(.system(size: 194))
+        .foregroundStyle(InkGlass.text.opacity(0.07))
+        .offset(y: -24)
+        .accessibilityHidden(true)
+      Text(Self.text)
+        .font(.system(size: 12.5))
+        .foregroundStyle(InkGlass.mutedText)
+        .multilineTextAlignment(.center)
+        .lineSpacing(3)
+        .frame(maxWidth: 380)
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 70)
+    }
+    .clipped()
+    .accessibilityIdentifier("content.incognitoNewPage")
+  }
+}
+
 /// Today's wallpaper for new pages / empty workspaces, decoded off the main actor.
 ///
 /// Memory (an unconditional launch prewarm cost the main process ~510 MB): the display image is

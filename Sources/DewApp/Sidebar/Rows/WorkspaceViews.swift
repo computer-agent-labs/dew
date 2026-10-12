@@ -3,8 +3,9 @@ import DewCore
 import SwiftUI
 
 /// Workspace tile (`WorkspaceRow.swift`): 38×38 r10 continuous tile (selected / drop target →
-/// accentComplement@0.25; else background.highlighted(.low) shown on hover only;
-/// not animated), 24 pt icon (18 pt glyph), unread dot, ⌘ number hint.
+/// accentComplement@0.25, white@0.12 in incognito; else background.highlighted(.low)
+/// shown on hover only; not animated), 24 pt icon (18 pt glyph), unread dot, ⌘
+/// number hint. An incognito workspace's tile shows only its hat and glasses (pick, 2026-10-12).
 struct WorkspaceTileView: View {
   let workspace: Workspace
   let isSelected: Bool
@@ -20,7 +21,7 @@ struct WorkspaceTileView: View {
 
   private var backgroundColor: Color {
     if isSelected || isDropTarget || isDragPlaceholder {
-      return palette.accentComplement.opacity(0.25)
+      return palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
     }
     return palette.frameHighlight
   }
@@ -38,9 +39,7 @@ struct WorkspaceTileView: View {
             .frame(width: 38, height: 38)
             .shadow(color: workspace.showBadge ? palette.accent.opacity(0.5) : .clear, radius: 4)
           ZStack(alignment: .bottomTrailing) {
-            SidebarIconView(icon: icon,
-                            color: nil,
-                            font: .system(size: 18).weight(.medium),
+            SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
                             size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
               .frame(width: 38, height: 38)
               .animationWrapper(.slowSmooth, value: hovered || isSelected)

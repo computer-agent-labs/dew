@@ -124,7 +124,10 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
     self.closesWhenEmpty = closesWhenEmpty; self.archivedAt = archivedAt; self.tabCount = tabCount; self.lastAccessed = lastAccessed
   }
 
-  public var iconSpec: IconSpec { iconURL.map { .image($0, fallback: "circle.dashed") } ?? .symbol(icon) }
+  public var iconSpec: IconSpec {
+    if let iconURL { return .image(iconURL, fallback: "circle.dashed") }
+    return DewSymbol(rawValue: icon).map { .custom($0.rawValue) } ?? .symbol(icon)
+  }
 }
 
 /// A history item (one per URL) with its accumulated visit score.

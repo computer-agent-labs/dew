@@ -822,10 +822,10 @@ public final class BrowserActions {
     createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
   }
 
-  /// ⌃W: "Private" ✋ (incognito + auto-closing).
+  /// ⇧W / ⌃W: "Incognito" with the hat and glasses (private + auto-closing).
   @discardableResult
   public func createPrivateWorkspace(goTo: Bool = true) -> Workspace {
-    createWorkspace(title: "Private", icon: "✋", isPrivate: true, goTo: goTo)
+    createWorkspace(title: Workspace.incognitoTitle, icon: Workspace.incognitoIcon, isPrivate: true, goTo: goTo)
   }
 
   /// Rename / icon / settings; a user edit keeps an incognito workspace that closes when emptied. A profile change (Separate Profiles /

@@ -142,13 +142,16 @@ public extension IconSpec {
   }
 }
 
-/// Old `IconView` rules for a string icon.
+/// Old `IconView` rules for a string icon, plus the design-system catalog's custom symbols by name (`DewSymbol`: the
+/// incognito workspace's icon).
 public enum IconTextKind: Equatable {
   case emoji(String)
   case symbol(String)
+  case custom(DewSymbol)
 
   public static func classify(_ icon: String) -> IconTextKind {
     if isSingleEmoji(icon) { return .emoji(icon) }
+    if let custom = DewSymbol(rawValue: icon) { return .custom(custom) }
     if icon.count == 1, let c = icon.first, c.isLetter || c.isNumber { return .symbol("\(icon.lowercased()).circle.fill") }
     if IconText.isSFSymbol(icon) { return .symbol(icon) }
     return .symbol("circle.dashed")
@@ -243,6 +246,12 @@ public struct IconGlyph: View {
       Text(emoji)
         .font(font)
         .frame(width: size, height: height)
+    case .custom(let symbol):
+      // Like `.custom`: the symbol at the font's size, never scaled to the box.
+      DewImage.symbol(symbol)
+        .font(font ?? .system(size: 30))
+        .foregroundColor(color)
+        .frame(width: size, height: height, alignment: .center)
     case .symbol(let symbol):
       if templateRendering {
         Image(systemName: symbol)

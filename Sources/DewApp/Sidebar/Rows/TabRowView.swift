@@ -47,7 +47,8 @@ struct TabRowView: View {
 
   private func tabColor(opaqueAccent: Bool) -> Color {
     let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
-    let colored = base.opacity(opaqueAccent ? 1 : 0.25)
+    // Incognito's pill is neutral white (Ink glass); the sub-page indicator keeps the accent.
+    let colored = opaqueAccent ? base : palette.neutralSelection?.page ?? base.opacity(0.25)
     let grey = palette.frameHighlight
     switch pill.fill {
     case .tint: return colored

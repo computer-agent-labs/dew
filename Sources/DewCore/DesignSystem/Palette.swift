@@ -189,6 +189,13 @@ public final class Palette {
   /// stoplights row) leave it clear (`frameFill`) and highlight with a translucent chip (`frameHighlight`).
   public var glassFrame = false
 
+  /// An incognito workspace is current (`AppState.updatePalette`): the chrome takes the Ink glass look (`InkGlass`, the
+  /// pick, 2026-10-12), dark whatever the theme and the Mac's appearance are, and Magic takes no colour from the
+  /// page or the wallpaper meanwhile. Only Dew's chrome: web content keeps its own colours (`webContentColorScheme`).
+  public var incognito: Bool {
+    didSet { if oldValue != incognito { recompute() } }
+  }
+
   // MARK: Outputs on the frame
 
   /// How much of `background` fills the glass frame (and a mini-window's glass) in a dark or light window: 85 % dark,
@@ -196,6 +203,10 @@ public final class Palette {
   /// in (the theme's, Magic's from the page, or the system's, live). The rest is the desktop through the glass, frosted
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
   public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
+
+  /// How much of `background` fills the frame's glass here: almost opaque in incognito (`InkGlass.glassFillOpacity`),
+  /// else by appearance (`glassFillOpacity(dark:)`).
+  public func frameGlassFillOpacity(dark: Bool) -> Double { incognito ? InkGlass.glassFillOpacity : Self.glassFillOpacity(dark: dark) }
 
   /// Fill for views drawn on the frame or the floating sidebar's panel that hide what's under them (the tab list's
   /// section headers): the frame colour, or nothing on glass (the glass is under them).
@@ -208,6 +219,10 @@ public final class Palette {
   /// least the `highlighted(.low)` step. A white chip on light glass (it was 50 %) was invisible over a
   /// near-white frame.
   public var frameHighlight: Color { glassFrame ? Self.glassHighlight : background.highlighted(.low) }
+
+  /// The selected page's pill and the selected workspace tile, on the frame: their accent tint, or in incognito the
+  /// neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`; nil = the caller's accent tint).
+  public var neutralSelection: (page: Color, tile: Color)? { incognito ? (InkGlass.selection, InkGlass.tileSelection) : nil }
 
   private static let glassHighlight = Color.dynamic(light: Color.black.opacity(0.08), dark: Color.white.opacity(0.1))
 
@@ -230,6 +245,12 @@ public final class Palette {
   /// Title-bar appearance; nil = follow the system.
   public private(set) var titleBarColorScheme: ColorScheme?
 
+  /// `preferredColorScheme`, with "follow the system" spelled out (the system's appearance, `systemIsDark`): what a
+  /// window's SwiftUI root asks for. SwiftUI keeps the last scheme it was given when asked for nil, so a window that had
+  /// been dark (the Dark theme, a dark page in Magic, an incognito workspace) stayed dark on a light Mac after going
+  /// back to following the system.
+  public var resolvedColorScheme: ColorScheme { preferredColorScheme ?? (systemIsDark ? .dark : .light) }
+
   /// Appearance forced on web content (nil = follow system; magic never forces it).
   public var webContentColorScheme: ColorScheme? { setting.webViewColorScheme }
 
@@ -247,11 +268,13 @@ public final class Palette {
   /// The colourful target saturation, fixed at creation.
   @ObservationIgnored public let colorfulTargetSaturation: Double
 
-  public init(setting: ColorSchemeSetting = .magic, systemIsDark: Bool = false, includeFaviconColor: Bool = false, showsWallpaper: Bool = false) {
+  public init(setting: ColorSchemeSetting = .magic, systemIsDark: Bool = false, includeFaviconColor: Bool = false, showsWallpaper: Bool = false,
+              incognito: Bool = false) {
     self.setting = setting
     self.systemIsDark = systemIsDark
     self.includeFaviconColor = includeFaviconColor
     self.showsWallpaper = showsWallpaper
+    self.incognito = incognito
     self.colorfulTargetSaturation = ColorMath.colorfulTargetSaturation(systemIsDark: systemIsDark)
     recompute()
   }
@@ -311,6 +334,7 @@ public final class Palette {
   // MARK: Derivation
 
   private struct Inputs: Equatable {
+    var incognito: Bool
     var setting: ColorSchemeSetting
     var systemIsDark: Bool
     var pageColor: PageColor?
@@ -341,11 +365,25 @@ public final class Palette {
     }
     let accentSource = pageAccent ?? activeWallpaper?.accent
 
-    // Non-magic outputs don't depend on the page, so page changes don't republish them.
-    let isMagic = setting == .magic
-    let inputs = Inputs(setting: setting, systemIsDark: isMagic && systemIsDark, pageColor: isMagic ? effectivePageColor : nil, titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil)
+    // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
+    let isMagic = setting == .magic && !incognito
+    let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: isMagic && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
+                        titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil)
     guard inputs != lastInputs else { return }
     lastInputs = inputs
+
+    guard !incognito else {
+      // Ink glass: the frame and the toolbar bands ink, the brand accents (their dark shades), always dark.
+      background = InkGlass.frame
+      titleBar = InkGlass.band
+      accent = .accentMain
+      accentAlt = .accentSide
+      accentComplement = .accentComplement
+      accentHereModifier = Swatch.pink
+      preferredColorScheme = .dark
+      titleBarColorScheme = .dark
+      return
+    }
 
     guard setting == .magic else {
       background = .staticBackground
@@ -441,4 +479,31 @@ public final class Palette {
       return .dynamic { ColorMath.isDark($0) ? darkColor : lightColor }
     }
   }
+}
+
+/// Incognito's look, "Ink glass" (pick, 2026-10-12: look C, its `ink` theme):
+/// the Liquid Glass frame kept but almost opaque ink, with a thin fig line around the whole window; neutral white
+/// selections; the toolbar bands ink too. Dark whatever the theme and the Mac's appearance are (`Palette.incognito`).
+public enum InkGlass {
+  /// The frame (`#121216`); on glass it fills `glassFillOpacity` of it.
+  public static let frame = Color(hexLiteral: "121216")
+  /// How much of `frame` fills the glass: almost opaque (dark windows' glass is 85 %), a little of the desktop shows.
+  public static let glassFillOpacity = 0.94
+  /// The cards' toolbar bands, under the URL row (`#18181c`).
+  public static let band = Color(hexLiteral: "18181c")
+  /// A new incognito page (`#141417`).
+  public static let newPage = Color(hexLiteral: "141417")
+  /// The selected page's pill (white 9 %) and the selected workspace tile (white 12 %).
+  public static let selection = Color.white.opacity(0.09)
+  public static let tileSelection = Color.white.opacity(0.12)
+  /// The line around the window: fig's dark shade (`#c1b4ff`) at 85 %, 2 pt.
+  public static let outline = Color(hexLiteral: "c1b4ff").opacity(0.85)
+  public static let outlineWidth: CGFloat = 2
+  /// The top bar's "Incognito" tag: fig at 16 % under `#d9d1ff`.
+  public static let tag = Color(hexLiteral: "c1b4ff").opacity(0.16)
+  public static let tagText = Color(hexLiteral: "d9d1ff")
+  /// Secondary text on ink (`#96969d`).
+  public static let mutedText = Color(hexLiteral: "96969d")
+  /// Text on ink (`#ececee`).
+  public static let text = Color(hexLiteral: "ececee")
 }

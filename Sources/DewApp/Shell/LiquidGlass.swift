@@ -34,7 +34,7 @@ struct FrameBackground: View {
   var body: some View {
     if palette.glassFrame {
       ZStack {
-        palette.background.opacity(focusGlass ? 0 : Palette.glassFillOpacity(dark: colorScheme == .dark))
+        palette.background.opacity(focusGlass ? 0 : palette.frameGlassFillOpacity(dark: colorScheme == .dark))
         palette.accent.opacity(focusGlass ? 0.35 : 0)
       }
       .animationWrapper(.slowSmooth, value: focusGlass)
@@ -63,11 +63,26 @@ struct FrameBackground: View {
 struct FrameGlass<S: Shape>: View {
   let fill: Color
   let shape: S
+  /// Another fill than the appearance's (the incognito frame's, `Palette.frameGlassFillOpacity`).
+  var fillOpacity: Double?
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    shape.fill(fill.opacity(Palette.glassFillOpacity(dark: colorScheme == .dark)))
+    shape.fill(fill.opacity(fillOpacity ?? Palette.glassFillOpacity(dark: colorScheme == .dark)))
       .liquidGlass(in: shape)
+  }
+}
+
+/// Incognito's thin fig line around the whole window (Ink glass, `InkGlass.outline`): the window's edge says incognito,
+/// even in a cropped screenshot. On the frame, under the cards (which keep off the edge), like the mockup's inset line.
+struct IncognitoWindowOutline: View {
+  let cornerRadius: CGFloat
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
+      .strokeBorder(InkGlass.outline, lineWidth: InkGlass.outlineWidth)
+      .allowsHitTesting(false)
+      .accessibilityIdentifier("shell.incognitoOutline")
   }
 }
 
@@ -82,7 +97,7 @@ struct FloatingSidebarBackground: View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
     ZStack {
       if palette.glassFrame {
-        FrameGlass(fill: palette.background, shape: shape)
+        FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
       } else {
         shape.fill(palette.background)
       }

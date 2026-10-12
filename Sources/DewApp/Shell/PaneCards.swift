@@ -143,7 +143,8 @@ struct SidePaneCard: View {
 }
 
 /// The toolbar band's look for a card (unified top bar): the page's own top colour, or the gradient along its top edge,
-/// so the URL row and the page read as one piece, and the appearance the top bar's controls take on it.
+/// so the URL row and the page read as one piece, and the appearance the top bar's controls take on it. In incognito the
+/// ink band (`InkGlass.band`): the band is Dew's chrome, which goes dark there, while the page keeps its colours.
 struct PaneToolbarTint: Equatable {
   var color: Color
   /// Left to right across the band, instead of `color` (a page whose top is a smooth ramp, e.g. Slack's header).
@@ -157,6 +158,10 @@ struct PaneToolbarTint: Equatable {
   /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
   /// they're drawn on; New Page: the title-bar colour (the wallpaper's in Magic).
   @MainActor init(tab: BrowserTab?, palette: Palette) {
+    if palette.incognito {
+      self.init(color: palette.titleBar, colorScheme: .dark)
+      return
+    }
     if let live = tab?.liveState, tab?.isNewPage == false {
       if live.miniWindowID != nil || live.loadState.error != nil {
         self = .frame(palette)
@@ -412,6 +417,10 @@ struct PaneContent: View {
           }
         }
       }
+    } else if palette.incognito {
+      IncognitoNewPageView()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, topInset)
     } else {
       NewPageBackgroundView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)

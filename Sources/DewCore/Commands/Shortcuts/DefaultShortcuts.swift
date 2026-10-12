@@ -87,7 +87,8 @@ public struct ClassicShortcut: Equatable, Sendable {
 public enum DefaultShortcuts {
   public static let classic: [ClassicShortcut] = [
     .init(shortcut: Shortcut("n", .command), command: .createWorkspace, mappedCommand: nil, prompt: "New window?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Private browsing?", availableInModernMapping: false),
+    // ⇧⌘N: a new incognito workspace in both mappings (2026-10-12; it was Traditional only).
+    .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Incognito?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", .command), command: .newPage, mappedCommand: nil, prompt: "New page?", availableInModernMapping: true),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, mappedCommand: nil, prompt: "Done with this page?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", [.command, .shift]), command: .undoLastAction, mappedCommand: nil, prompt: "Reopen last closed page?", availableInModernMapping: false),
@@ -196,6 +197,8 @@ public enum DefaultShortcuts {
       (.createWorkspace, Shortcut("w")),
       (.goToQuick, Shortcut("q")),
       (.editWorkspaceTitle, Shortcut("w", .option)),
+      // ⇧W makes an incognito workspace (2026-10-12): it is the shortcut shown. ⌃W still works.
+      (.createPrivateWorkspace, Shortcut("w", .shift)),
       (.createPrivateWorkspace, Shortcut("w", .control)),
       (.previousWorkspace, Shortcut(.upArrow, .command)),
       (.nextWorkspace, Shortcut(.downArrow, .command)),
