@@ -20,10 +20,14 @@ public final class CommandImageCache {
     @ObservationIgnored fileprivate var failed = false
     @ObservationIgnored fileprivate var wantsAccent = false
     @ObservationIgnored fileprivate var extracting = false
+    /// An offline lookup ran (and found nothing): not repeated at every redraw; an online request still loads.
+    @ObservationIgnored fileprivate var triedOffline = false
   }
 
   private var entries: [URL: Entry] = [:]
   public var loader: ((URL) async -> NSImage?)?
+  /// Offline lookups (`image(for:offline:)`): the icons already on this Mac, never the network.
+  public var offlineLoader: ((URL) async -> NSImage?)?
   /// Allow direct network loads (favicons from Google's s2 service); disabled for snapshots/tests.
   public var allowsNetwork = true
 
@@ -37,15 +41,16 @@ public final class CommandImageCache {
   }
 
   /// The loaded image (starts loading it otherwise). `wantsAccent`: also extract its accent (Magic highlight colour)
-  /// as soon as it is available.
-  public func image(for url: URL, wantsAccent: Bool = false) -> NSImage? {
+  /// as soon as it is available. `offline` (Lazy Search in private browsing, `\.commandImagesOffline`): only an image
+  /// already loaded or on this Mac (`offlineLoader`), so nothing typed or listed there reaches a server.
+  public func image(for url: URL, wantsAccent: Bool = false, offline: Bool = false) -> NSImage? {
     let entry = entry(url)
     if wantsAccent && !entry.wantsAccent {
       entry.wantsAccent = true
       if let image = entry.image, entry.accent == nil { extractAccent(of: image, into: entry) }
     }
     if let image = entry.image { return image }
-    load(url, into: entry)
+    if offline { loadOffline(url, into: entry) } else { load(url, into: entry) }
     return nil
   }
 
@@ -57,12 +62,12 @@ public final class CommandImageCache {
   }
 
   /// Accent key colour of a loaded image, used by the Magic colour scheme. `nil`
-  /// until the image is loaded and its accent extracted (off the main actor).
-  public func accentColor(for url: URL) -> Color? {
+  /// until the image is loaded and its accent extracted (off the main actor). `offline`: as in `image(for:offline:)`.
+  public func accentColor(for url: URL, offline: Bool = false) -> Color? {
     let entry = entry(url)
     if !entry.wantsAccent { entry.wantsAccent = true }
     guard let image = entry.image else {
-      load(url, into: entry)
+      if offline { loadOffline(url, into: entry) } else { load(url, into: entry) }
       return nil
     }
     if let accent = entry.accent { return accent }
@@ -110,13 +115,32 @@ public final class CommandImageCache {
       }
       entry.loading = false
       guard let image else { entry.failed = true; return }
-      // Publish the image together with its accent when a highlight colour needs it.
-      if entry.wantsAccent, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-        let accent = await Self.accent(of: cgImage)
-        if entry.image == nil { entry.accent = .some(accent.map { Color(rgba: $0) }) }
-      }
-      if entry.image == nil { entry.image = image }
+      await Self.publish(image, into: entry)
     }
+  }
+
+  /// One lookup on this Mac: a file, else `offlineLoader` (the favicon cache's memory and disk). Nothing is marked failed,
+  /// so the same icon still loads where the network is allowed.
+  private func loadOffline(_ url: URL, into entry: Entry) {
+    guard !entry.loading, !entry.failed, !entry.triedOffline else { return }
+    entry.triedOffline = true
+    entry.loading = true
+    Task { @MainActor [weak self] in
+      var image = url.isFileURL ? NSImage(contentsOf: url) : nil
+      if image == nil { image = await self?.offlineLoader?(url) }
+      entry.loading = false
+      guard let image else { return }
+      await Self.publish(image, into: entry)
+    }
+  }
+
+  /// Publishes a loaded image together with its accent when a highlight colour needs it.
+  private static func publish(_ image: NSImage, into entry: Entry) async {
+    if entry.wantsAccent, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+      let accent = await Self.accent(of: cgImage)
+      if entry.image == nil { entry.accent = .some(accent.map { Color(rgba: $0) }) }
+    }
+    if entry.image == nil { entry.image = image }
   }
 }
 
@@ -124,10 +148,20 @@ private struct CommandImageCacheKey: EnvironmentKey {
   static let defaultValue: CommandImageCache? = nil
 }
 
+private struct CommandImagesOfflineKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 public extension EnvironmentValues {
   var commandImageCache: CommandImageCache? {
     get { self[CommandImageCacheKey.self] }
     set { self[CommandImageCacheKey.self] = newValue }
+  }
+
+  /// Icons below come only from this Mac (`CommandImageCache.image(for:offline:)`): Lazy Search in private browsing.
+  var commandImagesOffline: Bool {
+    get { self[CommandImagesOfflineKey.self] }
+    set { self[CommandImagesOfflineKey.self] = newValue }
   }
 }
 
@@ -173,6 +207,7 @@ public enum IconTextKind: Equatable {
 /// avatars). An image icon's fallback glyph (not loaded yet, or no image) is drawn like any glyph, never masked.
 public struct IconGlyph: View {
   @Environment(\.commandImageCache) private var cache
+  @Environment(\.commandImagesOffline) private var offline
   public let icon: IconSpec
   public var color: Color?
   public var font: Font?
@@ -277,7 +312,7 @@ public struct IconGlyph: View {
   }
 
   @ViewBuilder private func remote(_ url: URL?, fallback: String) -> some View {
-    if let url, let image = cache?.image(for: url, wantsAccent: wantsAccent) {
+    if let url, let image = cache?.image(for: url, wantsAccent: wantsAccent, offline: offline) {
       Image(nsImage: image)
         .resizable()
         .aspectRatio(contentMode: .fill)

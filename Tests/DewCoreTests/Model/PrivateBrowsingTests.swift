@@ -1,9 +1,11 @@
+import AppKit
 import GRDB
 import XCTest
 @testable import DewCore
 
 /// Nothing of a private workspace is tracked: no history, no Lazy Search suggestions. Private
-/// workspaces are never saved, synced or offered outside private workspaces, and their pages don't cross into normal ones.
+/// (incognito) workspaces are never synced or offered outside private workspaces, and their pages don't cross into normal
+/// ones. They are kept on this Mac with only what reopens their pages (2026-10-12).
 @MainActor
 final class PrivateBrowsingTests: XCTestCase {
   var library: BrowserLibrary!
@@ -25,80 +27,122 @@ final class PrivateBrowsingTests: XCTestCase {
     try db.writer.read { try String.fetchAll($0, sql: sql) }
   }
 
-  // MARK: Session store
+  // MARK: Session store (kept, with only what reopens them: 2026-10-12)
 
-  func testPrivateWorkspacesAndTheirPagesAreNeverWritten() async throws {
+  private func row(_ column: String, of tab: BrowserTab, in db: AppDatabase) throws -> DatabaseValue {
+    try db.writer.read { try DatabaseValue.fetchOne($0, sql: "SELECT \(column) FROM tab WHERE id = ?", arguments: [tab.id.uuidString]) } ?? .null
+  }
+
+  func testIncognitoWorkspacesAreKeptWithOnlyWhatReopensTheirPages() async throws {
     let db = try AppDatabase.inMemory()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    let kept = Fixture.tab("https://kept.example", in: normal)
-    Fixture.tab("https://secret.example", in: incognito)
-    library.changeLog.touch(normal)
+    let other = Fixture.workspace("Work", in: library)
+    incognito.icon = "🦦"
+    incognito.closesWhenEmpty = true
+    incognito.showBadge = true
+    let first = Fixture.tab("https://secret.example/a", title: "Secret A", in: incognito)
+    let child = Fixture.tab("https://secret.example/b", title: "Secret B", in: incognito, parent: first)
+    let side = Fixture.tab("https://secret.example/side", title: "Side", in: incognito)
+    side.displayInSideView = true
+    for tab in [first, child, side] {
+      tab.faviconURL = URL(string: "https://secret.example/favicon.ico")
+      tab.lastAccessed = Date()
+      tab.locked = true
+      tab.lockedURL = tab.url
+    }
+    child.overriddenTitle = "Named"
+    incognito.primaryTab = child
     library.changeLog.touch(incognito)
+    for tab in [first, child, side] { library.changeLog.touch(tab) }
     await store.waitForWrites()
-    XCTAssertEqual(try ids("SELECT id FROM workspace", in: db), [normal.id.uuidString])
-    XCTAssertEqual(try ids("SELECT id FROM tab", in: db), [kept.id.uuidString])
-    XCTAssertEqual(try ids("SELECT url FROM tab", in: db), ["https://kept.example"])
+
+    // On disk: the address, title and place of each page; nothing else.
+    XCTAssertEqual(try row("url", of: child, in: db), "https://secret.example/b".databaseValue)
+    XCTAssertEqual(try row("title", of: child, in: db), "Secret B".databaseValue)
+    XCTAssertEqual(try row("overriddenTitle", of: child, in: db), "Named".databaseValue)
+    XCTAssertEqual(try row("parentId", of: child, in: db), first.id.uuidString.databaseValue)
+    for column in ["faviconURL", "lockedURL", "lastAccessed", "dewAgentReport"] {
+      XCTAssertEqual(try row(column, of: child, in: db), .null, column)
+    }
+    XCTAssertEqual(try row("locked", of: child, in: db), false.databaseValue)
+    XCTAssertEqual(try row("createdAt", of: child, in: db), SessionStore.undated.databaseValue, "no times")
+    let incognitoID = incognito.id.uuidString
+    let badge = try await db.writer.read { try Bool.fetchOne($0, sql: "SELECT showBadge FROM workspace WHERE id = ?", arguments: [incognitoID]) }
+    XCTAssertEqual(badge, false)
+
+    // Back in place after a relaunch, still incognito, with its pages.
+    let restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.workspaces.map(\.id), [normal.id, incognito.id, other.id], "in the same place in the rail")
+    let ws = try XCTUnwrap(restored.workspace(withID: incognito.id))
+    XCTAssertTrue(ws.isPrivate && ws.closesWhenEmpty)
+    XCTAssertEqual(ws.title, "Private")
+    XCTAssertEqual(ws.icon, "🦦")
+    XCTAssertEqual(ws.tabs.map(\.id), [first.id, child.id, side.id])
+    XCTAssertEqual(ws.tabs.map(\.url?.absoluteString), ["https://secret.example/a", "https://secret.example/b", "https://secret.example/side"])
+    XCTAssertEqual(ws.tabs[1].parent?.id, first.id)
+    XCTAssertEqual(ws.tabs[1].userFacingTitle, "Named")
+    XCTAssertTrue(ws.tabs[2].displayInSideView)
+    XCTAssertEqual(ws.primaryTab?.id, child.id)
+    XCTAssertTrue(ws.tabs.allSatisfy { $0.isPrivatePage && !$0.locked && $0.faviconURL == nil && $0.lastAccessed == nil })
   }
 
-  func testTurningPrivateDeletesTheRowsAndTurningNormalWritesThemAgain() async throws {
+  func testTurningPrivateKeepsTheRowsWithOnlyWhatReopensThemAndTurningNormalSavesAllAgain() async throws {
     let db = try AppDatabase.inMemory()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
     let page = Fixture.tab("https://page.example", in: normal)
+    page.faviconURL = URL(string: "https://page.example/icon.png")
+    library.changeLog.touch(page)
     await store.waitForWrites()
-    XCTAssertEqual(try ids("SELECT id FROM tab", in: db), [page.id.uuidString])
+    XCTAssertEqual(try row("faviconURL", of: page, in: db), "https://page.example/icon.png".databaseValue)
 
     actions.editWorkspace(normal, isPrivate: true)
     page.title = "Typed while private"
     await store.waitForWrites()
-    XCTAssertTrue(try ids("SELECT id FROM workspace", in: db).isEmpty)
-    XCTAssertTrue(try ids("SELECT id FROM tab", in: db).isEmpty)
+    XCTAssertEqual(try ids("SELECT id FROM tab", in: db), [page.id.uuidString], "kept")
+    XCTAssertEqual(try row("faviconURL", of: page, in: db), .null, "only what reopens it")
+    XCTAssertEqual(try row("title", of: page, in: db), "Typed while private".databaseValue)
 
     actions.editWorkspace(normal, isPrivate: false)
     await store.waitForWrites()
-    XCTAssertEqual(try ids("SELECT id FROM workspace", in: db), [normal.id.uuidString])
-    XCTAssertEqual(try ids("SELECT id FROM tab", in: db), [page.id.uuidString], "a normal workspace again: saved from then on")
+    XCTAssertEqual(try row("faviconURL", of: page, in: db), "https://page.example/icon.png".databaseValue, "a normal workspace again")
   }
 
-  func testRenamingAPrivateWorkspaceWritesNothing() async throws {
+  func testARenamedIncognitoWorkspaceStaysIncognitoAndIsKept() async throws {
     let db = try AppDatabase.inMemory()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    let ephemeral = actions.createPrivateWorkspace()
-    await store.waitForWrites()
-    actions.editWorkspace(ephemeral, title: "Renamed")   // user edit: no longer auto-closing
-    XCTAssertFalse(ephemeral.closesWhenEmpty)
+    let ws = actions.createPrivateWorkspace()
+    Fixture.tab("https://secret.example", in: ws)
+    actions.editWorkspace(ws, title: "Renamed", icon: "🐙")   // user edit: it stops closing when emptied
+    XCTAssertTrue(ws.isPrivate)
+    XCTAssertFalse(ws.closesWhenEmpty)
     store.flushSynchronously()
-    XCTAssertFalse(try ids("SELECT id FROM workspace", in: db).contains(ephemeral.id.uuidString))
+    let restored = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id))
+    XCTAssertTrue(restored.isPrivate)
+    XCTAssertEqual(restored.title, "Renamed")
+    XCTAssertEqual(restored.icon, "🐙")
   }
 
-  func testTheStoredCurrentWorkspaceIsNeverAPrivateOne() async throws {
+  func testTheAppReopensInTheIncognitoWorkspaceItWasIn() async throws {
     let db = try AppDatabase.inMemory()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    func stored() -> String? { store.readAppState(AppStateKey.currentWorkspaceId) }
-    library.changeLog.touchLibrary()
-    await store.waitForWrites()
-    XCTAssertEqual(stored(), normal.id.uuidString)
-    library.currentWorkspace = incognito
-    await store.waitForWrites()
-    XCTAssertEqual(stored(), normal.id.uuidString, "the last normal workspace stays")
-    let other = Fixture.workspace("Other", in: library)
-    library.currentWorkspace = other
-    store.flushSynchronously()
-    XCTAssertEqual(stored(), other.id.uuidString)
+    Fixture.tab("https://secret.example", in: incognito)
     library.currentWorkspace = incognito
     store.flushSynchronously()
-    XCTAssertEqual(try SessionStore.loadLibrary(from: db).currentWorkspace?.id, other.id)
+    XCTAssertEqual(store.readAppState(AppStateKey.currentWorkspaceId), incognito.id.uuidString)
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).currentWorkspace?.id, incognito.id)
   }
 
-  func testPrivateRowsFoundAtLaunchAreDiscarded() throws {
+  func testOldPrivateWorkspacesFoundAtLaunchAreKept() throws {
+    // From SigmaOS, or made with the Incognito switch before 2026-10-12 (when they were discarded at launch).
     let db = try AppDatabase.inMemory()
     let secret = UUID(), home = UUID(), secretTab = UUID(), homeTab = UUID()
     try db.writer.write { db in
-      for (id, title, isPrivate) in [(home, "Home", false), (secret, "Private", true)] {
-        try WorkspaceRecord(id: id.uuidString, sortKey: 0, title: title, icon: nil, iconURL: nil, isPrivate: isPrivate, separateCookies: false,
+      for (id, title, isPrivate, sortKey) in [(home, "Home", false, 0.0), (secret, "Private", true, 1.0)] {
+        try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: nil, iconURL: nil, isPrivate: isPrivate, separateCookies: false,
                             autoClosing: false, archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil,
                             primaryTabId: nil, secondaryTabId: nil, createdAt: Date()).insert(db)
       }
@@ -111,11 +155,41 @@ final class PrivateBrowsingTests: XCTestCase {
       try AppStateRecord(key: AppStateKey.currentWorkspaceId, value: secret.uuidString).upsert(db)
     }
     let restored = try SessionStore.loadLibrary(from: db)
-    XCTAssertEqual(restored.workspaces.map(\.id), [home])
-    XCTAssertEqual(restored.currentWorkspace?.id, home)
-    XCTAssertEqual(try ids("SELECT id FROM workspace", in: db), [home.uuidString])
-    XCTAssertEqual(try ids("SELECT url FROM tab", in: db), ["https://home.example"])
-    XCTAssertNil(try db.writer.read { try AppStateRecord.fetchOne($0, key: AppStateKey.currentWorkspaceId) })
+    XCTAssertEqual(restored.workspaces.map(\.id), [home, secret])
+    XCTAssertEqual(restored.workspace(withID: secret)?.isPrivate, true)
+    XCTAssertEqual(restored.workspace(withID: secret)?.tabs.map(\.url?.absoluteString), ["https://secret.example"])
+    XCTAssertEqual(restored.currentWorkspace?.id, secret)
+    XCTAssertEqual(Set(try ids("SELECT id FROM workspace", in: db)), [home.uuidString, secret.uuidString], "loading writes nothing")
+  }
+
+  func testARestoredIncognitoWorkspaceStaysPrivateEverywhere() async throws {
+    let db = try AppDatabase.inMemory()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    Fixture.tab("https://page.example", in: normal)
+    let secret = Fixture.tab("https://secret.example/", in: incognito)
+    library.changeLog.touch(incognito)
+    library.changeLog.touch(secret)
+    await store.waitForWrites()
+
+    let restored = try SessionStore.loadLibrary(from: db)
+    let page = try XCTUnwrap(restored.tab(withID: secret.id))
+    XCTAssertTrue(page.isPrivatePage)
+    // Not movable into a normal workspace.
+    let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
+                                         effects: RecordingEffects())
+    XCTAssertFalse(restoredActions.canMove(page, to: try XCTUnwrap(restored.workspace(withID: normal.id))))
+
+    // Its page loads off the record and adds no history.
+    let historyDB = try AppDatabase.inMemory()
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: restored, actions: restoredActions,
+                             preferences: restoredActions.preferences, history: HistoryStore(database: historyDB))
+    let browser = try XCTUnwrap(runtime.ensureBrowser(for: page))
+    XCTAssertEqual(browser.profile, .incognito(id: page.id.uuidString))
+    XCTAssertTrue(runtime.isPrivate(page))
+    try await Task.sleep(for: .milliseconds(100))
+    let count = try await HistoryStore(database: historyDB).itemCount()
+    XCTAssertEqual(count, 0)
   }
 
   func testTheAppDatabaseOverwritesDeletedRows() throws {
@@ -179,12 +253,34 @@ final class PrivateBrowsingTests: XCTestCase {
 
   // MARK: Incognito workspaces (⇧W)
 
-  func testANewIncognitoWorkspaceIsCalledIncognitoAndShowsTheHat() {
+  func testANewIncognitoWorkspaceGetsARandomNameAndEmojiNoWorkspaceHas() {
+    let names = Dictionary(RandomWorkspaceNames.all.map { ($0.title, $0.icon) }, uniquingKeysWith: { first, _ in first })
+    // Every pair but one taken: that one is picked, whatever the dice say.
+    let free = RandomWorkspaceNames.all.first { pair in RandomWorkspaceNames.all.filter { $0.icon == pair.icon }.count == 1 }!
+    for (title, icon) in RandomWorkspaceNames.all where title != free.title { library.addToWorkspaces(Workspace(title: title, icon: icon)) }
+    for _ in 0..<5 {
+      let ws = actions.createPrivateWorkspace(goTo: false)
+      XCTAssertEqual(ws.title, free.title)
+      XCTAssertEqual(ws.icon, free.icon)
+      actions.deleteWorkspace(ws, undoable: false)
+    }
     let ws = actions.createPrivateWorkspace()
     XCTAssertTrue(ws.isPrivate && ws.closesWhenEmpty)
     XCTAssertTrue(library.currentWorkspace === ws)
-    XCTAssertEqual(ws.title, "Incognito")
-    XCTAssertEqual(ws.icon, "dew.incognito")
+    XCTAssertEqual(names[ws.title ?? ""], ws.icon, "a pair of the list")
+    XCTAssertNotEqual(ws.icon, Workspace.incognitoIcon)
+    XCTAssertEqual(ws.titleWithIcon(), "\(free.icon) \(free.title)")
+  }
+
+  func testAnIncognitoWorkspaceNameFollowsTheLowercaseStyle() {
+    for title in ["home", "work", "reading"] { library.addToWorkspaces(Workspace(title: title, icon: "🏠")) }
+    let ws = actions.createPrivateWorkspace(goTo: false)
+    XCTAssertEqual(ws.title, ws.title?.lowercased(), "most titles are lower-case (quick workspaces' rule)")
+  }
+
+  func testAnOldIncognitoWorkspaceWithTheHatAsIconDrawsTheSymbol() {
+    // Made on 2026-10-12, before random names.
+    let ws = actions.createWorkspace(title: "Incognito", icon: Workspace.incognitoIcon, isPrivate: true, closesWhenEmpty: true)
     XCTAssertEqual(SidebarGlyph.resolve(ws.icon ?? ""), .custom(.incognito), "tiles, headers and breadcrumbs draw the symbol")
     XCTAssertEqual(IconTextKind.classify(ws.icon ?? ""), .custom(.incognito))
     let summary = WorkspaceSummary(title: ws.displayTitle, icon: ws.icon ?? "", isPrivate: true)
@@ -224,6 +320,28 @@ final class PrivateBrowsingTests: XCTestCase {
     actions.archiveWorkspace(incognito)
     XCTAssertFalse(library.workspaces.contains(incognito))
     XCTAssertFalse(library.archivedWorkspaces.contains(incognito), "never kept in Archived Workspaces")
+  }
+
+  // MARK: Lazy Search's icons in private browsing
+
+  func testOfflineIconLookupsNeverAskTheNetwork() async throws {
+    let asked = URLLog()
+    let cache = CommandImageCache { url in asked.append(url); return nil }
+    cache.allowsNetwork = false
+    let stored = NSImage(size: NSSize(width: 4, height: 4))
+    cache.offlineLoader = { url in url.host() == "cached.example" ? stored : nil }
+    let cached = URL(string: "https://cached.example/favicon.ico")!, missing = URL(string: "https://missing.example/favicon.ico")!
+    XCTAssertNil(cache.image(for: cached, offline: true))
+    XCTAssertNil(cache.image(for: missing, offline: true))
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(cache.image(for: cached, offline: true) === stored, "an icon already on this Mac shows")
+    XCTAssertNil(cache.image(for: missing, offline: true))
+    XCTAssertNil(cache.accentColor(for: missing, offline: true))
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(asked.urls, [], "nothing asked of the loader that goes to the network")
+    _ = cache.image(for: missing)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(asked.urls, [missing], "elsewhere it loads as before")
   }
 
   // MARK: History and site settings
@@ -303,24 +421,86 @@ final class PrivateLazySearchTests: XCTestCase {
     XCTAssertTrue(model.isPrivate)
   }
 
-  func testAClosedPrivatePageReopensOnlyInAPrivateWorkspace() {
+  func testAClosedPrivatePageNeverOpensInANormalWorkspaceAndOpensHereInAnIncognitoOne() {
     // From a normal workspace it isn't offered at all.
     let normalModel = makeModel()
     normalModel.perform(LazySearchOption(id: "x", action: .tab(id: closedSecret.id, pendingDeletion: true), title: "Secret bank", icon: .symbol("globe")))
     XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab(https://bank.example") })
 
-    // From another private workspace: in the one it was closed from, while it's open.
-    let other = WorkspaceSummary(title: "Private 2", icon: "✋", isPrivate: true, tabCount: 0)
+    // From another incognito workspace: here, even while the one it was closed from is open (nothing jumps out).
+    let other = WorkspaceSummary(title: "Otter", icon: "🦦", isPrivate: true, tabCount: 0)
     context.workspaces.append(other)
     context.currentWorkspaceID = other.id
     makeModel().perform(LazySearchOption(id: "x", action: .tab(id: closedSecret.id, pendingDeletion: true), title: "Secret bank", icon: .symbol("globe")))
     XCTAssertEqual(context.tabs.last?.url?.host(), "bank.example")
+    XCTAssertEqual(context.tabs.last?.workspaceID, other.id)
+    XCTAssertEqual(context.currentWorkspaceID, other.id)
+  }
+
+  // MARK: Lazy Search inside an incognito workspace ("History, read only", 2026-10-12)
+
+  func testInAnIncognitoWorkspaceHistoryAndOtherWorkspacesPagesAreListed() {
+    context.currentWorkspaceID = secretWorkspace.id
+    let model = makeModel()
+    XCTAssertTrue(model.snapshot.tabs.contains { $0.title == "The Verge" }, "other workspaces' pages")
+    XCTAssertTrue(model.snapshot.workspaces.contains { $0.title == "Work" })
+    model.searchText = "hacker"
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Hacker News" }, "your history")
+  }
+
+  func testInAnIncognitoWorkspaceAChosenPageOpensHereAndWorkspacesStillSwitch() throws {
+    context.currentWorkspaceID = secretWorkspace.id
+    context.primaryTabID = secretTab.id
+    // What the choice did (the log ends with the bar's dismissal).
+    var did: String? { context.log.last { $0.hasPrefix("createTab(") || $0.hasPrefix("goToTab(") || $0.hasPrefix("navigate(") } }
+    let verge = try XCTUnwrap(context.tabs.first { $0.title == "The Verge" })
+    let labels = makeModel()
+    XCTAssertEqual(labels.verb(for: LazySearchOption(id: "x", action: .tab(id: verge.id, pendingDeletion: false), title: "", icon: .symbol("globe"))),
+                   "Open here", "the highlighted row says so")
+    XCTAssertEqual(labels.verb(for: LazySearchOption(id: "x", action: .tab(id: secretTab.id, pendingDeletion: false), title: "", icon: .symbol("globe"))),
+                   "Jump")
+    makeModel().perform(LazySearchOption(id: "x", action: .tab(id: verge.id, pendingDeletion: false), title: verge.title, icon: .symbol("globe")))
+    XCTAssertEqual(did, "createTab(https://theverge.com,side:false,last:false)", "a page of another workspace opens here")
+    XCTAssertEqual(context.currentWorkspaceID, secretWorkspace.id, "nothing jumps out of incognito")
     XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
 
-    // That workspace gone: in the current (private) one.
-    context.workspaces.removeAll { $0.id == secretWorkspace.id }
-    makeModel().perform(LazySearchOption(id: "x", action: .tab(id: closedSecret.id, pendingDeletion: true), title: "Secret bank", icon: .symbol("globe")))
-    XCTAssertEqual(context.tabs.last?.workspaceID, other.id)
+    // ⌘⏎ Duplicate does the same (a normal page can't be copied into incognito, its address can).
+    makeModel().perform(LazySearchOption(id: "x", action: .tab(id: verge.id, pendingDeletion: false), title: verge.title, icon: .symbol("globe")),
+                        secondaryAction: .duplicate)
+    XCTAssertEqual(context.log.filter { $0 == "createTab(https://theverge.com,side:false,last:false)" }.count, 2)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("duplicateTabHere") })
+
+    // From history: a page open in another workspace, and one that isn't open.
+    let github = try XCTUnwrap(context.tabs.first { $0.title == "GitHub" })
+    makeModel().perform(LazySearchOption(id: "x", action: .historyItem(url: URL(string: "https://github.com")!, openTabID: github.id, pendingDeletion: false),
+                                         title: "GitHub", icon: .symbol("globe")))
+    XCTAssertEqual(did, "createTab(https://github.com,side:false,last:false)")
+    makeModel().perform(LazySearchOption(id: "x", action: .historyItem(url: URL(string: "https://news.ycombinator.com")!, openTabID: nil, pendingDeletion: false),
+                                         title: "Hacker News", icon: .symbol("globe")))
+    XCTAssertEqual(did, "createTab(https://news.ycombinator.com,side:false,last:false)")
+    XCTAssertEqual(context.currentWorkspaceID, secretWorkspace.id)
+
+    // Its own pages: as usual.
+    makeModel().perform(LazySearchOption(id: "x", action: .tab(id: secretTab.id, pendingDeletion: false), title: secretTab.title, icon: .symbol("globe")))
+    XCTAssertEqual(did, "goToTab(\(secretTab.id))")
+
+    // A workspace row switches workspaces.
+    let work = try XCTUnwrap(context.workspaces.first { $0.title == "Work" })
+    makeModel().perform(LazySearchOption(id: "x", action: .workspace(work.id), title: "Work", icon: .symbol("globe")))
+    XCTAssertEqual(context.currentWorkspaceID, work.id)
+  }
+
+  func testIncognitoLazySearchSaysSoAndSendsNothingOut() async throws {
+    XCTAssertEqual(makeModel().placeholder, LazySearchModel.defaultPlaceholder)
+    context.currentWorkspaceID = secretWorkspace.id
+    let client = FakeSuggestionsClient()
+    let model = makeModel(suggestions: client)
+    model.suggestionsDebounce = 0
+    XCTAssertTrue(model.isPrivate, "the banner shows (`LazySearchView`)")
+    XCTAssertEqual(model.placeholder, "Search or type an address", "Dew Agent is off")
+    model.searchText = "clinic opening hours"
+    try await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(client.queries, [], "no remote suggestions")
   }
 
   func testEditingAPrivatePagesURLSendsNothingOut() async throws {
@@ -346,6 +526,13 @@ final class PrivateLazySearchTests: XCTestCase {
     guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("no Lazy Search") }
     XCTAssertTrue(request.isPrivate)
   }
+}
+
+private final class URLLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var recorded: [URL] = []
+  var urls: [URL] { lock.withLock { recorded } }
+  func append(_ url: URL) { lock.withLock { recorded.append(url) } }
 }
 
 private final class FakeSuggestionsClient: SearchSuggestionsFetching, @unchecked Sendable {

@@ -207,6 +207,9 @@ public final class PreviewCommandContext: CommandContext {
     record("openQuick")
     return newPage(inSide: false)
   }
+  @discardableResult public func createPrivateWorkspace() -> UUID? {
+    createWorkspace(title: "Ninja Notes", icon: "🥷", isPrivate: true, switchTo: true)
+  }
   public func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) { record("startEditingWorkspace(\(attribute))") }
   public func goToWorkspace(_ workspaceID: UUID) { currentWorkspaceID = workspaceID; record("goToWorkspace(\(workspaceID))") }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }

@@ -27,8 +27,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isPrivate: Bool = false {
     didSet {
       guard oldValue != isPrivate else { return }
-      // Its rows and its pages' rows are deleted (turning private) or written again (turning normal): `SessionStore`
-      // never saves a private workspace.
+      // Its rows and its pages' rows are written again: a private workspace's keep only what reopens it
+      // (`SessionStore.record(for:)`).
       touch()
       for tab in tabs {
         tab.privateWorkspaceID = isPrivate ? id : nil
@@ -187,9 +187,9 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     return "Unnamed workspace"
   }
 
-  /// A new incognito workspace's title and icon (⇧W; "Private" ✋ until 2026-10-12). The icon names the hat
-  /// and glasses in the design-system catalog (`DewSymbol.incognito`), which the icon views draw like an SF Symbol.
-  public nonisolated static let incognitoTitle = "Incognito"
+  /// The hat and glasses as a workspace's icon: the design-system catalog's symbol (`DewSymbol.incognito`), which the
+  /// icon views draw like an SF Symbol. Incognito workspaces made on 2026-10-12, before they got random names and emoji
+  /// (`BrowserActions.createPrivateWorkspace`), have it; their tile and title then show it once, without the badge.
   public nonisolated static let incognitoIcon = DewSymbol.incognito.rawValue
 
   /// Icon resolution order: image, YC rule, icon, "<first letter>.circle.fill".

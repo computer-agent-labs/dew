@@ -574,6 +574,32 @@ final class UISuites: E2ESuiteProvider {
       s.summary = "Relaunch phase 1: build a tree (workspaces, sub-pages, side page, drag, close), record it, quit."
       // First: the tree recorded next includes its workspace (and no longer the page it pins as an applet).
       addFaviconPersistWriteTest(s)
+      // Before the tree is recorded too: it includes the incognito workspace (kept since 2026-10-12).
+      s.test("shell: an incognito workspace with two pages, kept through the relaunch", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, _) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")
+        let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+        let ws = app.actions.createPrivateWorkspace()
+        let token = UUID().uuidString.prefix(8).lowercased()
+        let urls = [try ctx.fixture("/nav/a.html", ["incognito": "\(token)-1"]), try ctx.fixture("/nav/b.html", ["incognito": "\(token)-2"])]
+        var tabs: [BrowserTab] = []
+        for url in urls {
+          let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: url, switchToTab: true), "incognito page")
+          app.runtime.ensureBrowser(for: tab)
+          tabs.append(tab)
+        }
+        try await ctx.waitUntil("its pages loaded", timeout: 15) { tabs.allSatisfy { $0.liveState.loadState == .loaded(nil) } }
+        await ctx.sleep(0.5)
+        for url in urls {
+          let item = try await app.history.item(for: url)
+          ctx.expect(item == nil, "not in history", url.query)
+        }
+        app.actions.goToWorkspace(from)
+        try ctx.persistExpected(["incognitoWorkspace": ws.id.uuidString, "incognitoTitle": ws.title ?? "",
+                                 "incognitoPages": tabs.map(\.id.uuidString).joined(separator: ","),
+                                 "incognitoURLs": urls.map(\.absoluteString).joined(separator: " ")])
+        ctx.log("incognito workspace at \(app.library.workspaces.firstIndex(of: ws) ?? -1) in the rail, \(tabs.count) pages")
+      }
       s.test("shell: build and record the tree, then quit through applicationWillTerminate", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, w) = try await ctx.shell()
         _ = try await ctx.workspace(d, "Persist B", tree: [("b1", []), ("b2", ["b2a"])])
@@ -639,6 +665,48 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(live.reduce(0) { $0 + $1.tabs.count }, expected.reduce(0) { $0 + $1.tabs.count }, "tab count")
         ctx.checkTree(d, "after relaunch")
         ctx.capture(w, "after-relaunch")
+      }
+      s.test("shell: the incognito workspace is back in place with its pages, still out of history and normal Lazy Search",
+             requires: [.shellDriver, .foreground]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")
+        let exp = ctx.persistedExpected()
+        let id = try ctx.unwrap(exp["incognitoWorkspace"].flatMap(UUID.init(uuidString:)), "phase-1 record (did persist-write run on this profile?)")
+        let ws = try ctx.unwrap(app.library.workspace(withID: id), "the incognito workspace came back")
+        ctx.expect(ws.isPrivate, "still incognito")
+        ctx.expectEqual(ws.title ?? "", exp["incognitoTitle"] ?? "-", "with its name")
+        let tree = try JSONDecoder().decode([E2EWorkspaceSnapshot].self, from: Data(try ctx.unwrap(exp["workspaces"], "recorded tree").utf8))
+        let recorded = tree.sorted { $0.index < $1.index }.map(\.id)
+        ctx.expectEqual(app.library.workspaces.map(\.id.uuidString).filter(recorded.contains), recorded, "in the same place in the rail")
+        ctx.expectEqual(ws.tabs.map(\.id.uuidString).joined(separator: ","), exp["incognitoPages"] ?? "-", "its pages, in order")
+        let urls = (exp["incognitoURLs"] ?? "").split(separator: " ").compactMap { URL(string: String($0)) }
+        ctx.expectEqual(ws.tabs.compactMap(\.url), urls, "at their addresses")
+        ctx.expect(ws.tabs.allSatisfy { $0.isPrivatePage && $0.faviconURL == nil && $0.lastAccessed == nil && !$0.locked },
+                   "with nothing else kept")
+        for url in urls {
+          let item = try await app.history.item(for: url)
+          ctx.expect(item == nil, "not in history", url.query)
+        }
+        // Lazy Search from a normal workspace lists none of it.
+        if app.currentWorkspace?.isPrivate == true, let normal = app.library.workspaces.first(where: { !$0.isPrivate && !$0.isSpecial }) {
+          app.actions.goToWorkspace(normal)
+        }
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let pageIDs = Set(ws.tabs.map(\.id))
+        let snapshot = LazySearchSnapshot.capture(env)
+        ctx.expect(!snapshot.tabs.contains { pageIDs.contains($0.id) }, "no incognito page in a normal workspace's Lazy Search")
+        ctx.expect(!snapshot.workspaces.contains { $0.id == id }, "nor the incognito workspace")
+        ctx.expect(!snapshot.history.contains { urls.contains($0.url) }, "nor its addresses as history")
+        // Its page loads off the record when shown.
+        app.actions.goToWorkspace(ws)
+        let first = try ctx.unwrap(ws.tabs.first, "a page")
+        app.actions.goToTab(first)
+        try await ctx.waitUntil("its page loads again", timeout: 15) { first.liveState.loadState == .loaded(nil) }
+        ctx.expect(app.runtime.browser(for: first)?.profile.isIncognito == true, "off the record")
+        await ctx.sleep(0.5)
+        let item = try await app.history.item(for: try ctx.unwrap(first.url, "url"))
+        ctx.expect(item == nil, "loading it adds no history")
+        ctx.capture(w, "incognito-after-relaunch")
       }
       s.test("engine: cookie + localStorage survived relaunch", requires: [.realEngine, .fixtures, .foreground]) { ctx in
         let token = try ctx.unwrap(ctx.persistedExpected()["engineToken"], "phase-1 token (did persist-write run?)")

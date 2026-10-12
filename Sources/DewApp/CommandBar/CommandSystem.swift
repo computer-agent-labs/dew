@@ -44,6 +44,8 @@ final class CommandSystem {
     self.resolver = KeyboardFocusResolver(context: context)
     self.monitor = KeyboardMonitor(pipeline: pipeline, resolver: resolver, translator: translator)
     self.imageCache = CommandImageCache { [weak context] url in await context?.image(for: url) }
+    // Lazy Search in private browsing shows only icons already on this Mac (`LazySearchView`).
+    imageCache.offlineLoader = { url in await FaviconLoader.shared.cachedImage(for: url) }
     self.suggestionsClient = networkSuggestions ? GoogleSuggestionsClient() : NoSuggestionsClient()
     env.focusSnapshotProvider = { [weak resolver] in
       resolver?.snapshot(for: NSApp.keyWindow) ?? KeyboardFocusSnapshot()

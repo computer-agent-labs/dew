@@ -113,6 +113,8 @@ public protocol CommandContext: AnyObject {
   /// Q: Quick (the one inbox) with a New Page that remembers where Q was pressed (`BrowserActions.openQuick`); the
   /// caller opens the command bar. The New Page's id.
   @discardableResult func openQuick() -> UUID?
+  /// New incognito workspace (private, closing when emptied) with a random name/icon no workspace has, switched to.
+  @discardableResult func createPrivateWorkspace() -> UUID?
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute)
   func goToWorkspace(_ workspaceID: UUID)
   func goToNextWorkspace()
@@ -225,6 +227,9 @@ public protocol CommandContext: AnyObject {
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool
   /// The `window.open` popup shown in the UI-track popup modal, if any (the popup mapping applies: D / ⇧→ / ⌥O).
   var popupModalTabID: UUID? { get }
+  /// Shelves (`BrowserLibrary+Shelves`): the library whose shelves the Save commands and the
+  /// Shelves modal show and change. Default: none.
+  var shelfLibrary: BrowserLibrary? { get }
 }
 
 public enum PopupAction: Sendable { case close, sendToSplitScreen, sendToMiniWindow }
@@ -267,6 +272,7 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  var shelfLibrary: BrowserLibrary? { nil }
   var showsApplets: Bool { false }
   var appletPlacesLeft: Int { 0 }
   var appletURLs: [URL] { [] }

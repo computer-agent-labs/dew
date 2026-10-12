@@ -502,6 +502,8 @@ public enum InkGlass {
   /// The top bar's "Incognito" tag: fig at 16 % under `#d9d1ff`.
   public static let tag = Color(hexLiteral: "c1b4ff").opacity(0.16)
   public static let tagText = Color(hexLiteral: "d9d1ff")
+  /// Lazy Search's "Incognito" banner: fig at 14 % (`IncognitoSearchBanner`).
+  public static let searchBanner = Color(hexLiteral: "c1b4ff").opacity(0.14)
   /// Secondary text on ink (`#96969d`).
   public static let mutedText = Color(hexLiteral: "96969d")
   /// Text on ink (`#ececee`).

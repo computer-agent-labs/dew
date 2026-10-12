@@ -287,6 +287,9 @@ extension AppState: CommandContext {
     return id
   }
 
+  @discardableResult
+  func createPrivateWorkspace() -> UUID? { actions.createPrivateWorkspace().id }
+
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) {
     guard let ws = library.workspace(withID: workspaceID) else { return }
     if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }

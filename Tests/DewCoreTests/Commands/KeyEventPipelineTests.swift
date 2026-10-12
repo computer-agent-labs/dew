@@ -183,21 +183,22 @@ final class KeyEventPipelineTests: XCTestCase {
 
   /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too; ⇧⌘N, after the page, in both mappings.
   func testShiftWControlWAndShiftCommandNMakeAnIncognitoWorkspace() {
-    let incognito = "createWorkspace(Incognito,private:true,ephemeral:true)"
+    // A random name and emoji (2026-10-12; the preview context's is fixed).
+    let incognito: (String) -> Bool = { $0.hasPrefix("createWorkspace(") && $0.hasSuffix(",private:true,ephemeral:true)") }
     XCTAssertEqual(press("w", .shift, page).down, .consume)
-    XCTAssertEqual(context.log.filter { $0 == incognito }.count, 1)
+    XCTAssertEqual(context.log.filter(incognito).count, 1)
     XCTAssertNotNil(env.modals.modal, "Lazy Search over the new page")
     env.modals.dismiss()
     XCTAssertEqual(press("w", .control, page).down, .consume)
-    XCTAssertEqual(context.log.filter { $0 == incognito }.count, 2)
+    XCTAssertEqual(context.log.filter(incognito).count, 2)
     env.modals.dismiss()
     for mode in [ShortcutMappingMode.modern, .traditional] {
       env.setMappingMode(mode)
-      let before = context.log.filter { $0 == incognito }.count
+      let before = context.log.filter(incognito).count
       let shiftCmdN = down("n", [.shift, .command])
       XCTAssertEqual(pipeline.handleKeyDown(shiftCmdN, snapshot: page), .passThrough, "\(mode): the page has it first")
       XCTAssertTrue(pipeline.handleUnconsumedKeyDown(shiftCmdN, snapshot: page), "\(mode)")
-      XCTAssertEqual(context.log.filter { $0 == incognito }.count, before + 1, "\(mode)")
+      XCTAssertEqual(context.log.filter(incognito).count, before + 1, "\(mode)")
       env.modals.dismiss()
     }
   }

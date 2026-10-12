@@ -131,6 +131,21 @@ public final class FaviconLoader {
     }.value
   }
 
+  /// `image(for:)` without the network (Lazy Search in private browsing): this cache's image, a `data:` URL's, a file's
+  /// or the disk cache's; nil when the icon isn't on this Mac.
+  public func cachedImage(for url: URL) async -> NSImage? {
+    if let image = entries[url]?.image { return image }
+    let store = diskCache
+    return await Task.detached(priority: .userInitiated) { () -> NSImage? in
+      switch url.scheme?.lowercased() {
+      case "data": return FaviconFetch.payload(ofDataURL: url).flatMap { IconDecoding.image(from: $0) }
+      case "file": return (try? Data(contentsOf: url)).flatMap { IconDecoding.image(from: $0) }
+      case "http", "https": return store?.load(url)?.image
+      default: return nil
+      }
+    }.value
+  }
+
   /// Google's S2 favicon service URL for a site.
   public nonisolated static func faviconURL(forSite site: URL, size: Int = 64) -> URL? {
     guard let host = site.host() else { return nil }

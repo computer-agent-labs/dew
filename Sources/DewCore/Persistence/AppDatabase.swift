@@ -22,7 +22,7 @@ public struct AppDatabase: Sendable {
     config.label = "Dew"
     config.prepareDatabase { db in
       try db.execute(sql: "PRAGMA synchronous = NORMAL")
-      // Deleted rows (history cleared, pages closed, private workspaces discarded at launch) are overwritten, not just
+      // Deleted rows (history cleared, pages closed, incognito workspaces and pages closed) are overwritten, not just
       // unlinked: their text can't be read back from free pages of the file.
       try db.execute(sql: "PRAGMA secure_delete = ON")
     }

@@ -5,7 +5,8 @@ import SwiftUI
 /// Workspace tile (`WorkspaceRow.swift`): 38×38 r10 continuous tile (selected / drop target →
 /// accentComplement@0.25, white@0.12 in incognito; else background.highlighted(.low)
 /// shown on hover only; not animated), 24 pt icon (18 pt glyph), unread dot, ⌘
-/// number hint. An incognito workspace's tile shows only its hat and glasses (pick, 2026-10-12).
+/// number hint. An incognito workspace's tile shows its own icon with the hat and glasses in the top-right
+/// corner (2026-10-12).
 struct WorkspaceTileView: View {
   let workspace: Workspace
   let isSelected: Bool
@@ -18,6 +19,19 @@ struct WorkspaceTileView: View {
   @State private var isHovered = false
 
   private var hovered: Bool { isHovered && !app.sidebar.isDragging }
+  /// The top-right corner's badge: an incognito workspace's hat and glasses. None when the icon already is the hat and
+  /// glasses (incognito workspaces made before they had names, 10-12).
+  private var cornerBadge: CornerBadge? {
+    workspace.isPrivate && workspace.icon != Workspace.incognitoIcon ? .incognito : nil
+  }
+
+  private enum CornerBadge {
+    case incognito
+
+    @ViewBuilder var image: some View {
+      DewImage.symbol(.incognito).font(.system(size: 9))
+    }
+  }
 
   private var backgroundColor: Color {
     if isSelected || isDropTarget || isDragPlaceholder {
@@ -42,6 +56,20 @@ struct WorkspaceTileView: View {
             SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
                             size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
               .frame(width: 38, height: 38)
+              .scaleEffect(cornerBadge != nil && hovered ? 0.8 : 1, anchor: .bottomLeading)
+              .overlay(alignment: .topTrailing) {
+                if let cornerBadge {
+                  cornerBadge.image
+                    .frame(width: 12, height: 12)
+                    .padding(2)
+                    .foregroundColor(hovered && !isSelected ? palette.accent : .primary.opacity(isSelected ? 1 : 0.5))
+                    .shadow(color: palette.background, radius: 1)
+                    .shadow(color: palette.accent.opacity(isSelected ? 0.8 : hovered ? 0.4 : 0), radius: 2)
+                    .shadow(color: palette.accent.opacity(hovered || isSelected ? 0.3 : 0), radius: 5)
+                    .opacity(isSelected || hovered ? 1 : 0.5)
+                    .scaleEffect(hovered ? 1.25 : 1, anchor: .topTrailing)
+                }
+              }
               .animationWrapper(.slowSmooth, value: hovered || isSelected)
             if let number, number <= 9 {
               ShortcutNumberBadge(number: number)
@@ -150,16 +178,28 @@ struct WorkspaceTitleView: View {
         workspace.liveState.editingAttribute = editing == nil ? .settings : nil
       } label: {
         HStack(spacing: 5) {
+          // Incognito: the hat and glasses first, then the name and icon in plain text (easy
+          // to read, like the top bar's tag).
+          if workspace.isPrivate {
+            DewImage.symbol(.incognito)
+              .font(.system(size: 14))
+              .foregroundColor(Color.primary.opacity(0.8))
+              .frame(height: Metrics.workspaceTitleIconSize)
+              .accessibilityLabel("Incognito")
+          }
           Text(workspace.displayTitle)
             .font(.system(size: 13, weight: .medium))
             .kerning(0.1)
             .foregroundColor(Color.primary.opacity(0.8))
             .lineLimit(1)
             .truncationMode(.tail)
-          // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt.
-          SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                          ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
-            .frame(height: Metrics.workspaceTitleIconSize)
+          // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt. (Not the
+          // hat and glasses a second time.)
+          if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) {
+            SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                            ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+              .frame(height: Metrics.workspaceTitleIconSize)
+          }
         }
         // The first letter on the page favicons' edge (2026-10-01): the text's 1 pt side bearing short of
         // `tabContentInset`.

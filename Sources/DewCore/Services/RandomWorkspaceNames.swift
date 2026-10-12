@@ -116,4 +116,19 @@ public enum RandomWorkspaceNames {
   ("Quirky Quest", "🧭"),
   ("Elegant Euphoria", "💃")
   ]
+
+  /// A random pair for a new workspace, its title lower-cased when most of `titles` (the open workspaces') are: the
+  /// user's style. `avoiding`: the titles and emoji of existing workspaces; a pair using neither
+  /// is picked while there is one (incognito workspaces, 2026-10-12).
+  public static func pick(titles: [String], avoiding used: (titles: [String], icons: [String])? = nil) -> (title: String, icon: String) {
+    var candidates = all
+    if let used {
+      let usedTitles = Set(used.titles.map { $0.lowercased() }), usedIcons = Set(used.icons)
+      let unused = all.filter { !usedTitles.contains($0.title.lowercased()) && !usedIcons.contains($0.icon) }
+      if !unused.isEmpty { candidates = unused }
+    }
+    let pick = candidates.randomElement() ?? ("…", "circle.fill")
+    let lower = !titles.isEmpty && Double(titles.filter { $0.lowercased() == $0 }.count) / Double(titles.count) > 0.5
+    return (lower ? pick.title.lowercased() : pick.title, pick.icon)
+  }
 }

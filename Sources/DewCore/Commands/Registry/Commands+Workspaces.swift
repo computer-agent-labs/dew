@@ -95,7 +95,7 @@ extension Commands {
         CommandRow(title: "New incognito workspace", subtitle: "no history saved, separated cookies", icon: .custom(DewSymbol.incognito.rawValue),
                    category: .workspaces, keywords: "private", priority: .medium)
       }) { inv in
-        inv.context.createWorkspace(title: Workspace.incognitoTitle, icon: Workspace.incognitoIcon, isPrivate: true, switchTo: true)
+        inv.context.createPrivateWorkspace()
         inv.context.newPage(inSide: false)
         inv.env.presentLazySearch()
       },

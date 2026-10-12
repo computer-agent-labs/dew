@@ -10,6 +10,8 @@ import Observation
 @Observable
 public final class LazySearchModel {
   public static let defaultPlaceholder = "Search or ask a question…"
+  /// In private browsing, where Dew Agent is off (2026-10-12).
+  public static let privatePlaceholder = "Search or type an address"
   public static let historyPageSize = 100
 
   @ObservationIgnored public let env: CommandEnvironment
@@ -140,7 +142,10 @@ public final class LazySearchModel {
   // MARK: - Derived state
 
   /// Private browsing: a private workspace is current, or the bar edits a private page's URL. Nothing typed leaves the
-  /// app then: no search suggestions, no extension omnibox, no Dew Agent (and no icon requests for typed sites).
+  /// app then: no search suggestions, no extension omnibox, no Dew Agent, no icon requests (rows show only icons already on
+  /// this Mac: `LazySearchView` asks `CommandImageCache` offline). Nothing typed is kept either: the bar records no
+  /// typed text, searches or picks, and the pages it opens add no history (`TabRuntime.recordHistory`). The bar says so
+  /// in its banner (2026-10-12).
   public var isPrivate: Bool { requestIsPrivate || snapshot.isPrivateWorkspace }
 
   public var selectedOption: LazySearchOption? { flatOptions[safe: highlightedIndex] }
@@ -171,7 +176,9 @@ public final class LazySearchModel {
   }
 
   public var placeholder: String {
-    guard let placeholder = filterValue?.placeholder, !placeholder.isEmpty else { return Self.defaultPlaceholder }
+    guard let placeholder = filterValue?.placeholder, !placeholder.isEmpty else {
+      return isPrivate ? Self.privatePlaceholder : Self.defaultPlaceholder
+    }
     return placeholder
   }
 
@@ -360,17 +367,14 @@ public final class LazySearchModel {
   }
 
   /// Tab rows: reopen closed tabs, ⌘ duplicate (into the current workspace), ⇧ bring into split screen, else jump
-  /// (switching workspace).
+  /// (switching workspace). In an incognito workspace a page of another workspace opens here instead (`opensHere`).
   private func performTab(_ id: UUID, side: Bool, here: Bool, duplicate: Bool) {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
-    if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) {
-      guard let url = tab.url else { return }
-      if tab.isPrivate {
-        reopenPrivate(tab, url: url, side: side, here: here)
-      } else {
-        open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
-      }
+    if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) || opensHere(tab) {
+      // A closed private page never opens in a normal workspace (it would be saved, synced and added to history there).
+      guard let url = tab.url, !tab.isPrivate || snapshot.isPrivateWorkspace else { return }
+      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
     } else if duplicate {
       ctx.duplicateTabHere(id, inSide: side)
     } else if side {
@@ -384,15 +388,29 @@ public final class LazySearchModel {
     }
   }
 
-  /// A closed private page opens again only in a private workspace: the one it was closed from while it's open, else the
-  /// current one when it's private; never in a normal workspace (it would be saved and synced there).
-  private func reopenPrivate(_ tab: TabSummary, url: URL, side: Bool, here: Bool) {
-    let origin = tab.privateWorkspaceID.flatMap { snapshot.workspaceByID[$0] }.flatMap { $0.isPrivate && $0.archivedAt == nil ? $0 : nil }
-    if let origin, origin.id != snapshot.currentWorkspaceID {
-      env.context.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab, workspaceID: origin.id))
-    } else if snapshot.isPrivateWorkspace {
-      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
+  /// Lazy Search in an incognito workspace ("History, read only", 2026-10-12) lists your history and the
+  /// pages of other workspaces too, read only: one chosen opens here, as a page of this workspace (in place with
+  /// Replace), never by jumping out of it, and its visits add no history. Workspace rows still switch workspaces.
+  private func opensHere(_ tab: TabSummary) -> Bool {
+    snapshot.isPrivateWorkspace && tab.workspaceID != snapshot.currentWorkspaceID
+  }
+
+  /// The highlighted row's action text (`LazySearchAction.verb`), "Open here" for a page that opens in this incognito
+  /// workspace (the mockup's).
+  public func verb(for option: LazySearchOption?) -> String? {
+    guard let option else { return nil }
+    if snapshot.isPrivateWorkspace {
+      switch option.action {
+      case .tab(let id, _):
+        if let tab = snapshot.tabByID[id], opensHere(tab) { return "Open here" }
+      case let .historyItem(url, tabID, _):
+        let tab = tabID.flatMap { snapshot.tabByID[$0] } ?? snapshot.history.first { $0.url == url }.flatMap { snapshot.linkedTab(of: $0) }
+        if tab.map(opensHere) ?? true { return "Open here" }
+      default:
+        break
+      }
     }
+    return option.action.verb
   }
 
   /// Replace navigates the current main/split tab, else a new tab.

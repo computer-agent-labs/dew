@@ -3,7 +3,8 @@ import SwiftUI
 
 /// `.workspaceMoveView(target:)`: rows are the visible workspaces plus "Create new
 /// workspace"; moving skips children whose parent is also being moved (they follow their parent), stacking undo for
-/// the rest, then clears the selection.
+/// the rest, then clears the selection. A workspace created here from typed text then gets its emoji from Dew Agent
+/// (the title stays).
 struct WorkspaceMoveModalView: View {
   @Environment(\.commandEnvironment) private var env
   let target: ModalTarget
@@ -39,8 +40,13 @@ struct WorkspaceMoveModalView: View {
       guard let env else { return }
       let newWorkspaceID: UUID?
       if searchText.isEmpty, movesPrivatePages {
-        newWorkspaceID = env.context.createWorkspace(title: Workspace.incognitoTitle, icon: Workspace.incognitoIcon, isPrivate: true,
-                                                      switchTo: true)
+        newWorkspaceID = env.context.createPrivateWorkspace()
+      } else if searchText.isEmpty, let app = env.context as? AppState {
+        // Named for its pages, then by Dew Agent (no more throwaway quick workspaces).
+        let pages = rootIDs.compactMap { id in app.library.allTabs.first { $0.id == id } }
+        app.actions.createWorkspace(movingIn: pages)
+        env.context.selectedTabIDs = []
+        return
       } else if searchText.isEmpty {
         return
       } else {

@@ -28,7 +28,7 @@ struct LazySearchView: View {
     guard option.colorOnHighlight else { return Color.secondary.opacity(0.5) }
     if option.shiftOption { return .accentSide }
     if theme.isMagic {
-      return option.icon.imageURL.flatMap { imageCache?.accentColor(for: $0) }?.monoChromeSafe ?? .primary
+      return option.icon.imageURL.flatMap { imageCache?.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? .primary
     }
     return theme.accent
   }
@@ -39,6 +39,7 @@ struct LazySearchView: View {
     let options = model.flatOptions
     let selectedColor = highlightColor(for: model.selectedOption)
     VStack(alignment: .leading, spacing: 0) {
+      if model.isPrivate { IncognitoSearchBanner() }
       header(selectedColor: selectedColor, optionCount: options.count)
       list
       if model.filter == .history && !model.allMatchingHistoryFound {
@@ -51,6 +52,8 @@ struct LazySearchView: View {
         .padding(.bottom, 15)
       }
     }
+    // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
+    .environment(\.commandImagesOffline, model.isPrivate)
     .background(ModalGlassSurface())
     .panelOverlay(showOverlay: true, cornerRadius: 14)
     .onChange(of: model.env.keyboard.modifierLockGestureCount) { _, _ in
@@ -177,7 +180,7 @@ struct LazySearchView: View {
   }
 
   @ViewBuilder private func sectionViews(_ sections: [LazySearchSection]) -> some View {
-    let actionText = model.activeModifiers.actionDescription(actionVerb: model.selectedOption?.action.verb)
+    let actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
     let highlighted = model.highlightedIndex
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
       if !section.title.isEmpty {
@@ -218,5 +221,29 @@ struct ContentHeightCappedLayout: Layout {
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+  }
+}
+
+/// Lazy Search's line on top in private browsing (with the mockup's banner, 2026-10-12;
+/// Lazy Search C): the hat and glasses, "Incognito" in bold, then what it means in
+/// muted text, on fig at 14 %.
+struct IncognitoSearchBanner: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      DewImage.symbol(.incognito)
+        .font(.system(size: 13))
+        .foregroundStyle(.primary)
+      Text("Incognito").font(.system(size: 12, weight: .bold)).foregroundStyle(.primary)
+      Text("Nothing you type or open here is saved.").font(.system(size: 12)).foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    // The card's top corners (r14), whether or not it clips.
+    .background(InkGlass.searchBanner, in: UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous))
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("lazySearch.incognitoBanner")
+    .e2eFrame("lazySearch.incognitoBanner")
   }
 }
