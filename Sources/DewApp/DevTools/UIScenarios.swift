@@ -123,7 +123,8 @@ enum UIScenarios {
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
-      wsextensions, privatews, privatesearch,
+      wsextensions, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag
 
     @MainActor
@@ -193,11 +194,26 @@ enum UIScenarios {
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
-      case .privatews, .privatesearch:
-        // A private workspace with one page open (⌃W, then a page), and for `privatesearch` Lazy Search typed into.
+      case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privateleft, .privatefloating:
+        // An incognito workspace with one page open (⇧W, then a page): `privatesearch` with Lazy Search typed into,
+        // `privatewsdark` on a Mac set to dark, `privatethemed` on a page with a coloured top (Magic would take it),
+        // `privatesplit` with a side page (the side pill's tag), `privatefloating` with the floating sidebar out,
+        // `privateleft` back in the workspace it was made from (the window normal again, the incognito tile among the others).
+        let from = app.currentWorkspace
+        if self == .privatewsdark {
+          NSApp.appearance = NSAppearance(named: .darkAqua)
+          try? await Task.sleep(for: .milliseconds(300))
+        }
         let ws = app.actions.createPrivateWorkspace()
-        if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+        let url = self == .privatethemed ? "https://theme.test/" : "https://news.ycombinator.com/"
+        if let t = app.actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
+        }
+        if self == .privatesplit,
+           let side = app.actions.createTab(in: ws, url: URL(string: "https://en.wikipedia.org/")!, displayInSideView: true) {
+          app.runtime.ensureBrowser(for: side)
+          app.actions.goToTab(side)
+          app.effects.setSplitScreen(open: true)
         }
         try? await Task.sleep(for: .milliseconds(600))
         if self == .privatesearch {
@@ -205,6 +221,36 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(400))
           for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
         }
+        if self == .privateleft, let from { app.actions.goToWorkspace(from) }
+        if self == .privatefloating {
+          app.layout.toggleLeftPanel(focusMode: false)
+          try? await Task.sleep(for: .milliseconds(400))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          try? await Task.sleep(for: .milliseconds(400))
+        }
+      case .privatecommand:
+        // ⌘K, "incog": the command that makes an incognito workspace, its symbol and ⇧W.
+        UIScenarios.postKey("k", modifiers: .command, window: window)
+        try? await Task.sleep(for: .milliseconds(400))
+        for character in "incog" { UIScenarios.postKey(String(character), window: window) }
+      case .privateshortcut:
+        // ⇧W posted from the normal workspace: a new incognito workspace with Lazy Search open. (⇧⌘N waits for the page to
+        // pass on the key, which the mock engine never does: `KeyEventPipelineTests` covers it.)
+        UIScenarios.postKey("W", modifiers: .shift, window: window)
+        try? await Task.sleep(for: .milliseconds(800))
+      case .darkmac:
+        // The normal workspace on a Mac set to dark (to compare with `privatewsdark`).
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        try? await Task.sleep(for: .milliseconds(300))
+      case .privatenewpage:
+        // ⇧W's command: a new incognito workspace, its New Page and Lazy Search open over it.
+        app.commandSystem?.env.run(.createPrivateWorkspace)
+        try? await Task.sleep(for: .milliseconds(600))
+      case .privatequiet:
+        // The same New Page without Lazy Search over it (closing Lazy Search there closes the page and the workspace).
+        app.actions.createPrivateWorkspace()
+        app.actions.newPage(openCommandBar: false)
+        try? await Task.sleep(for: .milliseconds(600))
       case .htmlfullscreen:
         // Page asks for element fullscreen (mock: state flip; real engine: element.requestFullscreen()).
         if let tab = app.displayedPrimaryTab, let browser = app.runtime.browser(for: tab) {
@@ -437,9 +483,23 @@ enum UIScenarios {
         app.onboarding = nil
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
-      case .privatews, .privatesearch:
+      case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privatenewpage, .privateleft, .privatefloating,
+           .privateshortcut, .privatequiet:
         app.commandSystem?.env.modals.dismiss()
-        if let ws = app.currentWorkspace, ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+        if self == .privatesplit {
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+        }
+        if self == .privatefloating {
+          app.layout.showLeftPanel = false
+          app.layout.toggleLeftPanel(focusMode: false)
+        }
+        for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+        if self == .privatewsdark { NSApp.appearance = nil }
+      case .privatecommand:
+        app.commandSystem?.env.modals.dismiss()
+      case .darkmac:
+        NSApp.appearance = nil
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
