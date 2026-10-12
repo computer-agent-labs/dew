@@ -2,25 +2,23 @@ import CryptoKit
 import Foundation
 import Observation
 
-/// Auto-sync selection (UserDefaults key `autoSync`): 1 = workspaces &
-/// pages, 2 = cookies, 4 = private browsing; 0 = off (the default). Sync runs iff the value isn't 0; the grid forces the
-/// session bit whenever another bit is on.
+/// Auto-sync's switches: Workspaces & Pages and Cookies; none = off (the
+/// default). The grid turns Workspaces & Pages on whenever Cookies is. Incognito never syncs, which a greyed-out tile
+/// says (`AutoSyncGrid`). Kept on each Mac (`Keys`), never synced: one Mac can stop syncing while the others go on.
 public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
   public let rawValue: Int
   public init(rawValue: Int) { self.rawValue = rawValue }
 
   public static let session = AutoSyncOptions(rawValue: 1 << 0)
   public static let cookies = AutoSyncOptions(rawValue: 1 << 1)
-  public static let privateBrowsing = AutoSyncOptions(rawValue: 1 << 2)
-  /// The grid's tiles, in order.
-  public static let tiles: [AutoSyncOptions] = [.session, .cookies, .privateBrowsing]
+  /// The grid's selectable tiles, in order (a greyed-out "Incognito · Never synced" follows them).
+  public static let tiles: [AutoSyncOptions] = [.session, .cookies]
 
-  /// "Session", "Cookies", "Private Browsing": the options that are on, in order.
+  /// "Session", "Cookies".
   public var asStringsArray: [String] {
     var result: [String] = []
     if contains(.session) { result.append("Session") }
     if contains(.cookies) { result.append("Cookies") }
-    if contains(.privateBrowsing) { result.append("Private Browsing") }
     return result
   }
 
@@ -29,7 +27,6 @@ public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
     switch self {
     case .session: return ("🗂", "Workspaces & Pages", "Keep your session the same")
     case .cookies: return ("🍪", "Cookies", "Stay logged in everywhere")
-    case .privateBrowsing: return ("✋", "Private Browsing", "For private workspaces")
     default: return ("", "", "")
     }
   }

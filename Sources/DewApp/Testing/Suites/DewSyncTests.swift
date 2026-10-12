@@ -44,10 +44,11 @@ final class DewSyncSuites: E2ESuiteProvider {
         await ctx.sleep(0.4)
         ctx.capture(w, "preferences-syncing")
 
-        try await click("preferences.sync.tile.Private Browsing")
-        try await ctx.waitUntil("Private Browsing on", timeout: 3) { sync.autoSync == [.session, .cookies, .privateBrowsing] }
+        // The third tile is a greyed-out "Incognito · Never synced" (2026-10-12).
+        ctx.expect(E2EViewFrames.frame("preferences.sync.tile.Private Browsing", in: w) == nil, "no Private Browsing tile")
+        ctx.expect(E2EViewFrames.frame("preferences.sync.tile.Incognito", in: w) != nil, "the Incognito tile says it never syncs")
         let row = env.registry[.editAutoSyncPreferences]?.row?(env)
-        ctx.expectEqual(row?.subtitle, "Session, Cookies, Private Browsing", "the command's subtitle names the setting")
+        ctx.expectEqual(row?.subtitle, "Session, Cookies", "the command's subtitle names the setting")
         try await click("preferences.sync.tile.Workspaces & Pages")
         try await ctx.waitUntil("Workspaces & Pages off turns everything off", timeout: 3) { sync.autoSync.isEmpty }
         ctx.expectEqual(env.registry[.editAutoSyncPreferences]?.row?(env)?.subtitle, "off", "command subtitle: off")
@@ -56,7 +57,9 @@ final class DewSyncSuites: E2ESuiteProvider {
 
         // The Auto-sync preferences modal: preselected Workspaces & Pages + Cookies while off.
         env.modals.present(.autoSyncPreferences)
-        try await click("autoSync.tile.Private Browsing")
+        try await click("autoSync.tile.Cookies")
+        ctx.expect(E2EViewFrames.frame("autoSync.tile.Private Browsing", in: w) == nil, "no Private Browsing tile in the modal either")
+        ctx.expect(E2EViewFrames.frame("autoSync.tile.Incognito", in: w) != nil, "nor in the modal: Incognito, never synced")
         await ctx.sleep(0.3)
         ctx.capture(w, "autosync-modal")
         env.modals.dismiss()

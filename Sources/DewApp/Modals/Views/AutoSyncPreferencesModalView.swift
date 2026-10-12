@@ -1,7 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// `.autoSyncPreferences`: the three tiles, preselected with
+/// `.autoSyncPreferences`: the tiles (`AutoSyncGrid`), preselected with
 /// Workspaces & Pages + Cookies while auto-sync is off; the main button says what it will do ("Turn on auto-sync",
 /// "Save preferences", "Turn off auto-sync", or "Click an option to edit preferences" while nothing changed) and saves
 /// with the "Auto-sync preferences updated!" toast. Turning auto-sync on while signed out asks to sign in.

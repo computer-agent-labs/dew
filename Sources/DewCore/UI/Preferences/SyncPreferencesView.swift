@@ -43,8 +43,10 @@ struct SyncSettingsGroups: View {
   }
 }
 
-/// The three auto-sync tiles: 🗂 Workspaces & Pages, 🍪 Cookies, ✋ Private Browsing. A tap follows one rule
-/// (`AutoSyncOptions.toggling`: the session is on whenever anything is). Each tile is tagged `<idPrefix>.<title>`.
+/// The auto-sync tiles, three across: 🗂 Workspaces & Pages, 🍪 Cookies, and third a greyed-out
+/// Incognito tile saying incognito workspaces never sync (2026-10-12; whether they should is still open).
+/// A tap follows `AutoSyncOptions.toggling` (the session is on
+/// whenever anything is). Each tile is tagged `<idPrefix>.<title>`.
 public struct AutoSyncGrid: View {
   public let selection: AutoSyncOptions
   public var idPrefix: String
@@ -64,7 +66,8 @@ public struct AutoSyncGrid: View {
 
   public var body: some View {
     // Old `GridSelectView(paddingCompact: true)`: 10 pt spacing, 1 pt inset, r5.
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 150), alignment: .top), count: 3), alignment: .center, spacing: 10) {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: minimumTileWidth), alignment: .top), count: AutoSyncOptions.tiles.count + 1),
+              alignment: .center, spacing: 10) {
       ForEach(AutoSyncOptions.tiles, id: \.rawValue) { option in
         let tile = option.tile
         PrefGridTile(icon: .symbol(tile.icon), title: tile.title, text: tile.text, selected: selection.contains(option)) {
@@ -73,6 +76,11 @@ public struct AutoSyncGrid: View {
         .accessibilityIdentifier("\(idPrefix).\(tile.title)")
         .e2eFrame("\(idPrefix).\(tile.title)")
       }
+      PrefGridTile(icon: .custom(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", selected: false) {}
+        .disabled(true)
+        .opacity(0.45)
+        .accessibilityIdentifier("\(idPrefix).Incognito")
+        .e2eFrame("\(idPrefix).Incognito")
     }
     .padding(1)
     .smoothCornerRadius(5)
