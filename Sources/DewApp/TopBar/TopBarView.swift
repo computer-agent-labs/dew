@@ -411,8 +411,9 @@ final class HistoryMenuTarget: NSObject {
 /// (2026-09-29); centre: [workspace
 /// breadcrumb when the sidebar floats] + favicon + title (or URL mode); icon buttons
 /// (24 pt, body bold, secondary@50 % → accent@80 %): reload/stop (hover only), PiP (video), copy link; focus
-/// indicator; click → command bar "edit link". An incognito page's pill has the "Incognito" tag at its left, right of
-/// the summarize button or in its place (the mockup's "In the top bar", moved off the title).
+/// indicator; click → command bar "edit link". An incognito page's pill has the "Incognito" tag at its far left, in the
+/// summarize button's place (the mockup's "In the top bar", moved off the title; 3A: no summarize
+/// button there, Dew Agent being off in incognito).
 struct TitleBarPill: View {
   let tab: BrowserTab
   /// The side page's pill (side accent, tooltips and shortcuts "in side").
