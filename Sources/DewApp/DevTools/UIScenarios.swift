@@ -125,7 +125,8 @@ enum UIScenarios {
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
       wsextensions, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
-      longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag
+      longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag,
+      privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -228,6 +229,54 @@ enum UIScenarios {
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
           try? await Task.sleep(for: .milliseconds(400))
         }
+      case .privatebadges, .privatebadgesdark, .privatebadgesin:
+        // Incognito workspaces with names and emoji of their own, the hat and glasses in their tiles' top-right corner
+        // (the bolt's place, 2026-10-12): three named ones, one from ⇧W (a random pair), and one made before random
+        // names (the hat as its icon: no badge). `privatebadges` back in the workspace they were made from (a light
+        // sidebar), `privatebadgesdark` on a Mac set to dark, `privatebadgesin` in the ⇧W one (Ink glass). `privatebadges`
+        // is last in `all`: its reset leaves them, for `--ui-stay`.
+        let from = app.currentWorkspace
+        if self == .privatebadgesdark {
+          NSApp.appearance = NSAppearance(named: .darkAqua)
+          try? await Task.sleep(for: .milliseconds(300))
+        }
+        for (title, icon, url) in [("Research", "🔬", "https://arxiv.org/"), ("Gifts", "🎁", "https://www.etsy.com/"), ("Health", "💊", "https://www.nhs.uk/")] {
+          let ws = app.actions.createWorkspace(title: title, icon: icon, isPrivate: true)
+          if let t = app.actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true) { app.runtime.ensureBrowser(for: t) }
+        }
+        let old = app.actions.createWorkspace(title: "Incognito", icon: Workspace.incognitoIcon, isPrivate: true, closesWhenEmpty: true)
+        if let t = app.actions.createTab(in: old, url: URL(string: "https://en.wikipedia.org/")!, switchToTab: true) { app.runtime.ensureBrowser(for: t) }
+        let quick = app.actions.createPrivateWorkspace()
+        if let t = app.actions.createTab(in: quick, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+          app.runtime.ensureBrowser(for: t)
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        if self != .privatebadgesin, let from { app.actions.goToWorkspace(from) }
+      case .privatehistory:
+        // Lazy Search in an ⇧W workspace, "pull" typed: the banner, your history and other workspaces' pages (read only:
+        // they open here), no Dew Agent placeholder. The history is the command bar's synthetic one (the demo has none).
+        let ws = app.actions.createPrivateWorkspace()
+        if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+          app.runtime.ensureBrowser(for: t)
+        }
+        app.commandSystem?.env.syntheticHistory = [
+          HistoryEntry(url: URL(string: "https://github.com/dewbrowser/dew/pull/412")!, lastVisitTitle: "Sidebar polish by ada · Pull Request #412",
+                       visitScore: 900, lastVisit: Date(timeIntervalSinceNow: -3600)),
+          HistoryEntry(url: URL(string: "https://git-scm.com/docs/git-rebase")!, lastVisitTitle: "Git - git-rebase Documentation",
+                       visitScore: 400, lastVisit: Date(timeIntervalSinceNow: -86400)),
+        ]
+        try? await Task.sleep(for: .milliseconds(600))
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        for character in "pull" { UIScenarios.postKey(String(character), window: window) }
+      case .syncprefs:
+        // Settings › Account › Sync: Workspaces & Pages and Cookies (the private-browsing tile is a greyed-out
+        // "Incognito · Never synced", 6B).
+        app.commandSystem?.env.modals.present(.accountPreferences(.account))
+        try? await Task.sleep(for: .milliseconds(500))
+      case .autosyncprefs:
+        app.commandSystem?.env.modals.present(.autoSyncPreferences)
+        try? await Task.sleep(for: .milliseconds(500))
       case .privatecommand:
         // ⌘K, "incog": the command that makes an incognito workspace, its symbol and ⇧W.
         UIScenarios.postKey("k", modifiers: .command, window: window)
@@ -496,8 +545,16 @@ enum UIScenarios {
         }
         for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         if self == .privatewsdark { NSApp.appearance = nil }
-      case .privatecommand:
+      case .privatecommand, .syncprefs, .autosyncprefs:
         app.commandSystem?.env.modals.dismiss()
+      case .privatehistory:
+        app.commandSystem?.env.modals.dismiss()
+        app.commandSystem?.env.syntheticHistory = []
+        for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+      case .privatebadgesdark, .privatebadgesin:
+        for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+        if let home = app.library.workspaces.first { app.actions.goToWorkspace(home) }
+        if self == .privatebadgesdark { NSApp.appearance = nil }
       case .darkmac:
         NSApp.appearance = nil
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
