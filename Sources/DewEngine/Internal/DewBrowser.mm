@@ -3494,9 +3494,15 @@ static NSColor* ParseCSSColor(NSString* s) {
        "  if (document.fullscreenElement) { await document.exitFullscreen(); await new Promise(r => setTimeout(r, 500)); }"
        "  await vids[0].requestPictureInPicture(); return 'entered';"
        "})()";
+  // A private page's answer stays out of the log (`IsOffTheRecord`): its error text is the page's own.
+  const bool offTheRecord = IsOffTheRecord(self, _cefBrowser);
   [self evaluateJavaScript:kScript
                userGesture:YES
                 completion:^(NSString* json, NSString* error) {
+                  if (offTheRecord) {
+                    Log("togglePictureInPicture -> (private)");
+                    return;
+                  }
                   Log("togglePictureInPicture -> %s %s", json.UTF8String ?: "", error.UTF8String ?: "");
                 }];
 }
