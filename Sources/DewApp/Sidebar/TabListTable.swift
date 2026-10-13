@@ -935,7 +935,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .header(let section):
       TabListDividerView(section: section)
     case .tab(let tab, let section):
-      TabRowCell(tab: tab, section: section)
+      TabRowCell(tab: tab, section: section, rowID: row.id)
     case .createPage(let section):
       CreatePageButtonView(section: section)
     case .emptyDropArea(let section):
@@ -948,6 +948,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 struct TabRowCell: View {
   let tab: BrowserTab
   let section: TabListSection
+  /// The table's row (page and section): it changes when the cell is given another row.
+  let rowID: SidebarRow.RowID
   @Environment(AppState.self) private var app
 
   var body: some View {
@@ -956,8 +958,18 @@ struct TabRowCell: View {
     let drag = isDragged ? app.sidebar.tabDrag : nil
     let isPlaceholder = isDragged && drag?.draggedPosition != nil
     let isSub = isPlaceholder ? (drag?.draggedIsSubTab ?? tab.isSubTab) : tab.isSubTab
+    // A row's indent slides when it changes depth in place (its drag slot crossing between page and sub-page, Indent,
+    // Remove indent); a cell given another row (scrolling, or a move handing it another page) takes that row's depth at
+    // once. `configure` marks a row change `disablesAnimations`, under which `animation(_:value:)` skips without taking
+    // the new value: the row's next update (it measures its new width) slid it instead. So the indent's animation sees
+    // the row change, and is cleared there.
     TabRowView(tab: tab, section: section, isSubTab: isSub, isDragPlaceholder: isPlaceholder)
+      .transaction(value: rowID) {
+        $0.animation = nil
+        $0.disablesAnimations = true
+      }
       .animationWrapper(.easeInOut(duration: 0.1), value: isSub)
+      .transaction(value: rowID) { $0.disablesAnimations = false }
   }
 }
 

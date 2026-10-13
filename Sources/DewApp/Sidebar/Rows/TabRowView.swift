@@ -522,26 +522,36 @@ struct TabRowTitle: View {
   let hovered: Bool
   let strikethrough: Bool
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.animationPolicy) private var animationPolicy
   @Environment(AppState.self) private var app
 
   var body: some View {
     let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
-    let color = loaded ? Color.primary.opacity(isHighlighted ? 1 : 0.7) : Color.secondary
+    let fade = animationPolicy(.easeInOut(duration: 0.1))
+    let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     HStack {
       Text(tab.liveState.pageReport?.title ?? tab.titleForTabRow)   // the report's title
         .truncationMode(.tail)
+        .transaction { $0.animation = nil }
+        .animation(fade) { $0.opacity(dim) }
         .animatedStrikethrough(strikethrough, color: .secondary)
       Text(tab.collapseChildren ? "(\(children) page\(children == 1 ? "" : "s"))" : "")
         .truncationMode(.tail)
+        .transaction { $0.animation = nil }
+        .animation(fade) { $0.opacity(dim) }
         .layoutPriority(1)
         .padding(.leading, -5)
     }
     .padding(.trailing, 5)
-    .foregroundColor(color)
-    .brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0)
-    .animationWrapper(.easeInOut(duration: 0.1), value: isHighlighted || hovered || tab.collapseChildren)
+    // The text itself never animates; only its fade and hover brightness do. A recycled table cell hands the row
+    // another page, and the row's next animated update (its hover, the ✓ coming in) reached the title before the new
+    // page's text was drawn: the old page's letters morphed into the new one's (scrolling fast scrambled the titles).
+    .contentTransition(.identity)
+    .transaction { $0.animation = nil }
+    .foregroundColor(loaded ? .primary : .secondary)
+    .animation(fade) { $0.brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0) }
     .font(!tab.locked && tab.isNewPage ? .body.italic() : .body)
     .lineLimit(1)
     .help(tab.title ?? tab.urlString)
