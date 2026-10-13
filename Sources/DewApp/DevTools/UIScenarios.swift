@@ -123,7 +123,7 @@ enum UIScenarios {
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
-      wsextensions, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, updateready, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges
@@ -172,6 +172,17 @@ enum UIScenarios {
         app.updatePalette()
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
+      case .whatsnew:
+        // After an update that skipped one release (the modal groups the lines by version).
+        app.modals.present(.whatsNew([
+          .init(build: 5, version: "0.0.4", notes: ["Sign-in prompts now show in the mini-window you're using",
+                                                    "Extension popups open right under their icon"]),
+          .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
+        ]))
+      case .updateready:
+        app.toasts.post(Toast(id: "update.ready", title: "Update ready", text: "Restart to get version 0.0.4.",
+                              icon: "arrow.down.circle.fill", sticky: true, showsDismissButton: true,
+                              action: Toast.Action(title: "Restart") {}))
       case .commandbar:
         // Same path as the top bar's Lazy Search button.
         app.openCommandBar?(CommandBarRequest(mode: .search))
@@ -559,6 +570,10 @@ enum UIScenarios {
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
       case .onboarding:
         app.onboarding = nil
+      case .whatsnew:
+        app.modals.remove(id: "whatsNew")
+      case .updateready:
+        app.toasts.dismiss(id: "update.ready")
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
       case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privatenewpage, .privateleft, .privatefloating,
