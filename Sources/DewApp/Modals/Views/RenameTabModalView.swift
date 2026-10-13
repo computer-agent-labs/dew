@@ -40,6 +40,8 @@ struct RenameTabModalView: View {
 
         IconGlyph(icon: tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari"),
                   color: text.isEmpty ? .secondary : .primary, size: 25)
+          // A private page's icon only from this Mac.
+          .environment(\.commandImagesOffline, tab?.isPrivate == true)
       }
       .padding(.trailing, 12)
 

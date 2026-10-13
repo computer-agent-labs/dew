@@ -297,6 +297,42 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 0)
   }
 
+  func testThePrivateIconsOfCommandViewsAreNeverFetched() async throws {
+    // Rename (or any command view) shows a private page's icon before the engine gave its image, without asking for it
+    // offline: the app's loader misses offline, and the cache's own fallback must not fetch it either.
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let library = Fixture.library()
+    let incognito = Fixture.workspace("Incognito", in: library)
+    incognito.isPrivate = true
+    let secret = Fixture.tab("https://clinic.example/booking", in: incognito)
+    secret.faviconURL = URL(string: "https://clinic.example/favicon.ico")
+    let page = Fixture.tab("https://news.example/", in: Fixture.workspace("Home", in: library))
+    page.faviconURL = URL(string: "https://news.example/favicon.ico")
+    @MainActor final class Asked { var urls: [URL] = [] }
+    let asked = Asked()
+    let cache = CommandImageCache { url in asked.urls.append(url); return nil }   // the app's loader, missing
+    cache.fallbackSession = StubNetwork.session()
+    cache.offlineLoader = { _ in nil }
+    cache.isOfflineOnly = { FaviconLoader.isPrivateIcon($0, among: library.allTabsIncludingArchived, isPrivate: \.isPrivatePage) }
+
+    let privateURLs = [secret.faviconURL, FaviconURL.forPage(try XCTUnwrap(secret.url))].compactMap { $0 }
+    for url in privateURLs {
+      XCTAssertNil(cache.image(for: url))
+      XCTAssertNil(cache.accentColor(for: url))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    for url in privateURLs { XCTAssertNil(cache.image(for: url)) }
+    XCTAssertEqual(StubNetwork.requestCount, 0, "no network request for a private page's icon")
+    XCTAssertEqual(asked.urls, [], "nor the app's loader (offline lookups only)")
+
+    // A normal page's icon: the loader, then the fallback, as before.
+    let normal = try XCTUnwrap(page.faviconURL)
+    _ = cache.image(for: normal)
+    try await waitUntil("fetched") { cache.image(for: normal) != nil }
+    XCTAssertEqual(asked.urls, [normal])
+    XCTAssertEqual(StubNetwork.requestCount, 1)
+  }
+
   func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
     let loader = makeLoader()
     store.save(FaviconTestImages.image(), for: favicon)

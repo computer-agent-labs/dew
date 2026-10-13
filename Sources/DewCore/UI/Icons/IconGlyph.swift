@@ -22,6 +22,8 @@ public final class CommandImageCache {
     @ObservationIgnored fileprivate var extracting = false
     /// An offline lookup ran (and found nothing): not repeated at every redraw; an online request still loads.
     @ObservationIgnored fileprivate var triedOffline = false
+    /// `isOfflineOnly`'s answer for this URL, asked once (nil: not asked yet).
+    @ObservationIgnored fileprivate var offlineOnly: Bool?
   }
 
   private var entries: [URL: Entry] = [:]
@@ -30,6 +32,10 @@ public final class CommandImageCache {
   public var offlineLoader: ((URL) async -> NSImage?)?
   /// Allow direct network loads (favicons from Google's s2 service); disabled for snapshots/tests.
   public var allowsNetwork = true
+  /// The app's privacy decision for a URL (a private page's icon, its favicon or its site's from Google:
+  /// `FaviconLoader.isPrivateIcon`): true, it is only looked up on this Mac (`offlineLoader`), whatever view asks and
+  /// whether or not it asked `offline`; never through `loader` or the fallback session (2026-10-12).
+  public var isOfflineOnly: ((URL) -> Bool)?
 
   public init(loader: ((URL) async -> NSImage?)? = nil) { self.loader = loader }
 
@@ -99,17 +105,22 @@ public final class CommandImageCache {
     }
   }
 
-  private static let fallbackSession = URLSession(configuration: .ephemeral)
+  /// Direct loads when `loader` found nothing (tests swap it).
+  var fallbackSession = URLSession(configuration: .ephemeral)
 
   private func load(_ url: URL, into entry: Entry) {
     guard !entry.loading, !entry.failed else { return }
+    if entry.offlineOnly == nil { entry.offlineOnly = isOfflineOnly?(url) == true }
+    if entry.offlineOnly == true { return loadOffline(url, into: entry) }
     entry.loading = true
     Task { @MainActor [weak self] in
       var image = url.isFileURL ? NSImage(contentsOf: url) : nil
       if image == nil { image = await self?.loader?(url) }
-      if image == nil, self?.allowsNetwork == true, url.scheme == "https" || url.scheme == "http" {
+      // (Asked again: the URL may have become a private page's icon while the loader looked.)
+      if image == nil, self?.allowsNetwork == true, self?.isOfflineOnly?(url) != true, url.scheme == "https" || url.scheme == "http" {
         // Ephemeral: the loader (shared HTTP cache) already failed for this URL, and it may be a private page's icon.
-        if let (data, response) = try? await Self.fallbackSession.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200 {
+        if let session = self?.fallbackSession, let (data, response) = try? await session.data(from: url),
+           (response as? HTTPURLResponse)?.statusCode == 200 {
           image = NSImage(data: data)
         }
       }

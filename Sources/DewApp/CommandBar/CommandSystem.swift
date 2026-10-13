@@ -50,6 +50,9 @@ final class CommandSystem {
       if let app = context as? AppState { return await app.offlineImage(for: url) }
       return await FaviconLoader.shared.cachedImage(for: url)
     }
+    // Whatever view shows it (Rename, a modal's list): a private page's icon never goes to the network, not even through
+    // the cache's own fallback.
+    imageCache.isOfflineOnly = { [weak context] url in (context as? AppState)?.isPrivateIcon(url) ?? false }
     self.suggestionsClient = networkSuggestions ? GoogleSuggestionsClient() : NoSuggestionsClient()
     env.focusSnapshotProvider = { [weak resolver] in
       resolver?.snapshot(for: NSApp.keyWindow) ?? KeyboardFocusSnapshot()

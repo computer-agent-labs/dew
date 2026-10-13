@@ -455,11 +455,14 @@ extension AppState: CommandContext {
   /// private page's icon (open, archived or closed; its favicon or its site's from Google) is never fetched here: only
   /// one already on this Mac (`offlineImage`).
   func image(for url: URL) async -> NSImage? {
-    let pages = library.allTabsIncludingArchived + actions.recentlyClosed
-    if FaviconLoader.isPrivateIcon(url, among: pages, isPrivate: runtime.isPrivate) {
-      return await FaviconLoader.shared.offlineImage(for: url, among: pages)
-    }
+    if isPrivateIcon(url) { return await offlineImage(for: url) }
     return await FaviconLoader.shared.image(for: url)
+  }
+
+  /// A private page's icon (open, archived or closed; its favicon or its site's from Google): only looked up on this
+  /// Mac, by every command view (`CommandImageCache.isOfflineOnly`).
+  func isPrivateIcon(_ url: URL) -> Bool {
+    FaviconLoader.isPrivateIcon(url, among: library.allTabsIncludingArchived + actions.recentlyClosed, isPrivate: runtime.isPrivate)
   }
 
   /// An icon from this Mac only (Lazy Search in private browsing, an archived incognito workspace's pages): a page's
