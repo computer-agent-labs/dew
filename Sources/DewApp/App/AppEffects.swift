@@ -19,9 +19,12 @@ final class ModalPresenter {
     case externalProtocol(any ExternalProtocolRequest)
     case certificate(any CertificateErrorRequest)
     case popup(any BrowserHandle, sourceTabID: UUID)
+    /// After an update, or What's New… in the app menu (`WhatsNewModalView`).
+    case whatsNew([WhatsNewHistory.Release])
 
     var id: String {
       switch self {
+      case .whatsNew: return "whatsNew"
       case .confirmation(let c): return "confirm.\(c.title)"
       case .jsDialog(let r, _): return "js.\(ObjectIdentifier(r).hashValue)"
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
@@ -92,7 +95,7 @@ final class ModalPresenter {
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
     case .certificate(let r): r.respond(proceed: false)
-    case .confirmation, .popup: break
+    case .confirmation, .popup, .whatsNew: break
     }
   }
 }

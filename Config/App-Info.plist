@@ -24,6 +24,26 @@
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Websites you visit in Dew can ask to connect to Bluetooth devices.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Websites you visit in Dew can connect to devices on your local network, for example for video calls.</string>
 	<key>DewGoogleClientSecret</key><string>$(DEW_GOOGLE_CLIENT_SECRET)</string>
+	<!-- Dew's server and Apple's web sign-in on it (Config/Backend.xcconfig): empty in a build without a server. -->
+	<key>DewServerURL</key><string>$(DEW_SERVER_URL)</string>
+	<key>DewAppleServicesID</key><string>$(DEW_APPLE_SERVICES_ID)</string>
+	<key>DewAppleRedirectURL</key><string>$(DEW_APPLE_REDIRECT_URL)</string>
+	<key>DewAppleBrowserReturnURL</key><string>$(DEW_APPLE_BROWSER_RETURN_URL)</string>
+	<!-- Usage stats' PostHog project (Config/Backend.xcconfig): empty in a build without one, which sends nothing. -->
+	<key>DewPostHogKey</key><string>$(DEW_POSTHOG_KEY)</string>
+	<!-- YES when the build has Private/: launch checks it found the private side (PrivateExpected). -->
+	<key>DewPrivateExpected</key><string>$(DEW_PRIVATE_EXPECTED)</string>
+	<key>DewBuildCommit</key><string>$(DEW_BUILD_COMMIT)</string>
+	<!-- Sparkle (AppUpdater): empty feed and key in local builds, which never check. -->
+	<key>SUFeedURL</key><string>$(DEW_UPDATE_FEED_URL)</string>
+	<key>SUPublicEDKey</key><string>$(DEW_UPDATE_PUBLIC_KEY)</string>
+	<key>SUEnableAutomaticChecks</key><true/>
+	<key>SUAllowsAutomaticUpdates</key><true/>
+	<key>SUAutomaticallyUpdate</key><true/>
+	<key>SUScheduledCheckInterval</key><integer>3600</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key><true/>
+	<key>SURequireSignedFeed</key><true/>
+	<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
 	<key>NSAudioCaptureUsageDescription</key><string>Websites you visit in Dew can ask to capture system audio while screen sharing.</string>
 	<key>CFBundleURLTypes</key>
 	<array>

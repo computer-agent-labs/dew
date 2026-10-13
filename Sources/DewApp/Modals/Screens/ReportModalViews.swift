@@ -284,9 +284,6 @@ struct ReportsModalView: View {
 }
 
 private struct ReportRow: View {
-  /// This build's number, from Info.plist.
-  static var currentBuild: Int? { (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init) }
-
   let report: DewReport
   let action: () -> Void
   @State private var hovering = false
@@ -297,7 +294,7 @@ private struct ReportRow: View {
         Circle().fill(report.unread ? Color.accentColor : .clear).frame(width: 7, height: 7).padding(.top, 6)
         VStack(alignment: .leading, spacing: 2) {
           Text(report.title).lineLimit(1).font(.body.weight(report.unread ? .semibold : .regular))
-          Text("\(report.reference) · \(report.statusTitle(currentBuild: Self.currentBuild)) · \(report.updated.formatted(.relative(presentation: .named)))")
+          Text("\(report.reference) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))")
             .font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: 0)
@@ -369,7 +366,7 @@ private struct ReportThreadView: View {
   }
 
   private func status(_ report: DewReport) -> some View {
-    let build = ReportRow.currentBuild
+    let build = AppVersion.build()
     return VStack(alignment: .leading, spacing: 2) {
       Text("\(report.reference) · \(report.statusTitle(currentBuild: build))").font(.body.weight(.semibold))
         .accessibilityIdentifier("report.thread.status")

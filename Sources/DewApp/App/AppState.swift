@@ -47,6 +47,8 @@ final class AppState {
   @ObservationIgnored var passwords: PasswordsSystem?
   /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
   @ObservationIgnored var backend: DewBackend?
+  /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
+  @ObservationIgnored var updater: AppUpdater?
   /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
   var onboarding: OnboardingSystem?
   /// The account gate: signed out → SignInView, signed in → onboarding/browser.

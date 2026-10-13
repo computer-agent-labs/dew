@@ -13,21 +13,13 @@ public struct ReportDetails: Equatable, Sendable {
 
   /// This app and this Mac.
   public static func current(info: [String: Any]? = Bundle.main.infoDictionary) -> ReportDetails {
-    let app = DewReport.App(version: plistValue("CFBundleShortVersionString", in: info) ?? "Development",
-                            build: plistValue("CFBundleVersion", in: info).flatMap(Int.init) ?? 0)
+    let app = DewReport.App(version: AppVersion.display(info: info), build: AppVersion.build(info: info) ?? 0)
     var parts = [sysctlString("hw.model"), sysctlString("machdep.cpu.brand_string")].compactMap { $0 }
     let memory = ProcessInfo.processInfo.physicalMemory
     if memory > 0 { parts.append("\(Int((Double(memory) / 1_073_741_824).rounded())) GB") }
     let v = ProcessInfo.processInfo.operatingSystemVersion
     let os = v.patchVersion > 0 ? "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)" : "\(v.majorVersion).\(v.minorVersion)"
     return ReportDetails(app: app, mac: DewReport.Mac(model: String(parts.joined(separator: ", ").prefix(80)), macOS: os))
-  }
-
-  /// A non-empty, substituted Info.plist string.
-  static func plistValue(_ key: String, in info: [String: Any]?) -> String? {
-    guard let string = (info?[key] as? String)?.trimmingCharacters(in: .whitespaces), !string.isEmpty,
-          !string.hasPrefix("$(") else { return nil }
-    return string
   }
 
   static func sysctlString(_ name: String) -> String? {

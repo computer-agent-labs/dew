@@ -47,10 +47,11 @@ final class PasswordsSystem {
   var env: CommandEnvironment { commands.env }
   var context: any CommandContext { commands.env.context }
 
-  /// E2E runs (`--e2e…`) and `--passwords-test-store`: an in-memory store (the Keychain is never touched) and no Touch
-  /// ID prompt.
+  /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the Keychain
+  /// is never touched) and no Touch ID prompt.
   static var usesTestStore: Bool {
-    ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0 == "--passwords-test-store" }
+    !LaunchOptions.isProductionIdentity
+      || ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0 == "--passwords-test-store" }
   }
 
   init(commands: CommandSystem, store: any PasswordStore? = nil,

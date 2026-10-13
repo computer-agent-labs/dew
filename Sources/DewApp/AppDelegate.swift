@@ -77,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
       }
       controller.showAndRestoreFullScreen()
+      startUpdates(app: app)
       if !E2EBackground.enabled { NSApp.activate() }
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
@@ -242,6 +243,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       withAppAnimation(.fastSnap) { app.layout.showingExtensionPopover = hold }
     }
     extensions.openWorkspaceSettings = { [weak app] id in app?.startEditingWorkspace(id, attribute: .settings) }
+  }
+
+  // MARK: Updates
+
+  /// Brings Check for updates' answer in the Update ready card into sight, in the open data's windows
+  /// (`UpdateCardReveal`; made again for each account's services by `attachUpdater`).
+  private var updateCardReveal: UpdateCardReveal?
+
+  /// The What's new history this build carries (published builds only).
+  private(set) lazy var whatsNewHistory: WhatsNewHistory? = Self.isAutomatedRun ? nil : WhatsNewHistory.load()
+
+  /// What's new for a newly installed build, then automatic updates (published builds only; `Updates/`).
+  private func startUpdates(app: AppState) {
+    presentWhatsNewIfNeeded(app: app)
+    if let reason = AppUpdater.disabledReason() {
+      AppUpdater.log.notice("updates off: \(reason, privacy: .public)")
+      return
+    }
+    let updater = AppUpdater()
+    app.updater = updater
+    updater.start()
+  }
+
+  /// Once per newly installed build, per profile (`WhatsNewSchedule`). A profile with no record yet records the current
+  /// build silently; one that's still onboarding or signed out keeps its record, so the modal shows once it's in.
+  private func presentWhatsNewIfNeeded(app: AppState) {
+    guard let history = whatsNewHistory, let build = AppVersion.build() else { return }
+    let lastSeen = app.defaults.object(forKey: WhatsNewSchedule.lastSeenBuildKey) as? Int
+    switch WhatsNewSchedule.decide(history: history, currentBuild: build, lastSeen: lastSeen) {
+    case .none:
+      return
+    case .record:
+      break
+    case .show(let releases):
+      guard app.onboarding == nil, !app.requiresSignIn else { return }
+      app.modals.present(.whatsNew(releases))
+    }
+    app.defaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
+  }
+
+  /// What's New… in the app menu: the latest releases this build knows about.
+  @objc func showWhatsNew(_ sender: Any?) {
+    guard let app = appState, let history = whatsNewHistory, let build = AppVersion.build() else { return }
+    let releases = history.releases(upTo: build)
+    guard !releases.isEmpty else { return }
+    app.modals.present(.whatsNew(Array(releases.prefix(10))))
+  }
+
+  /// About Dew, with the version people see ("0.0.4 (5)" or "Development").
+  @objc func showAboutPanel(_ sender: Any?) {
+    NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: AppVersion.display(), .version: ""])
+  }
+
+  var hasWhatsNew: Bool {
+    guard let history = whatsNewHistory, let build = AppVersion.build() else { return false }
+    return !history.releases(upTo: build).isEmpty
   }
 
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).

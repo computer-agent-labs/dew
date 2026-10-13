@@ -39,6 +39,13 @@ final class MenuBarBuilder: NSObject {
       let item = NSMenuItem()
       let submenu = NSMenu(title: menu.title)
       for entry in menu.items { add(entry, to: submenu) }
+      if menu.title == "Dew", appTarget?.hasWhatsNew == true {
+        // The notes of recent updates (published builds only).
+        let index = submenu.items.firstIndex { $0.representedObject as? String == CommandID.checkForUpdates.rawValue }
+        let whatsNew = NSMenuItem(title: "What's New…", action: #selector(AppDelegate.showWhatsNew(_:)), keyEquivalent: "")
+        whatsNew.target = appTarget
+        submenu.insertItem(whatsNew, at: index.map { $0 + 1 } ?? min(1, submenu.items.count))
+      }
       if menu.title == "File" {
         // Import from other browsers (ImportSystem) and the SigmaOS library.
         submenu.addItem(.separator())
@@ -116,7 +123,7 @@ final class MenuBarBuilder: NSObject {
     }
     switch name {
     case "about":
-      item(entry.title, #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+      item(entry.title, #selector(AppDelegate.showAboutPanel(_:)), target: appTarget)
     case "services":
       let parent = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
       let services = NSMenu(title: entry.title)

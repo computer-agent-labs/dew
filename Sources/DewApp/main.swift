@@ -30,7 +30,7 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
-let launchOptions = LaunchOptions.parse(CommandLine.arguments)
+let launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
 let app = DewApplication.shared
 
 MainActor.assumeIsolated {

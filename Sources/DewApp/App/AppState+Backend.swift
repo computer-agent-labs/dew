@@ -18,7 +18,8 @@ extension AppState {
     // The command logs out at once; Preferences › Account asks first.
     case .logOut: logOutOfDew()
     case .resetAccount: resetDewAccount()
-    case .checkForUpdates, .resetNudges:
+    case .checkForUpdates: checkForUpdates()
+    case .resetNudges:
       showToast(ToastRequest(title: "Not available yet", subtitle: "This feature isn't in this build yet.", icon: "icloud.slash",
                              sentiment: .negative))
     }
@@ -43,6 +44,26 @@ extension AppState {
     }
     rightPanel.sideViewType = .assistant
     rightPanel.showing = true
+  }
+
+  /// Check for updates: Sparkle's own window ("up to date", or the update with Install), or, when an update is
+  /// already downloaded, an offer to restart now.
+  func checkForUpdates() {
+    guard let updater else {
+      showToast(ToastRequest(title: "Updates are off", subtitle: "This build doesn't update itself.", icon: "arrow.down.circle"))
+      return
+    }
+    guard let version = updater.readyVersion else { updater.checkForUpdates(); return }
+    modals.present(.confirmation(ConfirmationRequest(
+      title: "Update ready", message: "Restart now to get version \(version)? Your pages reopen where they were.",
+      icon: "arrow.down.circle.fill",
+      buttons: [ConfirmationRequest.Button(title: "Restart now", style: .main) { [weak self] in
+                  self?.modals.remove(id: "confirm.Update ready")
+                  updater.restartToUpdate()
+                },
+                ConfirmationRequest.Button(title: "Later", style: .cancel) { [weak self] in
+                  self?.modals.remove(id: "confirm.Update ready")
+                }])))
   }
 
   func rewordPage(_ tabID: UUID?, prompt: String) { AppExtras.appChat?.reword(tabID, prompt: prompt, in: self) }

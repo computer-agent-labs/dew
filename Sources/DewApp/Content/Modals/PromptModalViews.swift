@@ -26,6 +26,8 @@ struct PromptModalView: View {
       CertificateModalView(request: request, onDismiss: dismiss)
     case .popup:
       EmptyView()
+    case .whatsNew(let releases):
+      WhatsNewModalView(releases: releases, onDismiss: dismiss)
     }
   }
 

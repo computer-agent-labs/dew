@@ -16,8 +16,14 @@ settings:
     # Name of the built app (bundle, menu bar, Dock, privacy lists). Its executable stays "Dew": CEF locates the
     # helpers as "<executable> Helper (…).app".
     DEW_APP_NAME: "Dew"
+    # Local builds: "Development", no update feed. The update publisher builds published
+    # versions with MARKETING_VERSION=X.Y.Z, CURRENT_PROJECT_VERSION=<build counter>,
+    # DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY and DEW_BUILD_COMMIT.
     MARKETING_VERSION: "0.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "0"
+    DEW_UPDATE_FEED_URL: ""
+    DEW_UPDATE_PUBLIC_KEY: ""
+    DEW_BUILD_COMMIT: ""
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MACOSX_DEPLOYMENT_TARGET: "15.0"
@@ -43,6 +49,9 @@ packages:
   GRDB:
     url: https://github.com/groue/GRDB.swift
     from: "7.0.0"
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: "2.10.0"
   ConvexMobile:
     url: https://github.com/get-convex/convex-swift
     exactVersion: "0.8.2"
@@ -120,6 +129,7 @@ targets:
         embed: true
       - target: DewEngine
         embed: true
+      - package: Sparkle
       - target: Dew Helper
         embed: false
       - target: Dew Helper (GPU)

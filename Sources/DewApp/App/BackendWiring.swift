@@ -3,8 +3,9 @@ import DewCore
 
 /// Dew's server in the app: which server and token store, and the hooks it needs (modals, toasts, sign-in links).
 extension AppDelegate {
-  /// The live server, or the mock given by `--dew-api` / `--dew-files`. Automated runs and mock backends keep the
-  /// session token in a file in the profile, never in the Keychain.
+  /// api.dewbrowser.com, or another server given by `--dew-api` (a dev deployment, or the E2E mock under `/mock-api`).
+  /// Automated runs, other servers and copies with another bundle id keep the session token in a file in the profile,
+  /// never in the Keychain.
   /// Nil when there is neither: a build without a server has no account.
   static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults) -> DewBackend? {
     let config: DewBackendConfig
@@ -17,7 +18,7 @@ extension AppDelegate {
       return nil
     }
     let store: any DewTokenStore
-    if isAutomatedRun || options.dewAPIBase != nil {
+    if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
       store = FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-account.token"))
     } else {
       let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"

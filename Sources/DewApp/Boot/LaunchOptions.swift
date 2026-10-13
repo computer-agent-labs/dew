@@ -62,6 +62,26 @@ struct LaunchOptions: Sendable {
   var resolvedUserDataDirectory: URL {
     if let userDataDirectory { return userDataDirectory }
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    return base.appendingPathComponent("Dew", isDirectory: true)
+    return base.appendingPathComponent(Self.defaultDataFolderName(bundleIdentifier: Bundle.main.bundleIdentifier), isDirectory: true)
+  }
+
+  /// The real app's bundle id. Copies with another id (the update gate's `com.dewbrowser.macos.updatetest`) must never
+  /// touch the real app's data or Keychain items, including after the updater relaunches them without arguments.
+  static let productionBundleIdentifier = "com.dewbrowser.macos"
+
+  static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == productionBundleIdentifier }
+
+  /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id.
+  static func defaultDataFolderName(bundleIdentifier: String?) -> String {
+    guard let bundleIdentifier, bundleIdentifier != productionBundleIdentifier else { return "Dew" }
+    return "Dew (\(bundleIdentifier))"
+  }
+
+  /// A copy with another bundle id uses Chromium's mock keychain: the real app's "Safe Storage" item would ask for
+  /// Keychain access.
+  func applyingBundleIdentity(isProduction: Bool = LaunchOptions.isProductionIdentity) -> LaunchOptions {
+    var o = self
+    if !isProduction { o.useMockKeychain = true }
+    return o
   }
 }
