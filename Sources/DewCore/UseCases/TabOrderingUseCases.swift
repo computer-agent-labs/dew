@@ -3,34 +3,30 @@ import Foundation
 /// "Locked tabs first" ordering within a parent group.
 @MainActor
 public enum LockedTabOrdering {
-  /// Where `tab` must move so locked tabs stay ahead of unlocked ones in its parent group, or nil.
+  /// Where `tab` must move so locked tabs stay ahead of unlocked ones in its parent group, or nil. The group is the
+  /// page's siblings in its own section (main, side): the target is always one of them or their
+  /// subpages (measuring from the whole list sent a subpage unlocked below locked siblings after the workspace's last
+  /// page, where it showed as that page's subpage).
   public static func reorderTarget(for tab: BrowserTab, orderedLockedTabList: Bool) -> (tab: BrowserTab, isAbove: Bool)? {
     guard orderedLockedTabList else { return nil }
     guard let workspace = tab.workspace else { return nil }
 
     let tabsArray = workspace.tabsArray
-    let tabListToOrder = tabsArray.filter { $0.parent == tab.parent && !$0.liveState.pendingDeletion }
-
-    let firstUnlockedTabIndex = tabListToOrder.firstIndex { !$0.locked && $0 != tab } ?? tabListToOrder.count
-    let firstUnlockedTab = tabListToOrder[safe: firstUnlockedTabIndex]
-    let firstUnlockedTabIndexInFull = firstUnlockedTab.flatMap { tabsArray.firstIndex(of: $0) } ?? tabsArray.count
-    let lastLockedTab = tabsArray[safe: firstUnlockedTabIndexInFull - 1]
-
+    let section = workspace.tabList(for: tab)
+    let tabListToOrder = section.filter { $0.parent == tab.parent && !$0.liveState.pendingDeletion }
     guard let currentIndex = tabListToOrder.firstIndex(of: tab) else { return nil }
+    let firstUnlockedTabIndex = tabListToOrder.firstIndex { !$0.locked && $0 != tab } ?? tabListToOrder.count
 
-    var relativePosition: (tab: BrowserTab, isAbove: Bool)?
-    if let lastLockedTab {
-      let tabAbove = tabListToOrder.dropFirst(firstUnlockedTabIndex).prefix { $0.parent == lastLockedTab }.last ?? lastLockedTab
-      relativePosition = (tabAbove, false)
-    } else if let firstUnlockedTab {
-      relativePosition = (firstUnlockedTab, true)
+    if tab.locked {
+      guard currentIndex > firstUnlockedTabIndex else { return nil }
+      return (tabListToOrder[firstUnlockedTabIndex], true)
     }
-
-    guard let relativePosition,
-          tab.locked && currentIndex > firstUnlockedTabIndex || !tab.locked && currentIndex < firstUnlockedTabIndex - 1 else {
-      return nil
-    }
-    return relativePosition
+    guard currentIndex < firstUnlockedTabIndex - 1 else { return nil }
+    // Below the last locked sibling and the subpages right after it.
+    let lastLockedTab = tabListToOrder[firstUnlockedTabIndex - 1]
+    guard let lastLockedIndex = tabsArray.firstIndex(of: lastLockedTab) else { return nil }
+    let subpages = tabsArray[(lastLockedIndex + 1)...].prefix { $0.parent == lastLockedTab }
+    return (subpages.last ?? lastLockedTab, false)
   }
 
   /// "Organize my locked pages": the workspace's list

@@ -541,7 +541,7 @@ public final class BrowserActions {
     if activelyFix {
       toggleLock(tab, notify: true)
     } else {
-      moveTab(tab, relativeTo: target.tab, isAbove: target.isAbove, updateDisplayInSideView: false)
+      moveTab(tab, relativeTo: target.tab, isAbove: target.isAbove, updateSection: false)
     }
   }
 
@@ -569,13 +569,14 @@ public final class BrowserActions {
     reorderForLockedList(tab, activelyFix: true)
   }
 
-  /// The workhorse relative move (drag drop, locked reordering). Handles the main ↔ side area switch.
-  public func moveTab(_ tab: BrowserTab, relativeTo other: BrowserTab, isAbove: Bool = true, updateDisplayInSideView: Bool = true) {
+  /// The workhorse relative move (drag drop, locked reordering). Handles the main ↔ side ↔ shared switch; with
+  /// `updateSection: false` (locked ordering) the page only moves and keeps its section, whatever `other`'s is.
+  public func moveTab(_ tab: BrowserTab, relativeTo other: BrowserTab, isAbove: Bool = true, updateSection: Bool = true) {
     guard tab !== other, let workspace = tab.workspace else { return }
     guard let moves = MoveTabUseCase.plan(moving: tab, relativeTo: other, isAbove: isAbove, in: workspace) else { return }
     for m in moves { moveTab(m.tab, to: m.toIndex) }
 
-    if updateDisplayInSideView {
+    if updateSection {
       if tab.isPrimary, other.displayInSideView {
         goToPreviousTab(in: workspace, userInitiated: false)
         if workspace.primaryTab === tab { workspace.primaryTab = nil }

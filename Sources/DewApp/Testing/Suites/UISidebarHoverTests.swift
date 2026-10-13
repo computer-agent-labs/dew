@@ -74,6 +74,39 @@ extension UISuites {
       ctx.checkTree(d, "after toggling the lock at every edge")
     }
 
+    // Found: with Auto-order locked pages on, unlocking a subpage whose siblings were all locked sent it to the
+    // end of the list, where it showed as a subpage of the last page. It stays under its parent, below its siblings.
+    s.test("sidebar: auto-order keeps an unlocked subpage under its parent", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let wasOrdered = app.preferences.orderedLockedTabList
+      ctx.onCleanup { app.setBoolPreference(.orderedLockedTabList, wasOrdered) }
+      app.setBoolPreference(.orderedLockedTabList, true)
+      let t = try await ctx.workspace(d, "Unlock subpage", tree: [("A", ["a1", "a2"]), ("B", []), ("C", [])])
+      for name in ["A", "a1", "a2"] {
+        let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "tab \(name)")
+        app.actions.toggleLock(tab, notify: false)
+      }
+      let family = [t["A"], t["a1"], t["a2"]]
+      let others = ctx.order(d, t.ws).filter { !family.contains($0) }
+      ctx.expectEqual(ctx.order(d, t.ws), family + others, "locked A, a1, a2 come first")
+      let id = t["a1"]
+      try await ctx.env.ensureForeground(w)
+      @MainActor func buttonFrame() -> NSRect? { E2EViewFrames.frame("tabRow.lock.\(id)", in: w) }
+      let row = try ctx.unwrap(await ctx.rowFrame(d, id), "a1 row frame")
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("a1's lock button visible", timeout: 2) { buttonFrame() != nil }
+      await ctx.sleep(0.4)   // wait for the hover animations
+      let frame = try ctx.unwrap(buttonFrame(), "a1's lock button frame")
+      await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      try await ctx.waitUntil("a1 unlocked", timeout: 2) { ctx.tab(d, id)?.isLocked == false }
+      ctx.expectEqual(ctx.order(d, t.ws), [t["A"], t["a2"], t["a1"]] + others, "a1 moved below a2, not to the end")
+      ctx.expectEqual(ctx.tab(d, id)?.parentID, t["A"], "a1 is still A's subpage")
+      await ctx.sleep(0.4)   // let the row move settle before reading the rendered rows
+      ctx.capture(w, "unlocked-subpage")
+      ctx.checkTree(d, "after unlocking the subpage")
+    }
+
     // Found: a rename opened with the page title already filled in (and selected). A rename starts from the page's
     // custom title — empty when it has none, the title showing as the placeholder. The context-menu path never reset
     // the field, and recycled table cells kept the previous page's text.
