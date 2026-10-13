@@ -252,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var updateCardReveal: UpdateCardReveal?
 
   /// The What's new history this build carries (published builds only).
-  private(set) lazy var whatsNewHistory: WhatsNewHistory? = Self.isAutomatedRun ? nil : WhatsNewHistory.load()
+  private(set) lazy var whatsNewHistory: WhatsNewHistory? = AppUpdater.runsTestSuite() ? nil : WhatsNewHistory.load()
 
   /// What's new for a newly installed build, then automatic updates (published builds only; `Updates/`).
   private func startUpdates(app: AppState) {
@@ -271,14 +271,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func presentWhatsNewIfNeeded(app: AppState) {
     guard let history = whatsNewHistory, let build = AppVersion.build() else { return }
     let lastSeen = app.defaults.object(forKey: WhatsNewSchedule.lastSeenBuildKey) as? Int
+    // The release gate reads these log lines: keep their wording.
     switch WhatsNewSchedule.decide(history: history, currentBuild: build, lastSeen: lastSeen) {
     case .none:
+      AppUpdater.log.notice("whatsNew none build=\(build)")
       return
     case .record:
-      break
+      AppUpdater.log.notice("whatsNew record build=\(build)")
     case .show(let releases):
-      guard app.onboarding == nil, !app.requiresSignIn else { return }
+      guard app.onboarding == nil, !app.requiresSignIn else {
+        AppUpdater.log.notice("whatsNew deferred build=\(build)")
+        return
+      }
       app.modals.present(.whatsNew(releases))
+      AppUpdater.log.notice("whatsNew show builds=\(releases.map(\.build).map(String.init).joined(separator: ","), privacy: .public)")
     }
     app.defaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
   }

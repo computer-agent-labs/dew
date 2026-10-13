@@ -20,9 +20,21 @@ final class AppUpdater: NSObject {
     if AppVersion.value("SUFeedURL", in: info) == nil || AppVersion.value("SUPublicEDKey", in: info) == nil { return "local build" }
     // The release gate smoke-tests the exact candidate with updating off.
     if arguments.contains("--disable-updates") { return "--disable-updates" }
-    if AppDelegate.isAutomatedRun { return "automated run" }
+    if runsTestSuite(arguments: arguments) { return "test run" }
     return nil
   }
+
+  /// An E2E suite or UI scenario. Background mode alone (`--e2e-background`, `--e2e-space=`) is not one: the release
+  /// gate runs its test copies that way, with updates and What's new on.
+  static func runsTestSuite(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    arguments.contains { arg in
+      (arg.hasPrefix("--e2e") && arg != "--e2e-background" && !arg.hasPrefix("--e2e-space=")) || arg.hasPrefix("--ui-")
+    }
+  }
+
+  /// The release gate's test copies (`--update-gate`; never honoured by the real app's bundle id): quit as soon as an
+  /// update is ready (it installs on quit) or a check ends without one, so the gate drives them without Apple Events.
+  static let gateMode = !LaunchOptions.isProductionIdentity && ProcessInfo.processInfo.arguments.contains("--update-gate")
 
   private var controller: SPUStandardUpdaterController?
   private var installNow: (() -> Void)?
@@ -79,6 +91,7 @@ extension AppUpdater: SPUUpdaterDelegate {
     readyVersion = item.displayVersionString
     Self.log.notice("update \(item.displayVersionString, privacy: .public) (\(item.versionString, privacy: .public)) ready")
     if isNew { onUpdateReady?(item.displayVersionString) }
+    if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) } }
     return true
   }
 
@@ -86,5 +99,10 @@ extension AppUpdater: SPUUpdaterDelegate {
     let code = (error as NSError).code
     guard code != Int(SUError.noUpdateError.rawValue) else { return }
     Self.log.error("update check stopped: \(String(describing: error), privacy: .public)")
+  }
+
+  func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+    Self.log.notice("update check finished: \(error.map { String(describing: $0) } ?? "no error", privacy: .public)")
+    if Self.gateMode, readyVersion == nil { DispatchQueue.main.async { NSApp.terminate(nil) } }
   }
 }
