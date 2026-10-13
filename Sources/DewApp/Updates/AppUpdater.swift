@@ -3,7 +3,7 @@ import os
 import DewCore
 import Sparkle
 
-/// Automatic updates (Sparkle 2). Checks at launch and every hour, downloads quietly, installs when the app quits, and
+/// Automatic updates (Sparkle 2). Checks at every launch and every hour, downloads quietly, installs when the app quits, and
 /// reports a downloaded update once (`onUpdateReady`) so the app can offer "Restart" right away.
 ///
 /// Published builds only: the update publisher sets the feed URL and the public EdDSA key (Info.plist `SUFeedURL`,
@@ -58,6 +58,9 @@ final class AppUpdater: NSObject {
     do {
       try controller.updater.start()
       Self.log.notice("updates on: \(controller.updater.feedURL?.absoluteString ?? "?", privacy: .public)")
+      // Every launch checks, not only when the hourly interval has passed (Sparkle: right after start, and only with
+      // automatic checks on).
+      if controller.updater.automaticallyChecksForUpdates { controller.updater.checkForUpdatesInBackground() }
     } catch {
       Self.log.error("updater didn't start: \(String(describing: error), privacy: .public)")
     }

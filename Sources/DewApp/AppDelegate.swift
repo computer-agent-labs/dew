@@ -281,12 +281,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case .show(let releases):
       guard app.onboarding == nil, !app.requiresSignIn else {
         AppUpdater.log.notice("whatsNew deferred build=\(build)")
+        presentWhatsNewOnceReady(app: app)
         return
       }
       app.modals.present(.whatsNew(releases))
       AppUpdater.log.notice("whatsNew show builds=\(releases.map(\.build).map(String.init).joined(separator: ","), privacy: .public)")
     }
     app.defaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
+  }
+
+  /// Tries again when onboarding finishes or the person signs in (same rules; re-arms while still deferred).
+  private func presentWhatsNewOnceReady(app: AppState) {
+    withObservationTracking {
+      _ = app.onboarding
+      _ = app.requiresSignIn
+    } onChange: { [weak self, weak app] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, let app else { return }
+          self.presentWhatsNewIfNeeded(app: app)
+        }
+      }
+    }
   }
 
   /// What's New… in the app menu: the latest releases this build knows about.
