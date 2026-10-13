@@ -210,8 +210,9 @@ private struct ArchivedWorkspaceCardView: View {
   private func rows(_ tabs: [TabSummary]) -> some View {
     ForEach(tabs) { tab in
       HStack(spacing: 10) {
-        IconGlyph(icon: tab.faviconURL.map { .image($0, fallback: "globe") } ?? tab.url.map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"),
-                  font: .system(size: 13), size: 15, imageCornerRadius: 3.2)
+        // An incognito workspace's page asks no server for its icon: one on this Mac, else the globe (`TabSummary.rowIcon`).
+        IconGlyph(icon: tab.rowIcon, font: .system(size: 13), size: 15, imageCornerRadius: 3.2)
+          .environment(\.commandImagesOffline, tab.isPrivate)
         Text(tab.rowTitle)
           .foregroundColor(Color.secondary.opacity(0.8))
           .lineLimit(1)

@@ -62,12 +62,8 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
     return DewSymbol(rawValue: name).map { .custom($0.rawValue) } ?? .symbol(name)
   }
 
-  /// A page's icon in a row: its site's favicon, else the globe (as `LazySearchOptionsBuilder.pageIcon` draws it, which
-  /// is the main actor's here).
-  public var rowIcon: IconSpec {
-    if let url, url.host != nil { return .favicon(page: url, fallback: "globe") }
-    return .symbol("globe")
-  }
+  /// A page's icon in a row: its site's favicon, else the globe (`LazySearchOptionsBuilder.pageIcon`).
+  public var rowIcon: IconSpec { LazySearchOptionsBuilder.pageIcon(favicon: nil, page: url) }
 
   /// The title shown for a page: its own, else its address without the scheme.
   public var displayTitle: String {

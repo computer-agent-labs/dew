@@ -132,9 +132,11 @@ DewContextMenuContext* ContextFromParams(CefRefPtr<CefContextMenuParams> params)
 
 constexpr int kUserMenuBase = MENU_ID_USER_FIRST + 100;
 
+}  // namespace
+
 // A browser whose request context is off the record (a private page's, or one Chrome created in it): nothing of its
-// pages (URLs, origins, console text) goes to dew-engine.log, which stays on disk (nothing of private browsing
-// is tracked). Chromium's own chromium.log leaves their console out too (`LogConsoleMessage`).
+// pages (URLs, origins, console text, downloads' files) goes to dew-engine.log, which stays on disk (nothing of
+// private browsing is tracked). Chromium's own chromium.log leaves their console out too (`LogConsoleMessage`).
 bool IsOffTheRecord(DewBrowser* b, CefRefPtr<CefBrowser> browser) {
   if (b && b.profileKind == DewProfileKindIncognito) {
     return true;
@@ -148,8 +150,6 @@ bool IsOffTheRecord(DewBrowser* b, CefRefPtr<CefBrowser> browser) {
 std::string Loggable(bool offTheRecord, const CefString& s) {
   return offTheRecord ? std::string("(private)") : s.ToString();
 }
-
-}  // namespace
 
 CefRefPtr<Client> Client::DefaultClient() {
   static CefRefPtr<Client> client = new Client(nil, Kind::kDefault);

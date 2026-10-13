@@ -272,6 +272,8 @@ public final class BrowserLibrary {
 
   /// All tabs in workspace-then-tab order.
   public var allTabs: [BrowserTab] { workspaces.flatMap(\.tabs) }
+  /// The pages of open and archived workspaces (an archived incognito workspace's are private too).
+  public var allTabsIncludingArchived: [BrowserTab] { allTabs + archivedWorkspaces.flatMap(\.tabs) }
 
   public func workspace(withID id: UUID) -> Workspace? {
     workspaces.first { $0.id == id } ?? archivedWorkspaces.first { $0.id == id }

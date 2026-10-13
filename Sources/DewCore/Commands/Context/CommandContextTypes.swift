@@ -79,6 +79,11 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
     return title.isEmpty ? nil : title
   }
 
+  /// The page's icon in lists (Lazy Search, Archived Workspaces): its favicon, else its site's from Google's service, else
+  /// the globe. A private page's never names its site to Google; show it with `\.commandImagesOffline` so its favicon
+  /// comes only from this Mac (`LazySearchOptionsBuilder.pageIcon`).
+  public var rowIcon: IconSpec { LazySearchOptionsBuilder.pageIcon(favicon: faviconURL, page: url, isPrivate: isPrivate) }
+
   public var rowTitle: String {
     if let userFacingTitle { return userFacingTitle }
     if let host = url?.host, !host.isEmpty { return host }

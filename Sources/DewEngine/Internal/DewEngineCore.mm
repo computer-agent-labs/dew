@@ -1481,6 +1481,8 @@ static NSString* const kWebStoreInterceptScript =
   }
   DewDownload* d = [[DewDownload alloc] initWithIdentifier:item->GetId()];
   d.browserIdentifier = browser ? browser->GetIdentifier() : 0;
+  // Kept with the download through the folder choice: a private page's file is never named in the log.
+  d.offTheRecord = !browser || dew::IsOffTheRecord([self browserForCefIdentifier:browser->GetIdentifier()], browser);
   NSString* name = dew::ToNS(suggestedName);
   if (!name.length) {
     name = @"download";
@@ -1523,7 +1525,7 @@ static NSString* const kWebStoreInterceptScript =
   _downloads[@(item->GetId())] = d;
   [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
-  dew::Log("download %u -> %s", item->GetId(), dest.path.UTF8String);
+  dew::Log("download %u -> %s", item->GetId(), dew::Loggable(d.offTheRecord, dew::ToStd(dest.path)).c_str());
   [self.delegate engine:self didStartDownload:d];
   [self watchOrphanedDownloads];
   return YES;
@@ -1548,7 +1550,7 @@ static NSString* const kWebStoreInterceptScript =
   d.awaitingDestination = NO;
   [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
-  dew::Log("download %u -> %s", itemID, dest.path.UTF8String);
+  dew::Log("download %u -> %s", itemID, dew::Loggable(d.offTheRecord, dew::ToStd(dest.path)).c_str());
   [self.delegate engine:self didStartDownload:d];
   [self watchOrphanedDownloads];
 }

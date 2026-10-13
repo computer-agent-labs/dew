@@ -51,6 +51,11 @@ NSURL* _Nullable ToURL(const CefString& s);
 double NowMs();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
+// A browser whose request context is off the record (a private page's, or one Chrome created in it): the engine log
+// leaves out its URLs, origins, console text and downloads' files (DewClient.mm).
+bool IsOffTheRecord(DewBrowser* _Nullable b, CefRefPtr<CefBrowser> browser);
+// `s` as the log shows it: "(private)" for an off-the-record browser.
+std::string Loggable(bool offTheRecord, const CefString& s);
 
 // External message pump integrated with the main CFRunLoop (common modes).
 void PumpInstall();                   // before CefInitialize
@@ -366,6 +371,9 @@ typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, De
 - (void)setSuggestedName:(NSString*)name;
 @property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
 @property(nonatomic, readwrite) NSInteger browserIdentifier;
+/// Started by an off-the-record browser (a private page's), or by none the engine could tell: the log never names its
+/// file or folder (`dew::IsOffTheRecord`).
+@property(nonatomic) BOOL offTheRecord;
 @property(nonatomic, readwrite, copy, nullable) NSURL* destination;
 /// Reads the danger state through patch 0007's exports (in-progress downloads only).
 - (void)refreshDanger;

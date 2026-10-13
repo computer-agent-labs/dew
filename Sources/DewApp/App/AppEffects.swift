@@ -220,6 +220,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
     app.refreshDisplayedTabs(immediately: true)
     app.updateNotificationMuting()
+    // Into incognito: a voice question for Dew Agent being recorded is dropped.
+    AppExtras.appChat?.workspaceSwitched(in: app)
   }
 
   /// `ActionEffects` requirement (sidebar drops outside the window): a method with an extra defaulted parameter would not

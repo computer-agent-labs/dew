@@ -259,6 +259,44 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertNotNil(loader.rowImage(engineImage: nil, faviconURL: missing, pageURL: page, isPrivate: true), "then shown, from memory")
   }
 
+  func testArchivedIncognitoPagesIconsStayOffline() async throws {
+    // An incognito workspace archived (and the app relaunched: its pages have no favicon URL any more).
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let library = Fixture.library()
+    let incognito = Fixture.workspace("Incognito", in: library)
+    incognito.isPrivate = true
+    let secret = Fixture.tab("https://clinic.example/booking", in: incognito)
+    let normal = Fixture.workspace("Home", in: library)
+    let page = Fixture.tab("https://news.example/", in: normal)
+    WorkspaceArchivalUseCase.archive(incognito, in: library)
+    XCTAssertFalse(library.allTabs.contains(secret))
+    let pages = library.allTabsIncludingArchived
+    XCTAssertTrue(pages.contains(secret), "lookups see archived pages")
+
+    // Its card's rows name no site to Google; their icons come only from this Mac.
+    let row = TabSummary(workspaceID: incognito.id, url: secret.url, isPrivate: secret.isPrivatePage)
+    XCTAssertEqual(row.rowIcon, .symbol("globe"))
+    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: "globe"), "normal pages as before")
+
+    // Whatever asks for its site's icon from Google, or its favicon, gets it offline only.
+    let site = try XCTUnwrap(secret.url)
+    for url in [FaviconURL.forPage(site), FaviconLoader.faviconURL(forSite: site)].compactMap({ $0 }) {
+      XCTAssertTrue(FaviconLoader.isPrivateIcon(url, among: pages, isPrivate: \.isPrivatePage))
+    }
+    secret.faviconURL = favicon
+    XCTAssertTrue(FaviconLoader.isPrivateIcon(favicon, among: pages, isPrivate: \.isPrivatePage))
+    XCTAssertFalse(FaviconLoader.isPrivateIcon(try XCTUnwrap(FaviconURL.forPage(try XCTUnwrap(page.url))), among: pages,
+                                               isPrivate: \.isPrivatePage))
+    let loader = makeLoader()
+    let missing = await loader.offlineImage(for: favicon, among: pages)
+    XCTAssertNil(missing, "not on this Mac: none")
+    let engineImage = FaviconTestImages.image()
+    secret.liveState.faviconImage = engineImage
+    let fromMemory = await loader.offlineImage(for: favicon, among: pages)
+    XCTAssertTrue(fromMemory === engineImage, "the engine's image, kept in memory")
+    XCTAssertEqual(StubNetwork.requestCount, 0)
+  }
+
   func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
     let loader = makeLoader()
     store.save(FaviconTestImages.image(), for: favicon)

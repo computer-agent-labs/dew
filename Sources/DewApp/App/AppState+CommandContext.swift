@@ -452,11 +452,20 @@ extension AppState: CommandContext {
   // MARK: Optional
 
   /// Through the favicon cache: `data:` URLs (pages that draw their icon), the icons kept on disk, network retries. A
-  /// private page's icon is never fetched here: only one already on this Mac (`FaviconLoader.cachedImage`).
+  /// private page's icon (open, archived or closed; its favicon or its site's from Google) is never fetched here: only
+  /// one already on this Mac (`offlineImage`).
   func image(for url: URL) async -> NSImage? {
-    let isPrivateIcon = (library.allTabs + actions.recentlyClosed).contains { $0.faviconURL == url && runtime.isPrivate($0) }
-    if isPrivateIcon { return await FaviconLoader.shared.cachedImage(for: url) }
+    let pages = library.allTabsIncludingArchived + actions.recentlyClosed
+    if FaviconLoader.isPrivateIcon(url, among: pages, isPrivate: runtime.isPrivate) {
+      return await FaviconLoader.shared.offlineImage(for: url, among: pages)
+    }
     return await FaviconLoader.shared.image(for: url)
+  }
+
+  /// An icon from this Mac only (Lazy Search in private browsing, an archived incognito workspace's pages): a page's
+  /// engine image in memory, else the favicon cache's memory and disk.
+  func offlineImage(for url: URL) async -> NSImage? {
+    await FaviconLoader.shared.offlineImage(for: url, among: library.allTabsIncludingArchived + actions.recentlyClosed)
   }
 
   /// While a command modal is up the window (not the page) is first responder and pages ignore mouse moves; afterwards

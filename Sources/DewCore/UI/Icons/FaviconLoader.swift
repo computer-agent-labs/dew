@@ -183,6 +183,25 @@ public final class FaviconLoader {
     }.value
   }
 
+  /// The icon at `url` is a private page's among `pages` (open, archived and closed ones: wherever a private page can be
+  /// listed), its favicon or its site's from Google's service (both forms: `faviconURL(forSite:)`, `FaviconURL.forPage`).
+  /// Such an icon is only looked up on this Mac (`offlineImage`), never fetched (2026-10-12).
+  public static func isPrivateIcon(_ url: URL, among pages: [BrowserTab], isPrivate: (BrowserTab) -> Bool) -> Bool {
+    pages.contains { page in
+      guard isPrivate(page) else { return false }
+      if page.faviconURL == url { return true }
+      guard let site = page.url else { return false }
+      return faviconURL(forSite: site) == url || FaviconURL.forPage(site) == url
+    }
+  }
+
+  /// An icon without the network: the engine's image of a page with that favicon in memory (a private page's is kept
+  /// nowhere else), else this cache's, a `data:` URL's, a file's or the disk cache's (`cachedImage`).
+  public func offlineImage(for url: URL, among pages: [BrowserTab]) async -> NSImage? {
+    if let image = pages.lazy.compactMap({ $0.faviconURL == url ? $0.liveState.faviconImage : nil }).first { return image }
+    return await cachedImage(for: url)
+  }
+
   /// Google's S2 favicon service URL for a site.
   public nonisolated static func faviconURL(forSite site: URL, size: Int = 64) -> URL? {
     guard let host = site.host() else { return nil }

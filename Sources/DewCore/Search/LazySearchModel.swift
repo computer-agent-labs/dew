@@ -158,6 +158,10 @@ public final class LazySearchModel {
   /// private page's address never goes into a normal page (it would be saved, synced and added to history there).
   private var opensIntoPrivate: Bool { targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace }
 
+  /// Where what the bar opens goes: the edited page's workspace (a mini-window's, whatever the main window shows), else
+  /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
+  private var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
+
   /// The page Replace navigates: the edited one, else the current main or split-screen page.
   private func replacedTabID(side: Bool) -> UUID? {
     targetTabID ?? (side ? env.context.secondaryTabID : env.context.primaryTabID)
@@ -382,21 +386,28 @@ public final class LazySearchModel {
   }
 
   /// Tab rows: reopen closed tabs, ⌘ duplicate (into the current workspace), ⇧ bring into split screen, else jump
-  /// (switching workspace). In an incognito workspace a page of another workspace opens here instead (`opensHere`).
+  /// (switching workspace). Where the bar's pages go is private (an incognito workspace, or a private page's URL edited in
+  /// a mini-window): a page of another workspace opens there instead (`opensHere`). A private page's address never goes
+  /// into a normal workspace or page (it would be saved, synced and added to history there).
   private func performTab(_ id: UUID, side: Bool, here: Bool, duplicate: Bool) {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
+    let mayOpenAddress = !tab.isPrivate || opensIntoPrivate
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) || opensHere(tab) {
-      // A closed private page never opens in a normal workspace or page (it would be saved, synced and added to history
-      // there).
-      guard let url = tab.url, !tab.isPrivate || opensIntoPrivate else { return }
-      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
+      guard let url = tab.url, mayOpenAddress else { return }
+      open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
     } else if duplicate {
-      ctx.duplicateTabHere(id, inSide: side)
+      if destinationWorkspaceID == snapshot.currentWorkspaceID {
+        ctx.duplicateTabHere(id, inSide: side)
+      } else if let url = tab.url, mayOpenAddress {
+        // The edited page is in another workspace (a mini-window's): a copy of the address there.
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
+                                                        workspaceID: destinationWorkspaceID))
+      }
     } else if side {
-      if tab.workspaceID == snapshot.currentWorkspaceID {
+      if tab.workspaceID == destinationWorkspaceID {
         if tab.isInSideView { ctx.goToTab(id) } else { ctx.toggleTabInSideView(id) }
-      } else if let url = tab.url {
+      } else if let url = tab.url, mayOpenAddress {
         ctx.createTab(url: url, options: TabOpenOptions(inSide: true, switchToTab: true, createLast: createLastTab,
                                                         workspaceID: targetWorkspaceID))
       }
@@ -407,16 +418,18 @@ public final class LazySearchModel {
 
   /// Lazy Search in an incognito workspace ("History, read only", 2026-10-12) lists your history and the
   /// pages of other workspaces too, read only: one chosen opens here, as a page of this workspace (in place with
-  /// Replace), never by jumping out of it, and its visits add no history. Workspace rows still switch workspaces.
+  /// Replace), never by jumping out of it, and its visits add no history. Workspace rows still switch workspaces. The
+  /// same for a private page's URL edited in a mini-window, whatever the main window shows: "here" is that page's
+  /// workspace.
   private func opensHere(_ tab: TabSummary) -> Bool {
-    snapshot.isPrivateWorkspace && tab.workspaceID != snapshot.currentWorkspaceID
+    opensIntoPrivate && tab.workspaceID != destinationWorkspaceID
   }
 
   /// The highlighted row's action text (`LazySearchAction.verb`), "Open here" for a page that opens in this incognito
   /// workspace (the mockup's).
   public func verb(for option: LazySearchOption?) -> String? {
     guard let option else { return nil }
-    if snapshot.isPrivateWorkspace {
+    if opensIntoPrivate {
       switch option.action {
       case .tab(let id, _):
         if let tab = snapshot.tabByID[id], opensHere(tab) { return "Open here" }

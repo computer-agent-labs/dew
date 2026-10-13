@@ -396,8 +396,10 @@ public final class BrowserActions {
     guard canUndo else { return }
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
-      // Not back across the private browsing boundary: its workspace turned private or normal since (`canMove`).
-      guard self.canMove(tab, to: workspace) else { return self.refuseUndoAcrossBoundary(into: workspace) }
+      // Not back across the private browsing boundary: its workspace, or a subpage's, turned private or normal since.
+      guard self.canRestore([tab] + children, into: workspace) else {
+        return self.refuseUndoAcrossBoundary(into: workspace)
+      }
       if !self.library.contains(workspace) {
         self.restoreDeletedWorkspace(workspace, at: self.library.regularVisibleWorkspaces.count)
       }
@@ -459,12 +461,18 @@ public final class BrowserActions {
     onPagesTurnedPrivate?(tabs)
   }
 
-  /// Undoing a move or a close would put a page back across the boundary (`canMove`: a workspace turned private or
-  /// normal in between): the page stays where it is (a closed one stays closed) and a toast says why.
+  /// Every page an undo would put back into `workspace` (a page and the subpages it took along, wherever they are now)
+  /// stays on its side of the boundary (`canMove`). If one wouldn't, the whole undo is refused: nothing moves.
+  private func canRestore(_ pages: [BrowserTab], into workspace: Workspace) -> Bool {
+    pages.allSatisfy { canMove($0, to: workspace) }
+  }
+
+  /// Undoing a move or a close would put a page back across the boundary (`canRestore`: a workspace turned private or
+  /// normal in between): the pages stay where they are (closed ones stay closed) and one toast says why.
   private func refuseUndoAcrossBoundary(into workspace: Workspace) {
-    let now = workspace.isPrivate ? "is incognito now" : "isn't incognito any more"
-    fx.present(toast: .init(title: "Can't undo", subtitle: "\(workspace.titleWithIcon()) \(now)", icon: "arrow.uturn.backward",
-                            sentiment: .negative))
+    // (The workspace itself may not have changed: a subpage's did.)
+    let why = workspace.isPrivate ? "\(workspace.titleWithIcon()) is incognito" : "Incognito pages stay out of \(workspace.titleWithIcon())"
+    fx.present(toast: .init(title: "Can't undo", subtitle: why, icon: "arrow.uturn.backward", sentiment: .negative))
   }
 
   // MARK: - Lock / rename / collapse
@@ -686,8 +694,10 @@ public final class BrowserActions {
     guard canUndo else { return }
     fx.registerUndo(title: "Page moved", stack: stackUndo, undo: { [weak self] in
       guard let self else { return }
-      // Not back across the private browsing boundary: either workspace turned private or normal since (`canMove`).
-      guard self.canMove(tab, to: source) else { return self.refuseUndoAcrossBoundary(into: source) }
+      // Not back across the private browsing boundary: a workspace it or a subpage is in turned private or normal since.
+      guard self.canRestore([tab] + children.filter { !$0.displayInSideView }, into: source) else {
+        return self.refuseUndoAcrossBoundary(into: source)
+      }
       if !self.library.contains(source) { self.restoreDeletedWorkspace(source, at: self.library.regularVisibleWorkspaces.count) }
       target.removeFromTabs(tab)
       source.insertIntoTabs(tab, at: index)

@@ -246,7 +246,7 @@ final class PrivateBrowsingTests: XCTestCase {
     fx.performUndo()
     XCTAssertTrue(secret.workspace === other, "a private page never goes back into a now-normal workspace")
     XCTAssertEqual(fx.toasts.last?.title, "Can't undo")
-    XCTAssertEqual(fx.toasts.last?.subtitle, "\(incognito.titleWithIcon()) isn't incognito any more")
+    XCTAssertEqual(fx.toasts.last?.subtitle, "Incognito pages stay out of \(incognito.titleWithIcon())")
 
     // And the reverse: a normal page doesn't go back into a workspace that turned incognito.
     let work = Fixture.workspace("Work", in: library)
@@ -256,7 +256,7 @@ final class PrivateBrowsingTests: XCTestCase {
     actions.editWorkspace(normal, isPrivate: true)
     fx.performUndo()
     XCTAssertTrue(page.workspace === work)
-    XCTAssertEqual(fx.toasts.last?.subtitle, "\(normal.titleWithIcon()) is incognito now")
+    XCTAssertEqual(fx.toasts.last?.subtitle, "\(normal.titleWithIcon()) is incognito")
 
     // Closed pages: not reopened across it either; they stay closed (and private ones private).
     let closedSecret = Fixture.tab("https://closed-secret.example", in: other)
@@ -283,6 +283,46 @@ final class PrivateBrowsingTests: XCTestCase {
     actions.removeTab(back)
     fx.performUndo()
     XCTAssertTrue(back.workspace === work)
+  }
+
+  func testUndoRefusesAWholeSubtreeIfOnePageWouldCrossTheBoundary() {
+    let fx = RecordingEffects()
+    actions.effects = fx
+    let b = Fixture.workspace("B", in: library), c = Fixture.workspace("C", in: library)
+
+    // A page and its subpage moved from Home to B, the subpage then on to C, which turns incognito.
+    let parent = Fixture.tab("https://parent.example", in: normal)
+    let child = Fixture.tab("https://child.example", in: normal, parent: parent)
+    Fixture.tab("https://stay.example", in: normal)
+    actions.moveTab(parent, to: b)
+    XCTAssertTrue(child.workspace === b, "the subpage went along")
+    actions.moveTab(child, to: c)
+    actions.editWorkspace(c, isPrivate: true)
+    fx.performUndo()
+    XCTAssertTrue(child.workspace === c, "the subpage's own move: refused")
+    let toasts = fx.toasts.count
+    fx.performUndo()
+    XCTAssertTrue(parent.workspace === b, "the page's move would take its now-private subpage back to Home: refused whole")
+    XCTAssertTrue(child.workspace === c)
+    XCTAssertFalse(normal.tabs.contains(parent) || normal.tabs.contains(child))
+    XCTAssertEqual(fx.toasts.count, toasts + 1, "one toast")
+    XCTAssertEqual(fx.toasts.last?.subtitle, "Incognito pages stay out of \(normal.titleWithIcon())")
+
+    // Closing a page whose locked subpage stays, then moved to a workspace that turns incognito: no reopening either.
+    let d = Fixture.workspace("D", in: library), e = Fixture.workspace("E", in: library)
+    let closing = Fixture.tab("https://closing.example", in: d)
+    let locked = Fixture.tab("https://locked.example", in: d, parent: closing)
+    locked.locked = true
+    Fixture.tab("https://other.example", in: d)
+    actions.removeTab(closing)
+    XCTAssertTrue(locked.workspace === d, "a locked subpage stays open")
+    actions.moveTab(locked, to: e)
+    actions.editWorkspace(e, isPrivate: true)
+    fx.performUndo()   // the subpage's move: refused
+    fx.performUndo()   // reopening the page would bring its subpage back into D
+    XCTAssertNil(closing.workspace, "it stays closed")
+    XCTAssertTrue(locked.workspace === e)
+    XCTAssertTrue(actions.recentlyClosed.contains(closing))
   }
 
   // MARK: Closed pages and archiving
@@ -685,6 +725,52 @@ final class PrivateLazySearchTests: XCTestCase {
     makeModel(normalEdit).perform(LazySearchOption(id: "x", action: .tab(id: closedSecret.id, pendingDeletion: true), title: "Secret bank",
                                                    icon: .symbol("globe")))
     XCTAssertFalse(context.log.contains { $0.contains("bank.example") })
+  }
+
+  func testAPrivatePagesURLEditOpensEveryResultInItsOwnWorkspace() throws {
+    // ⌘L in a private mini-window while the main window shows a normal workspace: results follow the private page's
+    // workspace, not the main window's.
+    env.editTabURL(secretTab.id)
+    guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("no Lazy Search") }
+    let verge = try XCTUnwrap(context.tabs.first { $0.title == "The Verge" })
+    let github = try XCTUnwrap(context.tabs.first { $0.title == "GitHub" })
+    func choose(_ action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, unlocked: Bool = false) {
+      let model = makeModel(request)
+      if unlocked { model.toggleLock(.here) }
+      model.perform(LazySearchOption(id: "x", action: action, title: "", icon: .symbol("globe")), secondaryAction: secondaryAction)
+    }
+    XCTAssertEqual(makeModel(request).verb(for: LazySearchOption(id: "x", action: .tab(id: verge.id, pendingDeletion: false), title: "",
+                                                                icon: .symbol("globe"))), "Open here")
+
+    // An open normal page: opens in the private page (Replace), never by jumping to the normal page.
+    choose(.tab(id: verge.id, pendingDeletion: false))
+    XCTAssertEqual(context.log.last { $0.hasPrefix("navigate(") || $0.hasPrefix("goToTab(") }, "navigate(\(secretTab.id),https://theverge.com)")
+    // Duplicate: a page with its address in the private workspace, not a normal copy.
+    choose(.tab(id: github.id, pendingDeletion: false), secondaryAction: .duplicate)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("duplicateTabHere") || $0.hasPrefix("goToTab(") })
+    XCTAssertEqual(context.tabs.last?.url?.absoluteString, "https://github.com")
+    XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
+    // From history, an entry with an open page in the main window's workspace: here too.
+    choose(.historyItem(url: URL(string: "https://github.com")!, openTabID: github.id, pendingDeletion: false), unlocked: true)
+    XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
+    XCTAssertEqual(context.currentWorkspaceID, context.workspaces.first { $0.title == "Work" }?.id, "the main window stays where it was")
+
+    // A normal page's URL edited while an incognito workspace is current: no private page's address goes into it, by
+    // any action.
+    context.currentWorkspaceID = secretWorkspace.id
+    context.primaryTabID = secretTab.id
+    env.modals.dismiss()
+    env.editTabURL(github.id)
+    guard case .lazySearch(let normalEdit)? = env.modals.modal else { return XCTFail("no Lazy Search") }
+    let before = context.log.count
+    for secondaryAction in [LazySearchSecondaryAction.duplicate, nil] {
+      let model = makeModel(normalEdit)
+      model.toggleLock(.side)
+      model.perform(LazySearchOption(id: "x", action: .tab(id: secretTab.id, pendingDeletion: false), title: "", icon: .symbol("globe")),
+                    secondaryAction: secondaryAction)
+    }
+    XCTAssertFalse(context.log.dropFirst(before).contains { $0.contains("clinic.example") || $0.hasPrefix("duplicateTabHere") ||
+                                                            $0.hasPrefix("toggleTabInSideView") })
   }
 
   func testEditTabURLMarksAPrivatePagesRequest() {

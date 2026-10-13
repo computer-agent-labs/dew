@@ -223,7 +223,7 @@ struct LazySearchOptionsBuilder {
   // MARK: Rows
 
   /// A private page's icon is its own favicon or the globe: its site isn't sent to Google's favicon service.
-  static func pageIcon(favicon: URL?, page: URL?, isPrivate: Bool = false) -> IconSpec {
+  nonisolated static func pageIcon(favicon: URL?, page: URL?, isPrivate: Bool = false) -> IconSpec {
     if let favicon { return .image(favicon, fallback: "globe") }
     if !isPrivate, let page, page.host != nil { return .favicon(page: page, fallback: "globe") }
     return .symbol("globe")
