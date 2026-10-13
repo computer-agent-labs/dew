@@ -274,7 +274,14 @@ std::string LiveBrowserSummary() {
   std::string out;
   for (auto& it : LiveBrowsers()) {
     CefRefPtr<CefFrame> f = it.second->GetMainFrame();
-    out += std::to_string(it.first) + ":" + (f ? f->GetURL().ToString().substr(0, 80) : std::string("?")) + " ";
+    // Logged at shutdown: a private page's address never (`IsOffTheRecord`), nor one whose context is already gone and
+    // can't tell.
+    CefRefPtr<CefBrowserHost> host = it.second->GetHost();
+    std::string url = !f ? "?"
+                      : !host || !host->GetRequestContext() ? "(unknown)"
+                      : IsOffTheRecord(nil, it.second) ? "(private)"
+                      : f->GetURL().ToString().substr(0, 80);
+    out += std::to_string(it.first) + ":" + url + " ";
   }
   return out;
 }
