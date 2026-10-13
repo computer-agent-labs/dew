@@ -157,7 +157,9 @@ final class CommandRegistryTests: XCTestCase {
   func testEditTabURLDecodesSearchTermsAndLocksReplace() {
     context.tabs[0].url = URL(string: "https://www.google.com/search?q=swift+concurrency%3F")
     env.run(.editMainPageLink)
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(text: "swift concurrency?", modifiers: .here)))
+    // Naming the page and its workspace: what's entered goes there, wherever the main window is.
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(text: "swift concurrency?", modifiers: .here, tabID: context.tabs[0].id,
+                                                                   workspaceID: context.tabs[0].workspaceID)))
     env.run(.editMainPageLink)
     XCTAssertNil(env.modals.modal, "toggles when identical")
   }

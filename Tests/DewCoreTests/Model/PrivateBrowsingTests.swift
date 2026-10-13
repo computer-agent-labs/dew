@@ -230,6 +230,61 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertFalse(secret.workspace === incognito)
   }
 
+  // MARK: Undo across the boundary
+
+  func testUndoNeverTakesAPageAcrossThePrivateBoundary() {
+    let fx = RecordingEffects()
+    actions.effects = fx
+
+    // Moved between two incognito workspaces, then the one it came from turned normal: it stays incognito.
+    let other = actions.createPrivateWorkspace(goTo: false)
+    let secret = Fixture.tab("https://secret.example", in: incognito)
+    Fixture.tab("https://keep.example", in: incognito)
+    actions.moveTab(secret, to: other)
+    XCTAssertTrue(secret.workspace === other)
+    actions.editWorkspace(incognito, isPrivate: false)
+    fx.performUndo()
+    XCTAssertTrue(secret.workspace === other, "a private page never goes back into a now-normal workspace")
+    XCTAssertEqual(fx.toasts.last?.title, "Can't undo")
+    XCTAssertEqual(fx.toasts.last?.subtitle, "\(incognito.titleWithIcon()) isn't incognito any more")
+
+    // And the reverse: a normal page doesn't go back into a workspace that turned incognito.
+    let work = Fixture.workspace("Work", in: library)
+    let page = Fixture.tab("https://page.example", in: normal)
+    Fixture.tab("https://stay.example", in: normal)
+    actions.moveTab(page, to: work)
+    actions.editWorkspace(normal, isPrivate: true)
+    fx.performUndo()
+    XCTAssertTrue(page.workspace === work)
+    XCTAssertEqual(fx.toasts.last?.subtitle, "\(normal.titleWithIcon()) is incognito now")
+
+    // Closed pages: not reopened across it either; they stay closed (and private ones private).
+    let closedSecret = Fixture.tab("https://closed-secret.example", in: other)
+    Fixture.tab("https://other.example", in: other)
+    actions.removeTab(closedSecret)
+    actions.editWorkspace(other, isPrivate: false)
+    fx.performUndo()
+    XCTAssertNil(closedSecret.workspace)
+    XCTAssertFalse(other.tabs.contains(closedSecret))
+    XCTAssertTrue(closedSecret.isPrivatePage)
+    XCTAssertTrue(actions.recentlyClosed.contains(closedSecret))
+
+    let closed = Fixture.tab("https://closed.example", in: work)
+    Fixture.tab("https://work.example", in: work)
+    actions.removeTab(closed)
+    actions.editWorkspace(work, isPrivate: true)
+    fx.performUndo()
+    XCTAssertNil(closed.workspace)
+    XCTAssertFalse(work.tabs.contains(closed))
+
+    // Within one kind, undo as before.
+    let back = Fixture.tab("https://back.example", in: work)
+    Fixture.tab("https://more.example", in: work)
+    actions.removeTab(back)
+    fx.performUndo()
+    XCTAssertTrue(back.workspace === work)
+  }
+
   // MARK: Closed pages and archiving
 
   func testAClosedPrivatePageStaysPrivateAndGoesWithItsWorkspace() {
@@ -315,11 +370,52 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertFalse(library.workspaces.contains(visited), "its last page closed")
   }
 
-  func testArchivingAPrivateWorkspaceDeletesIt() {
-    Fixture.tab("https://secret.example", in: incognito)
+  func testArchivingAnIncognitoWorkspaceKeepsItIncognito() async throws {
+    // Renamed (so kept for good), then archived: in Archived Workspaces, still incognito, back after a relaunch.
+    let db = try AppDatabase.inMemory()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    let secret = Fixture.tab("https://secret.example/", title: "Secret", in: incognito)
+    actions.editWorkspace(incognito, title: "Renamed")
     actions.archiveWorkspace(incognito)
     XCTAssertFalse(library.workspaces.contains(incognito))
-    XCTAssertFalse(library.archivedWorkspaces.contains(incognito), "never kept in Archived Workspaces")
+    XCTAssertTrue(library.archivedWorkspaces.contains(incognito), "under Archived Workspaces, not deleted")
+    XCTAssertTrue(incognito.isPrivate)
+    XCTAssertTrue(secret.isPrivatePage, "its pages stay out of normal workspaces' Lazy Search (`TabSummary.isPrivate`)")
+    store.flushSynchronously()
+
+    let restored = try SessionStore.loadLibrary(from: db)
+    let archived = try XCTUnwrap(restored.archivedWorkspaces.first { $0.id == incognito.id })
+    XCTAssertTrue(archived.isPrivate)
+    XCTAssertEqual(archived.title, "Renamed")
+    XCTAssertEqual(archived.tabs.map(\.url?.absoluteString), ["https://secret.example/"])
+    XCTAssertEqual(try row("faviconURL", of: secret, in: db), .null, "only what reopens its pages")
+    XCTAssertEqual(archived.archivedTimestamp, SessionStore.undated, "not when it was archived (no times kept)")
+
+    // Unarchived: incognito again.
+    let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
+                                         effects: RecordingEffects())
+    restoredActions.unarchiveWorkspace(archived)
+    XCTAssertTrue(restored.workspaces.contains(archived))
+    XCTAssertTrue(archived.isPrivate)
+    XCTAssertTrue(archived.tabs.allSatisfy(\.isPrivatePage))
+  }
+
+  // MARK: Dew Agent in incognito
+
+  func makeRuntime(loadDuration: Duration) -> (TabRuntime, MockBrowserEngine) {
+    let engine = MockBrowserEngine(loadDuration: loadDuration)
+    return (TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil), engine)
+  }
+
+  /// The workspace turns incognito: its pages' browsers move to off-the-record profiles (`AppEffects` does this in the
+  /// app), and the page shows again in its new one.
+  func turnPrivate(_ ws: Workspace, runtime: TabRuntime, showing page: BrowserTab) throws -> MockBrowserHandle {
+    actions.editWorkspace(ws, isPrivate: true)
+    _ = runtime.workspaceProfileDidChange(ws)
+    let browser = try XCTUnwrap(runtime.ensureBrowser(for: page) as? MockBrowserHandle)
+    XCTAssertTrue(browser.profile.isIncognito)
+    return browser
   }
 
   // MARK: Lazy Search's icons in private browsing
@@ -365,6 +461,38 @@ final class PrivateBrowsingTests: XCTestCase {
     newSite.setPermission(.camera, .always)
     XCTAssertNil(library.pagePreference(for: URL(string: "https://new.example")), "not a saved (or synced) row")
     XCTAssertEqual(library.pagePreference(for: URL(string: "https://new.example"), isPrivate: true)?.camera, .always)
+  }
+
+  func testPrivateSitePermissionsReachEveryPrivatePagesProfile() throws {
+    // Each private page has an off-the-record profile of its own; the settings changed on one are every private page's.
+    let (runtime, engine) = makeRuntime(loadDuration: .zero)
+    let a = Fixture.tab("https://site.example/a", in: incognito)
+    let b = Fixture.tab("https://other.example/", in: incognito)
+    let page = Fixture.tab("https://site.example/", in: normal)
+    let aProfile = try XCTUnwrap(runtime.ensureBrowser(for: a)).profile
+    let bProfile = try XCTUnwrap(runtime.ensureBrowser(for: b)).profile
+    XCTAssertNotEqual(aProfile, bProfile)
+    _ = runtime.ensureBrowser(for: page)
+    // As the app wires the private store (`AppDelegate`).
+    let store = PrivateSitePreferenceStore(library: library) { runtime.sitePreferenceDidChange(host: $0?.host) }
+    let editor = SitePreferenceEditor(host: "site.example", store: store, engine: engine, profile: aProfile)
+    editor.setPermission(.location, .deny)
+    let location = "\(ContentSettingKind.geolocation.rawValue)|https://site.example"
+    XCTAssertEqual(engine.profileContentSettings[aProfile]?[location], .block)
+    XCTAssertEqual(engine.profileContentSettings[bProfile]?[location], .block, "an open private page on another site gets it too")
+    XCTAssertNil(engine.profileContentSettings[.shared]?[location], "normal pages don't")
+
+    // A private page opened afterwards has it before it loads.
+    let c = Fixture.tab("https://site.example/c", in: incognito)
+    let cProfile = try XCTUnwrap(runtime.ensureBrowser(for: c)).profile
+    XCTAssertEqual(engine.profileContentSettings[cProfile]?[location], .block)
+
+    // Back to the defaults: cleared from every one of them.
+    editor.reset()
+    for profile in [aProfile, bProfile, cProfile] { XCTAssertEqual(engine.profileContentSettings[profile]?[location], .default) }
+    let d = Fixture.tab("https://site.example/d", in: incognito)
+    let dProfile = try XCTUnwrap(runtime.ensureBrowser(for: d)).profile
+    XCTAssertNil(engine.profileContentSettings[dProfile]?[location])
   }
 }
 
@@ -519,6 +647,44 @@ final class PrivateLazySearchTests: XCTestCase {
     model.searchText = "clinic.com"
     let goTo = try XCTUnwrap(model.flatOptions.first { if case .goTo = $0.action { return true } else { return false } })
     XCTAssertEqual(goTo.icon, .symbol("globe"), "the typed site isn't sent to Google's favicon service")
+  }
+
+  func testEditingAPrivatePagesURLGoesToThatPageNotTheMainWindows() throws {
+    // ⌘L in a mini-window on a private page while the main window shows a normal workspace and its page (GitHub).
+    let github = try XCTUnwrap(context.primaryTabID)
+    env.editTabURL(secretTab.id)
+    guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("no Lazy Search") }
+    XCTAssertEqual(request.tabID, secretTab.id)
+    XCTAssertEqual(request.workspaceID, secretWorkspace.id)
+    func goTo(_ text: String, in model: LazySearchModel) throws {
+      model.searchText = text
+      model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { if case .goTo = $0.action { return true } else { return false } })
+      model.choose(at: model.highlightedIndex)
+    }
+
+    // Replace (locked): the private page navigates; the normal page stays as it was (no history, no sync of it).
+    try goTo("clinic.com/hours", in: makeModel(request))
+    XCTAssertEqual(context.log.last { $0.hasPrefix("navigate(") }, "navigate(\(secretTab.id),http://clinic.com/hours)")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("navigate(\(github)") })
+    XCTAssertEqual(context.tab(github)?.url?.absoluteString, "https://github.com")
+
+    // Replace unlocked: a new page in the private page's workspace, not the main window's.
+    let unlocked = makeModel(request)
+    unlocked.toggleLock(.here)
+    try goTo("clinic.com/map", in: unlocked)
+    XCTAssertEqual(context.tabs.last?.url?.absoluteString, "http://clinic.com/map")
+    XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
+
+    // A normal page's edit with an incognito workspace current never takes a private page's address.
+    context.currentWorkspaceID = secretWorkspace.id
+    context.primaryTabID = secretTab.id
+    env.modals.dismiss()
+    env.editTabURL(github)
+    guard case .lazySearch(let normalEdit)? = env.modals.modal else { return XCTFail("no Lazy Search") }
+    XCTAssertFalse(normalEdit.isPrivate)
+    makeModel(normalEdit).perform(LazySearchOption(id: "x", action: .tab(id: closedSecret.id, pendingDeletion: true), title: "Secret bank",
+                                                   icon: .symbol("globe")))
+    XCTAssertFalse(context.log.contains { $0.contains("bank.example") })
   }
 
   func testEditTabURLMarksAPrivatePagesRequest() {

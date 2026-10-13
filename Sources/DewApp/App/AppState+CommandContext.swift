@@ -452,10 +452,11 @@ extension AppState: CommandContext {
   // MARK: Optional
 
   /// Through the favicon cache: `data:` URLs (pages that draw their icon), the icons kept on disk, network retries. A
-  /// private page's icon is fetched without the shared HTTP cache (nothing on disk).
+  /// private page's icon is never fetched here: only one already on this Mac (`FaviconLoader.cachedImage`).
   func image(for url: URL) async -> NSImage? {
     let isPrivateIcon = (library.allTabs + actions.recentlyClosed).contains { $0.faviconURL == url && runtime.isPrivate($0) }
-    return await FaviconLoader.shared.image(for: url, ephemeral: isPrivateIcon)
+    if isPrivateIcon { return await FaviconLoader.shared.cachedImage(for: url) }
+    return await FaviconLoader.shared.image(for: url)
   }
 
   /// While a command modal is up the window (not the page) is first responder and pages ignore mouse moves; afterwards

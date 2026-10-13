@@ -65,7 +65,10 @@ public final class MockBrowserEngine: BrowserEngine {
   public func flushCookies(profile: ProfileKind) async {}
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
+    profileContentSettings[profile, default: [:]]["\(kind.rawValue)|\(origin.absoluteString)"] = value
   }
+  /// `contentSettings` per profile.
+  public private(set) var profileContentSettings: [ProfileKind: [String: ContentSettingValue]] = [:]
   public func deleteProfileData(_ profile: ProfileKind) async {}
   public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
   public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {

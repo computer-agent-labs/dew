@@ -174,6 +174,10 @@ public final class TabRuntime {
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
                                startsHidden: startsHidden)
     let handle = engine.createBrowser(config)
+    // A private page's own off-the-record profile starts with the site settings changed on private pages, before it loads.
+    if handle.profile.isIncognito {
+      for row in library.privatePagePreferences { applyContentSettings(of: row, to: handle.profile) }
+    }
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
@@ -409,9 +413,11 @@ public final class TabRuntime {
   }
 
   /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
-  /// covers; a page whose user agent changes is reloaded with it.
+  /// covers; a page whose user agent changes is reloaded with it. Site settings changed on private pages go to every
+  /// open private page's profile (`applyPrivateContentSettings`).
   public func sitePreferenceDidChange(host: String?) {
     let target = PagePreference.normalizedHost(host)
+    applyPrivateContentSettings(host: target)
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
       guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
@@ -421,6 +427,38 @@ public final class TabRuntime {
         appliedUserAgents[id] = wanted
         browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
       }
+    }
+  }
+
+  // MARK: Site settings of private pages
+
+  /// Hosts whose private-page settings were given to off-the-record profiles: a row back to the defaults (gone from
+  /// `BrowserLibrary.privatePagePreferences`) is cleared from them too.
+  private var privateContentHosts: Set<String> = []
+
+  /// Site settings changed on a private page apply to every private page (`BrowserLibrary.privatePagePreferences`, one row
+  /// per site), but each private page has an off-the-record profile of its own, so their content settings (camera,
+  /// location…) go to every open private page's profile, here, and to each new one (`ensureBrowser`). Nil host: every row.
+  private func applyPrivateContentSettings(host: String?) {
+    var rows = library.privatePagePreferences.filter { row in
+      PagePreference.normalizedHost(row.host).map { host == nil || $0 == host } ?? false
+    }
+    let present = Set(rows.compactMap { PagePreference.normalizedHost($0.host) })
+    let gone = privateContentHosts.filter { (host == nil || $0 == host) && !present.contains($0) }
+    rows += gone.map { PagePreference(host: $0) }
+    privateContentHosts.subtract(gone)
+    privateContentHosts.formUnion(present)
+    let profiles = Set(browsers.values.map(\.profile).filter(\.isIncognito))
+    for profile in profiles {
+      for row in rows { applyContentSettings(of: row, to: profile) }
+    }
+  }
+
+  /// A site row's content settings in one profile (`SitePreferenceEditor` gives an edited row to the editing page's).
+  private func applyContentSettings(of row: PagePreference, to profile: ProfileKind) {
+    guard let host = PagePreference.normalizedHost(row.host), !host.isEmpty, let origin = URL(string: "https://\(host)") else { return }
+    for (kind, value) in SitePreferenceRules.contentSettings(for: row) {
+      engine.setContentSetting(kind, origin: origin, value: value, profile: profile)
     }
   }
 

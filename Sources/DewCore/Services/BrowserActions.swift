@@ -29,6 +29,8 @@ public final class BrowserActions {
   /// them when Names is on (`createWorkspace(movingIn:)`).
   @ObservationIgnored public var onWorkspaceMadeForPages: (@MainActor (Workspace) -> Void)?
   @ObservationIgnored public var onWorkspaceEdited: (@MainActor (Workspace) -> Void)?
+  /// The pages of a workspace that just turned incognito (`pagesTurnedPrivate`): the Dew Agent chat drops their reads.
+  @ObservationIgnored public var onPagesTurnedPrivate: (@MainActor ([BrowserTab]) -> Void)?
 
   public init(library: BrowserLibrary, preferences: Preferences, effects: (any ActionEffects)? = nil) {
     self.library = library
@@ -394,6 +396,8 @@ public final class BrowserActions {
     guard canUndo else { return }
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
+      // Not back across the private browsing boundary: its workspace turned private or normal since (`canMove`).
+      guard self.canMove(tab, to: workspace) else { return self.refuseUndoAcrossBoundary(into: workspace) }
       if !self.library.contains(workspace) {
         self.restoreDeletedWorkspace(workspace, at: self.library.regularVisibleWorkspaces.count)
       }
@@ -440,6 +444,27 @@ public final class BrowserActions {
   /// the same kind are unchanged.
   public func canMove(_ tab: BrowserTab, to workspace: Workspace) -> Bool {
     tab.isPrivatePage == workspace.isPrivate
+  }
+
+  /// Pages that just turned private (their workspace incognito): Dew Agent is off there (2026-10-12). A report still
+  /// being written on one stops and goes (it reads the page and its sources); a finished one stays on screen, no longer
+  /// saved (`SessionStore.record(for:in:)`). The Dew Agent chat drops their reads (`onPagesTurnedPrivate`).
+  private func pagesTurnedPrivate(_ tabs: [BrowserTab]) {
+    for tab in tabs {
+      guard let report = tab.liveState.pageReport else { continue }
+      let writing = report.isGenerating
+      report.cancelAll()
+      if writing { tab.liveState.pageReport = nil }
+    }
+    onPagesTurnedPrivate?(tabs)
+  }
+
+  /// Undoing a move or a close would put a page back across the boundary (`canMove`: a workspace turned private or
+  /// normal in between): the page stays where it is (a closed one stays closed) and a toast says why.
+  private func refuseUndoAcrossBoundary(into workspace: Workspace) {
+    let now = workspace.isPrivate ? "is incognito now" : "isn't incognito any more"
+    fx.present(toast: .init(title: "Can't undo", subtitle: "\(workspace.titleWithIcon()) \(now)", icon: "arrow.uturn.backward",
+                            sentiment: .negative))
   }
 
   // MARK: - Lock / rename / collapse
@@ -661,6 +686,8 @@ public final class BrowserActions {
     guard canUndo else { return }
     fx.registerUndo(title: "Page moved", stack: stackUndo, undo: { [weak self] in
       guard let self else { return }
+      // Not back across the private browsing boundary: either workspace turned private or normal since (`canMove`).
+      guard self.canMove(tab, to: source) else { return self.refuseUndoAcrossBoundary(into: source) }
       if !self.library.contains(source) { self.restoreDeletedWorkspace(source, at: self.library.regularVisibleWorkspaces.count) }
       target.removeFromTabs(tab)
       source.insertIntoTabs(tab, at: index)
@@ -838,10 +865,12 @@ public final class BrowserActions {
   public func editWorkspace(_ ws: Workspace, title: String? = nil, icon: String? = nil, iconURL: URL?? = nil,
                             ownProfile: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
     let profileBefore = ws.persistentProfile
+    let wasPrivate = ws.isPrivate
     if let title { ws.title = title }
     if let icon { ws.icon = icon }
     if let iconURL { ws.iconURL = iconURL }
     if let isPrivate { ws.isPrivate = isPrivate }
+    if ws.isPrivate && !wasPrivate { pagesTurnedPrivate(ws.tabs) }
     if let ownProfile { ws.separateCookies = !ws.isPrivate && ownProfile }
     if userInitiated { ws.closesWhenEmpty = false }
     if ws.persistentProfile != profileBefore {
@@ -875,9 +904,10 @@ public final class BrowserActions {
     if newIndex != oldIndex { moveWorkspace(ws, to: newIndex) }
   }
 
+  /// An incognito workspace is archived like any other now that they're kept: it stays incognito in Archived Workspaces
+  /// (saved with only what reopens it, `SessionStore.record(for:)`; never synced or offered to normal workspaces' Lazy
+  /// Search) and comes back incognito.
   public func archiveWorkspace(_ ws: Workspace) {
-    // A private workspace is never kept in Archived Workspaces (nothing of private browsing is kept): archiving deletes it.
-    if ws.isPrivate { return deleteWorkspace(ws) }
     guard !ws.isSpecial, let originalIndex = library.workspaces.firstIndex(of: ws) else { return }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }

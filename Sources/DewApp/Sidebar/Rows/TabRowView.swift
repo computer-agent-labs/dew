@@ -491,21 +491,11 @@ struct TabFaviconView: View {
   @Environment(Palette.self) private var palette
 
   /// The engine's favicon, else the page's favicon URL's (a `data:` URL, the disk cache, the network: shown at launch
-  /// before the page loads), else Google's S2 service for the site: for a page without
-  /// a favicon URL, or one whose icon failed. Never for a private page (that would send its host to Google): its row
-  /// shows the fallback. Private pages leave nothing in the disk cache (like their history); the loader's own
-  /// session keeps nothing on disk either.
+  /// before the page loads), else Google's S2 service for the site
+  /// (`FaviconLoader.rowImage`). A private page's row asks no server, Google or the site: the engine's image (kept in
+  /// memory) or an icon already on this Mac, else the fallback.
   private var image: NSImage? {
-    if let image = tab.liveState.faviconImage { return image }
-    let isPrivate = tab.isPrivatePage
-    if let favicon = tab.faviconURL {
-      let entry = loader.entry(for: favicon, persist: !isPrivate)
-      if let image = entry.image { return image }
-      guard entry.failed, !isPrivate else { return nil }
-    }
-    guard !isPrivate, let url = tab.url, ["http", "https"].contains(url.scheme ?? ""), let site = FaviconLoader.faviconURL(forSite: url)
-    else { return nil }
-    return loader.entry(for: site, persist: true).image
+    loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
   }
 
   var body: some View {

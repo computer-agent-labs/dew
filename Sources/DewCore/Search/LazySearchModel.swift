@@ -29,6 +29,10 @@ public final class LazySearchModel {
   public let createLastTab: Bool
   /// The request came from a private page (`LazySearchRequest.isPrivate`).
   @ObservationIgnored private let requestIsPrivate: Bool
+  /// The page whose URL the bar edits and its workspace (`LazySearchRequest.tabID` / `workspaceID`): Replace navigates
+  /// that page and the pages the bar opens go into that workspace, even while the main window shows another one.
+  @ObservationIgnored private let targetTabID: UUID?
+  @ObservationIgnored private let targetWorkspaceID: UUID?
   public private(set) var text: String
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
@@ -60,6 +64,8 @@ public final class LazySearchModel {
     self.lockedModifiers = request.modifiers ?? []
     self.createLastTab = request.createLastTab
     self.requestIsPrivate = request.isPrivate
+    self.targetTabID = request.tabID
+    self.targetWorkspaceID = request.workspaceID
     if filterValue == .history { loadVisits() }
     recompute()
     scheduleSuggestions()
@@ -148,6 +154,15 @@ public final class LazySearchModel {
   /// in its banner (2026-10-12).
   public var isPrivate: Bool { requestIsPrivate || snapshot.isPrivateWorkspace }
 
+  /// Where what the bar opens goes is private: the edited page (`targetTabID`) is, else the current workspace is. A
+  /// private page's address never goes into a normal page (it would be saved, synced and added to history there).
+  private var opensIntoPrivate: Bool { targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace }
+
+  /// The page Replace navigates: the edited one, else the current main or split-screen page.
+  private func replacedTabID(side: Bool) -> UUID? {
+    targetTabID ?? (side ? env.context.secondaryTabID : env.context.primaryTabID)
+  }
+
   public var selectedOption: LazySearchOption? { flatOptions[safe: highlightedIndex] }
   public func sectionTitle(ofOptionAt index: Int) -> String { flatSectionTitles[safe: index] ?? "" }
 
@@ -155,7 +170,7 @@ public final class LazySearchModel {
 
   public func allowedModifiers(for option: LazySearchOption) -> LazySearchModifiers {
     let side = pressedModifiers.union(lockedModifiers).contains(.side)
-    return option.allowedModifiers(hasTargetTab: (side ? snapshot.secondaryTabID : snapshot.primaryTabID) != nil)
+    return option.allowedModifiers(hasTargetTab: targetTabID != nil || (side ? snapshot.secondaryTabID : snapshot.primaryTabID) != nil)
   }
 
   /// (held ∪ locked) ∩ allowed-for-the-highlighted-row.
@@ -295,7 +310,7 @@ public final class LazySearchModel {
 
     switch option.action {
     case .historyVisit(let url):
-      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true))
+      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
       finish()
 
     case let .historyItem(url, openTabID, _):
@@ -303,10 +318,10 @@ public final class LazySearchModel {
         performTab(tabID, side: side, here: here, duplicate: duplicate)
       } else if let entry = snapshot.history.first(where: { $0.url == url }), let tab = snapshot.linkedTab(of: entry) {
         performTab(tab.id, side: side, here: here, duplicate: duplicate)
-      } else if here && !duplicate, let tabID = side ? ctx.secondaryTabID : ctx.primaryTabID {
+      } else if here && !duplicate, let tabID = replacedTabID(side: side) {
         ctx.navigate(tabID: tabID, to: url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
       }
       finish()
 
@@ -334,7 +349,7 @@ public final class LazySearchModel {
     case let .reword(prompt, inSide):
       finish()
       if isPrivate { return ctx.showToast(.dewAgentOffInIncognito) }
-      ctx.rewordPage(inSide ? ctx.secondaryTabID : ctx.primaryTabID, prompt: prompt)
+      ctx.rewordPage(replacedTabID(side: inSide), prompt: prompt)
 
     case .optionFilter(let filter):
       switch filter {
@@ -372,8 +387,9 @@ public final class LazySearchModel {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) || opensHere(tab) {
-      // A closed private page never opens in a normal workspace (it would be saved, synced and added to history there).
-      guard let url = tab.url, !tab.isPrivate || snapshot.isPrivateWorkspace else { return }
+      // A closed private page never opens in a normal workspace or page (it would be saved, synced and added to history
+      // there).
+      guard let url = tab.url, !tab.isPrivate || opensIntoPrivate else { return }
       open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here, side: side)
     } else if duplicate {
       ctx.duplicateTabHere(id, inSide: side)
@@ -381,7 +397,8 @@ public final class LazySearchModel {
       if tab.workspaceID == snapshot.currentWorkspaceID {
         if tab.isInSideView { ctx.goToTab(id) } else { ctx.toggleTabInSideView(id) }
       } else if let url = tab.url {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: true, switchToTab: true, createLast: createLastTab))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: true, switchToTab: true, createLast: createLastTab,
+                                                        workspaceID: targetWorkspaceID))
       }
     } else {
       ctx.goToTab(id)
@@ -413,14 +430,16 @@ public final class LazySearchModel {
     return option.action.verb
   }
 
-  /// Replace navigates the current main/split tab, else a new tab.
+  /// Replace navigates the current main/split tab (the edited page when the bar
+  /// edits one), else a new tab (in the edited page's workspace).
   private func open(_ string: String, engine: SearchEngine, forceSearch: Bool, here: Bool, side: Bool) {
     guard let url = SearchNavigation.url(for: string, engine: engine, forceSearch: forceSearch) else { return }
     let ctx = env.context
-    if here, let tabID = side ? ctx.secondaryTabID : ctx.primaryTabID {
+    if here, let tabID = replacedTabID(side: side) {
       ctx.navigate(tabID: tabID, to: url)
     } else {
-      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab))
+      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
+                                                      workspaceID: targetWorkspaceID))
     }
   }
 

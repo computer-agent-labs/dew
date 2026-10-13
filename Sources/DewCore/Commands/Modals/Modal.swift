@@ -78,9 +78,15 @@ public struct LazySearchRequest: Equatable, Sendable {
   /// Opened on a private page (editing its URL, e.g. ⌘L in a mini-window while the main window shows a normal
   /// workspace): no remote suggestions, no extension omnibox, no Dew Agent, as in a private workspace.
   public var isPrivate: Bool
+  /// The page whose URL is edited (`CommandEnvironment.editTabURL`) and its workspace: Replace navigates that page and a
+  /// page the bar opens goes into that workspace, wherever the main window is (⌘L in a mini-window: a private page's
+  /// edit must never navigate the main window's normal page, nor open there). Nil: the main window's page and workspace.
+  public var tabID: UUID?
+  public var workspaceID: UUID?
   public init(text: String? = nil, filter: LazySearchFilter? = nil, modifiers: LazySearchModifiers? = nil, createLastTab: Bool = false,
-              isPrivate: Bool = false) {
+              isPrivate: Bool = false, tabID: UUID? = nil, workspaceID: UUID? = nil) {
     self.text = text; self.filter = filter; self.modifiers = modifiers; self.createLastTab = createLastTab; self.isPrivate = isPrivate
+    self.tabID = tabID; self.workspaceID = workspaceID
   }
 }
 

@@ -234,6 +234,31 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 0, "an old icon too: the engine stores it again when its page loads")
   }
 
+  func testPrivateRowsAskNoServer() async throws {
+    // A private page's row: the engine's image (Chromium fetched it in the page's own off-the-record profile), else an
+    // icon already on this Mac, else nothing (the row's fallback). Never the app's network, nor Google's service.
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let loader = makeLoader()
+    let page = URL(string: "https://secret.example/clinic")!
+    let missing = URL(string: "https://secret.example/favicon.ico")!
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missing, pageURL: page, isPrivate: true))
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: page, isPrivate: true))
+    let engineImage = FaviconTestImages.image()
+    XCTAssertTrue(loader.rowImage(engineImage: engineImage, faviconURL: missing, pageURL: page, isPrivate: true) === engineImage)
+    store.save(FaviconTestImages.image(red: 0, green: 0, blue: 1), for: favicon)
+    _ = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: true)
+    try await waitUntil("the icon on disk") { loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: true) != nil }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missing, pageURL: page, isPrivate: true), "not fetched meanwhile")
+    XCTAssertEqual(StubNetwork.requestCount, 0, "nothing asked of the network")
+
+    // A normal page with the same icon URL loads it as before.
+    let entry = loader.entry(for: missing, persist: true)
+    try await waitUntil("loaded for a normal page") { entry.image != nil }
+    XCTAssertEqual(StubNetwork.requestCount, 1)
+    XCTAssertNotNil(loader.rowImage(engineImage: nil, faviconURL: missing, pageURL: page, isPrivate: true), "then shown, from memory")
+  }
+
   func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
     let loader = makeLoader()
     store.save(FaviconTestImages.image(), for: favicon)

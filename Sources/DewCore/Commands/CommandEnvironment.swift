@@ -246,12 +246,14 @@ public final class CommandEnvironment {
   }
 
   /// Lazy Search prefilled with the URL (or the decoded query of a search on the preferred engine),
-  /// Replace locked (+ Split Screen for side tabs); toggles when identical.
+  /// Replace locked (+ Split Screen for side tabs); toggles when identical. The request names the page and its workspace:
+  /// what's entered goes to that page, wherever it is (a mini-window).
   public func editTabURL(_ tabID: UUID, keyboardShortcut: Bool = false) {
     guard let tab = context.tab(tabID), var text = tab.url?.absoluteString else { return }
     if let terms = settings.settings.preferredSearchEngine.searchTerms(in: text) { text = terms }
     let modifiers: LazySearchModifiers = tab.isInSideView ? [.here, .side] : .here
-    let request = LazySearchRequest(text: text, modifiers: modifiers, isPrivate: tab.isPrivate)
+    let request = LazySearchRequest(text: text, modifiers: modifiers, isPrivate: tab.isPrivate, tabID: tab.id,
+                                    workspaceID: tab.workspaceID ?? tab.privateWorkspaceID)
     if modals.modal == .lazySearch(request) {
       modals.dismiss()
     } else {

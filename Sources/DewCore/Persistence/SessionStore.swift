@@ -235,12 +235,13 @@ public final class SessionStore {
   static let undated = Date(timeIntervalSince1970: 0)
 
   /// An incognito workspace's row keeps its title, icon, place and settings (2026-10-12), not its unread dot or
-  /// creation time.
+  /// creation time. Archived, it stays archived without the time it was archived (Archived Workspaces shows none for it).
   static func record(for ws: Workspace) -> WorkspaceRecord {
     let incognito = ws.isPrivate
     return WorkspaceRecord(id: ws.id.uuidString, sortKey: ws.sortKey, title: ws.title, icon: ws.icon, iconURL: ws.iconURL?.absoluteString,
                            isPrivate: incognito, separateCookies: ws.separateCookies, autoClosing: ws.closesWhenEmpty,
-                           archivedAt: ws.archivedTimestamp, showBadge: incognito ? false : ws.showBadge,
+                           archivedAt: incognito ? ws.archivedTimestamp.map { _ in undated } : ws.archivedTimestamp,
+                           showBadge: incognito ? false : ws.showBadge,
                            pinnedExtensionIds: encode(ws.pinnedExtensionIds), activeExtensionIds: encode(ws.activeExtensionIds),
                            primaryTabId: ws.primaryTab?.id.uuidString, secondaryTabId: ws.secondaryTab?.id.uuidString,
                            createdAt: incognito ? undated : ws.createdAt)

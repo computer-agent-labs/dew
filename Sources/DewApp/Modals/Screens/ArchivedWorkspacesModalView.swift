@@ -107,7 +107,8 @@ private struct ArchivedWorkspaceCardView: View {
     let main = tabs.filter { !$0.isInSideView }
     let background = theme.background
     VStack(alignment: .leading, spacing: 5) {
-      if let archivedAt = workspace.archivedAt {
+      // An incognito workspace keeps no times (`SessionStore.record(for:)`): no "archived …" for it.
+      if let archivedAt = workspace.archivedAt, !workspace.isPrivate {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
           Image(systemName: "clock").font(.caption.weight(.semibold))
           Text("archived " + RelativeTime.full(archivedAt)).font(.caption.weight(.medium))

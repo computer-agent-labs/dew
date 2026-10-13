@@ -11,8 +11,9 @@ import Observation
 /// failure that may pass is tried again (`FaviconFetch.Retry`), at last whenever the network changes; `failed` is set
 /// meanwhile so views can show a fallback (`TabFaviconView`: Google's favicon service for the site).
 ///
-/// Nothing of a private workspace's pages reaches the disk: their rows ask with `persist: false` and the app doesn't
-/// `store` their engine icons.
+/// Nothing of a private page goes through here to the network or the disk (`rowImage`): its row shows the engine's image
+/// (fetched by Chromium in the page's own off-the-record profile, kept in memory) or an icon already on this Mac, and the
+/// app doesn't `store` its engine icons.
 @MainActor
 @Observable
 public final class FaviconLoader {
@@ -24,6 +25,8 @@ public final class FaviconLoader {
     public internal(set) var failed = false
     /// What loads from the network may be written to the disk cache (`entry(for:persist:)`).
     @ObservationIgnored var persist = false
+    /// Loads without the network (`offlineEntry(for:)`) until a caller asks for it with `entry(for:persist:)`.
+    @ObservationIgnored var offline = false
     /// The image is in the disk cache (read from it, or written).
     @ObservationIgnored var onDisk = false
     @ObservationIgnored var loading = false
@@ -92,12 +95,46 @@ public final class FaviconLoader {
         e.persist = true
         if let image = e.image, !e.onDisk { save(image, for: url, entry: e) }
       }
+      if e.offline {
+        // Asked for offline first (a private page's icon): this caller may use the network.
+        e.offline = false
+        if e.image == nil && !e.loading { load(url, into: e) }
+      }
       return e
     }
     let e = insert(url)
     e.persist = persist
     load(url, into: e)
     return e
+  }
+
+  /// The entry for `url` without the network, for a private page's icon (the site may see its own
+  /// icon fetched by the page's off-the-record profile, but the app never fetches it over its own network stack): this
+  /// cache's image, a `data:` URL's, a file's or the disk cache's; else it stays empty, never retried. Nothing is
+  /// written. A later `entry(for:persist:)` for the same URL (a normal page's) loads it as usual.
+  public func offlineEntry(for url: URL) -> Entry {
+    if let e = entries[url] { return e }
+    let e = insert(url)
+    e.offline = true
+    load(url, into: e)
+    return e
+  }
+
+  /// A page row's icon (`TabFaviconView`): the engine's (`liveState.faviconImage`), else its favicon URL's (a `data:`
+  /// URL, the disk cache, the network: shown at launch before the page loads), else
+  /// Google's S2 service for the site, for a page without a favicon URL or one whose icon failed. A private page
+  /// (`isPrivate`) asks no server: the engine's image or an icon already on this Mac (`offlineEntry`), else none (the
+  /// row's fallback); its site isn't sent to Google, and nothing of it is written.
+  public func rowImage(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> NSImage? {
+    if let engineImage { return engineImage }
+    if isPrivate { return faviconURL.flatMap { offlineEntry(for: $0).image } }
+    if let faviconURL {
+      let entry = entry(for: faviconURL, persist: true)
+      if let image = entry.image { return image }
+      guard entry.failed else { return nil }
+    }
+    guard let pageURL, ["http", "https"].contains(pageURL.scheme ?? ""), let site = Self.faviconURL(forSite: pageURL) else { return nil }
+    return entry(for: site, persist: true).image
   }
 
   /// The engine's favicon for a page that isn't private, the image of `url` as Chromium fetched it (with the page's
@@ -120,11 +157,11 @@ public final class FaviconLoader {
 
   /// An icon for another cache (`CommandImageCache`, which keeps its own copy): this cache's image if it has one, else
   /// one try of its own that stays out of this cache and off the disk: a `data:` URL, a file, the disk cache, then the
-  /// network through `URLSession.shared` (whose HTTP cache the command bar's icons always used), or, for a private page's
-  /// icon (`ephemeral`), through this cache's session, which keeps nothing on disk.
-  public func image(for url: URL, ephemeral: Bool = false) async -> NSImage? {
+  /// network through `URLSession.shared` (whose HTTP cache the command bar's icons always used). Never for a private
+  /// page's icon: `cachedImage(for:)`.
+  public func image(for url: URL) async -> NSImage? {
     if let image = entries[url]?.image { return image }
-    let store = diskCache, session = ephemeral ? self.session : .shared
+    let store = diskCache, session = URLSession.shared
     return await Task.detached(priority: .userInitiated) {
       guard case .image(let image, _) = await Self.fetch(url, store: store, session: session) else { return nil }
       return image
@@ -172,16 +209,22 @@ public final class FaviconLoader {
     e.attempts += 1
     e.retry?.cancel()
     e.retry = nil
-    let store = diskCache, session = self.session, generation = e.generation
+    let offline = e.offline
+    let store = diskCache, session = offline ? nil : self.session, generation = e.generation
     Task.detached(priority: .userInitiated) { [weak self] in
       let outcome = await Self.fetch(url, store: store, session: session)
-      await self?.finish(outcome, url: url, entry: e, generation: generation)
+      await self?.finish(outcome, url: url, entry: e, generation: generation, offline: offline)
     }
   }
 
-  private func finish(_ outcome: Outcome, url: URL, entry e: Entry, generation: Int) {
+  private func finish(_ outcome: Outcome, url: URL, entry e: Entry, generation: Int, offline: Bool = false) {
     guard e.generation == generation else { return }   // the engine's image arrived meanwhile (memory and disk)
     e.loading = false
+    if case .failed = outcome, offline, !e.offline {
+      // An offline try that missed, asked for meanwhile by a caller that may use the network.
+      e.attempts = 0
+      return load(url, into: e)
+    }
     switch outcome {
     case .image(let image, let fromDisk):
       e.image = image
@@ -216,8 +259,9 @@ public final class FaviconLoader {
     Task.detached(priority: .utility) { store.save(image, for: url) }
   }
 
-  /// One try at `url`: a `data:` URL's bytes, a file, the disk cache (`store`), then the network. Writes nothing.
-  nonisolated static func fetch(_ url: URL, store: FaviconStore?, session: URLSession) async -> Outcome {
+  /// One try at `url`: a `data:` URL's bytes, a file, the disk cache (`store`), then the network (none without a
+  /// `session`). Writes nothing.
+  nonisolated static func fetch(_ url: URL, store: FaviconStore?, session: URLSession?) async -> Outcome {
     switch url.scheme?.lowercased() {
     case "data":
       let image = FaviconFetch.payload(ofDataURL: url).flatMap { IconDecoding.image(from: $0) }
@@ -231,6 +275,7 @@ public final class FaviconLoader {
       return .failed(.never)
     }
     if let (image, _) = store?.load(url) { return .image(image, fromDisk: true) }
+    guard let session else { return .failed(.never) }
     do {
       let (data, response) = try await session.data(from: url)
       // Decoded once here, off the main thread, at ≤ 96 px (IconDecoding): sites serve icons up to thousands of pixels.
