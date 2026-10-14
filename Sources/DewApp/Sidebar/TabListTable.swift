@@ -26,6 +26,8 @@ struct TabListTable: NSViewRepresentable {
     controller.table = table
     controller.sideTable = sideTable
     controller.container = container
+    controller.trackPointer(in: table)
+    controller.trackPointer(in: sideTable)
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
     return container
@@ -320,6 +322,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       container.onResize = { [weak self] in
         self?.placeSideSection(animated: false)
         self?.updatePinnedRow()
+        self?.scheduleHoverReconcile()
       }
       for part in [container.main, container.side] {
         let clip = part.scroll.contentView
@@ -380,6 +383,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   init(app: AppState, palette: Palette) {
     self.app = app
     self.palette = palette
+    super.init()
+    pointer.onEvent = { [weak self] moved in self?.reconcileHover(pointerMoved: moved) }
+    for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
+    }
+    trackHoverInputs()
   }
 
   func setWorkspace(_ ws: Workspace) {
@@ -430,6 +439,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     workspace = nil
     base = nil
     container = nil
+    stopped = true
+    // Not during the update that takes the list down.
+    DispatchQueue.main.async { [app] in MainActor.assumeIsolated { app.sidebar.hover.clear() } }
   }
 
   // MARK: Rows
@@ -496,6 +508,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     placeSideSection(animated: animate)
     updatePinnedRow()
     if animate, let pinnedRowTops { container?.slidePinnedRows(from: pinnedRowTops) }
+    // Rows came, went or moved, maybe under a still pointer.
+    scheduleHoverReconcile()
   }
 
   /// Runs a pending rebuild now (perf harness: measure a whole "frame" synchronously).
@@ -800,6 +814,129 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
+  // MARK: Row hover
+
+  /// The list's tracking areas' owner (an area doesn't retain it).
+  private let pointer = PointerTracker()
+  private var stopped = false
+  private var hoverReconcileScheduled = false
+  private var hoverSettle = 0
+  /// The page whose row the last full sample found uncovered (`isFrontmost`): pointer moves inside it reuse that answer,
+  /// asked again 0.1 s later (the window server can take milliseconds to answer, and the pointer moves at 120 Hz).
+  private weak var uncoveredTab: BrowserTab?
+  private var coverRecheckScheduled = false
+
+  /// Pointer moves over a table (in its visible part, whatever window is key) sample the hover.
+  func trackPointer(in table: NSTableView) {
+    table.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                         owner: pointer))
+  }
+
+  /// Samples the real pointer and hands the hover to the page row whose pill is under it, in view and not covered (by
+  /// another window, or a modal, popup or panel of this window's own), or to none (`SidebarHoverTracker`). Runs on
+  /// every pointer move over the list and after anything that can move a row under a still pointer (rows changing,
+  /// scrolling, resizing, another workspace's list, the sidebar sliding in or out, a modal, a drag); writes only when
+  /// the hovered row or its zone changes. Deliberately not a hover kept by each row, set and cleared by hover
+  /// callbacks of its own: one that moved, was handed another page or was hidden under a still pointer could miss its
+  /// "exited" and
+  /// stay hovered (a phantom ✓), and its ✓'s "mark as done" preview could stay on its sub-pages.
+  func reconcileHover(pointerMoved: Bool = false) {
+    let t0 = CACurrentMediaTime()
+    defer {
+      SidebarCellCounters.hoverSamples += 1
+      SidebarCellCounters.hoverMs += (CACurrentMediaTime() - t0) * 1000
+    }
+    let window = table?.window
+    let reused = pointerMoved ? uncoveredTab : nil
+    let target = window.flatMap { hoverTarget(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reused) }
+    if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
+    app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
+  }
+
+  /// The page row and zone the pointer at `point` (window coordinates) hovers (the perf harness samples it directly).
+  /// `uncovered`: a page whose row is known to be uncovered (`isFrontmost` isn't asked again for it).
+  func hoverTarget(at point: NSPoint, in window: NSWindow, uncovered: BrowserTab? = nil) -> (tab: BrowserTab, zone: SidebarRowHover)? {
+    guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
+          !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
+    for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
+      let local = table.convert(point, from: nil)
+      // Only the part in view: the pinned New Page row sits over the rows past the scroll view's bottom edge.
+      guard table.visibleRect.contains(local) else { continue }
+      let index = table.row(at: local)
+      guard case .tab(let tab, _)? = row(index, in: table)?.kind else { return nil }
+      let zone = SidebarHoverGeometry.zone(at: local, inRow: table.rect(ofRow: index), isSubTab: tab.isSubTab)
+      guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
+      return (tab, zone)
+    }
+    return nil
+  }
+
+  /// Nothing over the list at `point` (window coordinates): no other window, and nothing of this window's own that
+  /// takes the pointer there (a modal's backdrop, an extension popup). Tracking areas see the pointer through both.
+  private func isFrontmost(_ table: NSTableView, at point: NSPoint, in window: NSWindow) -> Bool {
+    guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
+          let content = window.contentView else { return false }
+    return content.hitTest(content.superview?.convert(point, from: nil) ?? point)?.isDescendant(of: table) == true
+  }
+
+  /// A full sample once pointer moves have reused the cover check for 0.1 s: a window or a panel that came over the row
+  /// since (or that the pointer moved onto) ends its hover then.
+  private func scheduleCoverRecheck() {
+    guard !coverRecheckScheduled else { return }
+    coverRecheckScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.coverRecheckScheduled = false
+        if !self.stopped { self.reconcileHover() }
+      }
+    }
+  }
+
+  /// Samples the hover once the current runloop turn is done (never inside an update flush: `setWorkspace` runs in
+  /// one), however many changes asked for it.
+  func scheduleHoverReconcile() {
+    guard !hoverReconcileScheduled else { return }
+    hoverReconcileScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.hoverReconcileScheduled = false
+        self.reconcileHover()
+      }
+    }
+  }
+
+  /// A drag starting or ending, the sidebar sliding in or out, a modal opening or closing.
+  private func trackHoverInputs() {
+    _ = withObservationTracking {
+      (app.sidebar.isDragging, app.layout.sidebarVisible, app.isAnyModalShowing)
+    } onChange: { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, !self.stopped else { return }
+          self.trackHoverInputs()
+          self.reconcileHover()
+          // Again once a slide (`.fastSnap`, `.slowSmooth` in focus mode) has settled under a still pointer.
+          self.hoverSettle += 1
+          let settle = self.hoverSettle
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            MainActor.assumeIsolated {
+              guard let self, !self.stopped, self.hoverSettle == settle else { return }
+              self.reconcileHover()
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// The list's window was covered, minimised or closed (it gets no pointer moves then).
+  @objc private func windowChanged(_ note: Notification) {
+    guard let window = note.object as? NSWindow, window === table?.window else { return }
+    scheduleHoverReconcile()
+  }
+
   // MARK: New Page row pinned to the bottom
 
   /// Each part's New Page rows and where their sections start, in the part's own row indexes (made again when the rows
@@ -816,7 +953,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var sectionsWithNewPageButton: Set<TabListSection> = []
   private var updatingPin = false
 
-  @objc private func listScrolled(_ note: Notification) { updatePinnedRow() }
+  @objc private func listScrolled(_ note: Notification) {
+    updatePinnedRow()
+    scheduleHoverReconcile()
+  }
 
   /// Pins the New Page row of the section running past its part's bottom edge, or unpins it (no pin while a page is
   /// dragged: the list keeps all of its rows as drop places, and the row is a drop target in its own place).
@@ -996,6 +1136,9 @@ enum EmptyAreaCopy {
 
 /// Perf counters (read by `UIPerf`): row layouts and row-view configurations.
 @MainActor enum SidebarCellCounters {
+  /// Row hover samples (`TabListController.reconcileHover`) and their main-thread time (ms).
+  static var hoverSamples = 0
+  static var hoverMs = 0.0
   static var layouts = 0
   static var configures = 0
   /// Main-thread time (ms) spent in row hosting-view layout passes (perf harness).
@@ -1029,6 +1172,16 @@ private final class RowHostingView: NSHostingView<AnyView> {
     super.layout()
     SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
   }
+}
+
+/// Forwards the list's pointer moves (`TabListController.trackPointer`); the controller samples the pointer itself, so
+/// it doesn't matter which area an event came from, or whether an "exited" is missed.
+private final class PointerTracker: NSResponder {
+  /// `true` for a move (inside the list), `false` for entering or leaving it.
+  var onEvent: (@MainActor (_ moved: Bool) -> Void)?
+  override func mouseEntered(with event: NSEvent) { onEvent?(false) }
+  override func mouseMoved(with event: NSEvent) { onEvent?(true) }
+  override func mouseExited(with event: NSEvent) { onEvent?(false) }
 }
 
 /// The list's clip view. With the room beside the rows (`TabListContainerView.bleed`, the scroll view's left / right

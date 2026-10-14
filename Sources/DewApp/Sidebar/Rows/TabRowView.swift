@@ -17,13 +17,11 @@ struct TabRowView: View {
   @Environment(AppState.self) private var app
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
-  @Environment(\.tabRowSharedState) private var shared
 
-  @State private var isHovered = false
+  /// The row has been hovered for 0.3 s: ⋯ and the lock show.
   @State private var isLongHovered = false
-  @State private var hoveringLeftHalf = false
-  @State private var pillWidth: CGFloat = 0
   @State private var longHoverTitle = false
+  /// The pointer is on the ✓ (its own hover, only read while the row is hovered).
   @State private var hoveringDone = false
   @State private var hoverTask: Task<Void, Never>?
   @State private var titleHoverTask: Task<Void, Never>?
@@ -41,7 +39,15 @@ struct TabRowView: View {
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
   /// and clicking it goes back to it.
   private var appletOpen: Bool { app.library.activeApplet != nil && workspace === app.currentWorkspace }
-  private var hovered: Bool { isHovered && !app.sidebar.isDragging }
+  /// The list hands the hover to the row under the real pointer (`TabListController.reconcileHover`): a row holds no
+  /// hover of its own, so it can't stay hovered after the pointer, or the page it showed, has gone.
+  private var hovered: Bool { tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
+  /// The left third of the pill: the select-box zone (the favicon turns into the grip).
+  private var hoveringLeftHalf: Bool { hovered && tab.liveState.sidebarHover == .grip }
+  /// ✓ shows on a hovered row, unlocked and not being renamed.
+  private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
+  /// The pointer is on the ✓: the title strikes through, its sub-pages' too ("mark as done" preview).
+  private var previewsDone: Bool { hoveringDone && showsDone }
 
   // MARK: Colours
 
@@ -72,7 +78,9 @@ struct TabRowView: View {
   }
 
   private var showGoBackToLockedURL: Bool { hovered && tab.canGoBackToLockedURL }
-  private var showRenameNudge: Bool { longHoverTitle && tab.isActiveInTabList && !tab.locked && !isRenaming && tab.overriddenTitle == nil }
+  private var showRenameNudge: Bool {
+    hovered && longHoverTitle && tab.isActiveInTabList && !tab.locked && !isRenaming && tab.overriddenTitle == nil
+  }
 
   // MARK: Body
 
@@ -124,18 +132,39 @@ struct TabRowView: View {
     // Deleting from Dew Agent's suggestion makes it the user's text.
     .onChange(of: renameText) { old, new in if renameWithDew && new.count < old.count { renameWithDew = false } }
     // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
-    // pages for scroll / drag performance): drop the previous page's rename text and hover state.
-    .onChange(of: tab.id) { _, _ in
+    // pages for scroll / drag performance): drop the previous page's rename text and hover state, and its ✓ preview.
+    .onChange(of: tab.id) { old, _ in
+      app.sidebar.hover.dropDonePreview(ofTabID: old)
       endHover()
-      titleHoverTask?.cancel()
-      longHoverTitle = false
-      hoveringDone = false
       renameText = isRenaming ? (tab.overriddenTitle ?? "") : ""
     }
-    // Only a hovered row observes the drag state (a drag start would otherwise re-render every row).
-    .onChange(of: isHovered && app.sidebar.isDragging) { _, dragging in
-      if dragging { endHover() }
+    // ⋯ and the lock after 0.3 s of hover; the page is part of the key, so a cell handed another page starts over.
+    .onChange(of: LongHover(tabID: tab.id, hovered: hovered), initial: true) { _, now in
+      hoverTask?.cancel()
+      hoverTask = nil
+      guard now.hovered else { endHover(); return }
+      hoverTask = Task { @MainActor in
+        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        isLongHovered = true
+      }
     }
+    // The sub-pages read their parent's preview: it follows this row's ✓ (from any change, and from the start).
+    .onChange(of: DonePreview(tabID: tab.id, on: previewsDone), initial: true) { _, preview in
+      app.sidebar.hover.setDonePreview(preview.on, for: tab)
+    }
+  }
+
+  private struct LongHover: Equatable { var tabID: UUID; var hovered: Bool }
+  private struct DonePreview: Equatable { var tabID: UUID; var on: Bool }
+
+  /// The hover's local leftovers: the rename nudge's timer, the ✓'s own hover, ⋯ / lock (the long-hover timer is the
+  /// `LongHover` change's).
+  private func endHover() {
+    titleHoverTask?.cancel()
+    titleHoverTask = nil
+    if longHoverTitle { longHoverTitle = false }
+    if hoveringDone { hoveringDone = false }
+    if isLongHovered { isLongHovered = false }
   }
 
   private var label: some View {
@@ -156,7 +185,7 @@ struct TabRowView: View {
                 .frame(height: 16)
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
-                          strikethrough: hoveringDone || (tab.parent != nil && shared.hoveringDoneTabID == tab.parent?.id)
+                          strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
                             || (app.sidebar.hoveringCleanUp && !tab.locked))
             }
             if showRenameNudge {
@@ -173,6 +202,7 @@ struct TabRowView: View {
           .animationWrapper(.interpolatingSpring(duration: 0.2, bounce: 0), value: showRenameNudge)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        // The nudge also needs the row's hover (`showRenameNudge`), whose end cancels this.
         .onHover { inside in
           titleHoverTask?.cancel()
           guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
@@ -188,12 +218,9 @@ struct TabRowView: View {
       .padding(.vertical, tabPadding - (isSubTab ? 0.5 : 0))
     }
     .frame(height: Metrics.tabPillHeight)
-    // Hover is tracked on the pill itself, not on a layer behind its content: SwiftUI gives hover to the frontmost
-    // view under the pointer, so a zone behind the favicon / title / buttons saw the pointer leave as soon as it
-    // reached them (no tint, no ⋯ / lock / ✓, no select box). A view's own hover isn't blocked by its descendants.
+    // The whole pill is the row's hover, like the old geometric `whenHovered` (the favicon, title and buttons over it
+    // count too); the list works it out from the pointer (`SidebarHoverGeometry`, the pill's height and indent).
     .contentShape(Rectangle())
-    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = $0 }
-    .onContinuousHover(coordinateSpace: .local) { phase in hoverChanged(phase) }
     .padding(.vertical, 2)
     .contentShape(Rectangle())
   }
@@ -216,39 +243,6 @@ struct TabRowView: View {
 
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.
   static func acceleratedGrowth(_ x: CGFloat) -> CGFloat { (x * x + 0.3) / 1.3 }
-
-  /// Old hover zones (TabRowBackground.swift): the whole pill is the row's hover; its left third (the first of three
-  /// equal columns) is the select-box zone.
-  private func hoverChanged(_ phase: HoverPhase) {
-    switch phase {
-    case .active(let point) where !app.sidebar.isDragging:
-      beginHover()
-      let leftThird = point.x < pillWidth / 3
-      if hoveringLeftHalf != leftThird { hoveringLeftHalf = leftThird }
-    case .active, .ended:
-      if isHovered || hoveringLeftHalf { endHover() }
-    }
-  }
-
-  private func beginHover() {
-    guard !isHovered else { return }
-    isHovered = true
-    workspace?.liveState.hoveringTab = tab
-    hoverTask?.cancel()
-    hoverTask = Task { @MainActor in
-      do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-      isLongHovered = true
-    }
-  }
-
-  private func endHover() {
-    hoverTask?.cancel()
-    hoverTask = nil
-    if workspace?.liveState.hoveringTab === tab { workspace?.liveState.hoveringTab = nil }
-    isHovered = false
-    isLongHovered = false
-    hoveringLeftHalf = false
-  }
 
   // MARK: Icon slot (tabIconView)
 
@@ -303,13 +297,12 @@ struct TabRowView: View {
             .animationWrapper(.easeInOut(duration: 0.1), value: opacity)
             .transition(.offset(x: 10).combined(with: .opacity))
         }
-        if (isLongHovered || hovered) && !tab.locked {
+        if showsDone {
           Button { app.actions.removeTab(tab); hoveringDone = false } label: { Image(systemName: "checkmark") }
             .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
             .help("Mark as done")
-            .onChange(of: hoveringDone) { _, h in
-              if h { shared.hoveringDoneTabID = tab.id } else if shared.hoveringDoneTabID == tab.id { shared.hoveringDoneTabID = nil }
-            }
+            // Gone under the pointer (locked, renamed, the hover moved on): no "exited" may come.
+            .onDisappear { hoveringDone = false }
             .zIndex(4)
             .accessibilityIdentifier("tabRow.done")
             .e2eFrame("tabRow.done.\(tab.id.uuidString)")

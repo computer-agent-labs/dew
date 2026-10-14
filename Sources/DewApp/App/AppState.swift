@@ -407,6 +407,8 @@ final class SidebarUIState {
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
+  /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
+  @ObservationIgnored let hover = SidebarHoverTracker()
 }
 
 /// O(k) registry of the few non-row drop targets (workspace tiles, "+", split-screen target).

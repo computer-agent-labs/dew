@@ -243,9 +243,18 @@ struct TopBarLeftSegment: View {
       app.sidebar.hoveringCleanUp = hoveringCleanUp
     }
     .animationWrapper(.easeInOut(duration: 0.2), value: hoveringCleanUp)
-    // The panel hid under a still pointer: no exit comes, and the hover would greet the next reveal.
-    .onChange(of: sidebarShown) { _, shown in if !shown { hoveringCleanUp = false } }
+    // No exit comes when the button goes under the pointer (the workspace's last unlocked page done, a narrower
+    // segment), the panel hides under a still pointer or a drag starts: the preview would strike through every new
+    // page, and the hover greet the next reveal.
+    .onDisappear { endCleanUpHover() }
+    .onChange(of: sidebarShown) { _, shown in if !shown { endCleanUpHover() } }
+    .onChange(of: app.sidebar.isDragging) { _, dragging in if dragging { endCleanUpHover() } }
     .accessibilityIdentifier("topbar.cleanUp")
+  }
+
+  private func endCleanUpHover() {
+    hoveringCleanUp = false
+    if app.sidebar.hoveringCleanUp { app.sidebar.hoveringCleanUp = false }
   }
 }
 

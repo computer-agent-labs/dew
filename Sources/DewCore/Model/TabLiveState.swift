@@ -90,6 +90,11 @@ public final class TabLiveState {
   /// The page is being dragged in the sidebar: only its row observes the drag session (the other rows would all
   /// re-render at every drag start and drop).
   public var isDraggedInSidebar = false
+  /// The pointer is over this page's row (`SidebarHoverTracker`, set only by the sidebar list): only the row it leaves
+  /// and the one it reaches re-render.
+  public var sidebarHover: SidebarRowHover = .none
+  /// The pointer is on this page's ✓ in the sidebar: its sub-pages' titles strike through too (only they read it).
+  public var sidebarDonePreview = false
 
   // Find in page
   public var findQuery: String = ""

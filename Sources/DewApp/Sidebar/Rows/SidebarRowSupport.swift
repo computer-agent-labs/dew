@@ -38,27 +38,6 @@ func sidebarSectionColor(_ section: TabListSection, palette: Palette) -> Color {
   }
 }
 
-/// Shared, cross-row transient state: the tab whose ✓ is hovered
-/// strikes through its children's titles too. Injected through an environment default so no core change is needed.
-@MainActor
-@Observable
-final class TabRowSharedState {
-  /// The tab whose "Mark as done" button is hovered.
-  var hoveringDoneTabID: UUID?
-  nonisolated init() {}
-}
-
-private struct TabRowSharedStateKey: EnvironmentKey {
-  static let defaultValue: TabRowSharedState = TabRowSharedState()
-}
-
-extension EnvironmentValues {
-  var tabRowSharedState: TabRowSharedState {
-    get { self[TabRowSharedStateKey.self] }
-    set { self[TabRowSharedStateKey.self] = newValue }
-  }
-}
-
 // MARK: - Animated strikethrough (`Utils/AnimatedStrikethrough.swift`)
 
 private struct AnimatedStrikethrough: ViewModifier {

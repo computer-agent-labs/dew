@@ -47,6 +47,69 @@ extension UISuites {
       try await ctx.waitUntil("⋯ and ✓ go away with the hover", timeout: 2) { control("options") == nil && control("done") == nil }
     }
 
+    // Found: a page's title stayed struck through, or its ✓ showed, with the pointer elsewhere. Rows kept their own
+    // hover and missed "exited" when they moved, were handed another page or were covered under a still pointer; a
+    // parent's ✓ preview stayed on its sub-pages. The list now hands the hover to the row under the real pointer.
+    s.test("sidebar: the hover follows the rows under a still pointer, and a ✓ preview ends with it",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Still pointer", tree: [("P", ["c"]), ("a", []), ("b", [])])
+      @MainActor func page(_ name: String) throws -> BrowserTab {
+        try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
+      }
+      let parent = try page("P"), a = try page("a")
+      @MainActor func hoveredID() -> String? { app.currentWorkspace?.liveState.hoveringTab?.id.uuidString }
+      try await ctx.env.ensureForeground(w)
+
+      // The parent's ✓ previews its sub-page as done.
+      let p = try ctx.unwrap(await ctx.rowFrame(d, t["P"]), "P's row")
+      await E2EInput.hover(to: NSPoint(x: p.midX, y: p.midY), in: w)
+      try await ctx.waitUntil("P hovered", timeout: 2) { hoveredID() == t["P"] }
+      let done = try ctx.unwrap(E2EViewFrames.frame("tabRow.done.\(t["P"])", in: w), "P's ✓")
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("P's ✓ strikes its sub-page through", timeout: 2) { parent.liveState.sidebarDonePreview }
+      ctx.capture(w, "still-pointer-done-preview")
+
+      // Another workspace's list under the same pointer, then back: the rows' cells are handed other pages.
+      _ = try await ctx.workspace(d, "Still pointer away", tree: [("x", []), ("y", [])])
+      try await ctx.waitUntil("P's preview and hover end with its row", timeout: 2) {
+        !parent.liveState.sidebarDonePreview && parent.liveState.sidebarHover == .none
+      }
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await ctx.waitUntil("back on P's workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == t.ws }
+      // The pointer is still on P's ✓, so its preview may show again: that one is real.
+      try await ctx.waitUntil("P's row is under the pointer again", timeout: 2) { hoveredID() == t["P"] }
+      ctx.capture(w, "still-pointer-back")
+
+      // A row leaving from under the pointer: the one below slides into its place and gets the hover.
+      let r = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "a's row")
+      let point = NSPoint(x: r.midX, y: r.midY)
+      await E2EInput.hover(to: point, in: w)
+      try await ctx.waitUntil("a hovered", timeout: 2) { hoveredID() == t["a"] }
+      ctx.expect(!parent.liveState.sidebarDonePreview, "P's preview ends with its hover")
+      app.actions.removeTab(a)
+      var under: String?
+      try await ctx.waitUntil("the row now under the pointer is hovered", timeout: 2) {
+        guard let id = hoveredID(), id != t["a"], let f = await ctx.rowFrame(d, id), f.contains(point) else { return false }
+        under = id
+        return true
+      }
+      let next = try ctx.unwrap(under, "the row under the pointer")
+      ctx.expectEqual(a.liveState.sidebarHover, .none, "the page marked done isn't hovered")
+      try await ctx.waitUntil("only that row shows ✓", timeout: 2) {
+        t.order.filter { $0 != t["a"] }.allSatisfy { (E2EViewFrames.frame("tabRow.done.\($0)", in: w) != nil) == ($0 == next) }
+      }
+
+      // A modal over the list: no row is hovered under it; closing it gives the hover back.
+      app.actions.confirmClearWorkspace(try ctx.unwrap(app.currentWorkspace, "workspace"))
+      try await ctx.waitUntil("no row hovered under the modal", timeout: 2) { hoveredID() == nil }
+      app.modals.dismiss()
+      try await ctx.waitUntil("the row hovered again once the modal is gone", timeout: 3) { hoveredID() == next }
+      let samples = SidebarCellCounters.hoverSamples
+      ctx.log("row hover: \(samples) pointer samples, \(SidebarCellCounters.hoverMs / Double(max(1, samples))) ms each")
+    }
+
     s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let ids = try await ctx.workspace(d, "Lock hit area", tree: [("a", []), ("b", [])])

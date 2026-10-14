@@ -34,7 +34,8 @@ struct MiniWindowHeaderView: View {
     ZStack(alignment: .center) {
       HStack(spacing: 0) {
         Spacer(minLength: leftPadding)
-        MiniWindowTitle(tab: tab, strikethrough: hoveringDone, workspace: showWorkspaceTitle ? tab.workspace : nil)
+        // A locked page shows the lock instead of ✓, which may have gone under the pointer.
+        MiniWindowTitle(tab: tab, strikethrough: hoveringDone && !tab.locked, workspace: showWorkspaceTitle ? tab.workspace : nil)
         Spacer(minLength: 50)
       }
       .animationWrapper(.easeInOut, value: showWorkspaceTitle)
@@ -206,6 +207,8 @@ private struct MiniWindowDoneButton: View {
     .topBarToolTip([TopBarToolTip("Mark as done", shortcut: TopBarShortcut.doneMainPage)])
     .accessibilityIdentifier("miniWindow.done")
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
+    // Gone under the pointer (the page locked): no "exited" may come.
+    .onDisappear { hovering = false }
   }
 }
 

@@ -9,6 +9,7 @@ import SwiftUI
 /// - `dragFrame`: one synthetic `leftMouseDragged` through `DragController` + the resulting row rebuild/animation +
 ///   layout + display, over 200 rows (the table is scrolled along, like a wheel scroll during a drag),
 /// - `scrollStep`: one 40 pt scroll step + layout + display across the whole list,
+/// - `hoverSample`: one row-hover pointer sample over the visible rows (and a move inside a row),
 /// - `tabSwitch`: `BrowserActions.goToTab` + immediate display refresh + engine activation,
 /// and verifies drag outcomes (reorder + indent) driven by synthetic events.
 @MainActor
@@ -170,6 +171,47 @@ enum UIPerf {
     }
     report["scrollStepMs"] = stats(scroll)
     report["scrollCellLayoutsPerStep"] = Double(SidebarCellCounters.layouts - scrollLayouts0) / Double(max(1, scroll.count))
+
+    // 3b. Row hover: one pointer sample (`TabListController.hoverTarget`: the row under it, its pill zone, the checks that
+    // nothing covers it) over the visible rows' pills and the gaps between them, and a move inside a row (which reuses
+    // the cover check). The window has to be in front: another app's window over the list is no hover (a run started
+    // from a shell can be behind it).
+    for _ in 0..<6 where !(NSApp.isActive && window.isKeyWindow) {
+      NSApp.activate()
+      if !NSApp.isActive { NSRunningApplication.current.activate(options: [.activateAllWindows]) }
+      window.makeKeyAndOrderFront(nil)
+      window.orderFrontRegardless()
+      try? await Task.sleep(for: .milliseconds(500))
+    }
+    var hover: [Double] = [], hoverMove: [Double] = [], hoverWindowCheck: [Double] = [], hoverHitTest: [Double] = []
+    let inView = table.rows(in: table.visibleRect)
+    for i in 0..<240 where inView.length > 0 {
+      let rect = table.rect(ofRow: inView.location + (i / 2) % inView.length)
+      let p = table.convert(NSPoint(x: rect.minX + rect.width * 0.6, y: i % 2 == 0 ? rect.midY : rect.minY + 1), to: nil)
+      let t = CACurrentMediaTime()
+      let target = tabList.hoverTarget(at: p, in: window)
+      hover.append((CACurrentMediaTime() - t) * 1000)
+      guard let target else { continue }
+      let t1 = CACurrentMediaTime()
+      _ = tabList.hoverTarget(at: p, in: window, uncovered: target.tab)
+      // The two cover checks on their own: the window server's window under the point, the window's hit test.
+      let t2 = CACurrentMediaTime()
+      _ = NSWindow.windowNumber(at: window.convertPoint(toScreen: p), belowWindowWithWindowNumber: 0)
+      let t3 = CACurrentMediaTime()
+      _ = window.contentView.flatMap { $0.hitTest($0.superview?.convert(p, from: nil) ?? p) }
+      hoverMove.append((t2 - t1) * 1000)
+      hoverWindowCheck.append((t3 - t2) * 1000)
+      hoverHitTest.append((CACurrentMediaTime() - t3) * 1000)
+    }
+    report["hoverSampleMs"] = stats(hover)
+    report["hoverMoveInRowMs"] = stats(hoverMove)
+    report["hoverWindowCheckMs"] = stats(hoverWindowCheck)
+    report["hoverHitTestMs"] = stats(hoverHitTest)
+    report["hoverSamplesOnAPill"] = hoverMove.count
+    if hoverMove.isEmpty {
+      report["hoverBlocked"] = ["active": NSApp.isActive, "visible": window.occlusionState.contains(.visible),
+                                "dragging": app.sidebar.isDragging, "sidebarVisible": app.layout.sidebarVisible]
+    }
 
     // 4. Tab switch
     var switches: [Double] = []
