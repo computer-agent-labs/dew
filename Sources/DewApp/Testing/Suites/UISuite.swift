@@ -530,6 +530,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
       addMiniWindowPromptTests(s)
 
+      // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
+      addMiniWindowLeftoverTests(s)
+
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
 

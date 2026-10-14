@@ -157,6 +157,12 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
   final class Coordinator {
     private var popover: NSPopover?
     private var controller: TopBarPopoverController?
+    /// Read once more in `deinit` (nonisolated), which only removes it.
+    nonisolated(unsafe) private var windowWillClose: NSObjectProtocol?
+
+    deinit {
+      if let windowWillClose { NotificationCenter.default.removeObserver(windowWillClose) }
+    }
 
     func update(anchor: NSView, isPresented: Bool, content: AnyView, animates: Bool, preferredEdge: NSRectEdge) {
       guard isPresented else {
@@ -167,7 +173,7 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
         controller.hosting.rootView = content
         return
       }
-      guard anchor.window != nil else { return }
+      guard let window = anchor.window else { return }
       let controller = TopBarPopoverController(content: content)
       let popover = NSPopover()
       popover.behavior = .applicationDefined
@@ -176,12 +182,20 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
       popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
       self.popover = popover
       self.controller = controller
+      // A shown popover keeps its window alive: a mini-window closed by the hovered button (pip.exit, Done) stayed
+      // behind as an empty window in Mission Control, and still claimed its page when it was popped out again.
+      windowWillClose = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                                               queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.close() }
+      }
     }
 
     func close() {
       popover?.close()
       popover = nil
       controller = nil
+      if let windowWillClose { NotificationCenter.default.removeObserver(windowWillClose) }
+      windowWillClose = nil
     }
   }
 }
