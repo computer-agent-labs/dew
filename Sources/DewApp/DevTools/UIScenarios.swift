@@ -121,8 +121,8 @@ enum UIScenarios {
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
-      appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
-      appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
+      appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
+      appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       wsextensions, whatsnew, updateready, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag,
@@ -438,6 +438,9 @@ enum UIScenarios {
         if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
           app.actions.goToApplet(slack)
         }
+      case .appletsone, .appletstwo, .appletsthree:
+        // One applet over two columns and the "+" at the row's end; two and the "+" fill the row; three fill it alone.
+        DemoContent.seedApplets(app: app, count: [.appletsone: 1, .appletstwo: 2][self] ?? 3)
       case .appletsfour:
         DemoContent.seedApplets(app: app, count: 4)
       case .appletsfive:
@@ -502,10 +505,11 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
         if self == .appletpickertyped { for character in "lin" { UIScenarios.postKey(String(character), window: window) } }
         try? await Task.sleep(for: .milliseconds(800))  // favicons
-      case .appletdrop, .appletdropthree:
-        // A page dragged over the applets (not released): the next place lights up as the drop target (with three, a
-        // fourth beside them in a row of four), or the tiles' outline when it would start a row (four in a row).
-        DemoContent.seedApplets(app: app, count: self == .appletdropthree ? 3 : 4)
+      case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
+        // A page dragged over the applets (not released): the outline around the whole set lights up as the drop target
+        // (with one, the "+"'s place kept empty inside it); with none, the "Add applets" box.
+        let counts: [Scenario: Int] = [.appletdropthree: 3, .appletdropone: 1, .appletdropempty: 0]
+        if counts[self] == 0 { DemoContent.clearApplets(app: app) } else { DemoContent.seedApplets(app: app, count: counts[self] ?? 4) }
         try? await Task.sleep(for: .milliseconds(300))
         guard let ws, ws.primaryTabs.count > 2, let frame = app.sidebar.dropFrames.applets, let content = window.contentView else { return }
         app.dragController.beginTabDrag(ws.primaryTabs[2])
@@ -652,7 +656,7 @@ enum UIScenarios {
         app.forcesSolidFrame = false
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
-      case .applets, .appletopen, .appletsfour, .appletsempty:
+      case .applets, .appletopen, .appletsfour, .appletsempty, .appletsone, .appletstwo, .appletsthree:
         DemoContent.clearApplets(app: app)
       case .appletnumbers:
         app.commandSystem?.env.keyboard.appletBadgePlaces = []
@@ -669,7 +673,7 @@ enum UIScenarios {
       case .appletpicker, .appletpickertyped:
         app.commandSystem?.env.modals.dismiss()
         DemoContent.clearApplets(app: app)
-      case .appletdrop, .appletdropthree:
+      case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
         app.dragController.finish()
         DemoContent.clearApplets(app: app)
       case .appletsfive:

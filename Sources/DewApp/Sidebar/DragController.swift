@@ -207,11 +207,12 @@ final class DragController {
     }
     if overApplets || outside { endUnpinPreview() }
     // The place under the pointer from the grid's geometry (the places don't move while the tiles change order; the
-    // gaps between tiles leave it where it is).
+    // gaps between tiles leave it where it is; so does the "+"'s place, kept empty meanwhile).
     let count = tab.appletScope.map { app.library.applets(in: $0).count } ?? 0
-    if let section, let place = AppletGrid.place(at: CGPoint(x: point.x - section.minX, y: point.y - section.minY), places: count,
+    if let section, let place = AppletGrid.place(at: CGPoint(x: point.x - section.minX, y: point.y - section.minY),
+                                                 places: AppletGrid.places(applets: count, width: section.width),
                                                  width: section.width),
-       session.update(overPlace: place) {
+       place < count, session.update(overPlace: place) {
       performHaptic()
     }
   }
@@ -414,8 +415,12 @@ final class DragController {
       view = AnyView(WorkspaceDragPreviewView(workspace: ws))
     case .applet(let tab):
       // The tile as wide as it is in the grid; the panel leaves room for its shadow.
-      let count = tab.appletScope.map { app.library.applets(in: $0).count } ?? 1
-      let width = app.sidebar.dropFrames.applets.map { AppletGrid.frames(places: count, width: $0.width).first?.width ?? 72 } ?? 72
+      let applets = tab.appletScope.map { app.library.applets(in: $0) } ?? []
+      let place = applets.firstIndex(of: tab) ?? 0
+      let width = app.sidebar.dropFrames.applets.map { section -> CGFloat in
+        let places = AppletGrid.places(applets: applets.count, width: section.width)
+        return AppletGrid.frames(places: places, width: section.width).dropFirst(place).first?.width ?? 72
+      } ?? 72
       size = CGSize(width: width + 40, height: AppletGrid.tileHeight + 40)
       cursorOffsetFromTop = 20 + AppletGrid.tileHeight / 2
       view = AnyView(AppletDragPreviewView(tab: tab, width: width))

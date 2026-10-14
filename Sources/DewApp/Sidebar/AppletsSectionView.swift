@@ -1,24 +1,27 @@
 import DewCore
 import SwiftUI
 
-/// Applets (request and design pick "Tiles", 2026-09-30): up to six pinned pages above the first page, in rows
-/// of three favicon tiles in the page-row language (10 pt corners, the open one in the selection tint): the outer tiles
-/// on a selected page's edges, the tiles as wide as they'd be inset to the page favicons' edge, the rest of the width
-/// shared equally between them (2026-10-01). Four share one row of four while each tile stays as wide as it is
-/// tall, five or six go back to rows of three (2026-10-01; `AppletGrid`).
-/// With no applet, one dashed "Add applets +" box; then one dashed "+" place after the last applet, in the first row only
-/// (it opens the applet picker): from three applets on, pages are pinned by dragging or from the page menu
-/// (2026-09-30). While a page that can be pinned is dragged, the next place shows as a dashed drop slot (a fourth beside
-/// three in a row of four); when it would start a row, the tiles' outline is the drop zone (a new row would move the
-/// list under the pointer). Shown in every workspace but private ones (`BrowserActions.showsApplets(in:)`): the shared set, or the
-/// workspace's own when it has its own profile (2026-09-30). Dragged narrower than the narrowest sidebar, the
-/// columns that no longer fit hide and the rest grow to fill the row (`AppletGrid.shownColumns`).
+/// Applets (the "Tiles" design, 2026-09-30): up to six pinned pages above the first page, in rows of three favicon
+/// tiles in the page-row language (10 pt corners, the open one in the selection tint): the outer tiles on a selected
+/// page's edges, the tiles as wide as they'd be inset to the page favicons' edge, the rest of the width shared equally
+/// between them (2026-10-01). Four share one row of four while each tile stays as wide as it is tall, five or six go
+/// back to rows of three (2026-10-01; `AppletGrid`).
+/// With no applet, one dashed "Add applets +" box that says a page can be dragged there too (2026-10-14); then one
+/// dashed "+" place after the last applet while their last row has room (it opens the applet picker;
+/// `AppletGrid.places`): otherwise pages are pinned by dragging or from the page menu (2026-09-30). One applet spans
+/// two columns, the "+" stays at the row's end (2026-10-14). While a page that can be pinned is dragged, the whole set
+/// is its drop area, outlined as Main's and Side's are; the "+" keeps its place empty, so nothing moves. Shown in every
+/// workspace but private ones (`BrowserActions.showsApplets(in:)`): the shared set, or the workspace's own when it has
+/// its own profile (2026-09-30). Dragged narrower than the narrowest sidebar, the columns that no longer fit hide and
+/// the rest grow to fill the row (`AppletGrid.shownColumns`).
 struct AppletsSectionView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
   /// `AppletGrid.shownColumns` for the section's width, set only when it changes (not on every resize frame); the grid's
   /// places follow it too, so which tiles show and where change together.
   @State private var shownColumns: Int?
+  /// `AppletGrid.fitsFourInARow` for the section's width, set only when it changes (four in a row of four have no "+").
+  @State private var fitsFour = true
 
   var body: some View {
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
@@ -30,41 +33,41 @@ struct AppletsSectionView: View {
     } ?? false
     Group {
       if applets.isEmpty {
-        AppletAddBox(isDropTarget: isDropTarget, ownProfile: workspace.appletScope != .shared) { openPicker() }
+        AppletAddBox(dragging: dragging, isDropTarget: isDropTarget, ownProfile: workspace.appletScope != .shared) {
+          openPicker()
+        }
           .e2eFrame("applets.add")
       } else {
         // Rows of three; four places share a row of four while they fit (`AppletGrid`, 2026-10-01).
         let room = applets.count < BrowserLibrary.maxApplets
-        let showPlus = !dragging && app.sidebar.appletDrag == nil && applets.count < 3
-        // The grid's width as laid out (read while a page is dragged; whether four fit in a row decides its place).
-        let width = app.sidebar.dropFrames.applets?.width ?? 0
-        // Not in a column that no longer fits (the tiles' outline is the drop zone then).
-        let showDropSlot = dragging && room && AppletGrid.dropSlotKeepsRows(applets: applets.count, width: width)
-          && AppletGrid.isShown(place: applets.count, shownColumns: shownColumns)
+        // The place after the applets while their last row has room (`AppletGrid.places`): the "+", empty while anything
+        // is dragged in the sidebar (a page, one that can't be pinned too, a tile or a workspace).
+        let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
+        let showPlus = places > applets.count && !app.sidebar.isDragging
         // ⌥-hold badges number the current workspace's set.
         let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
         let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
         AppletGridLayout(shownColumns: shownColumns) {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
-            let shown = AppletGrid.isShown(place: index, shownColumns: shownColumns)
+            let shown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
             // A hidden tile has no badge (nor its E2E frame).
             AppletTile(tab: tab, workspace: workspace, number: shown && numbered.contains(index) ? index + 1 : nil,
                        isDragPlaceholder: app.sidebar.appletDrag?.draggingApplet === tab)
               .appletPlace(shown: shown, e2eID: "applets.tile.\(index)")
           }
           if showPlus {
-            AppletSlot(isDropTarget: false) { openPicker() }
-              .appletPlace(shown: AppletGrid.isShown(place: applets.count, shownColumns: shownColumns), e2eID: "applets.slot.0")
-          } else if showDropSlot {
-            AppletSlot(isDropTarget: isDropTarget, showsPlus: false) {}
+            AppletSlot { openPicker() }
+              .appletPlace(shown: AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns),
+                           e2eID: "applets.slot.0")
+          } else if places > applets.count {
+            Color.clear
               .allowsHitTesting(false)
-              .e2eFrame("applets.dropSlot")
           }
         }
         .overlay {
-          // The next place would start a row: the tiles' outline is the drop zone.
-          if dragging && room && !showDropSlot {
-            AppletDropOutline(isDropTarget: isDropTarget)
+          // A dragged page is pinned anywhere over the set: one outline around all of it.
+          if dragging && room {
+            AppletDropOutline(isDropTarget: isDropTarget, cornerRadius: Metrics.tabRowCornerRadius + 3)
               .padding(-3)
               .allowsHitTesting(false)
               .e2eFrame("applets.dropZone")
@@ -75,6 +78,7 @@ struct AppletsSectionView: View {
     }
     .animationWrapper(.easeInOut(duration: 0.12), value: dragging)
     .onGeometryChange(for: Int?.self) { AppletGrid.shownColumns(width: $0.size.width) } action: { shownColumns = $0 }
+    .onGeometryChange(for: Bool.self) { AppletGrid.fitsFourInARow(width: $0.size.width) } action: { fitsFour = $0 }
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.applets = g.frame(in: .global) }
@@ -220,56 +224,43 @@ private struct AppletTileSurface: View {
   }
 }
 
-/// The dashed outline of a free place (muted foreground at ~50 %, the app's dash colour); solid while hovered or while a
-/// page is dragged over the section.
+/// The dashed outline of the "+" and the empty set's box (muted foreground at ~20 %, the app's dash colour); solid while
+/// hovered.
 private struct AppletDashedShape: View {
   let highlighted: Bool
-  let isDropTarget: Bool
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-    let tint = appletTint(app, palette)
-    shape
-      .fill(isDropTarget ? tint.opacity(0.15) : .clear)
-      .overlay(shape.strokeBorder(isDropTarget ? tint : Color.primary.opacity(highlighted ? 0.32 : 0.2),
-                                  style: StrokeStyle(lineWidth: 1, dash: highlighted || isDropTarget ? [] : [3, 3])))
+    RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+      .strokeBorder(Color.primary.opacity(highlighted ? 0.32 : 0.2), style: StrokeStyle(lineWidth: 1, dash: highlighted ? [] : [3, 3]))
   }
 }
 
-/// The drop zone around full tiles while a page is dragged: a dashed outline, lit in the tint when the page is over it.
+/// Where a dragged page is pinned, around the whole set or on the empty set's box: Main's and Side's drop area
+/// (`PageDropOutline`, 2026-10-14) in the applets' tint, lit while the page is over it.
 private struct AppletDropOutline: View {
   let isDropTarget: Bool
+  var cornerRadius = Metrics.tabRowCornerRadius
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius + 3, style: .continuous)
-    let tint = appletTint(app, palette)
-    shape
-      .fill(isDropTarget ? tint.opacity(0.12) : .clear)
-      .overlay(shape.strokeBorder(isDropTarget ? tint : Color.primary.opacity(0.25),
-                                  style: StrokeStyle(lineWidth: 1, dash: isDropTarget ? [] : [3, 3])))
+    PageDropOutline(color: appletTint(app, palette), isLit: isDropTarget, cornerRadius: cornerRadius)
   }
 }
 
 /// A free place: "+" opens the applet picker.
 private struct AppletSlot: View {
-  let isDropTarget: Bool
-  /// "+" (opens the picker); a drop slot shows a pin.
-  var showsPlus = true
   let action: () -> Void
   @State private var hovered = false
 
   var body: some View {
     Button(action: action) {
-      Image(systemName: showsPlus ? "plus" : "pin")
-        .font(.system(size: showsPlus ? 13 : 12, weight: .regular))
-        .foregroundStyle(Color.primary.opacity(hovered || isDropTarget ? 0.5 : 0.28))
+      Image(systemName: "plus")
+        .font(.system(size: 13, weight: .regular))
+        .foregroundStyle(Color.primary.opacity(hovered ? 0.5 : 0.28))
         .frame(maxWidth: .infinity)
         .frame(height: AppletGrid.tileHeight)
-        .background(AppletDashedShape(highlighted: hovered, isDropTarget: isDropTarget))
+        .background(AppletDashedShape(highlighted: hovered))
         .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
@@ -279,8 +270,11 @@ private struct AppletSlot: View {
   }
 }
 
-/// No applet yet: one dashed box, "Add applets +" (only the "+" when the words don't fit, like a narrow page row's title).
+/// No applet yet: one dashed box, "Add applets +" over "or drag a page here to pin it" (say pages can be
+/// dragged there too); narrower, the second line's short form, then "Add applets +", then only the "+" (like a narrow page
+/// row's title). While a page that can be pinned is dragged, it's the page's drop area (`AppletDropOutline`).
 private struct AppletAddBox: View {
+  let dragging: Bool
   let isDropTarget: Bool
   /// The workspace has its own profile, so its own applets.
   let ownProfile: Bool
@@ -290,18 +284,29 @@ private struct AppletAddBox: View {
   var body: some View {
     Button(action: action) {
       let plus = Image(systemName: "plus").font(.system(size: 12, weight: .regular))
+      let add = HStack(spacing: 6) {
+        Text("Add applets")
+        plus
+      }
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: 6) {
-          Text("Add applets")
-          plus
+        VStack(spacing: 1) {
+          add
+          Text("or drag a page here to pin it").font(.system(size: 11))
         }
+        VStack(spacing: 1) {
+          add
+          Text("or drag a page here").font(.system(size: 11))
+        }
+        add
         plus
       }
       .font(.system(size: 13))
-      .foregroundStyle(Color.primary.opacity(hovered ? 0.6 : 0.38))
+      .foregroundStyle(Color.primary.opacity(hovered || isDropTarget ? 0.6 : 0.38))
       .frame(maxWidth: .infinity)
       .frame(height: AppletGrid.tileHeight)
-      .background(AppletDashedShape(highlighted: hovered, isDropTarget: isDropTarget))
+      .background {
+        if dragging { AppletDropOutline(isDropTarget: isDropTarget) } else { AppletDashedShape(highlighted: hovered) }
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.98))

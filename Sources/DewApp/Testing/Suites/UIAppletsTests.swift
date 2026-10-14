@@ -458,38 +458,62 @@ extension UISuites {
       ctx.expect(app.library.applets(for: app.currentWorkspace).contains(sharedPage), "the shared applet is")
     }
 
-    s.test("applets: dragging a page onto the applets pins it (a drop slot or drop zone shows while it's dragged)", requires: shell) { ctx in
+    s.test("applets: dragging a page onto the applets pins it, on the empty set's box, then over a tile (one drop zone around the set, no \"+\", while it's dragged)",
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       Self.isolatePrivateAppletFixtures(ctx, app)
       let before = Set(app.library.allApplets.map(\.id))
       ctx.onCleanup { Self.removeApplets(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet drop", tree: [("a", []), ("b", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free applet place", "\(app.library.applets(for: app.currentWorkspace).count) applets")
-      let b = try ctx.unwrap(tree.byName["b"], "b")
-      let page = try ctx.unwrap(UUID(uuidString: b).flatMap(app.library.tab(withID:)), "page b")
+      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
-      let row = try ctx.unwrap(await ctx.rowFrame(d, b), "row b")
 
-      let gesture = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.3, y: row.midY), in: w)
-      await gesture.move(to: NSPoint(x: row.minX + row.width * 0.3 + 12, y: row.midY + 14), duration: 0.06)
-      try await ctx.waitUntil("a sidebar drag started", timeout: 2) { d.e2eDragProjection() != nil }
-      @MainActor func dropTarget() -> NSRect? {
-        E2EViewFrames.frame("applets.dropSlot", in: w) ?? E2EViewFrames.frame("applets.dropZone", in: w) ?? E2EViewFrames.frame("applets.add", in: w)
+      /// Drags page `name` from its row to the middle of `target()`, which shows once the drag has started, and drops it.
+      @MainActor func drop(_ name: String, onto target: @escaping @MainActor () -> NSRect?, _ what: String) async throws {
+        let id = try ctx.unwrap(tree.byName[name], name)
+        let page = try ctx.unwrap(UUID(uuidString: id).flatMap(app.library.tab(withID:)), "page \(name)")
+        let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row \(name)")
+        let gesture = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.3, y: row.midY), in: w)
+        // A wait that fails below doesn't leave the drag running.
+        ctx.onCleanup {
+          await gesture.release()
+          app.dragController.finish()
+        }
+        await gesture.move(to: NSPoint(x: row.minX + row.width * 0.3 + 12, y: row.midY + 14), duration: 0.06)
+        try await ctx.waitUntil("a sidebar drag started", timeout: 2) { d.e2eDragProjection() != nil }
+        try await ctx.waitUntil("\(what) shows", timeout: 2) { target() != nil }
+        // The "+" fades out as the drag starts (0.12 s).
+        try await ctx.waitUntil("no \"+\" while dragging", timeout: 1) { E2EViewFrames.frame("applets.slot.0", in: w) == nil }
+        let frame = try ctx.unwrap(target(), what)
+        await gesture.move(to: NSPoint(x: frame.midX, y: frame.midY), duration: 0.4)
+        await gesture.hover(0.1)
+        ctx.expectEqual(adapter.dragHoveredTarget(), "applets", "the applets are the drop target")
+        ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "the only one: no slot in the list (2026-10-07)",
+                   String(describing: d.e2eDragProjection()))
+        _ = ctx.capture(w, "applets-drop-target-\(name)")
+        await gesture.release()
+        try await ctx.waitUntil("\(name) is an applet", timeout: 3) { page.isApplet }
+        ctx.expect(!ctx.order(d, tree.ws).contains(id), "\(name) left its workspace's list")
       }
-      try await ctx.waitUntil("a drop slot / zone shows", timeout: 2) { dropTarget() != nil }
-      ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) == nil, "no \"+\" while dragging")
-      let target = try ctx.unwrap(dropTarget(), "drop target")
-      await gesture.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.4)
-      await gesture.hover(0.1)
-      ctx.expectEqual(adapter.dragHoveredTarget(), "applets", "the applets are the drop target")
-      ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "the only one: no slot in the list (2026-10-07)",
-                 String(describing: d.e2eDragProjection()))
-      _ = ctx.capture(w, "applets-drop-target")
-      await gesture.release()
-      try await ctx.waitUntil("the dropped page is an applet", timeout: 3) { page.isApplet }
-      ctx.expect(!ctx.order(d, tree.ws).contains(b), "it left its workspace's list")
-      ctx.checkTree(d, "after the drop")
+
+      // No applet (the private copy's set is emptied): the "Add applets +" box is where the page is dropped.
+      if app.library.applets(for: app.currentWorkspace).isEmpty {
+        try await drop("a", onto: { E2EViewFrames.frame("applets.add", in: w) }, "the empty set's box")
+      } else {
+        ctx.log("the set isn't empty (not a private copy): a is pinned from the menu instead of onto the empty box")
+        let a = try ctx.unwrap(tree.byName["a"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page a")
+        ctx.expect(app.actions.pinAsApplet(a), "a pinned")
+      }
+      try await ctx.waitUntil("a tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
+      if app.library.applets(for: app.currentWorkspace).count == 1 {
+        ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) != nil, "one applet: the \"+\" at the row's end")
+      }
+      // Applets: one drop zone around the whole set, so the page drops onto a tile too (2026-10-14).
+      try await drop("b", onto: {
+        E2EViewFrames.frame("applets.dropZone", in: w).flatMap { _ in E2EViewFrames.frame("applets.tile.0", in: w) }
+      }, "the drop zone around the set")
+      ctx.checkTree(d, "after the drops")
     }
 
     s.test("applets: the picker pins an open page that is the typed address (out of the list) or a new applet; Return pins and opens; Esc closes",

@@ -68,14 +68,15 @@ struct TabListDividerView: View {
 }
 
 /// The dashed outline of a place a dragged page can go: a section's "Drop a page here" area and the placeholder where
-/// the page lands in the list. 2 pt rounded dashes all around in `color`, the page rows' corners; lit (the target):
-/// full colour and a 0.12 fill.
+/// the page lands in the list. 2 pt rounded dashes all around in `color`, the page rows' corners (the applets' outline
+/// around their tiles, 3 pt out, rounder); lit (the target): full colour and a 0.12 fill.
 struct PageDropOutline: View {
   let color: Color
   let isLit: Bool
+  var cornerRadius = Metrics.tabRowCornerRadius
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     shape
       .fill(color.opacity(isLit ? 0.12 : 0))
       .overlay(shape.strokeBorder(color.opacity(isLit ? 1 : 0.5), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6])))
