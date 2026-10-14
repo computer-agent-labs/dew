@@ -120,7 +120,10 @@ struct TopBarView: View {
   }
 }
 
-/// Left segment: stoplights (hidden in full screen), `sidebar.left`, clean-up (tornado), Lazy Search.
+/// Left segment: stoplights (hidden in full screen), `sidebar.left`, clean-up (tornado), Lazy Search. Dragged narrower
+/// than the narrowest sidebar (letting go there hides it), the clean-up and then Lazy Search hide when they no longer
+/// fit instead of spilling onto the page's row, as a page's title does (report, 2026-10-13). The stoplights and the
+/// sidebar toggle stay: the segment grows past the sidebar to keep them, pushing the page's row along.
 struct TopBarLeftSegment: View {
   let width: CGFloat?
   /// Row top in the strip (`TopBarView.rowTop`), in line with the URL row.
@@ -140,36 +143,28 @@ struct TopBarLeftSegment: View {
   private var sidebarVisible: Bool { width != nil }
 
   var body: some View {
-    HStack(spacing: 10) {
-      if !app.isFullScreen {
-        TrafficLightsView().padding(.trailing, 5)
-      }
-      Button {
-        withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
-      } label: {
-        Image(systemName: "sidebar.left")
-      }
-      .buttonStyle(TopBarButtonStyle())
-      .topBarToolTip([TopBarToolTip(sidebarToggleTitle, shortcut: TopBarShortcut.toggleLeftPanel)])
-      .accessibilityIdentifier("topbar.sidebarToggle")
-      if sidebarVisible { Spacer(minLength: 0) }
-      HStack(spacing: 5) {
-        if let ws = app.currentWorkspace, sidebarVisible, ws.tabs.contains(where: { !$0.locked }) {
-          cleanUpButton(ws)
+    AtLeastWidthLayout(width: width) {
+      HStack(spacing: 10) {
+        if !app.isFullScreen {
+          TrafficLightsView().padding(.trailing, 5)
         }
-        Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
-          Image(systemName: "magnifyingglass")
+        if let width, width < Metrics.sidebarMinWidth {
+          // The first that fits (the last when none does).
+          ViewThatFits(in: .horizontal) {
+            buttons(cleanUp: true, search: true)
+            buttons(cleanUp: false, search: true)
+            buttons(cleanUp: false, search: false)
+          }
+        } else {
+          buttons(cleanUp: true, search: true)
         }
-        .buttonStyle(TopBarButtonStyle())
-        .topBarToolTip([TopBarToolTip("Lazy Search", shortcut: TopBarShortcut.lazySearch)])
-        .accessibilityIdentifier("topbar.lazySearch")
       }
+      .padding(.leading, leading)
+      .padding(.trailing, Metrics.appMargin)
+      .padding(.top, rowTop)
+      .padding(.bottom, height - rowTop - Metrics.topBarRowHeight)
     }
-    .padding(.leading, leading)
-    .padding(.trailing, Metrics.appMargin)
-    .padding(.top, rowTop)
-    .padding(.bottom, height - rowTop - Metrics.topBarRowHeight)
-    .frame(width: width, height: height, alignment: .leading)
+    .frame(height: height, alignment: .leading)
     // Hovering the header only keeps an already shown sidebar open. It
     // never reveals a hidden floating sidebar: the left edge does that (EdgeRevealController), which also hides it
     // again; a sidebar opened from here stayed open for good.
@@ -179,6 +174,39 @@ struct TopBarLeftSegment: View {
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
     }))
+  }
+
+  /// The buttons after the stoplights: the sidebar toggle, then (at the segment's end over a sidebar) the clean-up and
+  /// Lazy Search.
+  @ViewBuilder
+  private func buttons(cleanUp: Bool, search: Bool) -> some View {
+    HStack(spacing: 10) {
+      Button {
+        withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      } label: {
+        Image(systemName: "sidebar.left")
+      }
+      .buttonStyle(TopBarButtonStyle())
+      .topBarToolTip([TopBarToolTip(sidebarToggleTitle, shortcut: TopBarShortcut.toggleLeftPanel)])
+      .accessibilityIdentifier("topbar.sidebarToggle")
+      // Left out when empty: they would still take the spacing before them.
+      if cleanUp || search {
+        if sidebarVisible { Spacer(minLength: 0) }
+        HStack(spacing: 5) {
+          if cleanUp, let ws = app.currentWorkspace, sidebarVisible, ws.tabs.contains(where: { !$0.locked }) {
+            cleanUpButton(ws)
+          }
+          if search {
+            Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
+              Image(systemName: "magnifyingglass")
+            }
+            .buttonStyle(TopBarButtonStyle())
+            .topBarToolTip([TopBarToolTip("Lazy Search", shortcut: TopBarShortcut.lazySearch)])
+            .accessibilityIdentifier("topbar.lazySearch")
+          }
+        }
+      }
+    }
   }
 
   private var sidebarToggleTitle: String {
@@ -218,6 +246,20 @@ struct TopBarLeftSegment: View {
     // The panel hid under a still pointer: no exit comes, and the hover would greet the next reveal.
     .onChange(of: sidebarShown) { _, shown in if !shown { hoveringCleanUp = false } }
     .accessibilityIdentifier("topbar.cleanUp")
+  }
+}
+
+/// Lays its content out `width` wide (as proposed when nil), or as wide as the content needs when that's more.
+private struct AtLeastWidthLayout: Layout {
+  let width: CGFloat?
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let size = subviews.first?.sizeThatFits(ProposedViewSize(width: width ?? proposal.width, height: proposal.height)) ?? .zero
+    return CGSize(width: max(width ?? 0, size.width), height: size.height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }
 

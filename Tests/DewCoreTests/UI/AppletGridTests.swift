@@ -48,6 +48,45 @@ final class AppletGridTests: XCTestCase {
     XCTAssertNil(AppletGrid.place(at: CGPoint(x: frames[0].midX, y: -3), places: 5, width: wide), "above the grid")
   }
 
+  /// Dragged narrower than the narrowest sidebar (letting go there hides it), the columns whose tiles would be narrower
+  /// than there hide (report, 2026-10-13: tall slivers), the first right there, and the rest grow to fill the row
+  /// (2026-10-13); the rows stay.
+  func testPastTheNarrowestSidebarTheLastColumnsHideAndTheRestGrow() {
+    XCTAssertEqual(AppletGrid.narrowestWidth, narrow)
+    XCTAssertNil(AppletGrid.shownColumns(width: narrow), "all of them at the narrowest sidebar")
+    XCTAssertNil(AppletGrid.shownColumns(width: wide))
+    let tile = AppletGrid.minTileWidth, gap = AppletGrid.columnSpacing(columns: 3)
+    XCTAssertEqual(AppletGrid.frames(places: 6, width: narrow)[0].width, tile, accuracy: 0.001)
+    XCTAssertEqual(AppletGrid.shownColumns(width: narrow - 0.5), 2, "the last column hides where letting go hides the sidebar")
+    XCTAssertEqual(AppletGrid.shownColumns(width: 2 * tile + gap + 0.5), 2)
+    XCTAssertEqual(AppletGrid.shownColumns(width: 2 * tile + gap - 0.5), 1)
+    XCTAssertEqual(AppletGrid.shownColumns(width: tile - 0.5), 0)
+    for width in stride(from: CGFloat(10), to: narrow, by: 0.5) {
+      let frames = AppletGrid.frames(places: 6, width: width)
+      XCTAssertEqual(AppletGrid.height(places: 6, width: width), 90, "the rows stay")
+      let shown = (0..<3).filter { AppletGrid.isShown(place: $0, width: width) }.map { frames[$0] }
+      XCTAssertEqual(shown.count, AppletGrid.shownColumns(width: width))
+      XCTAssertEqual((3..<6).filter { AppletGrid.isShown(place: $0, width: width) }.map { frames[$0] },
+                     shown.map { $0.offsetBy(dx: 0, dy: AppletGrid.tileHeight + AppletGrid.rowSpacing) },
+                     "the second row's like the first at \(width)")
+      guard let first = shown.first, let last = shown.last else { continue }
+      XCTAssertEqual(first.minX, 0, accuracy: 0.001)
+      XCTAssertEqual(last.maxX, width, accuracy: 0.001, "filling the row at \(width)")
+      XCTAssertEqual(Set(shown.map(\.width)).count, 1, "one width at \(width)")
+      XCTAssertGreaterThanOrEqual(first.width, tile - 0.001, "never narrower than at the narrowest sidebar, at \(width)")
+      if shown.count == 2 { XCTAssertEqual(shown[1].minX - shown[0].maxX, gap, accuracy: 0.001) }
+    }
+    // Two columns (a 175 pt sidebar), each (107 − 16) / 2 wide; a hidden place takes no drop.
+    let frames = AppletGrid.frames(places: 6, width: 107)
+    XCTAssertEqual((0..<6).filter { AppletGrid.isShown(place: $0, width: 107) }, [0, 1, 3, 4])
+    XCTAssertEqual(frames[0].width, 45.5, accuracy: 0.001)
+    XCTAssertEqual(AppletGrid.place(at: CGPoint(x: frames[4].midX, y: frames[4].midY), places: 6, width: 107), 4)
+    XCTAssertNil(AppletGrid.place(at: CGPoint(x: frames[0].midX, y: -3), places: 6, width: 107))
+    // The report's sidebar, about 152 pt (an 84 pt grid): one column, the whole row.
+    XCTAssertEqual((0..<6).filter { AppletGrid.isShown(place: $0, width: 84) }, [0, 3])
+    XCTAssertEqual(AppletGrid.frames(places: 6, width: 84)[0], CGRect(x: 0, y: 0, width: 84, height: AppletGrid.tileHeight))
+  }
+
   func testADraggedPageTakesTheNextPlaceOnlyWhenThatAddsNoRow() {
     XCTAssertEqual((0...5).map { AppletGrid.dropSlotKeepsRows(applets: $0, width: wide) }, [true, true, true, true, false, true],
                    "wide: a fourth beside three; a fifth would start a row")

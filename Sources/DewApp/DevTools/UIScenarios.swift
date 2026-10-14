@@ -122,7 +122,7 @@ enum UIScenarios {
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
-      appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow,
+      appletnumbers, appletreorder, appletsfive, appletdropthree, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       wsextensions, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag,
@@ -436,6 +436,35 @@ enum UIScenarios {
         UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
         app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
         DemoContent.seedApplets(app: app, count: 4)
+      case .sidebarresizing:
+        // The sidebar dragged narrower than its narrowest (letting go would hide it), as in the report: the applet
+        // columns that no longer fit hide and the rest grow to fill the row; the top bar's clean-up and Lazy Search
+        // hide, the stoplights and the toggle push the page's row along (`sidebarresizing-w<width>.png` on the way down).
+        DemoContent.seedApplets(app: app, count: 6)
+        for width: CGFloat in [210, 200, 175, 152, 125, 100, 60, 20] {
+          app.sidebar.liveResizeWidth = width
+          try? await Task.sleep(for: .milliseconds(400))
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("sidebarresizing-w\(Int(width)).png"))
+        }
+        app.sidebar.liveResizeWidth = 152
+      case .appletcolumnframes:
+        // A resize drag crossing the narrowest sidebar and back, captured on every frame it can: the last column goes and
+        // comes back at once, and the others grow and shrink with it (`appletcolumnframes-<hide|show>-f<NN>.png`).
+        DemoContent.seedApplets(app: app, count: 6)
+        app.sidebar.liveResizeWidth = Metrics.sidebarMinWidth + 1
+        try? await Task.sleep(for: .milliseconds(500))
+        for (phase, width) in [("hide", Metrics.sidebarMinWidth - 1), ("show", Metrics.sidebarMinWidth + 1)] {
+          app.sidebar.liveResizeWidth = width
+          for i in 0..<12 {
+            WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "appletcolumnframes-\(phase)-f%02d.png", i)))
+            try? await Task.sleep(for: .milliseconds(8))
+          }
+          try? await Task.sleep(for: .milliseconds(400))
+        }
+      case .appletsemptyresizing:
+        // The same with no applet: "Add applets +" keeps only its "+".
+        DemoContent.clearApplets(app: app)
+        app.sidebar.liveResizeWidth = 152
       case .appletnumbers:
         // ⌥ held: the applets' ⌥ numbers (the places ⌥ + their number would open now), Slack open.
         DemoContent.seedApplets(app: app, count: 6)
@@ -629,6 +658,9 @@ enum UIScenarios {
         app.dragController.finish()
         DemoContent.clearApplets(app: app)
       case .appletsfive:
+        DemoContent.clearApplets(app: app)
+      case .sidebarresizing, .appletsemptyresizing, .appletcolumnframes:
+        app.sidebar.liveResizeWidth = nil
         DemoContent.clearApplets(app: app)
       case .appletsfournarrow:
         if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }

@@ -11,10 +11,14 @@ import SwiftUI
 /// (2026-09-30). While a page that can be pinned is dragged, the next place shows as a dashed drop slot (a fourth beside
 /// three in a row of four); when it would start a row, the tiles' outline is the drop zone (a new row would move the
 /// list under the pointer). Shown in every workspace but private ones (`BrowserActions.showsApplets(in:)`): the shared set, or the
-/// workspace's own when it has its own profile (2026-09-30).
+/// workspace's own when it has its own profile (2026-09-30). Dragged narrower than the narrowest sidebar, the
+/// columns that no longer fit hide and the rest grow to fill the row (`AppletGrid.shownColumns`).
 struct AppletsSectionView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
+  /// `AppletGrid.shownColumns` for the section's width, set only when it changes (not on every resize frame); the grid's
+  /// places follow it too, so which tiles show and where change together.
+  @State private var shownColumns: Int?
 
   var body: some View {
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
@@ -34,19 +38,23 @@ struct AppletsSectionView: View {
         let showPlus = !dragging && app.sidebar.appletDrag == nil && applets.count < 3
         // The grid's width as laid out (read while a page is dragged; whether four fit in a row decides its place).
         let width = app.sidebar.dropFrames.applets?.width ?? 0
+        // Not in a column that no longer fits (the tiles' outline is the drop zone then).
         let showDropSlot = dragging && room && AppletGrid.dropSlotKeepsRows(applets: applets.count, width: width)
+          && AppletGrid.isShown(place: applets.count, shownColumns: shownColumns)
         // ⌥-hold badges number the current workspace's set.
         let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
         let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
-        AppletGridLayout {
+        AppletGridLayout(shownColumns: shownColumns) {
           ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
-            AppletTile(tab: tab, workspace: workspace, number: numbered.contains(index) ? index + 1 : nil,
+            let shown = AppletGrid.isShown(place: index, shownColumns: shownColumns)
+            // A hidden tile has no badge (nor its E2E frame).
+            AppletTile(tab: tab, workspace: workspace, number: shown && numbered.contains(index) ? index + 1 : nil,
                        isDragPlaceholder: app.sidebar.appletDrag?.draggingApplet === tab)
-              .e2eFrame("applets.tile.\(index)")
+              .appletPlace(shown: shown, e2eID: "applets.tile.\(index)")
           }
           if showPlus {
             AppletSlot(isDropTarget: false) { openPicker() }
-              .e2eFrame("applets.slot.0")
+              .appletPlace(shown: AppletGrid.isShown(place: applets.count, shownColumns: shownColumns), e2eID: "applets.slot.0")
           } else if showDropSlot {
             AppletSlot(isDropTarget: isDropTarget, showsPlus: false) {}
               .allowsHitTesting(false)
@@ -66,6 +74,7 @@ struct AppletsSectionView: View {
       }
     }
     .animationWrapper(.easeInOut(duration: 0.12), value: dragging)
+    .onGeometryChange(for: Int?.self) { AppletGrid.shownColumns(width: $0.size.width) } action: { shownColumns = $0 }
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.applets = g.frame(in: .global) }
@@ -84,15 +93,32 @@ struct AppletsSectionView: View {
 /// Lays the applets' places out by `AppletGrid`: rows of three, four sharing one row while they fit, so a resize across
 /// that width moves the fourth tile between the first row and a row of its own.
 private struct AppletGridLayout: Layout {
+  /// The section's `AppletGrid.shownColumns`.
+  let shownColumns: Int?
+
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.width ?? 247
     return CGSize(width: width, height: AppletGrid.height(places: subviews.count, width: width))
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    for (frame, subview) in zip(AppletGrid.frames(places: subviews.count, width: bounds.width), subviews) {
+    for (frame, subview) in zip(AppletGrid.frames(places: subviews.count, width: bounds.width, shownColumns: shownColumns), subviews) {
       subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
     }
+  }
+}
+
+private extension View {
+  /// One of the grid's places, tagged `e2eID` for E2E tests. In a column that no longer fits (`AppletGrid.shownColumns`)
+  /// it's gone and out of reach (pointer, keyboard focus, accessibility), and tagged apart so a test never clicks it (it
+  /// still holds its place in the layout). Columns come and go at once, as a page's title does (a
+  /// fade-out and the others growing into place looked weird).
+  func appletPlace(shown: Bool, e2eID: String) -> some View {
+    opacity(shown ? 1 : 0)
+      .allowsHitTesting(shown)
+      .disabled(!shown)
+      .accessibilityHidden(!shown)
+      .e2eFrame(shown ? e2eID : e2eID + ".hidden")
   }
 }
 
@@ -253,7 +279,7 @@ private struct AppletSlot: View {
   }
 }
 
-/// No applet yet: one dashed box, "Add applets +".
+/// No applet yet: one dashed box, "Add applets +" (only the "+" when the words don't fit, like a narrow page row's title).
 private struct AppletAddBox: View {
   let isDropTarget: Bool
   /// The workspace has its own profile, so its own applets.
@@ -263,9 +289,13 @@ private struct AppletAddBox: View {
 
   var body: some View {
     Button(action: action) {
-      HStack(spacing: 6) {
-        Text("Add applets")
-        Image(systemName: "plus").font(.system(size: 12, weight: .regular))
+      let plus = Image(systemName: "plus").font(.system(size: 12, weight: .regular))
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 6) {
+          Text("Add applets")
+          plus
+        }
+        plus
       }
       .font(.system(size: 13))
       .foregroundStyle(Color.primary.opacity(hovered ? 0.6 : 0.38))

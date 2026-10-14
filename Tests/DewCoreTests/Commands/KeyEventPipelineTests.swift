@@ -575,6 +575,20 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeAppletID, applets[1])
   }
 
+  /// The sidebar can go while ⌥ is held with the badges on screen: their numbers then type again in
+  /// a page's text field, and come back with the sidebar.
+  func testTheBadgesShownDontOpenAnAppletOnceTheSidebarIsHidden() {
+    let applets = (0..<3).map { _ in UUID() }
+    context.appletIDs = applets
+    env.keyboard.appletBadgePlaces = [0, 1, 2]
+    context.chrome.leftPanelShowing = false
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .passThrough, "it types")
+    XCTAssertNil(context.activeAppletID)
+    context.chrome.leftPanelShowing = true
+    XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .consume)
+    XCTAssertEqual(context.activeAppletID, applets[1])
+  }
+
   /// ⌥1–⌥6 give way to a command the user put on those keys (remapped commands move to the end of the mapping).
   func testARemappedCommandOnOptionTwoKeepsItAndItsPlaceGetsNoBadge() {
     context.appletIDs = (0..<3).map { _ in UUID() }
