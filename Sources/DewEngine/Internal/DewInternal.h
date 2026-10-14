@@ -56,6 +56,9 @@ bool DownloadDangerSupported();
 bool IsOffTheRecord(DewBrowser* _Nullable b, CefRefPtr<CefBrowser> browser);
 // `s` as the log shows it: "(private)" for an off-the-record browser.
 std::string Loggable(bool offTheRecord, const CefString& s);
+// The site Chrome keys camera / microphone permission by ("https://meet.google.com/"): the origin of a page's
+// top-level URL; empty for anything but http(s).
+std::string MediaSiteURL(NSURL* _Nullable url);
 
 // External message pump integrated with the main CFRunLoop (common modes).
 void PumpInstall();                   // before CefInitialize
@@ -121,6 +124,30 @@ class BrowserPipe {
 @property(nonatomic, readonly) NSInteger liveIncognitoContextCount;
 /// A browser left the registry (closed / never created): per-profile bookkeeping (Chrome's last-active browser).
 - (void)browserUnregistered:(DewBrowser*)browser;
+/// Of the camera / microphone in `kinds` (none for screen sharing), those Chrome holds at `value` for the page's site
+/// (`siteURL`, `dew::MediaSiteURL`; the profile's default when the site has no setting of its own).
+- (DewMediaKinds)mediaKinds:(DewMediaKinds)kinds
+                    setTo:(DewContentSettingValue)value
+                  siteURL:(const std::string&)siteURL
+                  context:(CefRefPtr<CefRequestContext>)context;
+/// Bumped whenever the app sets the site's camera / microphone in the profile (Website settings), whatever the value.
+- (NSUInteger)mediaSettingRevisionForSite:(const std::string&)siteURL
+                                  profile:(DewProfileKind)kind
+                                profileID:(nullable NSString*)profileID;
+/// The person's answer to a camera / microphone prompt for `kinds`, recorded where Chrome reads it (pages read it for
+/// device names and ids, `navigator.permissions`): allowed → allowed for the site, like every other prompt's Allow;
+/// refused → blocked only with `remember`.
+- (void)recordMediaDecision:(BOOL)allowed
+                      kinds:(DewMediaKinds)kinds
+                    siteURL:(const std::string&)siteURL
+                    context:(CefRefPtr<CefRequestContext>)context
+                   remember:(BOOL)remember
+                    profile:(DewProfileKind)kind
+                  profileID:(nullable NSString*)profileID;
+/// `siteURL` asked for the camera / microphone or has them set in the profile: the app's settings for its site reach it.
+- (void)noteMediaOrigin:(const std::string&)siteURL profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// A private page's context was released: its settings went with it.
+- (void)forgetMediaOriginsOfPrivateProfile:(nullable NSString*)profileID;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
@@ -324,9 +351,16 @@ extern BOOL DewInternalBrowsersUseAlloy;
                                  origin:(NSURL* _Nullable)origin
                             userGesture:(BOOL)gesture
                                 handler:(void (^)(BOOL open, BOOL remember))handler;
+/// `askKinds`: the kinds the person is asked for (the site already allows the rest; none: `mediaPreapproved`);
+/// `siteURL`: the site of `browser`'s top-level page when it asked (`dew::MediaSiteURL`), which the answer is recorded
+/// for in that browser's profile (`-[DewEngineCore recordMediaDecision:…]`).
 + (instancetype)mediaCaptureWithOrigin:(NSURL* _Nullable)origin
                                  kinds:(DewMediaKinds)kinds
+                              askKinds:(DewMediaKinds)askKinds
                              requested:(uint32_t)requested
+                               siteURL:(const std::string&)siteURL
+                               blocked:(BOOL)blocked
+                               browser:(DewBrowser*)browser
                               callback:(CefRefPtr<CefMediaAccessCallback>)callback
                                granted:(void (^)(DewMediaKinds))granted;
 @end

@@ -240,11 +240,19 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (settings_.browserPipe && BrowserPipe::Get()->IsReady()) {
       command_line->AppendSwitch("remote-debugging-pipe");
     }
+    // Chrome's page buttons that ask for a permission (<usermedia>, <camera>, <microphone>, <geolocation>; on by
+    // default in 154, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
+    // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
+    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement";
     std::string enabled;
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
         disabled += "," + ToStd(value);
+        continue;
+      }
+      if ([key isEqualToString:@"disable-blink-features"]) {
+        blinkDisabled += "," + ToStd(value);
         continue;
       }
       if ([key isEqualToString:@"enable-features"]) {
@@ -258,6 +266,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
       }
     }
     command_line->AppendSwitchWithValue("disable-features", disabled);
+    command_line->AppendSwitchWithValue("disable-blink-features", blinkDisabled);
     if (!enabled.empty()) {
       command_line->AppendSwitchWithValue("enable-features", enabled);
     }
@@ -718,6 +727,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     s->_incognitoReleased++;
     [s->_initializedContextKeys removeObject:readyKey];
     [s->_whenContextReady removeObjectForKey:readyKey];
+    [s forgetMediaOriginsOfPrivateProfile:profileID];
     dew::Log("incognito context %s released (%zu live)", profileID.UTF8String, s->_incognitoContexts.size());
   });
 }
@@ -819,6 +829,11 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 }
 
 - (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value {
+  if ((setting == DewContentSettingCamera || setting == DewContentSettingMicrophone) && value == DewContentSettingValueAllow) {
+    // Chrome has no "allow" default for these (content_settings_info.cc; only DCHECKed, so a Release build stores it):
+    // every site would get the camera / microphone without asking.
+    value = DewContentSettingValueAsk;
+  }
   if (!g_defaultContentSettings) {
     g_defaultContentSettings = [NSMutableDictionary dictionary];
   }

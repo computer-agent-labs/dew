@@ -176,7 +176,7 @@ public final class TabRuntime {
     let handle = engine.createBrowser(config)
     // A private page's own off-the-record profile starts with the site settings changed on private pages, before it loads.
     if handle.profile.isIncognito {
-      for row in library.privatePagePreferences { applyContentSettings(of: row, to: handle.profile) }
+      for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: url, to: handle.profile) }
     }
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
@@ -413,11 +413,11 @@ public final class TabRuntime {
   }
 
   /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
-  /// covers; a page whose user agent changes is reloaded with it. Site settings changed on private pages go to every
-  /// open private page's profile (`applyPrivateContentSettings`).
-  public func sitePreferenceDidChange(host: String?) {
+  /// covers; a page whose user agent changes is reloaded with it. The content settings an edit on a private
+  /// page wrote (`privateContentSettings`) go to every open private page's profile (`applyPrivateContentSettings`).
+  public func sitePreferenceDidChange(host: String?, privateContentSettings: [ContentSettingWrite] = []) {
     let target = PagePreference.normalizedHost(host)
-    applyPrivateContentSettings(host: target)
+    applyPrivateContentSettings(host: target, writes: privateContentSettings)
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
       guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
@@ -430,35 +430,65 @@ public final class TabRuntime {
     }
   }
 
+  // MARK: Camera / microphone from a site's row
+
+  /// Camera / microphone the site's own Website settings row decides ("Allow", "Never", "Ask me first") where Chrome
+  /// doesn't have it yet: a row's settings go to the site's https origins and the origins already seen, and Chrome keys
+  /// them by exact origin (http, another port); a row's choice also beats the default's or the regular profile's block.
+  /// Each asked kind the row decides is written for this origin; with a Never, or Always for all, the request is answered
+  /// here (true), else the engine reads the settings again and asks what is left (false). Only for a known site (an
+  /// about:blank page's request may come from a frame of another one), and never from the default row (camera /
+  /// microphone can't be allowed for every site).
+  func answerFromSiteRow(_ request: any MediaCaptureRequest, browser: any BrowserHandle) -> Bool {
+    let kinds = request.kinds
+    guard let origin = request.site, !kinds.isEmpty, kinds.isSubset(of: [.camera, .microphone]),
+          let row = library.pagePreference(for: origin, isPrivate: browser.profile.isIncognito) else { return false }
+    func rowValue(_ kind: MediaCaptureKind) -> PagePreference.Permission? { kind == .camera ? row.camera : row.microphone }
+    for kind in kinds {
+      // This origin only, and only a change: not an edit (another origin's answer, or one pending here, stays).
+      guard let value = rowValue(kind) else { continue }
+      engine.reconcileContentSetting(kind == .camera ? .camera : .microphone, origin: origin, value: value.contentSettingValue,
+                                     profile: browser.profile)
+    }
+    if kinds.contains(where: { rowValue($0) == .deny }) {
+      request.respond(allowed: [], remember: false)
+    } else if kinds.allSatisfy({ rowValue($0) == .always }) {
+      request.respond(allowed: kinds, remember: false)
+    } else {
+      return false
+    }
+    return true
+  }
+
   // MARK: Site settings of private pages
 
-  /// Hosts whose private-page settings were given to off-the-record profiles: a row back to the defaults (gone from
-  /// `BrowserLibrary.privatePagePreferences`) is cleared from them too.
-  private var privateContentHosts: Set<String> = []
-
   /// Site settings changed on a private page apply to every private page (`BrowserLibrary.privatePagePreferences`, one row
-  /// per site), but each private page has an off-the-record profile of its own, so their content settings (camera,
-  /// location…) go to every open private page's profile, here, and to each new one (`ensureBrowser`). Nil host: every row.
-  private func applyPrivateContentSettings(host: String?) {
-    var rows = library.privatePagePreferences.filter { row in
-      PagePreference.normalizedHost(row.host).map { host == nil || $0 == host } ?? false
-    }
-    let present = Set(rows.compactMap { PagePreference.normalizedHost($0.host) })
-    let gone = privateContentHosts.filter { (host == nil || $0 == host) && !present.contains($0) }
-    rows += gone.map { PagePreference(host: $0) }
-    privateContentHosts.subtract(gone)
-    privateContentHosts.formUnion(present)
-    let profiles = Set(browsers.values.map(\.profile).filter(\.isIncognito))
-    for profile in profiles {
-      for row in rows { applyContentSettings(of: row, to: profile) }
+  /// per site), but each private page has an off-the-record profile of its own, so the content settings an edit wrote
+  /// (camera, location…) go to every open private page's profile, here, and every row to each new one (`ensureBrowser`).
+  /// Only those: rewriting another one would undo what a private page's prompt was answered, and stop its call. (The
+  /// engine takes camera / microphone on to the origins of the site a prompt was answered for in each profile.)
+  private func applyPrivateContentSettings(host: String?, writes: [ContentSettingWrite]) {
+    guard let host, !host.isEmpty, !writes.isEmpty else { return }
+    for (id, browser) in browsers where browser.profile.isIncognito {
+      for origin in SitePreferenceRules.origins(host: host, pageURL: browser.state.url ?? findTab(id)?.url) {
+        for write in writes { write.apply(to: engine, origin: origin, profile: browser.profile) }
+      }
     }
   }
 
-  /// A site row's content settings in one profile (`SitePreferenceEditor` gives an edited row to the editing page's).
-  private func applyContentSettings(of row: PagePreference, to profile: ProfileKind) {
-    guard let host = PagePreference.normalizedHost(row.host), !host.isEmpty, let origin = URL(string: "https://\(host)") else { return }
-    for (kind, value) in SitePreferenceRules.contentSettings(for: row) {
-      engine.setContentSetting(kind, origin: origin, value: value, profile: profile)
+  /// A private site row's content settings in a private page's profile, for its page at `pageURL` too
+  /// (`SitePreferenceRules.origins`).
+  private func applyContentSettings(of row: PagePreference, pageURL: URL?, to profile: ProfileKind) {
+    guard let host = PagePreference.normalizedHost(row.host), !host.isEmpty else { return }
+    applyContentSettings(SitePreferenceRules.contentSettings(for: row), host: host, pageURL: pageURL, to: profile)
+  }
+
+  private func applyContentSettings(_ settings: [(ContentSettingKind, ContentSettingValue)], host: String, pageURL: URL?,
+                                    to profile: ProfileKind) {
+    for origin in SitePreferenceRules.origins(host: host, pageURL: pageURL) {
+      for (kind, value) in settings {
+        engine.setContentSetting(kind, origin: origin, value: value, profile: profile)
+      }
     }
   }
 
@@ -914,6 +944,9 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
       if let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.askingTab(for: browser)) } else { request.respond(allowed: [], remember: false) }
+    }
+    func browser(_ browser: any BrowserHandle, answersMediaCaptureFromSiteSettings request: any MediaCaptureRequest) -> Bool {
+      runtime?.answerFromSiteRow(request, browser: browser) ?? false
     }
     func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) {
       if let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser)) } else { request.respond(username: nil, password: nil) }

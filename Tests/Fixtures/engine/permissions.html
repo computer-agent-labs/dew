@@ -13,5 +13,7 @@
   window.screen = () => navigator.mediaDevices.getDisplayMedia({ video: true })
       .then(s => { window.screenStream = s; return 'ok:' + s.getVideoTracks().length; }, e => 'err:' + e.name);
   window.clip = () => navigator.clipboard.readText().then(t => 'ok', e => 'err:' + e.name);
+  // In a frame: the page asks for the camera here (getUserMedia from a frame of another site).
+  window.addEventListener('message', e => { if (e.data === 'cam') cam(true, false).then(r => e.source.postMessage(r, '*')); });
 </script>
 </body></html>

@@ -153,8 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       },
       engine: app.engine,
       // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
-      privateStore: PrivateSitePreferenceStore(library: app.library) { [weak app] preference in
-        app?.runtime.sitePreferenceDidChange(host: preference?.host)
+      privateStore: PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
+        app?.runtime.sitePreferenceDidChange(host: preference?.host, privateContentSettings: contentSettings)
       })
     return commands
   }

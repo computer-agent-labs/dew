@@ -11,17 +11,45 @@ public protocol SitePreferenceStore: AnyObject {
   /// A preference changed (`nil` = the default row): persist, and apply live to open pages (zoom, user agent,
   /// notification permission, ad blocking).
   func didChange(_ preference: PagePreference?)
+  /// Same, with the content settings the edit wrote (`SitePreferenceEditor` already gave them to its profiles).
+  func didChange(_ preference: PagePreference?, contentSettings: [ContentSettingWrite])
   /// The row an edit of `host` changes, `current` being the row the editor shows: `current`, or a new row (added)
   /// when `current` is the default row.
   func row(forEditing current: PagePreference, host: String) -> PagePreference
 }
 
 extension SitePreferenceStore {
+  public func didChange(_ preference: PagePreference?, contentSettings: [ContentSettingWrite]) { didChange(preference) }
+
   public func row(forEditing current: PagePreference, host: String) -> PagePreference {
     guard current.isDefault else { return current }
     let site = PagePreference(host: host)
     add(site)
     return site
+  }
+}
+
+/// A content setting a site edit gives the engine for the site's origins (`SitePreferenceRules.origins`): `value`, or with
+/// `ifCurrently` a reset to `.default` only where it still is `ifCurrently` (what a removed row had set: an answer a prompt
+/// gave since stays).
+public struct ContentSettingWrite: Sendable, Equatable {
+  public let kind: ContentSettingKind
+  public let value: ContentSettingValue
+  public let ifCurrently: ContentSettingValue?
+
+  public init(_ kind: ContentSettingKind, _ value: ContentSettingValue, ifCurrently: ContentSettingValue? = nil) {
+    self.kind = kind
+    self.value = value
+    self.ifCurrently = ifCurrently
+  }
+
+  @MainActor
+  public func apply(to engine: any BrowserEngine, origin: URL, profile: ProfileKind) {
+    if let ifCurrently {
+      engine.clearContentSetting(kind, origin: origin, ifCurrently: ifCurrently, profile: profile)
+    } else {
+      engine.setContentSetting(kind, origin: origin, value: value, profile: profile)
+    }
   }
 }
 
@@ -48,9 +76,10 @@ public final class LibrarySitePreferenceStore: SitePreferenceStore {
 @MainActor
 public final class PrivateSitePreferenceStore: SitePreferenceStore {
   public let library: BrowserLibrary
-  public var onChange: (PagePreference?) -> Void
+  /// The row and the content settings an edit wrote (every open private page's profile needs them).
+  public var onChange: (PagePreference?, [ContentSettingWrite]) -> Void
 
-  public init(library: BrowserLibrary, onChange: @escaping (PagePreference?) -> Void = { _ in }) {
+  public init(library: BrowserLibrary, onChange: @escaping (PagePreference?, [ContentSettingWrite]) -> Void = { _, _ in }) {
     self.library = library
     self.onChange = onChange
   }
@@ -67,7 +96,8 @@ public final class PrivateSitePreferenceStore: SitePreferenceStore {
     library.removePrivatePagePreference(preference)
   }
 
-  public func didChange(_ preference: PagePreference?) { onChange(preference) }
+  public func didChange(_ preference: PagePreference?) { onChange(preference, []) }
+  public func didChange(_ preference: PagePreference?, contentSettings: [ContentSettingWrite]) { onChange(preference, contentSettings) }
 
   public func row(forEditing current: PagePreference, host: String) -> PagePreference {
     if let own = library.privatePagePreferences.first(where: { PagePreference.normalizedHost($0.host) == host }) { return own }
@@ -190,6 +220,22 @@ public enum SitePreferenceRules {
       && same(preference.openInWorkspace, reference.openInWorkspace)
   }
 
+  /// The origins a site row's content settings go to: its host with and without "www." (`PagePreference.normalizedHost`)
+  /// over https, and the origin of a page on that site when it differs (http, a port): a prompt's answer is kept for the
+  /// page's own origin.
+  public nonisolated static func origins(host: String, pageURL: URL?) -> [URL] {
+    let https = ["https://\(host)", "https://www.\(host)"].compactMap { URL(string: $0) }
+    guard let page = pageOrigin(of: pageURL, host: host), !https.contains(page) else { return https }
+    return https + [page]
+  }
+
+  /// scheme://host[:port] of an http(s) page on `host`'s site (nil otherwise).
+  public nonisolated static func pageOrigin(of url: URL?, host: String) -> URL? {
+    guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          let pageHost = url.host()?.lowercased(), PagePreference.normalizedHost(pageHost) == host else { return nil }
+    return URL(string: "\(scheme)://\(pageHost)\(url.port.map { ":\($0)" } ?? "")")
+  }
+
   /// Content settings Chrome should hold for a site row (inherit → `.default`).
   @MainActor
   public static func contentSettings(for preference: PagePreference) -> [(ContentSettingKind, ContentSettingValue)] {
@@ -213,18 +259,27 @@ public final class SitePreferenceEditor {
   @ObservationIgnored public let store: any SitePreferenceStore
   @ObservationIgnored public let engine: (any BrowserEngine)?
   @ObservationIgnored public let profile: ProfileKind
+  /// The page the editor was opened for, when its profile isn't `profile` ("separate cookies" workspace): it gets the
+  /// content settings too, and shows what its prompts were answered.
+  @ObservationIgnored public let pageProfile: ProfileKind?
+  /// That page's own origin when it isn't https://<host> (http, a port, "www."): its prompts' answers are kept for it.
+  @ObservationIgnored public let pageOrigin: URL?
   /// Normalised host; nil = the default row.
   public let host: String?
   public private(set) var preference: PagePreference
   /// Bumped on every edit (views re-read the reference-type preference).
   public private(set) var revision = 0
 
-  public init(host: String?, store: any SitePreferenceStore, engine: (any BrowserEngine)? = nil, profile: ProfileKind = .shared) {
+  /// `pageURL`: the page the editor was opened for (its site's origin is written and read as well).
+  public init(host: String?, store: any SitePreferenceStore, engine: (any BrowserEngine)? = nil, profile: ProfileKind = .shared,
+              pageProfile: ProfileKind? = nil, pageURL: URL? = nil) {
     let host = PagePreference.normalizedHost(host).flatMap { $0.isEmpty ? nil : $0 }
     self.host = host
     self.store = store
     self.engine = engine
     self.profile = profile
+    self.pageProfile = pageProfile == profile ? nil : pageProfile
+    self.pageOrigin = host.flatMap { SitePreferenceRules.pageOrigin(of: pageURL, host: $0) }
     self.preference = host.flatMap { host in store.sitePreferences.first { PagePreference.normalizedHost($0.host) == host } } ?? store.defaultPreference
   }
 
@@ -238,8 +293,29 @@ public final class SitePreferenceEditor {
 
   public func permission(_ kind: SitePermissionKind) -> PagePreference.Permission {
     _ = revision
-    return SitePreferenceRules.permission(kind, of: preference) ?? SitePreferenceRules.permission(kind, of: defaultPreference)
+    return answeredPermission(kind) ?? rowPermission(kind)
+  }
+
+  private func rowPermission(_ kind: SitePermissionKind) -> PagePreference.Permission {
+    SitePreferenceRules.permission(kind, of: preference) ?? SitePreferenceRules.permission(kind, of: defaultPreference)
       ?? SitePreferenceRules.permission(kind, of: .makeBaseDefault()) ?? .ask
+  }
+
+  /// Camera / microphone allowed or blocked in the site's prompt (kept by the engine for the page's profile, not in
+  /// the row) when that isn't what the row gives: shown, so it can be changed or reset.
+  private func answeredPermission(_ kind: SitePermissionKind) -> PagePreference.Permission? {
+    guard kind == .camera || kind == .microphone, let engine else { return nil }
+    let row = rowPermission(kind)
+    for origin in pageOrigin.map({ [$0] }) ?? origins {  // the page's own when known (not another "www." variant's)
+      let answered: PagePreference.Permission?
+      switch engine.contentSetting(kind.contentSetting, origin: origin, profile: pageProfile ?? profile) {
+      case .allow: answered = .always
+      case .block: answered = .deny
+      default: answered = nil
+      }
+      if let answered, answered != row { return answered }
+    }
+    return nil
   }
 
   public var adBlockOn: Bool {
@@ -273,15 +349,16 @@ public final class SitePreferenceEditor {
   public var canReset: Bool {
     _ = revision
     return !SitePreferenceRules.matchesDefault(preference, defaultPreference: defaultPreference)
+      || SitePermissionKind.allCases.contains { answeredPermission($0) != nil }
   }
 
   // MARK: Edits
 
   public func setPermission(_ kind: SitePermissionKind, _ value: PagePreference.Permission) {
-    mutate { SitePreferenceRules.setPermission(kind, value, on: $0) }
+    mutate(setting: [kind.contentSetting]) { SitePreferenceRules.setPermission(kind, value, on: $0) }
   }
 
-  public func setAdBlock(_ on: Bool) { mutate { $0.adBlockSetting = on ? .on : .off } }
+  public func setAdBlock(_ on: Bool) { mutate(setting: [.ads]) { $0.adBlockSetting = on ? .on : .off } }
   public func setPopOut(_ on: Bool) { mutate { $0.popOutSetting = on ? .on : .off } }
   public func setZoomPercent(_ percent: Int) { mutate { $0.zoomFactor = Double(percent) / 100 } }
   public func setUserAgent(_ title: String?) { mutate { $0.userAgent = title } }
@@ -290,8 +367,9 @@ public final class SitePreferenceEditor {
   /// Old "Reset": the default row goes back to the base defaults; a site row takes the default row's values (which
   /// makes it match the default, so it is deleted).
   public func reset() {
-    let reference = preference.isDefault ? PagePreference.makeBaseDefault() : defaultPreference
-    let target = preference.isDefault ? preference : host.map { store.row(forEditing: preference, host: $0) } ?? preference
+    // A site's editor (it can reset a prompt's answer while the site has no row): its row, never the default row.
+    let reference = isDefaultRow ? PagePreference.makeBaseDefault() : defaultPreference
+    let target = host.map { store.row(forEditing: preference, host: $0) } ?? preference
     preference = target
     for kind in SitePermissionKind.allCases { SitePreferenceRules.setPermission(kind, SitePreferenceRules.permission(kind, of: reference), on: target) }
     target.adBlockSetting = reference.adBlockSetting
@@ -299,33 +377,57 @@ public final class SitePreferenceEditor {
     target.userAgent = reference.userAgent
     target.popOutSetting = reference.popOutSetting
     target.openInWorkspace = reference.openInWorkspace
-    finishEdit()
+    finishEdit(setting: Set(ContentSettingKind.allCases))  // prompts' camera / microphone answers too
   }
 
-  private func mutate(_ change: (PagePreference) -> Void) {
+  /// `setting`: the content settings the edit is about. Only those are written: rewriting another one would undo what
+  /// the site's prompts were answered (camera, microphone) — and stop a call using them.
+  private func mutate(setting: Set<ContentSettingKind> = [], _ change: (PagePreference) -> Void) {
     if let host { preference = store.row(forEditing: preference, host: host) }
     change(preference)
-    finishEdit()
+    finishEdit(setting: setting)
   }
 
-  private func finishEdit() {
+  private func finishEdit(setting: Set<ContentSettingKind>) {
     var edited: PagePreference? = preference.isDefault ? nil : preference
+    var writes: [ContentSettingWrite] = []
     if let site = edited, SitePreferenceRules.matchesDefault(site, defaultPreference: defaultPreference) {
       store.remove(site)
-      preference = defaultPreference
+      if store.sitePreferences.contains(where: { $0 === site }) {
+        // Kept (a private page's row hiding a saved one, `PrivateSitePreferenceStore.remove`): its own values count —
+        // an inherited one would let the saved row's block through to the private page.
+        writes = Self.writes(setting, of: site)
+      } else {
+        preference = defaultPreference
+        writes = Self.writes(setting, of: PagePreference(host: host))
+        // What the row had set itself goes too where it still holds (a prompt's answer given since stays): a "Never"
+        // left behind would block the site with nothing in its settings saying so.
+        writes += SitePreferenceRules.contentSettings(for: site).filter { !setting.contains($0.0) && $0.1 != .default }
+          .map { ContentSettingWrite($0.0, .default, ifCurrently: $0.1) }
+      }
       edited = site
-      applyContentSettings(of: PagePreference(host: host))
     } else if let site = edited {
-      applyContentSettings(of: site)
+      writes = Self.writes(setting, of: site)
     }
-    store.didChange(edited)
+    applyContentSettings(writes)
+    store.didChange(edited, contentSettings: writes)
     revision += 1
   }
 
-  private func applyContentSettings(of site: PagePreference) {
-    guard let engine, let host, let origin = URL(string: "https://\(host)") else { return }
-    for (kind, value) in SitePreferenceRules.contentSettings(for: site) {
-      engine.setContentSetting(kind, origin: origin, value: value, profile: profile)
+  private static func writes(_ kinds: Set<ContentSettingKind>, of site: PagePreference) -> [ContentSettingWrite] {
+    SitePreferenceRules.contentSettings(for: site).filter { kinds.contains($0.0) }.map { ContentSettingWrite($0.0, $0.1) }
+  }
+
+  private var origins: [URL] { host.map { SitePreferenceRules.origins(host: $0, pageURL: pageOrigin) } ?? [] }
+
+  private func applyContentSettings(_ writes: [ContentSettingWrite]) {
+    guard let engine else { return }
+    for write in writes {
+      for origin in origins {
+        for profile in [profile] + (pageProfile.map { [$0] } ?? []) {
+          write.apply(to: engine, origin: origin, profile: profile)
+        }
+      }
     }
   }
 }

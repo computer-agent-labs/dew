@@ -514,7 +514,7 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertNotEqual(aProfile, bProfile)
     _ = runtime.ensureBrowser(for: page)
     // As the app wires the private store (`AppDelegate`).
-    let store = PrivateSitePreferenceStore(library: library) { runtime.sitePreferenceDidChange(host: $0?.host) }
+    let store = PrivateSitePreferenceStore(library: library) { runtime.sitePreferenceDidChange(host: $0?.host, privateContentSettings: $1) }
     let editor = SitePreferenceEditor(host: "site.example", store: store, engine: engine, profile: aProfile)
     editor.setPermission(.location, .deny)
     let location = "\(ContentSettingKind.geolocation.rawValue)|https://site.example"
@@ -533,6 +533,113 @@ final class PrivateBrowsingTests: XCTestCase {
     let d = Fixture.tab("https://site.example/d", in: incognito)
     let dProfile = try XCTUnwrap(runtime.ensureBrowser(for: d)).profile
     XCTAssertNil(engine.profileContentSettings[dProfile]?[location])
+  }
+
+  func testAPrivateSiteEditKeepsOtherPagesPromptAnswers() throws {
+    // A camera allowed in a private page's prompt (engine only) survives another private page editing that site,
+    // including a row copied from a saved one with an explicit "Ask me first" camera.
+    let (runtime, engine) = makeRuntime(loadDuration: .zero)
+    let saved = PagePreference(host: "meet.example")
+    saved.camera = .ask
+    saved.zoomFactor = 1.25
+    library.addPagePreference(saved)
+    let a = Fixture.tab("https://meet.example/a", in: incognito)
+    let b = Fixture.tab("https://meet.example/b", in: incognito)
+    let aProfile = try XCTUnwrap(runtime.ensureBrowser(for: a)).profile
+    let bProfile = try XCTUnwrap(runtime.ensureBrowser(for: b)).profile
+    engine.setContentSetting(.camera, origin: URL(string: "https://meet.example")!, value: .allow, profile: bProfile)
+    let store = PrivateSitePreferenceStore(library: library) { runtime.sitePreferenceDidChange(host: $0?.host, privateContentSettings: $1) }
+    let editor = SitePreferenceEditor(host: "meet.example", store: store, engine: engine, profile: aProfile)
+    editor.setZoomPercent(150)
+    editor.setPermission(.location, .deny)
+    let camera = "\(ContentSettingKind.camera.rawValue)|https://meet.example"
+    let location = "\(ContentSettingKind.geolocation.rawValue)|https://meet.example"
+    XCTAssertEqual(engine.profileContentSettings[bProfile]?[camera], .allow)
+    XCTAssertEqual(engine.profileContentSettings[bProfile]?[location], .block, "what the edit set reaches it")
+    editor.setPermission(.location, .ask)
+    editor.setZoomPercent(100)
+    XCTAssertEqual(engine.profileContentSettings[bProfile]?[camera], .allow)
+    XCTAssertEqual(engine.profileContentSettings[bProfile]?[location], .ask)
+  }
+
+  func testASitesRowAnswersCameraOnAnOriginNotSeenYet() throws {
+    // Website settings: localhost Camera Never. A page on http://localhost:8443 (an origin the row was never written for)
+    // asks: refused without a prompt, and the block is written for that origin. "Allow" likewise — also over the
+    // default's Never (the engine hands its blocked requests over); no row, or an unknown site: not answered here.
+    let (runtime, engine) = makeRuntime(loadDuration: .zero)
+    let row = PagePreference(host: "localhost")
+    row.camera = .deny
+    library.addPagePreference(row)
+    let page = Fixture.tab("http://localhost:8443/call", in: normal)
+    let browser = try XCTUnwrap(runtime.ensureBrowser(for: page) as? MockBrowserHandle)
+    let site = try XCTUnwrap(URL(string: "http://localhost:8443/"))
+    func request(_ kinds: Set<MediaCaptureKind>, site: URL? = site) -> MockMediaCaptureRequest {
+      MockMediaCaptureRequest(origin: site, kinds: kinds, site: site)
+    }
+    let refused = request([.camera, .microphone])
+    XCTAssertTrue(runtime.answerFromSiteRow(refused, browser: browser))
+    XCTAssertEqual(refused.allowed, [])
+    XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443/"], .block)
+    XCTAssertNil(engine.contentSettings["microphone|http://localhost:8443/"], "only what the row says")
+
+    row.camera = .always
+    row.microphone = .always
+    library.defaultPagePreference.camera = .deny
+    let allowed = request([.camera, .microphone])
+    XCTAssertTrue(runtime.answerFromSiteRow(allowed, browser: browser), "the site's Allow beats the default's Never")
+    XCTAssertEqual(allowed.allowed, [.camera, .microphone])
+    XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443/"], .allow)
+    XCTAssertEqual(engine.contentSettings["microphone|http://localhost:8443/"], .allow)
+
+    XCTAssertFalse(runtime.answerFromSiteRow(request([.camera], site: nil), browser: browser),
+                   "an unknown site (about:blank: the asking frame may be another site's)")
+    // Camera Always, microphone "Ask me first" (over the default's Never): each written, the microphone left to ask.
+    row.microphone = .ask
+    library.defaultPagePreference.microphone = .deny
+    engine.setContentSetting(.camera, origin: site, value: .default, profile: browser.profile)
+    XCTAssertFalse(runtime.answerFromSiteRow(request([.camera, .microphone]), browser: browser), "the microphone is the person's to answer")
+    XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443/"], .allow)
+    XCTAssertEqual(engine.contentSettings["microphone|http://localhost:8443/"], .ask, "asks there, whatever the default")
+    row.microphone = nil
+    XCTAssertFalse(runtime.answerFromSiteRow(request([.camera, .microphone]), browser: browser))
+    library.defaultPagePreference.camera = .always
+    let other = try XCTUnwrap(URL(string: "https://other.example/"))
+    XCTAssertFalse(runtime.answerFromSiteRow(request([.camera], site: other), browser: browser), "never the default row")
+  }
+
+  func testAPrivatePagesAskRowAsksOverAnInheritedBlock() throws {
+    // A private page's "Ask me first" on an origin its profile hasn't had camera settings for: written as ask, so the
+    // regular profile's block Chrome would give it doesn't win; the prompt then asks.
+    let (runtime, engine) = makeRuntime(loadDuration: .zero)
+    let page = Fixture.tab("http://localhost:9000/call", in: incognito)
+    let browser = try XCTUnwrap(runtime.ensureBrowser(for: page) as? MockBrowserHandle)
+    let row = PagePreference(host: "localhost")
+    row.camera = .ask
+    library.addPrivatePagePreference(row)
+    let site = try XCTUnwrap(URL(string: "http://localhost:9000/"))
+    XCTAssertFalse(runtime.answerFromSiteRow(MockMediaCaptureRequest(origin: site, kinds: [.camera], site: site), browser: browser))
+    XCTAssertEqual(engine.profileContentSettings[browser.profile]?["camera|http://localhost:9000/"], .ask)
+  }
+
+  func testAPrivateEditReachesOtherPrivatePagesOwnOrigin() throws {
+    // Two private pages on http://localhost:8443: B allowed the camera there; Never on A reaches B's origin, and a
+    // private page opened afterwards gets it before it loads.
+    let (runtime, engine) = makeRuntime(loadDuration: .zero)
+    let a = Fixture.tab("http://localhost:8443/a", in: incognito)
+    let b = Fixture.tab("http://localhost:8443/b", in: incognito)
+    let aProfile = try XCTUnwrap(runtime.ensureBrowser(for: a)).profile
+    let bProfile = try XCTUnwrap(runtime.ensureBrowser(for: b)).profile
+    let origin = URL(string: "http://localhost:8443")!
+    engine.setContentSetting(.camera, origin: origin, value: .allow, profile: bProfile)
+    let store = PrivateSitePreferenceStore(library: library) { runtime.sitePreferenceDidChange(host: $0?.host, privateContentSettings: $1) }
+    let editor = SitePreferenceEditor(host: "localhost", store: store, engine: engine, profile: aProfile, pageURL: a.url)
+    editor.setPermission(.camera, .deny)
+    let camera = "\(ContentSettingKind.camera.rawValue)|http://localhost:8443"
+    XCTAssertEqual(engine.profileContentSettings[aProfile]?[camera], .block)
+    XCTAssertEqual(engine.profileContentSettings[bProfile]?[camera], .block)
+    let c = Fixture.tab("http://localhost:8443/c", in: incognito)
+    let cProfile = try XCTUnwrap(runtime.ensureBrowser(for: c)).profile
+    XCTAssertEqual(engine.profileContentSettings[cProfile]?[camera], .block)
   }
 }
 

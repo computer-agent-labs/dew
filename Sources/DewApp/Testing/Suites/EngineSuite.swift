@@ -374,6 +374,7 @@ final class EngineSuites: E2ESuiteProvider {
       // MARK: Media & permissions
       s.test("media: getUserMedia → requestsMediaCapture → allow → live fake camera+mic", requires: web) { ctx in
         try ctx.requireSystemMedia(["microphone", "camera"])
+        try ctx.forgetMediaPermission()
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gum.html"))
         br.probe.mediaDecision = { $0 }
         try await ctx.click("#start", in: br)
@@ -389,11 +390,18 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("capture indicators", timeout: 5) { br.state.isCapturingCamera && br.state.isCapturingMicrophone }
         let r = try await ctx.pageResult(br.handle)
         ctx.log("tracks: \(r["tracks"].brief())")
+        // Chrome knows the page was allowed: devices listed with ids (Meet showed "Mic not found" without), and
+        // navigator.permissions says granted.
+        ctx.expectEqual(r["permissionsAfter"]["camera"].string, "granted", "camera permission after Allow")
+        ctx.expectEqual(r["permissionsAfter"]["microphone"].string, "granted", "microphone permission after Allow")
+        let inputs = (r["devices"].array ?? []).filter { $0["kind"].string != "audiooutput" }
+        ctx.expect(inputs.count >= 2 && inputs.allSatisfy { $0["hasId"] == .bool(true) }, "capture devices listed with ids", r["devices"].brief())
         try await ctx.click("#stop", in: br)
         try await ctx.waitUntil("capture indicators off", timeout: 8) { !br.state.isCapturingCamera && !br.state.isCapturingMicrophone }
       }
 
       s.test("media: getUserMedia denied → NotAllowedError, no capture", requires: web) { ctx in
+        try ctx.forgetMediaPermission()
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gum.html"))
         br.probe.mediaDecision = { _ in [] }
         try await ctx.click("#start", in: br)

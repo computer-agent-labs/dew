@@ -676,6 +676,9 @@ struct PendingPopup {
   NSURL* _failedURL;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
+  // Camera / microphone requests not answered yet (the person, or macOS after them): refused when the page closes.
+  // CEF's callback holds the browser, which holds its request context — a private page's profile.
+  NSHashTable<DewPromptRequest*>* _pendingMediaPrompts;
   NSArray<NSString*>* _lastContextMenu;
   void (^_devToolsEventHandler)(NSString*, NSString*);
   NSString* _pendingFileChooserPath;
@@ -705,6 +708,7 @@ struct PendingPopup {
     _title = @"";
     _afterCreate = [NSMutableArray array];
     _pendingPermissions = [NSMutableArray array];
+    _pendingMediaPrompts = [NSHashTable weakObjectsHashTable];
     _client = new Client(self);
     _bvDelegate = new BrowserViewDelegate(self);
     _hostView = [[DewHostView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
@@ -1723,6 +1727,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [r dismissFromEngine];
   }
   [_pendingPermissions removeAllObjects];
+  for (DewPromptRequest* r in _pendingMediaPrompts.allObjects) {
+    [r cancel];
+  }
+  [_pendingMediaPrompts removeAllObjects];
   for (auto& it : _devToolsCallbacks) {
     it.second(false, "{\"message\":\"browser closed\"}");
   }
@@ -2387,6 +2395,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!d || _closed) {
     [request cancel];
     return;
+  }
+  if (request.kind == DewPromptKindMediaCapture) {
+    [_pendingMediaPrompts addObject:request];
   }
   [d browser:self requestsPrompt:request];
 }

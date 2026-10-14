@@ -365,6 +365,8 @@ public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, micr
 @MainActor public protocol MediaCaptureRequest: AnyObject {
   var origin: URL? { get }
   var kinds: Set<MediaCaptureKind> { get }
+  /// The top-level site a camera / microphone answer is kept for (nil: unknown — an about:blank page — or screen sharing).
+  var site: URL? { get }
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool)
 }
 
@@ -458,6 +460,10 @@ public enum ActivationReason: Sendable, Equatable {
 
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest)
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest)
+  /// Before a camera / microphone request the engine doesn't answer from its own settings is refused (blocked for the
+  /// site, e.g. by the default) or asked: true when the app's own settings for the site answered it. They may also just
+  /// write some of its kinds' settings (false): the engine then reads them again and asks only what is undecided.
+  func browser(_ browser: any BrowserHandle, answersMediaCaptureFromSiteSettings request: any MediaCaptureRequest) -> Bool
   func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest)
   func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest)
   func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest)
@@ -630,8 +636,19 @@ public enum BrowserColorScheme: Sendable {
   /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
   /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async
-  /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…).
+  /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…). Camera / microphone
+  /// also go to the origins of that site (host with or without "www.") a prompt was answered for in the profile (http,
+  /// another port): the app's settings for a site reach its prompts' answers.
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
+  /// Back to `.default` where the setting still is `value` (a removed site row's own value: a prompt's answer given since
+  /// stays). Camera / microphone: also for the origins of that site a prompt was answered for, as `setContentSetting`.
+  func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind)
+  /// `origin` only (not the other origins of its site), and only when what applies there differs: the app's settings for
+  /// a site brought to an origin as it asks — not an edit, so answers pending there stay valid.
+  func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind)
+  /// The content setting that applies to `origin` now: its own, else the profile's default (`.default`: unknown).
+  /// Camera / microphone also hold what the site's prompts were answered (not in the site's settings row).
+  func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue
   /// Delete an isolated profile's data on disk (workspace deleted); an incognito context: close its browsers.
   /// Cookie / data calls on an incognito context that doesn't exist (no open page) do nothing and never create one.
   func deleteProfileData(_ profile: ProfileKind) async

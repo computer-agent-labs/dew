@@ -147,6 +147,29 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     core.setContentSetting(setting, origin: origin, value: v, profile: pk, profileID: id)
   }
 
+  func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
+    let (pk, id) = Self.coreProfile(profile)
+    let (setting, v) = Self.coreContentSetting(kind, value)
+    core.clear(setting, origin: origin, ifCurrently: v, profile: pk, profileID: id)
+  }
+
+  func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    let (pk, id) = Self.coreProfile(profile)
+    let (setting, v) = Self.coreContentSetting(kind, value)
+    core.reconcileContentSetting(setting, origin: origin, value: v, profile: pk, profileID: id)
+  }
+
+  func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
+    let (pk, id) = Self.coreProfile(profile)
+    let (setting, _) = Self.coreContentSetting(kind, .default)
+    switch core.contentSetting(setting, origin: origin, profile: pk, profileID: id) {
+    case .allow: return .allow
+    case .block: return .block
+    case .ask: return .ask
+    default: return .default
+    }
+  }
+
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {
     let (setting, v) = Self.coreContentSetting(kind, value)
     core.setDefaultContentSetting(setting, value: v)

@@ -225,12 +225,27 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSArray<NSString*>* acceptTypes;
 @property(nonatomic, readonly) BOOL userGesture;
 @property(nonatomic, readonly) DewMediaKinds mediaKinds;
+/// What the person is asked for: `mediaKinds` but camera / microphone the site already allows (an earlier "Allow",
+/// Website settings).
+@property(nonatomic, readonly) DewMediaKinds mediaAskKinds;
+/// The site already allows everything asked for: answer without a prompt.
+@property(nonatomic, readonly) BOOL mediaPreapproved;
+/// A camera / microphone kind is blocked for the site (its setting, the default): refused without a prompt unless the
+/// app's own settings for the site allow it.
+@property(nonatomic, readonly) BOOL mediaBlocked;
+/// The top-level site the answer is kept for (nil: unknown, e.g. an about:blank page — asked every time).
+@property(nonatomic, readonly, nullable) NSURL* mediaSite;
+/// Reads the site's camera / microphone settings again (`mediaBlocked`, `mediaAskKinds`, `mediaPreapproved`): the app
+/// may have just written some (its own settings for the site).
+- (void)refreshMediaFromSettings;
 @property(nonatomic, readonly) BOOL hasResponded;
 - (void)respondUsername:(nullable NSString*)username password:(nullable NSString*)password;
 - (void)respondProceed:(BOOL)proceed;
 - (void)respondSelectedIndex:(NSInteger)index;  // -1 == continue without certificate
 - (void)respondFileURLs:(nullable NSArray<NSURL*>*)urls;
 - (void)respondOpen:(BOOL)open remember:(BOOL)remember;
+/// The person answered (before macOS is asked): a later change of the site's camera / microphone settings wins.
+- (void)noteMediaAnswered;
 - (void)respondMediaAllowed:(DewMediaKinds)allowed remember:(BOOL)remember;
 - (void)cancel;
 @end

@@ -225,6 +225,10 @@ bool DownloadDangerSupported() {
   CefRefPtr<CefFileDialogCallback> _file;
   CefRefPtr<CefMediaAccessCallback> _media;
   uint32_t _mediaRequested;
+  std::string _mediaSiteURL;
+  BOOL _mediaAnswered;
+  NSUInteger _mediaRevision;  // of the site's camera / microphone settings when the person answered
+  __weak DewBrowser* _mediaBrowser;  // not its request context: a pending answer must not keep a private page's alive
   void (^_externalOpen)(BOOL open, BOOL remember);
   void (^_mediaGranted)(DewMediaKinds kinds);
 }
@@ -314,17 +318,48 @@ bool DownloadDangerSupported() {
 
 + (instancetype)mediaCaptureWithOrigin:(NSURL*)origin
                                  kinds:(DewMediaKinds)kinds
+                              askKinds:(DewMediaKinds)askKinds
                              requested:(uint32_t)requested
+                               siteURL:(const std::string&)siteURL
+                               blocked:(BOOL)blocked
+                               browser:(DewBrowser*)browser
                               callback:(CefRefPtr<CefMediaAccessCallback>)callback
                                granted:(void (^)(DewMediaKinds))granted {
   DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindMediaCapture];
   r->_origin = origin;
   r->_url = origin;
   r->_mediaKinds = kinds;
+  r->_mediaAskKinds = askKinds;
   r->_mediaRequested = requested;
+  r->_mediaSiteURL = siteURL;
+  r->_mediaBlocked = blocked;
+  r->_mediaBrowser = browser;
   r->_media = callback;
   r->_mediaGranted = [granted copy];
   return r;
+}
+
+- (BOOL)mediaPreapproved {
+  return _kind == DewPromptKindMediaCapture && _mediaKinds && !_mediaAskKinds && !_mediaBlocked;
+}
+
+- (void)refreshMediaFromSettings {
+  DewBrowser* browser = _mediaBrowser;
+  CefRefPtr<CefBrowser> cef = browser && !browser.isClosed ? browser.cefBrowser : nullptr;
+  if (_kind != DewPromptKindMediaCapture || !cef || _mediaSiteURL.empty()) {
+    return;
+  }
+  DewEngineCore* engine = [DewEngineCore current];
+  CefRefPtr<CefRequestContext> context = cef->GetHost()->GetRequestContext();
+  _mediaBlocked = [engine mediaKinds:_mediaKinds setTo:DewContentSettingValueBlock siteURL:_mediaSiteURL context:context] != 0;
+  _mediaAskKinds = _mediaKinds & ~[engine mediaKinds:_mediaKinds
+                                               setTo:DewContentSettingValueAllow
+                                             siteURL:_mediaSiteURL
+                                             context:context];
+}
+
+- (NSURL*)mediaSite {
+  return _mediaSiteURL.empty() ? nil : [NSURL URLWithString:ToNS(_mediaSiteURL)];
 }
 
 - (BOOL)begin {
@@ -397,12 +432,54 @@ bool DownloadDangerSupported() {
   _externalOpen = nil;
 }
 
+- (void)noteMediaAnswered {
+  if (!_mediaAnswered) {
+    _mediaAnswered = YES;
+    DewBrowser* browser = _mediaBrowser;
+    _mediaRevision = [[DewEngineCore current] mediaSettingRevisionForSite:_mediaSiteURL
+                                                              profile:browser.profileKind
+                                                            profileID:browser.profileIdentifier];
+  }
+}
+
 - (void)respondMediaAllowed:(DewMediaKinds)allowed remember:(BOOL)remember {
   if (_kind != DewPromptKindMediaCapture || ![self begin]) {
     return;
   }
   // CEF requires the grant to match the request exactly for getUserMedia; a partial grant is a denial.
   BOOL all = (allowed & _mediaKinds) == _mediaKinds && _mediaKinds != 0;
+  // The answer may come late (macOS asked first): a page closed or moved to another site meanwhile, or a newer decision
+  // for the site (Website settings, another page's prompt) wins over it — refused, nothing recorded.
+  DewBrowser* browser = _mediaBrowser;
+  CefRefPtr<CefBrowser> cef = browser && !browser.isClosed ? browser.cefBrowser : nullptr;
+  CefRefPtr<CefFrame> main = cef ? cef->GetMainFrame() : nullptr;
+  if (!main || MediaSiteURL(ToURL(main->GetURL())) != _mediaSiteURL) {
+    all = NO;
+  } else if (!_mediaSiteURL.empty()) {
+    DewEngineCore* engine = [DewEngineCore current];
+    CefRefPtr<CefRequestContext> context = cef->GetHost()->GetRequestContext();
+    DewMediaKinds remembered = (_mediaKinds & (DewMediaCamera | DewMediaMicrophone)) & ~_mediaAskKinds;
+    DewMediaKinds stillAllowed = [engine mediaKinds:remembered setTo:DewContentSettingValueAllow siteURL:_mediaSiteURL
+                                           context:context];
+    if ([engine mediaKinds:_mediaKinds setTo:DewContentSettingValueBlock siteURL:_mediaSiteURL context:context] ||
+        stillAllowed != remembered ||
+        (_mediaAnswered && [engine mediaSettingRevisionForSite:_mediaSiteURL
+                                                       profile:browser.profileKind
+                                                     profileID:browser.profileIdentifier] != _mediaRevision)) {
+      all = NO;
+    } else if (!self.mediaPreapproved) {
+      // Chrome must know before the page does: CEF's answer alone leaves its camera / microphone permission at "ask",
+      // so the page sees no devices (enumerateDevices without ids or names: Meet's "Mic not found"), and
+      // navigator.permissions says "prompt".
+      [engine recordMediaDecision:all
+                            kinds:_mediaAskKinds
+                          siteURL:_mediaSiteURL
+                          context:context
+                         remember:remember
+                          profile:browser.profileKind
+                        profileID:browser.profileIdentifier];
+    }
+  }
   _media->Continue(all ? _mediaRequested : 0);
   _media = nullptr;
   if (all && _mediaGranted) {

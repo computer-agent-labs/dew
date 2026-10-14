@@ -14,7 +14,8 @@ final class ModalPresenter {
     case confirmation(ConfirmationRequest)
     case jsDialog(any JSDialogRequest, tabTitle: String?)
     case permission(any PermissionRequest, tabTitle: String?)
-    case mediaCapture(any MediaCaptureRequest, tabTitle: String?)
+    /// `isPrivate`: asked by a private page (an Allow lasts as long as the page).
+    case mediaCapture(any MediaCaptureRequest, tabTitle: String?, isPrivate: Bool)
     case httpAuth(any HTTPAuthRequest)
     case externalProtocol(any ExternalProtocolRequest)
     case certificate(any CertificateErrorRequest)
@@ -28,7 +29,7 @@ final class ModalPresenter {
       case .confirmation(let c): return "confirm.\(c.title)"
       case .jsDialog(let r, _): return "js.\(ObjectIdentifier(r).hashValue)"
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
-      case .mediaCapture(let r, _): return "media.\(ObjectIdentifier(r).hashValue)"
+      case .mediaCapture(let r, _, _): return "media.\(ObjectIdentifier(r).hashValue)"
       case .httpAuth(let r): return "auth.\(ObjectIdentifier(r).hashValue)"
       case .externalProtocol(let r): return "ext.\(ObjectIdentifier(r).hashValue)"
       case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
@@ -91,7 +92,7 @@ final class ModalPresenter {
     switch modal {
     case .jsDialog(let r, _): r.respond(accept: false, text: nil)
     case .permission(let r, _): r.respond(.dismiss, remember: false)
-    case .mediaCapture(let r, _): r.respond(allowed: [], remember: false)
+    case .mediaCapture(let r, _, _): r.respond(allowed: [], remember: false)
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
     case .certificate(let r): r.respond(proceed: false)
@@ -332,7 +333,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    modals(for: tab).present(.mediaCapture(mediaCapture, tabTitle: tab?.titleForTabRow), for: tab?.id)
+    modals(for: tab).present(.mediaCapture(mediaCapture, tabTitle: tab?.titleForTabRow, isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
+                             for: tab?.id)
   }
 
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id) }

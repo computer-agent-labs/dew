@@ -79,39 +79,48 @@ struct PermissionModalView: View {
   }
 }
 
-/// `getDisplayMedia`/camera/microphone capture prompt — same shape as `PermissionModalView`.
+/// `getDisplayMedia`/camera/microphone capture prompt — same shape as `PermissionModalView`. Camera and
+/// microphone: an Allow stays the site's (what pages read as their permission: device names, a call's next request), so
+/// the buttons say so — "Always allow" (on a private page "Allow": it lasts as long as the page) / "Not now" (asked again
+/// next time; Website settings › Never blocks the site). Screen sharing is asked every time.
 struct MediaCaptureModalView: View {
   let request: any MediaCaptureRequest
+  let isPrivate: Bool
   let onDismiss: () -> Void
 
   @State private var remember = false
 
   private var rows: [PromptCopy.Row] { PromptCopy.rows(for: request.kinds) }
+  private var isScreenShare: Bool { PromptCopy.isScreenShare(request.kinds) }
 
   private func respond(allow: Bool) {
-    request.respond(allowed: allow ? request.kinds : [], remember: remember)
+    request.respond(allowed: allow ? request.kinds : [], remember: isScreenShare && remember)
     onDismiss()
   }
 
   private var buttons: [ContentModalButton] {
-    [ContentModalButton(title: "Allow", role: .mainAction) { respond(allow: true) },
-     ContentModalButton(title: "Don't allow", role: .cancelAction) { respond(allow: false) }]
+    if isScreenShare {
+      return [ContentModalButton(title: "Allow", role: .mainAction) { respond(allow: true) },
+              ContentModalButton(title: "Don't allow", role: .cancelAction) { respond(allow: false) }]
+    }
+    return [ContentModalButton(title: isPrivate ? "Allow" : "Always allow", role: .mainAction) { respond(allow: true) },
+            ContentModalButton(title: "Not now", role: .cancelAction) { respond(allow: false) }]
   }
 
   var body: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.mediaCaptureIcon(for: request.kinds)),
                      text: "This website would like to:", buttons: buttons) {
-      PermissionRowsView(rows: rows, remember: $remember)
+      PermissionRowsView(rows: rows, remember: isScreenShare ? $remember : nil)
     }
     .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.mediaCapture")
   }
 }
 
-/// Shared row list + "Remember for this site" toggle for the two permission-shaped prompts.
+/// Shared row list + "Remember for this site" toggle (nil: none) for the two permission-shaped prompts.
 private struct PermissionRowsView: View {
   let rows: [PromptCopy.Row]
-  @Binding var remember: Bool
+  let remember: Binding<Bool>?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -124,10 +133,12 @@ private struct PermissionRowsView: View {
             .foregroundStyle(.secondary)
         }
       }
-      Toggle("Remember for this site", isOn: $remember)
-        .toggleStyle(.checkbox)
-        .font(.body)
-        .padding(.top, rows.isEmpty ? 0 : 4)
+      if let remember {
+        Toggle("Remember for this site", isOn: remember)
+          .toggleStyle(.checkbox)
+          .font(.body)
+          .padding(.top, rows.isEmpty ? 0 : 4)
+      }
     }
   }
 }

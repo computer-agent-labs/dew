@@ -66,6 +66,13 @@ public enum DewEngineBootstrap {
     return CEFBrowserEngine(core: core)
   }
 
+  /// Automation (fake capture devices): how long an allowed camera / microphone answer takes to reach the engine, standing
+  /// in for macOS asking (self-tests of late answers). 0: at once.
+  @MainActor public static var fakeDeviceAnswerDelay: TimeInterval {
+    get { CEFMediaCaptureRequest.fakeDeviceAnswerDelay }
+    set { CEFMediaCaptureRequest.fakeDeviceAnswerDelay = newValue }
+  }
+
   /// Why the engine last refused a capture kind on macOS-permission grounds in automation (nil if never).
   @MainActor public static var lastSystemMediaDenial: String? { CEFMediaCaptureRequest.lastSystemMediaDenial }
 

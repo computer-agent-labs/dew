@@ -624,7 +624,12 @@ extension AppState: CommandContext {
   /// a page that isn't private.
   func privateProfile(of tab: BrowserTab) -> ProfileKind? {
     guard runtime.isPrivate(tab) else { return nil }
-    return runtime.browser(for: tab)?.profile ?? runtime.expectedProfile(for: tab)
+    return pageProfile(of: tab)
+  }
+
+  /// The profile a page runs in (shared, its workspace's "separate cookies" one, or its private one).
+  func pageProfile(of tab: BrowserTab) -> ProfileKind {
+    runtime.browser(for: tab)?.profile ?? runtime.expectedProfile(for: tab)
   }
 
   /// Open tab, or a recently closed one still in limbo.

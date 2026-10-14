@@ -69,6 +69,17 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   /// `contentSettings` per profile.
   public private(set) var profileContentSettings: [ProfileKind: [String: ContentSettingValue]] = [:]
+  public func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
+    if contentSetting(kind, origin: origin, profile: profile) == value { setContentSetting(kind, origin: origin, value: .default, profile: profile) }
+  }
+
+  public func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    if contentSetting(kind, origin: origin, profile: profile) != value { setContentSetting(kind, origin: origin, value: value, profile: profile) }
+  }
+
+  public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
+    profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"] ?? .default
+  }
   public func deleteProfileData(_ profile: ProfileKind) async {}
   public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
   public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
@@ -443,7 +454,7 @@ public final class MockBrowserHandle: BrowserHandle {
 
   @discardableResult
   public func simulateMediaCapture(_ kinds: Set<MediaCaptureKind>) -> MockMediaCaptureRequest {
-    let req = MockMediaCaptureRequest(origin: state.url, kinds: kinds)
+    let req = MockMediaCaptureRequest(origin: state.url, kinds: kinds, site: state.url)
     delegate?.browser(self, requestsMediaCapture: req)
     return req
   }
@@ -672,8 +683,9 @@ public final class MockPermissionRequest: PermissionRequest {
 public final class MockMediaCaptureRequest: MediaCaptureRequest {
   public let origin: URL?
   public let kinds: Set<MediaCaptureKind>
+  public let site: URL?
   public private(set) var allowed: Set<MediaCaptureKind>?
-  init(origin: URL?, kinds: Set<MediaCaptureKind>) { self.origin = origin; self.kinds = kinds }
+  public init(origin: URL?, kinds: Set<MediaCaptureKind>, site: URL? = nil) { self.origin = origin; self.kinds = kinds; self.site = site }
   public func respond(allowed: Set<MediaCaptureKind>, remember: Bool) { if self.allowed == nil { self.allowed = allowed } }
 }
 

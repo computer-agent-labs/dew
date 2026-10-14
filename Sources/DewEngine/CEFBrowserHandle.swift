@@ -243,7 +243,20 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     case .clientCertificate: delegate.browser(self, requestsClientCertificate: CEFClientCertificateRequest(core: request))
     case .fileChooser: delegate.browser(self, requestsFileChooser: CEFFileChooserRequest(core: request))
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))
-    case .mediaCapture: delegate.browser(self, requestsMediaCapture: CEFMediaCaptureRequest(core: request))
+    case .mediaCapture:
+      let capture = CEFMediaCaptureRequest(core: request)
+      // The site already allows it (an earlier "Allow", Website settings): no prompt; macOS still has to allow Dew.
+      if request.mediaPreapproved { capture.respond(allowed: capture.kinds, remember: true); return }
+      // The app's own settings for the site first (an origin Chrome hasn't had them for, a default's block)…
+      if delegate.browser(self, answersMediaCaptureFromSiteSettings: capture) { return }
+      request.refreshMediaFromSettings()
+      if request.mediaBlocked {
+        capture.respond(allowed: [], remember: false)  // …then blocked: refused without a prompt
+      } else if request.mediaPreapproved {
+        capture.respond(allowed: capture.kinds, remember: true)
+      } else {
+        delegate.browser(self, requestsMediaCapture: capture)  // …else asked for what is still undecided
+      }
     @unknown default: request.cancel()
     }
   }

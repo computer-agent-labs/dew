@@ -660,10 +660,34 @@ bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
   if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) kinds |= DewMediaCamera;
   if (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE) kinds |= DewMediaScreenVideo;
   if (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE) kinds |= DewMediaScreenAudio;
+  // Camera / microphone follow the site's permission in Chrome (an earlier "Allow", Website settings): a blocked kind
+  // refuses the request, allowed kinds aren't asked again, all allowed → no prompt (the site's camera /
+  // microphone setting). Chrome keys it by the top-level page, also for a frame's request. A
+  // top-level document without a web URL (about:blank inheriting its opener's origin) has no site here: asked every
+  // time, nothing recorded (CEF may stand the main frame in for an unknown asking frame, so its origin can't be trusted
+  // as the key).
+  CefRefPtr<CefFrame> main = browser->GetMainFrame();
+  const std::string site = MediaSiteURL(ToURL(main ? main->GetURL() : CefString()));
+  CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext();
+  DewEngineCore* engine = [DewEngineCore current];
+  if (kinds & (DewMediaCamera | DewMediaMicrophone)) {
+    // Known before it is answered: a Website settings change meanwhile reaches it (and outdates a late answer).
+    [engine noteMediaOrigin:site profile:b.profileKind profileID:b.profileIdentifier];
+  }
+  // Blocked (the site's setting, the default, a private page's inheritance): refused without a prompt unless the app's
+  // settings for the site say otherwise (`mediaBlocked`).
+  BOOL blocked = [engine mediaKinds:kinds setTo:DewContentSettingValueBlock siteURL:site context:context] != 0;
+  DewMediaKinds askKinds = kinds & ~[engine mediaKinds:kinds setTo:DewContentSettingValueAllow siteURL:site context:context];
   __weak DewBrowser* weak = b;
-  DewPromptRequest* req = [DewPromptRequest mediaCaptureWithOrigin:ToURL(requesting_origin)
+  // The prompt names the site that owns the permission (as Chrome does), not a frame asking inside it.
+  NSURL* shown = site.empty() ? ToURL(requesting_origin) : [NSURL URLWithString:ToNS(site)];
+  DewPromptRequest* req = [DewPromptRequest mediaCaptureWithOrigin:shown
                                                            kinds:kinds
+                                                        askKinds:askKinds
                                                        requested:requested_permissions
+                                                         siteURL:site
+                                                         blocked:blocked
+                                                         browser:b
                                                         callback:callback
                                                          granted:^(DewMediaKinds granted) {
                                                            [weak noteMediaGranted:granted];

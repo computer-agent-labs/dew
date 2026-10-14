@@ -443,14 +443,21 @@ extension SelfTestRunner {
     check("geolocation-denied", geo == "\"err:1\"" && harness.permissionLog.contains { $0.contains("geolocation") }, "geo=\(geo ?? "nil") log=\(harness.permissionLog)")
     let notif = await eval(t.handle, "notif()", gesture: true)
     check("notifications-allowed", notif == "\"granted\"", "result=\(notif ?? "nil") log=\(harness.permissionLog)")
+    // Chrome's permission page buttons are off (Google Meet's <usermedia>): an Allow through the CEF prompt aborted the app.
+    let elements = await eval(t.handle, "['usermedia', 'camera', 'microphone', 'geolocation'].map(n => document.createElement(n).constructor.name).join()")
+    check("permission-elements-off", elements == "\"HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement\"",
+          "elements=\(elements ?? "nil")")
 
     // Audio service startup (device enumeration) can be slow on a loaded machine; measure it separately.
     let enumStart = Date()
     let devices = await eval(t.handle, "navigator.mediaDevices.enumerateDevices().then(d => d.map(x => x.kind).join(','))")
     metrics["prompts.enumerateDevicesMs"] = Date().timeIntervalSince(enumStart) * 1000
     notes.append("enumerateDevices=\(devices ?? "nil") in \(Int(metrics["prompts.enumerateDevicesMs"] ?? -1)) ms")
-    // getUserMedia via the Dew media-capture request (fake devices in tests).
-    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    // getUserMedia via the Dew media-capture request (fake devices in tests); the site starts unanswered.
+    forgetMediaPermission(t.handle)
+    var asked: [String] = []
+    func kindList(_ kinds: Set<MediaCaptureKind>) -> String { kinds.map { "\($0)" }.sorted().joined(separator: "+") }
+    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: r.kinds, remember: false) }
     let v0 = Date()
     let videoOnly = await eval(t.handle, "cam(true, false)", gesture: true)
     notes.append("gUM video-only=\(videoOnly ?? "nil") in \(Int(Date().timeIntervalSince(v0) * 1000)) ms")
@@ -464,9 +471,111 @@ extension SelfTestRunner {
     micCheck("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
     micCheck("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
     _ = await eval(t.handle, "stopCam()")
-    harness.mediaHandler = { r in r.respond(allowed: [], remember: false) }
+    // An Allow is the site's: the camera + microphone request after the two single ones is answered without asking.
+    micCheck("getusermedia-allowed-asks-once", asked == ["camera", "microphone"], "prompts=\(asked)")
+    // Chrome knows it too (Meet's flow, "Mic not found" without): with the stream stopped, the page lists each device
+    // with an id and gets those exact devices without a prompt; navigator.permissions says granted.
+    asked = []
+    let meet = await eval(t.handle, Self.meetDeviceFlowJS, gesture: true)
+    micCheck("getusermedia-site-permission", meet == "\"granted,granted,1,1,ok:audio,video\"" && asked.isEmpty,
+             "camera,microphone,camera ids,microphone ids,exact-device getUserMedia = \(meet ?? "nil"); prompts=\(asked)")
+    // …also back on the site after another one.
+    for site in [altFixtures, fixtures] {
+      t.handle.load(URL(string: "permissions.html", relativeTo: site)!.absoluteURL)
+      _ = await evalWait(t.handle, "location.host + ':' + (typeof cam)", equals: "\"\(site.host() ?? ""):\(site.port ?? 0):function\"", timeout: 8)
+    }
+    let back = await eval(t.handle, "cam(true, true)", gesture: true)
+    micCheck("getusermedia-allowed-stays", back == "\"ok:audio,video\"" && asked.isEmpty, "result=\(back ?? "nil") prompts=\(asked)")
+    _ = await eval(t.handle, "stopCam()")
+    // Website settings write a site's https origins; the answer here is on http and a port: they reach it too.
+    if let host = fixtures.host(), let https = URL(string: "https://\(host)") {
+      engine.setContentSetting(.camera, origin: https, value: .block, profile: t.handle.profile)
+      let never = await eval(t.handle, Self.mediaPermissionStateJS)
+      engine.setContentSetting(.camera, origin: https, value: .default, profile: t.handle.profile)
+      let reset = await eval(t.handle, Self.mediaPermissionStateJS)
+      check("getusermedia-site-settings-reach-answer", (never ?? "").hasPrefix("\"denied,") && (reset ?? "").hasPrefix("\"prompt,"),
+            "Never → \(never ?? "nil"), then Ask → \(reset ?? "nil")")
+    }
+    // …and an origin set itself (Website settings opened on an http page), without any prompt there.
+    let alt = altFixtures
+    t.handle.load(URL(string: "permissions.html", relativeTo: alt)!.absoluteURL)
+    _ = await evalWait(t.handle, "location.host + ':' + (typeof cam)", equals: "\"\(alt.host() ?? ""):\(alt.port ?? 0):function\"", timeout: 8)
+    if let altHost = alt.host(), let altSite = mediaSite(t.handle), let altHTTPS = URL(string: "https://\(altHost)") {
+      engine.setContentSetting(.camera, origin: altSite, value: .allow, profile: t.handle.profile)
+      let allowed = await eval(t.handle, Self.mediaPermissionStateJS)
+      engine.setContentSetting(.camera, origin: altHTTPS, value: .block, profile: t.handle.profile)
+      let blocked = await eval(t.handle, Self.mediaPermissionStateJS)
+      engine.setContentSetting(.camera, origin: altHTTPS, value: .default, profile: t.handle.profile)
+      check("getusermedia-site-settings-reach-set-origin", (allowed ?? "").hasPrefix("\"granted,") && (blocked ?? "").hasPrefix("\"denied,"),
+            "Allow on \(altSite) → \(allowed ?? "nil"), then Never on \(altHTTPS) → \(blocked ?? "nil")")
+    }
+    t.handle.load(fixture("permissions.html"))
+    _ = await evalWait(t.handle, "location.host + ':' + (typeof cam)",
+                       equals: "\"\(fixtures.host() ?? ""):\(fixtures.port ?? 0):function\"", timeout: 8)
+    // A frame asking inside the page: the prompt names the page's site, which the answer is for (as in Chrome).
+    forgetMediaPermission(t.handle)
+    var askedBy: [String] = []
+    harness.mediaHandler = { r in askedBy.append(r.origin?.host() ?? "nil"); r.respond(allowed: [], remember: false) }
+    let framed = await eval(t.handle, Self.framedCameraJS(altFixture("permissions.html")), gesture: true)
+    check("getusermedia-frame-names-page", askedBy == [fixtures.host() ?? ""] && framed == "\"err:NotAllowedError\"",
+          "prompt for \(askedBy), frame result=\(framed ?? "nil")")
+    // Mixed: the camera is the site's already, only the microphone is asked; "Don't allow" + remember blocks just it.
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    _ = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    asked = []
+    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: [], remember: true) }
+    let mixed = await eval(t.handle, "cam(true, true)", gesture: true)
+    let mixedState = await eval(t.handle, Self.mediaPermissionStateJS)
+    check("getusermedia-asks-only-undecided", mixed == "\"err:NotAllowedError\"" && asked == ["microphone"]
+          && (mixedState ?? "").hasPrefix("\"granted,denied,"), "result=\(mixed ?? "nil") prompts=\(asked) state=\(mixedState ?? "nil")")
+    // "Don't allow": refused, nothing kept, asked again next time.
+    forgetMediaPermission(t.handle)
+    asked = []
+    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: [], remember: false) }
     let denied = await eval(t.handle, "cam(true, false)", gesture: true)
-    check("getusermedia-denied", denied == "\"err:NotAllowedError\"", "result=\(denied ?? "nil")")
+    let deniedState = await eval(t.handle, Self.mediaPermissionStateJS)
+    check("getusermedia-denied", denied == "\"err:NotAllowedError\"" && asked == ["camera"] && deniedState == "\"prompt,prompt,0,0\"",
+          "result=\(denied ?? "nil") prompts=\(asked) state=\(deniedState ?? "nil")")
+    // "Don't allow" with "Remember for this site": refused without asking, until the site's setting changes.
+    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: [], remember: true) }
+    _ = await eval(t.handle, "cam(true, false)", gesture: true)
+    asked = []
+    let blocked = await eval(t.handle, "cam(true, false)", gesture: true)
+    check("getusermedia-blocked-remembered", blocked == "\"err:NotAllowedError\"" && asked.isEmpty, "result=\(blocked ?? "nil") prompts=\(asked)")
+    // A late Allow (macOS asked first) loses to a newer decision: the site was blocked while the prompt was up.
+    forgetMediaPermission(t.handle)
+    harness.mediaHandler = { [self] r in
+      if let site = mediaSite(t.handle) { engine.setContentSetting(.camera, origin: site, value: .block, profile: t.handle.profile) }
+      r.respond(allowed: r.kinds, remember: false)
+    }
+    let late = await eval(t.handle, "cam(true, false)", gesture: true)
+    let lateState = await eval(t.handle, Self.mediaPermissionStateJS)
+    check("getusermedia-late-answer-loses", late == "\"err:NotAllowedError\"" && (lateState ?? "").hasPrefix("\"denied,"),
+          "result=\(late ?? "nil") state=\(lateState ?? "nil")")
+    // …and to a Website settings change made while macOS was asking (the answer waits 0.6 s here), even one that leaves
+    // the value as it was — in the same profile only.
+    DewEngineBootstrap.fakeDeviceAnswerDelay = 0.6
+    func changeWhileAsking(_ profile: ProfileKind) -> (any MediaCaptureRequest) -> Void {
+      { [self] r in
+        r.respond(allowed: r.kinds, remember: false)
+        Task { @MainActor in
+          try? await Task.sleep(nanoseconds: 200_000_000)
+          if let site = mediaSite(t.handle) { engine.setContentSetting(.camera, origin: site, value: .default, profile: profile) }
+        }
+      }
+    }
+    forgetMediaPermission(t.handle)
+    harness.mediaHandler = changeWhileAsking(t.handle.profile)
+    let edited = await eval(t.handle, "cam(true, false)", gesture: true)
+    forgetMediaPermission(t.handle)
+    harness.mediaHandler = changeWhileAsking(.incognito(id: "selftest-elsewhere"))
+    let elsewhere = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    DewEngineBootstrap.fakeDeviceAnswerDelay = 0
+    check("getusermedia-late-answer-loses-to-edit", edited == "\"err:NotAllowedError\"" && elsewhere == "\"ok:video\"",
+          "edited here → \(edited ?? "nil"); edited in another profile → \(elsewhere ?? "nil")")
+    forgetMediaPermission(t.handle)
     var screenKinds: Set<MediaCaptureKind> = []
     harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
     let screen = await eval(t.handle, "screen()", gesture: true)
@@ -2598,6 +2707,62 @@ extension SelfTestRunner {
 }
 
 extension SelfTestRunner {
+  /// "<camera>,<microphone>,<cameras with an id>,<microphones with an id>" as the page sees them (navigator.permissions,
+  /// enumerateDevices): "granted,granted,1,1" once allowed, "prompt,prompt,0,0" before.
+  static let mediaPermissionStateJS = """
+    Promise.all([navigator.permissions.query({name: 'camera'}), navigator.permissions.query({name: 'microphone'}),
+                 navigator.mediaDevices.enumerateDevices()])
+      .then(([c, m, d]) => [c.state, m.state, d.filter(x => x.kind === 'videoinput' && x.deviceId).length,
+                            d.filter(x => x.kind === 'audioinput' && x.deviceId).length].join(','))
+    """
+
+  /// Meet's device setup: permission states, a camera and a microphone with an id (1 each at most), then getUserMedia
+  /// for those exact devices.
+  static let meetDeviceFlowJS = """
+    (async () => {
+      const [c, m] = await Promise.all([navigator.permissions.query({name: 'camera'}),
+                                        navigator.permissions.query({name: 'microphone'})]);
+      const d = await navigator.mediaDevices.enumerateDevices();
+      const cams = d.filter(x => x.kind === 'videoinput' && x.deviceId), mics = d.filter(x => x.kind === 'audioinput' && x.deviceId);
+      let r;
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({video: {deviceId: {exact: cams[0].deviceId}},
+                                                              audio: {deviceId: {exact: mics[0].deviceId}}});
+        r = 'ok:' + s.getTracks().map(t => t.kind).sort().join(',');
+        s.getTracks().forEach(t => t.stop());
+      } catch (e) { r = 'err:' + e.name; }
+      return [c.state, m.state, Math.min(cams.length, 1), Math.min(mics.length, 1), r].join(',');
+    })()
+    """
+
+  /// getUserMedia (camera) from a frame of `url` allowed to use it inside the page: its result.
+  static func framedCameraJS(_ url: URL) -> String {
+    """
+    new Promise(res => {
+      const f = document.createElement('iframe');
+      f.allow = 'camera; microphone';
+      f.src = '\(url.absoluteString)';
+      window.addEventListener('message', e => { if (e.source === f.contentWindow) { f.remove(); res(String(e.data)); } });
+      f.onload = () => f.contentWindow.postMessage('cam', '*');
+      document.body.appendChild(f);
+    })
+    """
+  }
+
+  /// `h`'s site, as camera / microphone permission is kept for it.
+  func mediaSite(_ h: any BrowserHandle) -> URL? {
+    guard let url = h.state.url, let scheme = url.scheme, let host = url.host() else { return nil }
+    return URL(string: "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")/")
+  }
+
+  /// Forgets the camera / microphone answer for `h`'s site, so the next request prompts.
+  func forgetMediaPermission(_ h: any BrowserHandle) {
+    guard let site = mediaSite(h) else { return }
+    for kind in [ContentSettingKind.camera, .microphone] {
+      engine.setContentSetting(kind, origin: site, value: .default, profile: h.profile)
+    }
+  }
+
   /// getUserMedia video (fake camera; the microphone needs macOS permission for the build), kept 1.5 s:
   /// "ok:<video tracks>/<audio tracks>/<all still live after 1.5 s>" or "err:<name>: <message>".
   var gumJS: String {
@@ -2611,6 +2776,7 @@ extension SelfTestRunner {
   /// state must follow (on, then off).
   func mediaCaptureCheck(_ h: any BrowserHandle, answerAfter: Double,
                          beforeAnswer: (@MainActor () async -> Void)? = nil) async -> (ok: Bool, detail: String) {
+    forgetMediaPermission(h)  // an earlier check's Allow stays for the site: this one must be asked
     var seen: [String] = []
     harness.mediaHandler = { req in
       seen.append(req.kinds.map { "\($0)" }.sorted().joined(separator: "+"))

@@ -16,8 +16,8 @@ struct PromptModalView: View {
       JSDialogModalView(request: request, tabTitle: tabTitle, onDismiss: dismiss)
     case .permission(let request, _):
       PermissionModalView(request: request, onDismiss: dismiss)
-    case .mediaCapture(let request, _):
-      MediaCaptureModalView(request: request, onDismiss: dismiss)
+    case .mediaCapture(let request, _, let isPrivate):
+      MediaCaptureModalView(request: request, isPrivate: isPrivate, onDismiss: dismiss)
     case .httpAuth(let request):
       HTTPAuthModalView(request: request, onDismiss: dismiss)
     case .externalProtocol(let request):

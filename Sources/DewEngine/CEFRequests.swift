@@ -118,21 +118,32 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   let core: DewPromptRequest
   init(core: DewPromptRequest) { self.core = core }
   var origin: URL? { core.origin }
-  var kinds: Set<MediaCaptureKind> { Self.kinds(core.mediaKinds) }
+  /// What the person is asked for (the site may already allow the camera or the microphone of the request).
+  var kinds: Set<MediaCaptureKind> { Self.kinds(core.mediaAskKinds) }
+  var site: URL? { core.mediaSite }
   /// Chromium's fake capture devices (tests) never need the macOS permission.
   static var usesFakeDevices = false
+  /// Automation: how long an allowed fake-device answer takes to reach the engine, standing in for macOS asking (0: at once).
+  static var fakeDeviceAnswerDelay: TimeInterval = 0
   static var lastSystemMediaDenial: String?
 
   /// The site is allowed by Dew; macOS must allow the app too. Chromium's audio service queries CoreAudio's input
   /// device as soon as capture starts, and that call blocks until the user answers the system microphone prompt
   /// (measured: gUM audio stalled 2×10 s in unattended runs). So ask macOS first — the same order Chrome uses — and
-  /// drop kinds macOS denies (the page gets NotAllowedError instead of a hung stream).
+  /// drop kinds macOS denies (the page gets NotAllowedError instead of a hung stream). The site keeps only the person's
+  /// answer: a request macOS cut short remembers nothing (an Allow must not become "blocked" for the site).
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
-    var k: DewMediaKinds = []
+    core.noteMediaAnswered()
+    guard kinds.isSubset(of: allowed) else {
+      core.respondMediaAllowed([], remember: remember)  // refused (CEF takes all or nothing): macOS isn't asked
+      return
+    }
+    var k = core.mediaKinds.subtracting(core.mediaAskKinds)  // allowed for the site already; CEF wants the whole request
     if allowed.contains(.camera) { k.insert(.camera) }
     if allowed.contains(.microphone) { k.insert(.microphone) }
     if allowed.contains(.screenVideo) { k.insert(.screenVideo) }
     if allowed.contains(.screenAudio) { k.insert(.screenAudio) }
+    let answered = k
     if (k.contains(.screenVideo) || k.contains(.screenAudio)) && !Self.usesFakeDevices && !CGPreflightScreenCaptureAccess() {
       // macOS hasn't allowed Dew to record the screen. Ask, like Chrome: the first time macOS shows its prompt
       // ("Open System Settings") and lists Dew under Screen & System Audio Recording; a grant takes effect after the
@@ -147,7 +158,15 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
         k.remove(.microphone)
         Self.lastSystemMediaDenial = "microphone: macOS permission for this build is not granted (automation; CoreAudio input would block)"
       }
-      core.respondMediaAllowed(k, remember: remember)
+      let core = self.core, delay = Self.fakeDeviceAnswerDelay
+      if delay > 0 {
+        Task { @MainActor in
+          try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+          core.respondMediaAllowed(k, remember: remember && k == answered)
+        }
+      } else {
+        core.respondMediaAllowed(k, remember: remember && k == answered)
+      }
       return
     }
     if !k.contains(.microphone) && !k.contains(.camera) {
@@ -158,7 +177,7 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
     Task { @MainActor in
       if k.contains(.microphone), !(await Self.systemAccess(.audio)) { k.remove(.microphone) }
       if k.contains(.camera), !(await Self.systemAccess(.video)) { k.remove(.camera) }
-      core.respondMediaAllowed(k, remember: remember)
+      core.respondMediaAllowed(k, remember: remember && k == answered)
     }
   }
 

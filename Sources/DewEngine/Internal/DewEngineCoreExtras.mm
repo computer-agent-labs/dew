@@ -23,6 +23,70 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
   return [NSString stringWithFormat:@"%ld:%@", (long)kind, profileID ?: @""];
 }
 
+namespace {
+
+// Chrome's permission types for a getUserMedia request; none when it shares the screen (that prompt is always shown).
+std::vector<cef_content_setting_types_t> DeviceSettingTypes(DewMediaKinds kinds) {
+  std::vector<cef_content_setting_types_t> types;
+  if (kinds & (DewMediaScreenVideo | DewMediaScreenAudio)) {
+    return types;
+  }
+  if (kinds & DewMediaCamera) {
+    types.push_back(CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA);
+  }
+  if (kinds & DewMediaMicrophone) {
+    types.push_back(CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC);
+  }
+  return types;
+}
+
+DewMediaKinds DeviceKind(cef_content_setting_types_t type) {
+  return type == CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA ? DewMediaCamera : DewMediaMicrophone;
+}
+
+bool IsOffTheRecordContext(CefRefPtr<CefRequestContext> context) {
+  return !context->IsGlobal() && context->GetCachePath().empty();
+}
+
+// Camera / microphone settings changed by the app (Website settings), per profile and site (`MediaRevisionKey`): a
+// prompt answered before such a change must not record over it (a change in another profile doesn't count).
+NSMutableDictionary<NSString*, NSNumber*>* MediaSettingRevisions() {
+  static NSMutableDictionary* revisions = [NSMutableDictionary dictionary];
+  return revisions;
+}
+
+NSString* MediaProfileKey(DewProfileKind kind, NSString* profileID) {
+  return [NSString stringWithFormat:@"%ld:%@", (long)kind, profileID ?: @""];
+}
+
+NSString* MediaRevisionKey(DewProfileKind kind, NSString* profileID, NSString* site) {
+  return [NSString stringWithFormat:@"%@|%@", MediaProfileKey(kind, profileID), site];
+}
+
+// A host without "www." (camera / microphone settings of a site's row cover both).
+NSString* MediaRowHost(NSURL* url) {
+  NSString* host = url.host.lowercaseString;
+  return [host hasPrefix:@"www."] ? [host substringFromIndex:4] : host;
+}
+
+}  // namespace
+
+std::string dew::MediaSiteURL(NSURL* url) {
+  NSString* scheme = url.scheme.lowercaseString;
+  if ([scheme isEqualToString:@"blob"]) {
+    return MediaSiteURL([NSURL URLWithString:url.resourceSpecifier]);  // blob:https://site/uuid: the site's origin
+  }
+  NSString* host = url.host.lowercaseString;
+  if (!host.length || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+    return "";
+  }
+  if ([host containsString:@":"] && ![host hasPrefix:@"["]) {
+    host = [NSString stringWithFormat:@"[%@]", host];  // IPv6 literal
+  }
+  NSString* port = url.port ? [NSString stringWithFormat:@":%@", url.port] : @"";
+  return ToStd([NSString stringWithFormat:@"%@://%@%@/", scheme, host, port]);
+}
+
 @implementation DewEngineCore (Extras)
 
 + (BOOL)isGhostWindow:(NSWindow*)window {
@@ -81,10 +145,92 @@ static NSString* ProfileKey(DewProfileKind kind, NSString* profileID) {
                     value:(DewContentSettingValue)value
                   profile:(DewProfileKind)kind
                 profileID:(NSString*)profileID {
+  [self writeContentSetting:setting origin:origin value:value ifCurrently:nil profile:kind profileID:profileID];
+}
+
+- (void)clearContentSetting:(DewContentSetting)setting
+                     origin:(NSURL*)origin
+                ifCurrently:(DewContentSettingValue)current
+                    profile:(DewProfileKind)kind
+                  profileID:(NSString*)profileID {
+  [self writeContentSetting:setting
+                     origin:origin
+                      value:DewContentSettingValueDefault
+                ifCurrently:@(current)
+                    profile:kind
+                  profileID:profileID];
+}
+
+// The app's settings for a site. Camera / microphone also reach the origins of that site that asked for them or were set
+// in the profile (`mediaOrigins`): a row covers https://host and https://www.host, an answer may be on http or a port.
+- (void)writeContentSetting:(DewContentSetting)setting
+                     origin:(NSURL*)origin
+                      value:(DewContentSettingValue)value
+                ifCurrently:(NSNumber*)current
+                    profile:(DewProfileKind)kind
+                  profileID:(NSString*)profileID {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  BOOL media = setting == DewContentSettingCamera || setting == DewContentSettingMicrophone;
+  NSMutableArray<NSURL*>* origins = [NSMutableArray arrayWithObject:origin];
+  if (media) {
+    [self noteMediaOrigin:MediaSiteURL(origin) profile:kind profileID:profileID];
+  }
+  NSSet<NSString*>* known = media ? [[self mediaOrigins][MediaProfileKey(kind, profileID)] copy] : nil;
+  NSString* rowHost = MediaRowHost(origin);
+  for (NSString* site in known) {
+    NSURL* url = [NSURL URLWithString:site];
+    if (url && [MediaRowHost(url) isEqualToString:rowHost] && MediaSiteURL(url) != MediaSiteURL(origin)) {
+      [origins addObject:url];
+    }
+  }
+  for (NSURL* o in origins) {
+    std::string url = ToStd(o.absoluteString);
+    NSString* site = media ? ToNS(MediaSiteURL(o)) : nil;
+    if (site.length) {
+      NSString* key = MediaRevisionKey(kind, profileID, site);
+      MediaSettingRevisions()[key] = @(MediaSettingRevisions()[key].unsignedIntegerValue + 1);
+    }
+    if (!context || (current && context->GetContentSetting(url, url, DewCefContentSettingType(setting)) !=
+                                    DewCefContentSettingValue((DewContentSettingValue)current.integerValue))) {
+      continue;
+    }
+    context->SetContentSetting(url, url, DewCefContentSettingType(setting), DewCefContentSettingValue(value));
+  }
+}
+
+- (void)reconcileContentSetting:(DewContentSetting)setting
+                         origin:(NSURL*)origin
+                          value:(DewContentSettingValue)value
+                        profile:(DewProfileKind)kind
+                      profileID:(NSString*)profileID {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  if (setting == DewContentSettingCamera || setting == DewContentSettingMicrophone) {
+    [self noteMediaOrigin:MediaSiteURL(origin) profile:kind profileID:profileID];
+  }
+  std::string url = ToStd(origin.absoluteString);
+  cef_content_setting_types_t type = DewCefContentSettingType(setting);
+  if (context && context->GetContentSetting(url, url, type) != DewCefContentSettingValue(value)) {
+    context->SetContentSetting(url, url, type, DewCefContentSettingValue(value));
+  }
+}
+
+- (NSUInteger)mediaSettingRevisionForSite:(const std::string&)siteURL
+                                  profile:(DewProfileKind)kind
+                                profileID:(NSString*)profileID {
+  return MediaSettingRevisions()[MediaRevisionKey(kind, profileID, ToNS(siteURL))].unsignedIntegerValue;
+}
+
+- (DewContentSettingValue)contentSetting:(DewContentSetting)setting
+                                 origin:(NSURL*)origin
+                                profile:(DewProfileKind)kind
+                              profileID:(NSString*)profileID {
   std::string url = ToStd(origin.absoluteString);
   CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
-  if (context) {
-    context->SetContentSetting(url, url, DewCefContentSettingType(setting), DewCefContentSettingValue(value));
+  switch (context ? context->GetContentSetting(url, url, DewCefContentSettingType(setting)) : CEF_CONTENT_SETTING_VALUE_DEFAULT) {
+    case CEF_CONTENT_SETTING_VALUE_ALLOW: return DewContentSettingValueAllow;
+    case CEF_CONTENT_SETTING_VALUE_BLOCK: return DewContentSettingValueBlock;
+    case CEF_CONTENT_SETTING_VALUE_ASK: return DewContentSettingValueAsk;
+    default: return DewContentSettingValueDefault;
   }
 }
 
@@ -109,6 +255,94 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
          : value == DewContentSettingValueBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
          : value == DewContentSettingValueAsk   ? CEF_CONTENT_SETTING_VALUE_ASK
                                                : CEF_CONTENT_SETTING_VALUE_DEFAULT;
+}
+
+// MARK: Camera / microphone permissions
+
+- (DewMediaKinds)mediaKinds:(DewMediaKinds)kinds
+                    setTo:(DewContentSettingValue)value
+                  siteURL:(const std::string&)siteURL
+                  context:(CefRefPtr<CefRequestContext>)context {
+  DewMediaKinds matching = 0;
+  if (!context || siteURL.empty()) {
+    return matching;
+  }
+  for (cef_content_setting_types_t type : DeviceSettingTypes(kinds)) {
+    if (context->GetContentSetting(siteURL, siteURL, type) == DewCefContentSettingValue(value)) {
+      matching |= DeviceKind(type);
+    }
+  }
+  return matching;
+}
+
+- (void)recordMediaDecision:(BOOL)allowed
+                      kinds:(DewMediaKinds)kinds
+                    siteURL:(const std::string&)siteURL
+                    context:(CefRefPtr<CefRequestContext>)context
+                   remember:(BOOL)remember
+                    profile:(DewProfileKind)kind
+                  profileID:(NSString*)profileID {
+  std::vector<cef_content_setting_types_t> types = DeviceSettingTypes(kinds);
+  if (!context || siteURL.empty() || types.empty() || (!allowed && !remember)) {
+    return;
+  }
+  for (cef_content_setting_types_t type : types) {
+    context->SetContentSetting(siteURL, siteURL, type,
+                               allowed ? CEF_CONTENT_SETTING_VALUE_ALLOW : CEF_CONTENT_SETTING_VALUE_BLOCK);
+  }
+  [self noteMediaOrigin:siteURL profile:kind profileID:profileID];
+  Log("media permission %s: camera=%d microphone=%d %s", IsOffTheRecordContext(context) ? "(private)" : siteURL.c_str(),
+      (kinds & DewMediaCamera) != 0, (kinds & DewMediaMicrophone) != 0, allowed ? "allowed" : "blocked");
+}
+
+// Origins that asked for the camera / microphone or had them set, per profile (`MediaProfileKey`): any of them may hold
+// a setting of its own. Never dropped while the profile lives (a reset of one kind leaves the other's); persistent
+// profiles' are saved (Chrome keeps their settings across launches), private ones' go with their context.
+- (NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>*)mediaOrigins {
+  static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* origins;
+  if (!origins) {
+    origins = [NSMutableDictionary dictionary];
+    NSDictionary* saved = [NSDictionary dictionaryWithContentsOfURL:[self mediaOriginsFile]];
+    for (NSString* key in saved) {
+      if ([key isKindOfClass:NSString.class] && [saved[key] isKindOfClass:NSArray.class]) {
+        origins[key] = [NSMutableSet setWithArray:saved[key]];
+      }
+    }
+  }
+  return origins;
+}
+
+- (NSURL*)mediaOriginsFile {
+  return [self.userDataDirectory URLByAppendingPathComponent:@"dew-media-origins.plist"];
+}
+
+- (void)noteMediaOrigin:(const std::string&)siteURL profile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  NSString* site = ToNS(siteURL);
+  NSString* key = MediaProfileKey(kind, profileID);
+  NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* origins = [self mediaOrigins];
+  if (!site.length || [origins[key] containsObject:site]) {
+    return;
+  }
+  origins[key] = origins[key] ?: [NSMutableSet set];
+  [origins[key] addObject:site];
+  if (kind != DewProfileKindIncognito) {
+    [self saveMediaOrigins];
+  }
+}
+
+- (void)saveMediaOrigins {
+  NSString* privatePrefix = MediaProfileKey(DewProfileKindIncognito, nil);
+  NSMutableDictionary<NSString*, NSArray<NSString*>*>* saved = [NSMutableDictionary dictionary];
+  [[self mediaOrigins] enumerateKeysAndObjectsUsingBlock:^(NSString* key, NSMutableSet<NSString*>* origins, BOOL*) {
+    if (origins.count && ![key hasPrefix:privatePrefix]) {
+      saved[key] = [origins.allObjects sortedArrayUsingSelector:@selector(compare:)];
+    }
+  }];
+  [saved writeToURL:[self mediaOriginsFile] error:nil];
+}
+
+- (void)forgetMediaOriginsOfPrivateProfile:(NSString*)profileID {
+  [[self mediaOrigins] removeObjectForKey:MediaProfileKey(DewProfileKindIncognito, profileID)];
 }
 
 // MARK: Browsing data

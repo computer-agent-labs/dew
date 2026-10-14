@@ -219,6 +219,12 @@ final class E2EBrowser {
 extension E2EContext {
   var engine: any BrowserEngine { runner.engine }
 
+  /// Forgets the fixture site's camera / microphone answer (an Allow stays for the site), so getUserMedia prompts.
+  func forgetMediaPermission(profile: ProfileKind = .shared) throws {
+    let site = try fixture("/")
+    for kind in [ContentSettingKind.camera, .microphone] { engine.setContentSetting(kind, origin: site, value: .default, profile: profile) }
+  }
+
   /// Creates a browser in a (new or given) test window, makes it visible/active and optionally waits for load.
   func openBrowser(_ url: URL?, in host: E2EBrowserWindow? = nil, name: String? = nil, frame: NSRect? = nil,
                    profile: ProfileKind = .shared, waitForLoad: Bool = true, foreground: Bool = true) async throws -> E2EBrowser {

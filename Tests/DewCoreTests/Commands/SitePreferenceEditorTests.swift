@@ -30,7 +30,8 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(store.sitePreferences[0].camera, .always)
     XCTAssertNil(store.sitePreferences[0].microphone, "other fields keep inheriting")
     XCTAssertEqual(engine.contentSettings["camera|https://meet.google.com"], .allow)
-    XCTAssertEqual(engine.contentSettings["microphone|https://meet.google.com"], .default)
+    XCTAssertEqual(engine.contentSettings["camera|https://www.meet.google.com"], .allow, "the row covers www. too")
+    XCTAssertNil(engine.contentSettings["microphone|https://meet.google.com"], "only what the edit set is written")
     XCTAssertTrue(editor.canReset)
     XCTAssertEqual(store.changes, ["meet.google.com"])
   }
@@ -84,6 +85,113 @@ final class SitePreferenceEditorTests: XCTestCase {
     editor.setPopOut(false)
     XCTAssertEqual(editor.openIn, .workspace(workspaceId: "W"))
     XCTAssertFalse(editor.popOutOn)
-    XCTAssertEqual(engine.contentSettings["ads|https://a.com"], .default)
+    XCTAssertNil(engine.contentSettings["ads|https://a.com"], "unchanged settings aren't rewritten")
+  }
+
+  func testAnEditKeepsWhatThePagesPromptsWereAnswered() {
+    // Allowed in the page's camera / microphone prompt: kept by the engine only. Editing another setting of the site
+    // must not reset it (that would also stop the call); the editor shows it, so it can be changed or reset.
+    let camera = "camera|https://meet.google.com", microphone = "microphone|https://meet.google.com"
+    let site = URL(string: "https://meet.google.com")!
+    engine.setContentSetting(.camera, origin: site, value: .allow, profile: .shared)
+    engine.setContentSetting(.microphone, origin: site, value: .allow, profile: .shared)
+    let editor = SitePreferenceEditor(host: "meet.google.com", store: store, engine: engine)
+    XCTAssertEqual(editor.permission(.camera), .always, "the prompt's answer is shown")
+    XCTAssertTrue(editor.canReset, "and can be reset although the site has no row")
+    editor.setZoomPercent(150)
+    editor.setAdBlock(false)
+    editor.setPopOut(false)
+    editor.setUserAgent("Chrome")
+    editor.setPermission(.microphone, .deny)
+    XCTAssertEqual(engine.contentSettings[camera], .allow)
+    XCTAssertEqual(engine.contentSettings["ads|https://meet.google.com"], .allow, "ad blocking off: what the edit set")
+    XCTAssertEqual(engine.contentSettings[microphone], .block)
+    XCTAssertEqual(editor.permission(.microphone), .deny)
+
+    // The row goes when it matches the default again: that removal decides nothing about the camera.
+    editor.setZoomPercent(100)
+    editor.setAdBlock(true)
+    editor.setPopOut(true)
+    editor.setUserAgent(nil)
+    editor.setPermission(.microphone, .ask)
+    XCTAssertTrue(store.sitePreferences.isEmpty)
+    XCTAssertEqual(engine.contentSettings[camera], .allow)
+    XCTAssertEqual(engine.contentSettings[microphone], .default, "Ask me first: back to asking")
+
+    // "Reset" forgets the prompts' answers too, and touches only the site (not the default row).
+    let defaultsBefore = store.defaultPreference.camera
+    editor.reset()
+    XCTAssertEqual(engine.contentSettings[camera], .default)
+    XCTAssertEqual(engine.contentSettings["camera|https://www.meet.google.com"], .default)
+    XCTAssertEqual(store.defaultPreference.camera, defaultsBefore)
+    XCTAssertTrue(store.sitePreferences.isEmpty)
+    XCTAssertFalse(editor.canReset)
+  }
+
+  func testRowRemovalKeepsAnAnsweredCamera() {
+    // A row with an explicit "Ask me first" camera and a zoom; the page's prompt then allowed the camera.
+    let editor = SitePreferenceEditor(host: "meet.example", store: store, engine: engine)
+    editor.setPermission(.camera, .ask)
+    editor.setZoomPercent(150)
+    engine.setContentSetting(.camera, origin: URL(string: "https://meet.example")!, value: .allow, profile: .shared)
+    editor.setZoomPercent(100)  // the row now matches the default and goes
+    XCTAssertTrue(store.sitePreferences.isEmpty)
+    XCTAssertEqual(engine.contentSettings["camera|https://meet.example"], .allow)
+  }
+
+  func testARemovedRowTakesItsOwnNeverAlong() {
+    // Camera Never + zoom; the default becomes Never; the zoom back to 100 % removes the row (it matches the default).
+    // Its block must go with it, or the site stays blocked when the default changes back with nothing saying so.
+    let editor = SitePreferenceEditor(host: "a.example", store: store, engine: engine)
+    editor.setPermission(.camera, .deny)
+    editor.setZoomPercent(150)
+    store.defaultPreference.camera = .deny
+    editor.setZoomPercent(100)
+    XCTAssertTrue(store.sitePreferences.isEmpty)
+    XCTAssertEqual(engine.contentSettings["camera|https://a.example"], .default)
+    XCTAssertEqual(engine.contentSettings["camera|https://www.a.example"], .default)
+  }
+
+  func testThePagesOwnOriginIsWrittenAndRead() {
+    // A call on http://localhost:8443: its prompt's answer is kept for that origin, not https://localhost.
+    let page = URL(string: "http://localhost:8443/call")!
+    engine.setContentSetting(.camera, origin: URL(string: "http://localhost:8443")!, value: .allow, profile: .shared)
+    engine.setContentSetting(.camera, origin: URL(string: "https://www.localhost")!, value: .block, profile: .shared)
+    let editor = SitePreferenceEditor(host: "localhost", store: store, engine: engine, pageURL: page)
+    XCTAssertEqual(editor.permission(.camera), .always, "the page's own origin, not another variant's")
+    editor.setPermission(.camera, .deny)
+    XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443"], .block)
+    XCTAssertEqual(engine.contentSettings["camera|https://localhost"], .block)
+    XCTAssertEqual(engine.contentSettings["camera|https://www.localhost"], .block)
+    XCTAssertNil(SitePreferenceEditor(host: "other.example", store: store, pageURL: page).pageOrigin, "another site's page")
+  }
+
+  func testAPrivatePagesAskOverASavedNeverIsExplicit() {
+    // Chrome gives an off-the-record profile the regular profile's block when it has no setting of its own. The only
+    // block the app writes there is Website settings' Never, which comes with a saved row: a private page's "Ask me
+    // first" over it keeps its own row (`PrivateSitePreferenceStore.remove`), so it is written as ask, not dropped.
+    let library = BrowserLibrary()
+    let saved = PagePreference(host: "meet.example")
+    saved.camera = .deny
+    library.addPagePreference(saved)
+    let profile = ProfileKind.incognito(id: "P")
+    let editor = SitePreferenceEditor(host: "meet.example", store: PrivateSitePreferenceStore(library: library), engine: engine,
+                                      profile: profile)
+    XCTAssertEqual(editor.permission(.camera), .deny, "the saved row")
+    editor.setPermission(.camera, .ask)
+    XCTAssertEqual(engine.profileContentSettings[profile]?["camera|https://meet.example"], .ask)
+    editor.reset()
+    XCTAssertEqual(engine.profileContentSettings[profile]?["camera|https://meet.example"], .ask)
+    XCTAssertEqual(saved.camera, .deny, "the saved row is untouched")
+  }
+
+  func testAPageInASeparateCookiesWorkspaceGetsTheSiteSettingsToo() {
+    let workspace = ProfileKind.isolated(id: "W")
+    engine.setContentSetting(.camera, origin: URL(string: "https://meet.example")!, value: .allow, profile: workspace)
+    let editor = SitePreferenceEditor(host: "meet.example", store: store, engine: engine, pageProfile: workspace)
+    XCTAssertEqual(editor.permission(.camera), .always, "what the page's own profile holds")
+    editor.setPermission(.camera, .deny)
+    XCTAssertEqual(engine.profileContentSettings[workspace]?["camera|https://meet.example"], .block)
+    XCTAssertEqual(engine.profileContentSettings[.shared]?["camera|https://meet.example"], .block)
   }
 }

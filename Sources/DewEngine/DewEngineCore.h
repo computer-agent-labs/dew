@@ -114,6 +114,25 @@ NS_SWIFT_UI_ACTOR
                     value:(DewContentSettingValue)value
                   profile:(DewProfileKind)kind
                 profileID:(nullable NSString*)profileID;
+/// Back to the default where the setting is still `current` (a removed site row's own value, not a prompt's answer
+/// given since); camera / microphone also for the origins of that site a prompt was answered for.
+- (void)clearContentSetting:(DewContentSetting)setting
+                     origin:(NSURL*)origin
+                ifCurrently:(DewContentSettingValue)current
+                    profile:(DewProfileKind)kind
+                  profileID:(nullable NSString*)profileID;
+/// This origin only (not the other origins of its site), and only when what applies there differs: the app's settings
+/// brought to an origin as it asks, not an edit (pending answers stay valid).
+- (void)reconcileContentSetting:(DewContentSetting)setting
+                         origin:(NSURL*)origin
+                          value:(DewContentSettingValue)value
+                        profile:(DewProfileKind)kind
+                      profileID:(nullable NSString*)profileID;
+/// What applies to `origin` now (its own setting, else the profile's default); Default when the profile isn't loaded.
+- (DewContentSettingValue)contentSetting:(DewContentSetting)setting
+                                 origin:(NSURL*)origin
+                                profile:(DewProfileKind)kind
+                              profileID:(nullable NSString*)profileID;
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)
