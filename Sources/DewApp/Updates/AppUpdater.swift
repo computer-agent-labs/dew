@@ -1,5 +1,6 @@
 import AppKit
 import os
+import ServiceManagement
 import DewCore
 import Sparkle
 
@@ -53,6 +54,14 @@ final class AppUpdater: NSObject {
   /// The card's answers to Restart and Check for updates (`ReadyUpdateFlow`).
   private var flow = ReadyUpdateFlow()
   private var installNow: (() -> Void)?
+  /// Sparkle's way to send the quit again after Restart's was cancelled (`showInstallingUpdate`).
+  private var retryQuit: (() -> Void)?
+  /// Watches the installer of an update prepared before this launch (`watchPreparedInstaller`).
+  private var installerWatch: Task<Void, Never>?
+  /// The prepared update's installer stopped and its session was dismissed: check again once the session ends.
+  private var checkAfterCycle = false
+  /// Builds of prepared updates dismissed although their installer's job was never seen (`watchPreparedInstaller`).
+  private var dismissedUnseenBuilds: Set<String> = []
   /// The downloaded update waiting for a restart ("0.0.4"), if any.
   private(set) var readyVersion: String?
   /// Called once per downloaded update with its version (the Update ready card under the pages, `UpdateReadyCard`).
@@ -125,12 +134,23 @@ final class AppUpdater: NSObject {
 
   /// `prepared`: Sparkle had it downloaded before this check (`showUpdateFound` at the installing stage).
   private func ready(_ item: SUAppcastItem?, prepared: Bool = false, install: @escaping () -> Void) {
-    var installed = false
-    installNow = {
-      guard !installed else { return }
-      installed = true
-      install()
+    // Restart can be chosen again (the card) if the app didn't quit: Sparkle then sends the quit again, with
+    // its retry or with the same install (`SPUInstallerDriver.installWithToolAndRelaunch`: "The user can request trying
+    // to relaunch/quit the app multiple times"). Taps within 3 seconds are one attempt.
+    var lastAttempt: ContinuousClock.Instant?
+    installNow = { [weak self] in
+      let now = ContinuousClock.now
+      if let lastAttempt, now - lastAttempt < .seconds(3) { return }
+      lastAttempt = now
+      self?.stopWatchingInstaller()
+      if let retryQuit = self?.retryQuit {
+        Self.log.notice("restart to update: sending the quit again")
+        retryQuit()
+      } else {
+        install()
+      }
     }
+    retryQuit = nil
     let version = item?.displayVersionString ?? ""
     let isNew = readyVersion != version
     readyVersion = version
@@ -154,9 +174,61 @@ final class AppUpdater: NSObject {
     Self.log.notice("update \(self.readyVersion ?? "", privacy: .public) no longer ready")
     readyVersion = nil
     installNow = nil
+    retryQuit = nil
+    stopWatchingInstaller()
     flow.forgotten()
     publishCard()
     onUpdateLost?()
+  }
+
+  /// An update Sparkle prepared before this launch has no connection to its installer until Restart, so nothing says
+  /// when the installer stops: the card would offer a Restart that does nothing, and quitting wouldn't install it. Its
+  /// launchd job is checked every minute. Once it had a process and has none, the update is forgotten (the card and
+  /// Restart go at once), its session dismissed, and a new check starts (`checkAfterCycle`). A job missing from the start
+  /// (two checks 5 s apart) is treated the same once per build and launch: had the installer been alive after all, with a
+  /// job this app can't read, Sparkle offers that build again the same way and it's kept.
+  private func watchPreparedInstaller(build: String, dismiss: @escaping () -> Void) {
+    stopWatchingInstaller()
+    let bundleID = Bundle.main.bundleIdentifier ?? ""
+    installerWatch = Task { [weak self] in
+      var seenRunning = false
+      var missing = 0
+      while !Task.isCancelled {
+        if Self.installerRunning(bundleID: bundleID) {
+          if !seenRunning { Self.log.notice("watching the prepared update's installer") }
+          seenRunning = true
+          missing = 0
+        } else {
+          missing += 1
+        }
+        guard let self else { return }
+        let unseen = !seenRunning && missing >= 2 && !self.dismissedUnseenBuilds.contains(build)
+        if (seenRunning && missing > 0) || unseen {
+          Self.log.notice("the prepared update's installer stopped\(unseen ? " (never seen)" : "", privacy: .public)")
+          if unseen { self.dismissedUnseenBuilds.insert(build) }
+          self.checkAfterCycle = true
+          self.forgetReady()
+          dismiss()
+          return
+        }
+        try? await Task.sleep(for: seenRunning || missing >= 2 ? .seconds(60) : .seconds(5))
+      }
+    }
+  }
+
+  private func stopWatchingInstaller() {
+    installerWatch?.cancel()
+    installerWatch = nil
+  }
+
+  /// Sparkle runs its installer as the launchd job "<bundle id>-sparkle-updater" (`SUInstallerLauncher`), in the user's
+  /// domain or, for an update that needs an administrator, the system's; the job has a PID while it runs.
+  nonisolated static func installerRunning(bundleID: String) -> Bool {
+    let label = "\(bundleID)-sparkle-updater" as CFString
+    return [kSMDomainUserLaunchd, kSMDomainSystemLaunchd].contains { domain in
+      let job = SMJobCopyDictionary(domain, label)?.takeRetainedValue() as? [String: Any]
+      return job?["PID"] != nil
+    }
   }
 
   // MARK: The card
@@ -224,6 +296,13 @@ final class AppUpdater: NSObject {
   }
 
   private func retryNow() {
+    // Sparkle ignores a check while a session is in progress, and some of its busy spells end without a cycle callback
+    // (probing the installer before its scheduled check takes up to 7 s): wait them out. A session that ends in a ready
+    // update or a finished cycle cancels this (`ready`, `didFinishUpdateCycle`).
+    if updater?.sessionInProgress == true {
+      retryLater(after: .seconds(5))
+      return
+    }
     cancelRetry()
     Self.log.notice("retrying the update check")
     updater?.checkForUpdatesInBackground()
@@ -266,7 +345,14 @@ extension AppUpdater: SPUUpdaterDelegate {
       .contains { code == Int($0.rawValue) }
     // Any failed cycle, Check for updates' too: a retry that fired while Sparkle was busy did nothing, so the busy
     // cycle's failure must schedule the next one.
-    if failed {
+    let recovering = checkAfterCycle
+    if recovering {
+      // The prepared update's installer stopped (`watchPreparedInstaller`): download it again, once Sparkle has closed
+      // this session. A Check for updates that came meanwhile gets that check's answer, not this dismissal's.
+      checkAfterCycle = false
+      retry.succeeded()
+      retryLater(after: .seconds(5))
+    } else if failed {
       let delay = retry.failed()
       Self.log.notice("update check failed \(self.retry.failures) time(s); next try in \(delay.components.seconds) s")
       retryLater(after: delay)
@@ -274,7 +360,7 @@ extension AppUpdater: SPUUpdaterDelegate {
       retry.succeeded()
       cancelRetry()
     }
-    if userWaiting { answer(error) }
+    if userWaiting && !recovering { answer(error) }
     if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) } }
   }
 }
@@ -296,6 +382,7 @@ extension AppUpdater: SPUUserDriver {
     if state.stage == .installing {
       // Prepared earlier: installs on quit, or now (Restart).
       ready(appcastItem, prepared: true, install: { reply(.install) })
+      watchPreparedInstaller(build: appcastItem.versionString, dismiss: { reply(.dismiss) })
       return
     }
     pendingItem = appcastItem
@@ -326,7 +413,10 @@ extension AppUpdater: SPUUserDriver {
     ready(pendingItem, install: { reply(.install) })
   }
 
-  func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {}
+  /// Restart's quit was sent. Should the app not quit, choosing Restart again sends it again (`installNow`).
+  func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
+    retryQuit = applicationTerminated ? nil : retryTerminatingApplication
+  }
 
   func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) { acknowledgement() }
 
