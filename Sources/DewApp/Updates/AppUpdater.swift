@@ -123,7 +123,8 @@ final class AppUpdater: NSObject {
 
   // MARK: Ready
 
-  private func ready(_ item: SUAppcastItem?, install: @escaping () -> Void) {
+  /// `prepared`: Sparkle had it downloaded before this check (`showUpdateFound` at the installing stage).
+  private func ready(_ item: SUAppcastItem?, prepared: Bool = false, install: @escaping () -> Void) {
     var installed = false
     installNow = {
       guard !installed else { return }
@@ -138,10 +139,12 @@ final class AppUpdater: NSObject {
     cancelRetry()
     Self.log.notice("update \(version, privacy: .public) (\(item?.versionString ?? "?", privacy: .public)) ready")
     if isNew { onUpdateReady?(version) }
+    let asked = userWaiting
+    userWaiting = false
     _ = flow.ready()
     publishCard()
     // A download someone waited for: the card, Update ready, in sight.
-    if userWaiting { revealReady() }
+    if asked { revealCard() }
     if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) } }
   }
 
@@ -292,7 +295,7 @@ extension AppUpdater: SPUUserDriver {
     if appcastItem.isInformationOnlyUpdate { reply(.dismiss); return }
     if state.stage == .installing {
       // Prepared earlier: installs on quit, or now (Restart).
-      ready(appcastItem, install: { reply(.install) })
+      ready(appcastItem, prepared: true, install: { reply(.install) })
       return
     }
     pendingItem = appcastItem

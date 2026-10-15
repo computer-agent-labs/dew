@@ -1,14 +1,15 @@
 import DewCore
 
 /// Check for updates' modals: their titles, emoji and buttons,
-/// plus Hide while the update downloads. A modal's id is "confirm." + its title (`ModalPresenter.Modal.id`).
+/// plus Hide while the update downloads. A modal's id is "confirm." + its title (`ModalPresenter.Modal.id`). A
+/// downloaded update answers with a toast instead of an "An update is ready!" modal (2026-10-15).
 @MainActor
 enum UpdatePrompt {
   static let upToDateTitle = "You’re up to date!"
   static let downloadingTitle = "An update was found!"
-  static let readyTitle = "An update is ready!"
   static let failedTitle = "Oops, something went wrong…"
-  static let titles = [upToDateTitle, downloadingTitle, readyTitle, failedTitle]
+  static let titles = [upToDateTitle, downloadingTitle, failedTitle]
+  static let readyToastID = "update.ready"
 
   typealias Action = @MainActor @Sendable () -> Void
 
@@ -22,13 +23,10 @@ enum UpdatePrompt {
                         buttons: [.init(title: "Hide", style: .cancel, action: hide)])
   }
 
-  /// `notes`: the feed's, as plain text (`UpdateNotes`).
-  static func ready(version: String, notes: String?, restart: @escaping Action, later: @escaping Action) -> ConfirmationRequest {
-    ConfirmationRequest(title: readyTitle,
-                        message: notes ?? "This update (\(version)) includes new features, bug fixes, and speed improvements.",
-                        icon: "✨",
-                        buttons: [.init(title: "Restart Dew", style: .main, action: restart),
-                                  .init(title: "Later", style: .cancel, action: later)])
+  /// Check for updates while the update waits for the restart. The Update ready card stays under the pages.
+  static func readyToast(version: String, restart: @escaping Action) -> Toast {
+    Toast(id: readyToastID, title: "Update ready", text: "Restart to get version \(version).", icon: "sparkles",
+          showsDismissButton: true, action: Toast.Action(title: "Restart", perform: restart))
   }
 
   static func failed(tryAgain: @escaping Action, cancel: @escaping Action) -> ConfirmationRequest {

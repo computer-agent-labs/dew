@@ -46,8 +46,8 @@ extension AppState {
     rightPanel.showing = true
   }
 
-  /// Check for updates: Dew's own modals ("You’re up to date!", the download, "An update is ready!" with Restart),
-  /// not Sparkle's window (`AppUpdater`).
+  /// Check for updates: answered in the Update ready card, brought into sight (Checking…, Downloading…, Update ready,
+  /// You're up to date, Couldn't check), not Sparkle's window (`AppUpdater`, `ReadyUpdateFlow`, `UpdateCardReveal`).
   func checkForUpdates() {
     guard let updater else {
       showToast(ToastRequest(title: "Updates are off", subtitle: "This build doesn't update itself.", icon: "arrow.down.circle"))
