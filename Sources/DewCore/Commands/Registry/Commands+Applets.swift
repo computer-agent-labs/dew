@@ -15,19 +15,19 @@ extension Commands {
 
       CommandDefinition(.unpinApplet, row: { env in
         CommandRow(title: "Unpin applet", subtitle: "Keep it as a page of this workspace", icon: .symbol("square.grid.3x2"),
-                   disabled: !(env.context.primaryTabID.map(env.context.isApplet) ?? false), category: .pages,
-                   keywords: "applet app dock unpin remove", priority: .low)
+                   disabled: !env.context.editsApplets || !(env.context.primaryTabID.map(env.context.isApplet) ?? false),
+                   category: .pages, keywords: "applet app dock unpin remove", priority: .low)
       }) { inv in
-        guard let tabID = inv.tabID(.primaryTab), inv.context.isApplet(tabID) else { return }
+        guard inv.context.editsApplets, let tabID = inv.tabID(.primaryTab), inv.context.isApplet(tabID) else { return }
         inv.context.unpinApplet(tabID)
       },
 
       CommandDefinition(.addApplet, row: { env in
         CommandRow(title: "Add applet…", subtitle: "Pin a web app above your pages", icon: .symbol("square.grid.3x2"),
-                   disabled: !env.context.showsApplets || env.context.appletPlacesLeft == 0, category: .pages,
+                   disabled: !env.context.editsApplets || env.context.appletPlacesLeft == 0, category: .pages,
                    keywords: "applet app dock pin web apps", priority: .low)
       }) { inv in
-        guard inv.context.showsApplets, inv.context.appletPlacesLeft > 0 else { return }
+        guard inv.context.editsApplets, inv.context.appletPlacesLeft > 0 else { return }
         inv.modals.present(.appletPicker)
       },
     ]

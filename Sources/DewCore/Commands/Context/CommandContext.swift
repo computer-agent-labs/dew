@@ -147,8 +147,9 @@ public protocol CommandContext: AnyObject {
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
 
   // MARK: - Applets (pages pinned above every shared-profile workspace's pages)
-  /// The current workspace shows applets (any but a private one; its own set when it has its own profile).
-  var showsApplets: Bool { get }
+  /// The current workspace's applets can be added and unpinned (any workspace but a private one, which only opens the
+  /// shared set's; its own set when it has its own profile).
+  var editsApplets: Bool { get }
   /// Free places in the current workspace's set.
   var appletPlacesLeft: Int { get }
   /// The current workspace's applets' URLs, in order.
@@ -273,7 +274,7 @@ public enum BackendAction: String, Sendable {
 
 public extension CommandContext {
   var shelfLibrary: BrowserLibrary? { nil }
-  var showsApplets: Bool { false }
+  var editsApplets: Bool { false }
   var appletPlacesLeft: Int { 0 }
   var appletURLs: [URL] { [] }
   var appletIDs: [UUID] { [] }

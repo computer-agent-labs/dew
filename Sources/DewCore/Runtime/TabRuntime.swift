@@ -213,6 +213,12 @@ public final class TabRuntime {
     tab.isPrivatePage || browsers[tab.id]?.profile.isIncognito == true
   }
 
+  /// Dew Agent is off on `tab` (2026-10-12): a private page, or a shared applet while a private workspace is current
+  /// (it shows the shared set there, 2026-10-15; the applet itself isn't private).
+  public func dewAgentIsOff(on tab: BrowserTab) -> Bool {
+    isPrivate(tab) || (tab.isApplet && library.currentWorkspace?.isPrivate == true)
+  }
+
   /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
   /// private workspace gives each page an off-the-record context of its own).
   public func expectedProfile(for tab: BrowserTab) -> ProfileKind {
@@ -353,7 +359,8 @@ public final class TabRuntime {
     popup.close(force: false)
   }
 
-  /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab.
+  /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab (an applet's goes where its links
+  /// do, `destination(forPagesOf:)`, signed in; sent to the side, that workspace is switched to).
   @discardableResult
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
     let id = registeredID(of: popup)
@@ -362,9 +369,15 @@ public final class TabRuntime {
     let source = findTab(sourceID)
     source?.liveState.popupBrowserID = nil
     let url = popup.state.url ?? URL(string: "about:blank")!
-    guard let tab = actions.createTab(in: source?.workspace, url: url, switchToTab: true, displayInSideView: inSide,
-                                      parent: inSide ? nil : parent, title: popup.state.title) else { return nil }
-    attach(popup, to: tab)
+    // Another workspace is switched to only once the page has the popup's browser (`openChildTab`).
+    guard let workspace = destination(forPagesOf: source),
+          let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace, displayInSideView: inSide,
+                                      parent: inSide ? nil : parent, title: popup.state.title) else {
+      popup.close(force: true)
+      return nil
+    }
+    adopt(popup, for: tab)
+    if inSide { didOpenPage(tab, from: source, foreground: true) }
     return tab
   }
 
@@ -738,6 +751,27 @@ public final class TabRuntime {
     }
   }
 
+  /// Where the pages `source` opens go: an applet's to `BrowserActions.workspace(forLinksOf:)` (its profile's, never a
+  /// private one: signed in, as an installed web app's links open in a normal window); else its own workspace, else the
+  /// current one. Nil: nowhere (an applet whose set no workspace takes).
+  private func destination(forPagesOf source: BrowserTab?) -> Workspace? {
+    if let source, source.isApplet { return actions.workspace(forLinksOf: source) }
+    return source?.workspace ?? library.currentWorkspace
+  }
+
+  /// A new page landed in another workspace than the current one (an applet's from a private workspace, a mini-window
+  /// page's of its own workspace): switched to there when `foreground` (once it has its browser: `openChildTab`); an
+  /// applet's opened in the background is said in a toast.
+  private func didOpenPage(_ tab: BrowserTab, from source: BrowserTab?, foreground: Bool) {
+    guard let workspace = tab.workspace, workspace !== library.currentWorkspace else { return }
+    if foreground {
+      actions.goToTab(tab, userInitiated: false)
+    } else if source?.isApplet == true {
+      actions.fx.present(toast: .init(title: "Opened in \(workspace.titleWithIcon())", icon: "arrow.up.right.square", primary: true,
+                                      showsUndo: false))
+    }
+  }
+
   fileprivate func didOpenChild(_ browser: any BrowserHandle, child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
     lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
@@ -756,9 +790,12 @@ public final class TabRuntime {
     case .newWindow:
       // ⇧-click: new tab in the other pane, switched to, no parent.
       let inSide = !(source?.displayInSideView ?? false)
-      if let tab = actions.createTab(in: source?.workspace, url: url, switchToTab: true, displayInSideView: inSide) {
-        attach(child, to: tab)
+      guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return }
+      // Another workspace is switched to only once the page has Chrome's child (`openChildTab`).
+      if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace, displayInSideView: inSide) {
+        adopt(child, for: tab)
         tab.liveState.opener = source
+        didOpenPage(tab, from: source, foreground: true)
       }
     case .newBackgroundTab, .newForegroundTab, .offTheRecord, .other, .currentTab, .saveToDisk:
       if let source, source.liveState.miniWindowID != nil, disposition == .newForegroundTab || disposition == .newBackgroundTab,
@@ -768,15 +805,30 @@ public final class TabRuntime {
   }
 
   private func openChildTab(_ child: any BrowserHandle, from source: BrowserTab?, url: URL, foreground: Bool) {
-    let workspace = source?.workspace ?? library.currentWorkspace
-    // An applet's links open as pages of the current workspace, not as its subpages (it belongs to no workspace).
+    guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return }
+    // An applet's links open as top-level pages (`destination(forPagesOf:)`), not as its subpages (it belongs to no
+    // workspace).
     let parent = source?.isApplet == true ? nil : source
-    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground, displayInSideView: parent?.displayInSideView ?? false,
-                                   parent: parent) {
-      attach(child, to: tab)
+    // Another workspace is switched to only once the page has Chrome's child: a switch shows its page at once, which
+    // would give it a browser of its own first.
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && workspace === library.currentWorkspace,
+                                   displayInSideView: parent?.displayInSideView ?? false, parent: parent) {
+      adopt(child, for: tab)
       tab.liveState.opener = source
       if foreground { actions.goToTab(tab, userInitiated: false) }
+      didOpenPage(tab, from: source, foreground: foreground)
     }
+  }
+
+  /// Gives the new page `tab` Chrome's `child`, unless `tab` is private and `child` isn't off the record (a tab an
+  /// extension of a kept profile created while a private workspace is current). The child closes and the page loads
+  /// its URL in its own off-the-record context when shown, so a private page never runs in a kept profile.
+  private func adopt(_ child: any BrowserHandle, for tab: BrowserTab) {
+    guard !tab.isPrivatePage || child.profile.isIncognito else {
+      child.close(force: true)
+      return
+    }
+    attach(child, to: tab)
   }
 
   /// A ⌘-click / target=_blank in a popped-out page: the host asks "Open subpage?" in the
@@ -796,8 +848,9 @@ public final class TabRuntime {
       let url = pending?.state.url ?? child.state.url ?? requestedURL ?? URL(string: "about:blank")!
       if let pending {
         self.openChildTab(pending, from: source, url: url, foreground: true)
-      } else if let tab = self.actions.createTab(in: source.workspace ?? self.library.currentWorkspace, url: url, switchToTab: true,
-                                                 displayInSideView: source.displayInSideView, parent: source.isApplet ? nil : source) {
+      } else if let workspace = self.destination(forPagesOf: source),
+                let tab = self.actions.createTab(in: workspace, url: url, switchToTab: true, displayInSideView: source.displayInSideView,
+                                                 parent: source.isApplet ? nil : source) {
         self.actions.goToTab(tab, userInitiated: false)
       }
     }
@@ -889,7 +942,8 @@ public final class TabRuntime {
     // A tab Chrome created in a separate-cookies workspace's profile (its extensions) belongs to that workspace; one
     // created in a private page's context (an extension acting on it) to that page's workspace. Never to a normal
     // workspace (it would be saved and synced): with that page gone, to the workspace it was closed from, else to a
-    // private workspace, a new one if there is none.
+    // private workspace, a new one if there is none. One in a kept profile that lands in a private workspace (the
+    // shared profile's extensions, a shared applet's, while it's current) loads its URL off the record there (`adopt`).
     var workspace = library.currentWorkspace
     switch browser.profile {
     case .isolated(let id):
@@ -907,7 +961,7 @@ public final class TabRuntime {
       break
     }
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: disposition != .newBackgroundTab) {
-      attach(browser, to: tab)
+      adopt(browser, for: tab)
     }
   }
 

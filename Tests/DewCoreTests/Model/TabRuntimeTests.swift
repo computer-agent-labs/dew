@@ -677,6 +677,50 @@ final class TabRuntimeTests: XCTestCase {
     _ = (adopted, keep)
   }
 
+  func testAShiftClickOrASidePopupFromAMiniWindowOfAnotherWorkspaceIsShownThere() async throws {
+    let other = Workspace(title: "A")
+    library.addToWorkspaces(other)
+    let page = actions.createTab(in: other, url: URL(string: "https://a.com")!)!
+    runtime.ensureBrowser(for: page)
+    page.liveState.miniWindowID = UUID()
+    XCTAssertTrue(library.currentWorkspace === ws)
+    let handle = try XCTUnwrap(runtime.browser(for: page) as? MockBrowserHandle)
+    // ⇧-click: the other pane of its workspace, switched to.
+    handle.simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newWindow)
+    try await Task.sleep(for: .milliseconds(20))
+    let side = try XCTUnwrap(other.tabs.first { $0.url?.host() == "b.com" })
+    XCTAssertTrue(side.displayInSideView)
+    XCTAssertTrue(other.secondaryTab === side)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertTrue(runtime.browser(for: side)?.id == engine.browsers.values.first { $0.state.url?.host() == "b.com" }?.id)
+    // Its popup sent to the side: the same.
+    actions.goToWorkspace(ws)
+    handle.simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newPopup)
+    try await Task.sleep(for: .milliseconds(20))
+    let popup = try XCTUnwrap(runtime.popupHandle(for: page))
+    let adopted = try XCTUnwrap(runtime.adoptPopup(popup, inSide: true, asChildOf: nil))
+    XCTAssertTrue(adopted.workspace === other)
+    XCTAssertTrue(other.secondaryTab === adopted)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertTrue(runtime.browser(for: adopted) === popup)
+  }
+
+  func testChromeCreatedTabInTheSharedProfileIsOffTheRecordInAPrivateWorkspace() throws {
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: true)
+    let before = Set(engine.browsers.keys)
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .shared)
+    let page = try XCTUnwrap(priv.tabs.first { $0.url?.host() == "ext.example" })
+    XCTAssertTrue(page.isPrivatePage)
+    XCTAssertNil(runtime.browser(for: page), "the shared profile's browser isn't kept by a private page")
+    XCTAssertEqual(Set(engine.browsers.keys), before, "it's closed")
+    XCTAssertEqual(runtime.ensureBrowser(for: page)?.profile, .incognito(id: page.id.uuidString))
+    // In a normal workspace it's kept, as before.
+    actions.goToWorkspace(ws)
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext2.example")!, profile: .shared)
+    let normal = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "ext2.example" })
+    XCTAssertEqual(runtime.browser(for: normal)?.profile, .shared)
+  }
+
   func testChromeCreatedTabInAPrivatePagesContextJoinsThatPagesWorkspace() {
     let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: false)
     let page = actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false)!

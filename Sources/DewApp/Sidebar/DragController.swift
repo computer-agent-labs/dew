@@ -305,9 +305,10 @@ final class DragController {
     }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
     // Only into the set the tiles show (the current workspace's): a page of a workspace with another set would be pinned
-    // where it can't be seen.
+    // where it can't be seen. Never from a private workspace, which shows
+    // the shared set only to open.
     if let f = frames.applets, f.contains(point), let tab = app.sidebar.tabDrag?.draggingTab, app.actions.canPinAsApplet(tab),
-       tab.workspace?.appletScope == app.currentWorkspace?.appletScope {
+       let scope = app.currentWorkspace?.editableAppletScope, tab.workspace?.editableAppletScope == scope {
       return .applets
     }
     // Any tile but the dragged page's own workspace.

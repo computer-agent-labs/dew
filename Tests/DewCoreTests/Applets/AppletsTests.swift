@@ -394,17 +394,50 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertTrue(effects.activated.last === applet)
   }
 
-  func testAPrivateWorkspaceShowsNoApplets() {
+  func testAPrivateWorkspaceShowsTheSharedSetOnlyToOpen() {
+    let incognito = Fixture.workspace("Private", in: library)
+    incognito.isPrivate = true
+    XCTAssertFalse(actions.showsApplets(in: incognito), "no applet: its place stays empty (nothing is added there)")
     let applet = actions.addApplet(url: URL(string: "https://linear.app")!)!
     XCTAssertTrue(library.activeApplet === applet)
     actions.editWorkspace(ws, isPrivate: true)
-    XCTAssertNil(library.activeApplet, "turning Incognito on gives the main pane back to the page")
-    XCTAssertTrue(library.applets(for: ws).isEmpty)
+    XCTAssertTrue(library.activeApplet === applet, "turning Incognito on keeps the shared applet open")
+    XCTAssertEqual(library.applets(for: ws), [applet])
+    XCTAssertTrue(actions.showsApplets(in: ws))
+    XCTAssertFalse(actions.editsApplets(in: ws))
+    XCTAssertEqual(actions.appletPlacesLeft, 0)
     XCTAssertNil(actions.addApplet(url: URL(string: "https://x.com")!))
     XCTAssertFalse(actions.canPinAsApplet(tab("a")))
+    XCTAssertFalse(actions.canUnpinApplet(applet, into: ws))
+    actions.unpinApplet(applet)
+    XCTAssertTrue(applet.isApplet, "never unpinned into a private workspace")
+    actions.leaveApplet()
     actions.goToApplet(applet)
-    XCTAssertTrue(library.currentWorkspace === other, "opened from the private workspace, it goes to a shared-profile one")
+    XCTAssertTrue(library.currentWorkspace === ws, "opened in the private workspace")
     XCTAssertTrue(library.activeApplet === applet)
+  }
+
+  func testASharedAppletOpenedFromAnotherSetsWorkspaceSkipsPrivateOnes() {
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+    let incognito = Fixture.workspace("Private", in: library)
+    incognito.isPrivate = true
+    let separate = Fixture.workspace("Separate", in: library)
+    separate.separateCookies = true
+    ws.liveState.lastAccessed = Date().addingTimeInterval(-600)
+    other.liveState.lastAccessed = Date().addingTimeInterval(-1200)
+    incognito.liveState.lastAccessed = Date()
+    actions.goToWorkspace(separate)
+    actions.goToApplet(applet)
+    XCTAssertTrue(library.currentWorkspace === ws, "a notification click goes to a workspace that isn't private")
+    XCTAssertTrue(library.activeApplet === applet)
+  }
+
+  func testAnAppletPinnedElsewhereUnpinsBackThereFromAPrivateWorkspace() {
+    let a = tab("a", in: other)
+    XCTAssertTrue(actions.pinAsApplet(a))
+    actions.editWorkspace(ws, isPrivate: true)
+    actions.unpinApplet(a, otherwise: ws)
+    XCTAssertTrue(a.workspace === other, "back where it was, not into the private workspace")
   }
 
   func testLibraryFindsAppletsById() {
@@ -696,11 +729,21 @@ final class AppletSetsPersistenceTests: XCTestCase {
 
 @MainActor
 final class AppletRuntimeTests: XCTestCase {
+  private final class Host: TabRuntimeHost {
+    var subpageAsks: [@MainActor (Bool) -> Void] = []
+    func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
+      subpageAsks.append(decide)
+      return true
+    }
+  }
+
   var engine: MockBrowserEngine!
   var library: BrowserLibrary!
   var ws: Workspace!
   var actions: BrowserActions!
   var runtime: TabRuntime!
+  private var host: Host!
+  var effects: RecordingEffects!
   var db: AppDatabase!
 
   override func setUp() async throws {
@@ -709,10 +752,13 @@ final class AppletRuntimeTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
+    effects = RecordingEffects()
     actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-rt-\(UUID())")!),
-                             effects: RecordingEffects())
+                             effects: effects)
     db = try AppDatabase.inMemory()
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
+    host = Host()
+    runtime.host = host
   }
 
   func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
@@ -753,6 +799,169 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === page)
     XCTAssertNil(library.activeApplet, "the new page is shown")
     XCTAssertTrue(applet.children.isEmpty)
+  }
+
+  func testDewAgentIsOffOnASharedAppletWhileAPrivateWorkspaceIsCurrent() {
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    XCTAssertFalse(runtime.dewAgentIsOff(on: applet))
+    actions.editWorkspace(ws, isPrivate: true)
+    XCTAssertTrue(runtime.dewAgentIsOff(on: applet), "shown in a private workspace")
+    XCTAssertFalse(runtime.isPrivate(applet), "the applet itself isn't private")
+    let page = actions.createTab(in: ws, url: URL(string: "https://p.com")!)!
+    XCTAssertTrue(runtime.dewAgentIsOff(on: page))
+    actions.editWorkspace(ws, isPrivate: false)
+    XCTAssertFalse(runtime.dewAgentIsOff(on: applet))
+  }
+
+  /// A shared applet open in a private workspace: its links follow the normal browser standard (2026-10-15).
+  private func appletInAPrivateWorkspace() -> (BrowserTab, Workspace) {
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    let priv = actions.createPrivateWorkspace()
+    _ = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)   // kept when left
+    actions.goToApplet(applet)
+    XCTAssertTrue(library.currentWorkspace === priv)
+    XCTAssertTrue(library.activeApplet === applet)
+    return (applet, priv)
+  }
+
+  private func settle() async {
+    await Task.yield(); try? await Task.sleep(for: .milliseconds(10))
+  }
+
+  func testAnAppletsLinksInAPrivateWorkspaceOpenSignedInInANormalWorkspace() async throws {
+    let (applet, priv) = appletInAPrivateWorkspace()
+    // A link (target=_blank): a page of the normal workspace keeping Chrome's child (the applet's profile, its opener),
+    // shown there, as a web app's link brings its browser window forward.
+    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await settle()
+    XCTAssertEqual(priv.tabs.count, 1, "not a private page")
+    let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "b.com" })
+    XCTAssertFalse(page.isPrivatePage)
+    XCTAssertEqual(runtime.browser(for: page)?.profile, .shared, "signed in, in the applet's profile")
+    XCTAssertTrue(page.liveState.opener === applet)
+    XCTAssertNil(page.parent)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertTrue(ws.primaryTab === page)
+
+    // ⌘-click (in the background): there too, said in a toast; the private workspace stays current.
+    actions.goToWorkspace(priv)
+    actions.goToApplet(applet)
+    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    await settle()
+    let background = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "c.com" })
+    XCTAssertEqual(runtime.browser(for: background)?.profile, .shared)
+    XCTAssertTrue(library.currentWorkspace === priv)
+    XCTAssertTrue(effects.toasts.last?.title.hasPrefix("Opened in") == true)
+    XCTAssertEqual(priv.tabs.count, 1)
+
+    // A sign-in popup stays the applet's; sent to the side, it goes to the normal workspace's side with its browser.
+    mock(applet).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup)
+    await settle()
+    XCTAssertEqual(priv.tabs.count, 1)
+    let popup = try XCTUnwrap(runtime.popupHandle(for: applet))
+    XCTAssertEqual(popup.profile, .shared)
+    let side = try XCTUnwrap(runtime.adoptPopup(popup, inSide: true, asChildOf: nil))
+    XCTAssertTrue(side.workspace === ws)
+    XCTAssertTrue(side.displayInSideView)
+    XCTAssertTrue(runtime.browser(for: side) === popup, "the popup's own browser: its sign-in kept")
+    XCTAssertTrue(library.currentWorkspace === ws)
+  }
+
+  /// As the app: a workspace switch shows its pages at once (`AppEffects.didSwitchWorkspace` refreshes the panes now).
+  @MainActor private final class ShowingEffects: ActionEffects {
+    weak var runtime: TabRuntime?
+    func didSwitchWorkspace(from: Workspace?, to: Workspace) {
+      for tab in [to.primaryTab, to.secondaryTab].compactMap({ $0 }) { _ = runtime?.ensureBrowser(for: tab) }
+    }
+  }
+
+  func testAnAppletsPageSwitchedToInAnotherWorkspaceGetsNoSecondBrowser() async throws {
+    let showing = ShowingEffects()
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-rt-\(UUID())")!),
+                                 effects: showing)
+    let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
+    showing.runtime = runtime
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    let priv = actions.createPrivateWorkspace()
+    _ = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)
+    func fromPrivate() -> MockBrowserHandle {
+      actions.goToWorkspace(priv)
+      actions.goToApplet(applet)
+      return runtime.browser(for: applet) as! MockBrowserHandle
+    }
+    /// The browsers made since `before` (closed ones are forgotten by the engine).
+    func made(since before: Set<BrowserID>) -> Set<BrowserID> { Set(engine.browsers.keys).subtracting(before) }
+
+    var handle = fromPrivate()
+    var before = Set(engine.browsers.keys)
+    handle.simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await settle()
+    let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "b.com" })
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertEqual(made(since: before).count, 1, "Chrome's child only")
+    XCTAssertEqual(made(since: before), Set([runtime.browser(for: page)?.id].compactMap { $0 }))
+
+    // ⇧-click: the normal workspace's side.
+    handle = fromPrivate()
+    before = Set(engine.browsers.keys)
+    handle.simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newWindow)
+    await settle()
+    let side = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "c.com" })
+    XCTAssertTrue(side.displayInSideView)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertEqual(made(since: before), Set([runtime.browser(for: side)?.id].compactMap { $0 }), "Chrome's child only")
+
+    // A popup sent to the side: no browser made but the popup's.
+    handle = fromPrivate()
+    handle.simulateWindowOpen(url: URL(string: "https://d.com")!, disposition: .newPopup)
+    await settle()
+    let popup = try XCTUnwrap(runtime.popupHandle(for: applet))
+    before = Set(engine.browsers.keys)
+    let adopted = try XCTUnwrap(runtime.adoptPopup(popup, inSide: true, asChildOf: nil))
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertTrue(made(since: before).isEmpty)
+    XCTAssertTrue(runtime.browser(for: adopted) === popup)
+  }
+
+  func testAnAppletsLinkFromAPrivateWorkspaceWithNoNormalOneOpensInANewWorkspace() async throws {
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    actions.editWorkspace(ws, isPrivate: true)
+    XCTAssertTrue(library.activeApplet === applet)
+    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await settle()
+    XCTAssertTrue(ws.tabs.isEmpty)
+    let page = try XCTUnwrap(library.workspaces.flatMap(\.tabs).first { $0.url?.host() == "b.com" })
+    let workspace = try XCTUnwrap(page.workspace)
+    XCTAssertFalse(workspace.isPrivate)
+    XCTAssertEqual(workspace.appletScope, .shared)
+    XCTAssertEqual(runtime.browser(for: page)?.profile, .shared)
+    XCTAssertTrue(library.currentWorkspace === workspace)
+  }
+
+  func testAnAppletsLinkFromItsMiniWindowInAPrivateWorkspaceAsksFirstThenOpensSignedIn() async throws {
+    let (applet, priv) = appletInAPrivateWorkspace()
+    applet.liveState.miniWindowID = UUID()
+    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newBackgroundTab)
+    await settle()
+    XCTAssertEqual(host.subpageAsks.count, 1, "Open subpage?")
+    XCTAssertTrue(ws.tabs.isEmpty && priv.tabs.count == 1, "nothing before the answer")
+    applet.liveState.miniWindowID = nil   // the host returns the mini-window before answering yes
+    host.subpageAsks[0](true)
+    let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "b.com" })
+    XCTAssertEqual(runtime.browser(for: page)?.profile, .shared, "Chrome's child, signed in")
+    XCTAssertTrue(library.currentWorkspace === ws, "switched to")
+    XCTAssertEqual(priv.tabs.count, 1)
+    // No: nothing opens.
+    actions.goToWorkspace(priv)
+    applet.liveState.miniWindowID = UUID()
+    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newForegroundTab)
+    await settle()
+    host.subpageAsks[1](false)
+    XCTAssertFalse(library.workspaces.flatMap(\.tabs).contains { $0.url?.host() == "c.com" })
   }
 
   func testSuspensionKeepsApplets() {

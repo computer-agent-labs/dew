@@ -11,9 +11,11 @@ import SwiftUI
 /// `AppletGrid.places`): otherwise pages are pinned by dragging or from the page menu (2026-09-30). One applet spans
 /// two columns, the "+" stays at the row's end (2026-10-14). While a page that can be pinned is dragged, the whole set
 /// is its drop area, outlined as Main's and Side's are; the "+" keeps its place empty, so nothing moves. Shown in every
-/// workspace but private ones (`BrowserActions.showsApplets(in:)`): the shared set, or the workspace's own when it has
-/// its own profile (2026-09-30). Dragged narrower than the narrowest sidebar, the columns that no longer fit hide and
-/// the rest grow to fill the row (`AppletGrid.shownColumns`).
+/// workspace (`BrowserActions.showsApplets(in:)`): the shared set, or the workspace's own when it has its own profile
+/// (2026-09-30). A private workspace shows the shared set only to open (2026-10-15): no "+" (its place stays empty, so
+/// the tiles sit where they do elsewhere), no Unpin, and nothing when the set is empty. Dragged narrower than the
+/// narrowest sidebar, the columns that no longer fit hide and the rest grow to fill the row
+/// (`AppletGrid.shownColumns`).
 struct AppletsSectionView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -27,9 +29,10 @@ struct AppletsSectionView: View {
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
     let applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
     let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
-    // A page being dragged that this set can take.
+    // A page being dragged that this set can take (none in a private workspace: it only opens the shared set).
     let dragging = app.sidebar.tabDrag.map { session in
-      session.draggingTab.workspace?.appletScope == workspace.appletScope && app.actions.canPinAsApplet(session.draggingTab)
+      workspace.editableAppletScope.map { session.draggingTab.workspace?.editableAppletScope == $0 } == true
+        && app.actions.canPinAsApplet(session.draggingTab)
     } ?? false
     Group {
       if applets.isEmpty {
@@ -41,9 +44,10 @@ struct AppletsSectionView: View {
         // Rows of three; four places share a row of four while they fit (`AppletGrid`, 2026-10-01).
         let room = applets.count < BrowserLibrary.maxApplets
         // The place after the applets while their last row has room (`AppletGrid.places`): the "+", empty while anything
-        // is dragged in the sidebar (a page, one that can't be pinned too, a tile or a workspace).
+        // is dragged in the sidebar (a page, one that can't be pinned too, a tile or a workspace) and in a private
+        // workspace.
         let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
-        let showPlus = places > applets.count && !app.sidebar.isDragging
+        let showPlus = places > applets.count && !app.sidebar.isDragging && app.actions.editsApplets(in: workspace)
         // ⌥-hold badges number the current workspace's set.
         let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
         let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
@@ -173,7 +177,10 @@ private struct AppletTile: View {
     .dewPointerStyle(active ? nil : .link)
     .help(tab.titleForTabRow)
     .contextMenu {
-      Button { app.actions.unpinApplet(tab, otherwise: workspace) } label: { Label("Unpin", systemImage: "pin.slash") }
+      // Not from a private workspace (`BrowserActions.editsApplets(in:)`).
+      if app.actions.editsApplets(in: workspace) {
+        Button { app.actions.unpinApplet(tab, otherwise: workspace) } label: { Label("Unpin", systemImage: "pin.slash") }
+      }
       Button { app.runtime.reload(tab) } label: { Label("Reload", systemImage: "arrow.clockwise") }
         .disabled(!tab.liveState.hasBrowser)
       Button { app.effects.unload(tab) } label: { Label("Free (unload)", systemImage: "bolt.fill") }

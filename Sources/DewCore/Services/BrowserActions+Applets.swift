@@ -5,20 +5,27 @@ import Foundation
 /// for every workspace of its set (like a desktop app): opening it shows it in the main pane of the current workspace,
 /// whose own page waits underneath until the user goes to a page or another workspace.
 extension BrowserActions {
-  /// Every workspace shows applets but a private one (nothing it opens is kept).
+  /// Every workspace shows applets; a private one only while the shared set has some, as nothing is added there
+  /// (without any, that space stays empty).
   public func showsApplets(in workspace: Workspace?) -> Bool {
-    workspace?.appletScope != nil
+    guard let workspace else { return false }
+    return editsApplets(in: workspace) || !library.applets(in: workspace.appletScope).isEmpty
+  }
+
+  /// Applets are pinned, added and unpinned in every workspace but a private one, which only opens the shared set's.
+  public func editsApplets(in workspace: Workspace?) -> Bool {
+    workspace?.editableAppletScope != nil
   }
 
   public func appletPlacesLeft(in workspace: Workspace?) -> Int {
-    guard let scope = workspace?.appletScope else { return 0 }
+    guard let scope = workspace?.editableAppletScope else { return 0 }
     return BrowserLibrary.maxApplets - library.applets(in: scope).count
   }
 
   /// In the current workspace's set.
   public var appletPlacesLeft: Int { appletPlacesLeft(in: library.currentWorkspace) }
 
-  /// A real page of a workspace that shows applets, while its set has room (not one in a mini-window).
+  /// A real page of a workspace that edits applets, while its set has room (not one in a mini-window).
   public func canPinAsApplet(_ tab: BrowserTab) -> Bool {
     guard let workspace = tab.workspace, appletPlacesLeft(in: workspace) > 0 else { return false }
     return tab.url != nil && !tab.isNewPage && !tab.liveState.pendingDeletion
@@ -26,15 +33,32 @@ extension BrowserActions {
   }
 
   /// A workspace that shows `scope`'s set: the current one if it does, else the set's own workspace, else the most
-  /// recently used workspace on the shared profile.
+  /// recently used workspace on the shared profile (a private one only when there's no other: a notification click
+  /// shouldn't land in one).
   func workspace(showing scope: AppletScope) -> Workspace? {
     if library.currentWorkspace?.appletScope == scope { return library.currentWorkspace }
     let live = library.workspaces.filter { $0.archivedTimestamp == nil && $0.appletScope == scope }
     if case .workspace(let id) = scope { return live.first { $0.id == id } }
-    return live.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
+    let candidates = live.contains { !$0.isPrivate } ? live.filter { !$0.isPrivate } : live
+    return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
   }
 
-  /// Applets whose set no workspace shows (its workspace archived, deleted, made private or back on the shared profile)
+  /// Where the pages an applet opens go (its links, its popups sent to the side or popped out): the current workspace when
+  /// it shows the applet's set and isn't private, else the most recently used one that does, else (the shared set) Quick.
+  /// From a private workspace they follow the usual browser behaviour: they stay in the applet's
+  /// profile, signed in, with `window.opener`, as an installed web app's links open in a normal window — never as private
+  /// pages. Nil for an applet whose own set's workspace is gone.
+  public func workspace(forLinksOf applet: BrowserTab) -> Workspace? {
+    guard applet.isApplet, let scope = applet.appletScope else { return nil }
+    if let current = library.currentWorkspace, current.editableAppletScope == scope { return current }
+    let live = library.workspaces.filter { $0.archivedTimestamp == nil && !$0.isSpecial && $0.editableAppletScope == scope }
+    if let recent = live.max(by: { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }) {
+      return recent
+    }
+    return scope == .shared ? ensureQuick() : nil
+  }
+
+  /// Applets whose set no workspace shows (its own workspace archived, deleted, made private or back on the shared profile)
   /// stop running: they're exempt from suspension, and nothing could show them.
   public func unloadUnshownApplets() {
     for (scope, tabs) in library.appletSets where workspace(showing: scope) == nil {
@@ -50,7 +74,7 @@ extension BrowserActions {
   /// list. Where it was is remembered (`appletOrigin`) for unpinning.
   @discardableResult
   public func pinAsApplet(_ tab: BrowserTab, at index: Int? = nil) -> Bool {
-    guard canPinAsApplet(tab), let workspace = tab.workspace, let scope = workspace.appletScope,
+    guard canPinAsApplet(tab), let workspace = tab.workspace, let scope = workspace.editableAppletScope,
           let position = workspace.tabs.firstIndex(of: tab) else { return false }
     let isCurrent = workspace === library.currentWorkspace
     let wasShown = isCurrent && library.activeApplet == nil && !tab.displayInSideView && workspace.primaryTab === tab
@@ -96,11 +120,12 @@ extension BrowserActions {
   /// Otherwise a pinned page goes back where it was as a top-level page (its workspace, after the page it followed: a
   /// subpage after the subpage it followed, else where its family was), while that workspace still exists with the same
   /// set; otherwise, and for an applet that was never a page, it goes to the bottom of `fallback` (default: the current
-  /// workspace). It keeps its live page; an applet on screen stays on screen when it lands in the current workspace.
+  /// workspace). Never into a private workspace (`editableAppletScope`). It keeps its live page; an applet on screen
+  /// stays on screen when it lands in the current workspace.
   public func unpinApplet(_ tab: BrowserTab, otherwise fallback: Workspace? = nil) {
     guard tab.isApplet, let scope = tab.appletScope else { return }
     func eligible(_ ws: Workspace?) -> Workspace? {
-      guard let ws, ws.appletScope == scope, library.workspaces.contains(ws), ws.archivedTimestamp == nil else { return nil }
+      guard let ws, ws.editableAppletScope == scope, library.workspaces.contains(ws), ws.archivedTimestamp == nil else { return nil }
       return ws
     }
     let origin = tab.appletOrigin
@@ -162,11 +187,12 @@ extension BrowserActions {
     unpinApplet(tab, otherwise: workspace)
   }
 
-  /// `workspace` can take the applet as a page: it shows its set, the user can edit it (a shared workspace's member may
-  /// not), and it's in the library, not archived (what `unpinApplet` itself requires of a destination).
+  /// `workspace` can take the applet as a page: it edits its set (not a private one), the user can edit it (a shared
+  /// workspace's member may not), and it's in the library, not archived (what `unpinApplet` itself requires of a
+  /// destination).
   public func canUnpinApplet(_ tab: BrowserTab, into workspace: Workspace) -> Bool {
     guard tab.isApplet, let scope = tab.appletScope else { return false }
-    return workspace.appletScope == scope && workspace.archivedTimestamp == nil && library.workspaces.contains(workspace)
+    return workspace.editableAppletScope == scope && workspace.archivedTimestamp == nil && library.workspaces.contains(workspace)
   }
 
   /// The page a pinned subpage goes back under: its parent, or the parent's parent if the parent has become a subpage
@@ -206,7 +232,7 @@ extension BrowserActions {
   /// A new applet at `url` in the current workspace's set, opened at once unless `open` is false.
   @discardableResult
   public func addApplet(url: URL, title: String? = nil, open: Bool = true) -> BrowserTab? {
-    guard let scope = library.currentWorkspace?.appletScope, appletPlacesLeft > 0 else { return nil }
+    guard let scope = library.currentWorkspace?.editableAppletScope, appletPlacesLeft > 0 else { return nil }
     let tab = BrowserTab(url: url, title: title)
     library.insertApplet(tab, in: scope)
     if open { goToApplet(tab) }

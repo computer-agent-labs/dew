@@ -2,7 +2,7 @@ import Foundation
 
 /// Which set of applets a workspace shows (2026-09-30): the workspaces on the shared profile share one set; a
 /// workspace with its own profile (Separate Profiles) has a set of its own, signed in with that profile's cookies. A
-/// private workspace has none (nothing it opens is kept).
+/// private workspace shows the shared set, only to open (2026-10-15; `Workspace.editableAppletScope`).
 public enum AppletScope: Hashable, Sendable {
   case shared
   /// The applets of the workspace with this id, in its own profile.
@@ -52,9 +52,15 @@ public struct AppletOrigin: Hashable, Sendable {
 }
 
 extension Workspace {
-  /// The applets this workspace shows: the shared set, its own (Separate Profiles), or none (private).
-  public var appletScope: AppletScope? {
-    if isPrivate { return nil }
-    return separateCookies ? .workspace(id) : .shared
+  /// The applets this workspace shows: its own (Separate Profiles), else the shared set. A private workspace shows the
+  /// shared set too.
+  public var appletScope: AppletScope {
+    !isPrivate && separateCookies ? .workspace(id) : .shared
+  }
+
+  /// The set this workspace's pages are pinned into, its applets added to and unpinned into: none for a private one
+  /// (nothing it opens is kept; an applet unpinned there would take the shared profile's page into it).
+  public var editableAppletScope: AppletScope? {
+    isPrivate ? nil : appletScope
   }
 }

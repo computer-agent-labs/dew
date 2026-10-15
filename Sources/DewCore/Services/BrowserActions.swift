@@ -885,7 +885,7 @@ public final class BrowserActions {
     if let ownProfile { ws.separateCookies = !ws.isPrivate && ownProfile }
     if userInitiated { ws.closesWhenEmpty = false }
     if ws.persistentProfile != profileBefore {
-      // The workspace shows another set of applets (or none): an open one gives the main pane back to its page.
+      // The workspace shows another set of applets: an open one gives the main pane back to its page.
       if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
       fx.workspaceProfileDidChange(ws)
       unloadUnshownApplets()

@@ -171,7 +171,7 @@ extension AppState: CommandContext {
 
   // MARK: Applets
 
-  var showsApplets: Bool { actions.showsApplets(in: currentWorkspace) }
+  var editsApplets: Bool { actions.editsApplets(in: currentWorkspace) }
   var appletPlacesLeft: Int { actions.appletPlacesLeft }
   var appletURLs: [URL] { library.applets(for: currentWorkspace).compactMap(\.url) }
   var appletIDs: [UUID] { library.applets(for: currentWorkspace).map(\.id) }

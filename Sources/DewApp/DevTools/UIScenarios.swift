@@ -123,6 +123,7 @@ enum UIScenarios {
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
+      appletsprivate, appletsprivateopen, appletsprivateempty,
       wsextensions, whatsnew, updateready, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
@@ -547,6 +548,17 @@ enum UIScenarios {
         DemoContent.seedApplets(app: app, count: 6)
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
+      case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
+        // An incognito workspace shows the shared set, only to open (2026-10-15): two tiles and no "+" in its
+        // place; `appletsprivateopen` with the first open (no incognito tag: it's the shared applet); `appletsprivateempty`
+        // with no applet: nothing above the title, as before.
+        DemoContent.seedApplets(app: app, count: self == .appletsprivateempty ? 0 : 2)
+        let ws = app.actions.createPrivateWorkspace()
+        if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+          app.runtime.ensureBrowser(for: t)
+        }
+        if self == .appletsprivateopen, let first = app.library.applets(for: ws).first { app.actions.goToApplet(first) }
+        try? await Task.sleep(for: .milliseconds(600))
       case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
         // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages
         // the Side section on the list's bottom edge, as tall as its pages (`longlistsideone`) or stopped at 70 % of the
@@ -727,6 +739,9 @@ enum UIScenarios {
         DemoContent.clearApplets(app: app)
       case .appletsownprofile:
         if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+        DemoContent.clearApplets(app: app)
+      case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
+        for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         DemoContent.clearApplets(app: app)
       case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
         if self == .longlistdrag || self == .longlistdragempty { app.dragController.finish() }

@@ -154,9 +154,9 @@ public final class BrowserLibrary {
 
   public func applets(in scope: AppletScope) -> [BrowserTab] { appletSets[scope] ?? [] }
 
-  /// The applets `workspace` shows (none for a private one).
+  /// The applets `workspace` shows (the shared set's for a private one).
   public func applets(for workspace: Workspace?) -> [BrowserTab] {
-    workspace?.appletScope.map(applets(in:)) ?? []
+    workspace.map { applets(in: $0.appletScope) } ?? []
   }
 
   /// Every applet of every set.
