@@ -46,24 +46,14 @@ extension AppState {
     rightPanel.showing = true
   }
 
-  /// Check for updates: Sparkle's own window ("up to date", or the update with Install), or, when an update is
-  /// already downloaded, an offer to restart now.
+  /// Check for updates: Dew's own modals ("You’re up to date!", the download, "An update is ready!" with Restart),
+  /// not Sparkle's window (`AppUpdater`).
   func checkForUpdates() {
     guard let updater else {
       showToast(ToastRequest(title: "Updates are off", subtitle: "This build doesn't update itself.", icon: "arrow.down.circle"))
       return
     }
-    guard let version = updater.readyVersion else { updater.checkForUpdates(); return }
-    modals.present(.confirmation(ConfirmationRequest(
-      title: "Update ready", message: "Restart now to get version \(version)? Your pages reopen where they were.",
-      icon: "arrow.down.circle.fill",
-      buttons: [ConfirmationRequest.Button(title: "Restart now", style: .main) { [weak self] in
-                  self?.modals.remove(id: "confirm.Update ready")
-                  updater.restartToUpdate()
-                },
-                ConfirmationRequest.Button(title: "Later", style: .cancel) { [weak self] in
-                  self?.modals.remove(id: "confirm.Update ready")
-                }])))
+    updater.checkForUpdates()
   }
 
   func rewordPage(_ tabID: UUID?, prompt: String) { AppExtras.appChat?.reword(tabID, prompt: prompt, in: self) }

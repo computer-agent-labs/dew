@@ -87,4 +87,27 @@ final class UpdatesTests: XCTestCase {
   func testPublishedBuildWithoutAShortVersionIsUnknown() {
     XCTAssertEqual(AppVersion.display(info: ["SUFeedURL": "https://updates.example.com/appcast.xml"]), "unknown")
   }
+
+  // MARK: Check for updates
+
+  func testReadyModalListsTheFeedsNotes() {
+    // `appcast.py`: one <li> per note, escaped with Python's html.escape.
+    let html = "<ul><li>Tabs &amp; pages don&#x27;t &lt;flicker&gt;</li><li>B</li><li>C</li><li>D</li><li>E</li></ul>"
+    XCTAssertEqual(UpdateNotes.plainText(fromFeedHTML: html), "• Tabs & pages don't <flicker>\n• B\n• C\nand 2 more")
+    XCTAssertEqual(UpdateNotes.plainText(fromFeedHTML: "<ul><li>Only one</li></ul>"), "• Only one")
+  }
+
+  func testReadyModalShowsAFeedParagraphAsIs() {
+    XCTAssertEqual(UpdateNotes.plainText(fromFeedHTML: "<p>Small fixes and improvements.</p>"), "Small fixes and improvements.")
+    XCTAssertNil(UpdateNotes.plainText(fromFeedHTML: nil))
+    XCTAssertNil(UpdateNotes.plainText(fromFeedHTML: "<p> </p>"))
+  }
+
+  func testFailedQuietChecksRetrySoonThenBackOffToHourly() {
+    var retry = UpdateRetry()
+    let minutes = (0..<7).map { _ in retry.failed().components.seconds / 60 }
+    XCTAssertEqual(minutes, [5, 10, 20, 40, 60, 60, 60])
+    retry.succeeded()
+    XCTAssertEqual(retry.failed(), .seconds(5 * 60))
+  }
 }
