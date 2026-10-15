@@ -123,7 +123,7 @@ enum UIScenarios {
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
-      wsextensions, whatsnew, updateready, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, updateready, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges
@@ -180,9 +180,26 @@ enum UIScenarios {
           .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
         ]))
       case .updateready:
-        app.toasts.post(Toast(id: "update.ready", title: "Update ready", text: "Restart to get version 0.0.4.",
-                              icon: "arrow.down.circle.fill", sticky: true, showsDismissButton: true,
-                              action: Toast.Action(title: "Restart") {}))
+        // On a Mac set to light, whatever this one is set to (the mockup is light).
+        NSApp.appearance = NSAppearance(named: .aqua)
+        app.readyUpdateVersion = "0.0.4"
+        try? await Task.sleep(for: .milliseconds(300))
+      case .updatereadydark, .updatereadylight:
+        // The card in the Dark and Light themes (Magic: `updateready`, `updatereadymagicdark`).
+        app.preferences.colorScheme = self == .updatereadydark ? .dark : .light
+        app.updatePalette()
+        app.readyUpdateVersion = "0.0.4"
+      case .updatereadymagicdark:
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        app.readyUpdateVersion = "0.0.4"
+        try? await Task.sleep(for: .milliseconds(300))
+      case .updatereadywide, .updatereadynarrow:
+        // The update card at the widest and narrowest sidebar (it shortens its text to fit).
+        UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+        app.layout.leftPanelWidth = self == .updatereadywide ? LayoutState.maxLeftPanelWidth : LayoutState.minLeftPanelWidth
+        NSApp.appearance = NSAppearance(named: .aqua)
+        app.readyUpdateVersion = "0.0.4"
+        try? await Task.sleep(for: .milliseconds(300))
       case .commandbar:
         // Same path as the top bar's Lazy Search button.
         app.openCommandBar?(CommandBarRequest(mode: .search))
@@ -577,7 +594,20 @@ enum UIScenarios {
       case .whatsnew:
         app.modals.remove(id: "whatsNew")
       case .updateready:
-        app.toasts.dismiss(id: "update.ready")
+        app.readyUpdateVersion = nil
+        NSApp.appearance = nil
+      case .updatereadydark, .updatereadylight:
+        app.readyUpdateVersion = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .updatereadymagicdark:
+        app.readyUpdateVersion = nil
+        NSApp.appearance = nil
+      case .updatereadywide, .updatereadynarrow:
+        app.readyUpdateVersion = nil
+        NSApp.appearance = nil
+        if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
+        UIScenarios.sidebarWidthBefore = nil
       case .emptyworkspace:
         if let ws = app.currentWorkspace, ws.title == "Empty" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
       case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privatenewpage, .privateleft, .privatefloating,

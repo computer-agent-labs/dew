@@ -10,7 +10,7 @@ import Sparkle
 ///
 /// Check for updates answers in the Update ready card (`ReadyUpdateFlow`) instead of Sparkle's window: this class is
 /// Sparkle's user driver. Sparkle shows its user driver only checks someone started, and updates it can't install
-/// quietly; those download without asking too, and end in the Update ready card.
+/// quietly; those download without asking too. Every ready update shows as the Update ready card under the pages.
 ///
 /// Published builds only: the update publisher sets the feed URL and the public EdDSA key (Info.plist `SUFeedURL`,
 /// `SUPublicEDKey`, from `DEW_UPDATE_FEED_URL` / `DEW_UPDATE_PUBLIC_KEY`). Local builds leave both empty and never

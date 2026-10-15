@@ -262,6 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     let updater = AppUpdater()
+    updater.onUpdateReady = { [weak app] version in app?.readyUpdateVersion = version }
+    updater.onUpdateLost = { [weak app] in app?.readyUpdateVersion = nil }
     app.updater = updater
     updater.start()
   }

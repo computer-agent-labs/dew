@@ -175,9 +175,15 @@ struct TabColumnView: View {
           }
           return true
         }
+      // A downloaded update waits here until the restart (`UpdateReadyCard`).
+      if let version = app.readyUpdateVersion {
+        UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
+          .padding(.top, 8)
+      }
       SidebarFooterView()
         .padding(.top, 5)
     }
+    .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
   }
 }
 
