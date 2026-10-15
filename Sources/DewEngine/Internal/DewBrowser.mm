@@ -1358,8 +1358,9 @@ struct PendingPopup {
   [_ghostNSWindow setFrame:windowFrame display:NO];
   [self enforceContentFill];
   // Moving an ancestor (sidebar / split-pane layout) leaves the render widget's own frame unchanged. Chromium
-  // does not observe ancestor layout, so its cached GetViewBounds() — used by macOS accessibility and SMS
-  // AutoFill — otherwise keeps the old screen position even though firstRectForCharacterRange is correct.
+  // does not observe ancestor layout, so its cached GetViewBounds() — used by macOS accessibility — otherwise keeps
+  // the old screen position even though firstRectForCharacterRange is correct. (The SMS code bubble is placed from
+  // the view's frame instead: DewEngineCore's InstallOneTimeCodeAnchorFix.)
   NSView* rwhv = [self renderWidgetView];
   for (NSString* name in @[ @"sendWindowFrameInScreenToHost", @"sendViewBoundsInWindowToHost" ]) {
     SEL selector = NSSelectorFromString(name);

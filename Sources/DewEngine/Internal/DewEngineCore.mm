@@ -142,6 +142,44 @@ void InstallPictureInPictureCorners() {
   });
 }
 
+// macOS's "Fill code … From Messages" bubble sat a sidebar's width left of the code field, and ~9 pt off with the
+// sidebar closed (2026-10-15). AppKit's -[NSAutoFillHeuristicController
+// _showOneTimeCodeAutoFillIfNecessaryForTextInputContext:view:selectedTextRect:] turns the caret's screen rect into one
+// relative to [view.window convertRectToScreen:view.frame], which is the view's place on screen only when its superview
+// sits at the window's origin, and SafariPlatformSupport places the bubble taking that rect as window coordinates (its
+// password list converts from the view; the code bubble doesn't). A page view sits inside its page card, so the bubble
+// lands off by the card's offset in the window. Chromium's own geometry is not involved. AppKit gets the window's root
+// view instead: at the window's origin, unflipped and, like the page view, not a text field (the only other things
+// SafariPlatformSupport reads from it), so the same math yields the caret's window coordinates.
+void InstallOneTimeCodeAnchorFix() {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Class cls = NSClassFromString(@"NSAutoFillHeuristicController");
+    SEL sel = NSSelectorFromString(@"_showOneTimeCodeAutoFillIfNecessaryForTextInputContext:view:selectedTextRect:");
+    Method m = cls ? class_getInstanceMethod(cls, sel) : nullptr;
+    NSMethodSignature* sig = m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : nil;
+    if (!sig || sig.numberOfArguments != 5 || sig.methodReturnType[0] != 'v' ||
+        strcmp([sig getArgumentTypeAtIndex:2], "@") != 0 || strcmp([sig getArgumentTypeAtIndex:3], "@") != 0 ||
+        strncmp([sig getArgumentTypeAtIndex:4], "{CGRect=", 8) != 0) {
+      dew::Log("one-time code AutoFill: AppKit's placement method %s; its bubble keeps AppKit's position",
+              m ? "has another signature" : "is missing");
+      return;
+    }
+    IMP original = method_getImplementation(m);
+    IMP replacement = imp_implementationWithBlock(^(id controller, id context, NSView* view, NSRect selectedTextRect) {
+      NSView* anchor = view;
+      if ([view isKindOfClass:NSView.class] && [NSStringFromClass(view.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) {
+        NSView* root = view.window.contentView.superview ?: view.window.contentView;
+        if (root && !root.isFlipped && NSEqualPoints(root.frame.origin, NSZeroPoint)) {
+          anchor = root;
+        }
+      }
+      ((void (*)(id, SEL, id, NSView*, NSRect))original)(controller, sel, context, anchor, selectedTextRect);
+    });
+    method_setImplementation(m, replacement);
+  });
+}
+
 // Dew owns tab persistence, but Chrome keeps its own session (<profile>/Sessions) and CEF sets "continue where you
 // left off" (session.restore_on_startup = LAST) whenever persist_session_cookies is on — which Dew needs so that
 // session cookies survive restarts (Chrome restores them only with that pref or after a crash). After an unclean exit
@@ -578,6 +616,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
+  dew::InstallOneTimeCodeAnchorFix();
   dew::DropChromiumSessions(root);
   NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String

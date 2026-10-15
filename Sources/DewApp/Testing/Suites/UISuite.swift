@@ -554,6 +554,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
       addFocusModeResizeTests(s)
 
+      // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
+      addAutofillAnchorTests(s)
+
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
 

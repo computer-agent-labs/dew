@@ -56,7 +56,8 @@ The flags:
 | Real-engine E2E: engine, ui, relaunch/quit, stress, repro | `scripts/run-e2e.sh all` |
 | Command-bar suite (passwords, extensions, import) | `scripts/run-e2e.sh cmd` |
 | Engine self-tests | `Tests/Fixtures/engine/run-selftest.sh <suites> <outdir>` |
-| Native SMS autofill anchor geometry | `Tests/Fixtures/engine/run-selftest.sh textinput /tmp/dew-textinput --force-renderer-accessibility` |
+| Native caret and accessibility geometry | `Tests/Fixtures/engine/run-selftest.sh textinput /tmp/dew-textinput --force-renderer-accessibility` |
+| macOS SMS code bubble under the caret | `scripts/run-e2e.sh "ui/one-time code bubble*"` |
 | Performance (Release, 3 cold launches) | `scripts/run-perf.sh` |
 | Real-world scale (25 workspaces / 1,131 pages, 22 heavy live web apps; needs network) | `scripts/run-perf.sh --realworld` |
 
