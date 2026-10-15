@@ -64,6 +64,9 @@ struct RootView: View {
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
       .animationWrapper(.fastSnap, value: geo.input.sidebarVisible)
+      // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
+      // page card makes room, and the stoplights move from the card's inset to the docked column's.
+      .animationWrapper(.fastSnap, value: geo.input.sidebarDocked)
       // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
       // overlays the main card and the drop target fades in/out on its own (0.2 s).
       .animationWrapper(.fastSnap, value: app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth)

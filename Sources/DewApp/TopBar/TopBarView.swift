@@ -33,6 +33,9 @@ struct TopBarView: View {
   /// Space between a page's title pill and the right-hand buttons.
   static let buttonsSpacing: CGFloat = 30
 
+  /// The floating sidebar's panel was on screen before this update (read while laying out the one that docks it).
+  @State private var panelWasShown = false
+
   var body: some View {
     let mainTint = PaneToolbarTint.main(app, palette: palette)
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
@@ -48,8 +51,7 @@ struct TopBarView: View {
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
           .accessibilityHidden(covered)
-          // Heading a sidebar shown without the top bar, it slides with the sidebar; otherwise it fades with the bar.
-          .transition(geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading))
+          .transition(leftSegmentTransition(docked: sidebarVisible))
       }
       if geometry.showsTopBarMainSegment {
         let sideWidth = sideRowWidth
@@ -98,6 +100,21 @@ struct TopBarView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // The page's row follows the left segment's buttons when full screen takes the stoplights away or brings them back.
+    .animationWrapper(.fastSnap, value: app.isFullScreen)
+    .onAppear { panelWasShown = geometry.sidebarPanelShown }
+    .onChange(of: geometry.sidebarPanelShown) { _, shown in panelWasShown = shown }
+  }
+
+  /// Heading a sidebar shown without the top bar, the left segment slides in and out with the sidebar; otherwise it fades
+  /// with the bar. Shown only now over the column the floating panel docks into (the top bar hidden, or coming back as
+  /// focus mode ends), it takes over from the panel's header, which fades out on its way to the docked stoplights
+  /// (`SidebarContainer`): it fades in on the same way.
+  private func leftSegmentTransition(docked: Bool) -> AnyTransition {
+    let fadeOrSlide: AnyTransition = geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading)
+    guard docked, panelWasShown else { return fadeOrSlide }
+    let shift = app.isFullScreen ? 0 : TopBarLeftSegment.cardStoplightsInset - TopBarLeftSegment.stoplightsInset
+    return .asymmetric(insertion: .opacity.combined(with: .offset(x: shift)), removal: fadeOrSlide)
   }
 
   /// The row's top in the strip: centred on the band below the top margin (13 pt; 9 edge to edge).
@@ -130,10 +147,17 @@ struct TopBarLeftSegment: View {
   let rowTop: CGFloat
   /// The segment's height: the strip's, or less in the floating sidebar's panel (which starts below the window's top).
   var height: CGFloat = Metrics.topBarHeight
-  /// Space before the stoplights: `stoplightsInset` from the window's edge, wherever the segment starts.
-  var leading: CGFloat = stoplightsInset
-  /// The stoplights' distance from the window's left edge.
+  /// The segment's left edge in the window (the floating sidebar's panel starts inside it).
+  var minX: CGFloat = 0
+  /// Heads the floating sidebar's panel (`SidebarContainer`), over the main card.
+  var floating = false
+  /// The stoplights' distance from the window's left edge over a docked sidebar, on the frame.
   static let stoplightsInset: CGFloat = 15
+  /// Their distance on the main card's band (the sidebar hidden) and on the floating panel over it: the space the
+  /// split-screen glyph, the bar's last, leaves at the window's right edge, so the bar's two ends match
+  /// (2026-10-15). Its button ends 15 pt from the edge, the 23 pt symbol is centred in the 35 pt button (6 pt) and its
+  /// ink stops 2 pt inside the symbol's frame. The panel's stoplights stay on the band's when it slides over them.
+  static let cardStoplightsInset: CGFloat = 23
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   /// False while the floating panel this segment heads is hidden.
@@ -141,6 +165,13 @@ struct TopBarLeftSegment: View {
   @State private var hoveringCleanUp = false
 
   private var sidebarVisible: Bool { width != nil }
+
+  /// Space before the stoplights. In full screen (no stoplights) the sidebar toggle starts at `stoplightsInset`: its
+  /// glyph then sits as far in as the split-screen one.
+  private var leading: CGFloat {
+    let onFrame = sidebarVisible && !floating
+    return (onFrame || app.isFullScreen ? Self.stoplightsInset : Self.cardStoplightsInset) - minX
+  }
 
   var body: some View {
     AtLeastWidthLayout(width: width) {
@@ -165,6 +196,8 @@ struct TopBarLeftSegment: View {
       .padding(.bottom, height - rowTop - Metrics.topBarRowHeight)
     }
     .frame(height: height, alignment: .leading)
+    // Entering or leaving full screen takes the stoplights away or brings them back: the buttons after them glide.
+    .animationWrapper(.fastSnap, value: app.isFullScreen)
     // Hovering the header only keeps an already shown sidebar open. It
     // never reveals a hidden floating sidebar: the left edge does that (EdgeRevealController), which also hides it
     // again; a sidebar opened from here stayed open for good.
@@ -297,7 +330,8 @@ struct TopBarRightButtons: View {
     HStack {
       HStack(spacing: 0) {
         Button {
-          let toast = app.focus.toggleFocusMode()
+          // Animated like the command's (`setFocusMode`): with the sidebar already hidden nothing else animates it.
+          let toast = withAppAnimation(.slowSmooth) { app.focus.toggleFocusMode() }
           app.toasts.post(toast)
         } label: {
           Image(systemName: app.focus.focusMode ? "target" : "circle.circle")
