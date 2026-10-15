@@ -10,8 +10,8 @@ public struct SidebarRow: Identifiable, Equatable {
     /// "New Page" / "New Side Page" button (also a drop target: append to the end). `nil` = empty workspace button.
     case createPage(TabListSection?)
     /// "Drop a page here …" area shown while dragging or when a section is empty. An empty Side section's is the size of
-    /// Main's during a drag, and fills the rest of the list up to the mark once Main fills the list
-    /// (`SideSectionPlacement`).
+    /// Main's during a drag, and once Main fills the list it sits on the list's bottom edge with the split screen's icon
+    /// above its text (`SideSectionPlacement`).
     case emptyDropArea(TabListSection)
   }
 
@@ -122,9 +122,9 @@ public enum SidebarRowsBuilder {
     rows += primary.map { .init(kind: .tab($0, section: .main)) }
     if !primary.isEmpty { rows.append(.init(kind: .createPage(.main))) }
 
-    // The Side section as Main: while a page is dragged an empty Side section shows its drop area (growing over Main's
-    // pages up to the mark once Main fills the list, `SideSectionPlacement`), and one with pages shows where the page
-    // lands among them, its invisible New Side Page row the end of the section.
+    // The Side section as Main: while a page is dragged an empty Side section shows its drop area (growing to fit the
+    // split screen's icon over Main's last pages once Main fills the list, `SideSectionPlacement`), and one with pages
+    // shows where the page lands among them, its invisible New Side Page row the end of the section.
     if !secondary.isEmpty || dragging {
       rows.append(.init(kind: .header(.side)))
       if secondary.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.side))) }
@@ -146,7 +146,8 @@ public enum SidebarRowsBuilder {
 /// sits on the list's bottom edge, as tall as its pages, and grows up as pages are added until it reaches 70 % of the
 /// window's height. Main scrolls above it, and past the mark the Side section scrolls on its own. While a page is
 /// dragged an empty Side section shows its drop area, the size of Main's, and only once Main fills the list does it
-/// grow over Main's pages up to the mark. A Side section with pages shows no drop area, as Main.
+/// grow over Main's pages: on the list's bottom edge, as tall as the split screen's icon and its text need, not up to
+/// the mark. A Side section with pages shows no drop area, as Main.
 public enum SideSectionPlacement {
   /// The highest the Side section grows under a long Main, as a fraction of the window's height from its top edge: the
   /// top of the eighth tenth (mark 8, 791 pt in a 1130 pt window).
@@ -155,30 +156,54 @@ public enum SideSectionPlacement {
   public static let minimumMainHeight: CGFloat = 80
   /// Room the Side section keeps at the bottom of a short list: its header and one row.
   public static let minimumSideHeight: CGFloat = 74
+  /// The room a grown drop area adds above its text for the split screen's icon (`EmptyTabsDropAreaView`): the 24 pt
+  /// symbol and the 10 pt under it. Its top then lands on the intended line.
+  public static let dropAreaIconRoom: CGFloat = 34
 
   /// The Side section's top, from the list's top edge.
   /// - Parameters:
   ///   - mainHeight: the rows above the Side header (Main), laid out in full.
   ///   - sideHeight: the Side section's rows, laid out in full; with its drop area, the height its text needs.
   ///   - dragging: a page is dragged and the Side section shows its drop area (it's empty). Once Main fills the list
-  ///     (`dropAreaGrows`), the drop area takes the room up to the mark.
+  ///     (`dropAreaGrows`), the drop area is `dropAreaIconRoom` taller.
   ///   - listTop: the list's top edge, from the window's top edge.
   ///   - listHeight: the list's height.
   ///   - windowHeight: the window's height.
   public static func top(mainHeight: CGFloat, sideHeight: CGFloat, dragging: Bool = false, listTop: CGFloat,
                          listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
-    let mark = windowHeight * markFractionOfWindow - listTop
-    // As tall as its rows, on the list's bottom edge, and no taller than down from the mark; a growing drop area takes
-    // it up to the mark.
     let grows = dragging && dropAreaGrows(mainHeight: mainHeight, sideHeight: sideHeight, listHeight: listHeight)
-    let fitted = grows ? mark : max(mark, listHeight - sideHeight)
-    let top = min(mainHeight, max(fitted, min(mainHeight, minimumMainHeight)))
+    return top(under: mainHeight, mainHeight: mainHeight, sideHeight: sideHeight, grows: grows, listTop: listTop,
+               listHeight: listHeight, windowHeight: windowHeight)
+  }
+
+  /// The Side section's top while its drop area is the target, where it stays (`TabListController.placeSideSection`):
+  /// `current`, raised only once the list shrinks under it (a shorter window, the Update ready card) as far as `top`
+  /// would put the section as it is, grown or not: on the bottom edge, no higher than the mark (a held grown section 790 pt into a 936 pt list lost its icon, then its outline's bottom, to the card's 49 pt).
+  /// - Parameters:
+  ///   - current: where the section is.
+  ///   - grows: whether its drop area grew (`dropAreaGrows`) when the hold began.
+  ///   - mainHeight, sideHeight, listTop, listHeight, windowHeight: as `top`.
+  public static func heldTop(current: CGFloat, mainHeight: CGFloat, sideHeight: CGFloat, grows: Bool, listTop: CGFloat,
+                             listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
+    top(under: current, mainHeight: mainHeight, sideHeight: sideHeight, grows: grows, listTop: listTop,
+        listHeight: listHeight, windowHeight: windowHeight)
+  }
+
+  /// The Side section's top no lower than `limit` (Main's rows, or where a held section is).
+  private static func top(under limit: CGFloat, mainHeight: CGFloat, sideHeight: CGFloat, grows: Bool, listTop: CGFloat,
+                          listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
+    let mark = windowHeight * markFractionOfWindow - listTop
+    // As tall as its rows, on the list's bottom edge, and no taller than down from the mark; a growing drop area makes
+    // room for the icon above its text.
+    let fitted = max(mark, listHeight - sideHeight - (grows ? dropAreaIconRoom : 0))
+    let top = min(limit, max(fitted, min(mainHeight, minimumMainHeight)))
     return max(0, min(top, listHeight - minimumSideHeight))
   }
 
-  /// Whether the empty Side section's drop area grows over Main's pages up to the mark during a drag: only once Main
-  /// fills the list, so the section with its drop area doesn't fit under Main's rows. In a shorter workspace the section
-  /// stays right under Main and its drop area is the height its text needs, like Main's.
+  /// Whether the empty Side section's drop area grows over Main's pages during a drag, to fit the split screen's icon
+  /// above its text on the list's bottom edge: only once Main fills the list, so the section with its drop area doesn't
+  /// fit under Main's rows. In a shorter workspace the section stays right under Main and its drop area is the height
+  /// its text needs, like Main's.
   /// - Parameters:
   ///   - mainHeight: the rows above the Side header (Main), laid out in full.
   ///   - sideHeight: the Side section's rows, with its drop area the height its text needs.
@@ -187,8 +212,9 @@ public enum SideSectionPlacement {
     mainHeight + sideHeight > listHeight
   }
 
-  /// The height of a grown drop area (`dropAreaGrows`): the rest of the section's room under its header (`others`),
-  /// and never less than it needs for its text (`natural`).
+  /// The height of a grown drop area (`dropAreaGrows`): the rest of the section's room under its header (`others`), its
+  /// text and icon on the bottom edge, less when the mark stops it in a short window, and never less than it needs for
+  /// its text (`natural`).
   public static func dropAreaHeight(natural: CGFloat, sideHeight: CGFloat, others: CGFloat) -> CGFloat {
     max(natural, (sideHeight - others).rounded(.down))
   }

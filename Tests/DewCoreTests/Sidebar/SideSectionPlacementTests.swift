@@ -4,7 +4,8 @@ import XCTest
 
 /// The Side section follows Main; under a long Main it sits on the list's bottom edge, as tall as its pages, and grows
 /// with them up to 70 % of the window's height (mark 8). While a page is dragged it shows a drop area only when it's
-/// empty, as Main: the size of Main's, and only once Main fills the list does it grow over Main's pages up to the mark.
+/// empty, as Main: the size of Main's, and only once Main fills the list does it grow over Main's pages, on the list's
+/// bottom edge with room for the split screen's icon above its text.
 @MainActor
 final class SideSectionPlacementTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -84,14 +85,54 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertFalse(grows(main: 888 - dragSide, side: dragSide))
   }
 
-  /// Once Main fills the list the drop area grows over Main's pages under it, up to the mark (only once the
-  /// main page list fills the visible area).
-  func testWhileDraggingUnderALongMainTheDropAreaGrowsToTheMark() {
-    XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true), mark, "its drop area fills the room under the mark")
+  /// Once Main fills the list the drop area grows over Main's pages under it (only when Main fills the whole visible
+  /// area), on the list's bottom edge and only by the split screen's icon: its top
+  /// on a set line, 980 pt from the window's top, not up to the mark.
+  func testWhileDraggingUnderALongMainTheDropAreaGrowsByTheIconOnTheBottomEdge() {
+    let grownSide = dragSide + SideSectionPlacement.dropAreaIconRoom
+    XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true), 888 - grownSide, "on the bottom edge, 146 pt tall")
+    XCTAssertEqual(199 + 888 - grownSide + 34 + 5, 980, "the drop area's outline from the window's top")
     XCTAssertTrue(grows(main: 30_000, side: dragSide))
-    XCTAssertEqual(top(main: 888 - dragSide + 1, side: dragSide, dragging: true), mark,
+    XCTAssertEqual(top(main: 888 - dragSide + 1, side: dragSide, dragging: true), 888 - grownSide,
                    "the Side section with its drop area one point too tall to fit under Main")
     XCTAssertTrue(grows(main: 888 - dragSide + 1, side: dragSide))
+    XCTAssertEqual(top(main: 30_000, side: dragSide), 888 - dragSide, "not dragging: no room for the icon")
+  }
+
+  /// A window so short that the grown Side section would reach above the mark: on the mark, its drop area what's left
+  /// under it (`dropAreaHeight`).
+  func testWhileDraggingInAShortWindowTheMarkStopsTheGrownDropArea() {
+    // 500 pt window, the list from 199 pt, 258 pt: the mark is 151 pt into the list, the grown section would start at 112.
+    XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true, listHeight: 258, window: 500), 151)
+    // 600 pt window, 358 pt list: the mark is 221 pt in, the grown section would start 9 pt above it at 212.
+    XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true, listHeight: 358, window: 600), 221)
+    // 700 pt window, 458 pt list: the mark is 291 pt in, the grown section fits under it from 312.
+    XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true, listHeight: 458, window: 700), 458 - 146)
+  }
+
+  private func held(_ current: CGFloat, main: CGFloat = 30_000, grows: Bool = true, listHeight: CGFloat = 888,
+                    window: CGFloat = 1130) -> CGFloat {
+    SideSectionPlacement.heldTop(current: current, mainHeight: main, sideHeight: dragSide, grows: grows, listTop: 199,
+                                 listHeight: listHeight, windowHeight: window)
+  }
+
+  /// While its drop area is the target the Side section stays where it is, unless the list shrinks under it (the Update
+  /// ready card's 49 pt): it rises just enough to fit on the bottom edge as it is.
+  func testAHeldSideSectionRisesOnlyWhenTheListShrinksUnderIt() {
+    XCTAssertEqual(held(888 - 146), 888 - 146, "on the bottom edge, grown: stays")
+    XCTAssertEqual(held(888 - 146, listHeight: 839), 839 - 146, "the card under the pages: up 49 pt, still grown")
+    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 146, others: 34), 78 + 34,
+                   "so its drop area keeps the icon")
+    XCTAssertEqual(held(888 - 146, listHeight: 938), 888 - 146, "a taller list: stays, its drop area filling the rest")
+    XCTAssertEqual(held(650, listHeight: 839), 650, "already higher than it needs: stays")
+    // Not grown, right under a 750 pt Main: up to fit at the height its text needs.
+    XCTAssertEqual(held(750, main: 750, grows: false), 750)
+    XCTAssertEqual(held(750, main: 750, grows: false, listHeight: 839), 839 - dragSide)
+    // A short window: no higher than the mark, as `top` puts it.
+    XCTAssertEqual(held(458 - 146, listHeight: 458, window: 700), 458 - 146)
+    XCTAssertEqual(held(458 - 146, listHeight: 409, window: 700), 291, accuracy: 0.001, "on the mark")
+    XCTAssertEqual(held(458 - 146, listHeight: 409, window: 700),
+                   top(main: 30_000, side: dragSide, dragging: true, listHeight: 409, window: 700))
   }
 
   /// A Side section with pages shows no drop area while a page is dragged: it sits as it does without a drag, and grows
@@ -137,9 +178,11 @@ final class SideSectionPlacementTests: XCTestCase {
   }
 
   func testAGrownDropAreaFillsTheRestOfTheSideSection() {
-    // On the mark (296 pt to the footer), under the header: 262 pt.
-    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 296.5, others: 34), 262)
-    // A short window with less room under the mark: never smaller than its text needs.
+    // On the bottom edge (146 pt to the footer), under the header: its text and the icon.
+    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 146, others: 34), 78 + 34)
+    // On the mark in a short window, a little less: the icon no longer fits (`EmptyTabsDropAreaView`).
+    XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 137.5, others: 34), 103)
+    // Less room still: never smaller than its text needs.
     XCTAssertEqual(SideSectionPlacement.dropAreaHeight(natural: 78, sideHeight: 100, others: 34), 78)
   }
 

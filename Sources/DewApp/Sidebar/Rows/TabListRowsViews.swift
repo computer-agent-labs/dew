@@ -86,8 +86,8 @@ struct PageDropOutline: View {
 /// "Drop a page here …" (`TabList/EmptyTabsDropArea.swift`): body medium centred, colour section.highlighted(.mild),
 /// padding 18, in a `PageDropOutline` lit while a page hovers it. 5 pt above and below it in its row: the list fades
 /// its last 5 pt, which took the outline's bottom edge under an empty Main. It fills its row: an empty Side section's
-/// is the size of Main's during a drag, and once Main fills the list it takes the rest of the list up to the mark
-/// (2026-10-07 and 2026-10-08), with the split screen's drop icon above the text once it's tall.
+/// is the size of Main's during a drag, and once Main fills the list it grows on the list's bottom edge to fit the split
+/// screen's drop icon above the text (2026-10-08 and 2026-10-15), which shows once it fits.
 struct EmptyTabsDropAreaView: View {
   let section: TabListSection
   let isTargeted: Bool
@@ -96,11 +96,22 @@ struct EmptyTabsDropAreaView: View {
   /// The room above and below the outline in its row.
   static let verticalInset: CGFloat = 5
 
+  /// The row's height in a row `width` wide: its text, the padding around it and the room above and below, and with
+  /// `icon` the split screen's icon above the text (`SideSectionPlacement.dropAreaIconRoom`).
+  static func height(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false) -> CGFloat {
+    let text = EmptyAreaCopy.text(for: section, quick: quick) as NSString
+    let h = text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
+                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
+    return ceil(h) + 36 + 2 * verticalInset + (icon ? SideSectionPlacement.dropAreaIconRoom : 0)
+  }
+
   var body: some View {
     let color = sidebarSectionColor(section, palette: palette)
     GeometryReader { proxy in
       VStack(spacing: 10) {
-        if section == .side && proxy.size.height > 140 {
+        // A point short still fits it: the grown area's height is rounded down to whole points.
+        if section == .side
+          && proxy.size.height + 2 * Self.verticalInset >= Self.height(for: section, width: proxy.size.width, icon: true) - 1 {
           Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
             .font(.system(size: 22, weight: .regular))
         }

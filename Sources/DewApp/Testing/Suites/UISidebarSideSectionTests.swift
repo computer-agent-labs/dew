@@ -4,11 +4,11 @@ import DewCore
 /// The Side section follows Main, and under a long Main sits on the list's bottom edge as tall as its pages, growing
 /// with them up to 70 % of the window's height (`SideSectionPlacement`): in a short workspace it's right under Main as
 /// before, in a long one Main scrolls above it. While a page is dragged it works as Main: with pages, the placeholder
-/// where the page lands among them and no drop area; empty, a drop area the size of Main's, which fills the rest of the
-/// list up to the mark only once Main fills the list.
+/// where the page lands among them and no drop area; empty, a drop area the size of Main's, which only once Main fills
+/// the list grows on the list's bottom edge to fit the split screen's icon.
 extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {
-    s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list",
+    s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
@@ -160,7 +160,7 @@ extension UISuites {
       ctx.expectEqual(ctx.tab(d, back["s"])?.area, .side, "still a side page")
 
       // The same with Main just short of filling the list: the slot in Main grows the Side section's drop
-      // area to the mark, and entering it takes the slot out. The Side section stays on the mark instead of going back
+      // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back
       // under Main, which put a Main page under the pointer and the slot back, at each move.
       let pitch = Metrics.tabRowPitch
       let fitting = Int(((container.bounds.height - 34 - pitch - 34 - emptyDrop.height) / pitch).rounded(.down))
@@ -171,9 +171,11 @@ extension UISuites {
       try await ctx.clickRow(d, w, firstMain)
       await ctx.sleep(0.35)
       g = try await pickUp(threshold["t0"]) { lowerPart(firstMain) }
-      try await ctx.waitUntil("the drop area grown to the mark", timeout: 2) {
-        dropArea() != nil && sideTopInWindow().map { abs($0 - mark) < 1 } == true
+      try await ctx.waitUntil("the drop area grown on the bottom edge", timeout: 2) {
+        dropArea().map { abs($0.height - emptyDrop.height - SideSectionPlacement.dropAreaIconRoom) < 1 } == true
+          && sideFitsItsPages()
       }
+      let grownTop = try ctx.unwrap(container.sideTop, "Side section")
       ctx.log("threshold: \(fitting) main pages, Main \(mainHeight()) pt with the slot in a \(container.bounds.height) pt list")
       // Over the area where Main's rows would be without the slot.
       let overMain = try ctx.unwrap(dropArea().map { sideTable.convert(NSPoint(x: $0.midX, y: $0.minY + 30), to: nil) }, "area")
@@ -182,7 +184,7 @@ extension UISuites {
       await g.move(to: NSPoint(x: g.position.x + 6, y: g.position.y - 3), duration: 0.1)
       await g.hover(0.15)
       ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "the grown drop area stays the target")
-      ctx.expect(sideTopInWindow().map { abs($0 - mark) < 1 } == true, "the Side section stays on the mark")
+      ctx.expectEqual(container.sideTop, grownTop, "the Side section stays on the bottom edge")
       ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "no slot in Main besides it")
       await g.release()
       try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
@@ -262,8 +264,8 @@ extension UISuites {
       }
 
       // No side pages under the long Main: while a page is dragged the empty Side section's drop area grows over Main's
-      // pages up to the mark, down to the footer (only once the main page list fills the
-      // visible area).
+      // pages (only when Main's list fills the whole visible area), on the bottom edge by the split screen's icon only,
+      // not up to the mark.
       makeSidePages(order(long.ws, .side))
       try await ctx.waitUntil("no Side section", timeout: 3) { order(long.ws, .side).isEmpty && container.sideTop == nil }
       await ctx.sleep(0.35)
@@ -271,7 +273,9 @@ extension UISuites {
       g = try await pickUp(toSide, over: dropAreaMiddle)
       let longDrop = try ctx.unwrap(dropArea(), "drop area while dragging")
       ctx.log("long, no side pages: drop area \(longDrop.minY)–\(longDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
-      ctx.expect(sideTopInWindow().map { abs($0 - mark) < 1 } == true, "the Side section goes up to the mark while dragging")
+      ctx.expect(sideFitsItsPages(), "the Side section on the bottom edge while dragging")
+      ctx.expect((sideTopInWindow() ?? 0) > mark + 100, "well under the mark")
+      ctx.expectEqual(longDrop.height, emptyDrop.height + SideSectionPlacement.dropAreaIconRoom, "its text and the icon")
       ctx.expect(abs(longDrop.maxY - container.side.frame.height) < 1, "the drop area reaches the bottom of the list")
       ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")
       ctx.capture(w, "side-long-empty-drag")

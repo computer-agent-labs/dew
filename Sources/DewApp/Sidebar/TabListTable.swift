@@ -656,31 +656,23 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .header: return 34
     case .tab, .createPage: return Metrics.tabRowPitch
     case .emptyDropArea(let section):
-      let natural = naturalDropAreaHeight(section, in: table)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
-  }
-
-  /// The drop area's height for its text, in `table`'s width.
-  private func naturalDropAreaHeight(_ section: TabListSection, in table: NSTableView) -> CGFloat {
-    let width = max(100, table.bounds.width - 36)
-    let text = EmptyAreaCopy.text(for: section) as NSString
-    let h = text.boundingRect(with: NSSize(width: width, height: 200), options: [.usesLineFragmentOrigin],
-                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
-    return ceil(h) + 36 + 2 * EmptyTabsDropAreaView.verticalInset
   }
 
   // MARK: The Side section's place
 
   /// The Side section's drop area's height during a drag (`placeSideSection`).
   private var sideDropAreaHeight: CGFloat?
-  /// Whether that drop area took the rest of the list up to the mark (`SideSectionPlacement.dropAreaGrows`).
+  /// Whether that drop area grew to fit the split screen's icon (`SideSectionPlacement.dropAreaGrows`).
   private var sideDropAreaGrows = false
 
   /// Puts the Side section right under Main, or on the list's bottom edge as tall as its pages once Main reaches it, up
   /// to 70 % of the window's height, and sizes an empty Side section's drop area during a drag: as tall as its text
-  /// needs, like Main's, or the rest of the list up to the mark once Main fills the list (`SideSectionPlacement`). Runs
-  /// after every row change and when the list's size changes.
+  /// needs, like Main's, or with the split screen's icon above its text on the list's bottom edge once Main fills the
+  /// list (`SideSectionPlacement`). Runs after every row change and when the list's size changes.
   func placeSideSection(animated: Bool) {
     guard let container, let table, let sideTable else { return }
     guard sideStart < rows.count else {
@@ -700,14 +692,18 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let others = drop.map { drop in
       (0..<drop).reduce(CGFloat(0)) { sum, i in sum + (row(i, in: sideTable).map { rowHeight($0, in: sideTable) } ?? 0) }
     }
-    let natural = naturalDropAreaHeight(.side, in: sideTable)
+    let natural = EmptyTabsDropAreaView.height(for: .side, width: sideTable.bounds.width)
     let sideHeight = others.map { $0 + natural } ?? Self.contentHeight(of: sideTable)
     // While its drop area is the target the Side section stays where it is, grown or not. The area is
     // there because the dragged side pages are shown elsewhere; as the target it takes their slot out of Main, and
     // following Main's rows would move it from under the pointer: up with a short Main, leaving the pointer under it,
     // or down from the mark when Main no longer fills the list without the slot, the next move making the slot again.
+    // A list shrinking under it raises it, so it still fits on the bottom edge (`heldTop`).
     let held = drop != nil && app.sidebar.tabDrag?.hoveredTarget == .emptyArea(.side)
-      ? container.sideTop.map { max(0, min($0, listHeight - SideSectionPlacement.minimumSideHeight)) } : nil
+      ? container.sideTop.map {
+        SideSectionPlacement.heldTop(current: $0, mainHeight: mainHeight, sideHeight: sideHeight, grows: sideDropAreaGrows,
+                                     listTop: listTop, listHeight: listHeight, windowHeight: windowHeight)
+      } : nil
     let top = held ?? SideSectionPlacement.top(mainHeight: mainHeight, sideHeight: sideHeight, dragging: drop != nil,
                                                listTop: listTop, listHeight: listHeight, windowHeight: windowHeight)
     container.setSideTop(top, animated: animated)

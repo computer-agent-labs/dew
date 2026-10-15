@@ -125,7 +125,7 @@ enum UIScenarios {
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       wsextensions, whatsnew, updateready, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
-      longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag,
+      longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges
 
     @MainActor
@@ -547,7 +547,7 @@ enum UIScenarios {
         DemoContent.seedApplets(app: app, count: 6)
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
-      case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag:
+      case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
         // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages
         // the Side section on the list's bottom edge, as tall as its pages (`longlistsideone`) or stopped at 70 % of the
         // window's height (`longlistside`), and there too while a page is dragged (2026-10-07 and 2026-10-08).
@@ -557,13 +557,19 @@ enum UIScenarios {
         case .longlistend: if let last = ws.primaryTabs.last { app.actions.goToTab(last) }
         case .longlistfresh: if let fresh = app.actions.newPage(openCommandBar: false) { DemoContent.longListTabs.append(fresh) }
         case .longlistfade: if let page = ws.primaryTabs.first(where: { $0.title == "Long list page 16" }) { app.actions.goToTab(page) }
+        case .longlistdragempty:
+          // The demo's side pages go to Main (back in `reset`): an empty Side section, its drop area on the bottom edge
+          // with the split screen's icon (2026-10-15). Only their flag, so the split screen stays as it is (the
+          // action opens or closes it).
+          DemoContent.movedSidePages = ws.secondaryTabs
+          for tab in DemoContent.movedSidePages { tab.displayInSideView = false }
         default: break
         }
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(400))
         guard let list = app.dragController.tabList, let table = list.table, let container = list.container else { break }
-        if self == .longlistdrag {
-          // Held over the 4th page: the Side section on its mark, its drop area down to the footer.
+        if self == .longlistdrag || self == .longlistdragempty {
+          // Held over the 4th page: its slot in Main, and the Side section on the bottom edge.
           UIScenarios.holdDrag(app: app, window: window, in: ws)
         } else if self == .longlistfade, let active = ws.activeTab.flatMap({ list.rowIndex(ofTab: $0.id) }), let pin = container.pin {
           // The selected page straddles the pinned row's top edge: its pill fades out over the last 5 pt above it.
@@ -722,8 +728,10 @@ enum UIScenarios {
       case .appletsownprofile:
         if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         DemoContent.clearApplets(app: app)
-      case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag:
-        if self == .longlistdrag { app.dragController.finish() }
+      case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
+        if self == .longlistdrag || self == .longlistdragempty { app.dragController.finish() }
+        for tab in DemoContent.movedSidePages { tab.displayInSideView = true }
+        DemoContent.movedSidePages = []
         DemoContent.clearLongList(app: app)
       default:
         break
@@ -833,6 +841,8 @@ enum DemoContent {
 
   /// The pages the long-list scenarios add, and the New Page `longlistfresh` opens (their reset removes them).
   static var longListTabs: [BrowserTab] = []
+  /// The demo's side pages `longlistdragempty` moved to Main.
+  static var movedSidePages: [BrowserTab] = []
 
   static func seedLongList(app: AppState, in ws: Workspace, sidePages: Int) {
     for i in 0..<(30 + sidePages) {
