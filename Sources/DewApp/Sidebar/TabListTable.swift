@@ -536,7 +536,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
     let dragging = app.sidebar.tabDrag != nil
     let dragJustEnded = builtDuringDrag && !dragging
-    let pickedUp = dragging && !builtDuringDrag ? pickedUpRow() : nil
+    let dragStarted = dragging && !builtDuringDrag
+    let pickedUp = dragStarted ? pickedUpRow() : nil
     let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
     builtDuringDrag = dragging
     let update: RowUpdate = !animated ? .reload : dragJustEnded ? .snap : .animated
@@ -551,6 +552,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if let dropTops { slideMainRows(from: dropTops) }
     // Rows came, went or moved, maybe under a still pointer.
     scheduleHoverReconcile()
+    // The drag's rows came in (its headers, the Side section's drop area, the lift) under the pointer: the drag tracks
+    // it again, so what shows under a pointer held still from the pick-up is what a release does.
+    if dragStarted { app.dragController.retrackAfterListMoved() }
   }
 
   /// Runs a pending rebuild now (perf harness: measure a whole "frame" synchronously).
@@ -913,13 +917,28 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return local.x >= table.bounds.minX && local.x < table.bounds.maxX
   }
 
-  /// `y` (window, from the top) on the list's edge when it's in a scroll zone past it (Main's label's reaches into the
-  /// room under the workspace title, the bottom one past the list's bottom edge): a page held there is on the rows at
-  /// that edge, the slot following them as they scroll by.
-  func dragHitY(_ y: CGFloat) -> CGFloat {
-    guard let parts = dragScrollParts(), let first = parts.first, let last = parts.last,
-          y < first.top || y > last.bottom, DragEdgeScroll.zones(parts).contains(where: { $0.contains(y) }) else { return y }
-    return y < first.top ? first.top + 0.5 : last.bottom - 0.5
+  /// `y` (window, from the top) where a dragged page is on the rows. In a scroll zone past the list's edge (Main's
+  /// label's reaches into the room under the workspace title, the bottom one past the list's bottom edge): on the rows
+  /// at that edge, the slot following them as they scroll by. On the Side section's label scrolling Main down (`zone`),
+  /// and on an empty Side section's label even when Main doesn't scroll: on Main's last rows in view, half a row up
+  /// from its edge, the slot going down with them; only the split screen's drop area under that label takes the page
+  /// there.
+  func dragHitY(_ y: CGFloat, zone: (part: Int, edge: DragEdgeScroll.Edge)?) -> CGFloat {
+    guard let parts = dragScrollParts(), let first = parts.first, let last = parts.last else { return y }
+    if y < first.top || y > last.bottom {
+      guard DragEdgeScroll.zones(parts).contains(where: { $0.contains(y) }) else { return y }
+      return y < first.top ? first.top + 0.5 : last.bottom - 0.5
+    }
+    guard parts.count > 1, y > first.bottom else { return y }
+    let scrollsMain = zone.map { $0 == (0, .bottom) } == true
+    let onEmptySideLabel = isSideDropArea && y < parts[1].top + parts[1].labelHeight
+    return scrollsMain || onEmptySideLabel ? first.bottom - Metrics.tabRowPitch / 2 : y
+  }
+
+  /// The Side section shows only the split screen's drop area (empty, while a page is dragged).
+  private var isSideDropArea: Bool {
+    guard let sideTable, case .emptyDropArea? = row(1, in: sideTable)?.kind else { return false }
+    return true
   }
 
   /// Scrolls part `id` of `dragScrollParts` by `dy` points (down the list when positive), as far as its rows go. Returns

@@ -279,6 +279,27 @@ final class DragController {
     return true
   }
 
+  // MARK: The list moving under a still pointer
+
+  private var listMovedRetrackScheduled = false
+
+  /// The list moved under the pointer (the drag's rows came in as it started): tracked again once that's laid out, so a
+  /// pointer held still from the pick-up has the target that's under it now, and a release does what's shown (Codex
+  /// review: the lift put the split screen's drop area under a still pointer, unlit, and a release after its wait sent
+  /// the page to the split screen).
+  func retrackAfterListMoved() {
+    guard isDragging, !listMovedRetrackScheduled else { return }
+    listMovedRetrackScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.listMovedRetrackScheduled = false
+        guard self.isDragging, let last = self.lastDragPoint else { return }
+        self.track(at: last.point, outside: last.outside)
+      }
+    }
+  }
+
   // MARK: Scrolling the list under the page
 
   /// The pointer's last place in the drag (window, top-left) and whether it was outside the window.
@@ -370,14 +391,8 @@ final class DragController {
   /// does its copy stuck on the part's top edge (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
-    // In a scroll zone past the list's edge: on the rows at that edge. On the Side section's label scrolling Main down:
-    // on Main's last rows in view, the slot going down with them (not at the top of the Side section, nor the split
-    // screen's drop area under an empty one's label).
-    var y = tabList.dragHitY(point.y)
-    if let zone = edgeScroll.currentZone, zone == (0, .bottom), let main = tabList.dragScrollParts()?.first, y > main.bottom {
-      y = main.bottom - Metrics.tabRowPitch / 2
-    }
-    let windowPoint = NSPoint(x: point.x, y: content.bounds.height - y)
+    // Past the list's edge in a scroll zone, or on the Side section's label: on the rows there (`dragHitY`).
+    let windowPoint = NSPoint(x: point.x, y: content.bounds.height - tabList.dragHitY(point.y, zone: edgeScroll.currentZone))
     for table in tabList.tables {
       guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
       var local = table.convert(windowPoint, from: nil)

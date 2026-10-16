@@ -174,6 +174,28 @@ extension UISuites {
       ctx.expect(abs(endAfter.minY - endBefore.minY) < 1, "back where it was before the drag")
       ctx.expectEqual(mainOrder(long.ws).firstIndex(of: low).map { mainOrder(long.ws)[safe: $0 + 1] }, target, "dropped above it")
 
+      // 5b. The empty Side section's label scrolls Main down, and with Main at its end it's still Main's end, not the
+      //     split screen: the target stays off the drop area, and a release leaves the page in Main.
+      let fromMiddle = try ctx.unwrap(mainOrder(long.ws).first { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }, "a page in view")
+      let middleRow = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: fromMiddle), "its row")
+      g = await E2EDragGesture.begin(at: NSPoint(x: middleRow.minX + middleRow.width * 0.3, y: middleRow.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
+      try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+      await g.hover(0.3)
+      let sideLabel = try ctx.unwrap(dropArea(), "drop area").maxY + TabListDividerView.height(atTop: false) / 2
+      _ = await hold(g, at: middle(), for: 0.15)
+      let toEnd = await hold(g, at: NSPoint(x: x(), y: sideLabel), for: 1.8)
+      let atEnd = offset()
+      await g.hover(0.4)
+      ctx.log("on the empty Side label for 1.8 s: Main \(toEnd) pt, then still at \(offset() - atEnd) pt")
+      ctx.expect(toEnd > 20 && offset() == atEnd, "Main scrolled down to its end", "\(toEnd) pt, then \(offset() - atEnd) pt")
+      ctx.expect(adapter.dragHoveredTarget() != "emptyArea", "at Main's end, the label still isn't the split screen's")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      ctx.expectEqual(ctx.tab(d, fromMiddle)?.area, .main, "released on the label, the page stays in Main")
+      ctx.checkTree(d, "after the drop on the empty Side label")
+      await ctx.sleep(0.3)
+
       // 6. The split screen's drop area waits a quarter second: the last page picked up (the list lifted, the pointer then
       //    over the drop area) and let go at once stays in its place; held still there, the area lights and takes it.
       let lastPage = try ctx.unwrap(mainOrder(long.ws).last, "last page")
@@ -191,10 +213,12 @@ extension UISuites {
       ctx.expectEqual(mainOrder(long.ws), orderBeforeQuick, "in its place")
       await ctx.sleep(0.3)
       let again = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lastPage), "last row")
+      // One drag event, then none: the lift comes after the drag's first tracking, and the drag tracks
+      // the pointer again once the list has moved under it.
       g = await E2EDragGesture.begin(at: NSPoint(x: again.minX + again.width * 0.3, y: again.midY), in: w)
-      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 6), duration: 0.05)
+      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 6), duration: 0.001)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-      try await ctx.waitUntil("held still, the drop area lights", timeout: 1) { adapter.dragHoveredTarget() == "emptyArea" }
+      try await ctx.waitUntil("held truly still, the drop area lights", timeout: 1) { adapter.dragHoveredTarget() == "emptyArea" }
       ctx.capture(w, "drag-scroll-drop-area-after-delay")
       await g.release()
       try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, lastPage)?.area == .side }
