@@ -4,9 +4,9 @@ import CoreGraphics
 /// on each part's section label (Main's under the workspace title, reaching up into the room under it; the Side
 /// section's between Main's pages and its own), and along the list's bottom edge, a little past it. None is on Main's
 /// last pages: the Side section's label scrolls Main down for a page coming down onto it, and the Side section up for
-/// one coming up onto it. Over an empty Side section (the split screen's drop area, whose label is the area's) Main's
-/// bottom zone is on its last pages instead. The slot under the pointer follows the rows as they go by, and what's
-/// under the pointer stays where a release drops the page. The deeper into a zone, the faster.
+/// one coming up onto it. An empty Side section's label too: over it the page is on Main's last rows, and only the
+/// split screen's drop area under it takes the page there. The slot under the pointer follows the rows as they go by,
+/// and what's under the pointer stays where a release drops the page. The deeper into a zone, the faster.
 ///
 /// A zone scrolls once the pointer has stayed in it a moment (`startDelay`), so passing through it leaves the list
 /// where it is. A pointer the zone came under without moving (a drag starting in it, the list moving under it,
@@ -40,18 +40,15 @@ public enum DragEdgeScroll {
     public var bottom: CGFloat
     /// The height of the section label on its top edge (its first row, or the copy stuck there); 0 without one.
     public var labelHeight: CGFloat
-    /// The split screen's drop area (an empty Side section while a page is dragged), its label the area's.
-    public var isDropArea: Bool
     /// Whether it has rows above or below the ones in view.
     public var canScrollUp: Bool
     public var canScrollDown: Bool
-    public init(id: Int, top: CGFloat, bottom: CGFloat, labelHeight: CGFloat = 0, isDropArea: Bool = false,
-                canScrollUp: Bool = true, canScrollDown: Bool = true) {
+    public init(id: Int, top: CGFloat, bottom: CGFloat, labelHeight: CGFloat = 0, canScrollUp: Bool = true,
+                canScrollDown: Bool = true) {
       self.id = id
       self.top = top
       self.bottom = bottom
       self.labelHeight = labelHeight
-      self.isDropArea = isDropArea
       self.canScrollUp = canScrollUp
       self.canScrollDown = canScrollDown
     }
@@ -74,7 +71,7 @@ public enum DragEdgeScroll {
   }
 
   /// The zones of `parts` (top to bottom) that scroll: each one's on its label, and at its bottom edge the next part's
-  /// label, or its last rows over the drop area, or the list's bottom zone.
+  /// label, or the list's bottom zone.
   public static func zones(_ parts: [Part]) -> [Zone] {
     var zones: [Zone] = []
     for (i, part) in parts.enumerated() where part.scrolls {
@@ -82,7 +79,7 @@ public enum DragEdgeScroll {
       zones.append(Zone(part: part.id, edge: .top, top: top.top, bottom: top.bottom, canScroll: part.canScrollUp))
       let next = i + 1 < parts.count ? parts[i + 1] : nil
       let bottom: (top: CGFloat, bottom: CGFloat)
-      if let next, !next.isDropArea, next.labelHeight > 0 {
+      if let next, next.labelHeight > 0 {
         bottom = labelZone(of: next)
       } else {
         bottom = (part.bottom - bottomZoneHeight, part.bottom + (next == nil ? bottomZoneOverhang : 0))

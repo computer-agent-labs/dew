@@ -943,10 +943,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let offset = part.scroll.contentView.bounds.minY
       let end = table.frame.height - part.scroll.frame.height
       let labelled = if case .header? = row(0, in: table)?.kind { true } else { false }
-      let dropArea = if case .emptyDropArea? = row(1, in: table)?.kind { true } else { false }
       return DragEdgeScroll.Part(id: id, top: top, bottom: top + part.scroll.frame.height,
-                                 labelHeight: labelled ? stuckLabelHeight(in: table) : 0, isDropArea: dropArea,
-                                 canScrollUp: offset > 0.5, canScrollDown: offset < end - 0.5)
+                                 labelHeight: labelled ? stuckLabelHeight(in: table) : 0, canScrollUp: offset > 0.5,
+                                 canScrollDown: offset < end - 0.5)
     }
   }
 

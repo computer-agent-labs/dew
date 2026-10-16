@@ -41,12 +41,14 @@ final class DragEdgeScrollTests: XCTestCase {
     XCTAssertEqual(DragEdgeScroll.zones([main]), [zone(0, .top, 192, 230), zone(0, .bottom, 777, 809)], "Main alone")
   }
 
-  /// Over the split screen's drop area (an empty Side section), whose label is the area's: Main's bottom zone is on its
-  /// last pages, short of the label; the area has none.
-  func testOverTheDropAreaMainsBottomZoneIsAboveIt() {
-    let area = DragEdgeScroll.Part(id: 1, top: 800, bottom: 946, labelHeight: 34, isDropArea: true, canScrollUp: false,
-                                   canScrollDown: false)
-    XCTAssertEqual(DragEdgeScroll.zones([main, area]), [zone(0, .top, 192, 230), zone(0, .bottom, 777, 800)])
+  /// An empty Side section (the split screen's drop area under its label) doesn't scroll: its label is Main's bottom zone
+  /// all the same.
+  func testAnEmptySideSectionsLabelIsMainsBottomZone() {
+    let area = DragEdgeScroll.Part(id: 1, top: 800, bottom: 946, labelHeight: 34, canScrollUp: false, canScrollDown: false)
+    XCTAssertEqual(DragEdgeScroll.zones([main, area]), [zone(0, .top, 192, 230), zone(0, .bottom, 800, 838)])
+    let down = run([(900, 0), (820, 0.1), (820, 0.1 + wait)], parts: [main, area])
+    XCTAssertEqual(down?.part, 0, "even coming up from the drop area: the only part to scroll")
+    XCTAssertGreaterThan(down?.velocity ?? 0, 0)
   }
 
   /// A part with all its rows in view has none; one at its top or end has no zone that way.

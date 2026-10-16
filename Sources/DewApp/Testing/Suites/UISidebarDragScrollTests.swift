@@ -29,11 +29,9 @@ extension UISuites {
         return sideTable.convert(sideTable.rect(ofRow: last), to: nil)
       }
       @MainActor func x() -> CGFloat { mainView().minX + TabListContainerView.bleed + mainView().width * 0.3 }
-      /// A point `depth` pt into Main's bottom zone (its last rows, over the drop area) or its top one (its label), from
-      /// the zone's inner edge.
-      @MainActor func bottomZone(_ depth: CGFloat) -> NSPoint {
-        NSPoint(x: x(), y: mainView().minY + DragEdgeScroll.bottomZoneHeight - depth)
-      }
+      /// A point `depth` pt into Main's bottom zone (the empty Side section's label, over the drop area) or its top one
+      /// (its label), from the zone's inner edge.
+      @MainActor func bottomZone(_ depth: CGFloat) -> NSPoint { NSPoint(x: x(), y: mainView().minY - depth) }
       @MainActor func topZone(_ depth: CGFloat) -> NSPoint {
         NSPoint(x: x(), y: mainView().maxY - TabListDividerView.height(atTop: true) - DragEdgeScroll.pastLabel + depth)
       }
@@ -122,8 +120,8 @@ extension UISuites {
       ctx.expectEqual(offset(), 0, "a page high up doesn't move the list")
       let lastVisible = try ctx.unwrap(mainOrder(long.ws).last { d.e2eSidebarRowFrame(tabID: $0) != nil }, "last row in view")
       _ = await hold(g, at: middle(), for: 0.15)
-      let down = await hold(g, at: bottomZone(12), for: 0.6)
-      ctx.log("12 pt into the bottom zone for 0.6 s: \(down) pt")
+      let down = await hold(g, at: bottomZone(22), for: 0.6)
+      ctx.log("22 pt into the bottom zone (on the Side label) for 0.6 s: \(down) pt")
       ctx.expect(down > 60, "it scrolled down", "\(down) pt")
       let slotDown = try ctx.unwrap(d.e2eDragProjection()?.anchorTabID, "slot")
       let downOrder = mainOrder(long.ws)
@@ -141,10 +139,12 @@ extension UISuites {
       await g.move(to: middle(), duration: 0.12)
       await g.hover(0.3)
       ctx.expectEqual(offset() - beforePass, 0, "passing through the zone, the list stays")
-      await g.move(to: bottomZone(12), duration: 0.1)
+      await g.move(to: bottomZone(22), duration: 0.1)
       let beforeWait = offset()
       await g.hover(DragEdgeScroll.startDelay - 0.15)
       ctx.expectEqual(offset() - beforeWait, 0, "less than the wait, the list stays")
+      ctx.expect(adapter.dragHoveredTarget() == nil, "on the Side label, the drop area isn't the target")
+      ctx.expect(d.e2eDragProjection()?.anchorTabID.map { ctx.tab(d, $0)?.area == .main } == true, "the slot on Main's last rows")
       await g.hover(0.5)
       ctx.expect(offset() - beforeWait > 20, "held on, it scrolls", "\(offset() - beforeWait) pt")
       try await dropInTheMiddle(g, fromTop, long.ws)

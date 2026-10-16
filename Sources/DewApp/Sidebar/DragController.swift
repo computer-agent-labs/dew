@@ -375,8 +375,9 @@ final class DragController {
   /// does its copy stuck on the part's top edge (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
-    // In a scroll zone past the list's edge: on the rows at that edge. Come down onto the Side section's label, which
-    // scrolls Main down: on Main's last rows in view, the slot going down with them (not at the top of the Side section).
+    // In a scroll zone past the list's edge: on the rows at that edge. On the Side section's label scrolling Main down:
+    // on Main's last rows in view, the slot going down with them (not at the top of the Side section, nor the split
+    // screen's drop area under an empty one's label).
     var y = tabList.dragHitY(point.y)
     if let zone = edgeScroll.currentZone, zone == (0, .bottom), let main = tabList.dragScrollParts()?.first, y > main.bottom {
       y = main.bottom - Metrics.tabRowPitch / 2
