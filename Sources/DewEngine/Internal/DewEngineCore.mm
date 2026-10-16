@@ -501,6 +501,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSArray<DewUserScript*>* _userScripts;
   int _scriptsVersion;
   BOOL _shutDown;
+  id _powerStateObserver;  // NSProcessInfoPowerStateDidChangeNotification → Energy Saver (ApplyEnergySaver)
   BOOL _quitting;
   BOOL _downloadCancellationDrained;
   BOOL _quitBrowsersClosed;
@@ -805,6 +806,63 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   [_whenContextReady[key] addObject:[block copy]];
 }
 
+// MARK: Energy Saver
+
+// Chromium's Energy Saver ("battery saver") caps every page at 30 frames a second (StartThrottlingAllFrameSinks), and by
+// default — Chrome's "below 20 %" — turns itself on whenever the Mac runs on battery under 20 %: scrolling then shows a
+// quarter of a ProMotion display's frames. Dew follows Safari instead (2026-10-16): no cap of its own, only
+// while macOS Low Power Mode is on. The state is a Local State preference (0 = off, 3 = on); a managed policy wins.
+static const char kEnergySaverState[] = "performance_tuning.battery_saver_mode.state";
+
+static void ApplyEnergySaver() {
+  if (!CefCurrentlyOn(TID_UI)) {
+    return;
+  }
+  const char* kState = kEnergySaverState;
+  CefRefPtr<CefPreferenceManager> prefs = CefPreferenceManager::GetGlobalPreferenceManager();
+  static BOOL managedLogged = NO;  // one line per stretch of policy control, not one per notification
+  if (!prefs || !prefs->HasPreference(kState) || !prefs->CanSetPreference(kState)) {
+    if (!managedLogged) {
+      managedLogged = YES;
+      dew::Log("energy saver: %s is managed or unavailable; its effective value is left as it is", kState);
+    }
+    return;
+  }
+  managedLogged = NO;
+  const BOOL lowPower = NSProcessInfo.processInfo.lowPowerModeEnabled;
+  const int state = lowPower ? 3 : 0;
+  CefRefPtr<CefValue> current = prefs->GetPreference(kState);
+  if (current && current->GetType() == VTYPE_INT && current->GetInt() == state) {
+    return;
+  }
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetInt(state);
+  CefString error;
+  if (prefs->SetPreference(kState, value, error)) {
+    dew::Log("energy saver %s, following Low Power Mode", lowPower ? "on" : "off");
+  } else {
+    dew::Log("energy saver: %s not set (%s)", kState, error.ToString().c_str());
+  }
+}
+
+static CefRefPtr<CefRegistration> g_energySaverRegistration;
+
+// Anything else changing the state (a managed policy coming or going) is answered with Dew's own again, on the next
+// turn: setting a preference from inside its change notification aborts Chromium.
+class EnergySaverObserver : public CefPreferenceObserver {
+ public:
+  void OnPreferenceChanged(const CefString&) override {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (g_energySaverRegistration) {  // cleared before CefShutdown
+        ApplyEnergySaver();
+      }
+    });
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(EnergySaverObserver);
+};
+
 // MARK: Profile-wide settings (every profile: the shared one, isolated ones, incognito)
 
 // nil / absent = never set (Chromium's own default is left alone).
@@ -889,6 +947,25 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
   g_globalContextReady = YES;
   ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+  ApplyEnergySaver();
+  if (!g_energySaverRegistration) {
+    if (CefRefPtr<CefPreferenceManager> prefs = CefPreferenceManager::GetGlobalPreferenceManager()) {
+      g_energySaverRegistration = prefs->AddPreferenceObserver(kEnergySaverState, new EnergySaverObserver());
+    }
+  }
+  if (!_powerStateObserver) {
+    __weak DewEngineCore* weakSelf = self;
+    _powerStateObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSProcessInfoPowerStateDidChangeNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification*) {
+                  DewEngineCore* s = weakSelf;
+                  if (s && !s->_shutDown) {
+                    ApplyEnergySaver();
+                  }
+                }];
+  }
 }
 
 - (void)profileContextDidInitialize:(NSString*)key {
@@ -1805,6 +1882,11 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
     return;
   }
   _shutDown = YES;
+  if (_powerStateObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_powerStateObserver];
+    _powerStateObserver = nil;
+  }
+  g_energySaverRegistration = nullptr;
   const double t0 = dew::NowMs();
   const size_t liveBrowsers = dew::LiveBrowserCount();
   const size_t liveGhosts = dew::LiveGhostWindowCount();
