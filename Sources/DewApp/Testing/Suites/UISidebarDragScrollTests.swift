@@ -8,7 +8,7 @@ import DewCore
 /// after it's picked up (`DragController.splitDropAreaDelay`).
 extension UISuites {
   func addDragScrollTests(_ s: E2ESuite) {
-    s.test("drag: the list scrolls under a page held on its top or bottom edge, not when the page comes over the edge, and a page picked up low moves the list up by the split screen's drop area, which waits a quarter second",
+    s.test("drag: the list scrolls under a page held a moment on its top or bottom edge, not one passing through, and a page picked up low moves the list up by the split screen's drop area, which waits a quarter second",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
@@ -96,12 +96,13 @@ extension UISuites {
       ctx.expectEqual(app.dragController.edgeScrolledDistance, scrolledBefore, "no edge scroll")
       ctx.capture(w, "drag-scroll-picked-up-low")
 
-      // 2. Up the list from its top edge: coming from the rows, it scrolls up, the slot following the rows going by.
+      // 2. Up the list from its top edge: held there past the wait, it scrolls up, the slot following the rows going by.
       let topVisible = try ctx.unwrap(order.first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "top row in view")
       _ = await hold(g, at: middle(), for: 0.15)
       let up = await hold(g, at: topZone(12), for: 0.6)
       ctx.log("12 pt into the top zone for 0.6 s: \(up) pt")
       ctx.expect(up < -60, "it scrolled up", "\(up) pt")
+      ctx.capture(w, "drag-scroll-up")
       let slotUp = try ctx.unwrap(d.e2eDragProjection()?.anchorTabID, "slot")
       let topIndex = try ctx.unwrap(order.firstIndex(of: topVisible), "top row")
       ctx.expect((order.firstIndex(of: slotUp) ?? .max) < topIndex, "the slot at a page that was above the rows in view")
@@ -127,16 +128,22 @@ extension UISuites {
                  "the slot at a page that was below the rows in view")
       ctx.capture(w, "drag-scroll-down")
 
-      // 4. Up from the split screen's drop area into the bottom zone: over the edge, the list stays.
+      // 4. The zone's wait: up from the split screen's drop area through the bottom zone to the rows, the list stays;
+      //    held in the zone less than the wait, it stays; held on, it scrolls.
       let area = try ctx.unwrap(dropArea(), "drop area")
       await g.move(to: NSPoint(x: x(), y: area.midY), duration: 0.25)
       await g.hover(0.15)
       ctx.expectEqual(adapter.dragHoveredTarget(), "emptyArea", "the drop area is the target")
-      let overEdge = await hold(g, at: bottomZone(12), for: 0.5)
-      ctx.expectEqual(overEdge, 0, "come over the edge, the list stays")
-      // Back toward the edge from there: it scrolls.
-      let back = await hold(g, at: bottomZone(20), for: 0.4)
-      ctx.expect(back > 20, "heading back to the edge, it scrolls", "\(back) pt")
+      let beforePass = offset()
+      await g.move(to: middle(), duration: 0.12)
+      await g.hover(0.3)
+      ctx.expectEqual(offset() - beforePass, 0, "passing through the zone, the list stays")
+      await g.move(to: bottomZone(12), duration: 0.1)
+      let beforeWait = offset()
+      await g.hover(DragEdgeScroll.startDelay - 0.15)
+      ctx.expectEqual(offset() - beforeWait, 0, "less than the wait, the list stays")
+      await g.hover(0.5)
+      ctx.expect(offset() - beforeWait > 20, "held on, it scrolls", "\(offset() - beforeWait) pt")
       try await dropInTheMiddle(g, fromTop, long.ws)
       ctx.checkTree(d, "after the drop scrolled down to")
 
@@ -201,6 +208,17 @@ extension UISuites {
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
       @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
 
+      // The labels' spacing (2026-10-16): a short workspace, two main pages and two side pages, nothing dragged.
+      let short = try await ctx.workspace(d, "Spacing", tree: [("m1", []), ("m2", []), ("s1", []), ("s2", [])])
+      for id in [short["s1"], short["s2"]] { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
+      try await ctx.waitUntil("two side pages", timeout: 3) { order(short.ws, .side).count == 2 }
+      await ctx.sleep(0.4)
+      if let title = E2EViewFrames.frame("sidebar.workspaceTitle", in: w), let applets = app.sidebar.dropFrames.applets {
+        let rows = (0..<list.rows.count).compactMap { i in list.rowRectInWindow(i).map { "\(list.rows[i].debugID.prefix(12)) \($0.minY)–\($0.maxY)" } }
+        ctx.log("spacing: window \(w.contentView?.bounds.height ?? 0); applets \(applets.minY)–\(applets.maxY) (top-left); title \(title.minY)–\(title.maxY); rows (bottom-left) \(rows.joined(separator: ", "))")
+      }
+      ctx.capture(w, "label-spacing")
+
       let long = try await ctx.workspace(d, "StuckLabels", tree: (1...40).map { ("\($0)", []) })
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
@@ -219,7 +237,7 @@ extension UISuites {
       }
       let firstInView = try ctx.unwrap(order(long.ws, .main).first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page in view")
       let firstFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: firstInView), "its row")
-      ctx.expect(firstFrame.maxY <= mainView.maxY - 34 + 1, "the first page in view starts under the label")
+      ctx.expect(firstFrame.maxY <= mainView.maxY - TabListDividerView.height(atTop: true) + 1, "the first page in view starts under the label")
       ctx.capture(w, "stuck-label-main")
 
       // The Side section, on the mark with its twelve pages, scrolled on its own: its label stays too.

@@ -6,6 +6,8 @@ import SwiftUI
 /// (else secondary@0.8, via white × colorMultiply), icon only when focused; padding h10 t8 b2, height 34.
 struct TabListDividerView: View {
   let section: TabListSection
+  /// Under the workspace title: the list's first row, or stuck on the top edge of Main's part.
+  var atTop = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -63,11 +65,15 @@ struct TabListDividerView: View {
     // bearing.
     .padding(.leading, Metrics.tabContentInset - 1)
     .padding(.trailing, Metrics.tabContentInset)
-    .padding(.top, 8)
-    .padding(.bottom, 2)
-    .frame(height: 34)
+    .padding(.top, atTop ? 2.5 : 10.5)
+    .frame(height: Self.height(atTop: atTop), alignment: .top)
     .background(palette.frameFill)
   }
+
+  /// The label's row height. Its text is as far under what's above it as the workspace title's is under the applets:
+  /// 29.5 pt from the title's baseline, or from the New Page row's over a section, to the label's cap height; and the
+  /// first page's text 25 pt under the label's baseline either way.
+  static func height(atTop: Bool) -> CGFloat { atTop ? 26 : 34 }
 }
 
 /// The dashed outline of a place a dragged page can go: a section's "Drop a page here" area and the placeholder where

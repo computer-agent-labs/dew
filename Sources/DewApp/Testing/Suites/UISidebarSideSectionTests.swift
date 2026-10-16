@@ -163,7 +163,7 @@ extension UISuites {
       // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back
       // under Main, which put a Main page under the pointer and the slot back, at each move.
       let pitch = Metrics.tabRowPitch
-      let fitting = Int(((container.bounds.height - 34 - pitch - 34 - emptyDrop.height) / pitch).rounded(.down))
+      let fitting = Int(((container.bounds.height - TabListDividerView.height(atTop: true) - pitch - 34 - emptyDrop.height) / pitch).rounded(.down))
       let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })
       makeSidePages([threshold["t0"]])
       try await ctx.waitUntil("its row in the Side section", timeout: 3) { inSideTable(threshold["t0"]) }

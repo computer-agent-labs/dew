@@ -5,17 +5,18 @@ import CoreGraphics
 /// bottom edges, inside the part: the slot under the pointer follows the rows as they go by, and what's under the
 /// pointer stays where a release drops the page. The deeper into a zone, the faster.
 ///
-/// A zone only scrolls once the pointer moves toward its edge (`activationTravel`): coming into it from the rows does
-/// at once, but a pointer brought there from past the edge (up from the split screen's drop area under Main, down from
-/// the workspace's name), or put there by the list moving under it (a drag starting on the last row, `DragStartShift`),
-/// leaves the list where it is.
+/// A zone scrolls once the pointer has stayed in it a moment (`startDelay`), so passing through it leaves the list
+/// where it is. A pointer the zone came under without moving (a drag starting on the last row, the list moving under
+/// it, `DragStartShift`) waits for a move first.
 public enum DragEdgeScroll {
   public enum Edge: Equatable, Sendable { case top, bottom }
 
-  /// The zone's height, from the part's edge in (a row is 40 pt).
-  public static let zoneHeight: CGFloat = 24
-  /// How far toward the edge the pointer moves in a zone before it scrolls (`Tracker`).
-  public static let activationTravel: CGFloat = 4
+  /// The zone's height, from the part's edge in (a row is 40 pt): 24 pt, then 5 % more.
+  public static let zoneHeight: CGFloat = 24 * 1.05
+  /// How long the pointer stays in a zone before the list scrolls (`Tracker`), as the split screen's drop area waits.
+  public static let startDelay: Double = 0.25
+  /// How far a pointer the zone came under has to move before the wait starts.
+  public static let armingMove: CGFloat = 3
   /// Points per second at the zone's inner edge (2 rows) and on the part's edge (20 rows).
   public static let minimumSpeed: CGFloat = 80
   public static let maximumSpeed: CGFloat = 800
@@ -61,36 +62,41 @@ public enum DragEdgeScroll {
   public struct Tracker: Sendable {
     /// The zone the pointer is in (its part's id and edge).
     private var zone: (part: Int, edge: Edge)?
-    /// The shallowest the pointer has been in that zone, counting where it came from.
-    private var shallowest: CGFloat = 0
+    /// When the wait in it started; nil while the pointer the zone came under hasn't moved.
+    private var waitingSince: Double?
+    /// Where that pointer was when the zone came under it.
+    private var restY: CGFloat = 0
     /// The pointer's last y, nil before the first.
     private var lastY: CGFloat?
     public private(set) var isScrolling = false
+    /// The pointer is in a zone: waiting, or scrolling.
+    public var isInZone: Bool { zone != nil }
 
     public init() {}
 
-    /// The scroll velocity for the pointer at `y` over `parts` (nil when it's off the list's column): points per second,
-    /// negative up the list, for the part `part`; nil when the list stays.
-    public mutating func update(pointerY y: CGFloat, parts: [Part]?) -> (part: Int, velocity: CGFloat)? {
+    /// The scroll velocity for the pointer at `y` over `parts` (nil when it's off the list's column) at time `now`
+    /// (seconds): points per second, negative up the list, for the part `part`; nil when the list stays.
+    public mutating func update(pointerY y: CGFloat, parts: [Part]?, now: Double) -> (part: Int, velocity: CGFloat)? {
       defer { lastY = y }
       guard let part = parts?.first(where: { $0.edge(at: y) != nil }), let edge = part.edge(at: y) else {
         zone = nil
         isScrolling = false
         return nil
       }
-      let depth = part.depth(of: y, in: edge)
-      if let zone, zone.part == part.id, zone.edge == edge {
-        shallowest = min(shallowest, depth)
-      } else {
-        // Entering it: from where the pointer was (inside the part when it came from the rows, past the edge when it came
-        // over the edge), or from here when the list moved under a still pointer or the drag starts in it.
+      if zone?.part != part.id || zone?.edge != edge {
+        // Moved into it: the wait starts. Put there (the drag starting in it, the list moving under a still pointer): not
+        // until the pointer moves.
         zone = (part.id, edge)
-        shallowest = min(depth, lastY.map { part.depth(of: $0, in: edge) } ?? depth)
         isScrolling = false
+        let moved = lastY.map { abs($0 - y) > 0.5 } ?? false
+        waitingSince = moved ? now : nil
+        restY = y
+      } else if waitingSince == nil, abs(y - restY) >= DragEdgeScroll.armingMove {
+        waitingSince = now
       }
-      if !isScrolling, depth >= shallowest + DragEdgeScroll.activationTravel { isScrolling = true }
+      if !isScrolling, let since = waitingSince, now - since >= DragEdgeScroll.startDelay - 1e-9 { isScrolling = true }
       guard isScrolling else { return nil }
-      let speed = DragEdgeScroll.speed(depth: depth)
+      let speed = DragEdgeScroll.speed(depth: part.depth(of: y, in: edge))
       return (part.id, edge == .top ? -speed : speed)
     }
   }

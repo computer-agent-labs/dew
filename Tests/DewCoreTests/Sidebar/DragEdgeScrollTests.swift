@@ -9,103 +9,103 @@ final class DragEdgeScrollTests: XCTestCase {
   private let main = DragEdgeScroll.Part(id: 0, top: 200, bottom: 800)
   private let side = DragEdgeScroll.Part(id: 1, top: 800, bottom: 1000)
   private var parts: [DragEdgeScroll.Part] { [main, side] }
+  private let zone = DragEdgeScroll.zoneHeight
+  private let wait = DragEdgeScroll.startDelay
 
-  /// Feeds `ys` to a tracker one after the other; the last answer.
-  private func run(_ ys: [CGFloat], parts: [DragEdgeScroll.Part]? = nil, tracker: inout DragEdgeScroll.Tracker)
+  /// Feeds the pointer's `(y, time)` samples to a tracker; the last answer.
+  private func run(_ samples: [(CGFloat, Double)], parts: [DragEdgeScroll.Part]? = nil, tracker: inout DragEdgeScroll.Tracker)
     -> (part: Int, velocity: CGFloat)? {
     var last: (part: Int, velocity: CGFloat)?
-    for y in ys { last = tracker.update(pointerY: y, parts: parts ?? self.parts) }
+    for (y, t) in samples { last = tracker.update(pointerY: y, parts: parts ?? self.parts, now: t) }
     return last
   }
 
-  private func run(_ ys: [CGFloat], parts: [DragEdgeScroll.Part]? = nil) -> (part: Int, velocity: CGFloat)? {
+  private func run(_ samples: [(CGFloat, Double)], parts: [DragEdgeScroll.Part]? = nil) -> (part: Int, velocity: CGFloat)? {
     var tracker = DragEdgeScroll.Tracker()
-    return run(ys, parts: parts, tracker: &tracker)
+    return run(samples, parts: parts, tracker: &tracker)
+  }
+
+  func testTheStripsAreFivePercentTallerThan24Points() {
+    XCTAssertEqual(zone, 25.2, accuracy: 0.001)
   }
 
   func testTheSpeedQuickensTowardTheEdge() {
     XCTAssertEqual(DragEdgeScroll.speed(depth: 0), DragEdgeScroll.minimumSpeed)
-    XCTAssertEqual(DragEdgeScroll.speed(depth: DragEdgeScroll.zoneHeight), DragEdgeScroll.maximumSpeed)
+    XCTAssertEqual(DragEdgeScroll.speed(depth: zone), DragEdgeScroll.maximumSpeed)
     XCTAssertEqual(DragEdgeScroll.speed(depth: 100), DragEdgeScroll.maximumSpeed, "no faster past the edge")
     XCTAssertLessThan(DragEdgeScroll.speed(depth: 6), DragEdgeScroll.speed(depth: 12))
     XCTAssertLessThan(DragEdgeScroll.speed(depth: 12), DragEdgeScroll.speed(depth: 18))
   }
 
-  func testComingFromTheRowsScrollsTowardThatEdge() {
-    let down = run([500, 790])
+  /// Held in a zone for the wait, the list scrolls that way, faster deeper in.
+  func testAPageHeldInAZoneScrollsAfterTheWait() {
+    let y = 800 - zone + 14
+    XCTAssertNil(run([(500, 0), (y, 0.1)]), "just in")
+    XCTAssertNil(run([(500, 0), (y, 0.1), (y, 0.1 + wait - 0.01)]), "not quite")
+    let down = run([(500, 0), (y, 0.1), (y, 0.1 + wait)])
     XCTAssertEqual(down?.part, 0)
-    XCTAssertEqual(down?.velocity ?? 0, DragEdgeScroll.speed(depth: 790 - (800 - 24)), accuracy: 0.001, "down, by depth")
-    let up = run([500, 205])
-    XCTAssertEqual(up?.part, 0)
-    XCTAssertEqual(up?.velocity ?? 0, -DragEdgeScroll.speed(depth: 224 - 205), accuracy: 0.001, "up the list")
+    XCTAssertEqual(down?.velocity ?? 0, DragEdgeScroll.speed(depth: 14), accuracy: 0.001, "down, by depth")
+    let up = run([(500, 0), (205, 0.1), (205, 0.1 + wait)])
+    XCTAssertEqual(up?.velocity ?? 0, -DragEdgeScroll.speed(depth: 200 + zone - 205), accuracy: 0.001, "up the list")
   }
 
-  func testTheRowsOutsideTheZonesDontScroll() {
-    XCTAssertNil(run([500]))
-    XCTAssertNil(run([500, 760]), "just above the bottom zone")
-    XCTAssertNil(run([500, 790, 500]), "leaving the zone stops it")
+  /// Passing through a zone, or coming over its edge and moving on, doesn't scroll.
+  func testPassingThroughAZoneDoesntScroll() {
+    XCTAssertNil(run([(900, 0), (795, 0.05), (785, 0.1), (600, 0.15)]), "up from the drop area through Main's bottom zone")
+    XCTAssertNil(run([(150, 0), (210, 0.05), (400, 0.1)]), "down from the workspace's name")
+    // Coming over the edge and staying: it scrolls once the wait is over (a short wait, not the way it came).
+    XCTAssertNotNil(run([(900, 0), (790, 0.05), (790, 0.05 + wait)]))
+  }
+
+  func testOutsideTheZonesNothingScrolls() {
+    XCTAssertNil(run([(500, 0), (500, 1)]))
+    XCTAssertNil(run([(500, 0), (800 - zone - 5, 0.1), (800 - zone - 5, 1)]), "just above the bottom zone")
     var tracker = DragEdgeScroll.Tracker()
-    XCTAssertNotNil(run([500, 790], tracker: &tracker))
-    XCTAssertNil(tracker.update(pointerY: 790, parts: nil), "off the list's column")
-    XCTAssertFalse(tracker.isScrolling)
+    XCTAssertNotNil(run([(500, 0), (790, 0.1), (790, 0.5)], tracker: &tracker))
+    XCTAssertNil(tracker.update(pointerY: 500, parts: parts, now: 0.6), "leaving the zone stops it")
+    XCTAssertNil(tracker.update(pointerY: 790, parts: parts, now: 0.7), "back in: the wait again")
+    XCTAssertNil(tracker.update(pointerY: 790, parts: nil, now: 2), "off the list's column")
+    XCTAssertFalse(tracker.isInZone)
   }
 
   /// Held still, it keeps scrolling at the same speed (the list moves under the pointer, frame after frame).
   func testAStillPointerKeepsScrolling() {
     var tracker = DragEdgeScroll.Tracker()
-    let first = run([500, 790], tracker: &tracker)
-    for _ in 0..<10 { XCTAssertEqual(tracker.update(pointerY: 790, parts: parts)?.velocity, first?.velocity) }
+    let first = run([(500, 0), (790, 0.1), (790, 0.5)], tracker: &tracker)
+    XCTAssertNotNil(first)
+    for i in 1...10 { XCTAssertEqual(tracker.update(pointerY: 790, parts: parts, now: 0.5 + Double(i) / 120)?.velocity, first?.velocity) }
   }
 
-  /// Moving back toward the rows in the zone slows it down; it stops only out of the zone.
-  func testEasingOffInTheZoneSlowsIt() {
-    var tracker = DragEdgeScroll.Tracker()
-    let fast = run([500, 798], tracker: &tracker)?.velocity ?? 0
-    let slow = tracker.update(pointerY: 780, parts: parts)?.velocity ?? 0
-    XCTAssertGreaterThan(fast, slow)
-    XCTAssertGreaterThan(slow, 0)
-  }
-
-  /// Up from the split screen's drop area into Main's bottom zone: the pointer goes away from the edge, the list stays;
-  /// back toward the edge by `activationTravel`, it scrolls.
-  func testComingOverTheEdgeDoesntScrollUntilItHeadsBack() {
-    var tracker = DragEdgeScroll.Tracker()
-    XCTAssertNil(run([900, 805, 795, 785], tracker: &tracker), "up through the zone")
-    XCTAssertNil(tracker.update(pointerY: 787, parts: parts), "2 pt back")
-    XCTAssertNotNil(tracker.update(pointerY: 789, parts: parts), "4 pt back toward the edge")
-    // Down from the workspace's name over the list's top edge.
-    XCTAssertNil(run([150, 199, 202, 215]))
-  }
-
-  /// A drag starting in a zone (a page picked up on the last row), or the list moving under a still pointer (the drag's
-  /// Side section coming in under it), leaves the list where it is until the pointer heads for the edge.
-  func testAPointerPutInAZoneWaitsForAMoveTowardTheEdge() {
-    XCTAssertNil(run([790]), "the drag starts there")
-    XCTAssertNil(run([790, 791, 792, 793]), "3 pt")
-    XCTAssertNotNil(run([790, 791, 792, 794]), "4 pt")
+  /// A drag starting in a zone, or the list moving under a still pointer (the drag's Side section coming in under it):
+  /// the list stays, however long, until the pointer moves; then the wait.
+  func testAPointerPutInAZoneWaitsForAMoveThenTheWait() {
+    XCTAssertNil(run([(790, 0), (790, 2)]), "the drag starts there, held still")
+    XCTAssertNil(run([(790, 0), (791, 0.1), (792, 2)]), "jitter under 3 pt")
+    XCTAssertNil(run([(790, 0), (793, 1), (793, 1 + wait - 0.01)]), "moved: the wait starts then")
+    XCTAssertNotNil(run([(790, 0), (793, 1), (793, 1 + wait)]))
     var tracker = DragEdgeScroll.Tracker()
     let tall = DragEdgeScroll.Part(id: 0, top: 200, bottom: 1000)
-    XCTAssertNil(run([700, 900], parts: [tall], tracker: &tracker), "in the rows")
-    // The Side section comes in under the pointer: Main ends at 920, the pointer at 900 is in its bottom zone.
+    XCTAssertNil(run([(700, 0), (900, 0.1)], parts: [tall], tracker: &tracker), "in the rows")
     let shorter = DragEdgeScroll.Part(id: 0, top: 200, bottom: 920)
-    XCTAssertNil(tracker.update(pointerY: 900, parts: [shorter]), "the list moved, not the pointer")
-    XCTAssertNotNil(tracker.update(pointerY: 905, parts: [shorter]), "then toward the edge")
+    XCTAssertTrue(tracker.update(pointerY: 900, parts: [shorter], now: 0.2) == nil && tracker.isInZone, "the list moved, not the pointer")
+    XCTAssertNil(tracker.update(pointerY: 900, parts: [shorter], now: 3), "still")
+    XCTAssertNil(tracker.update(pointerY: 905, parts: [shorter], now: 3.1))
+    XCTAssertNotNil(tracker.update(pointerY: 905, parts: [shorter], now: 3.1 + wait), "moved, then waited")
   }
 
-  /// The Side section's own zones scroll it when it scrolls on its own; going from Main's bottom zone into the Side
-  /// section's top one is over its edge.
+  /// Each part has its own zones, each with its own wait.
   func testEachPartHasItsOwnZones() {
-    let sideDown = run([900, 990])
+    let sideDown = run([(900, 0), (990, 0.1), (990, 0.1 + wait)])
     XCTAssertEqual(sideDown?.part, 1)
     XCTAssertGreaterThan(sideDown?.velocity ?? 0, 0)
-    XCTAssertNil(run([500, 790, 801, 810]), "from Main's zone down into the Side section's top one")
+    XCTAssertNil(run([(500, 0), (790, 0.1), (801, 0.2), (801, 0.2 + wait - 0.01)]), "into the Side section's zone: its own wait")
   }
 
   func testAShortPartHasNoZones() {
     let short = DragEdgeScroll.Part(id: 0, top: 200, bottom: 200 + DragEdgeScroll.minimumPartHeight - 1)
-    XCTAssertNil(run([230, 265], parts: [short]))
+    XCTAssertNil(run([(230, 0), (265, 0.1), (265, 1)], parts: [short]))
     let enough = DragEdgeScroll.Part(id: 0, top: 200, bottom: 200 + DragEdgeScroll.minimumPartHeight)
-    XCTAssertNotNil(run([236, 265], parts: [enough]))
+    XCTAssertNotNil(run([(238, 0), (270, 0.1), (270, 1)], parts: [enough]))
   }
 
   // MARK: The list moving up as a page low in it is picked up

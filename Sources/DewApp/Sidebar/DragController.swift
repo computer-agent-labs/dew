@@ -293,9 +293,11 @@ final class DragController {
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
-    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: overList ? tabList?.dragScrollParts(at: point) : nil)
+    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: overList ? tabList?.dragScrollParts(at: point) : nil,
+                                           now: CACurrentMediaTime())
     tabList?.container?.showDragScrollZones(app.sidebar.tabDrag != nil, scrolling: edgeScrollVelocity.map { ($0.part, $0.velocity < 0) })
-    if edgeScrollVelocity == nil {
+    // Ticking while the pointer is in a zone: its wait runs out under a still pointer too.
+    if !edgeScroll.isInZone {
       stopEdgeScroll()
     } else if edgeScrollLink == nil, let view = window?.contentView {
       // On the display's frames, in every run loop mode (the button is held: AppKit may be tracking the mouse).
@@ -313,18 +315,19 @@ final class DragController {
     edgeScrollLink = nil
   }
 
-  /// One frame of the list scrolling under a still page: the slot follows the rows going by under the pointer. Stops at
-  /// the end of the rows (the next move starts it again).
+  /// One frame with the page in a zone: the list scrolls under it once the zone's wait is over, and the pointer is
+  /// tracked again, so the slot follows the rows going by and a still pointer's wait runs out.
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
     lastEdgeScrollTick = now
-    guard isDragging, let scroll = edgeScrollVelocity, let last = lastDragPoint, let tabList,
-          tabList.scrollDragPart(scroll.part, by: scroll.velocity * dt) else {
+    guard isDragging, let last = lastDragPoint, let tabList else {
       stopEdgeScroll()
       return
     }
-    edgeScrolledDistance += abs(scroll.velocity * dt)
+    if let scroll = edgeScrollVelocity, tabList.scrollDragPart(scroll.part, by: scroll.velocity * dt) {
+      edgeScrolledDistance += abs(scroll.velocity * dt)
+    }
     track(at: last.point, outside: last.outside)
   }
 

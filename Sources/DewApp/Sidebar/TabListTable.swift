@@ -627,6 +627,27 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     rows = newRows
     lastSlides = [:]
     for change in changes { perform(change, animate: animate) }
+    // The list's first row is a label under the workspace title (`TabListDividerView.height(atTop:)`): one that came to
+    // or left that place without being inserted takes its height and look there.
+    if old.first?.id != newRows.first?.id {
+      let moved = IndexSet([old.first?.id, newRows.first?.id].compactMap { id in
+        newRows[..<newStart].firstIndex { $0.id == id }.flatMap { i -> Int? in
+          if case .header = newRows[i].kind { return i } else { return nil }
+        }
+      })
+      for i in moved {
+        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView {
+          configure(cell, for: newRows[i], atTop: isListTop(i, in: table))
+        }
+      }
+      if !moved.isEmpty {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          ctx.allowsImplicitAnimation = false
+          table.noteHeightOfRows(withIndexesChanged: moved)
+        }
+      }
+    }
   }
 
   /// What one table does for a row change, read before `rows` changes (the old rows' places on screen).
@@ -652,7 +673,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       var changed = IndexSet()
       for i in newIDs.indices where oldIDs[i] != newIDs[i] { changed.insert(i) }
       let origins = animate ? rowOrigins(of: old, at: changed, in: table) : [:]
-      let heightsChanged = changed.contains { rowHeight(old[$0], in: table) != rowHeight(newRows[$0], in: table) }
+      let heightsChanged = changed.contains { rowHeight(old[$0], in: table, at: $0) != rowHeight(newRows[$0], in: table, at: $0) }
       return .moves(table, changed: changed, origins: origins, heightsChanged: heightsChanged, rows: newRows)
     }
     let visible = table.rows(in: table.visibleRect)
@@ -690,7 +711,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // each reloaded row, a synchronous focus traversal (~3 ms per row). Rows without a view get the right content
       // from the data source when they are created.
       for i in changed {
-        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView { configure(cell, for: newRows[i]) }
+        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView {
+          configure(cell, for: newRows[i], atTop: isListTop(i, in: table))
+        }
       }
       if heightsChanged {
         NSAnimationContext.runAnimationGroup { ctx in
@@ -722,9 +745,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  private func rowHeight(_ row: SidebarRow, in table: NSTableView) -> CGFloat {
+  /// Row `index` of `table` is the list's first row, right under the workspace title.
+  private func isListTop(_ index: Int, in table: NSTableView) -> Bool { index == 0 && table === self.table }
+
+  private func rowHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
     switch row.kind {
-    case .header: return 34
+    case .header: return TabListDividerView.height(atTop: isListTop(index, in: table))
     case .tab, .createPage: return Metrics.tabRowPitch
     case .emptyDropArea(let section):
       let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
@@ -761,7 +787,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       if case .emptyDropArea(.side)? = row(i, in: sideTable)?.kind { return i } else { return nil }
     }
     let others = drop.map { drop in
-      (0..<drop).reduce(CGFloat(0)) { sum, i in sum + (row(i, in: sideTable).map { rowHeight($0, in: sideTable) } ?? 0) }
+      (0..<drop).reduce(CGFloat(0)) { sum, i in sum + (row(i, in: sideTable).map { rowHeight($0, in: sideTable, at: i) } ?? 0) }
     }
     let natural = EmptyTabsDropAreaView.height(for: .side, width: sideTable.bounds.width)
     let sideHeight = others.map { $0 + natural } ?? Self.contentHeight(of: sideTable)
@@ -995,7 +1021,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let rect = table.rect(ofRow: row)
     let visible = clip.documentVisibleRect
     // Under its section's label stuck on the part's top edge, a row is out of view: it goes right under the label.
-    let labelRoom = headers(in: table).contains { $0 < row } ? Self.labelHeight : 0
+    let labelRoom = headers(in: table).contains { $0 < row } ? stuckLabelHeight(in: table) : 0
     guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return }
     let y = rect.minY < visible.minY + labelRoom ? rect.minY - labelRoom : rect.maxY - (part.frame.height - pinnedRowHeight(under: i))
     guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
@@ -1184,8 +1210,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return table === sideTable ? headers.side : headers.main
   }
 
-  /// The section labels' row height.
-  private static let labelHeight: CGFloat = 34
+  /// The height of the label stuck on `table`'s part: on Main's, it's under the workspace title, as the list's first row.
+  private func stuckLabelHeight(in table: NSTableView) -> CGFloat { TabListDividerView.height(atTop: table === self.table) }
 
   /// Sticks the label of the section at the top of each part on the part's top edge while the label's own row is
   /// scrolled past, the next label pushing it out (`StickySectionHeader`).
@@ -1196,13 +1222,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       var label: TabListContainerView.Pin?
       if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
         let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
-        if let pin = StickySectionHeader.pin(headers: headers, height: Self.labelHeight, offset: part.scroll.contentView.bounds.minY),
+        if let pin = StickySectionHeader.pin(headers: headers, height: stuckLabelHeight(in: table), offset: part.scroll.contentView.bounds.minY),
            case .header(let section)? = row(pin.index, in: table)?.kind {
-          label = .init(section: section, top: pin.top, height: Self.labelHeight)
+          label = .init(section: section, top: pin.top, height: stuckLabelHeight(in: table))
         }
       }
+      let atTop = table === self.table
       container.setLabel(label, in: part) { [app, palette] section in
-        AnyView(TabListDividerView(section: section)
+        AnyView(TabListDividerView(section: section, atTop: atTop)
           .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
       }
     }
@@ -1275,7 +1302,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
     guard let r = self.row(row, in: tableView) else { return 40 }
-    return rowHeight(r, in: tableView)
+    return rowHeight(r, in: tableView, at: row)
   }
 
   func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -1295,23 +1322,23 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let r = self.row(row, in: tableView) else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCellView) ?? HostingCellView(identifier: id)
-    configure(cell, for: r)
+    configure(cell, for: r, atTop: isListTop(row, in: tableView))
     return cell
   }
 
-  private func configure(_ cell: HostingCellView, for row: SidebarRow) {
+  private func configure(_ cell: HostingCellView, for row: SidebarRow, atTop: Bool) {
     // A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the previous
     // row's values (indent, progress pill, hover) to this row's.
-    cell.set(AnyView(content(for: row)
+    cell.set(AnyView(content(for: row, atTop: atTop)
       .transaction(value: row.id) { $0.disablesAnimations = true }
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app)))
   }
 
   @ViewBuilder
-  private func content(for row: SidebarRow) -> some View {
+  private func content(for row: SidebarRow, atTop: Bool) -> some View {
     switch row.kind {
     case .header(let section):
-      TabListDividerView(section: section)
+      TabListDividerView(section: section, atTop: atTop)
     case .tab(let tab, let section):
       TabRowCell(tab: tab, section: section, rowID: row.id)
     case .createPage(let section):
