@@ -189,49 +189,6 @@ final class TabListContainerView: NSView {
     place()
   }
 
-  /// `--show-drag-scroll-zones`, for trying the edge scrolling: while a page is dragged the zones (`DragEdgeScroll`)
-  /// are tinted, the scrolling one brighter. Layers over the window's content (they reach past the list; the hosting
-  /// view draws over views added to it).
-  static let showsDragScrollZones = ProcessInfo.processInfo.arguments.contains("--show-drag-scroll-zones")
-  private var zoneLayers: [CALayer] = []
-
-  /// Tints `zones` (window, from the top-left; nil hides them), `scrolling` the one moving the list.
-  func showDragScrollZones(_ zones: [DragEdgeScroll.Zone]?, scrolling: (part: Int, edge: DragEdgeScroll.Edge)?) {
-    guard Self.showsDragScrollZones, let content = window?.contentView else { return }
-    // One tint per place: the Side section's label is Main's bottom zone and the Side section's top one.
-    var places: [(top: CGFloat, bottom: CGFloat, active: Bool)] = []
-    for zone in zones ?? [] {
-      let active = scrolling.map { $0.part == zone.part && $0.edge == zone.edge } == true
-      if let i = places.firstIndex(where: { abs($0.top - zone.top) < 0.5 && abs($0.bottom - zone.bottom) < 0.5 }) {
-        places[i].active = places[i].active || active
-      } else {
-        places.append((zone.top, zone.bottom, active))
-      }
-    }
-    guard let host = content.layer else { return }
-    while zoneLayers.count < places.count {
-      let layer = CALayer()
-      layer.zPosition = 1000
-      zoneLayers.append(layer)
-    }
-    let column = convert(bounds.insetBy(dx: Self.bleed, dy: 0), to: nil)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    for (i, layer) in zoneLayers.enumerated() {
-      guard i < places.count else {
-        layer.isHidden = true
-        continue
-      }
-      if layer.superlayer !== host { host.addSublayer(layer) }
-      let place = places[i]
-      layer.frame = content.convert(NSRect(x: column.minX, y: content.bounds.height - place.bottom, width: column.width,
-                                           height: place.bottom - place.top), from: nil)
-      layer.isHidden = false
-      layer.backgroundColor = NSColor.systemOrange.withAlphaComponent(place.active ? 0.5 : 0.2).cgColor
-    }
-    CATransaction.commit()
-  }
-
   /// Where `part`'s stuck label ends, from its top edge (0 without one): the rows above it are hidden under it.
   func labelBottom(in part: Part) -> CGFloat { part.label.map { max(0, $0.top + $0.height) } ?? 0 }
 

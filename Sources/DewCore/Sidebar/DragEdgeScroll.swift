@@ -116,8 +116,6 @@ public enum DragEdgeScroll {
     public var isInZone: Bool { zone != nil }
     /// The zone the pointer is in, waiting or scrolling.
     public var currentZone: (part: Int, edge: Edge)? { zone }
-    /// The zone scrolling the list, if any.
-    public var scrollingZone: (part: Int, edge: Edge)? { isScrolling ? zone : nil }
 
     public init() {}
 

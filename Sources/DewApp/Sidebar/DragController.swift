@@ -293,13 +293,8 @@ final class DragController {
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
-    let parts = tabList?.dragScrollParts()
-    let over = overList && tabList?.isInRowsColumn(point) == true
-    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: over ? parts : nil, now: CACurrentMediaTime())
-    if TabListContainerView.showsDragScrollZones {
-      tabList?.container?.showDragScrollZones(app.sidebar.tabDrag != nil ? parts.map(DragEdgeScroll.zones) : nil,
-                                              scrolling: edgeScroll.scrollingZone)
-    }
+    let parts = overList && tabList?.isInRowsColumn(point) == true ? tabList?.dragScrollParts() : nil
+    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: parts, now: CACurrentMediaTime())
     // Ticking while the pointer is in a zone: its wait runs out under a still pointer too.
     if !edgeScroll.isInZone {
       stopEdgeScroll()
@@ -485,7 +480,6 @@ final class DragController {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     stopEdgeScroll()
-    tabList?.container?.showDragScrollZones(nil, scrolling: nil)
     edgeScroll = DragEdgeScroll.Tracker()
     edgeScrollVelocity = nil
     lastDragPoint = nil

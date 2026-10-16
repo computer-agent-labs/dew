@@ -140,8 +140,8 @@ final class DragEdgeScrollTests: XCTestCase {
     let first = run([(900, 0), (990, 0.1), (990, 0.5)], tracker: &tracker)
     XCTAssertNotNil(first)
     for i in 1...10 { XCTAssertEqual(tracker.update(pointerY: 990, parts: parts, now: 0.5 + Double(i) / 120)?.velocity, first?.velocity) }
-    XCTAssertEqual(tracker.scrollingZone?.part, 1)
-    XCTAssertEqual(tracker.scrollingZone?.edge, .bottom)
+    XCTAssertEqual(tracker.currentZone?.part, 1)
+    XCTAssertEqual(tracker.currentZone?.edge, .bottom)
   }
 
   /// A drag starting in a zone, or the list moving under a still pointer (the drag's Side section coming in under it):
