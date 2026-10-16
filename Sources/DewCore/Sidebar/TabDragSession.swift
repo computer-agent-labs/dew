@@ -34,6 +34,11 @@ public final class TabDragSession {
   public var draggedIsSubTab: Bool?
   public var isOutsideWindow = false
   public var hoveredTarget: SidebarDropTarget?
+  /// A section the page stays out of while it looks empty: the pointer is on the empty Side section's label, which
+  /// stands for Main's end (`DragController`), and the page back in its place there would move the label from under the
+  /// pointer (Main's empty area as the target put a side page back, the label went up 40 pt, and the
+  /// release found the page's own row instead).
+  public var keptEmpty: TabListSection?
   /// The side panel was closed at drag start and opened in hover mode (restored at the end).
   public var openedSplitScreenForDrag = false
 

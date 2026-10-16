@@ -92,8 +92,9 @@ public enum SidebarRowsBuilder {
       let position = drag.draggedPosition
       // With no slot the dragged page is in its place, except while its own section's empty area is the target: the area
       // is there because the page was shown elsewhere, and putting the page back would take the area (and the rows under
-      // it) from under the pointer, the target flipping at each move.
-      let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section)
+      // it) from under the pointer, the target flipping at each move. The same while the pointer is on that section's
+      // label standing for Main's end (`keptEmpty`).
+      let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section) && drag.keptEmpty != section
       for tab in list {
         let visible = !drag.isSelected(tab) || (inPlace && tab === drag.draggingTab)
         guard visible else { continue }

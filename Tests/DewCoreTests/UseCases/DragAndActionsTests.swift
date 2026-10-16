@@ -116,6 +116,21 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertFalse(rows().contains("empty.main"), "over nothing: back in Main")
   }
 
+  /// On the empty Side section's label, which stands for Main's end (`keptEmpty`): with another section's area as the
+  /// target the side page stays out of the Side section, so the label (and the area under it) stay under the pointer.
+  func testTheEmptySideLabelKeepsItsPageOut() {
+    let a = tab("a"); let side = tab("s"); side.displayInSideView = true
+    _ = a
+    let s = TabDragSession(draggingTab: side)
+    func rows() -> [String] { SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID) }
+    s.enter(.emptyArea(.main))
+    XCTAssertTrue(rows().contains("tab.\(side.id).side"), "another section's area: the page in its place")
+    s.keptEmpty = .side
+    XCTAssertEqual(rows().suffix(2), ["header.side", "empty.side"], "on the label: the Side section still looks empty")
+    s.keptEmpty = nil
+    XCTAssertTrue(rows().contains("tab.\(side.id).side"), "off the label: back in its place")
+  }
+
   /// The Side section as Main: while a page is dragged, a Side section with pages shows no drop area, only the slot
   /// among its pages, its New Side Page row the end of the section. One that looks empty shows its drop area, which as
   /// the target keeps its own page out of it.

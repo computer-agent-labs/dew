@@ -158,6 +158,7 @@ final class DragController {
     if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
     guard !outside else {
       session.leaveTargets()
+      if session.keptEmpty != nil { session.keptEmpty = nil }
       highlightTile(nil)
       updateEdgeScroll(at: point, overList: false)
       return
@@ -167,6 +168,9 @@ final class DragController {
     // target for it. The current workspace's tile is.
     let listTakesIt = app.sidebar.appletDrag != nil || session.draggingTab.workspace === app.currentWorkspace
     updateEdgeScroll(at: point, overList: listTakesIt)
+    // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
+    let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
+    if session.keptEmpty != keptEmpty { session.keptEmpty = keptEmpty }
     if listTakesIt, let hit = tabListHit(point) {
       switch hit.row.kind {
       case .tab(let tab, _):

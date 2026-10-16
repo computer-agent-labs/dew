@@ -770,7 +770,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // following Main's rows would move it from under the pointer: up with a short Main, leaving the pointer under it,
     // or down from the mark when Main no longer fills the list without the slot, the next move making the slot again.
     // A list shrinking under it raises it, so it still fits on the bottom edge (`heldTop`).
-    let held = drop != nil && app.sidebar.tabDrag?.hoveredTarget == .emptyArea(.side)
+    // So does it while the pointer is on its label, which stands for Main's end (`TabDragSession.keptEmpty`).
+    let held = drop != nil && (app.sidebar.tabDrag?.hoveredTarget == .emptyArea(.side) || app.sidebar.tabDrag?.keptEmpty == .side)
       ? container.sideTop.map {
         SideSectionPlacement.heldTop(current: $0, mainHeight: mainHeight, sideHeight: sideHeight, grows: sideDropAreaGrows,
                                      listTop: listTop, listHeight: listHeight, windowHeight: windowHeight)
@@ -931,8 +932,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     guard parts.count > 1, y > first.bottom else { return y }
     let scrollsMain = zone.map { $0 == (0, .bottom) } == true
-    let onEmptySideLabel = isSideDropArea && y < parts[1].top + parts[1].labelHeight
-    guard scrollsMain || onEmptySideLabel else { return y }
+    guard scrollsMain || isOnEmptySideLabel(y, parts: parts) else { return y }
     // Main's rows can end above its part's edge: the Side section held where it was over a slot taken out of Main
     // (`placeSideSection`). Then Main's last row is its New Page row: Main's end, no row moving.
     return min(first.bottom, mainRowsBottom() ?? first.bottom) - Metrics.tabRowPitch / 2
@@ -945,9 +945,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return content.bounds.height - table.convert(NSPoint(x: 0, y: end), to: nil).y
   }
 
-  /// The Side section shows only the split screen's drop area (empty, while a page is dragged).
-  private var isSideDropArea: Bool {
-    guard let sideTable, case .emptyDropArea? = row(1, in: sideTable)?.kind else { return false }
+  /// Whether `point` (window, from the top-left) is on the label of a Side section that shows only the split screen's
+  /// drop area (empty, while a page is dragged): Main's end (`dragHitY`).
+  func isOnEmptySideLabel(_ point: CGPoint) -> Bool {
+    guard isInRowsColumn(point), let parts = dragScrollParts() else { return false }
+    return isOnEmptySideLabel(point.y, parts: parts)
+  }
+
+  private func isOnEmptySideLabel(_ y: CGFloat, parts: [DragEdgeScroll.Part]) -> Bool {
+    guard parts.count > 1, y >= parts[1].top, y < parts[1].top + parts[1].labelHeight, let sideTable,
+          case .emptyDropArea? = row(1, in: sideTable)?.kind else { return false }
     return true
   }
 
