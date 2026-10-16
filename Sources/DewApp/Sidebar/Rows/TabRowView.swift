@@ -12,8 +12,10 @@ struct TabRowView: View {
   let section: TabListSection
   /// Rendered as a sub-page (override while dragging).
   let isSubTab: Bool
-  /// This row is the drag placeholder (dragged tab at its projected slot).
+  /// This row is the dragged page's: an outline in place of the page.
   let isDragPlaceholder: Bool
+  /// Lit: the page lands here (its slot); faint: its own place, kept while it has no slot.
+  var isDragPlaceholderLit = true
   @Environment(AppState.self) private var app
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
@@ -88,7 +90,8 @@ struct TabRowView: View {
     ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
-          SubTabIndicator(highlighted: tab.isActiveInTabList || isDragPlaceholder, isHovered: hovered, color: tabColor(opaqueAccent: true))
+          SubTabIndicator(highlighted: tab.isActiveInTabList || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
+                          color: tabColor(opaqueAccent: true))
             .frame(width: leftIconWidth)
             .padding(.leading, tabPadding)
         }
@@ -107,8 +110,9 @@ struct TabRowView: View {
         .accessibilityIdentifier("tabRow.\(tab.id.uuidString)")
       }
       if isDragPlaceholder {
-        // Where the page lands: dashed like a section's drop area, lit, in its section's colour (2026-10-08).
-        PageDropOutline(color: sidebarSectionColor(section, palette: palette), isLit: true)
+        // Where the page lands: dashed like a section's drop area, lit, in its section's colour (2026-10-08); its
+        // own place, faint, while it has no slot.
+        PageDropOutline(color: sidebarSectionColor(section, palette: palette), isLit: isDragPlaceholderLit)
           .padding(.vertical, 2)
           .padding(.leading, isSubTab ? leftIconWidth + 6 : 0)
           .allowsHitTesting(false)

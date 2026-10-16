@@ -189,5 +189,83 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, lastPage)?.area == .side }
     }
+
+    s.test("sidebar: a section's label stays on its part's top edge while its pages scroll under it, and a page dragged onto it goes to the top of the pages in view",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
+      let app = try ctx.unwrap(adapter.app, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
+
+      @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
+      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
+
+      let long = try await ctx.workspace(d, "StuckLabels", tree: (1...40).map { ("\($0)", []) })
+      try await ctx.waitUntil("every page has a row", timeout: 3) {
+        long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
+      }
+      for id in long.order.suffix(12) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
+      try await ctx.waitUntil("twelve side pages", timeout: 3) { order(long.ws, .side).count == 12 }
+      try await ctx.clickRow(d, w, try ctx.unwrap(order(long.ws, .main).first, "first main page"))
+      await ctx.sleep(0.35)
+      ctx.expect(container.main.label == nil, "at the top, Main's label is in its place")
+
+      // Main scrolled: its label on the part's top edge, the pages going under it.
+      let mainView = inView(container.main)
+      E2EInput.scroll(dy: -300, at: NSPoint(x: mainView.midX, y: mainView.midY), in: w)
+      try await ctx.waitUntil("Main's label stuck on the top edge", timeout: 2) {
+        container.main.label?.section == .main && container.main.label?.top == 0
+      }
+      let firstInView = try ctx.unwrap(order(long.ws, .main).first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page in view")
+      let firstFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: firstInView), "its row")
+      ctx.expect(firstFrame.maxY <= mainView.maxY - 34 + 1, "the first page in view starts under the label")
+      ctx.capture(w, "stuck-label-main")
+
+      // The Side section, on the mark with its twelve pages, scrolled on its own: its label stays too.
+      let sideView = inView(container.side)
+      E2EInput.scroll(dy: -200, at: NSPoint(x: sideView.midX, y: sideView.midY), in: w)
+      try await ctx.waitUntil("Side's label stuck on its part's top edge", timeout: 2) { container.side.label?.section == .side }
+      ctx.expect(container.main.label?.section == .main, "Main's stays")
+      ctx.capture(w, "stuck-label-side")
+
+      // A page held on Main's stuck label (below the scroll strip): the top edge of the first page under it.
+      let dragged = try ctx.unwrap(order(long.ws, .main).last { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page low in view")
+      let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: dragged), "its row")
+      let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.08)
+      try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+      await g.hover(0.3)
+      let labelPoint = NSPoint(x: inView(container.main).minX + inView(container.main).width * 0.3, y: inView(container.main).maxY - 30)
+      await g.move(to: NSPoint(x: labelPoint.x, y: inView(container.main).midY), duration: 0.2)
+      await g.move(to: labelPoint, duration: 0.25)
+      await g.hover(0.2)
+      ctx.expect(container.main.label?.section == .main, "the label is stuck while dragging")
+      let under = try ctx.unwrap(order(long.ws, .main).first { $0 != dragged && (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 },
+                                 "the first page wholly under it")
+      /// The slot is the gap right above `id`: above it, or below the page before it (the same gap, named from the page
+      /// the pointer came over).
+      @MainActor func slotRightAbove(_ id: String) -> Bool {
+        guard let p = d.e2eDragProjection(), let anchor = p.anchorTabID else { return false }
+        let rows = order(long.ws, .main).filter { $0 != dragged }
+        guard let i = rows.firstIndex(of: id) else { return false }
+        return (anchor == id && p.above) || (i > 0 && anchor == rows[i - 1] && !p.above)
+      }
+      ctx.expect(slotRightAbove(under), "the slot right above the first page wholly under the label")
+      ctx.capture(w, "stuck-label-drag")
+      // Over nothing (the page): no slot, and the page's own place an outline, not the page (captured).
+      let page = try ctx.unwrap(w.contentView, "content").bounds
+      await g.move(to: NSPoint(x: page.midX, y: page.midY), duration: 0.25)
+      await g.hover(0.25)
+      ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "over nothing, no slot")
+      ctx.capture(w, "dragged-over-nothing")
+      await g.move(to: labelPoint, duration: 0.3)
+      await g.hover(0.2)
+      ctx.expect(slotRightAbove(under), "back on the label, the slot under it")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      let after = order(long.ws, .main)
+      ctx.expectEqual(after.firstIndex(of: dragged).map { after[safe: $0 + 1] }, under, "dropped above it")
+    }
   }
 }

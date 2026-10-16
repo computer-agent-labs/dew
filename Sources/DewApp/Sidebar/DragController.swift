@@ -363,19 +363,28 @@ final class DragController {
 
   /// The row under `point` in the Main part of the list or the Side section's (`TabListContainerView`). A section's
   /// header is the top of its section: it hits the top edge of the row under it (a page dragged up
-  /// past Main's first row "is still on the area that would be considered main"; a header used to swallow the drop).
+  /// past Main's first row "is still on the area that would be considered main"; a header used to swallow the drop). So
+  /// does its copy stuck on the part's top edge (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
     for table in tabList.tables {
       guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
-      let local = table.convert(windowPoint, from: nil)
+      var local = table.convert(windowPoint, from: nil)
       let inScroll = scroll.convert(windowPoint, from: nil)
       // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
       guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
+      // A section's label stuck on the part's top edge is the top of its section too: the top edge of the first row
+      // wholly under it (the rows under the label are hidden, and the one it cuts would put the slot half under it).
+      var underHeader = false
+      if let labelBottom = tabList.stuckLabelBottom(in: table), local.y < labelBottom {
+        let cut = table.row(at: NSPoint(x: local.x, y: labelBottom + 0.5))
+        let whole = cut >= 0 && table.rect(ofRow: cut).minY < labelBottom - 0.5 && cut + 1 < table.numberOfRows ? cut + 1 : cut
+        local.y = whole >= 0 ? table.rect(ofRow: whole).minY + 0.5 : labelBottom + 0.5
+        underHeader = true
+      }
       var index = table.row(at: local)
       guard index >= 0, var row = tabList.row(index, in: table) else { return nil }
-      var underHeader = false
       while case .header = row.kind, let next = tabList.row(index + 1, in: table) {
         index += 1
         row = next

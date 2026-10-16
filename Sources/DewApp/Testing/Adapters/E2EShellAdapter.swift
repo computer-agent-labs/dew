@@ -192,7 +192,12 @@ final class E2EShellAdapter: E2EShellDriving {
     // The row's table: the Main part's or the Side section's (`TabListContainerView`).
     guard let list = app?.dragController.tabList, let i = rowIndex(tabID), let (table, row) = list.place(ofRow: i) else { return nil }
     let r = table.rect(ofRow: row)
-    let visible = table.visibleRect
+    var visible = table.visibleRect
+    // Not under its section's label stuck on the part's top edge.
+    if let labelBottom = list.stuckLabelBottom(in: table), labelBottom > visible.minY {
+      visible.size.height = max(0, visible.maxY - labelBottom)
+      visible.origin.y = labelBottom
+    }
     guard visible.contains(NSPoint(x: r.midX, y: r.midY)) else { return nil }
     let frame = table.convert(r.intersection(visible), to: nil)
     // A hidden sidebar is laid out past the window's left edge.

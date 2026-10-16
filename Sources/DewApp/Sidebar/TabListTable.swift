@@ -114,13 +114,17 @@ final class TabListContainerView: NSView {
     var height: CGFloat
   }
 
-  /// One part of the list: its scroll view and the copy of its pinned New Page row.
+  /// One part of the list: its scroll view, the copy of its pinned New Page row, and the copy of the section label stuck
+  /// on its top edge (`StickySectionHeader`).
   @MainActor final class Part {
     let scroll: NSScrollView
     fileprivate let pinnedRow = RowHostingView(rootView: AnyView(EmptyView()))
+    fileprivate let pinnedLabel = RowHostingView(rootView: AnyView(EmptyView()))
     fileprivate let pagesFade = CAGradientLayer()
     fileprivate let pinnedRowFade = CAGradientLayer()
     fileprivate(set) var pin: Pin?
+    /// The section label stuck on the part's top edge (`top` negative while the next one pushes it out).
+    fileprivate(set) var label: Pin?
     /// The part's frame in the list.
     fileprivate(set) var frame: NSRect = .zero
 
@@ -148,10 +152,12 @@ final class TabListContainerView: NSView {
     for part in [main, side] {
       part.scroll.wantsLayer = true
       addSubview(part.scroll)
-      part.pinnedRow.sizingOptions = []
-      part.pinnedRow.wantsLayer = true
-      part.pinnedRow.isHidden = true
-      addSubview(part.pinnedRow)
+      for copy in [part.pinnedRow, part.pinnedLabel] {
+        copy.sizingOptions = []
+        copy.wantsLayer = true
+        copy.isHidden = true
+        addSubview(copy)
+      }
     }
     side.scroll.isHidden = true
   }
@@ -173,6 +179,18 @@ final class TabListContainerView: NSView {
     part.pinnedRow.layer?.removeAnimation(forKey: "dew.slide")
     place()
   }
+
+  /// Sticks a copy of a section's label on `part`'s top edge, or takes it away. `content` makes the copy's view for a
+  /// section, again each time another section's label sticks.
+  func setLabel(_ new: Pin?, in part: Part, content: (TabListSection) -> AnyView) {
+    guard new != part.label else { return }
+    if let new, new.section != part.label?.section { part.pinnedLabel.rootView = AnyView(content(new.section).id(UUID())) }
+    part.label = new
+    place()
+  }
+
+  /// Where `part`'s stuck label ends, from its top edge (0 without one): the rows above it are hidden under it.
+  func labelBottom(in part: Part) -> CGFloat { part.label.map { max(0, $0.top + $0.height) } ?? 0 }
 
   /// Moves the Side part's top edge (nil: no Side section). `animated` slides it from where it's drawn, with the rows
   /// that moved above it (the tables' 0.1 s ease-in-out), instead of jumping there; otherwise it's there at once, a slide
@@ -281,13 +299,23 @@ final class TabListContainerView: NSView {
       part.scroll.frame = frame
       part.pinnedRow.isHidden = true
     }
-    Self.fade(part.scroll, with: part.pagesFade, above: part.scroll.bounds.height)
+    // The stuck label over the scroll view's top: the pages going under it are hidden, and fade in under it like at the
+    // bottom edge.
+    if let label = part.label, !part.scroll.isHidden {
+      part.pinnedLabel.frame = NSRect(x: Self.bleed, y: frame.minY + label.top, width: max(0, frame.width - 2 * Self.bleed),
+                                      height: label.height)
+      part.pinnedLabel.isHidden = false
+    } else {
+      part.pinnedLabel.isHidden = true
+    }
+    Self.fade(part.scroll, with: part.pagesFade, below: part.pinnedLabel.isHidden ? 0 : labelBottom(in: part),
+              above: part.scroll.bounds.height)
   }
 
-  /// Masks `view` so its content fades to 10 % over the 5 pt above `edge` (from the view's top), or removes the mask.
-  /// The gradient runs from the top edge: y = 1 in the layer's unit space, unless the layer is drawn flipped (the scroll
-  /// view's is).
-  private static func fade(_ view: NSView, with gradient: CAGradientLayer, above edge: CGFloat?) {
+  /// Masks `view` so its content fades to 10 % over the 5 pt above `edge` (from the view's top), and, with `top`, is
+  /// hidden above `top` and fades in from 10 % over the 5 pt under it; or removes the mask. The gradient runs from the
+  /// top edge: y = 1 in the layer's unit space, unless the layer is drawn flipped (the scroll view's is).
+  private static func fade(_ view: NSView, with gradient: CAGradientLayer, below top: CGFloat = 0, above edge: CGFloat?) {
     guard let layer = view.layer else { return }
     guard let edge, view.bounds.height > 0 else {
       if layer.mask != nil { layer.mask = nil }
@@ -298,9 +326,17 @@ final class TabListContainerView: NSView {
     gradient.frame = view.bounds
     gradient.startPoint = CGPoint(x: 0.5, y: flipped ? 0 : 1)
     gradient.endPoint = CGPoint(x: 0.5, y: flipped ? 1 : 0)
-    let faded = NSColor.black.withAlphaComponent(0.1).cgColor
-    gradient.colors = [NSColor.black.cgColor, NSColor.black.cgColor, faded, faded]
-    gradient.locations = [0, NSNumber(value: Double(max(0, (edge - 5) / height))), NSNumber(value: Double(min(1, edge / height))), 1]
+    let clear = NSColor.clear.cgColor, faded = NSColor.black.withAlphaComponent(0.1).cgColor, opaque = NSColor.black.cgColor
+    // Stops from the top, in points.
+    var stops: [(CGFloat, CGColor)] = []
+    if top > 0 {
+      stops += [(0, clear), (top, clear), (top, faded), (min(top + 5, max(top, edge - 5)), opaque)]
+    } else {
+      stops += [(0, opaque)]
+    }
+    stops += [(max(stops.last?.0 ?? 0, edge - 5), opaque), (max(stops.last?.0 ?? 0, edge), faded), (height, faded)]
+    gradient.colors = stops.map { $0.1 }
+    gradient.locations = stops.map { NSNumber(value: Double(min(1, max(0, $0.0 / height)))) }
     if layer.mask !== gradient { layer.mask = gradient }
   }
 }
@@ -335,6 +371,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     didSet {
       tabRowIndex = nil
       stickyAnchors = nil
+      headerRows = nil
       sideStart = SidebarRowsBuilder.sideSectionStart(in: rows) ?? rows.count
     }
   }
@@ -927,8 +964,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let part = table === sideTable ? container.side : container.main
     let rect = table.rect(ofRow: row)
     let visible = clip.documentVisibleRect
-    guard !visible.contains(rect) else { return }
-    let y = rect.minY < visible.minY ? rect.minY : rect.maxY - (part.frame.height - pinnedRowHeight(under: i))
+    // Under its section's label stuck on the part's top edge, a row is out of view: it goes right under the label.
+    let labelRoom = headers(in: table).contains { $0 < row } ? Self.labelHeight : 0
+    guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return }
+    let y = rect.minY < visible.minY + labelRoom ? rect.minY - labelRoom : rect.maxY - (part.frame.height - pinnedRowHeight(under: i))
     guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
     NSAnimationContext.runAnimationGroup { ctx in
       ctx.duration = 0.2
@@ -1099,6 +1138,53 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
       }
     }
+    updateStuckLabels()
+  }
+
+  // MARK: Section labels stuck on the top edge
+
+  /// Each part's header rows, in the part's own row indexes (made again when the rows change).
+  private var headerRows: (main: [Int], side: [Int])?
+  private func headers(in table: NSTableView) -> [Int] {
+    func indexes(_ part: ArraySlice<SidebarRow>) -> [Int] {
+      part.indices.compactMap { i in if case .header = part[i].kind { return i - part.startIndex } else { return nil } }
+    }
+    let headers = headerRows ?? (indexes(rows[..<sideStart]), indexes(rows[sideStart...]))
+    headerRows = headers
+    return table === sideTable ? headers.side : headers.main
+  }
+
+  /// The section labels' row height.
+  private static let labelHeight: CGFloat = 34
+
+  /// Sticks the label of the section at the top of each part on the part's top edge while the label's own row is
+  /// scrolled past, the next label pushing it out (`StickySectionHeader`).
+  private func updateStuckLabels() {
+    guard let container else { return }
+    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+      guard let table else { continue }
+      var label: TabListContainerView.Pin?
+      if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
+        let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
+        if let pin = StickySectionHeader.pin(headers: headers, height: Self.labelHeight, offset: part.scroll.contentView.bounds.minY),
+           case .header(let section)? = row(pin.index, in: table)?.kind {
+          label = .init(section: section, top: pin.top, height: Self.labelHeight)
+        }
+      }
+      container.setLabel(label, in: part) { [app, palette] section in
+        AnyView(TabListDividerView(section: section)
+          .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
+      }
+    }
+  }
+
+  /// Where the label stuck on `table`'s part ends, in the table's coordinates; nil without one. The rows above it are
+  /// under the label: hidden, and no place to drop a page on (`DragController.tabListHit`).
+  func stuckLabelBottom(in table: NSTableView) -> CGFloat? {
+    guard let container else { return nil }
+    let part = table === sideTable ? container.side : container.main
+    guard part.label != nil, !part.scroll.isHidden else { return nil }
+    return part.scroll.contentView.bounds.minY + container.labelBottom(in: part)
   }
 
   private func pinnedRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat) -> TabListContainerView.Pin? {
@@ -1215,17 +1301,19 @@ struct TabRowCell: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    // Only the dragged row observes the drag session (slot / indent); the others read nothing of it.
+    // Only the dragged row observes the drag session (slot / indent); the others read nothing of it. The dragged page
+    // is never shown in the list as a page: in a slot it's the lit outline where it lands; with no slot (over no
+    // target, or another one lit) the outline of its own place, faint.
     let isDragged = tab.liveState.isDraggedInSidebar
     let drag = isDragged ? app.sidebar.tabDrag : nil
-    let isPlaceholder = isDragged && drag?.draggedPosition != nil
-    let isSub = isPlaceholder ? (drag?.draggedIsSubTab ?? tab.isSubTab) : tab.isSubTab
+    let inSlot = isDragged && drag?.draggedPosition != nil
+    let isSub = inSlot ? (drag?.draggedIsSubTab ?? tab.isSubTab) : tab.isSubTab
     // A row's indent slides when it changes depth in place (its drag slot crossing between page and sub-page, Indent,
     // Remove indent); a cell given another row (scrolling, or a move handing it another page) takes that row's depth at
     // once. `configure` marks a row change `disablesAnimations`, under which `animation(_:value:)` skips without taking
     // the new value: the row's next update (it measures its new width) slid it instead. So the indent's animation sees
     // the row change, and is cleared there.
-    TabRowView(tab: tab, section: section, isSubTab: isSub, isDragPlaceholder: isPlaceholder)
+    TabRowView(tab: tab, section: section, isSubTab: isSub, isDragPlaceholder: drag != nil, isDragPlaceholderLit: inSlot)
       .transaction(value: rowID) {
         $0.animation = nil
         $0.disablesAnimations = true

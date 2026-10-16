@@ -269,3 +269,32 @@ public enum StickyCreatePageRow {
     return top < min(naturalTop, viewport) - 0.5 ? top : nil
   }
 }
+
+/// A section's label stays on the top edge of its part of the list while its pages scroll under it (
+/// scrolled away, the Main and Side labels went missing), as section headers do on the iPhone: the next section's
+/// label, coming up, pushes it out.
+public enum StickySectionHeader {
+  /// The label shown on the part's top edge: header row `index`, its top from that edge (negative while the next label
+  /// pushes it out).
+  public struct Pin: Equatable, Sendable {
+    public var index: Int
+    public var top: CGFloat
+    public init(index: Int, top: CGFloat) {
+      self.index = index
+      self.top = top
+    }
+  }
+
+  /// The label to pin, or nil while the top section's label is in its place (or there's none).
+  /// - Parameters:
+  ///   - headers: the part's header rows, top to bottom: their index and their top in the part's rows.
+  ///   - height: a header row's height.
+  ///   - offset: how far the part is scrolled (the rows' y on its top edge).
+  public static func pin(headers: [(index: Int, top: CGFloat)], height: CGFloat, offset: CGFloat) -> Pin? {
+    // The last label whose row has gone past the top edge: its section is the one at the top.
+    guard let current = headers.last(where: { $0.top < offset - 0.5 }) else { return nil }
+    let next = headers.first { $0.top > current.top }
+    let top = next.map { min(0, $0.top - offset - height) } ?? 0
+    return top > -height ? Pin(index: current.index, top: top) : nil
+  }
+}
