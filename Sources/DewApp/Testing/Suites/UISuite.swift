@@ -518,6 +518,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page dragged above Main's first page lands at its top (UISidebarDragOvershootTests.swift)
       addDragOvershootTests(s)
 
+      // MARK: The list scrolls under a page held on its edge; a page picked up low moves it up (UISidebarDragScrollTests.swift)
+      addDragScrollTests(s)
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

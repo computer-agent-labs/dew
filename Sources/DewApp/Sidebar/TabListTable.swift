@@ -499,6 +499,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
     let dragging = app.sidebar.tabDrag != nil
     let dragJustEnded = builtDuringDrag && !dragging
+    let pickedUp = dragging && !builtDuringDrag ? pickedUpRow() : nil
+    let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
     builtDuringDrag = dragging
     let update: RowUpdate = !animated ? .reload : dragJustEnded ? .snap : .animated
     let pinnedRowTops = container?.pinnedRowTops
@@ -508,6 +510,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     placeSideSection(animated: animate)
     updatePinnedRow()
     if animate, let pinnedRowTops { container?.slidePinnedRows(from: pinnedRowTops) }
+    if let pickedUp { shiftForDragStart(pickedUp, animated: animate) }
+    if let dropTops { slideMainRows(from: dropTops) }
     // Rows came, went or moved, maybe under a still pointer.
     scheduleHoverReconcile()
   }
@@ -731,6 +735,128 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The height of `table`'s rows, laid out in full.
   private static func contentHeight(of table: NSTableView) -> CGFloat {
     table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
+  }
+
+  // MARK: Scrolling under a dragged page
+
+  /// The picked-up page's row in Main's part as a drag starts, read before the drag's rows (`DragStartShift`).
+  private struct PickedUpRow {
+    var tabID: UUID
+    /// Its top in the table.
+    var top: CGFloat
+    /// Its middle from the top of Main's rows in view.
+    var midY: CGFloat
+    /// The height of Main's rows in view (above a pinned New Page row).
+    var viewHeight: CGFloat
+  }
+
+  private func pickedUpRow() -> PickedUpRow? {
+    guard let container, let table, let tab = app.sidebar.tabDrag?.draggingTab, let i = rowIndex(ofTab: tab.id), i < sideStart
+    else { return nil }
+    let rect = table.rect(ofRow: i)
+    return PickedUpRow(tabID: tab.id, top: rect.minY, midY: rect.midY - container.main.scroll.contentView.bounds.minY,
+                       viewHeight: container.main.scroll.frame.height)
+  }
+
+  /// A page picked up in the bottom quarter of Main's rows: Main scrolls so every row shows as far above where it was as
+  /// the drag's Side section took from Main's part (its drop area on the list's bottom edge), with what the Main header
+  /// coming in above pushed down, and the rows slide up there (`DragStartShift`).
+  private func shiftForDragStart(_ picked: PickedUpRow, animated: Bool) {
+    guard let container, let table, let i = rowIndex(ofTab: picked.tabID), i < sideStart else { return }
+    let scroll = container.main.scroll
+    guard let shift = DragStartShift.scroll(rowMidY: picked.midY, partHeight: picked.viewHeight,
+                                            rowShift: table.rect(ofRow: i).minY - picked.top,
+                                            partShrink: picked.viewHeight - scroll.frame.height),
+          let moved = scrollPart(scroll, of: table, by: shift) else { return }
+    guard animated else { return }
+    // Each row in view now starts where it was drawn: the slide the row change gave it (same start, same timing), plus
+    // the scroll. Rows that just came into view come up from under the Side section.
+    let visible = table.rows(in: table.visibleRect)
+    for i in visible.location..<visible.location + visible.length {
+      guard let row = row(i, in: table), let layer = table.rowView(atRow: i, makeIfNecessary: true)?.layer else { continue }
+      slide(row, layer, from: (layer.animation(forKey: "dew.slide") != nil ? lastSlides[row.id] ?? 0 : 0) + moved)
+    }
+  }
+
+  /// Where Main's rows in view and around them are drawn, from the top of Main's part, with any slide in flight: read
+  /// before a drop's row change (`slideMainRows`).
+  private func mainRowTops() -> [SidebarRow.RowID: CGFloat] {
+    guard let container, let table else { return [:] }
+    let offset = container.main.scroll.contentView.bounds.minY
+    let visible = table.rows(in: table.visibleRect)
+    // As far as the list can move under them: its own height.
+    let margin = Int((container.bounds.height / Metrics.tabRowPitch).rounded(.up)) + 1
+    var tops: [SidebarRow.RowID: CGFloat] = [:]
+    for i in max(0, visible.location - margin)..<min(sideStart, visible.location + visible.length + margin) {
+      guard let row = row(i, in: table) else { continue }
+      var y = table.rect(ofRow: i).minY - offset
+      if let layer = table.rowView(atRow: i, makeIfNecessary: false)?.layer, let shown = layer.presentation() {
+        y += shown.position.y - layer.position.y
+      }
+      tops[row.id] = y
+    }
+    return tops
+  }
+
+  /// A drop puts the projection's order in place at once, and Main's rows that move with it slide from where they were
+  /// drawn (`tops`): the drag's Main header going away above them, and, at the list's end, the list coming down into the
+  /// room the drag's Side section gives back (it was moved up by `shiftForDragStart`, or scrolled there under the page).
+  private func slideMainRows(from tops: [SidebarRow.RowID: CGFloat]) {
+    guard let container, let table else { return }
+    let offset = container.main.scroll.contentView.bounds.minY
+    let visible = table.rows(in: table.visibleRect)
+    lastSlides = [:]
+    for i in visible.location..<visible.location + visible.length {
+      guard let row = row(i, in: table), let top = tops[row.id],
+            let layer = table.rowView(atRow: i, makeIfNecessary: true)?.layer else { continue }
+      slide(row, layer, from: top - (table.rect(ofRow: i).minY - offset))
+    }
+  }
+
+  /// Draws `row`'s `layer` `dy` points from its place, then slides it there (the rows' 0.1 s ease-in-out).
+  private func slide(_ row: SidebarRow, _ layer: CALayer, from dy: CGFloat) {
+    layer.removeAnimation(forKey: "dew.slide")
+    guard abs(dy) > 0.5 else { return }
+    let slide = CABasicAnimation(keyPath: "position")
+    slide.isAdditive = true
+    slide.fromValue = NSValue(point: NSPoint(x: 0, y: dy))
+    slide.toValue = NSValue(point: .zero)
+    slide.duration = 0.1
+    slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer.add(slide, forKey: "dew.slide")
+    lastSlides[row.id] = dy
+  }
+
+  /// The list's scrolling parts under a page dragged at `point` (window coordinates from the top-left, as the drag's):
+  /// Main's, then the Side section's when it shows; nil when the point isn't over the rows' column (`DragEdgeScroll`).
+  func dragScrollParts(at point: CGPoint) -> [DragEdgeScroll.Part]? {
+    guard let container, let table, let content = container.window?.contentView else { return nil }
+    let local = table.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
+    guard local.x >= table.bounds.minX, local.x < table.bounds.maxX else { return nil }
+    return [(0, container.main), (1, container.side)].compactMap { id, part in
+      guard !part.scroll.isHidden, part.scroll.frame.height > 0 else { return nil }
+      let top = content.bounds.height - container.convert(NSPoint(x: 0, y: part.scroll.frame.minY), to: nil).y
+      return DragEdgeScroll.Part(id: id, top: top, bottom: top + part.scroll.frame.height)
+    }
+  }
+
+  /// Scrolls part `id` of `dragScrollParts` by `dy` points (down the list when positive), as far as its rows go. Returns
+  /// whether it moved.
+  func scrollDragPart(_ id: Int, by dy: CGFloat) -> Bool {
+    guard let container, let table = id == 0 ? table : sideTable else { return false }
+    let scroll = id == 0 ? container.main.scroll : container.side.scroll
+    return !scroll.isHidden && scrollPart(scroll, of: table, by: dy) != nil
+  }
+
+  /// Scrolls `scroll` by `dy`, within its rows; the distance it moved, or nil.
+  private func scrollPart(_ scroll: NSScrollView, of table: NSTableView, by dy: CGFloat) -> CGFloat? {
+    let clip = scroll.contentView
+    let from = clip.bounds.minY
+    let to = min(max(0, table.frame.height - scroll.frame.height), max(0, from + dy))
+    guard abs(to - from) > 0.01 else { return nil }
+    clip.scroll(to: NSPoint(x: clip.bounds.minX, y: to))
+    scroll.reflectScrolledClipView(clip)
+    return to - from
   }
 
   /// Where the old rows at `indexes` are on screen right now (table coordinates, top edge): the row's frame plus any

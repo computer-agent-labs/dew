@@ -1,0 +1,167 @@
+import AppKit
+import DewCore
+
+/// The page list under a dragged page (2026-10-16): held in a slim zone on the list's top or bottom edge it
+/// scrolls that way, as in Safari on the iPhone, the slot following the rows going by (`DragEdgeScroll`); and a page
+/// picked up in the bottom quarter of the list moves the list up by the room the split screen's drop area takes on its
+/// bottom edge, which used to cover the page's place (`DragStartShift`).
+extension UISuites {
+  func addDragScrollTests(_ s: E2ESuite) {
+    s.test("drag: the list scrolls under a page held on its top or bottom edge, not when the page comes over the edge, and a page picked up low moves the list up by the split screen's drop area",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
+      let app = try ctx.unwrap(adapter.app, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
+      let sideTable = try ctx.unwrap(list.sideTable, "side table")
+      let clip = container.scroll.contentView
+
+      @MainActor func mainOrder(_ ws: String) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == .main } }
+      @MainActor func offset() -> CGFloat { clip.bounds.minY }
+      /// Main's rows in view, in window coordinates (y up).
+      @MainActor func mainView() -> NSRect { container.convert(container.main.scroll.frame, to: nil) }
+      /// The empty Side section's drop area while dragging, in window coordinates.
+      @MainActor func dropArea() -> NSRect? {
+        let last = sideTable.numberOfRows - 1
+        guard last >= 0, list.row(last, in: sideTable)?.debugID == "empty.side" else { return nil }
+        return sideTable.convert(sideTable.rect(ofRow: last), to: nil)
+      }
+      @MainActor func x() -> CGFloat { mainView().minX + TabListContainerView.bleed + mainView().width * 0.3 }
+      /// A point `depth` pt into Main's bottom or top zone, from its inner edge.
+      @MainActor func bottomZone(_ depth: CGFloat) -> NSPoint {
+        NSPoint(x: x(), y: mainView().minY + DragEdgeScroll.zoneHeight - depth)
+      }
+      @MainActor func topZone(_ depth: CGFloat) -> NSPoint { NSPoint(x: x(), y: mainView().maxY - DragEdgeScroll.zoneHeight + depth) }
+      @MainActor func middle() -> NSPoint { NSPoint(x: x(), y: mainView().midY + 7) }
+      @MainActor func pickUp(_ id: String) async throws -> E2EDragGesture {
+        try await ctx.env.ensureForeground(w)
+        let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: id), "row \(ctx.name(d, id)) in view")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+        await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.08)
+        try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+        try await ctx.waitUntil("the split screen's drop area", timeout: 2) { dropArea() != nil }
+        await g.hover(0.3)  // the slides (0.1 s) settled
+        return g
+      }
+      /// Holds the page over `point` and says whether the list scrolled meanwhile.
+      @MainActor func hold(_ g: E2EDragGesture, at point: NSPoint, for seconds: TimeInterval) async -> CGFloat {
+        await g.move(to: point, duration: 0.25)
+        let before = offset()
+        await g.hover(seconds)
+        return offset() - before
+      }
+      /// Releases over the middle of Main's rows: the page lands in the slot shown there.
+      @MainActor func dropInTheMiddle(_ g: E2EDragGesture, _ id: String, _ ws: String) async throws {
+        await g.move(to: middle(), duration: 0.3)
+        await g.hover(0.2)
+        let slot = try ctx.unwrap(d.e2eDragProjection(), "projection")
+        let anchor = try ctx.unwrap(slot.anchorTabID, "a slot in the middle of the list")
+        await g.release()
+        try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+        let order = mainOrder(ws)
+        let i = try ctx.unwrap(order.firstIndex(of: id), "the page in Main")
+        ctx.expectEqual(order[safe: slot.above ? i + 1 : i - 1], anchor,
+                        "dropped in the slot the list showed (\(slot.above ? "above" : "below") \(ctx.name(d, anchor)))")
+      }
+
+      let long = try await ctx.workspace(d, "DragScroll", tree: (1...40).map { ("\($0)", []) })
+      try await ctx.waitUntil("every page has a row", timeout: 3) {
+        long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
+      }
+      // The list at its end: the last page is the active one.
+      let last = try ctx.unwrap(mainOrder(long.ws).last, "last page")
+      try await ctx.clickRow(d, w, last)
+      await ctx.sleep(0.35)
+
+      // 1. A page in the bottom quarter: the list moves up by the drop area's room, and the rows that were around the
+      //    page stay in view above it. Held where it was picked up, the list stays.
+      let order = mainOrder(long.ws)
+      let picked = order[order.count - 2], above = order[order.count - 3]
+      let rowBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: above), "the row above the page")
+      let viewBefore = mainView()
+      ctx.expect(rowBefore.midY - viewBefore.minY < viewBefore.height * DragStartShift.bottomFraction, "in the bottom quarter")
+      let scrolledBefore = app.dragController.edgeScrolledDistance
+      var g = try await pickUp(picked)
+      let room = viewBefore.height - mainView().height
+      let rowAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: above), "the row above the page, in view while dragging")
+      ctx.log("picked up \(viewBefore.maxY - rowBefore.midY) pt down \(viewBefore.height) pt of rows; drop area's room \(room) pt; row \(rowBefore.minY) → \(rowAfter.minY)")
+      ctx.expect(room > 60, "the drop area took room from Main's rows", "\(room) pt")
+      ctx.expect(abs(rowAfter.minY - (rowBefore.minY + room)) < 1, "the row is as far higher as the drop area's room",
+                 "\(rowAfter.minY - rowBefore.minY) pt")
+      ctx.expect(rowAfter.minY >= mainView().minY - 0.5, "above the Side section")
+      let atRest = await hold(g, at: g.position, for: 0.4)
+      ctx.expectEqual(atRest, 0, "held where it was picked up, the list stays")
+      ctx.expectEqual(app.dragController.edgeScrolledDistance, scrolledBefore, "no edge scroll")
+      ctx.capture(w, "drag-scroll-picked-up-low")
+
+      // 2. Up the list from its top edge: coming from the rows, it scrolls up, the slot following the rows going by.
+      let topVisible = try ctx.unwrap(order.first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "top row in view")
+      _ = await hold(g, at: middle(), for: 0.15)
+      let up = await hold(g, at: topZone(12), for: 0.6)
+      ctx.log("12 pt into the top zone for 0.6 s: \(up) pt")
+      ctx.expect(up < -60, "it scrolled up", "\(up) pt")
+      let slotUp = try ctx.unwrap(d.e2eDragProjection()?.anchorTabID, "slot")
+      let topIndex = try ctx.unwrap(order.firstIndex(of: topVisible), "top row")
+      ctx.expect((order.firstIndex(of: slotUp) ?? .max) < topIndex, "the slot at a page that was above the rows in view")
+      let still = await hold(g, at: middle(), for: 0.3)
+      ctx.expectEqual(still, 0, "back over the rows, it stops")
+      try await dropInTheMiddle(g, picked, long.ws)
+      ctx.checkTree(d, "after the drop scrolled up to")
+
+      // 3. Down the list from its bottom edge, from the top of the list.
+      try await ctx.clickRow(d, w, try ctx.unwrap(mainOrder(long.ws).first, "first page"))
+      await ctx.sleep(0.35)
+      let fromTop = mainOrder(long.ws)[2]
+      g = try await pickUp(fromTop)
+      ctx.expectEqual(offset(), 0, "a page high up doesn't move the list")
+      let lastVisible = try ctx.unwrap(mainOrder(long.ws).last { d.e2eSidebarRowFrame(tabID: $0) != nil }, "last row in view")
+      _ = await hold(g, at: middle(), for: 0.15)
+      let down = await hold(g, at: bottomZone(12), for: 0.6)
+      ctx.log("12 pt into the bottom zone for 0.6 s: \(down) pt")
+      ctx.expect(down > 60, "it scrolled down", "\(down) pt")
+      let slotDown = try ctx.unwrap(d.e2eDragProjection()?.anchorTabID, "slot")
+      let downOrder = mainOrder(long.ws)
+      ctx.expect((downOrder.firstIndex(of: slotDown) ?? -1) > (downOrder.firstIndex(of: lastVisible) ?? .max),
+                 "the slot at a page that was below the rows in view")
+      ctx.capture(w, "drag-scroll-down")
+
+      // 4. Up from the split screen's drop area into the bottom zone: over the edge, the list stays.
+      let area = try ctx.unwrap(dropArea(), "drop area")
+      await g.move(to: NSPoint(x: x(), y: area.midY), duration: 0.25)
+      await g.hover(0.15)
+      ctx.expectEqual(adapter.dragHoveredTarget(), "emptyArea", "the drop area is the target")
+      let overEdge = await hold(g, at: bottomZone(12), for: 0.5)
+      ctx.expectEqual(overEdge, 0, "come over the edge, the list stays")
+      // Back toward the edge from there: it scrolls.
+      let back = await hold(g, at: bottomZone(20), for: 0.4)
+      ctx.expect(back > 20, "heading back to the edge, it scrolls", "\(back) pt")
+      try await dropInTheMiddle(g, fromTop, long.ws)
+      ctx.checkTree(d, "after the drop scrolled down to")
+
+      // 5. Dropped a few rows up at the list's end: the drop area's room goes back, and the list slides down into it
+      //    (from where it was drawn) to where it was before the drag.
+      let end = try ctx.unwrap(mainOrder(long.ws).last, "last page")
+      try await ctx.clickRow(d, w, end)
+      await ctx.sleep(0.35)
+      let endOrder = mainOrder(long.ws)
+      let low = endOrder[endOrder.count - 2], target = endOrder[endOrder.count - 6]
+      let endBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row")
+      g = try await pickUp(low)
+      let endRoom = viewBefore.height - mainView().height
+      await g.move(to: try ctx.unwrap(d.e2eSidebarRowFrame(tabID: target).map { NSPoint(x: x(), y: $0.maxY - 8) }, "row"),
+                   duration: 0.3)
+      await g.hover(0.2)
+      ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, target, "the slot at a row above")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      let endID = try ctx.unwrap(list.rows.first { $0.tab?.id.uuidString == end }?.id, "last row's id")
+      ctx.log("dropped at the end: the last row slid \(list.lastSlides[endID] ?? 0) pt; the drop area's room \(endRoom) pt")
+      ctx.expect(abs((list.lastSlides[endID] ?? 0) + endRoom) < 1, "the last row slid down by the drop area's room")
+      await ctx.sleep(0.2)
+      let endAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row")
+      ctx.expect(abs(endAfter.minY - endBefore.minY) < 1, "back where it was before the drag")
+      ctx.expectEqual(mainOrder(long.ws).firstIndex(of: low).map { mainOrder(long.ws)[safe: $0 + 1] }, target, "dropped above it")
+    }
+  }
+}

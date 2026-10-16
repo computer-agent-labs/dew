@@ -132,7 +132,12 @@ final class DragController {
     panel?.follow(screenPoint(event))
     let size = window.contentView?.bounds.size ?? .zero
     let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
+    lastDragPoint = (point, outside)
+    track(at: point, outside: outside)
+  }
 
+  /// The pointer at `point` (window, top-left), from a move or with the list scrolled under it (`edgeScrollTick`).
+  private func track(at point: CGPoint, outside: Bool) {
     if let session = app.sidebar.appletDrag {
       trackAppletDrag(session, at: point, outside: outside)
     } else if let session = app.sidebar.tabDrag {
@@ -154,12 +159,14 @@ final class DragController {
     guard !outside else {
       session.leaveTargets()
       highlightTile(nil)
+      updateEdgeScroll(at: point, overList: false)
       return
     }
     var haptic = false
     // A page of another workspace can't land in this list (`TabDropResolver.dropOnList` cancels it): the list is no
     // target for it. The current workspace's tile is.
     let listTakesIt = app.sidebar.appletDrag != nil || session.draggingTab.workspace === app.currentWorkspace
+    updateEdgeScroll(at: point, overList: listTakesIt)
     if listTakesIt, let hit = tabListHit(point) {
       switch hit.row.kind {
       case .tab(let tab, _):
@@ -206,6 +213,7 @@ final class DragController {
       return
     }
     if overApplets || outside { endUnpinPreview() }
+    updateEdgeScroll(at: point, overList: false)
     // The place under the pointer from the grid's geometry (the places don't move while the tiles change order; the
     // gaps between tiles leave it where it is; so does the "+"'s place, kept empty meanwhile).
     let count = tab.appletScope.map { app.library.applets(in: $0).count } ?? 0
@@ -237,6 +245,57 @@ final class DragController {
     detachTabDrag()
     highlightTile(nil)
   }
+
+  // MARK: Scrolling the list under the page
+
+  /// The pointer's last place in the drag (window, top-left) and whether it was outside the window.
+  private var lastDragPoint: (point: CGPoint, outside: Bool)?
+  private var edgeScroll = DragEdgeScroll.Tracker()
+  /// The part of the list scrolling under the page held on its edge, and how fast (`DragEdgeScroll`).
+  private var edgeScrollVelocity: (part: Int, velocity: CGFloat)?
+  private var edgeScrollLink: CADisplayLink?
+  private var edgeScrollTicker: EdgeScrollTicker?
+  private var lastEdgeScrollTick: CFTimeInterval = 0
+
+  /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
+  /// held in a zone on its edge, and stops when it leaves the zone.
+  private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
+    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: overList ? tabList?.dragScrollParts(at: point) : nil)
+    if edgeScrollVelocity == nil {
+      stopEdgeScroll()
+    } else if edgeScrollLink == nil, let view = window?.contentView {
+      // On the display's frames, in every run loop mode (the button is held: AppKit may be tracking the mouse).
+      let ticker = edgeScrollTicker ?? EdgeScrollTicker { [weak self] in self?.edgeScrollTick() }
+      edgeScrollTicker = ticker
+      let link = view.displayLink(target: ticker, selector: #selector(EdgeScrollTicker.tick(_:)))
+      link.add(to: .main, forMode: .common)
+      edgeScrollLink = link
+      lastEdgeScrollTick = CACurrentMediaTime()
+    }
+  }
+
+  private func stopEdgeScroll() {
+    edgeScrollLink?.invalidate()
+    edgeScrollLink = nil
+  }
+
+  /// One frame of the list scrolling under a still page: the slot follows the rows going by under the pointer. Stops at
+  /// the end of the rows (the next move starts it again).
+  private func edgeScrollTick() {
+    let now = CACurrentMediaTime()
+    let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
+    lastEdgeScrollTick = now
+    guard isDragging, let scroll = edgeScrollVelocity, let last = lastDragPoint, let tabList,
+          tabList.scrollDragPart(scroll.part, by: scroll.velocity * dt) else {
+      stopEdgeScroll()
+      return
+    }
+    edgeScrolledDistance += abs(scroll.velocity * dt)
+    track(at: last.point, outside: last.outside)
+  }
+
+  /// Points the list has scrolled under dragged pages so far (E2E).
+  private(set) var edgeScrolledDistance: CGFloat = 0
 
   /// Haptics fired by drags so far (E2E: a trackpad tick can't be observed from outside).
   private(set) var hapticCount = 0
@@ -368,6 +427,10 @@ final class DragController {
   func finish() {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
+    stopEdgeScroll()
+    edgeScroll = DragEdgeScroll.Tracker()
+    edgeScrollVelocity = nil
+    lastDragPoint = nil
     if cursorPushed {
       NSCursor.pop()
       cursorPushed = false
@@ -487,6 +550,14 @@ final class DragController {
     for p in path { if let e = event(.leftMouseDragged, p) { handleDragged(e) } }
     if let up = event(.leftMouseUp, path.last ?? first) { handleMouseUp(up) }
   }
+}
+
+/// The display link's target for the list scrolling under a dragged page (`DragController.updateEdgeScroll`).
+@MainActor
+private final class EdgeScrollTicker: NSObject {
+  private let onTick: @MainActor () -> Void
+  init(_ onTick: @escaping @MainActor () -> Void) { self.onTick = onTick }
+  @objc func tick(_ link: CADisplayLink) { onTick() }
 }
 
 /// Borderless, non-activating floating panel that follows the cursor.
