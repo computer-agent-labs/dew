@@ -294,6 +294,7 @@ final class DragController {
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
     edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: overList ? tabList?.dragScrollParts(at: point) : nil)
+    tabList?.container?.showDragScrollZones(app.sidebar.tabDrag != nil, scrolling: edgeScrollVelocity.map { ($0.part, $0.velocity < 0) })
     if edgeScrollVelocity == nil {
       stopEdgeScroll()
     } else if edgeScrollLink == nil, let view = window?.contentView {
@@ -470,6 +471,7 @@ final class DragController {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     stopEdgeScroll()
+    tabList?.container?.showDragScrollZones(false, scrolling: nil)
     edgeScroll = DragEdgeScroll.Tracker()
     edgeScrollVelocity = nil
     lastDragPoint = nil

@@ -189,6 +189,36 @@ final class TabListContainerView: NSView {
     place()
   }
 
+  /// `--show-drag-scroll-zones`, for trying the edge scrolling: while a page is dragged each part's zones
+  /// (`DragEdgeScroll`) are tinted, the scrolling one brighter.
+  static let showsDragScrollZones = ProcessInfo.processInfo.arguments.contains("--show-drag-scroll-zones")
+  private var zoneViews: [NSView] = []
+
+  /// Shows the parts' scroll zones (`shown`), `scrolling` the one moving the list (its part, and up or down), or hides them.
+  func showDragScrollZones(_ shown: Bool, scrolling: (part: Int, up: Bool)?) {
+    guard Self.showsDragScrollZones else { return }
+    if zoneViews.isEmpty {
+      zoneViews = (0..<4).map { _ in
+        let view = PassThroughView()
+        view.wantsLayer = true
+        addSubview(view)
+        return view
+      }
+    }
+    for (i, view) in zoneViews.enumerated() {
+      let (id, part, top) = (i / 2, i < 2 ? main : side, i % 2 == 0)
+      let frame = part.scroll.frame
+      // Only where the part scrolls (not the Side section's drop area, which fits).
+      let scrolls = (part.scroll.documentView?.frame.height ?? 0) > frame.height + 0.5
+      view.isHidden = !shown || part.scroll.isHidden || frame.height < DragEdgeScroll.minimumPartHeight || !scrolls
+      let zone = DragEdgeScroll.zoneHeight
+      view.frame = NSRect(x: Self.bleed, y: top ? frame.minY : frame.maxY - zone, width: max(0, frame.width - 2 * Self.bleed),
+                          height: zone)
+      let active = scrolling.map { $0.part == id && $0.up == top } == true
+      view.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(active ? 0.5 : 0.2).cgColor
+    }
+  }
+
   /// Where `part`'s stuck label ends, from its top edge (0 without one): the rows above it are hidden under it.
   func labelBottom(in part: Part) -> CGFloat { part.label.map { max(0, $0.top + $0.height) } ?? 0 }
 
@@ -1401,6 +1431,11 @@ private final class TabListClipView: NSClipView {
   override func scroll(to newOrigin: NSPoint) {
     super.scroll(to: NSPoint(x: -contentInsets.left, y: newOrigin.y))
   }
+}
+
+/// A view the pointer goes through (the scroll zones' tint, `TabListContainerView.showDragScrollZones`).
+private final class PassThroughView: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A row that draws past its bounds (`NSTableRowView` clips by default): a selected page's emboss shadow reaches past its

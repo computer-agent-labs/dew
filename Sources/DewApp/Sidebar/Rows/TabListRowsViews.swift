@@ -59,7 +59,10 @@ struct TabListDividerView: View {
       .colorMultiply(color)
       .animationWrapper(.interactiveSpring(), value: isFocused)
     }
-    .padding(.horizontal, Metrics.tabContentInset)
+    // The first letter under the workspace title's: the title's text sits 1 pt short of `tabContentInset` for its side
+    // bearing.
+    .padding(.leading, Metrics.tabContentInset - 1)
+    .padding(.trailing, Metrics.tabContentInset)
     .padding(.top, 8)
     .padding(.bottom, 2)
     .frame(height: 34)
