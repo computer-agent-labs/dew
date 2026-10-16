@@ -158,6 +158,25 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
       ctx.expectEqual(ctx.tab(d, back["s"])?.area, .side, "still a side page")
+      // Then onto the empty Side section's label: the Side section held where it was leaves room under
+      // Main's rows; the label is Main's end all the same (its New Page row), and released there the page goes to Main.
+      await ctx.sleep(0.3)
+      g = try await pickUp(back["s"]) { lowerPart(back["m"]) }
+      try await ctx.waitUntil("the Side section's drop area", timeout: 2) { dropArea() != nil }
+      await g.move(to: try ctx.unwrap(dropArea().map { sideTable.convert(NSPoint(x: $0.midX, y: $0.maxY - 10), to: nil) }, "lower part of the area"),
+                   duration: 0.2)
+      await g.hover(0.15)
+      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "the drop area is the target")
+      let label = sideTable.convert(sideTable.rect(ofRow: 0), to: nil)
+      await g.move(to: NSPoint(x: label.midX, y: label.midY), duration: 0.15)
+      await g.hover(0.15)
+      let onLabel = (d as? E2EShellAdapter)?.dragHoveredTarget()
+      ctx.log("SideBack on the empty Side label: target \(onLabel ?? "none"), slot \(d.e2eDragProjection()?.anchorTabID.map { ctx.name(d, $0) } ?? "none")")
+      ctx.expect(onLabel != nil && onLabel != "emptyArea" || d.e2eDragProjection()?.anchorTabID != nil,
+                 "on the label, Main's end is the target")
+      await g.release()
+      try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
+      ctx.expectEqual(ctx.tab(d, back["s"])?.area, .main, "released on the label, a main page")
 
       // The same with Main just short of filling the list: the slot in Main grows the Side section's drop
       // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back

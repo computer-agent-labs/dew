@@ -932,7 +932,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard parts.count > 1, y > first.bottom else { return y }
     let scrollsMain = zone.map { $0 == (0, .bottom) } == true
     let onEmptySideLabel = isSideDropArea && y < parts[1].top + parts[1].labelHeight
-    return scrollsMain || onEmptySideLabel ? first.bottom - Metrics.tabRowPitch / 2 : y
+    guard scrollsMain || onEmptySideLabel else { return y }
+    // Main's rows can end above its part's edge: the Side section held where it was over a slot taken out of Main
+    // (`placeSideSection`). Then Main's last row is its New Page row: Main's end, no row moving.
+    return min(first.bottom, mainRowsBottom() ?? first.bottom) - Metrics.tabRowPitch / 2
+  }
+
+  /// Where Main's last row ends (window, from the top), nil without rows.
+  private func mainRowsBottom() -> CGFloat? {
+    guard let table, table.numberOfRows > 0, let content = table.window?.contentView else { return nil }
+    let end = table.rect(ofRow: table.numberOfRows - 1).maxY
+    return content.bounds.height - table.convert(NSPoint(x: 0, y: end), to: nil).y
   }
 
   /// The Side section shows only the split screen's drop area (empty, while a page is dragged).
