@@ -4,10 +4,11 @@ import DewCore
 /// The page list under a dragged page (2026-10-16): held in a slim zone on the list's top or bottom edge it
 /// scrolls that way, as in Safari on the iPhone, the slot following the rows going by (`DragEdgeScroll`); and a page
 /// picked up in the bottom quarter of the list moves the list up by the room the split screen's drop area takes on its
-/// bottom edge, which used to cover the page's place (`DragStartShift`).
+/// bottom edge, which used to cover the page's place (`DragStartShift`). That drop area takes a page only a quarter second
+/// after it's picked up (`DragController.splitDropAreaDelay`).
 extension UISuites {
   func addDragScrollTests(_ s: E2ESuite) {
-    s.test("drag: the list scrolls under a page held on its top or bottom edge, not when the page comes over the edge, and a page picked up low moves the list up by the split screen's drop area",
+    s.test("drag: the list scrolls under a page held on its top or bottom edge, not when the page comes over the edge, and a page picked up low moves the list up by the split screen's drop area, which waits a quarter second",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
@@ -162,6 +163,31 @@ extension UISuites {
       let endAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row")
       ctx.expect(abs(endAfter.minY - endBefore.minY) < 1, "back where it was before the drag")
       ctx.expectEqual(mainOrder(long.ws).firstIndex(of: low).map { mainOrder(long.ws)[safe: $0 + 1] }, target, "dropped above it")
+
+      // 6. The split screen's drop area waits a quarter second: the last page picked up (the list lifted, the pointer then
+      //    over the drop area) and let go at once stays in its place; held still there, the area lights and takes it.
+      let lastPage = try ctx.unwrap(mainOrder(long.ws).last, "last page")
+      let orderBeforeQuick = mainOrder(long.ws)
+      let lastRow = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lastPage), "last row")
+      let start = NSPoint(x: lastRow.minX + lastRow.width * 0.3, y: lastRow.midY)
+      g = await E2EDragGesture.begin(at: start, in: w)
+      await g.move(to: NSPoint(x: start.x + 12, y: start.y + 6), duration: 0.05)
+      try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+      try await ctx.waitUntil("the drop area under the pointer", timeout: 0.15) { dropArea()?.contains(g.position) == true }
+      ctx.expect(adapter.dragHoveredTarget() == nil, "the drop area isn't a target yet")
+      await g.release(hold: 0)
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      ctx.expectEqual(ctx.tab(d, lastPage)?.area, .main, "let go at once, the page stays in Main")
+      ctx.expectEqual(mainOrder(long.ws), orderBeforeQuick, "in its place")
+      await ctx.sleep(0.3)
+      let again = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lastPage), "last row")
+      g = await E2EDragGesture.begin(at: NSPoint(x: again.minX + again.width * 0.3, y: again.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 6), duration: 0.05)
+      try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+      try await ctx.waitUntil("held still, the drop area lights", timeout: 1) { adapter.dragHoveredTarget() == "emptyArea" }
+      ctx.capture(w, "drag-scroll-drop-area-after-delay")
+      await g.release()
+      try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, lastPage)?.area == .side }
     }
   }
 }

@@ -184,7 +184,11 @@ final class DragController {
           session.enterCreatePage(section: section, in: ws)
         }
       case .emptyDropArea(let section):
-        haptic = session.enter(.emptyArea(section))
+        if section == .side, splitDropAreaWaits() {
+          session.leaveTargets()
+        } else {
+          haptic = session.enter(.emptyArea(section))
+        }
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
         session.leaveTargets()
@@ -229,6 +233,8 @@ final class DragController {
   /// unpinned where it's dropped.
   private func attachTabDrag(_ tab: BrowserTab) -> TabDragSession {
     let session = TabDragSession(draggingTab: tab)
+    tabDragStart = CACurrentMediaTime()
+    splitDropAreaRetrackScheduled = false
     tab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     return session
@@ -244,6 +250,33 @@ final class DragController {
     guard app.sidebar.appletDrag != nil, app.sidebar.tabDrag != nil else { return }
     detachTabDrag()
     highlightTile(nil)
+  }
+
+  // MARK: The split screen's drop area waits
+
+  /// The split screen's drop area in the list (an empty Side section's) takes a page only this long after the page is
+  /// picked up. It comes in under the pointer as the drag starts (on the last rows, or the list lifted above it,
+  /// `DragStartShift`), and a page picked up and let go at once went to the split screen. Meanwhile it's no target: a
+  /// release there leaves the page where it was.
+  static let splitDropAreaDelay: CFTimeInterval = 0.25
+  private var tabDragStart: CFTimeInterval = 0
+  private var splitDropAreaRetrackScheduled = false
+
+  /// Whether the split screen's drop area still waits. It's tracked again once it stops waiting, so a page held still
+  /// over it lights it then, and what it shows stays what a release does.
+  private func splitDropAreaWaits() -> Bool {
+    let left = Self.splitDropAreaDelay - (CACurrentMediaTime() - tabDragStart)
+    guard left > 0 else { return false }
+    if !splitDropAreaRetrackScheduled, let session = app.sidebar.tabDrag {
+      splitDropAreaRetrackScheduled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + left + 0.005) { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.app.sidebar.tabDrag === session, let last = self.lastDragPoint else { return }
+          self.track(at: last.point, outside: last.outside)
+        }
+      }
+    }
+    return true
   }
 
   // MARK: Scrolling the list under the page

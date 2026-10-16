@@ -98,7 +98,9 @@ public enum DragEdgeScroll {
 
 /// A page picked up low in the list moves the list up as the drag starts, by the room the split screen's drop area
 /// takes on the list's bottom edge. The drop area used to cover the page's own place and the pages around it, and a
-/// page could only go a few rows down by way of the split screen.
+/// page could only go a few rows down by way of the split screen. The
+/// pointer stays where it is, over the rows that were under it lower down or over the drop area (which then waits a
+/// moment before it takes the page, `DragController.splitDropAreaDelay`).
 public enum DragStartShift {
   /// The bottom quarter of Main's part.
   public static let bottomFraction: CGFloat = 0.25
