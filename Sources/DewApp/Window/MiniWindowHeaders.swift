@@ -77,6 +77,7 @@ struct MiniWindowHeaderView: View {
     .frame(maxWidth: .infinity, maxHeight: 35)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(TopBarWindowChrome(onHover: { showWorkspaceTitle = $0 }, alwaysShowTopBar: true, setAlwaysShowTopBar: nil))
+    .nativeZoomButtonHost()
   }
 }
 
@@ -250,8 +251,8 @@ private struct MiniWindowNavigationButton: View {
 }
 
 /// Traffic lights acting on the mini-window hosting them (old `AppVisibilityButtons(style: .colored, tab:)`): close
-/// returns the page to the main window, minimise, full screen (⌥-click zooms). Grey while the
-/// window isn't key, like the main window's.
+/// returns the page to the main window, minimise, and the system's zoom button (hover = macOS's
+/// window menu, click = full screen, ⌥-click zooms). Grey while the window isn't key, like the main window's.
 private struct MiniWindowTrafficLights: View {
   let tab: BrowserTab
   let isKey: Bool
@@ -266,14 +267,7 @@ private struct MiniWindowTrafficLights: View {
         app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil)
       }
       MiniWindowTrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", isKey: isKey,
-                                   identifier: "miniWindow.trafficLights.fullScreen") {
-        let window = app.effects.miniWindows.window(for: tab.id)
-        if NSApp.currentEvent?.modifierFlags.contains(.option) ?? false {
-          window?.zoom(nil)
-        } else {
-          window?.toggleFullScreen(nil)
-        }
-      }
+                                   identifier: "miniWindow.trafficLights.fullScreen", action: nil)
     }
     .contentShape(RoundedRectangle(cornerRadius: (Metrics.stoplightSize + 10) / 2))
   }
@@ -284,33 +278,42 @@ private struct MiniWindowTrafficLightButton: View {
   let icon: String
   let isKey: Bool
   let identifier: String
-  let action: () -> Void
+  /// nil: the system's zoom button takes the clicks (`nativeZoomButton`).
+  let action: (() -> Void)?
   @State private var hovered = false
 
   private let size = Metrics.stoplightSize
   private var glyphSize: CGFloat { icon == "minus" ? (size / 2) * 2.squareRoot() : size / 2 }
 
   var body: some View {
-    Button(action: action) {
-      ZStack {
-        Circle().fill(isKey ? color : Color.gray.opacity(0.5))
-        Circle().strokeBorder(isKey ? color.opacity(0.5) : Color.secondary.opacity(0.5), lineWidth: 1).blendMode(.multiply)
-        Image(systemName: icon)
-          .resizable()
-          .font(.system(size: 12, weight: .heavy, design: .rounded))
-          .foregroundStyle(color.opacity(0.5))
-          .opacity(hovered ? 1 : 0)
-          .blendMode(.multiply)
-          .aspectRatio(contentMode: .fit)
-          .frame(width: glyphSize, height: glyphSize)
+    Group {
+      if let action {
+        Button(action: action) { light }
+          .buttonStyle(.plain)
+          .onHover { hovered = $0 }
+      } else {
+        light.nativeZoomButton { hovered = $0 }
       }
-      .frame(width: size, height: size)
     }
-    .buttonStyle(.plain)
-    .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .accessibilityIdentifier(identifier)
     .e2eFrame(identifier)
+  }
+
+  private var light: some View {
+    ZStack {
+      Circle().fill(isKey ? color : Color.gray.opacity(0.5))
+      Circle().strokeBorder(isKey ? color.opacity(0.5) : Color.secondary.opacity(0.5), lineWidth: 1).blendMode(.multiply)
+      Image(systemName: icon)
+        .resizable()
+        .font(.system(size: 12, weight: .heavy, design: .rounded))
+        .foregroundStyle(color.opacity(0.5))
+        .opacity(hovered ? 1 : 0)
+        .blendMode(.multiply)
+        .aspectRatio(contentMode: .fit)
+        .frame(width: glyphSize, height: glyphSize)
+    }
+    .frame(width: size, height: size)
   }
 }
 

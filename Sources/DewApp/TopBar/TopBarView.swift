@@ -51,6 +51,7 @@ struct TopBarView: View {
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
           .accessibilityHidden(covered)
+          .nativeZoomButtonActive(!covered)
           .transition(leftSegmentTransition(docked: sidebarVisible))
       }
       if geometry.showsTopBarMainSegment {
@@ -100,6 +101,8 @@ struct TopBarView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // The fig light's system zoom button: laid from here, the strip, which stays while the left segment comes and goes.
+    .nativeZoomButtonHost()
     // The page's row follows the left segment's buttons when full screen takes the stoplights away or brings them back.
     .animationWrapper(.fastSnap, value: app.isFullScreen)
     .onAppear { panelWasShown = geometry.sidebarPanelShown }

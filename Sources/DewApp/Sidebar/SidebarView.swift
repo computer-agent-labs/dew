@@ -50,6 +50,8 @@ struct SidebarContainer: View {
       SidebarView()
         .frame(width: column.width, height: column.height)
     }
+    // The panel's fig light's system zoom button: laid from here, which stays while the panel's header comes and goes.
+    .nativeZoomButtonHost()
     // Not clipped: the docked column's applets reach 1 pt above it, and the panel's insets keep its rows off its corners.
     .frame(width: frame.width, height: frame.height, alignment: .top)
     .e2eFrame("sidebar")
