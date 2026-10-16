@@ -189,34 +189,47 @@ final class TabListContainerView: NSView {
     place()
   }
 
-  /// `--show-drag-scroll-zones`, for trying the edge scrolling: while a page is dragged each part's zones
-  /// (`DragEdgeScroll`) are tinted, the scrolling one brighter.
+  /// `--show-drag-scroll-zones`, for trying the edge scrolling: while a page is dragged the zones (`DragEdgeScroll`)
+  /// are tinted, the scrolling one brighter. Layers over the window's content (they reach past the list; the hosting
+  /// view draws over views added to it).
   static let showsDragScrollZones = ProcessInfo.processInfo.arguments.contains("--show-drag-scroll-zones")
-  private var zoneViews: [NSView] = []
+  private var zoneLayers: [CALayer] = []
 
-  /// Shows the parts' scroll zones (`shown`), `scrolling` the one moving the list (its part, and up or down), or hides them.
-  func showDragScrollZones(_ shown: Bool, scrolling: (part: Int, up: Bool)?) {
-    guard Self.showsDragScrollZones else { return }
-    if zoneViews.isEmpty {
-      zoneViews = (0..<4).map { _ in
-        let view = PassThroughView()
-        view.wantsLayer = true
-        addSubview(view)
-        return view
+  /// Tints `zones` (window, from the top-left; nil hides them), `scrolling` the one moving the list.
+  func showDragScrollZones(_ zones: [DragEdgeScroll.Zone]?, scrolling: (part: Int, edge: DragEdgeScroll.Edge)?) {
+    guard Self.showsDragScrollZones, let content = window?.contentView else { return }
+    // One tint per place: the Side section's label is Main's bottom zone and the Side section's top one.
+    var places: [(top: CGFloat, bottom: CGFloat, active: Bool)] = []
+    for zone in zones ?? [] {
+      let active = scrolling.map { $0.part == zone.part && $0.edge == zone.edge } == true
+      if let i = places.firstIndex(where: { abs($0.top - zone.top) < 0.5 && abs($0.bottom - zone.bottom) < 0.5 }) {
+        places[i].active = places[i].active || active
+      } else {
+        places.append((zone.top, zone.bottom, active))
       }
     }
-    for (i, view) in zoneViews.enumerated() {
-      let (id, part, top) = (i / 2, i < 2 ? main : side, i % 2 == 0)
-      let frame = part.scroll.frame
-      // Only where the part scrolls (not the Side section's drop area, which fits).
-      let scrolls = (part.scroll.documentView?.frame.height ?? 0) > frame.height + 0.5
-      view.isHidden = !shown || part.scroll.isHidden || frame.height < DragEdgeScroll.minimumPartHeight || !scrolls
-      let zone = DragEdgeScroll.zoneHeight
-      view.frame = NSRect(x: Self.bleed, y: top ? frame.minY : frame.maxY - zone, width: max(0, frame.width - 2 * Self.bleed),
-                          height: zone)
-      let active = scrolling.map { $0.part == id && $0.up == top } == true
-      view.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(active ? 0.5 : 0.2).cgColor
+    guard let host = content.layer else { return }
+    while zoneLayers.count < places.count {
+      let layer = CALayer()
+      layer.zPosition = 1000
+      zoneLayers.append(layer)
     }
+    let column = convert(bounds.insetBy(dx: Self.bleed, dy: 0), to: nil)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (i, layer) in zoneLayers.enumerated() {
+      guard i < places.count else {
+        layer.isHidden = true
+        continue
+      }
+      if layer.superlayer !== host { host.addSublayer(layer) }
+      let place = places[i]
+      layer.frame = content.convert(NSRect(x: column.minX, y: content.bounds.height - place.bottom, width: column.width,
+                                           height: place.bottom - place.top), from: nil)
+      layer.isHidden = false
+      layer.backgroundColor = NSColor.systemOrange.withAlphaComponent(place.active ? 0.5 : 0.2).cgColor
+    }
+    CATransaction.commit()
   }
 
   /// Where `part`'s stuck label ends, from its top edge (0 without one): the rows above it are hidden under it.
@@ -920,17 +933,37 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     lastSlides[row.id] = dy
   }
 
-  /// The list's scrolling parts under a page dragged at `point` (window coordinates from the top-left, as the drag's):
-  /// Main's, then the Side section's when it shows; nil when the point isn't over the rows' column (`DragEdgeScroll`).
-  func dragScrollParts(at point: CGPoint) -> [DragEdgeScroll.Part]? {
-    guard let container, let table, let content = container.window?.contentView else { return nil }
-    let local = table.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
-    guard local.x >= table.bounds.minX, local.x < table.bounds.maxX else { return nil }
-    return [(0, container.main), (1, container.side)].compactMap { id, part in
+  /// The list's parts while a page is dragged, in window coordinates from the top-left (as the drag's): Main's, then the
+  /// Side section's when it shows (`DragEdgeScroll`).
+  func dragScrollParts() -> [DragEdgeScroll.Part]? {
+    guard let container, let table, let sideTable, let content = container.window?.contentView else { return nil }
+    return [(0, container.main, table), (1, container.side, sideTable)].compactMap { id, part, table in
       guard !part.scroll.isHidden, part.scroll.frame.height > 0 else { return nil }
       let top = content.bounds.height - container.convert(NSPoint(x: 0, y: part.scroll.frame.minY), to: nil).y
-      return DragEdgeScroll.Part(id: id, top: top, bottom: top + part.scroll.frame.height)
+      let offset = part.scroll.contentView.bounds.minY
+      let end = table.frame.height - part.scroll.frame.height
+      let labelled = if case .header? = row(0, in: table)?.kind { true } else { false }
+      let dropArea = if case .emptyDropArea? = row(1, in: table)?.kind { true } else { false }
+      return DragEdgeScroll.Part(id: id, top: top, bottom: top + part.scroll.frame.height,
+                                 labelHeight: labelled ? stuckLabelHeight(in: table) : 0, isDropArea: dropArea,
+                                 canScrollUp: offset > 0.5, canScrollDown: offset < end - 0.5)
     }
+  }
+
+  /// Whether `point` (window, from the top-left) is over the rows' column.
+  func isInRowsColumn(_ point: CGPoint) -> Bool {
+    guard let table, let content = table.window?.contentView else { return false }
+    let local = table.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
+    return local.x >= table.bounds.minX && local.x < table.bounds.maxX
+  }
+
+  /// `y` (window, from the top) on the list's edge when it's in a scroll zone past it (Main's label's reaches into the
+  /// room under the workspace title, the bottom one past the list's bottom edge): a page held there is on the rows at
+  /// that edge, the slot following them as they scroll by.
+  func dragHitY(_ y: CGFloat) -> CGFloat {
+    guard let parts = dragScrollParts(), let first = parts.first, let last = parts.last,
+          y < first.top || y > last.bottom, DragEdgeScroll.zones(parts).contains(where: { $0.contains(y) }) else { return y }
+    return y < first.top ? first.top + 0.5 : last.bottom - 0.5
   }
 
   /// Scrolls part `id` of `dragScrollParts` by `dy` points (down the list when positive), as far as its rows go. Returns
@@ -1458,11 +1491,6 @@ private final class TabListClipView: NSClipView {
   override func scroll(to newOrigin: NSPoint) {
     super.scroll(to: NSPoint(x: -contentInsets.left, y: newOrigin.y))
   }
-}
-
-/// A view the pointer goes through (the scroll zones' tint, `TabListContainerView.showDragScrollZones`).
-private final class PassThroughView: NSView {
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A row that draws past its bounds (`NSTableRowView` clips by default): a selected page's emboss shadow reaches past its

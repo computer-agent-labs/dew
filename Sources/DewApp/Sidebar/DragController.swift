@@ -293,9 +293,13 @@ final class DragController {
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
-    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: overList ? tabList?.dragScrollParts(at: point) : nil,
-                                           now: CACurrentMediaTime())
-    tabList?.container?.showDragScrollZones(app.sidebar.tabDrag != nil, scrolling: edgeScrollVelocity.map { ($0.part, $0.velocity < 0) })
+    let parts = tabList?.dragScrollParts()
+    let over = overList && tabList?.isInRowsColumn(point) == true
+    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: over ? parts : nil, now: CACurrentMediaTime())
+    if TabListContainerView.showsDragScrollZones {
+      tabList?.container?.showDragScrollZones(app.sidebar.tabDrag != nil ? parts.map(DragEdgeScroll.zones) : nil,
+                                              scrolling: edgeScroll.scrollingZone)
+    }
     // Ticking while the pointer is in a zone: its wait runs out under a still pointer too.
     if !edgeScroll.isInZone {
       stopEdgeScroll()
@@ -371,7 +375,13 @@ final class DragController {
   /// does its copy stuck on the part's top edge (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
-    let windowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
+    // In a scroll zone past the list's edge: on the rows at that edge. Come down onto the Side section's label, which
+    // scrolls Main down: on Main's last rows in view, the slot going down with them (not at the top of the Side section).
+    var y = tabList.dragHitY(point.y)
+    if let zone = edgeScroll.currentZone, zone == (0, .bottom), let main = tabList.dragScrollParts()?.first, y > main.bottom {
+      y = main.bottom - Metrics.tabRowPitch / 2
+    }
+    let windowPoint = NSPoint(x: point.x, y: content.bounds.height - y)
     for table in tabList.tables {
       guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
       var local = table.convert(windowPoint, from: nil)
@@ -474,7 +484,7 @@ final class DragController {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     stopEdgeScroll()
-    tabList?.container?.showDragScrollZones(false, scrolling: nil)
+    tabList?.container?.showDragScrollZones(nil, scrolling: nil)
     edgeScroll = DragEdgeScroll.Tracker()
     edgeScrollVelocity = nil
     lastDragPoint = nil

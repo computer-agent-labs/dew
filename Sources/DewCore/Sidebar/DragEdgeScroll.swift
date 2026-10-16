@@ -1,60 +1,106 @@
 import CoreGraphics
 
-/// The page list scrolls under a dragged page held on its top or bottom edge, as in Safari on the iPhone. Each
-/// scrolling part of the list (Main's, and the Side section's when it scrolls on its own) has a zone along its top and
-/// bottom edges, inside the part: the slot under the pointer follows the rows as they go by, and what's under the
-/// pointer stays where a release drops the page. The deeper into a zone, the faster.
+/// The page list scrolls under a dragged page held on its top or bottom edge, as in Safari on the iPhone. The zones are
+/// on each part's section label (Main's under the workspace title, reaching up into the room under it; the Side
+/// section's between Main's pages and its own), and along the list's bottom edge, a little past it. None is on Main's
+/// last pages: the Side section's label scrolls Main down for a page coming down onto it, and the Side section up for
+/// one coming up onto it. Over an empty Side section (the split screen's drop area, whose label is the area's) Main's
+/// bottom zone is on its last pages instead. The slot under the pointer follows the rows as they go by, and what's
+/// under the pointer stays where a release drops the page. The deeper into a zone, the faster.
 ///
 /// A zone scrolls once the pointer has stayed in it a moment (`startDelay`), so passing through it leaves the list
-/// where it is. A pointer the zone came under without moving (a drag starting on the last row, the list moving under
-/// it, `DragStartShift`) waits for a move first.
+/// where it is. A pointer the zone came under without moving (a drag starting in it, the list moving under it,
+/// `DragStartShift`) waits for a move first. A zone whose part is at its end that way is no zone.
 public enum DragEdgeScroll {
   public enum Edge: Equatable, Sendable { case top, bottom }
 
-  /// The zone's height, from the part's edge in (a row is 40 pt): 24 pt, then 5 % more.
-  public static let zoneHeight: CGFloat = 24 * 1.05
+  /// A label's zone: the label and `pastLabel` under it, as tall as the Side section's label (34 pt) and that; Main's
+  /// label is shorter (under the workspace title, 26 pt), and its zone reaches 8 pt above the list into the room there.
+  public static let labelZoneHeight: CGFloat = 38
+  public static let pastLabel: CGFloat = 4
+  /// The list's bottom zone: 23 pt over its last rows (a row is 40 pt) and 9 pt past its edge, short of the footer's
+  /// buttons.
+  public static let bottomZoneHeight: CGFloat = 23
+  public static let bottomZoneOverhang: CGFloat = 9
   /// How long the pointer stays in a zone before the list scrolls (`Tracker`), as the split screen's drop area waits.
   public static let startDelay: Double = 0.25
   /// How far a pointer the zone came under has to move before the wait starts.
   public static let armingMove: CGFloat = 3
-  /// Points per second at the zone's inner edge (2 rows) and on the part's edge (20 rows).
+  /// Points per second at a zone's inner edge (2 rows) and at its outer edge (20 rows).
   public static let minimumSpeed: CGFloat = 80
   public static let maximumSpeed: CGFloat = 800
-  /// A part shorter than this has no zones (they would take most of it).
-  public static let minimumPartHeight: CGFloat = 3 * zoneHeight
+  /// A part shorter than this has no zones (they would take most of it; a short part only scrolls by a few points as
+  /// the drag's rows come in).
+  public static let minimumPartHeight: CGFloat = 3 * labelZoneHeight
 
-  /// One scrolling part of the list, top to bottom in the window (y grows down).
+  /// One part of the list, top to bottom in the window (y grows down).
   public struct Part: Equatable, Sendable {
     public var id: Int
     public var top: CGFloat
     public var bottom: CGFloat
-    public init(id: Int, top: CGFloat, bottom: CGFloat) {
+    /// The height of the section label on its top edge (its first row, or the copy stuck there); 0 without one.
+    public var labelHeight: CGFloat
+    /// The split screen's drop area (an empty Side section while a page is dragged), its label the area's.
+    public var isDropArea: Bool
+    /// Whether it has rows above or below the ones in view.
+    public var canScrollUp: Bool
+    public var canScrollDown: Bool
+    public init(id: Int, top: CGFloat, bottom: CGFloat, labelHeight: CGFloat = 0, isDropArea: Bool = false,
+                canScrollUp: Bool = true, canScrollDown: Bool = true) {
       self.id = id
       self.top = top
       self.bottom = bottom
+      self.labelHeight = labelHeight
+      self.isDropArea = isDropArea
+      self.canScrollUp = canScrollUp
+      self.canScrollDown = canScrollDown
     }
 
-    /// The zone `y` is in, or nil (outside the part, in its middle, or the part too short for zones).
-    func edge(at y: CGFloat) -> Edge? {
-      guard y >= top, y <= bottom, bottom - top >= DragEdgeScroll.minimumPartHeight else { return nil }
-      if y < top + DragEdgeScroll.zoneHeight { return .top }
-      if y > bottom - DragEdgeScroll.zoneHeight { return .bottom }
-      return nil
-    }
-
-    /// How deep `y` is in the zone at `edge`: 0 on its inner edge, `zoneHeight` on the part's edge; negative inside the
-    /// part, more than `zoneHeight` past its edge.
-    func depth(of y: CGFloat, in edge: Edge) -> CGFloat {
-      switch edge {
-      case .top: return top + DragEdgeScroll.zoneHeight - y
-      case .bottom: return y - (bottom - DragEdgeScroll.zoneHeight)
-      }
-    }
+    var scrolls: Bool { (canScrollUp || canScrollDown) && bottom - top >= DragEdgeScroll.minimumPartHeight }
   }
 
-  /// Points per second `depth` points into a zone: slow at its inner edge, quickening toward the part's edge.
-  public static func speed(depth: CGFloat) -> CGFloat {
-    let t = min(1, max(0, depth / zoneHeight))
+  /// Where a page held scrolls a part, and which way: up the list at `.top`, down at `.bottom`.
+  public struct Zone: Equatable, Sendable {
+    public var part: Int
+    public var edge: Edge
+    public var top: CGFloat
+    public var bottom: CGFloat
+    /// Whether its part has rows that way.
+    public var canScroll: Bool
+
+    public func contains(_ y: CGFloat) -> Bool { y >= top && y <= bottom }
+    /// How deep `y` is in it the way it scrolls: 0 on its inner edge, its height on its outer one.
+    public func depth(of y: CGFloat) -> CGFloat { edge == .top ? bottom - y : y - top }
+  }
+
+  /// The zones of `parts` (top to bottom) that scroll: each one's on its label, and at its bottom edge the next part's
+  /// label, or its last rows over the drop area, or the list's bottom zone.
+  public static func zones(_ parts: [Part]) -> [Zone] {
+    var zones: [Zone] = []
+    for (i, part) in parts.enumerated() where part.scrolls {
+      let top = labelZone(of: part)
+      zones.append(Zone(part: part.id, edge: .top, top: top.top, bottom: top.bottom, canScroll: part.canScrollUp))
+      let next = i + 1 < parts.count ? parts[i + 1] : nil
+      let bottom: (top: CGFloat, bottom: CGFloat)
+      if let next, !next.isDropArea, next.labelHeight > 0 {
+        bottom = labelZone(of: next)
+      } else {
+        bottom = (part.bottom - bottomZoneHeight, part.bottom + (next == nil ? bottomZoneOverhang : 0))
+      }
+      zones.append(Zone(part: part.id, edge: .bottom, top: bottom.top, bottom: bottom.bottom, canScroll: part.canScrollDown))
+    }
+    return zones
+  }
+
+  private static func labelZone(of part: Part) -> (top: CGFloat, bottom: CGFloat) {
+    guard part.labelHeight > 0 else { return (part.top, part.top + bottomZoneHeight) }
+    let bottom = part.top + part.labelHeight + pastLabel
+    return (bottom - labelZoneHeight, bottom)
+  }
+
+  /// Points per second `depth` points into a zone `height` points deep: slow at its inner edge, quickening outward.
+  public static func speed(depth: CGFloat, in height: CGFloat) -> CGFloat {
+    let t = min(1, max(0, depth / max(1, height)))
     return minimumSpeed + (maximumSpeed - minimumSpeed) * t * t
   }
 
@@ -71,6 +117,10 @@ public enum DragEdgeScroll {
     public private(set) var isScrolling = false
     /// The pointer is in a zone: waiting, or scrolling.
     public var isInZone: Bool { zone != nil }
+    /// The zone the pointer is in, waiting or scrolling.
+    public var currentZone: (part: Int, edge: Edge)? { zone }
+    /// The zone scrolling the list, if any.
+    public var scrollingZone: (part: Int, edge: Edge)? { isScrolling ? zone : nil }
 
     public init() {}
 
@@ -78,15 +128,16 @@ public enum DragEdgeScroll {
     /// (seconds): points per second, negative up the list, for the part `part`; nil when the list stays.
     public mutating func update(pointerY y: CGFloat, parts: [Part]?, now: Double) -> (part: Int, velocity: CGFloat)? {
       defer { lastY = y }
-      guard let part = parts?.first(where: { $0.edge(at: y) != nil }), let edge = part.edge(at: y) else {
+      let here = parts.map(DragEdgeScroll.zones)?.filter { $0.canScroll && $0.contains(y) } ?? []
+      guard let found = here.first(where: { $0.part == zone?.part && $0.edge == zone?.edge }) ?? pick(here, at: y) else {
         zone = nil
         isScrolling = false
         return nil
       }
-      if zone?.part != part.id || zone?.edge != edge {
+      if zone?.part != found.part || zone?.edge != found.edge {
         // Moved into it: the wait starts. Put there (the drag starting in it, the list moving under a still pointer): not
         // until the pointer moves.
-        zone = (part.id, edge)
+        zone = (found.part, found.edge)
         isScrolling = false
         let moved = lastY.map { abs($0 - y) > 0.5 } ?? false
         waitingSince = moved ? now : nil
@@ -96,8 +147,17 @@ public enum DragEdgeScroll {
       }
       if !isScrolling, let since = waitingSince, now - since >= DragEdgeScroll.startDelay - 1e-9 { isScrolling = true }
       guard isScrolling else { return nil }
-      let speed = DragEdgeScroll.speed(depth: part.depth(of: y, in: edge))
-      return (part.id, edge == .top ? -speed : speed)
+      let speed = DragEdgeScroll.speed(depth: found.depth(of: y), in: found.bottom - found.top)
+      return (found.part, found.edge == .top ? -speed : speed)
+    }
+
+    /// One of the zones `y` is in. The Side section's label is two, Main's bottom zone and the Side section's top one: a
+    /// page coming down onto it scrolls Main down, one coming up onto it the Side section up; one put there, the part
+    /// it's nearer.
+    private func pick(_ zones: [Zone], at y: CGFloat) -> Zone? {
+      guard zones.count > 1 else { return zones.first }
+      let down = if let lastY, abs(lastY - y) > 0.5 { lastY < y } else { y < (zones[0].top + zones[0].bottom) / 2 }
+      return zones.first { ($0.edge == .bottom) == down } ?? zones[0]
     }
   }
 }

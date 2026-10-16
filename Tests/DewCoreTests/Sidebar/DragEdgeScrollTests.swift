@@ -5,11 +5,11 @@ import XCTest
 /// The page list scrolling under a dragged page held on its edge, and the list moving up when a page is picked up low
 /// in it.
 final class DragEdgeScrollTests: XCTestCase {
-  /// Main's part from 200 to 800 pt in the window, the Side section's under it.
-  private let main = DragEdgeScroll.Part(id: 0, top: 200, bottom: 800)
-  private let side = DragEdgeScroll.Part(id: 1, top: 800, bottom: 1000)
+  /// Main's part from 200 to 800 pt in the window (its label 26 pt, under the workspace title), the Side section's under
+  /// it (its label 34 pt); both scroll.
+  private let main = DragEdgeScroll.Part(id: 0, top: 200, bottom: 800, labelHeight: 26)
+  private let side = DragEdgeScroll.Part(id: 1, top: 800, bottom: 1000, labelHeight: 34)
   private var parts: [DragEdgeScroll.Part] { [main, side] }
-  private let zone = DragEdgeScroll.zoneHeight
   private let wait = DragEdgeScroll.startDelay
 
   /// Feeds the pointer's `(y, time)` samples to a tracker; the last answer.
@@ -25,87 +25,143 @@ final class DragEdgeScrollTests: XCTestCase {
     return run(samples, parts: parts, tracker: &tracker)
   }
 
-  func testTheStripsAreFivePercentTallerThan24Points() {
-    XCTAssertEqual(zone, 25.2, accuracy: 0.001)
+  private func zone(_ part: Int, _ edge: DragEdgeScroll.Edge, _ top: CGFloat, _ bottom: CGFloat, _ canScroll: Bool = true)
+    -> DragEdgeScroll.Zone {
+    .init(part: part, edge: edge, top: top, bottom: bottom, canScroll: canScroll)
   }
 
-  func testTheSpeedQuickensTowardTheEdge() {
-    XCTAssertEqual(DragEdgeScroll.speed(depth: 0), DragEdgeScroll.minimumSpeed)
-    XCTAssertEqual(DragEdgeScroll.speed(depth: zone), DragEdgeScroll.maximumSpeed)
-    XCTAssertEqual(DragEdgeScroll.speed(depth: 100), DragEdgeScroll.maximumSpeed, "no faster past the edge")
-    XCTAssertLessThan(DragEdgeScroll.speed(depth: 6), DragEdgeScroll.speed(depth: 12))
-    XCTAssertLessThan(DragEdgeScroll.speed(depth: 12), DragEdgeScroll.speed(depth: 18))
+  /// Where the zones are: on Main's label and 8 pt above it, on the Side section's label (Main's bottom
+  /// zone and the Side section's top one), and on the list's bottom edge, 23 pt in and 9 pt past it. None on Main's
+  /// last pages.
+  func testTheZonesAreOnTheLabelsAndTheListsBottomEdge() {
+    XCTAssertEqual(DragEdgeScroll.zones(parts), [
+      zone(0, .top, 192, 230), zone(0, .bottom, 800, 838),
+      zone(1, .top, 800, 838), zone(1, .bottom, 977, 1009),
+    ])
+    XCTAssertEqual(DragEdgeScroll.zones([main]), [zone(0, .top, 192, 230), zone(0, .bottom, 777, 809)], "Main alone")
+  }
+
+  /// Over the split screen's drop area (an empty Side section), whose label is the area's: Main's bottom zone is on its
+  /// last pages, short of the label; the area has none.
+  func testOverTheDropAreaMainsBottomZoneIsAboveIt() {
+    let area = DragEdgeScroll.Part(id: 1, top: 800, bottom: 946, labelHeight: 34, isDropArea: true, canScrollUp: false,
+                                   canScrollDown: false)
+    XCTAssertEqual(DragEdgeScroll.zones([main, area]), [zone(0, .top, 192, 230), zone(0, .bottom, 777, 800)])
+  }
+
+  /// A part with all its rows in view has none; one at its top or end has no zone that way.
+  func testAPartAtItsEndHasNoZoneThatWay() {
+    let fits = DragEdgeScroll.Part(id: 1, top: 800, bottom: 1000, labelHeight: 34, canScrollUp: false, canScrollDown: false)
+    XCTAssertEqual(DragEdgeScroll.zones([main, fits]), [zone(0, .top, 192, 230), zone(0, .bottom, 800, 838)])
+    let atTop = DragEdgeScroll.Part(id: 0, top: 200, bottom: 800, labelHeight: 26, canScrollUp: false)
+    XCTAssertNil(run([(500, 0), (210, 0.1), (210, 1)], parts: [atTop, side]), "Main at its top")
+    var tracker = DragEdgeScroll.Tracker()
+    _ = run([(500, 0), (210, 0.1), (210, 1)], parts: [atTop, side], tracker: &tracker)
+    XCTAssertFalse(tracker.isInZone)
+  }
+
+  /// A short part has none: Main's only page dragged to the Side section's label in a two-page workspace, Main a few
+  /// points taller than its part as the drag's rows come in, would scroll Main by them.
+  func testAShortPartHasNoZones() {
+    let short = DragEdgeScroll.Part(id: 0, top: 200, bottom: 200 + DragEdgeScroll.minimumPartHeight - 1, labelHeight: 26)
+    let below = DragEdgeScroll.Part(id: 1, top: short.bottom, bottom: short.bottom + 120, labelHeight: 34,
+                                    canScrollUp: false, canScrollDown: false)
+    XCTAssertEqual(DragEdgeScroll.zones([short, below]), [])
+    let enough = DragEdgeScroll.Part(id: 0, top: 200, bottom: 200 + DragEdgeScroll.minimumPartHeight, labelHeight: 26)
+    XCTAssertEqual(DragEdgeScroll.zones([enough]).count, 2)
+  }
+
+  func testTheSpeedQuickensTowardTheOuterEdge() {
+    XCTAssertEqual(DragEdgeScroll.speed(depth: 0, in: 38), DragEdgeScroll.minimumSpeed)
+    XCTAssertEqual(DragEdgeScroll.speed(depth: 38, in: 38), DragEdgeScroll.maximumSpeed)
+    XCTAssertEqual(DragEdgeScroll.speed(depth: 100, in: 38), DragEdgeScroll.maximumSpeed, "no faster past the edge")
+    XCTAssertLessThan(DragEdgeScroll.speed(depth: 6, in: 38), DragEdgeScroll.speed(depth: 12, in: 38))
+    XCTAssertLessThan(DragEdgeScroll.speed(depth: 12, in: 38), DragEdgeScroll.speed(depth: 18, in: 38))
   }
 
   /// Held in a zone for the wait, the list scrolls that way, faster deeper in.
   func testAPageHeldInAZoneScrollsAfterTheWait() {
-    let y = 800 - zone + 14
-    XCTAssertNil(run([(500, 0), (y, 0.1)]), "just in")
-    XCTAssertNil(run([(500, 0), (y, 0.1), (y, 0.1 + wait - 0.01)]), "not quite")
-    let down = run([(500, 0), (y, 0.1), (y, 0.1 + wait)])
-    XCTAssertEqual(down?.part, 0)
-    XCTAssertEqual(down?.velocity ?? 0, DragEdgeScroll.speed(depth: 14), accuracy: 0.001, "down, by depth")
+    XCTAssertNil(run([(900, 0), (990, 0.1)]), "just in")
+    XCTAssertNil(run([(900, 0), (990, 0.1), (990, 0.1 + wait - 0.01)]), "not quite")
+    let down = run([(900, 0), (990, 0.1), (990, 0.1 + wait)])
+    XCTAssertEqual(down?.part, 1)
+    XCTAssertEqual(down?.velocity ?? 0, DragEdgeScroll.speed(depth: 13, in: 32), accuracy: 0.001, "down, by depth")
+    let past = run([(900, 0), (1005, 0.1), (1005, 0.1 + wait)])
+    XCTAssertEqual(past?.velocity ?? 0, DragEdgeScroll.speed(depth: 28, in: 32), accuracy: 0.001, "past the list's edge")
     let up = run([(500, 0), (205, 0.1), (205, 0.1 + wait)])
-    XCTAssertEqual(up?.velocity ?? 0, -DragEdgeScroll.speed(depth: 200 + zone - 205), accuracy: 0.001, "up the list")
+    XCTAssertEqual(up?.part, 0)
+    XCTAssertEqual(up?.velocity ?? 0, -DragEdgeScroll.speed(depth: 25, in: 38), accuracy: 0.001, "up the list, on the label")
+    XCTAssertNotNil(run([(500, 0), (195, 0.1), (195, 0.1 + wait)]), "above the label, under the workspace title")
   }
 
-  /// Passing through a zone, or coming over its edge and moving on, doesn't scroll.
+  /// The Side section's label: a page coming down onto it scrolls Main down, one coming up onto it the Side section up,
+  /// whichever way it then moves in it; one put there, the part it's nearer.
+  func testTheSideLabelScrollsTheWayThePageCameFrom() {
+    let down = run([(700, 0), (815, 0.1), (815, 0.1 + wait)])
+    XCTAssertEqual(down?.part, 0)
+    XCTAssertEqual(down?.velocity ?? 0, DragEdgeScroll.speed(depth: 15, in: 38), accuracy: 0.001, "Main down, deeper lower")
+    let up = run([(900, 0), (815, 0.1), (815, 0.1 + wait)])
+    XCTAssertEqual(up?.part, 1)
+    XCTAssertEqual(up?.velocity ?? 0, -DragEdgeScroll.speed(depth: 23, in: 38), accuracy: 0.001, "Side up, deeper higher")
+    XCTAssertEqual(run([(700, 0), (815, 0.1), (830, 0.2), (810, 0.3), (810, 0.3 + wait)])?.part, 0, "back up in it: still Main")
+    XCTAssertEqual(run([(810, 0), (810, 0.1), (813, 0.2), (813, 0.2 + wait)])?.part, 0, "put there, nearer Main")
+    XCTAssertEqual(run([(830, 0), (830, 0.1), (833, 0.2), (833, 0.2 + wait)])?.part, 1, "put there, nearer the Side section")
+    let mainAtEnd = DragEdgeScroll.Part(id: 0, top: 200, bottom: 800, labelHeight: 26, canScrollDown: false)
+    XCTAssertEqual(run([(700, 0), (815, 0.1), (815, 0.1 + wait)], parts: [mainAtEnd, side])?.part, 1,
+                   "Main at its end: the Side section's")
+  }
+
+  /// Main's last pages have no zone; passing through a zone, or coming over its edge and moving on, doesn't scroll.
   func testPassingThroughAZoneDoesntScroll() {
-    XCTAssertNil(run([(900, 0), (795, 0.05), (785, 0.1), (600, 0.15)]), "up from the drop area through Main's bottom zone")
+    XCTAssertNil(run([(500, 0), (790, 0.1), (790, 2)]), "on Main's last page")
+    XCTAssertNil(run([(950, 0), (820, 0.05), (600, 0.1), (600, 2)]), "up from the Side section through its label")
     XCTAssertNil(run([(150, 0), (210, 0.05), (400, 0.1)]), "down from the workspace's name")
     // Coming over the edge and staying: it scrolls once the wait is over (a short wait, not the way it came).
-    XCTAssertNotNil(run([(900, 0), (790, 0.05), (790, 0.05 + wait)]))
+    XCTAssertNotNil(run([(1050, 0), (1000, 0.05), (1000, 0.05 + wait)]))
   }
 
   func testOutsideTheZonesNothingScrolls() {
     XCTAssertNil(run([(500, 0), (500, 1)]))
-    XCTAssertNil(run([(500, 0), (800 - zone - 5, 0.1), (800 - zone - 5, 1)]), "just above the bottom zone")
+    XCTAssertNil(run([(500, 0), (1012, 0.1), (1012, 1)]), "past the bottom zone")
+    XCTAssertNil(run([(500, 0), (189, 0.1), (189, 1)]), "above Main's label's zone")
     var tracker = DragEdgeScroll.Tracker()
-    XCTAssertNotNil(run([(500, 0), (790, 0.1), (790, 0.5)], tracker: &tracker))
-    XCTAssertNil(tracker.update(pointerY: 500, parts: parts, now: 0.6), "leaving the zone stops it")
-    XCTAssertNil(tracker.update(pointerY: 790, parts: parts, now: 0.7), "back in: the wait again")
-    XCTAssertNil(tracker.update(pointerY: 790, parts: nil, now: 2), "off the list's column")
+    XCTAssertNotNil(run([(900, 0), (990, 0.1), (990, 0.5)], tracker: &tracker))
+    XCTAssertNil(tracker.update(pointerY: 900, parts: parts, now: 0.6), "leaving the zone stops it")
+    XCTAssertNil(tracker.update(pointerY: 990, parts: parts, now: 0.7), "back in: the wait again")
+    XCTAssertNil(tracker.update(pointerY: 990, parts: nil, now: 2), "off the list's column")
     XCTAssertFalse(tracker.isInZone)
   }
 
   /// Held still, it keeps scrolling at the same speed (the list moves under the pointer, frame after frame).
   func testAStillPointerKeepsScrolling() {
     var tracker = DragEdgeScroll.Tracker()
-    let first = run([(500, 0), (790, 0.1), (790, 0.5)], tracker: &tracker)
+    let first = run([(900, 0), (990, 0.1), (990, 0.5)], tracker: &tracker)
     XCTAssertNotNil(first)
-    for i in 1...10 { XCTAssertEqual(tracker.update(pointerY: 790, parts: parts, now: 0.5 + Double(i) / 120)?.velocity, first?.velocity) }
+    for i in 1...10 { XCTAssertEqual(tracker.update(pointerY: 990, parts: parts, now: 0.5 + Double(i) / 120)?.velocity, first?.velocity) }
+    XCTAssertEqual(tracker.scrollingZone?.part, 1)
+    XCTAssertEqual(tracker.scrollingZone?.edge, .bottom)
   }
 
   /// A drag starting in a zone, or the list moving under a still pointer (the drag's Side section coming in under it):
   /// the list stays, however long, until the pointer moves; then the wait.
   func testAPointerPutInAZoneWaitsForAMoveThenTheWait() {
-    XCTAssertNil(run([(790, 0), (790, 2)]), "the drag starts there, held still")
-    XCTAssertNil(run([(790, 0), (791, 0.1), (792, 2)]), "jitter under 3 pt")
-    XCTAssertNil(run([(790, 0), (793, 1), (793, 1 + wait - 0.01)]), "moved: the wait starts then")
-    XCTAssertNotNil(run([(790, 0), (793, 1), (793, 1 + wait)]))
+    XCTAssertNil(run([(990, 0), (990, 2)]), "the drag starts there, held still")
+    XCTAssertNil(run([(990, 0), (991, 0.1), (992, 2)]), "jitter under 3 pt")
+    XCTAssertNil(run([(990, 0), (993, 1), (993, 1 + wait - 0.01)]), "moved: the wait starts then")
+    XCTAssertNotNil(run([(990, 0), (993, 1), (993, 1 + wait)]))
     var tracker = DragEdgeScroll.Tracker()
-    let tall = DragEdgeScroll.Part(id: 0, top: 200, bottom: 1000)
+    let tall = DragEdgeScroll.Part(id: 0, top: 200, bottom: 1000, labelHeight: 26)
     XCTAssertNil(run([(700, 0), (900, 0.1)], parts: [tall], tracker: &tracker), "in the rows")
-    let shorter = DragEdgeScroll.Part(id: 0, top: 200, bottom: 920)
+    let shorter = DragEdgeScroll.Part(id: 0, top: 200, bottom: 920, labelHeight: 26)
     XCTAssertTrue(tracker.update(pointerY: 900, parts: [shorter], now: 0.2) == nil && tracker.isInZone, "the list moved, not the pointer")
     XCTAssertNil(tracker.update(pointerY: 900, parts: [shorter], now: 3), "still")
     XCTAssertNil(tracker.update(pointerY: 905, parts: [shorter], now: 3.1))
     XCTAssertNotNil(tracker.update(pointerY: 905, parts: [shorter], now: 3.1 + wait), "moved, then waited")
   }
 
-  /// Each part has its own zones, each with its own wait.
-  func testEachPartHasItsOwnZones() {
-    let sideDown = run([(900, 0), (990, 0.1), (990, 0.1 + wait)])
-    XCTAssertEqual(sideDown?.part, 1)
-    XCTAssertGreaterThan(sideDown?.velocity ?? 0, 0)
-    XCTAssertNil(run([(500, 0), (790, 0.1), (801, 0.2), (801, 0.2 + wait - 0.01)]), "into the Side section's zone: its own wait")
-  }
-
-  func testAShortPartHasNoZones() {
-    let short = DragEdgeScroll.Part(id: 0, top: 200, bottom: 200 + DragEdgeScroll.minimumPartHeight - 1)
-    XCTAssertNil(run([(230, 0), (265, 0.1), (265, 1)], parts: [short]))
-    let enough = DragEdgeScroll.Part(id: 0, top: 200, bottom: 200 + DragEdgeScroll.minimumPartHeight)
-    XCTAssertNotNil(run([(238, 0), (270, 0.1), (270, 1)], parts: [enough]))
+  /// Each zone has its own wait.
+  func testEachZoneHasItsOwnWait() {
+    XCTAssertNil(run([(900, 0), (990, 0.1), (1005, 0.2), (215, 0.3), (215, 0.3 + wait - 0.01)]), "into Main's: its own wait")
   }
 
   // MARK: The list moving up as a page low in it is picked up
