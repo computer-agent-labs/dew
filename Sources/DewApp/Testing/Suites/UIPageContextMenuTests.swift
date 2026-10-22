@@ -5,7 +5,8 @@ import DewEngine
 /// UI track (bug report 2026-10-21): a right-clicked link had no way to be opened, the engine dropping Chrome's "Open link
 /// in new tab / window". Each item is picked from the engine's real menu (`testAutoSelectNextContextMenu`) on a fixture
 /// page: the link as a subpage loading in the background, in the split screen (shown), as a separate page right below; a
-/// linked image (a video thumbnail) gets the link's items, then the image's, then "Set as Workspace Icon".
+/// linked image (a video thumbnail) gets the link's items, then the image's, then "Set as Workspace Icon" and, signed in,
+/// "Set as Profile Photo".
 extension UISuites {
   func addPageContextMenuTests(_ s: E2ESuite) {
     s.test("page menu: a link opens as a subpage, in the split screen or as a separate page; a linked image adds its own items",
@@ -83,6 +84,23 @@ extension UISuites {
       // 5. Set as Workspace Icon: the image's URL becomes the workspace's icon.
       _ = try await pick("Set as Workspace Icon", on: "#thumb-img") { workspace.iconURL?.lastPathComponent == "dish.png" }
       ctx.capture(w, "page-menu-workspace-icon")
+
+      // 6. Signed in (the mock backend): Set as Profile Photo, after the workspace icon, posts the image to the account
+      // and a toast says so.
+      let account = try E2EDew.backend(ctx).account
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx)
+      ctx.onCleanup { try? E2EDew.signOut(ctx) }
+      // The fixture image is http (the local fixture server): Dew keeps only https photos, and says so without asking the server.
+      let photoMenu = try await pick("Set as Profile Photo", on: "#thumb-img") {
+        app.toasts.visibleToasts.contains { $0.title == "Couldn't set your profile photo" }
+      }
+      ctx.expectEqual(Array(photoMenu.drop { $0 != "Set as Workspace Icon" }.prefix(2)), ["Set as Workspace Icon", "Set as Profile Photo"],
+                      "signed in: Set as Profile Photo after Set as Workspace Icon")
+      ctx.expect(app.toasts.visibleToasts.contains { $0.text == "Only images on https pages can be your profile photo." }, "the toast says why")
+      ctx.expect(account.profile?.profileURL == nil, "no photo set")
+      let patches = try await E2EDew.requests(ctx, path: "/v1/me").filter { $0["method"].string == "PATCH" }
+      ctx.expect(patches.isEmpty, "nothing sent for an http image", "\(patches.count)")
       ctx.checkTree(d, "after the page menu's items")
     }
   }
