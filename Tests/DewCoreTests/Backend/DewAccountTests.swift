@@ -250,6 +250,28 @@ final class DewAccountTests: XCTestCase {
     XCTAssertTrue(transport.requests.isEmpty, "no quota round trip: the server keeps the budget")
   }
 
+  func testSetAsProfilePhotoPatchesTheAccountAndKeepsIt() async throws {
+    serve()
+    let photo = URL(string: "https://i.com/me.png")!
+    transport.set("PATCH", "/v1/me", .json(["user": DewTestConfig.user(email: "ann@x.com", picture: photo.absoluteString)]))
+    let a = account(token: "dew_t")
+    await a.checkIn()
+    try await a.updateProfilePicture(photo)
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").first?.jsonBody as? [String: String], ["pictureUrl": "https://i.com/me.png"])
+    XCTAssertEqual(a.profile?.profileURL, photo)
+    XCTAssertEqual(account(token: "dew_t").profile?.profileURL, photo, "kept for the next launch")
+    do {
+      try await a.updateProfilePicture(URL(string: "http://i.com/me.png")!)
+      XCTFail("http pictures are refused")
+    } catch {}
+    a.logOut()
+    do {
+      try await a.updateProfilePicture(photo)
+      XCTFail("signed out")
+    } catch {}
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").count, 1)
+  }
+
   func testLogOutEndsTheSessionOnTheServerAndKeepsNothing() async {
     serve()
     let a = account(token: "dew_t")

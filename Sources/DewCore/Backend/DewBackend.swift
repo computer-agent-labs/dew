@@ -34,6 +34,17 @@ public final class DewBackend {
     account.start()
     DewExtras.core?.backendStarted(self)
   }
+
+  /// An image's "Set as Profile Photo", said in a toast: the photo shows only in
+  /// Preferences › Account and Dew Agent's chat.
+  public func setProfilePhoto(_ url: URL) async {
+    do {
+      try await account.updateProfilePicture(url)
+      toast?("Profile photo updated", nil, "person.crop.circle.fill", false)
+    } catch {
+      toast?("Couldn't set your profile photo", DewAccount.message(error), "exclamationmark.triangle.fill", true)
+    }
+  }
 }
 
 /// Dew Agent preferences, under their UserDefaults keys, in the profile's defaults.

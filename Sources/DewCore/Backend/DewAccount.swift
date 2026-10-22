@@ -360,7 +360,15 @@ public final class DewAccount {
     if var p = profile, token == self.token { apply(user, to: &p); profile = p; persistProfile() }
   }
 
-  // MARK: Dew Agent quota
+  /// "Set as Profile Photo" in an image's menu (`PATCH /v1/me {pictureUrl}`).
+  public func updateProfilePicture(_ url: URL) async throws {
+    guard let token else { throw DewAPIError.notSignedIn }
+    guard url.scheme?.lowercased() == "https" else { throw DewAPIError.invalidInput("Only images on https pages can be your profile photo.") }
+    let user = try await api.updateProfile(pictureURL: url, token: token)
+    if var p = profile, token == self.token { apply(user, to: &p); profile = p; persistProfile() }
+  }
+
+  // MARK: Dew Agent
 
   /// Signed in: allowed (the server keeps the daily budget and says when it's spent).
   public func authorizeDewAgent() async -> DewAgentAuthorization {

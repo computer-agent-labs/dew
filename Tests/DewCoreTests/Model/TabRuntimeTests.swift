@@ -407,6 +407,69 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(fromSide?.parent)
   }
 
+  // MARK: An image's context menu (the link's three open items, "Set as Workspace icon / Profile Photo")
+
+  private func image(_ url: String, link: String? = nil) -> ContextMenuContext {
+    ContextMenuContext(linkURL: link.flatMap(URL.init(string:)), imageURL: URL(string: url)!)
+  }
+
+  private let imageOpenItems = ["Open Image as Subpage", "Open Image in Split Screen", "Open Image in Separate Page"]
+
+  func testAnImagesMenuOpensItAsALinkAndUsesItAsTheWorkspaceIcon() {
+    let source = openTab("https://a.com")
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: image("https://i.com/p.png")).map(\.title),
+                   imageOpenItems + ["", "Set as Workspace Icon"], "no profile photo without an account")
+    XCTAssertTrue(runtime.contextMenuActions(for: source, context: image("data:image/png;base64,AAAA")).isEmpty, "not a data: image")
+
+    let thumbnail = runtime.contextMenuActions(for: source, context: image("https://i.ytimg.com/t.jpg", link: "https://www.youtube.com/watch?v=x"))
+    XCTAssertEqual(thumbnail.map(\.title), ["Open Link as Subpage", "Open Link in Split Screen", "Open Link in Separate Page", ""]
+                   + imageOpenItems + ["", "Set as Workspace Icon"], "a linked image: the link's items first")
+    XCTAssertTrue(thumbnail[3].isSeparator)
+  }
+
+  func testAnImageOpensAsALinkDoes() {
+    let source = openTab("https://a.com")
+    let shown = openTab("https://z.com")
+    runtime.performContextMenuAction("image.subpage", tab: source, context: image("https://i.com/sub.png"))
+    let child = ws.tabs.first { $0.url?.lastPathComponent == "sub.png" }
+    XCTAssertTrue(child?.parent === source)
+    XCTAssertTrue(ws.primaryTab === shown, "a subpage in the background")
+
+    runtime.performContextMenuAction("image.separatePage", tab: source, context: image("https://i.com/page.png"))
+    let page = ws.tabs.first { $0.url?.lastPathComponent == "page.png" }
+    XCTAssertNil(page?.parent)
+    XCTAssertEqual(page?.displayInSideView, false)
+    XCTAssertTrue(ws.primaryTab === shown, "a separate page in the background")
+
+    runtime.performContextMenuAction("image.splitScreen", tab: source, context: image("https://i.com/side.png"))
+    let side = ws.tabs.first { $0.url?.lastPathComponent == "side.png" }
+    XCTAssertEqual(side?.displayInSideView, true)
+    XCTAssertTrue(ws.secondaryTab === side, "shown in the split screen")
+  }
+
+  func testSetAsWorkspaceIconUsesTheImage() {
+    let source = openTab("https://a.com")
+    runtime.performContextMenuAction("image.workspaceIcon", tab: source, context: image("https://i.com/p.png"))
+    XCTAssertEqual(ws.iconURL?.absoluteString, "https://i.com/p.png")
+  }
+
+  func testSetAsProfilePhotoIsTheAccountsWhileSignedIn() {
+    let source = openTab("https://a.com")
+    var signedIn = true
+    var photos: [URL] = []
+    let isAvailable: @MainActor () -> Bool = { signedIn }
+    let set: @MainActor (URL) -> Void = { photos.append($0) }
+    runtime.profilePhoto = (isAvailable, set)
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: image("https://i.com/p.png")).last?.title, "Set as Profile Photo")
+    runtime.performContextMenuAction("image.profilePhoto", tab: source, context: image("https://i.com/p.png"))
+    XCTAssertEqual(photos.map(\.absoluteString), ["https://i.com/p.png"])
+
+    signedIn = false
+    XCTAssertFalse(runtime.contextMenuActions(for: source, context: image("https://i.com/p.png")).contains { $0.title == "Set as Profile Photo" })
+    runtime.performContextMenuAction("image.profilePhoto", tab: source, context: image("https://i.com/q.png"))
+    XCTAssertEqual(photos.count, 1, "not once signed out")
+  }
+
   // MARK: Links in a popped-out page ("Open subpage?", old openSubpagePopOutTab)
 
   func testLinkInMiniWindowAsksAndOpensTheSubpageKeepingTheBrowser() async {

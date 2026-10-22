@@ -69,6 +69,9 @@ public final class TabRuntime {
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
   /// App items in pages' context menus, per feature (`PageContextMenu.swift`).
   public var contextMenuProviders: [String: PageContextMenuProvider] = [:]
+  /// "Set as Profile Photo" in an image's menu, from the backend: shown while `isAvailable` (an account is signed in),
+  /// `set` gets the image's URL (`ImageContextMenu.swift`).
+  public var profilePhoto: (isAvailable: @MainActor () -> Bool, set: @MainActor (URL) -> Void)?
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
   /// The engine delivered a page's favicon: the image of the URL (the app keeps it for the next launch).
@@ -128,6 +131,7 @@ public final class TabRuntime {
     delegateProxy.runtime = self
     engine.delegate = delegateProxy
     installLinkContextMenu()
+    installImageContextMenu()
   }
 
   // MARK: Lookup

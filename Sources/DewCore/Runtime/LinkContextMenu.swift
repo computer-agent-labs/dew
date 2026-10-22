@@ -6,17 +6,27 @@ import Foundation
 extension TabRuntime {
   static let linkContextMenuKey = "links"
 
-  enum LinkMenuItem: String, CaseIterable {
-    case subpage = "link.subpage"
-    case splitScreen = "link.splitScreen"
-    case separatePage = "link.separatePage"
+  /// Where an "Open Link…" or "Open Image…" item opens its URL. The item's id is its menu's prefix (`link`, `image`), a
+  /// dot and the raw value.
+  enum OpenAs: String, CaseIterable {
+    case subpage, splitScreen, separatePage
 
-    var title: String {
+    func title(for noun: String) -> String {
       switch self {
-      case .subpage: return "Open Link as Subpage"
-      case .splitScreen: return "Open Link in Split Screen"
-      case .separatePage: return "Open Link in Separate Page"
+      case .subpage: return "Open \(noun) as Subpage"
+      case .splitScreen: return "Open \(noun) in Split Screen"
+      case .separatePage: return "Open \(noun) in Separate Page"
       }
+    }
+
+    /// The three items, as "Open <noun> as Subpage" etc.
+    static func items(prefix: String, noun: String) -> [ContextMenuAction] {
+      allCases.map { ContextMenuAction(id: "\(prefix).\($0.rawValue)", title: $0.title(for: noun)) }
+    }
+
+    init?(id: String, prefix: String) {
+      guard id.hasPrefix(prefix + ".") else { return nil }
+      self.init(rawValue: String(id.dropFirst(prefix.count + 1)))
     }
   }
 
@@ -29,25 +39,24 @@ extension TabRuntime {
   func installLinkContextMenu() {
     contextMenuProviders[Self.linkContextMenuKey] = PageContextMenuProvider(
       items: { _, context in
-        guard TabRuntime.opensAsPage(context.linkURL) else { return [] }
-        return LinkMenuItem.allCases.map { ContextMenuAction(id: $0.rawValue, title: $0.title) }
+        TabRuntime.opensAsPage(context.linkURL) ? OpenAs.items(prefix: "link", noun: "Link") : []
       },
       perform: { [weak self] id, tab, context in
-        guard let self, let item = LinkMenuItem(rawValue: id), let url = context.linkURL else { return }
-        self.openLink(url, from: tab, as: item)
+        guard let self, let place = OpenAs(id: id, prefix: "link"), let url = context.linkURL else { return }
+        self.openPage(url, from: tab, as: place)
       })
   }
 
   /// Opens a link as a subpage, in the split screen or as a page, in the workspace `source`'s links open in
   /// (`destination(forPagesOf:)`: an applet's as top-level pages of its links' workspace). Only a split screen opened
   /// from a main page is switched to.
-  func openLink(_ url: URL, from source: BrowserTab, as item: LinkMenuItem) {
+  func openPage(_ url: URL, from source: BrowserTab, as place: OpenAs) {
     guard let workspace = destination(forPagesOf: source) else { return }
     // `source` as the new page's parent or neighbour: only a page of that workspace.
     let page = source.workspace === workspace && !source.isApplet ? source : nil
     let fromSide = page?.displayInSideView ?? false
     let tab: BrowserTab?
-    switch item {
+    switch place {
     case .subpage:
       // A child of the page, in its pane, in the background (as a ⌘-click).
       tab = actions.createTab(in: workspace, url: url, displayInSideView: fromSide, parent: page)
@@ -58,6 +67,6 @@ extension TabRuntime {
       // A main page, below this one when it's a main page too, in the background.
       tab = actions.createTab(in: workspace, url: url, belowTab: fromSide ? nil : page)
     }
-    if let tab { didOpenPage(tab, from: source, foreground: item == .splitScreen && !fromSide) }
+    if let tab { didOpenPage(tab, from: source, foreground: place == .splitScreen && !fromSide) }
   }
 }

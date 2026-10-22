@@ -79,6 +79,8 @@ extension AppDelegate {
       }
       return true
     }
+    app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },
+                                set: { [weak backend] url in Task { await backend?.setProfilePhoto(url) } })
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
     backend.account.onUserRefreshed = { [weak app] _, _ in app?.reconcileAccountOnboarding() }
     app.reconcileAccountOnboarding()
