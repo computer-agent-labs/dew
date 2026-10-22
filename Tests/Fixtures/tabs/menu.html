@@ -1,0 +1,19 @@
+<!doctype html>
+<html data-fixture="tabs.menu">
+<head>
+<meta charset="utf-8">
+<title>Page menu</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Page menu</h1>
+<div class="row"><a id="link" href="/tab?n=7">a plain link</a></div>
+<div class="row"><a id="thumb" href="/tab?n=8"><img id="thumb-img" src="/dew-agent/dish.png" width="240" height="135" alt="a linked image, as a video thumbnail"></a></div>
+<script>
+const img = document.getElementById('thumb-img');
+if (img.complete) F.ready(); else img.addEventListener('load', F.ready);
+</script>
+</body>
+</html>

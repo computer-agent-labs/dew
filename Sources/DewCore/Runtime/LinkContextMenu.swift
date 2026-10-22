@@ -58,6 +58,17 @@ extension TabRuntime {
     let tab: BrowserTab?
     switch place {
     case .subpage:
+      // From a popped-out page, as a ⌘-click there (`askBeforeOpeningSubpage`): "Open subpage?" first, then a
+      // switched-to subpage once the host returned the mini-window.
+      if let page, page.liveState.miniWindowID != nil, let host,
+         host.confirmSubpage(from: page, decide: { [weak self, weak page] open in
+           guard open, let self, let page, let workspace = self.destination(forPagesOf: page),
+                 let tab = self.actions.createTab(in: workspace, url: url, switchToTab: true, displayInSideView: page.displayInSideView,
+                                                  parent: page) else { return }
+           self.actions.goToTab(tab, userInitiated: false)
+         }) {
+        return
+      }
       // A child of the page, in its pane, in the background (as a ⌘-click).
       tab = actions.createTab(in: workspace, url: url, displayInSideView: fromSide, parent: page)
     case .splitScreen:

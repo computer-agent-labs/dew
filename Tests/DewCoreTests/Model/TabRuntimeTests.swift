@@ -407,6 +407,25 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(fromSide?.parent)
   }
 
+  func testOpenLinkAsSubpageInAMiniWindowAsksFirstAsACommandClick() {
+    let source = openTab("https://a.com")
+    source.liveState.miniWindowID = UUID()
+    runtime.performContextMenuAction("link.subpage", tab: source, context: link("https://b.com"))
+    XCTAssertEqual(host.subpageAsks.count, 1, "\"Open subpage?\" in the mini-window")
+    XCTAssertTrue(host.subpageAsks.first?.source === source)
+    XCTAssertEqual(ws.tabs.count, 1, "nothing opens before the answer")
+    host.subpageAsks[0].decide(false)
+    XCTAssertEqual(ws.tabs.count, 1, "Cancel: nothing opens")
+
+    runtime.performContextMenuAction("link.subpage", tab: source, context: link("https://b.com"))
+    source.liveState.miniWindowID = nil   // the host returns the mini-window before answering yes
+    host.subpageAsks[1].decide(true)
+    XCTAssertEqual(ws.tabs.count, 2)
+    XCTAssertTrue(ws.tabs[1].parent === source, "a subpage of the page")
+    XCTAssertEqual(ws.tabs[1].url?.host(), "b.com")
+    XCTAssertTrue(ws.primaryTab === ws.tabs[1], "switched to, as a ⌘-click's")
+  }
+
   // MARK: An image's context menu (the link's three open items, "Set as Workspace icon / Profile Photo")
 
   private func image(_ url: String, link: String? = nil) -> ContextMenuContext {
