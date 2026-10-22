@@ -4,8 +4,8 @@ import DewEngine
 
 /// UI track (bug report 2026-10-21): a right-clicked link had no way to be opened, the engine dropping Chrome's "Open link
 /// in new tab / window". Each item is picked from the engine's real menu (`testAutoSelectNextContextMenu`) on a fixture
-/// page: the link as a subpage in the background, in the split screen (shown), as a separate page right below; a linked
-/// image (a video thumbnail) gets the link's items, then the image's, then "Set as Workspace Icon".
+/// page: the link as a subpage loading in the background, in the split screen (shown), as a separate page right below; a
+/// linked image (a video thumbnail) gets the link's items, then the image's, then "Set as Workspace Icon".
 extension UISuites {
   func addPageContextMenuTests(_ s: E2ESuite) {
     s.test("page menu: a link opens as a subpage, in the split screen or as a separate page; a linked image adds its own items",
@@ -49,6 +49,9 @@ extension UISuites {
       ctx.expectEqual(subpage.parentID, page, "Open Link as Subpage: a subpage of the page")
       ctx.expectEqual(subpage.area, .main, "Open Link as Subpage: in the page's pane")
       ctx.expectEqual(d.e2eActiveTabID(), page, "Open Link as Subpage: in the background")
+      try await ctx.waitUntil("Open Link as Subpage: loads in the background (its row has the page's title)", timeout: 10) {
+        ctx.tab(d, subpage.id)?.title == "Tab 7"
+      }
 
       // 2. In the split screen: a side page, shown next to the page.
       let (_, side) = try await open(linkItems[1], on: "#link", "/tab?n=7")
@@ -66,6 +69,7 @@ extension UISuites {
       let mains = (snapshot()?.tabs ?? []).filter { $0.area == .main && $0.parentID == nil }.map(\.id)
       ctx.expectEqual(mains.firstIndex(of: separate.id), mains.firstIndex(of: page).map { $0 + 1 }, "Open Link in Separate Page: right below the page")
       ctx.expectEqual(d.e2eActiveTabID(), page, "Open Link in Separate Page: in the background")
+      try await ctx.waitUntil("Open Link in Separate Page: loads in the background", timeout: 10) { ctx.tab(d, separate.id)?.title == "Tab 7" }
 
       // 4. A linked image: the link's items, then the image's, then its workspace icon item.
       let (thumbMenu, imageSubpage) = try await open(imageItems[0], on: "#thumb-img", "/dew-agent/dish.png")

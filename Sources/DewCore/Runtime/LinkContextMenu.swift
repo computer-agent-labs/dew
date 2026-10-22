@@ -78,6 +78,10 @@ extension TabRuntime {
       // A main page, below this one when it's a main page too, in the background.
       tab = actions.createTab(in: workspace, url: url, belowTab: fromSide ? nil : page)
     }
-    if let tab { didOpenPage(tab, from: source, foreground: place == .splitScreen && !fromSide) }
+    guard let tab else { return }
+    let foreground = place == .splitScreen && !fromSide
+    // A page opened in the background loads now, as a ⌘-click's does (only shown pages get a browser otherwise).
+    if !foreground { ensureBrowser(for: tab, startsHidden: true) }
+    didOpenPage(tab, from: source, foreground: foreground)
   }
 }

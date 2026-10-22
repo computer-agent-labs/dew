@@ -365,6 +365,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(child.displayInSideView)
     XCTAssertEqual(child.url?.host(), "b.com")
     XCTAssertTrue(ws.primaryTab === source, "stays on the page, as a ⌘-click")
+    XCTAssertNotNil(runtime.browser(for: child), "loads in the background, as a ⌘-click's page")
 
     let side = actions.createTab(in: ws, url: URL(string: "https://c.com")!, switchToTab: true, displayInSideView: true)!
     runtime.performContextMenuAction("link.subpage", tab: side, context: link("https://d.com"))
@@ -399,6 +400,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(ws.tabs[1].parent)
     XCTAssertFalse(ws.tabs[1].displayInSideView)
     XCTAssertTrue(ws.primaryTab === shown, "in the background")
+    XCTAssertNotNil(runtime.browser(for: ws.tabs[1]), "loads in the background")
 
     let side = actions.createTab(in: ws, url: URL(string: "https://s.com")!, switchToTab: true, displayInSideView: true)!
     runtime.performContextMenuAction("link.separatePage", tab: side, context: link("https://m.com"))
@@ -444,6 +446,22 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(thumbnail.map(\.title), ["Open Link as Subpage", "Open Link in Split Screen", "Open Link in Separate Page", ""]
                    + imageOpenItems + ["", "Set as Workspace Icon"], "a linked image: the link's items first")
     XCTAssertTrue(thumbnail[3].isSeparator)
+  }
+
+  func testOnlyAWebImageOnAPageThatIsntPrivateIsSentOut() {
+    let isAvailable: @MainActor () -> Bool = { true }
+    let set: @MainActor (URL) -> Void = { _ in }
+    runtime.profilePhoto = (isAvailable, set)
+    let source = openTab("https://a.com")
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: image("https://i.com/p.png")).map(\.title),
+                   imageOpenItems + ["", "Set as Workspace Icon", "Set as Profile Photo"])
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: image("file:///Users/me/p.png")).map(\.title), imageOpenItems,
+                   "a local file's path stays on the Mac")
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true)
+    let page = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)!
+    runtime.ensureBrowser(for: page)
+    XCTAssertEqual(runtime.contextMenuActions(for: page, context: image("https://i.com/p.png")).map(\.title), imageOpenItems,
+                   "nothing of a private page goes to the icon loader or the account")
   }
 
   func testAnImageOpensAsALinkDoes() {
