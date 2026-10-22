@@ -42,7 +42,8 @@ final class DewAgentChatCommandsTests: XCTestCase {
       perform: { id, _, _ in performed.append(id) })
 
     let selection = ContextMenuContext(selectionText: "dew")
-    XCTAssertEqual(runtime.contextMenuActions(for: tab, context: selection).map(\.id), ["a.1", "b.1"])
+    XCTAssertEqual(runtime.contextMenuActions(for: tab, context: selection).map(\.id), ["a.1", "", "b.1"], "a separator between providers")
+    XCTAssertTrue(runtime.contextMenuActions(for: tab, context: selection)[1].isSeparator)
     XCTAssertEqual(runtime.contextMenuActions(for: tab, context: ContextMenuContext()).map(\.id), ["a.1"])
     runtime.performContextMenuAction("b.1", tab: tab, context: selection)
     runtime.performContextMenuAction("a.1", tab: tab, context: selection)

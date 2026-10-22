@@ -127,6 +127,7 @@ public final class TabRuntime {
     self.history = history
     delegateProxy.runtime = self
     engine.delegate = delegateProxy
+    installLinkContextMenu()
   }
 
   // MARK: Lookup
@@ -754,7 +755,7 @@ public final class TabRuntime {
   /// Where the pages `source` opens go: an applet's to `BrowserActions.workspace(forLinksOf:)` (its profile's, never a
   /// private one: signed in, as an installed web app's links open in a normal window); else its own workspace, else the
   /// current one. Nil: nowhere (an applet whose set no workspace takes).
-  private func destination(forPagesOf source: BrowserTab?) -> Workspace? {
+  func destination(forPagesOf source: BrowserTab?) -> Workspace? {
     if let source, source.isApplet { return actions.workspace(forLinksOf: source) }
     return source?.workspace ?? library.currentWorkspace
   }
@@ -762,7 +763,7 @@ public final class TabRuntime {
   /// A new page landed in another workspace than the current one (an applet's from a private workspace, a mini-window
   /// page's of its own workspace): switched to there when `foreground` (once it has its browser: `openChildTab`); an
   /// applet's opened in the background is said in a toast.
-  private func didOpenPage(_ tab: BrowserTab, from source: BrowserTab?, foreground: Bool) {
+  func didOpenPage(_ tab: BrowserTab, from source: BrowserTab?, foreground: Bool) {
     guard let workspace = tab.workspace, workspace !== library.currentWorkspace else { return }
     if foreground {
       actions.goToTab(tab, userInitiated: false)

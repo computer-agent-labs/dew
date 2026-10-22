@@ -292,11 +292,14 @@ public struct ContextMenuContext: Sendable, Equatable {
   }
 }
 
-/// App-provided context menu items appended to the engine's default menu.
+/// App-provided context menu items appended to the engine's default menu. An empty `id` is a separator.
 public struct ContextMenuAction: Sendable, Identifiable {
   public var id: String
   public var title: String
   public init(id: String, title: String) { self.id = id; self.title = title }
+
+  public static let separator = ContextMenuAction(id: "", title: "")
+  public var isSeparator: Bool { id.isEmpty }
 }
 
 // MARK: Navigation policy

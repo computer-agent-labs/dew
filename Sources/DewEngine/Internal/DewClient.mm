@@ -865,7 +865,11 @@ void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
       model->InsertSeparatorAt(0);
     }
     for (NSUInteger i = 0; i < actions.count && i < 100; ++i) {
-      model->InsertItemAt(i, kUserMenuBase + (int)i, ToStd(actions[i].title));
+      if (actions[i].identifier.length == 0) {
+        model->InsertSeparatorAt(i);
+      } else {
+        model->InsertItemAt(i, kUserMenuBase + (int)i, ToStd(actions[i].title));
+      }
     }
   }
   last_menu_params_ = params;

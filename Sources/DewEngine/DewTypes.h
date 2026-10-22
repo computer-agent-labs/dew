@@ -281,6 +281,7 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy, nullable) NSURL* pageURL;
 @end
 
+/// An empty identifier is a separator.
 NS_SWIFT_UI_ACTOR
 @interface DewContextMenuAction : NSObject
 @property(nonatomic, copy) NSString* identifier;

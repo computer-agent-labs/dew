@@ -1,8 +1,9 @@
 import Foundation
 
 /// Items a feature adds to a page's context menu (the engine's `BrowserHandleDelegate.browser(_:contextMenuActionsFor:)`
-/// hook, forwarded by `TabRuntime`). Items are shown at the top of the menu, providers in key order. `items` must give
-/// the same list for the same context: the engine asks again when an item is picked and maps it by position.
+/// hook, forwarded by `TabRuntime`). Items are shown at the top of the menu, providers in key order with a separator
+/// between them. `items` must give the same list for the same context: the engine asks again when an item is picked and
+/// maps it by position.
 public struct PageContextMenuProvider {
   public var items: @MainActor (BrowserTab, ContextMenuContext) -> [ContextMenuAction]
   public var perform: @MainActor (_ id: String, BrowserTab, ContextMenuContext) -> Void
@@ -15,9 +16,10 @@ public struct PageContextMenuProvider {
 }
 
 extension TabRuntime {
-  /// Every provider's items for a right-click in `tab`.
+  /// Every provider's items for a right-click in `tab`, a separator between providers.
   public func contextMenuActions(for tab: BrowserTab, context: ContextMenuContext) -> [ContextMenuAction] {
-    contextMenuProviders.keys.sorted().flatMap { contextMenuProviders[$0]?.items(tab, context) ?? [] }
+    let groups = contextMenuProviders.keys.sorted().compactMap { contextMenuProviders[$0]?.items(tab, context) }.filter { !$0.isEmpty }
+    return Array(groups.joined(separator: [ContextMenuAction.separator]))
   }
 
   /// Runs the picked item's provider.

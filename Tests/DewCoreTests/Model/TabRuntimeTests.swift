@@ -343,6 +343,70 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === source, "background child doesn't steal focus")
   }
 
+  // MARK: A link's context menu ("Open Link as Subpage / in Split Screen / in Separate Page")
+
+  private func link(_ url: String) -> ContextMenuContext { ContextMenuContext(linkURL: URL(string: url)!) }
+
+  func testALinksMenuOffersItsThreeOpenItems() {
+    let source = openTab("https://a.com")
+    XCTAssertEqual(runtime.contextMenuActions(for: source, context: link("https://www.youtube.com/watch?v=x")).map(\.title),
+                   ["Open Link as Subpage", "Open Link in Split Screen", "Open Link in Separate Page"])
+    XCTAssertTrue(runtime.contextMenuActions(for: source, context: ContextMenuContext()).isEmpty, "not without a link")
+    XCTAssertTrue(runtime.contextMenuActions(for: source, context: link("mailto:a@b.com")).isEmpty, "not for a mail link")
+    XCTAssertTrue(runtime.contextMenuActions(for: source, context: link("javascript:void(0)")).isEmpty, "not for a script")
+  }
+
+  func testOpenLinkAsSubpageOpensAChildInTheBackground() {
+    let source = openTab("https://a.com")
+    runtime.performContextMenuAction("link.subpage", tab: source, context: link("https://b.com"))
+    XCTAssertEqual(ws.tabs.count, 2)
+    let child = ws.tabs[1]
+    XCTAssertTrue(child.parent === source)
+    XCTAssertFalse(child.displayInSideView)
+    XCTAssertEqual(child.url?.host(), "b.com")
+    XCTAssertTrue(ws.primaryTab === source, "stays on the page, as a ⌘-click")
+
+    let side = actions.createTab(in: ws, url: URL(string: "https://c.com")!, switchToTab: true, displayInSideView: true)!
+    runtime.performContextMenuAction("link.subpage", tab: side, context: link("https://d.com"))
+    let sideChild = ws.tabs.first { $0.url?.host() == "d.com" }
+    XCTAssertTrue(sideChild?.parent === side)
+    XCTAssertEqual(sideChild?.displayInSideView, true, "in the page's pane")
+    XCTAssertTrue(ws.secondaryTab === side)
+  }
+
+  func testOpenLinkInSplitScreenShowsASidePage() {
+    let source = openTab("https://a.com")
+    runtime.performContextMenuAction("link.splitScreen", tab: source, context: link("https://b.com"))
+    let opened = ws.tabs.first { $0 !== source }
+    XCTAssertEqual(opened?.displayInSideView, true)
+    XCTAssertNil(opened?.parent)
+    XCTAssertTrue(ws.secondaryTab === opened, "shown in the split screen")
+    XCTAssertTrue(ws.primaryTab === source)
+
+    let side = opened!
+    runtime.performContextMenuAction("link.splitScreen", tab: side, context: link("https://c.com"))
+    let fromSide = ws.tabs.first { $0.url?.host() == "c.com" }
+    XCTAssertEqual(fromSide?.displayInSideView, true)
+    XCTAssertTrue(ws.secondaryTab === side, "from a side page it opens in the background")
+  }
+
+  func testOpenLinkInSeparatePageOpensAMainPageBelowInTheBackground() {
+    let source = openTab("https://a.com")
+    let shown = openTab("https://z.com")
+    XCTAssertTrue(ws.primaryTab === shown)
+    runtime.performContextMenuAction("link.separatePage", tab: source, context: link("https://b.com"))
+    XCTAssertEqual(ws.tabs.map { $0.url?.host() }, ["a.com", "b.com", "z.com"], "right below the page, not the shown one")
+    XCTAssertNil(ws.tabs[1].parent)
+    XCTAssertFalse(ws.tabs[1].displayInSideView)
+    XCTAssertTrue(ws.primaryTab === shown, "in the background")
+
+    let side = actions.createTab(in: ws, url: URL(string: "https://s.com")!, switchToTab: true, displayInSideView: true)!
+    runtime.performContextMenuAction("link.separatePage", tab: side, context: link("https://m.com"))
+    let fromSide = ws.tabs.first { $0.url?.host() == "m.com" }
+    XCTAssertEqual(fromSide?.displayInSideView, false, "a main page")
+    XCTAssertNil(fromSide?.parent)
+  }
+
   // MARK: Links in a popped-out page ("Open subpage?", old openSubpagePopOutTab)
 
   func testLinkInMiniWindowAsksAndOpensTheSubpageKeepingTheBrowser() async {
