@@ -226,6 +226,9 @@ public enum DefaultShortcuts {
       (.toggleSidePagePopOut, Shortcut("o", [.option, .shift])),
 
       (.windowFullscreen, Shortcut("f", [.command, .control])),
+      // ⌘N stays New Workspace and ⇧⌘N incognito (2026-10-23).
+      (.newWindow, Shortcut("n", [.command, .option])),
+      (.closeWindow, Shortcut("w", [.command, .shift])),
 
       (.doneMainPage, Shortcut("d", .command)),
       (.doneSidePage, Shortcut("d", [.command, .shift])),
@@ -351,5 +354,7 @@ public enum DefaultShortcuts {
     .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset,
     .goBackToMainLockedUrl, .mutePages, .accountPreferences,
     .doneActivePage, .goBackInActive, .goForwardInActive,
+    // A new browser window from a mini-window too (2026-10-23).
+    .newWindow,
   ]
 }

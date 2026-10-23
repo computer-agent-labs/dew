@@ -294,6 +294,7 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(made.map(\.id), [created.id], "Dew Agent may name it from its pages")
     actions.removeTab(a)
     actions.removeTab(b)
+    actions.windowDidLeave(created)
     XCTAssertTrue(library.workspaces.contains(created), "emptied, it stays")
   }
 

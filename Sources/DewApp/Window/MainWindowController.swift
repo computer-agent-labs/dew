@@ -2,16 +2,22 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The single main browser window (AppKit-owned): hidden title bar, custom traffic lights
-/// (native ones only in full screen), transparent/opaque=false for focus-mode glass, min 700×400,
-/// frame + full-screen persistence, Esc never leaves full screen.
+/// A browser window (AppKit-owned): hidden title bar, custom traffic lights (native ones only in
+/// full screen), transparent/opaque=false for focus-mode glass, min 700×400, frame + full-screen persistence, Esc never
+/// leaves full screen. One per `AppState`; more of them share the session (`BrowserWindows`).
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
   private let app: AppState
+  /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
+  /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
   static let fullScreenKey = "mainWindowInitialFullScreen"
+  /// The window's frame out of full screen (a new window cascades from it; saved for the next launch).
+  private(set) var windowedFrame: NSRect = .zero
 
-  init(app: AppState) {
+  /// - Parameter frame: where the window opens (fitted to a screen); nil: the active window's last frame
+  ///   (`frameKey`), else the main screen.
+  init(app: AppState, frame: NSRect? = nil) {
     self.app = app
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -46,17 +52,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.contentView = hosting
     super.init(window: window)
     window.delegate = self
-    restoreFrame()
+    app.window = window
+    restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private func restoreFrame() {
+  private func restoreFrame(_ saved: NSRect?) {
     guard let window else { return }
-    let defaults = app.defaults
-    if let string = defaults.string(forKey: Self.frameKey) {
-      var frame = NSRectFromString(string)
+    if var frame = saved {
       if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) ?? NSScreen.main {
         let visible = screen.visibleFrame
         frame.size.width = min(max(frame.width, Metrics.windowMinSize.width), visible.width)
@@ -68,17 +73,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     } else if let screen = NSScreen.main {
       window.setFrame(screen.visibleFrame, display: false)
     }
+    windowedFrame = window.frame
     app.windowWidth = window.frame.width
     app.layout.updateWindowWidth(window.frame.width)
     fitRightPanelToWindow()
   }
 
-  func showAndRestoreFullScreen() {
+  /// Shows the window key and in front, in full screen when `fullScreen` (nil: as the active window was, `fullScreenKey`).
+  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
     window.makeKeyAndOrderFront(nil)
-    if app.defaults.bool(forKey: Self.fullScreenKey), !window.styleMask.contains(.fullScreen) {
+    if fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey), !window.styleMask.contains(.fullScreen) {
       window.toggleFullScreen(nil)
     }
+  }
+
+  /// It became the active window: its frame and full screen are the ones the next launch's first window takes.
+  func windowBecameActive() {
+    guard let window else { return }
+    saveFrame()
+    // In full screen too: the frame it leaves full screen to.
+    app.defaults.set(NSStringFromRect(windowedFrame), forKey: Self.frameKey)
+    if !app.htmlFullscreenOwnsWindowFullScreen { app.defaults.set(window.styleMask.contains(.fullScreen), forKey: Self.fullScreenKey) }
   }
 
   /// Re-fits an open side panel to the window without the shell's split-screen animation (`RootView`): during a live
@@ -91,6 +107,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   private func saveFrame() {
     guard let window, !window.styleMask.contains(.fullScreen) else { return }
+    windowedFrame = window.frame
+    guard app.isActiveWindow else { return }
     app.defaults.set(NSStringFromRect(window.frame), forKey: Self.frameKey)
   }
 
@@ -110,7 +128,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     (window as? MainWindow)?.setStandardButtonsHidden(false)
     app.isFullScreen = true
     // Full screen entered only to present a page's HTML fullscreen isn't restored at the next launch.
-    if !app.htmlFullscreenOwnsWindowFullScreen { app.defaults.set(true, forKey: Self.fullScreenKey) }
+    if !app.htmlFullscreenOwnsWindowFullScreen, app.isActiveWindow { app.defaults.set(true, forKey: Self.fullScreenKey) }
   }
 
   func windowWillExitFullScreen(_ notification: Notification) {
@@ -121,13 +139,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidExitFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(true)
     app.isFullScreen = false
-    app.defaults.set(false, forKey: Self.fullScreenKey)
+    if app.isActiveWindow { app.defaults.set(false, forKey: Self.fullScreenKey) }
   }
 
-  func windowWillClose(_ notification: Notification) { app.extensions?.mainWindowWillClose() }
+  func windowWillClose(_ notification: Notification) {
+    if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
+    app.services.windows.windowWillClose(app)
+  }
 
-  func windowDidBecomeKey(_ notification: Notification) { app.isKeyWindow = true }
+  func windowDidBecomeKey(_ notification: Notification) {
+    app.isKeyWindow = true
+    app.services.windows.activate(app)
+  }
+
   func windowDidResignKey(_ notification: Notification) { app.isKeyWindow = false }
+
+  var isActiveWindow: Bool { app.isActiveWindow }
 }
 
 /// Main window subclass: Esc must not leave full screen (old `.onExitCommand {}` on MainView).
@@ -146,6 +173,13 @@ final class MainWindow: NSWindow {
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
   override func sendEvent(_ event: NSEvent) {
+    // More windows: a right-click here (a page's or a row's menu) while another browser window is key (or a mini-window,
+    // and this one isn't the active one) makes this one key and active first (a right-click alone doesn't), so what the
+    // menu does acts on this window.
+    if !isKeyWindow, NSApp.keyWindow is MainWindow || (windowController as? MainWindowController)?.isActiveWindow == false,
+       event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+      makeKeyAndOrderFront(nil)
+    }
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
   }

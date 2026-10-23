@@ -1,0 +1,436 @@
+import AppKit
+import DewCore
+import DewEngine
+
+/// More browser windows on one session: after the window showing workspace B is closed, back in the first window
+/// workspace B has all its work, every change made in the other window. ⌥⌘N, D and ⇧⌘W are
+/// real key presses in the window they are meant for; switching a window's workspace is setup (the action a tile runs).
+extension UISuites {
+  func addWindowsTests(_ s: E2ESuite) {
+    s.test("windows: what a second window does in workspace B is in B in the first window once the second closes", timeout: 90,
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let first = try ctx.unwrap(delegate.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Window A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let b = try await ctx.workspace(d, "Window B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceA = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == a.ws }, "workspace A")
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+
+      // ⌥⌘N: a second window, in front and active.
+      try await ctx.env.ensureForeground(w)
+      await E2EInput.press("n", modifiers: [.command, .option], in: w)
+      try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+        windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
+      }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      ctx.expect(first.currentWorkspace === workspaceA, "the first window still shows A")
+
+      // The second window goes to B; the first keeps A on screen.
+      await d.e2eSelectWorkspace(id: b.ws)
+      try await ctx.waitUntil("the second window shows B's page", timeout: 10) { ctx.isDisplayed(d, w2, b["b"]) }
+      ctx.expect(second.currentWorkspace === workspaceB && first.currentWorkspace === workspaceA, "B in the second window, A in the first")
+      ctx.expect(d.e2eBrowser(tabID: a["a"])?.view.window === w, "A's page is still in the first window")
+      ctx.capture(w2, "windows-second-on-b")
+
+      // Work in B from the second window: a page opened there, then D (a real key in that window) marks it done; another
+      // page opened; the workspace renamed.
+      let done = try ctx.unwrap(second.actions.createTab(in: workspaceB, url: try ctx.fixture("/nav/c.html"), switchToTab: true), "page c")
+      try await ctx.waitUntil("page c shows in the second window", timeout: 10) { ctx.isDisplayed(d, w2, done.id.uuidString) }
+      try await ctx.env.ensureForeground(w2)
+      await E2EInput.press("d", in: w2)
+      try await ctx.waitUntil("D in the second window marks its page done", timeout: 4) {
+        !workspaceB.tabs.contains { $0 === done && !$0.liveState.pendingDeletion }
+      }
+      ctx.expect(ctx.tab(d, a["a"]) != nil, "the first window's page is untouched")
+      let kept = try ctx.unwrap(second.actions.createTab(in: workspaceB, url: try ctx.fixture("/tab", ["n": "kept"]), switchToTab: true),
+                                "kept page")
+      try await ctx.waitUntil("the kept page shows in the second window", timeout: 10) { ctx.isDisplayed(d, w2, kept.id.uuidString) }
+      second.actions.editWorkspace(workspaceB, title: "E2E Window B renamed")
+
+      // ⇧⌘W closes the second window; the first is the active one again, still on A.
+      try await ctx.env.ensureForeground(w2)
+      await E2EInput.press("w", modifiers: [.command, .shift], in: w2)
+      try await ctx.waitUntil("⇧⌘W closes the second window", timeout: 4) { windows.open.count == 1 && second.isClosed }
+      try await ctx.waitUntil("the first window is active again", timeout: 4) { windows.active === first }
+      ctx.expect(first.currentWorkspace === workspaceA, "the first window shows A")
+      ctx.expect(first.library.workspaces.contains(workspaceB), "B is still there")
+
+      // Back in the first window, B has everything the second window did.
+      try await ctx.env.ensureForeground(w)
+      await d.e2eSelectWorkspace(id: b.ws)
+      try await ctx.waitUntil("the first window shows B's last page", timeout: 10) { ctx.isDisplayed(d, w, kept.id.uuidString) }
+      let live = workspaceB.tabs.filter { !$0.liveState.pendingDeletion }.map(\.id.uuidString)
+      ctx.expectEqual(Set(live), [b["b"], kept.id.uuidString], "B's pages: b and the kept page, not the one marked done")
+      ctx.expectEqual(workspaceB.title, "E2E Window B renamed", "B's new name")
+      ctx.capture(w, "windows-first-on-b-after-close")
+      ctx.checkTree(d, "after the second window closed")
+    }
+
+    s.test("windows: picking a workspace another window shows brings that window forward; this one keeps its own", timeout: 60,
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let first = try ctx.unwrap(delegate.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Forward A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let b = try await ctx.workspace(d, "Forward B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceA = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == a.ws }, "workspace A")
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+
+      // A second window on B.
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      await d.e2eSelectWorkspace(id: b.ws)
+      try await ctx.waitUntil("the second window shows B", timeout: 10) { ctx.isDisplayed(d, w2, b["b"]) }
+
+      // Back in the first window, a click on B's tile (pressed in: another window shows it) brings the second window forward.
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
+      let tile = await ctx.revealInWorkspaceColumn(d, w) { d.e2eWorkspaceTileFrame(workspaceID: b.ws) }
+      let frame = try ctx.unwrap(tile.frame, "B's tile in the first window")
+      ctx.capture(w, "windows-first-with-b-elsewhere")
+      await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      try await ctx.waitUntil("the second window comes forward, active and key", timeout: 4) {
+        windows.active === second && w2.isKeyWindow
+      }
+      ctx.expect(first.currentWorkspace === workspaceA, "the first window keeps A")
+      ctx.expect(second.currentWorkspace === workspaceB, "the second window shows B")
+      ctx.expect(first.library.currentWorkspace === workspaceB, "the library's current workspace is the active window's")
+      ctx.expect(d.e2eBrowser(tabID: a["a"])?.view.window === w, "A's page stays in the first window")
+      ctx.expect(ctx.isDisplayed(d, w2, b["b"]), "B's page stays in the second window")
+    }
+
+    // The fresh side New Page a closing window leaves behind went, and closed the split screen of
+    // the window that became active.
+    s.test("windows: closing a window with a fresh side New Page keeps the other window's split screen", timeout: 60,
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Split A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let b = try await ctx.workspace(d, "Split B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceA = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == a.ws }, "workspace A")
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+      let side = try ctx.unwrap(first.actions.createTab(in: workspaceA, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                        displayInSideView: true), "A's side page")
+      try await ctx.waitUntil("A's split screen shows its side page", timeout: 10) {
+        first.rightPanel.showing && d.e2eBrowser(tabID: side.id.uuidString)?.view.window === w
+      }
+
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      await d.e2eSelectWorkspace(id: b.ws)
+      try await ctx.waitUntil("the second window shows B", timeout: 10) { ctx.isDisplayed(d, w2, b["b"]) }
+      let fresh = try ctx.unwrap(second.actions.newPage(inSide: true, in: workspaceB, openCommandBar: false), "B's side New Page")
+      try await ctx.waitUntil("the second window's split screen shows the New Page", timeout: 4) {
+        second.rightPanel.showing && workspaceB.secondaryTab === fresh
+      }
+      ctx.expect(first.rightPanel.showing, "the first window's split screen is still open")
+
+      windows.close(second)
+      try await ctx.waitUntil("the second window closes", timeout: 4) { windows.open.count == 1 && second.isClosed }
+      try await ctx.waitUntil("the first window is active again", timeout: 4) { windows.active === first }
+      ctx.expect(!workspaceB.tabs.contains { $0 === fresh && !$0.liveState.pendingDeletion }, "B's fresh side New Page went")
+      ctx.expect(first.rightPanel.showing && workspaceA.secondaryTab === side, "the first window's split screen is still open on A's side page")
+    }
+
+    // "Current workspace only" counted the windows' workspaces only when a page loaded or a window
+    // switched workspace, not when a window opened or closed.
+    s.test("windows: notifications from the current workspace only: a page another window shows isn't muted, and is again once it closes",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let saved = first.notificationSetting
+      ctx.onCleanup { first.notificationSetting = saved }
+      let a = try await ctx.workspace(d, "Mute A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let b = try await ctx.workspace(d, "Mute B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      await d.e2eSelectWorkspace(id: b.ws)
+      let pageB = try await ctx.readyBrowser(d, w, b["b"])
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+      first.notificationSetting = .currentWorkspace
+      @MainActor func muted() async -> Bool { (try? await pageB.evaluateJavaScript("window.__dewNotificationsMuted === true")) == "true" }
+      try await ctx.waitUntil("B's page, in no window, is muted", timeout: 3) { await muted() }
+
+      let second = windows.openWindow(showing: workspaceB, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640))
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.waitUntil("B's page shows in the second window", timeout: 10) { d.e2eBrowser(tabID: b["b"])?.view.window === w2 }
+      try await ctx.waitUntil("shown in the second window, B's page isn't muted", timeout: 3) { await !muted() }
+
+      windows.close(second)
+      try await ctx.waitUntil("the second window closes", timeout: 4) { windows.open.count == 1 && second.isClosed }
+      try await ctx.waitUntil("in no window again, B's page is muted", timeout: 3) { await muted() }
+    }
+
+    // A launch that asked for sign-in (or onboarding) never opened the saved windows.
+    s.test("windows: the saved windows wait for sign-in, then open behind the first", timeout: 40,
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let defaults = first.services.defaults
+      let current = try ctx.unwrap(first.currentWorkspace, "first window's workspace")
+      let workspace = first.actions.createWorkspace(title: "E2E Window After Sign-in", icon: "🔑", goTo: false)
+      let page = try ctx.unwrap(first.actions.createTab(in: workspace, url: try ctx.fixture("/nav/b.html"), switchToTab: false), "its page")
+      first.actions.setPrimary(page, in: workspace)
+      let savedList = defaults.data(forKey: BrowserWindows.savedWindowsKey)
+      let oldGate = first.enforcesAccountGate
+      ctx.onCleanup {
+        first.enforcesAccountGate = oldGate
+        for app in windows.open where app !== first { app.window?.close() }
+        if let savedList { defaults.set(savedList, forKey: BrowserWindows.savedWindowsKey) } else { defaults.removeObject(forKey: BrowserWindows.savedWindowsKey) }
+      }
+      let list = [BrowserWindows.SavedWindow(frame: NSStringFromRect(w.frame), workspaceID: current.id),
+                  BrowserWindows.SavedWindow(frame: NSStringFromRect(NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640)),
+                                             workspaceID: workspace.id)]
+      defaults.set(try JSONEncoder().encode(list), forKey: BrowserWindows.savedWindowsKey)
+
+      first.enforcesAccountGate = true
+      guard first.requiresSignIn else { try ctx.skip("signed in: there is no sign-in to wait for") }
+      windows.restoreSavedWindows()
+      await ctx.sleep(0.5)
+      ctx.expectEqual(windows.open.count, 1, "asking for sign-in: the saved window doesn't open yet")
+
+      // Signing in lifts the gate.
+      first.enforcesAccountGate = false
+      try await ctx.waitUntil("signed in, the saved window opens", timeout: 5) { windows.open.contains { $0.currentWorkspace === workspace } }
+      let restored = try ctx.unwrap(windows.open.first { $0.currentWorkspace === workspace }, "restored window")
+      ctx.expect(restored !== first && windows.active === first, "behind the first window, which stays active")
+      try await ctx.waitUntil("its page shows there", timeout: 10) { d.e2eBrowser(tabID: page.id.uuidString)?.view.window === restored.window }
+    }
+
+    // The override key held while another window became active left the first one's sidebar
+    // peeking, and the key still held must keep working in the new one.
+    s.test("windows: a held override key goes with the active window", timeout: 40, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let env = try ctx.unwrap(first.commandSystem?.env, "command environment")
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
+      let sidebar = first.layout.showLeftPanel
+      ctx.onCleanup { env.setOverrideMode(false); first.layout.showLeftPanel = sidebar }
+      first.layout.showLeftPanel = false
+
+      env.setOverrideMode(true)
+      let peeked = await ctx.poll(timeout: 1) { first.layout.showLeftPanel }
+      ctx.log("held in the first window: its sidebar \(peeked ? "peeks" : "doesn't peek (shortcut mode)")")
+      try await ctx.env.ensureForeground(w2)
+      try await ctx.waitUntil("the second window is active", timeout: 3) { windows.active === second }
+      ctx.expect(!first.focus.overrideMode && !first.layout.showLeftPanel, "the first window's peek ended, its sidebar hidden again")
+      ctx.expect(env.keyboard.overrideMode && second.focus.overrideMode, "still held: the second window has it")
+      env.setOverrideMode(false)
+      ctx.expect(!second.focus.overrideMode, "released in the second window")
+    }
+
+    // An applet open in one window lit its tile in every window showing its set, and
+    // stayed open there when its workspace went to another profile from another window.
+    s.test("windows: an applet open in another window is lit there only, and closes there when its workspace changes profile",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      Self.isolatePrivateAppletFixtures(ctx, first)
+      let before = Set(first.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(first, except: before) }
+      let a = try await ctx.workspace(d, "Applet A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let y = try await ctx.workspace(d, "Applet Y", tree: [("y", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceY = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == y.ws }, "workspace Y")
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      await d.e2eSelectWorkspace(id: y.ws)
+      try await ctx.waitUntil("the second window shows Y", timeout: 10) { ctx.isDisplayed(d, w2, y["y"]) }
+      try ctx.require(second.actions.appletPlacesLeft >= 1, "a free applet place")
+      let applet = try ctx.unwrap(second.actions.addApplet(url: try ctx.fixture("/tab", ["n": "91"])), "applet")
+      try await ctx.waitUntil("the applet opens in the second window", timeout: 10) {
+        second.activeApplet === applet && ctx.isDisplayed(d, w2, applet.id.uuidString)
+      }
+      ctx.expect(first.activeApplet == nil, "not open in the first window")
+      // A and Y show the same set: its tile isn't lit in the first window's sidebar (checked by eye), though the library's
+      // open applet, the active window's, is this one.
+      await ctx.sleep(0.3)
+      ctx.capture(w, "windows-applet-tile-first-not-lit")
+
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
+      ctx.expect(second.activeApplet === applet && first.activeApplet == nil, "still open in the second window only")
+
+      // From the first window, Y goes to another profile: the applet isn't in Y's set any more.
+      let profile = first.actions.createProfile(name: "E2E Windows \(Int.random(in: 1000...9999))")
+      ctx.onCleanup { first.actions.deleteProfile(profile.id) }
+      first.actions.setProfile(profile.id, for: workspaceY)
+      try await ctx.waitUntil("the second window's applet closes", timeout: 5) { second.activeApplet == nil }
+      // Not the active window: its page's view, not the active tab.
+      try await ctx.waitUntil("Y's page shows there again", timeout: 10) {
+        d.e2eBrowser(tabID: y["y"]).map { $0.view.window === w2 && !$0.view.isHiddenOrHasHiddenAncestor } ?? false
+      }
+    }
+
+    // With a mini-window key, a right-click in a window that wasn't the active one didn't make it
+    // active, so what its menu did went to the active one (the row menu's "Shift to Split screen" opened the split screen
+    // there). The page's menu item here ("Open Link as Subpage") activates no window by itself.
+    s.test("windows: with a mini-window key, a right-click in another window makes that window the active one", timeout: 60,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Menu A", tree: [("a", []), ("pop", [])],
+                                      urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/c.html")])
+      let b = try await ctx.workspace(d, "Menu B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      await d.e2eSelectWorkspace(id: a.ws)
+
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      await d.e2eSelectWorkspace(id: b.ws)
+      let page = try await ctx.readyBrowser(d, w2, b["b"], fixtureReady: false)
+      try await ctx.loadFixture(page, "/tabs/menu.html")
+
+      // The first window active, then a mini-window of one of its pages is key.
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
+      let pop = try ctx.unwrap(first.library.tab(withID: try ctx.unwrap(UUID(uuidString: a["pop"]), "pop id")), "page to pop out")
+      first.effects.openMiniWindows(for: [pop])
+      ctx.onCleanup { first.services.miniWindows.close(tabID: pop.id) }
+      try await ctx.waitUntil("its mini-window is key", timeout: 5) {
+        NSApp.keyWindow.map { !($0 is MainWindow) && $0.isVisible } == true && first.services.miniWindows.isOpen(pop)
+      }
+
+      let subpages = workspaceB.tabs.count
+      DewEngineBootstrap.testAutoSelectNextContextMenu(page, title: "Open Link as Subpage")
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#link", handle: page), in: w2, button: .right)
+      try await ctx.waitUntil("the menu's subpage opens in B", timeout: 5) { workspaceB.tabs.count > subpages }
+      ctx.expect(windows.active === second && w2.isKeyWindow, "the right-click made the second window key and active")
+      ctx.expect(first.currentWorkspace?.id.uuidString == a.ws && second.currentWorkspace === workspaceB, "each window keeps its workspace")
+    }
+
+    // A window made active in full screen left the next launch's first window the previous window's
+    // frame to come out of full screen to.
+    s.test("windows: a full-screen window made active is the next launch's frame out of full screen", timeout: 60,
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let defaults = first.services.defaults
+      let savedFrame = defaults.string(forKey: MainWindowController.frameKey)
+      let savedFullScreen = defaults.object(forKey: MainWindowController.fullScreenKey)
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup {
+        if w2.styleMask.contains(.fullScreen) { w2.toggleFullScreen(nil); await ctx.sleep(1.5) }
+        if !second.isClosed { w2.close() }
+        if let savedFrame { defaults.set(savedFrame, forKey: MainWindowController.frameKey) }
+        defaults.set(savedFullScreen, forKey: MainWindowController.fullScreenKey)
+      }
+      w2.setFrame(NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640), display: true)
+      let windowed = try ctx.unwrap(windows.controller(of: second)?.windowedFrame, "its frame")
+      try ctx.require(windowed != w.frame, "the two windows' frames differ", NSStringFromRect(windowed))
+      w2.toggleFullScreen(nil)
+      try await ctx.waitUntil("the second window is in full screen", timeout: 8) { w2.styleMask.contains(.fullScreen) }
+      await ctx.sleep(1.5)
+
+      windows.bringForward(first)
+      try await ctx.waitUntil("the first window is active", timeout: 5) { windows.active === first }
+      ctx.expectEqual(defaults.string(forKey: MainWindowController.frameKey), NSStringFromRect(w.frame), "the first window's frame")
+      windows.bringForward(second)
+      try await ctx.waitUntil("the full-screen window is active again", timeout: 5) { windows.active === second }
+      ctx.expectEqual(defaults.string(forKey: MainWindowController.frameKey), NSStringFromRect(windowed),
+                      "its frame out of full screen, not the first window's")
+    }
+  }
+
+  /// Relaunch phase 1 (`persist-write`, before the burst test, which records the tree last and quits at once): a second
+  /// window on a workspace of its own, open at quit; the first window is the active one again.
+  func addWindowsPersistWriteTest(_ s: E2ESuite) {
+    s.test("windows: a second window on its own workspace is open at quit", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")
+      let windows = try ctx.unwrap(app.services.windows, "windows")
+      let current = try ctx.unwrap(app.currentWorkspace, "first window's workspace")
+      let workspace = app.actions.createWorkspace(title: "E2E Persist Window", icon: "🪟", goTo: false)
+      let page = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/b.html"), switchToTab: false), "its page")
+      app.actions.setPrimary(page, in: workspace)
+      let frame = NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640)
+      let second = windows.openWindow(showing: workspace, frame: frame)
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.env.registerOwnWindow(w2)
+      try await ctx.waitUntil("the second window shows its page", timeout: 10) { ctx.isDisplayed(d, w2, page.id.uuidString) }
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active again", timeout: 3) { windows.active === app }
+      ctx.expect(app.library.currentWorkspace === current, "the library's current workspace is the first window's")
+      let savedFrame = try ctx.unwrap(windows.controller(of: second)?.windowedFrame, "second window's frame")
+      try ctx.persistExpected(["windowWorkspace": workspace.id.uuidString, "windowFrame": NSStringFromRect(savedFrame)])
+      ctx.log("second window on \(workspace.displayTitle) at \(NSStringFromRect(savedFrame)), left open for the quit")
+    }
+  }
+
+  /// Relaunch phase 2 (`persist-verify`, last): the second window is back on its workspace and frame, behind the first,
+  /// which is active on the current workspace. Closed afterwards (the next launch has one window).
+  func addWindowsPersistVerifyTest(_ s: E2ESuite) {
+    s.test("windows: the second window comes back on its workspace, behind the first", requires: [.shellDriver, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")
+      let windows = try ctx.unwrap(app.services.windows, "windows")
+      let exp = ctx.persistedExpected()
+      let workspaceID = try ctx.unwrap(exp["windowWorkspace"], "phase-1 record (did persist-write run on this profile?)")
+      try await ctx.waitUntil("two windows", timeout: 5) { windows.open.count == 2 }
+      let second = try ctx.unwrap(windows.open.first { $0 !== app }, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      ctx.expectEqual(second.currentWorkspace?.id.uuidString, workspaceID, "the second window shows its workspace again")
+      ctx.expect(app.currentWorkspace === app.library.currentWorkspace, "the first window shows the library's current workspace")
+      ctx.expect(windows.active === app && w.isKeyWindow, "the first window is the active one")
+      ctx.expect(app.layout.showLeftPanel, "the first window's sidebar shows: the smaller second window's hidden one wasn't saved")
+      ctx.expect(w2.isVisible, "the second window is on screen")
+      if let saved = exp["windowFrame"].map(NSRectFromString), let restored = windows.controller(of: second)?.windowedFrame {
+        let close = abs(saved.minX - restored.minX) <= 1 && abs(saved.minY - restored.minY) <= 1
+          && abs(saved.width - restored.width) <= 1 && abs(saved.height - restored.height) <= 1
+        ctx.expect(close, "where it was", "\(NSStringFromRect(saved)) → \(NSStringFromRect(restored))")
+      }
+      if let page = second.currentWorkspace?.primaryTab {
+        try await ctx.waitUntil("its page shows there", timeout: 10) { d.e2eBrowser(tabID: page.id.uuidString)?.view.window === w2 }
+      }
+      ctx.capture(w2, "windows-restored-second")
+    }
+  }
+}

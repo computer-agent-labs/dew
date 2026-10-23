@@ -46,7 +46,8 @@ public final class CommandEnvironment {
     public init() {}
   }
 
-  public let context: any CommandContext
+  /// The active browser window's (more windows: `retarget(to:)` when another one becomes active).
+  public private(set) var context: any CommandContext
   public let settings: CommandSettingsStore
   public let shortcuts: ShortcutStore
   public let modals: ModalCenter
@@ -78,6 +79,11 @@ public final class CommandEnvironment {
     self.keyboard = KeyboardModeState()
     modals.delegate = self
     modals.miniWindowTabID = { [weak self] in self?.context.miniWindowTabID }
+  }
+
+  /// Commands act on `context` from now on (another browser window became the active one).
+  public func retarget(to context: any CommandContext) {
+    self.context = context
   }
 
   /// Browser commands route only once the account is onboarded. Native Edit actions remain AppKit responders.

@@ -442,11 +442,12 @@ final class KeyEventPipelineTests: XCTestCase {
   // MARK: Remapping, layouts, single keys
 
   func testRecordingAShortcut() {
+    // ⌥⌘U: no command has it (⌥⌘N is New Window).
     env.keyboard.recording = (.renameMainPage, nil)
-    XCTAssertEqual(pipeline.handleKeyDown(down("n", [.command, .option]), snapshot: page), .consume)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("n", [.command, .option])])
+    XCTAssertEqual(pipeline.handleKeyDown(down("u", [.command, .option]), snapshot: page), .consume)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("u", [.command, .option])])
     XCTAssertNil(env.keyboard.recording)
-    XCTAssertEqual(pipeline.handleKeyDown(down("n", [.command, .option]), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyDown(down("u", [.command, .option]), snapshot: page), .consume)
     XCTAssertEqual(env.modals.modal, .renameTab(tabID: context.primaryTabID!))
   }
 

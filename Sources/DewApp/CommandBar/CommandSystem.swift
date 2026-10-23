@@ -3,8 +3,9 @@ import DewCore
 import SwiftUI
 
 /// Entry point the shell uses to host the command system: keyboard pipeline + monitors, modals (incl. Lazy Search),
-/// menus. Create one per app with the app's `CommandContext`, call `install(mainWindow:)`, put `modalLayer` above the
-/// window content, and forward the engine's unconsumed keys to `handleEngineKeyEvent`.
+/// menus. Create one per app with the active window's `CommandContext` (`retarget(to:)` when another browser window
+/// becomes active), call `install()`, put `modalLayer` above the active window's content, and forward the engine's
+/// unconsumed keys to `handleEngineKeyEvent`.
 @MainActor
 final class CommandSystem {
   let env: CommandEnvironment
@@ -36,23 +37,23 @@ final class CommandSystem {
       env.shortcuts.rebuild()
     }
     self.env = env
-    env.allowsBrowserCommands = { [weak context] in
-      guard let app = context as? AppState else { return true }
+    env.allowsBrowserCommands = { [weak env] in
+      guard let app = env?.context as? AppState else { return true }
       return !app.requiresSignIn && app.onboarding == nil
     }
     self.pipeline = KeyEventPipeline(env: env, translator: translator)
     self.resolver = KeyboardFocusResolver(context: context)
     self.monitor = KeyboardMonitor(pipeline: pipeline, resolver: resolver, translator: translator)
-    self.imageCache = CommandImageCache { [weak context] url in await context?.image(for: url) }
+    self.imageCache = CommandImageCache { [weak env] url in await env?.context.image(for: url) }
     // Lazy Search in private browsing and archived incognito pages show only icons already on this Mac (`LazySearchView`,
     // `ArchivedWorkspacesModalView`).
-    imageCache.offlineLoader = { [weak context] url in
-      if let app = context as? AppState { return await app.offlineImage(for: url) }
+    imageCache.offlineLoader = { [weak env] url in
+      if let app = env?.context as? AppState { return await app.offlineImage(for: url) }
       return await FaviconLoader.shared.cachedImage(for: url)
     }
     // Whatever view shows it (Rename, a modal's list): a private page's icon never goes to the network, not even through
     // the cache's own fallback.
-    imageCache.isOfflineOnly = { [weak context] url in (context as? AppState)?.isPrivateIcon(url) ?? false }
+    imageCache.isOfflineOnly = { [weak env] url in (env?.context as? AppState)?.isPrivateIcon(url) ?? false }
     self.suggestionsClient = networkSuggestions ? GoogleSuggestionsClient() : NoSuggestionsClient()
     env.focusSnapshotProvider = { [weak resolver] in
       resolver?.snapshot(for: NSApp.keyWindow) ?? KeyboardFocusSnapshot()
@@ -66,9 +67,9 @@ final class CommandSystem {
     }
   }
 
-  /// Install the NSEvent monitors. `mainWindow` identifies the Dew window (other windows get only ⌘W/PiP).
-  func install(mainWindow: NSWindow?) {
-    resolver.mainWindow = mainWindow
+  /// Install the NSEvent monitors. Browser windows (`MainWindow`) get every command; other windows only ⌘W/PiP.
+  func install() {
+    resolver.isBrowserWindow = { $0 is MainWindow }
     monitor.install()
     prewarmLazySearch(after: 1)
     registerE2EDriverIfNeeded()
@@ -117,6 +118,12 @@ final class CommandSystem {
   }
 
   func run(_ id: CommandID) { env.run(id) }
+
+  /// Another browser window became the active one: commands, the keyboard and Lazy Search act on it.
+  func retarget(to context: any CommandContext) {
+    env.retarget(to: context)
+    resolver.context = context
+  }
 
   // MARK: Modals
 

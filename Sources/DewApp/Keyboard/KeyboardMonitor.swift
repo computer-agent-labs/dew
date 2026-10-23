@@ -5,9 +5,10 @@ import DewCore
 /// windows and web views; defaults cover the common cases.
 @MainActor
 final class KeyboardFocusResolver {
-  let context: any CommandContext
-  /// The main Dew window (set by the shell).
-  weak var mainWindow: NSWindow?
+  /// The active browser window's (`CommandSystem.retarget(to:)`).
+  var context: any CommandContext
+  /// A Dew browser window (more of them: 2026-10-23); nil until the shell sets it (every window counts).
+  var isBrowserWindow: ((NSWindow) -> Bool)?
   /// Tab shown by a pop-out mini-window, if `window` is one.
   var miniWindowTabID: (NSWindow) -> UUID? = { _ in nil }
   /// Tab whose HTML5 fullscreen window this is (the PiP shortcut keeps working there).
@@ -36,7 +37,7 @@ final class KeyboardFocusResolver {
       // A page presented in HTML fullscreen (even inside the main window) behaves like the old separate fullscreen
       // window: only ⌘W and the PiP shortcut are handled; everything else goes to the page.
       kind = .other(htmlFullscreenTabID: fullscreenTabID)
-    } else if mainWindow == nil || window === mainWindow {
+    } else if isBrowserWindow?(window) ?? true {
       kind = .main
     } else {
       kind = .other(htmlFullscreenTabID: htmlFullscreenTabID(window))

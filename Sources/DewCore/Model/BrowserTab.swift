@@ -89,8 +89,14 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var isSecondary: Bool { workspace?.secondaryTab === self }
   /// Not while an applet is shown in its (current) workspace's main pane: the main page is then only pseudo-active.
   public var isActiveInTabList: Bool {
+    let library = workspace?.library
+    return isActiveInTabList(appletOpen: library?.activeApplet != nil && library?.currentWorkspace === workspace)
+  }
+
+  /// `isActiveInTabList` in the window that shows the page's workspace (more windows: each has its own open applet).
+  public func isActiveInTabList(appletOpen: Bool) -> Bool {
     if workspace?.liveState.focusedOn == .secondary { return isSecondary }
-    if let library = workspace?.library, library.activeApplet != nil, library.currentWorkspace === workspace { return false }
+    if appletOpen { return false }
     return isPrimary
   }
   public var isPrivate: Bool { workspace?.isPrivate ?? true }

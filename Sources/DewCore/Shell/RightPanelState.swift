@@ -37,6 +37,11 @@ public final class RightPanelState {
   }
 
   @ObservationIgnored private let defaults: UserDefaults
+  /// More windows (2026-10-23): only the active window's panel is saved (`LayoutState.persists`). Turned on, it
+  /// saves the panel as it is now.
+  @ObservationIgnored public var persists = true {
+    didSet { if persists && !oldValue { persistNow() } }
+  }
   @ObservationIgnored private let scheduler: any ShellScheduler
   /// Current main-window width, or `nil` when unknown (then only the minimum applies).
   @ObservationIgnored public var windowWidthProvider: @MainActor () -> CGFloat?
@@ -73,15 +78,23 @@ public final class RightPanelState {
   /// side view's share of the window (`fitToWindow()`).
   public var sideViewType: SideViewType {
     didSet {
-      let persisted: SideViewType
-      if case .modal(.extensionPopup) = sideViewType {
-        persisted = .extensions
-      } else {
-        persisted = sideViewType
-      }
-      ShellDefaults.set(persisted.rawValue, defaults, DefaultsKey.sideViewType)
+      if persists { ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType) }
       fitToWindow()
     }
+  }
+
+  /// What's saved for `sideViewType` (an extension popup as `.extensions`).
+  private var persistedSideViewType: SideViewType {
+    if case .modal(.extensionPopup) = sideViewType { return .extensions }
+    return sideViewType
+  }
+
+  /// Saves the panel (this window became the active one).
+  public func persistNow() {
+    guard persists else { return }
+    ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType)
+    ShellDefaults.set(showing, defaults, DefaultsKey.showing)
+    ShellDefaults.set(Double(savedWidth), defaults, DefaultsKey.width)
   }
 
   // MARK: - Width
@@ -187,9 +200,9 @@ public final class RightPanelState {
 
     // Persisted from the requested value (see `savedWidth`).
     let requestedShowing = proposed >= Self.minWidth && proposed.isFinite
-    ShellDefaults.set(requestedShowing, defaults, DefaultsKey.showing)
+    if persists { ShellDefaults.set(requestedShowing, defaults, DefaultsKey.showing) }
     if requestedShowing {
-      ShellDefaults.set(Double(proposed), defaults, DefaultsKey.width)
+      if persists { ShellDefaults.set(Double(proposed), defaults, DefaultsKey.width) }
       savedWidth = proposed
     }
 

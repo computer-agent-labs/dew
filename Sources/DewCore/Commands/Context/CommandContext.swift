@@ -143,6 +143,11 @@ public protocol CommandContext: AnyObject {
   /// Make the web view of `area` first responder. Returns whether focus is now on `area`.
   @discardableResult func setKeyboardFocus(_ area: FocusArea) -> Bool
   func toggleFullScreen()
+  /// New Window (⌥⌘N, 2026-10-23): another browser window on the same session, showing a workspace no window
+  /// shows (a new quick workspace when every one is shown).
+  func openNewWindow()
+  /// Close Window (⇧⌘W): the active browser window; the last one quits the app, as its close light does.
+  func closeWindow()
   /// Pop a tab out into / back from a mini-window.
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
 

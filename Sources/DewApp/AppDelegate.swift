@@ -4,14 +4,20 @@ import os
 import DewCore
 import SwiftUI
 
-/// Owned by the UI track. Builds `AppState` with the engine it is given (CEF or mock), restores the session,
-/// owns the single main window, the menu bar and default-browser URL handling.
+/// Owned by the UI track. Builds the shared `AppServices` with the engine it is given (CEF or mock), restores the
+/// session and the browser windows, owns the menu bar and default-browser URL handling.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   let engine: any BrowserEngine
   let options: LaunchOptions
-  private(set) var appState: AppState?
-  private(set) var mainWindowController: MainWindowController?
+  private(set) var services: AppServices?
+  /// The first window's state, kept for the app's lifetime: long-lived hooks hold it (weakly) for the shared services,
+  /// even once its window closed.
+  private var firstApp: AppState?
+  /// The active browser window's state: what menus and commands act on.
+  var appState: AppState? { services?.windows.active ?? firstApp }
+  /// The active browser window's controller.
+  var mainWindowController: MainWindowController? { appState.flatMap { services?.windows.controller(of: $0) } }
   private var pendingURLs: [URL] = []
   private var lastQuitRequest: Date?
   private(set) var commandSystem: CommandSystem?
@@ -36,30 +42,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     _ = DewFont.registerBundledFonts()
     do {
       let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
-      let app = try AppState(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
-      appState = app
+      let services = try AppServices(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
+      self.services = services
+      // The first window's state, active from the start: the systems below and the first side effects act on it.
+      let app = AppState(services: services, workspace: services.library.currentWorkspace)
+      firstApp = app
+      services.windows.add(app)
+      services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
       let commands = installCommandSystem(app: app)
       installBackend(app: app, commands: commands)
+      services.start()
       app.start()
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
       let controller = MainWindowController(app: app)
-      mainWindowController = controller
-      app.dragController.window = controller.window
-      if let window = controller.window { app.edgeReveal.install(on: window) }
-      (controller.window as? MainWindow)?.closeInterceptor = { [weak app] in
-        guard let app, app.htmlFullscreenTab != nil else { return false }
-        app.exitHTMLFullscreen()
-        return true
-      }
-      app.commandHold.install()
-      commands.install(mainWindow: controller.window)
-      // Unwrap first: `commands?.monitor.handleWindowKeyEvent(event) ?? event` flattens a consumed key (nil) back into the event.
-      (controller.window as? MainWindow)?.keyEventFallback = { [weak commands] event in
-        guard let commands else { return event }
-        return commands.monitor.handleWindowKeyEvent(event)
-      }
+      commands.install()
+      services.windows.attach(controller, to: app)
       (NSApp as? DewApplication)?.quitKeyDownFallback = { [weak commands] event in
         guard let commands else { return false }
         // The welcome gate blocks browser shortcuts, but quitting must remain available there.
@@ -76,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setContentSize(Metrics.onboardingWindowMinSize)
         window.center()
       }
+      // The other windows open at the last quit, behind this one (signed out or onboarding: once that's done).
+      services.windows.restoreSavedWindows()
       controller.showAndRestoreFullScreen()
       startUpdates(app: app)
       if !E2EBackground.enabled { NSApp.activate() }
@@ -98,7 +99,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Command registry + keyboard pipeline + Lazy Search (command-bar track), wired to this app's state.
+  /// What every browser window gets once built: sidebar drags, the edge reveal, held-⌘ badges, its keys through the
+  /// keyboard pipeline, ⌘W leaving a page's HTML fullscreen, and the shortcut mode for its focus state.
+  private func configure(_ app: AppState, _ controller: MainWindowController) {
+    guard let window = controller.window as? MainWindow else { return }
+    app.dragController.window = window
+    app.edgeReveal.install(on: window)
+    window.closeInterceptor = { [weak app] in
+      guard let app, app.htmlFullscreenTab != nil else { return false }
+      app.exitHTMLFullscreen()
+      return true
+    }
+    app.commandHold.install()
+    let commands = commandSystem
+    // Unwrap first: `commands?.monitor.handleWindowKeyEvent(event) ?? event` flattens a consumed key (nil) back into the event.
+    window.keyEventFallback = { [weak commands] event in
+      guard let commands else { return event }
+      return commands.monitor.handleWindowKeyEvent(event)
+    }
+    app.focus.shortcutModeProvider = { [weak env = commands?.env] in env?.currentShortcutMode ?? .preferDew }
+  }
+
+  /// The browser window's state that `responder` is in, else the active one's (the keyboard resolver asks about the
+  /// key window's first responder).
+  private func app(containing responder: NSResponder) -> AppState? {
+    let window = (responder as? NSView)?.window ?? (responder as? NSWindow)
+    return window.flatMap { window in services?.windows.open.first { $0.window === window } } ?? appState
+  }
+
+  /// Command registry + keyboard pipeline + Lazy Search (command-bar track), wired to the active window's state.
   private func installCommandSystem(app: AppState) -> CommandSystem {
     let commands = CommandSystem(context: app, userDataDirectory: options.resolvedUserDataDirectory,
                                  networkSuggestions: !options.mockEngine)
@@ -107,14 +136,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.historyIndex.didChange = { [weak commands] in commands?.historyDidChange() }
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
-    commands.resolver.webArea = { [weak app] responder in app?.webArea(containing: responder) }
-    commands.resolver.browserContaining = { [weak app] responder in
-      app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
+    // Each browser window's own panes and questions (more windows: the responder's window's).
+    commands.resolver.webArea = { [weak self] responder in self?.app(containing: responder)?.webArea(containing: responder) }
+    commands.resolver.browserContaining = { [weak self] responder in
+      let app = self?.app(containing: responder)
+      return app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
     }
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
-    commands.resolver.isPopupModal = { [weak app] responder in app?.popupModalBrowser(containing: responder) != nil }
-    commands.resolver.htmlFullscreenTabID = { [weak app] window in window is MainWindow ? app?.htmlFullscreenTab?.id : nil }
-    app.focus.shortcutModeProvider = { [weak env] in env?.currentShortcutMode ?? .preferDew }
+    commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }
+    commands.resolver.htmlFullscreenTabID = { [weak self] window in
+      guard window is MainWindow else { return nil }
+      return self?.services?.windows.open.first { $0.window === window }?.htmlFullscreenTab?.id
+    }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in
       commands?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false
     }
@@ -135,10 +168,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app else { return }
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
-        app.refreshDisplayedTabs(immediately: true)
+        for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
       }
     }
-    importer.importLegacySigmaOS = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
+    importer.importLegacySigmaOS = { [weak self] in if let app = self?.appState { LegacyImportFlow.run(app: app) } }
     self.importer = importer
     installPasswords(app: app, commands: commands)
     let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
@@ -215,14 +248,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.resolvedUserDataDirectory)
     app.extensions = extensions
-    extensions.activeBrowser = { [weak app] in
-      guard let app, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
+    // The popups hang from, dock in and act on the active window's pages and panels.
+    extensions.activeBrowser = { [weak self] in
+      guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
       return app.runtime.browser(for: tab)
     }
-    extensions.isRightPanelShowingSplitPage = { [weak app] in app?.splitScreenShowsSideTab ?? false }
-    extensions.isKeyWindowMiniWindow = { [weak app] in app?.miniWindowTabID != nil }
-    extensions.setSidePopupVisible = { [weak app, weak extensions] visible in
-      guard let app else { return }
+    extensions.isRightPanelShowingSplitPage = { [weak self] in self?.appState?.splitScreenShowsSideTab ?? false }
+    extensions.isKeyWindowMiniWindow = { [weak self] in self?.appState?.miniWindowTabID != nil }
+    extensions.setSidePopupVisible = { [weak self, weak extensions] visible in
+      guard let app = self?.appState else { return }
       withAppAnimation(.fastSnap) {
         if visible, let id = extensions?.sidePopupExtensionID {
           app.rightPanel.sideViewType = .modal(.extensionPopup(extensionID: id))
@@ -234,16 +268,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.refreshDisplayedTabs()
     }
-    extensions.revealLeftPanel = { [weak app] in
-      guard let app, !app.layout.showLeftPanel else { return }
+    extensions.revealLeftPanel = { [weak self] in
+      guard let app = self?.appState, !app.layout.showLeftPanel else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
-    extensions.holdSidebarOpen = { [weak app] hold in
-      guard let app, app.layout.showingExtensionPopover != hold else { return }
+    extensions.holdSidebarOpen = { [weak self] hold in
+      guard let app = self?.appState, app.layout.showingExtensionPopover != hold else { return }
       withAppAnimation(.fastSnap) { app.layout.showingExtensionPopover = hold }
     }
-    extensions.openWorkspaceSettings = { [weak app] id in app?.startEditingWorkspace(id, attribute: .settings) }
-    extensions.workspacesOnProfile = { [weak app] id in app?.library.workspaces(onProfile: id).map(\.id) ?? [] }
+    extensions.openWorkspaceSettings = { [weak self] id in self?.appState?.startEditingWorkspace(id, attribute: .settings) }
+    extensions.workspacesOnProfile = { [weak self] id in self?.services?.library.workspaces(onProfile: id).map(\.id) ?? [] }
   }
 
   // MARK: Updates
@@ -298,10 +332,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     withObservationTracking {
       _ = app.onboarding
       _ = app.requiresSignIn
-    } onChange: { [weak self, weak app] in
+    } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
-          guard let self, let app else { return }
+          guard let self, let app = self.appState else { return }
           self.presentWhatsNewIfNeeded(app: app)
         }
       }
@@ -360,6 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
+    // The windows open now come back at the next launch.
+    services?.windows.prepareForQuit()
     appState?.shutdown()
     let forcedExitMarker = options.e2eOutput?.appendingPathComponent("shutdown-forced")
     Thread.detachNewThread {
@@ -389,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    mainWindowController?.window?.makeKeyAndOrderFront(nil)
+    services?.windows.showActiveWindow()
     return true
   }
 
@@ -422,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     tab.liveState.openingFromExternalLink = true
     if plan.closePopOut {
       app.actions.goToTab(tab)
-      mainWindowController?.window?.makeKeyAndOrderFront(nil)
+      services?.windows.showActiveWindow()
     } else {
       app.effects.openMiniWindows(for: [tab], external: true)
     }
@@ -466,7 +502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     tab.liveState.isFinding = true
     app.runtime.browser(for: tab)?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
   }
-  @objc func toggleFullScreenWindow(_ sender: Any?) { mainWindowController?.window?.toggleFullScreen(nil) }
+  @objc func toggleFullScreenWindow(_ sender: Any?) { appState?.window?.toggleFullScreen(nil) }
   @objc func showDownloads(_ sender: Any?) {
     guard let app = appState else { return }
     app.rightPanel.sideViewType = .downloadManager

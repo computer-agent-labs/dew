@@ -4,31 +4,44 @@ import DewCore
 /// Check for updates answers in the Update ready card (`ReadyUpdateFlow`), brought into sight: the
 /// card answers where it can be seen, and when it can't, a main window comes forward and a floating sidebar comes out:
 ///
-/// - the main window not in front: it comes forward;
+/// - a mini-window in front, the main window minimized, or none open: the active main window comes forward (or opens);
+/// - for `UpdateCardState.answerTime` after the card's latest answer (and all through Checking…, however long), the
+///   reveal holds on;
 /// - Dew not the active app (a download someone waited for finishing while they're in another app): nothing comes
 ///   forward; the card is right when they look.
 ///
-/// "You're up to date", "Couldn't check" and Check for updates' "Couldn't download" go after `UpdateCardState.answerTime`.
-/// Held weakly by the app's state's owner: the app's state going lets it go.
+/// "You're up to date", "Couldn't check" and Check for updates' "Couldn't download" go after the same time. One per
+/// account's services (`AppDelegate.attachUpdater`): held weakly, an account switch lets them go.
 @MainActor
 final class UpdateCardReveal {
-  private weak var app: AppState?
+  private weak var services: AppServices?
+  private var holdTask: Task<Void, Never>?
+  /// A reveal is under way: each new answer starts the time again.
+  private var revealing = false
   private var answerTask: Task<Void, Never>?
+  private var shown = UpdateCardState.ready
   /// Dew is the app in front (E2E's background runs stand in for it).
   var appIsActive: () -> Bool = { NSApp.isActive }
 
-  init(app: AppState) {
-    self.app = app
+  init(services: AppServices) {
+    self.services = services
   }
 
   /// Someone asked: bring the card into sight.
   func reveal() {
-    guard app != nil, appIsActive(), !(NSApp.keyWindow is MainWindow) else { return }
-    NSApp.windows.first { $0 is MainWindow }?.makeKeyAndOrderFront(nil)
+    guard let services, appIsActive() else { return }
+    if !(NSApp.keyWindow is MainWindow) { services.windows.showActiveWindow() }
+    revealing = true
+    // After `showActiveWindow`: a window it opened is the active one once it's set up.
+    DispatchQueue.main.async { [weak self] in self?.holdCard() }
   }
 
   /// The card's state changed (`AppUpdater.onCardState`).
   func cardChanged(to state: UpdateCardState) {
+    let was = shown
+    shown = state
+    // A new answer while revealing: the full time again (not when an answer just had its time).
+    if revealing && !was.goesByItself { holdCard() }
     answerTask?.cancel()
     answerTask = nil
     guard state.goesByItself else { return }
@@ -36,13 +49,31 @@ final class UpdateCardReveal {
       try? await Task.sleep(for: UpdateCardState.answerTime)
       guard !Task.isCancelled, let self else { return }
       self.answerTask = nil
-      self.app?.updater?.answerSeen()
+      self.services?.updater?.answerSeen()
     }
   }
 
-  /// Lets go of the timer.
+  /// Another account's services take over: lets go of the timers.
   func stop() {
+    holdTask?.cancel()
     answerTask?.cancel()
-    answerTask = nil
+    finish()
+  }
+
+  private func holdCard() {
+    guard revealing else { return }
+    // No window to show it in (signed out): nothing to wait for.
+    guard let app = services?.windows.active, !app.isClosed else { finish(); return }
+    holdTask?.cancel()
+    holdTask = Task { [weak self] in
+      try? await Task.sleep(for: UpdateCardState.answerTime)
+      // Still Checking… (a slow feed or check): held until the answer, whose change starts the time again.
+      guard !Task.isCancelled, let self, self.shown != .checking else { return }
+      self.finish()
+    }
+  }
+
+  private func finish() {
+    revealing = false
   }
 }

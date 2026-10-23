@@ -30,19 +30,13 @@ struct TrafficLightsView: View {
     .nativeZoomButtonActive(!app.isAnyModalShowing && app.onboarding == nil)
   }
 
-  private var mainWindow: NSWindow? {
-    NSApp.windows.first { $0 is MainWindow } ?? NSApp.keyWindow
-  }
+  private var mainWindow: NSWindow? { app.window ?? NSApp.keyWindow }
 
-  /// Old behaviour: close every other window first (mini-windows, PiP…), then the main one, so the app quits
-  /// (`applicationShouldTerminateAfterLastWindowClosed`).
+  /// This window, when another browser window is open (its workspace keeps everything). The last one: old behaviour,
+  /// every other window closes first (mini-windows, PiP…), then this one, so the app quits
+  /// (`applicationShouldTerminateAfterLastWindowClosed`; `BrowserWindows.close`).
   private func closeWindow() {
-    for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
-    let main = mainWindow
-    for window in NSApp.windows where window !== main && window.isVisible && !(window is NSPanel) {
-      window.close()
-    }
-    main?.performClose(nil)
+    app.services.windows.close(app)
   }
 }
 

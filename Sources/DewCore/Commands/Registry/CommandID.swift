@@ -183,6 +183,8 @@ public extension CommandID {
   static let checkForUpdates: CommandID = "checkForUpdates"
   static let mutePages: CommandID = "mutePages"
   static let windowFullscreen: CommandID = "windowFullscreen"
+  static let newWindow: CommandID = "newWindow"
+  static let closeWindow: CommandID = "closeWindow"
   static let showEmojiPicker: CommandID = "showEmojiPicker"
   static let pasteAndMatchStyle: CommandID = "pasteAndMatchStyle"
   static let toggleQuitProtection: CommandID = "settings.toggleQuitProtection"

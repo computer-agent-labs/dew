@@ -36,13 +36,15 @@ extension TabRowPill {
       && (isActive || inCurrentWorkspace && ((isPrimary && !appletOpen) || (isSecondary && sideShown())))
   }
 
-  /// `tab`'s pill. An applet open over the current workspace's main page is read from the tab's library.
+  /// `tab`'s pill. An applet open over the current workspace's main page: `appletOpen`, the window's own (more windows),
+  /// else read from the tab's library.
   @MainActor
-  public init(tab: BrowserTab, currentWorkspace: Workspace?, sideShown: @autoclosure () -> Bool, hovered: Bool,
-              isDragPlaceholder: Bool) {
+  public init(tab: BrowserTab, currentWorkspace: Workspace?, appletOpen: Bool? = nil, sideShown: @autoclosure () -> Bool,
+              hovered: Bool, isDragPlaceholder: Bool) {
     let inCurrent = tab.workspace === currentWorkspace
-    self.init(isActive: tab.isActiveInTabList, isPrimary: tab.isPrimary, isSecondary: tab.isSecondary,
-              inCurrentWorkspace: inCurrent, appletOpen: inCurrent && tab.workspace?.library?.activeApplet != nil,
+    let applet = inCurrent && (appletOpen ?? (tab.workspace?.library?.activeApplet != nil))
+    self.init(isActive: tab.isActiveInTabList(appletOpen: applet), isPrimary: tab.isPrimary, isSecondary: tab.isSecondary,
+              inCurrentWorkspace: inCurrent, appletOpen: applet,
               sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 }

@@ -1,0 +1,533 @@
+import AppKit
+import Observation
+import DewCore
+
+/// The browser windows (the same session on more monitors, or side by side). Each window is an
+/// `AppState` over the shared `AppServices`, so there is one copy of every workspace and page: what one window changes
+/// is changed for all of them, and a closed window leaves nothing to merge.
+///
+/// - The active window is the one last made key. The library's current workspace and open applet are its own
+///   (`activate`); commands, the command bar, extension popups and model side effects act on it.
+/// - A workspace shows in one window at a time: a switch to one another window shows brings that window forward
+///   (`BrowserLibrary.windowStateDidChange`); next / previous and the automatic switches skip them
+///   (`BrowserLibrary.visibleWorkspacesInThisWindow`). An applet shows in one window too: opening it in one takes it
+///   out of another.
+/// - Model and engine side effects (`ActionEffects`, `TabRuntimeHost`) go to the active window, a page's questions to
+///   the window that shows the page.
+/// - The windows open at quit come back at the next launch, each on its workspace (`restoreSavedWindows`).
+@MainActor
+final class BrowserWindows {
+  private unowned let services: AppServices
+
+  private struct Entry {
+    let app: AppState
+    var controller: MainWindowController?
+  }
+
+  /// In opening order.
+  private var entries: [Entry] = []
+  /// The window last made key (it stays while it closes, until another one is active).
+  private(set) weak var active: AppState?
+  /// Set while `activate` gives the library the active window's workspace and applet (not a switch to follow).
+  private var applyingActiveWindow = false
+  /// The app is quitting (`prepareForQuit`): windows closing now keep the saved windows and their workspaces as they are.
+  private var quitting = false
+  /// The saved windows wait for sign-in or onboarding to finish (`restoreSavedWindows`); they aren't overwritten meanwhile.
+  private var restorePending = false
+  /// What every window gets once built (key handling, drags, edge reveal…): set by `AppDelegate`.
+  var configureWindow: ((AppState, MainWindowController) -> Void)?
+  /// The last window, once it closed with a mini-window still open (side effects still go somewhere).
+  private var lastClosed: AppState?
+  /// The window whose workspace is being left as it closes: its split-screen effects stay in it.
+  private var closing: AppState?
+  /// Side effects before any window's state exists (none in practice: `AppDelegate` adds the first one at once).
+  private lazy var detached: AppState = {
+    let app = AppState(services: services, workspace: nil)
+    app.windowDidClose()
+    return app
+  }()
+
+  static let savedWindowsKey = "browserWindows"
+
+  init(services: AppServices) {
+    self.services = services
+    services.library.windowStateDidChange = { [weak self] in self?.libraryWindowStateDidChange() }
+    observeLibrary()
+  }
+
+  private var library: BrowserLibrary { services.library }
+
+  /// The open windows' states, in opening order.
+  var open: [AppState] { entries.map(\.app) }
+
+  /// The window showing `workspace` (in its panes), if one does.
+  func window(showing workspace: Workspace) -> AppState? {
+    entries.first { $0.app.currentWorkspace === workspace }?.app
+  }
+
+  func controller(of app: AppState) -> MainWindowController? {
+    entries.first { $0.app === app }?.controller
+  }
+
+  // MARK: Opening
+
+  /// Registers a window's state before its window exists (the first window: services start with it active).
+  func add(_ app: AppState) {
+    guard !entries.contains(where: { $0.app === app }) else { return }
+    entries.append(Entry(app: app, controller: nil))
+    lastClosed = nil
+    if active == nil || active?.isClosed == true { activate(app) } else { updateOtherWindowsWorkspaces() }
+    // Only the active window saves its layout (`LayoutState.persists`): one opening behind it (a small one hiding its
+    // sidebar) doesn't change what the next launch's first window gets.
+    if active !== app { app.persistsLayout = false }
+  }
+
+  /// Gives a registered state its window and the app's per-window setup.
+  func attach(_ controller: MainWindowController, to app: AppState) {
+    guard let index = entries.firstIndex(where: { $0.app === app }) else { return }
+    entries[index].controller = controller
+    configureWindow?(app, controller)
+  }
+
+  /// Builds a window on `workspace` and shows it: in front and key, or behind the active one (`makeKey` false: restored
+  /// at launch). Out of full screen either way.
+  @discardableResult
+  func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true) -> AppState {
+    let app = AppState(services: services, workspace: workspace)
+    add(app)
+    let controller = MainWindowController(app: app, frame: frame)
+    attach(controller, to: app)
+    app.start()
+    if makeKey {
+      activate(app)
+      controller.showAndRestoreFullScreen(false)
+    } else {
+      // Behind the others, and out of full screen: a full-screen window would take the screen (and the keyboard) from
+      // the first window as it opens.
+      app.isKeyWindow = false
+      if let front = active?.window, front.isVisible, front !== controller.window {
+        controller.window?.order(.below, relativeTo: front.windowNumber)
+      } else {
+        controller.window?.orderFront(nil)
+      }
+    }
+    saveWindows()
+    return app
+  }
+
+  /// File › New Window, ⌥⌘N: a window on the first workspace no window shows, else on Quick when no window shows it,
+  /// with the command bar open for a New Page (as Q does), else on a new workspace with its name field open (as W makes
+  /// one), cascaded from the active window.
+  func openNewWindow() {
+    guard !services.requiresSignIn, services.onboarding == nil else { return }
+    let free = library.firstWorkspaceInNoWindow
+    let quick = free != nil ? nil : freeQuick
+    let workspace = free ?? quick ?? services.actions.createUntitledWorkspace(goTo: false)
+    let app = openWindow(showing: workspace, frame: cascadedFrame())
+    guard free == nil, app.isActiveWindow else { return }
+    if quick == nil {
+      app.startEditingWorkspace(workspace.id, attribute: .title)
+      return
+    }
+    app.newPage(inSide: false)
+    services.commandSystem?.env.presentLazySearch()
+  }
+
+  /// Quick when no window shows it (one window shows a workspace at a time).
+  private var freeQuick: Workspace? {
+    library.workspaces.first { $0.isQuick && $0 !== library.currentWorkspace && !library.isShownInOtherWindow($0) }
+  }
+
+  /// The active window's frame moved down and right, like a document window's cascade.
+  private func cascadedFrame() -> NSRect? {
+    guard let controller = active.flatMap(controller(of:)) else { return nil }
+    var frame = controller.windowedFrame
+    frame.origin.x += 28
+    frame.origin.y -= 28
+    return frame
+  }
+
+  /// Opens the other windows that were open at the last quit, each on its workspace and where it was (behind the first
+  /// one, which shows the library's current workspace: the active window's then). A window whose workspace is gone or
+  /// already shown isn't reopened.
+  func restoreSavedWindows() {
+    guard !services.requiresSignIn, services.onboarding == nil else {
+      restorePending = true
+      restoreOnceSignedIn()
+      return
+    }
+    restorePending = false
+    let saved = Self.savedWindows(in: services.defaults)
+    guard saved.count > 1 else { return }
+    for entry in saved {
+      guard let id = entry.workspaceID, let workspace = library.workspaces.first(where: { $0.id == id }),
+            window(showing: workspace) == nil else { continue }
+      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false)
+    }
+  }
+
+  /// Signed in, onboarding finished: the saved windows open then.
+  private func restoreOnceSignedIn() {
+    withObservationTracking {
+      _ = services.requiresSignIn
+      _ = services.onboarding
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self, self.restorePending else { return }
+        self.restoreSavedWindows()
+      }
+    }
+  }
+
+  // MARK: The active window
+
+  /// `app`'s window became key: it is the active window. The library takes its workspace and applet (no switch: nothing
+  /// is left behind in the window before), the command system acts on it, and what hung from the previous one closes.
+  func activate(_ app: AppState) {
+    guard active !== app, !app.isClosed, entries.contains(where: { $0.app === app }) else { return }
+    let previous = active
+    if let previous, !previous.isClosed { leaveActiveWindow(previous) }
+    previous?.isActiveWindow = false
+    previous?.persistsLayout = false
+    active = app
+    app.isActiveWindow = true
+    app.persistsLayout = true
+    applyingActiveWindow = true
+    updateOtherWindowsWorkspaces()
+    if library.activeApplet !== app.activeApplet { library.activeApplet = app.activeApplet }
+    if library.currentWorkspace !== app.currentWorkspace { library.currentWorkspace = app.currentWorkspace }
+    applyingActiveWindow = false
+    // Every window's workspace counts as current for notifications.
+    app.updateNotificationMuting()
+    services.commandSystem?.retarget(to: app)
+    if let env = services.commandSystem?.env, app.focus.overrideMode != env.keyboard.overrideMode {
+      app.focus.overrideMode = env.keyboard.overrideMode
+    }
+    app.didBecomeActiveWindow()
+    // The first window's state, before its window and the services start: it shows its pages once started
+    // (`AppState.start`), not before the engine preferences, page scripts and hooks are in place.
+    guard controller(of: app) != nil else { return }
+    if let previous, previous.currentWorkspace !== app.currentWorkspace { services.extensions?.workspaceDidChange() }
+    if let previous, !previous.isClosed { previous.refreshDisplayedTabs(immediately: true) }
+    app.refreshDisplayedTabs(immediately: true)
+    controller(of: app)?.windowBecameActive()
+    saveWindows()
+  }
+
+  /// What belongs to the active window ends as another one becomes active: the command bar and its modals (not one
+  /// shown in a mini-window), an extension popup and the held-⌘ badges.
+  private func leaveActiveWindow(_ app: AppState) {
+    if let env = services.commandSystem?.env, env.modals.modal != nil, !env.modals.showingInMiniWindow { env.modals.dismiss() }
+    services.extensions?.closePopup()
+    app.commandHold.endHolds()
+    // A held override key is the next window's now: this one's sidebar peek ends.
+    app.focus.overrideMode = false
+  }
+
+  /// Makes `app` the active window and brings its window forward.
+  func bringForward(_ app: AppState) {
+    activate(app)
+    guard let window = controller(of: app)?.window else { return }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  /// The active window, brought forward; a new one on the current workspace when every browser window is closed (a
+  /// mini-window's page coming back).
+  func showActiveWindow() {
+    if let active, !active.isClosed {
+      bringForward(active)
+    } else if !services.requiresSignIn {
+      openWindow(showing: library.currentWorkspace, frame: nil)
+    }
+  }
+
+  /// The library's current workspace or applet changed (a switch, a page opened, an applet left…): the active window
+  /// shows it — or, when another window shows that workspace, that window comes forward with it and the active one keeps
+  /// its own.
+  private func libraryWindowStateDidChange() {
+    guard !applyingActiveWindow, let active, !active.isClosed else { return }
+    if let workspace = library.currentWorkspace, workspace !== active.currentWorkspace,
+       let owner = entries.first(where: { $0.app !== active && !$0.app.isClosed && $0.app.currentWorkspace === workspace })?.app {
+      bringForward(owner)
+      return
+    }
+    if active.shownWorkspace !== library.currentWorkspace { active.shownWorkspace = library.currentWorkspace }
+    guard active.activeApplet !== library.activeApplet else { return }
+    active.activeApplet = library.activeApplet
+    guard let applet = library.activeApplet else { return }
+    // Its page can be in one window only: another window showing it goes back to its workspace's page.
+    for entry in entries where entry.app !== active && entry.app.activeApplet === applet {
+      entry.app.activeApplet = nil
+      entry.app.refreshDisplayedTabs(immediately: true)
+    }
+  }
+
+  /// The library learns which workspaces the other windows show.
+  private func updateOtherWindowsWorkspaces() {
+    let others = entries.filter { $0.app !== active && !$0.app.isClosed }.compactMap(\.app.currentWorkspace)
+    guard others.map(ObjectIdentifier.init) != library.otherWindowsWorkspaces.map(ObjectIdentifier.init) else { return }
+    library.otherWindowsWorkspaces = others
+  }
+
+  // MARK: Workspaces going away
+
+  /// Re-checks the windows whenever workspaces or applets come and go (`validateWindows`).
+  private func observeLibrary() {
+    withObservationTracking {
+      _ = library.workspaces
+      _ = library.archivedWorkspaces
+      _ = library.appletSets
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        self?.validateWindows()
+        self?.observeLibrary()
+      }
+    }
+  }
+
+  /// A window whose workspace was archived or deleted (from another window, by cloud sync…) shows the first workspace
+  /// no window shows, else Quick when no window shows it, else it closes (no throwaway workspace is
+  /// made for it); in another window than the active one (whose applet the actions keep), an applet that left its set
+  /// closes.
+  private func validateWindows() {
+    for entry in entries where !entry.app.isClosed {
+      let app = entry.app
+      var changed = false
+      if app !== active, let applet = app.activeApplet, !applet.isApplet || applet.appletScope != app.currentWorkspace?.appletScope {
+        app.activeApplet = nil
+        changed = true
+      }
+      if let workspace = app.currentWorkspace, !library.workspaces.contains(workspace) {
+        guard let replacement = library.firstWorkspaceInNoWindow ?? freeQuick else {
+          // Its last window stays (with a workspace of its own, made as W makes one): only another one closes.
+          if entries.filter({ !$0.app.isClosed }).count > 1 {
+            close(app)
+          } else {
+            let made = services.actions.createWorkspace(title: "", icon: "", goTo: app === active, editTitle: false)
+            if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
+            app.refreshDisplayedTabs(immediately: true)
+          }
+          continue
+        }
+        if app === active {
+          services.actions.goToWorkspace(replacement, userInitiated: false)
+        } else {
+          app.shownWorkspace = replacement
+          app.activeApplet = nil
+          updateOtherWindowsWorkspaces()
+        }
+        changed = true
+      }
+      if changed { app.refreshDisplayedTabs(immediately: true) }
+    }
+    updateOtherWindowsWorkspaces()
+  }
+
+  // MARK: Closing
+
+  /// `app`'s window is closing: its questions are answered no, mini-windows it opened move to another window, the next
+  /// window in front becomes active, and its workspace is left as a switch away leaves one (fresh New Pages go, an
+  /// emptied incognito workspace closes). Its pages keep running; the workspace keeps everything done in it.
+  func windowWillClose(_ app: AppState) {
+    guard !quitting, let index = entries.firstIndex(where: { $0.app === app }) else { return }
+    let wasActive = active === app
+    let workspace = app.currentWorkspace
+    // The last window: what the next launch reopens (this one, the app is quitting).
+    if entries.count == 1 { saveWindows() }
+    if wasActive { leaveActiveWindow(app) }
+    for modal in app.modals.take() {
+      if case .popup(let handle, _) = modal { services.runtime.closePopup(handle) } else { ModalPresenter.answerDefault(modal) }
+    }
+    app.exitHTMLFullscreen()
+    app.windowDidClose()
+    // The controller (and its window) go once AppKit is done closing it.
+    let controller = entries[index].controller
+    Task { @MainActor in _ = controller }
+    entries.remove(at: index)
+    guard let next = frontmostWindow() else {
+      lastClosed = app
+      syncVisibility()
+      return
+    }
+    services.miniWindows.rehome(from: app, to: next)
+    if wasActive {
+      activate(next)
+    } else {
+      updateOtherWindowsWorkspaces()
+      next.updateNotificationMuting()
+    }
+    syncVisibility()
+    if let workspace, library.workspaces.contains(workspace), window(showing: workspace) == nil {
+      // A side New Page going closes this window's split screen, not the next one's.
+      closing = app
+      services.actions.windowDidLeave(workspace)
+      closing = nil
+    }
+    saveWindows()
+  }
+
+  /// The open window nearest the front.
+  private func frontmostWindow() -> AppState? {
+    for window in NSApp.orderedWindows {
+      if let app = entries.first(where: { $0.controller?.window === window })?.app, !app.isClosed { return app }
+    }
+    return entries.last { !$0.app.isClosed }?.app
+  }
+
+  /// Close Window (⇧⌘W) and the close light: this window, or — the last one — every window, so the app quits.
+  func close(_ app: AppState) {
+    guard let window = controller(of: app)?.window else { return }
+    if entries.filter({ !$0.app.isClosed }).count > 1 {
+      window.performClose(nil)
+      return
+    }
+    for tab in services.miniWindows.tabs { services.miniWindows.close(tabID: tab.id) }
+    for other in NSApp.windows where other !== window && other.isVisible && !(other is NSPanel) {
+      other.close()
+    }
+    window.performClose(nil)
+  }
+
+  // MARK: What the engine shows
+
+  /// Every window's pages and the mini-windows' are on screen (rendering); the rest are hidden (throttled).
+  func syncVisibility() {
+    let runtime = services.runtime
+    guard !services.requiresSignIn, services.onboarding == nil else {
+      runtime.setVisibleTabs([])
+      return
+    }
+    var visible: [BrowserTab] = []
+    for entry in entries { visible += entry.app.windowVisibleTabs }
+    visible += services.miniWindows.tabs
+    for tab in visible { runtime.ensureBrowser(for: tab) }
+    runtime.setVisibleTabs(visible)
+  }
+
+  // MARK: Saved windows
+
+  struct SavedWindow: Codable, Equatable {
+    /// `NSStringFromRect` of the window's frame out of full screen.
+    var frame: String
+    var workspaceID: UUID?
+  }
+
+  /// Quitting: the windows open now are what the next launch reopens.
+  func prepareForQuit() {
+    saveWindows()
+    quitting = true
+  }
+
+  /// The windows open now, the active one first (the next launch's first window: it shows the library's current
+  /// workspace).
+  func saveWindows() {
+    guard !quitting, !restorePending else { return }
+    let ordered = entries.filter { $0.app === active } + entries.filter { $0.app !== active }
+    let saved = ordered.compactMap { entry -> SavedWindow? in
+      guard !entry.app.isClosed, let controller = entry.controller, controller.window != nil else { return nil }
+      return SavedWindow(frame: NSStringFromRect(controller.windowedFrame), workspaceID: entry.app.currentWorkspace?.id)
+    }
+    guard !saved.isEmpty, let data = try? JSONEncoder().encode(saved) else { return }
+    services.defaults.set(data, forKey: Self.savedWindowsKey)
+  }
+
+  static func savedWindows(in defaults: UserDefaults) -> [SavedWindow] {
+    guard let data = defaults.data(forKey: savedWindowsKey) else { return [] }
+    return (try? JSONDecoder().decode([SavedWindow].self, from: data)) ?? []
+  }
+
+  // MARK: Side effects
+
+  /// The active window's; after the last window closed (a mini-window still open), the last one's.
+  private var activeEffects: AppEffects {
+    (active ?? entries.last?.app ?? lastClosed ?? detached).effects
+  }
+
+  /// The window that shows `tab` (its workspace, or the applet open in it), else the active one.
+  private func effects(for tab: BrowserTab?) -> AppEffects {
+    guard let tab else { return activeEffects }
+    if let shown = entries.first(where: { $0.app.activeApplet === tab })?.app ?? tab.workspace.flatMap(window(showing:)) {
+      return shown.effects
+    }
+    return activeEffects
+  }
+
+  private func effects(showing workspace: Workspace) -> AppEffects {
+    window(showing: workspace)?.effects ?? activeEffects
+  }
+
+  /// The window whose toasts follow `item` (the one active when it started), else the active one.
+  private func effects(showingDownload item: any DownloadItem) -> AppEffects {
+    let ids = ["download.\(item.id)", "download.\(item.id).danger"]
+    return entries.first { entry in entry.app.toasts.toasts.contains { ids.contains($0.id) } }?.app.effects ?? activeEffects
+  }
+}
+
+extension BrowserWindows: ActionEffects {
+  func present(toast: ActionToast) { activeEffects.present(toast: toast) }
+
+  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    activeEffects.registerUndo(title: title, stack: stack, undo: undo, cleanup: cleanup)
+  }
+
+  func present(confirmation: ConfirmationRequest) { activeEffects.present(confirmation: confirmation) }
+  func dismissModal() { activeEffects.dismissModal() }
+  func unload(_ tab: BrowserTab) { activeEffects.unload(tab) }
+  func workspaceProfileDidChange(_ workspace: Workspace) {
+    // Another window showing it closes an applet of its old profile's set.
+    validateWindows()
+    effects(showing: workspace).workspaceProfileDidChange(workspace)
+  }
+  func deleteProfileData(_ profile: ProfileKind) { activeEffects.deleteProfileData(profile) }
+  func setSplitScreen(open: Bool) { (closing?.effects ?? activeEffects).setSplitScreen(open: open) }
+  func showSideHome() { (closing?.effects ?? activeEffects).showSideHome() }
+  func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
+  func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
+  func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
+  func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
+}
+
+extension BrowserWindows: TabRuntimeHost {
+  func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { effects(for: source).presentPopup(popup, for: source) }
+
+  func popupDidClose(_ popup: any BrowserHandle) {
+    if entries.isEmpty { activeEffects.popupDidClose(popup) }
+    for entry in entries { entry.app.effects.popupDidClose(popup) }
+  }
+
+  func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {
+    activeEffects.presentPictureInPictureWindow(browser, for: source)
+  }
+
+  func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
+    effects(for: source).confirmSubpage(from: source, decide: decide)
+  }
+
+  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { effects(for: tab).present(jsDialog: jsDialog, for: tab) }
+  func present(permission: any PermissionRequest, for tab: BrowserTab?) { effects(for: tab).present(permission: permission, for: tab) }
+  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
+    effects(for: tab).present(mediaCapture: mediaCapture, for: tab)
+  }
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { effects(for: tab).present(httpAuth: httpAuth, for: tab) }
+  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
+    effects(for: tab).present(certificateError: certificateError, for: tab)
+  }
+  func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { effects(for: tab).present(fileChooser: fileChooser, for: tab) }
+  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
+    effects(for: tab).present(externalProtocol: externalProtocol, for: tab)
+  }
+
+  func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool {
+    effects(for: tab).handleKeyEvent(event, from: tab, isPreDispatch: isPreDispatch)
+  }
+
+  func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) {
+    activeEffects.chooseDownloadFolder(for: suggestedFilename, completion: completion)
+  }
+
+  func downloadStarted(_ item: any DownloadItem) { activeEffects.downloadStarted(item) }
+  func downloadUpdated(_ item: any DownloadItem) { effects(showingDownload: item).downloadUpdated(item) }
+  func linkHovered(_ url: URL?, in tab: BrowserTab?) { effects(for: tab).linkHovered(url, in: tab) }
+  func externalLinkDidRedirect(_ tab: BrowserTab) { activeEffects.externalLinkDidRedirect(tab) }
+}

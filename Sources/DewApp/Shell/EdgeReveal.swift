@@ -23,6 +23,13 @@ final class EdgeRevealController {
 
   init(app: AppState) { self.app = app }
 
+  /// The window closed: its monitor goes.
+  func uninstall() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    window = nil
+  }
+
   func install(on window: NSWindow) {
     self.window = window
     window.acceptsMouseMovedEvents = true

@@ -1,0 +1,122 @@
+import AppKit
+import Observation
+import DewCore
+import SwiftUI
+
+/// What every browser window shares (more windows on one session): the engine, the model and its
+/// persistence, the runtime, preferences, downloads, undo and the app-wide systems (commands, extensions, passwords,
+/// the backend, updates). Built once by `AppDelegate`; each window's `AppState` reads these through its own properties
+/// of the same names, so a change made in one window is the same change in every other.
+@MainActor
+@Observable
+final class AppServices {
+  @ObservationIgnored let engine: any BrowserEngine
+  @ObservationIgnored let database: AppDatabase
+  @ObservationIgnored let session: SessionStore
+  @ObservationIgnored let history: HistoryStore
+  @ObservationIgnored let scheduler: ClockScheduler
+  @ObservationIgnored let defaults: UserDefaults
+  let library: BrowserLibrary
+  let preferences: Preferences
+  /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
+  let enginePreferences: EnginePreferences
+  /// Which pages drop the notifications they create ("Notifications — From webpages").
+  @ObservationIgnored let notificationMuting = WebNotificationMuting()
+  let actions: BrowserActions
+  @ObservationIgnored let runtime: TabRuntime
+  let undoStack: UndoStack
+  let downloads: DownloadsModel
+  /// Pop-out mini-windows, whichever window they came from.
+  @ObservationIgnored let miniWindows = MiniWindowRegistry()
+  /// The browser windows; also where model and engine side effects go (`actions.effects`, `runtime.host`).
+  @ObservationIgnored private(set) var windows: BrowserWindows!
+  @ObservationIgnored let keyHandlerBox = KeyHandlerBox()
+  /// In-memory history for the command bar (loaded at `start()`, updated per visit).
+  @ObservationIgnored let historyIndex = HistoryIndex()
+  /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`; they act on the
+  /// active window: `BrowserWindows.activate`).
+  @ObservationIgnored var commandSystem: CommandSystem?
+  /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
+  @ObservationIgnored var extensions: ExtensionsSystem?
+  /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
+  @ObservationIgnored var passwords: PasswordsSystem?
+  /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
+  @ObservationIgnored var backend: DewBackend?
+  /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
+  @ObservationIgnored var updater: AppUpdater?
+  /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
+  var readyUpdateVersion: String?
+  /// The private side's objects whose coming and going views follow (`tidyTabs`, `dewAgentChat` in `Private/`), by
+  /// name: kept here so reading one is observed.
+  var observedExtras: [String: AnyObject] = [:]
+  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
+  var onboarding: OnboardingSystem?
+  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
+  /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
+  var enforcesAccountGate = !AppDelegate.isAutomatedRun
+  /// Signed out, or signed in to a new account that is still being asked its name (the server makes the account at the
+  /// code, before "What should we call you?").
+  var requiresSignIn: Bool {
+    guard enforcesAccountGate, let account = backend?.account else { return enforcesAccountGate }
+    return !account.isSignedIn || account.signInStep == .askForName
+  }
+  /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
+  @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
+
+  init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard) throws {
+    self.engine = engine
+    self.defaults = defaults
+    let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
+    database = try AppDatabase.open(at: dbURL)
+    let library = try SessionStore.loadLibrary(from: database)
+    self.library = library
+    session = SessionStore(database: database, library: library)
+    history = HistoryStore(database: database)
+    scheduler = ClockScheduler()
+    preferences = Preferences(defaults: defaults)
+    AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
+    enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
+    actions = BrowserActions(library: library, preferences: preferences)
+    runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
+    undoStack = UndoStack()
+    downloads = DownloadsModel()
+    windows = BrowserWindows(services: self)
+    actions.effects = windows
+    runtime.host = windows
+    runtime.onVisitRecorded = { [weak self] result, tabID in self?.historyIndex.noteVisit(result, tabID: tabID) }
+    // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
+    FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
+    runtime.onFavicon = { [weak runtime = self.runtime] tab, url, image in
+      guard runtime?.isPrivate(tab) == false else { return }   // its row uses `liveState.faviconImage`; nothing kept
+      FaviconLoader.shared.store(image, for: url)
+    }
+    engine.setUserScripts(PageScripts.all)
+  }
+
+  /// First launch: seed a workspace; then start autosave, suspension and the history index (once, for every window).
+  func start() {
+    // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
+    enginePreferences.applyAll()
+    let ws = actions.ensureWorkspaceExists()
+    actions.ensureSharedWithMe()
+    if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
+      session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
+    }
+    session.startAutosave()
+    startSuspensionTimer()
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.historyIndex.load(from: self.history)
+      self.commandSystem?.prewarmLazySearch()
+    }
+  }
+
+  private func startSuspensionTimer() {
+    Task { @MainActor [weak self] in
+      while true {
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        self?.runtime.runSuspensionPass()
+      }
+    }
+  }
+}

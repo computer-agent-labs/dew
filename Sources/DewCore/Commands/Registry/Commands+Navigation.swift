@@ -332,6 +332,17 @@ extension Commands {
         CommandRow(title: "Go down a workspace", icon: .symbol("arrow.down.to.line.alt"), category: .navigation, keywords: "change navigate", priority: .high)
       }) { inv in inv.context.goToNextWorkspace() },
 
+      // More windows on one session (2026-10-23): another monitor, or side by side.
+      CommandDefinition(.newWindow, global: true, row: { _ in
+        CommandRow(title: "New window", subtitle: "your workspaces in another window, side by side or on another screen",
+                   icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "open second monitor screen display", priority: .medium)
+      }) { inv in inv.context.openNewWindow() },
+
+      CommandDefinition(.closeWindow, global: true, row: { _ in
+        CommandRow(title: "Close window", subtitle: "its workspace keeps everything", icon: .symbol("macwindow"),
+                   category: .navigation, keywords: "close window", priority: .low)
+      }) { inv in inv.context.closeWindow() },
+
       CommandDefinition(.moveMainPageUp, row: { _ in
         CommandRow(title: "Move page up", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "reorder tab", priority: .low)
       }) { inv in

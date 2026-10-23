@@ -151,7 +151,8 @@ private struct AppletTile: View {
   @State private var hovered = false
 
   var body: some View {
-    let active = app.library.activeApplet === tab && workspace === app.currentWorkspace
+    // This window's open applet (more windows: the library's is the active window's).
+    let active = app.activeApplet === tab && workspace === app.currentWorkspace
     let tint = appletTint(app, palette)
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     let lit = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)

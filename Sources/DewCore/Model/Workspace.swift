@@ -172,7 +172,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Dew's own workspace that's always there, while it holds nothing: its icon is grayed out.
   public var isGrayedOut: Bool { isQuick && tabs.isEmpty }
   public var shouldHide: Bool { canHide && tabs.isEmpty }
-  public var isHidden: Bool { shouldHide && library?.currentWorkspace !== self }
+  /// Hidden while it should hide and no window shows it.
+  public var isHidden: Bool {
+    guard shouldHide, let library else { return shouldHide }
+    return library.currentWorkspace !== self && !library.isShownInOtherWindow(self)
+  }
 
   /// Chromium profile for a page of this workspace: private → an off-the-record context of the page's own;
   /// otherwise its profile's (Personal: the shared one).

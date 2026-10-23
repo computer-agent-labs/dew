@@ -47,6 +47,21 @@ public final class LayoutState {
 
   @ObservationIgnored private let defaults: UserDefaults
 
+  /// More windows (2026-10-23): each window has its own layout, and only the active one's is saved (the next
+  /// launch's first window takes it). Turned on, it saves the layout as it is now.
+  @ObservationIgnored public var persists = true {
+    didSet { if persists && !oldValue { persistNow() } }
+  }
+
+  /// Saves the whole layout (this window became the active one).
+  public func persistNow() {
+    guard persists else { return }
+    ShellDefaults.set(showLeftPanel, defaults, DefaultsKey.showLeftPanel)
+    ShellDefaults.set(Double(savedLeftPanelWidth), defaults, DefaultsKey.leftPanelWidth)
+    ShellDefaults.set(leftPanelFloatingEnabled, defaults, DefaultsKey.leftPanelFloatingEnabled)
+    ShellDefaults.set(isSmallWindow, defaults, DefaultsKey.isSmallWindow)
+  }
+
   // MARK: - Init
 
   /// - Parameters:
@@ -98,7 +113,7 @@ public final class LayoutState {
 
   /// `true` = overlay sidebar revealed on edge hover; `false` = docked (pushes content).
   public var leftPanelFloatingEnabled: Bool {
-    didSet { ShellDefaults.set(leftPanelFloatingEnabled, defaults, DefaultsKey.leftPanelFloatingEnabled) }
+    didSet { if persists { ShellDefaults.set(leftPanelFloatingEnabled, defaults, DefaultsKey.leftPanelFloatingEnabled) } }
   }
 
   /// Small-window mode (window narrower than `smallWindowWidthThreshold`): hides the sidebar and forces
@@ -106,7 +121,7 @@ public final class LayoutState {
   public var isSmallWindow: Bool {
     didSet {
       guard oldValue != isSmallWindow else { return }
-      ShellDefaults.set(isSmallWindow, defaults, DefaultsKey.isSmallWindow)
+      if persists { ShellDefaults.set(isSmallWindow, defaults, DefaultsKey.isSmallWindow) }
 
       if isSmallWindow {
         showLeftPanelCached = showLeftPanel && !leftPanelFloatingEnabled
@@ -210,11 +225,11 @@ public final class LayoutState {
     }
 
     let shown = width >= Self.minLeftPanelWidth
-    ShellDefaults.set(shown, defaults, DefaultsKey.showLeftPanel)
+    if persists { ShellDefaults.set(shown, defaults, DefaultsKey.showLeftPanel) }
     if shown {
       // The clamped value: a drag released past 350 must not save e.g. 450 and later restore or keep open a sidebar
       // wider than the maximum.
-      ShellDefaults.set(Double(width), defaults, DefaultsKey.leftPanelWidth)
+      if persists { ShellDefaults.set(Double(width), defaults, DefaultsKey.leftPanelWidth) }
       savedLeftPanelWidth = width
     }
 

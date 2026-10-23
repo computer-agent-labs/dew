@@ -39,7 +39,17 @@ final class CommandHoldMonitor {
     }
   }
 
-  private func endHolds() {
+  /// The window closed: its monitors go.
+  func uninstall() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+    monitor = nil
+    resignObserver = nil
+    endHolds()
+  }
+
+  /// Badges and holds end (the app or this window stopped being the active one).
+  func endHolds() {
     holdTask?.cancel()
     holdTask = nil
     holdGeneration += 1
@@ -48,6 +58,8 @@ final class CommandHoldMonitor {
   }
 
   private func handle(_ event: NSEvent) {
+    // More windows: the active one shows the badges (the applet badges are the command system's, shared).
+    guard app.isActiveWindow else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     if app.sidebar.showWorkspaceNumbers && flags != .command { app.sidebar.showWorkspaceNumbers = false }
     if flags != .option { appletBadges = [] }

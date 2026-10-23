@@ -40,7 +40,9 @@ struct TabRowView: View {
   private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && app.splitScreenShowsSideTab) }
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
   /// and clicking it goes back to it.
-  private var appletOpen: Bool { app.library.activeApplet != nil && workspace === app.currentWorkspace }
+  private var appletOpen: Bool { app.activeApplet != nil && workspace === app.currentWorkspace }
+  /// The page is the active one in this window's list (its own open applet: more windows).
+  private var isActiveRow: Bool { tab.isActiveInTabList(appletOpen: appletOpen) }
   /// The list hands the hover to the row under the real pointer (`TabListController.reconcileHover`): a row holds no
   /// hover of its own, so it can't stay hovered after the pointer, or the page it showed, has gone.
   private var hovered: Bool { tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
@@ -68,8 +70,8 @@ struct TabRowView: View {
 
   /// The pill's fill and emboss (`TabRowPill`): the selected page is embossed like an applet tile (2026-10-02).
   private var pill: TabRowPill {
-    TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, sideShown: app.splitScreenShowsSideTab, hovered: hovered,
-               isDragPlaceholder: isDragPlaceholder)
+    TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, appletOpen: app.activeApplet != nil,
+               sideShown: app.splitScreenShowsSideTab, hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 
   private var showCaretIcon: Bool {
@@ -81,7 +83,7 @@ struct TabRowView: View {
 
   private var showGoBackToLockedURL: Bool { hovered && tab.canGoBackToLockedURL }
   private var showRenameNudge: Bool {
-    hovered && longHoverTitle && tab.isActiveInTabList && !tab.locked && !isRenaming && tab.overriddenTitle == nil
+    hovered && longHoverTitle && isActiveRow && !tab.locked && !isRenaming && tab.overriddenTitle == nil
   }
 
   // MARK: Body
@@ -90,7 +92,7 @@ struct TabRowView: View {
     ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
-          SubTabIndicator(highlighted: tab.isActiveInTabList || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
+          SubTabIndicator(highlighted: isActiveRow || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
                           color: tabColor(opaqueAccent: true))
             .frame(width: leftIconWidth)
             .padding(.leading, tabPadding)
@@ -101,7 +103,7 @@ struct TabRowView: View {
         .buttonStyle(BouncyButtonStyle.tab)
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
-        .dewPointerStyle(tab.isActiveInTabList ? nil : .link)
+        .dewPointerStyle(isActiveRow ? nil : .link)
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -293,7 +295,7 @@ struct TabRowView: View {
           .e2eFrame("tabRow.options.\(tab.id.uuidString)")
         }
         if (isLongHovered && hovered) || tab.locked {
-          let opacity: Double = tab.isActiveInTabList || hovered ? 1 : 0.2
+          let opacity: Double = isActiveRow || hovered ? 1 : 0.2
           LockToggle(tab: tab)
             .e2eFrame("tabRow.lock.\(tab.id.uuidString)")
             .zIndex(3)

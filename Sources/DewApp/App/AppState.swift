@@ -3,65 +3,114 @@ import Observation
 import DewCore
 import SwiftUI
 
-/// The app's dependency container and top-level UI state (no singletons: built once by `AppDelegate` with
-/// the engine it is given and passed down through the SwiftUI environment).
+/// One browser window's state (one session can have several windows): which workspace it shows, its layout,
+/// panels, sidebar, modals and toasts. The services and the model are the app's (`AppServices`), read through
+/// properties of the same names, so every window works on the same workspaces and pages. Built by `BrowserWindows` with
+/// the window and handed down to its views; commands and model side effects act on the active window's
+/// (`BrowserWindows.active`).
 @MainActor
 @Observable
 final class AppState {
-  // Services
-  @ObservationIgnored let engine: any BrowserEngine
-  @ObservationIgnored let database: AppDatabase
-  @ObservationIgnored let session: SessionStore
-  @ObservationIgnored let history: HistoryStore
-  @ObservationIgnored let scheduler: ClockScheduler
-  @ObservationIgnored let defaults: UserDefaults
-  let library: BrowserLibrary
-  let preferences: Preferences
+  @ObservationIgnored let services: AppServices
+
+  // Services (the app's, shared by every window)
+  var engine: any BrowserEngine { services.engine }
+  var database: AppDatabase { services.database }
+  var session: SessionStore { services.session }
+  var history: HistoryStore { services.history }
+  var scheduler: ClockScheduler { services.scheduler }
+  var defaults: UserDefaults { services.defaults }
+  var library: BrowserLibrary { services.library }
+  var preferences: Preferences { services.preferences }
   /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
-  let enginePreferences: EnginePreferences
+  var enginePreferences: EnginePreferences { services.enginePreferences }
   /// Which pages drop the notifications they create ("Notifications — From webpages").
-  @ObservationIgnored let notificationMuting = WebNotificationMuting()
-  let actions: BrowserActions
-  @ObservationIgnored let runtime: TabRuntime
+  var notificationMuting: WebNotificationMuting { services.notificationMuting }
+  var actions: BrowserActions { services.actions }
+  var runtime: TabRuntime { services.runtime }
+  var undoStack: UndoStack { services.undoStack }
+  var downloads: DownloadsModel { services.downloads }
+  var keyHandlerBox: KeyHandlerBox { services.keyHandlerBox }
+  /// In-memory history for the command bar (loaded at `AppServices.start()`, updated per visit).
+  var historyIndex: HistoryIndex { services.historyIndex }
+  /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`).
+  var commandSystem: CommandSystem? {
+    get { services.commandSystem }
+    set { services.commandSystem = newValue }
+  }
+  /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
+  var extensions: ExtensionsSystem? {
+    get { services.extensions }
+    set { services.extensions = newValue }
+  }
+  /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
+  var passwords: PasswordsSystem? {
+    get { services.passwords }
+    set { services.passwords = newValue }
+  }
+  /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
+  var backend: DewBackend? {
+    get { services.backend }
+    set { services.backend = newValue }
+  }
+  /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
+  var updater: AppUpdater? {
+    get { services.updater }
+    set { services.updater = newValue }
+  }
+  /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
+  var readyUpdateVersion: String? {
+    get { services.readyUpdateVersion }
+    set { services.readyUpdateVersion = newValue }
+  }
+  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
+  var onboarding: OnboardingSystem? {
+    get { services.onboarding }
+    set { services.onboarding = newValue }
+  }
+  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
+  /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
+  var enforcesAccountGate: Bool {
+    get { services.enforcesAccountGate }
+    set { services.enforcesAccountGate = newValue }
+  }
+  var requiresSignIn: Bool { services.requiresSignIn }
+  /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
+  var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
+    get { services.openCommandBar }
+    set { services.openCommandBar = newValue }
+  }
+
+  // This window's
   let palette: Palette
   let layout: LayoutState
   let focus: AppFocusState
   let rightPanel: RightPanelState
   let toasts: ToastCenter
-  let undoStack: UndoStack
   let modals: ModalPresenter
-  let downloads: DownloadsModel
   let sidebar: SidebarUIState
   @ObservationIgnored private(set) var effects: AppEffects!
   @ObservationIgnored private(set) var dragController: DragController!
   @ObservationIgnored private(set) var edgeReveal: EdgeRevealController!
   @ObservationIgnored private(set) var commandHold: CommandHoldMonitor!
-  @ObservationIgnored let keyHandlerBox = KeyHandlerBox()
-  /// In-memory history for the command bar (loaded at `start()`, updated per visit).
-  @ObservationIgnored let historyIndex = HistoryIndex()
-  /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`).
-  @ObservationIgnored var commandSystem: CommandSystem?
-  /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
-  @ObservationIgnored var extensions: ExtensionsSystem?
-  /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
-  @ObservationIgnored var passwords: PasswordsSystem?
-  /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
-  @ObservationIgnored var backend: DewBackend?
-  /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
-  @ObservationIgnored var updater: AppUpdater?
-  /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
-  var readyUpdateVersion: String?
-  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
-  var onboarding: OnboardingSystem?
-  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
-  /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
-  var enforcesAccountGate = !AppDelegate.isAutomatedRun
-  var requiresSignIn: Bool { enforcesAccountGate && backend?.account.isSignedIn != true }
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
   @ObservationIgnored private var lastWorkspaceID: UUID?
   @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
+
+  /// The workspace this window shows. The active window's is the library's current workspace (`BrowserWindows` keeps
+  /// them the same), the one commands and model actions work on; another window keeps its own until it's active again.
+  var shownWorkspace: Workspace?
+  /// The applet this window shows in its main pane (the active window's is the library's `activeApplet`).
+  var activeApplet: BrowserTab?
+  /// The browser window the user works in now (the last one made key): commands, the command bar, extension popups
+  /// and model side effects are its.
+  var isActiveWindow = false
+  /// The window closed (`BrowserWindows.windowWillClose`): it shows nothing any more.
+  @ObservationIgnored private(set) var isClosed = false
+  /// The window (set by `MainWindowController`).
+  @ObservationIgnored weak var window: NSWindow?
 
   // Window state
   var isFullScreen = false
@@ -86,49 +135,26 @@ final class AppState {
   /// in an extension popup.
   @ObservationIgnored private var focusPassTabID: UUID?
 
-  /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
-  @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
-
-  init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard) throws {
-    self.engine = engine
-    self.defaults = defaults
-    let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
-    database = try AppDatabase.open(at: dbURL)
-    let library = try SessionStore.loadLibrary(from: database)
-    self.library = library
-    session = SessionStore(database: database, library: library)
-    history = HistoryStore(database: database)
-    scheduler = ClockScheduler()
-    preferences = Preferences(defaults: defaults)
-    AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
-    enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
-    actions = BrowserActions(library: library, preferences: preferences)
-    runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
+  /// - Parameters:
+  ///   - workspace: what the window shows; `activeApplet` the applet open in it.
+  init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil) {
+    self.services = services
+    let preferences = services.preferences
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
-    layout = LayoutState(defaults: defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
-    focus = AppFocusState(layout: layout, scheduler: scheduler)
-    rightPanel = RightPanelState(defaults: defaults, scheduler: scheduler)
-    toasts = ToastCenter(scheduler: scheduler)
-    undoStack = UndoStack()
+    layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
+    focus = AppFocusState(layout: layout, scheduler: services.scheduler)
+    rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    toasts = ToastCenter(scheduler: services.scheduler)
     modals = ModalPresenter()
-    downloads = DownloadsModel()
     sidebar = SidebarUIState()
+    shownWorkspace = workspace
+    self.activeApplet = activeApplet
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
     commandHold = CommandHoldMonitor(app: self)
-    actions.effects = effects
-    runtime.host = effects
-    runtime.onVisitRecorded = { [weak self] result, tabID in self?.historyIndex.noteVisit(result, tabID: tabID) }
-    // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
-    FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
-    runtime.onFavicon = { [weak runtime = self.runtime] tab, url, image in
-      guard runtime?.isPrivate(tab) == false else { return }   // its row uses `liveState.faviconImage`; nothing kept
-      FaviconLoader.shared.store(image, for: url)
-    }
-    engine.setUserScripts(PageScripts.all)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -137,23 +163,31 @@ final class AppState {
     }
   }
 
-  /// First launch: seed a workspace; then restore the active pages and start autosave.
+  /// This window's sidebar and right panel are what's saved for the next launch (the active window's: `BrowserWindows`).
+  var persistsLayout: Bool {
+    get { layout.persists }
+    set {
+      layout.persists = newValue
+      rightPanel.persists = newValue
+    }
+  }
+
+  /// The active window's state (this one with a single window): where commands and app-wide side effects go.
+  var activeApp: AppState { services.windows.active ?? self }
+
+  /// Every open window's state (this one alone with a single window).
+  var allWindows: [AppState] { services.windows.open }
+
+  /// Another open window shows `workspace`: its tile says so, and picking it brings that window forward.
+  func isShownInAnotherWindow(_ workspace: Workspace) -> Bool {
+    // Every window opened, closed or made active changes the library's list: the tiles follow it.
+    guard !library.otherWindowsWorkspaces.isEmpty else { return false }
+    return allWindows.contains { $0 !== self && !$0.isClosed && $0.currentWorkspace === workspace }
+  }
+
+  /// The window shows its pages (called once it is built).
   func start() {
-    // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
-    enginePreferences.applyAll()
-    let ws = actions.ensureWorkspaceExists()
-    actions.ensureSharedWithMe()
-    if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
-      session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
-    }
-    session.startAutosave()
     refreshDisplayedTabs(immediately: true)
-    startSuspensionTimer()
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      await self.historyIndex.load(from: self.history)
-      self.commandSystem?.prewarmLazySearch()
-    }
   }
 
   func shutdown() {
@@ -161,7 +195,27 @@ final class AppState {
     session.flushSynchronously()
   }
 
-  var currentWorkspace: Workspace? { library.currentWorkspace }
+  /// The window closed: it shows nothing any more (its state lives on while a mini-window it opened is rehomed, and the
+  /// first window's for the app's lifetime: `AppDelegate`).
+  func windowDidClose() {
+    isClosed = true
+    isActiveWindow = false
+    displayDebounce?.cancel()
+    focusTask?.cancel()
+    displayedPrimaryTab = nil
+    displayedSecondaryTab = nil
+    commandHold.uninstall()
+    edgeReveal.uninstall()
+  }
+
+  /// The Window menu, the Dock and Mission Control name the window after its workspace (more windows tell apart).
+  func updateWindowTitle() {
+    let title = currentWorkspace?.displayTitle ?? "Dew"
+    if let window, window.title != title { window.title = title }
+  }
+
+  /// The workspace this window shows (the library's current workspace in the active window).
+  var currentWorkspace: Workspace? { shownWorkspace }
 
   /// Page shown in the focused pane (top bar title, shortcuts).
   var focusedTab: BrowserTab? {
@@ -172,7 +226,7 @@ final class AppState {
 
   /// The page of the main pane: the open applet, else the current workspace's main page.
   var mainPaneTab: BrowserTab? {
-    if let applet = library.activeApplet, applet.appletScope != nil, applet.appletScope == currentWorkspace?.appletScope { return applet }
+    if let applet = activeApplet, applet.appletScope != nil, applet.appletScope == currentWorkspace?.appletScope { return applet }
     return currentWorkspace?.primaryTab
   }
 
@@ -190,6 +244,10 @@ final class AppState {
     displayDebounce?.cancel()
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
+      guard !self.isClosed else {
+        self.services.windows.syncVisibility()
+        return
+      }
       let ws = self.currentWorkspace
       // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
@@ -209,31 +267,24 @@ final class AppState {
   }
 
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
-  /// switching (e.g. one opening an extension's popup) must not be undone by a late "active tab changed".
+  /// switching (e.g. one opening an extension's popup) must not be undone by a late "active tab changed". The active
+  /// window's only: the extensions are about its page.
   func noteActiveTabChange() {
-    guard focusedTab?.id != lastActiveTabID else { return }
+    guard isActiveWindow, focusedTab?.id != lastActiveTabID else { return }
     lastActiveTabID = focusedTab?.id
     extensions?.activeTabDidChange()
   }
 
   func syncEngineVisibility() {
-    guard !requiresSignIn, onboarding == nil else {
-      runtime.setVisibleTabs([])
+    // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
+    services.windows.syncVisibility()
+    guard !requiresSignIn, onboarding == nil, !isClosed else {
       focusTask?.cancel()
       return
     }
-    var visible: [BrowserTab] = []
-    if let fullscreen = htmlFullscreenTab {
-      visible.append(fullscreen)
-    } else {
-      if let p = displayedPrimaryTab, p.liveState.miniWindowID == nil { visible.append(p) }
-      if let s = displayedSecondaryTab, s.liveState.miniWindowID == nil { visible.append(s) }
-    }
-    visible += effects.miniWindowTabs
-    for tab in visible { runtime.ensureBrowser(for: tab) }
-    runtime.setVisibleTabs(visible)
-    if let focused = focusedTab, runtime.browser(for: focused) != nil { runtime.activate(focused) }
-    if currentWorkspace?.id != lastWorkspaceID {
+    // The active window's focused page is the active tab (Chrome's, for extensions); others only show theirs.
+    if isActiveWindow, let focused = focusedTab, runtime.browser(for: focused) != nil { runtime.activate(focused) }
+    if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
       let first = lastWorkspaceID == nil
       lastWorkspaceID = currentWorkspace?.id
       if !first { extensions?.workspaceDidChange() }
@@ -243,13 +294,30 @@ final class AppState {
     focusDisplayedPage()
   }
 
+  /// The pages this window has on screen: its HTML fullscreen page, else its panes' (not those popped out).
+  var windowVisibleTabs: [BrowserTab] {
+    guard !isClosed else { return [] }
+    if let fullscreen = htmlFullscreenTab { return [fullscreen] }
+    // Not a page of a workspace that just went away (archived elsewhere, a cloud session): `BrowserWindows` gives the
+    // window another one at once.
+    return [displayedPrimaryTab, displayedSecondaryTab].compactMap { $0 }.filter { tab in
+      tab.liveState.miniWindowID == nil && (tab.workspace.map { library.workspaces.contains($0) } ?? true)
+    }
+  }
+
+  /// This window became the active one (`BrowserWindows.activate`): its workspace is where the extensions act now.
+  func didBecomeActiveWindow() {
+    lastWorkspaceID = currentWorkspace?.id
+    lastActiveTabID = focusedTab?.id
+  }
+
   /// A command modal closed: give the page its keyboard focus back.
   func refocusDisplayedPage() { focusDisplayedPage() }
 
   /// Any modal (UI-track prompt/popup or command-bar modal) is up in the main window.
   var isAnyModalShowing: Bool {
     if modals.current != nil { return true }
-    guard let commandModals = commandSystem?.env.modals else { return false }
+    guard isActiveWindow, let commandModals = commandSystem?.env.modals else { return false }
     return commandModals.modal != nil && !commandModals.showingInMiniWindow
   }
 
@@ -266,7 +334,7 @@ final class AppState {
     focusTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
       guard let self, !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
-            let window = NSApp.mainWindow, window.isKeyWindow else { return }
+            let window = self.window, window.isKeyWindow else { return }
       if window.firstResponder is NSTextView { return }
       let switched = self.focusPassTabID != tab.id
       self.focusPassTabID = tab.id
@@ -317,7 +385,7 @@ final class AppState {
   func preferenceDidChange(_ key: AppPreference) {
     switch key {
     case .enableAutoHideTopbar:
-      layout.autoHideTopBar = preferences.enableAutoHideTopBar
+      for app in allWindows { app.layout.autoHideTopBar = preferences.enableAutoHideTopBar }
     case .allowThirdPartyCookies:
       enginePreferences.applyThirdPartyCookies()
     case .orderedLockedTabList:
@@ -335,15 +403,17 @@ final class AppState {
 
   /// Tells the open pages whether to drop the notifications they create (only the ones whose state changes).
   func updateNotificationMuting() {
-    let current = library.currentWorkspace
+    // With more windows, every window's workspace counts as current.
+    let shown = allWindows.compactMap(\.currentWorkspace) + [library.currentWorkspace].compactMap { $0 }
     let pages = library.workspacesArray.flatMap { workspace in
       workspace.tabs.filter { $0.liveState.hasBrowser }.map {
-        WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: workspace === current)
+        WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: shown.contains { $0 === workspace })
       }
-    } + library.allApplets.filter { $0.liveState.hasBrowser }.map {
+    } + library.allApplets.filter { $0.liveState.hasBrowser }.map { applet in
       // The shared applets belong to every workspace on the shared profile (never muted as "another workspace's"); a
       // workspace's own applets belong to it.
-      WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: $0.appletScope == .shared || $0.appletScope == current?.appletScope)
+      WebNotificationMuting.Page(tabID: applet.id,
+                                 inCurrentWorkspace: applet.appletScope == .shared || shown.contains { $0.appletScope == applet.appletScope })
     }
     for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
       guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
@@ -354,24 +424,16 @@ final class AppState {
   /// A page's notification was dropped: with "Current workspace only" its workspace gets the badge.
   func notificationBlocked(tabID: UUID) {
     guard preferences.notificationSetting == .currentWorkspace, let workspace = library.tab(withID: tabID)?.workspace,
-          workspace !== library.currentWorkspace else { return }
+          workspace !== library.currentWorkspace, !library.isShownInOtherWindow(workspace) else { return }
     workspace.showBadge = true
-  }
-
-  private func startSuspensionTimer() {
-    Task { @MainActor [weak self] in
-      while true {
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        self?.runtime.runSuspensionPass()
-      }
-    }
   }
 
   // MARK: Undo (⌘Z / z)
 
   func undo() {
     if let title = undoStack.undo() {
-      toasts.dismiss(id: "undo.\(title)")
+      // Its toast may show in another window (it was made there).
+      for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
     }
   }
 

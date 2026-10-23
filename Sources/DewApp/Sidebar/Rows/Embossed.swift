@@ -85,6 +85,82 @@ extension View {
   }
 }
 
+/// A button pressed in, on a workspace tile another window shows. Lit from the top left, as the emboss's shadow falls:
+/// a soft shadow inside the edge from low on the bottom-left corner's curve, up the left side, along the top and round
+/// the top-right corner to the middle of the right side, deepest under the top; from there a soft light round the
+/// bottom-right corner and along the bottom, fading out on the bottom-left corner where the shadow starts. The inside
+/// is left as it is. No dashes round it.
+struct PressedInGlass: View {
+  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    GeometryReader { g in
+      let axis = PressedInLight(size: g.size, cornerRadius: cornerRadius)
+      ZStack {
+        // Thicker under the top edge than along the sides; the light thicker along the bottom.
+        shape.stroke(axis.gradient(axis.shadowStops(peak: dark ? 0.5 : 0.14)), lineWidth: 5)
+          .blur(radius: 2)
+          .offset(y: 0.75)
+        shape.stroke(axis.gradient(axis.lightStops(peak: dark ? 0.16 : 0.9)), lineWidth: 4)
+          .blur(radius: 1.5)
+          .offset(y: -0.5)
+      }
+      .mask(shape)
+    }
+  }
+}
+
+/// Where `PressedInGlass`'s shadow ends and its light starts, and the shading across the tile. The two meet on a line from
+/// the bottom-left corner's curve, 63° round from the left side, to the middle of the right side (the reference).
+/// One linear gradient at right angles to that line, from the tile's farthest point on the shadow's side (the top-left
+/// corner) to its farthest on the light's (the bottom-right one), shades the rim: the shadow's colour fading to nothing
+/// on the line, the light's growing from it, so each fades out just where the other starts. A linear gradient rather than
+/// an angular mask, which rendered differently on screen than off it (`EmbossedEdges`).
+struct PressedInLight {
+  let start: UnitPoint
+  let end: UnitPoint
+  /// Where the line falls between `start` and `end`.
+  let line: CGFloat
+
+  init(size: CGSize, cornerRadius: CGFloat) {
+    let w = max(size.width, 1), h = max(size.height, 1)
+    let r = min(cornerRadius, w / 2, h / 2)
+    let turn = Angle.degrees(63).radians
+    let a = CGPoint(x: r - r * cos(turn), y: h - r + r * sin(turn))
+    let b = CGPoint(x: w, y: h / 2)
+    let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    // At right angles to the line, toward the light's side (down and right).
+    let length = max(hypot(b.x - a.x, b.y - a.y), 0.001)
+    let n = CGVector(dx: (a.y - b.y) / length, dy: (b.x - a.x) / length)
+    let reach = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: 0, y: h), CGPoint(x: w, y: h)]
+      .map { ($0.x - mid.x) * n.dx + ($0.y - mid.y) * n.dy }
+    let near = reach.min() ?? -1, far = reach.max() ?? 1
+    start = UnitPoint(x: (mid.x + near * n.dx) / w, y: (mid.y + near * n.dy) / h)
+    end = UnitPoint(x: (mid.x + far * n.dx) / w, y: (mid.y + far * n.dy) / h)
+    line = -near / max(far - near, 0.001)
+  }
+
+  func gradient(_ stops: [Gradient.Stop]) -> LinearGradient {
+    LinearGradient(stops: stops, startPoint: start, endPoint: end)
+  }
+
+  /// Black: full over the top-left, still 80 % three quarters of the way to the line (the top-right corner's curve), none
+  /// on it.
+  func shadowStops(peak: Double) -> [Gradient.Stop] {
+    [.init(color: .black.opacity(peak), location: 0), .init(color: .black.opacity(peak * 0.8), location: line * 0.75),
+     .init(color: .black.opacity(0), location: line), .init(color: .black.opacity(0), location: 1)]
+  }
+
+  /// White: none on the line, three quarters of it a quarter of the way to the bottom-right corner, full there.
+  func lightStops(peak: Double) -> [Gradient.Stop] {
+    [.init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(0), location: line),
+     .init(color: .white.opacity(peak * 0.75), location: line + (1 - line) * 0.25), .init(color: .white.opacity(peak), location: 1)]
+  }
+}
+
 /// The inner light line (start at the bottom-right corner, stop at the top-left one): from the middle of the
 /// bottom-right corner's curve, up the right side, around the top-right corner, along the top, to the middle of the
 /// top-left corner's curve; `cornerOnly`: just the top-right corner's curve (the slight thickening).

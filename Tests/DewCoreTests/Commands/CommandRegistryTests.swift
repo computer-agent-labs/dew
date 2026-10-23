@@ -263,6 +263,20 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 3)
   }
 
+  /// More windows on one session (2026-10-23): ⌥⌘N / ⇧⌘W, rows in the command bar; ⌘N stays New Workspace.
+  func testNewAndCloseWindowRunOnTheContext() {
+    env.run(.newWindow, keyboardShortcut: true)
+    env.run(.closeWindow)
+    XCTAssertEqual(context.log.suffix(2), ["openNewWindow", "closeWindow"])
+    let rows = env.paletteCommands()
+    XCTAssertEqual(rows.first { $0.id == .newWindow }?.row.title, "New window")
+    XCTAssertEqual(rows.first { $0.id == .newWindow }?.shortcutStrings, ["command", "option", "n"])
+    XCTAssertEqual(rows.first { $0.id == .closeWindow }?.row.title, "Close window")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", [.command, .option])])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .closeWindow), [Shortcut("w", [.command, .shift])])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .createWorkspace).first, Shortcut("w"))
+  }
+
   // MARK: Menus
 
   func testMenuBarReflectsRemaps() {
@@ -271,6 +285,8 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("j", .command)], for: .lazySearchCommands)
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("j", .command))
     let file = env.menuBarModel().menus.first { $0.title == "File" }!
-    XCTAssertEqual(file.items.map(\.title), ["Print"], "no New/Save/Close items: ⌘W can't close the window")
+    XCTAssertEqual(file.items.map(\.title), ["New Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
+    XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
+    XCTAssertEqual(file.items[1].shortcut, Shortcut("w", [.command, .shift]))
   }
 }

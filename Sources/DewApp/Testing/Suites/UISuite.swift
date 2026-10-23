@@ -567,6 +567,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarFooterTests(s)
       // MARK: Applets (pinned pages above every shared-profile workspace's pages)
       addAppletsTests(s)
+      // MARK: More windows on one session (UIWindowsTests.swift)
+      addWindowsTests(s)
     }
   }
 
@@ -628,6 +630,8 @@ final class UISuites: E2ESuiteProvider {
                                  "currentWorkspace": d.e2eCurrentWorkspaceID() ?? "", "workspaceA": wsA])
         ctx.log("recorded \(live.count) workspaces, \(live.reduce(0) { $0 + $1.tabs.count }) tabs; the runner quits via applicationWillTerminate")
       }
+      // A second window open at quit (UIWindowsTests.swift); before the burst, which records the tree last.
+      addWindowsPersistWriteTest(s)
       s.test("shell: quit right after a large change (write-behind still in flight)", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, _) = try await ctx.shell()
         let ws = await d.e2eCreateWorkspace(title: "Persist Burst")
@@ -721,6 +725,8 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(r["localStorage"].string, token, "localStorage persisted")
         ctx.expectEqual(r["cookie"].string, token, "cookie persisted")
       }
+      // Last: it closes the restored second window.
+      addWindowsPersistVerifyTest(s)
     }
   }
 }

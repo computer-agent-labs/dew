@@ -209,6 +209,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(ids.isSubset(of: DefaultShortcuts.miniWindowCommands))
     XCTAssertTrue(ids.contains(.doneMainPage))
     XCTAssertTrue(ids.isSuperset(of: [.doneActivePage, .goBackInActive, .goForwardInActive]), "⌘W, ⌘[ and ⌘] act on the mini-window's page")
+    XCTAssertTrue(ids.contains(.newWindow), "⌥⌘N opens a browser window from a mini-window too")
     XCTAssertFalse(ids.contains(.lazySearch))
   }
 

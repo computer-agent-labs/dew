@@ -81,21 +81,29 @@ public final class BrowserActions {
   private func switchWorkspace(to workspace: Workspace) {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
-    library.activeApplet = nil
+    // Shown in another window: that window comes forward with it (`BrowserLibrary.windowStateDidChange`), and the one
+    // the switch came from keeps its workspace and applet as they are.
+    let leavesPrevious = !library.isShownInOtherWindow(workspace)
+    if leavesPrevious { library.activeApplet = nil }
     library.currentWorkspace = workspace
     voluntaryChange = true
     workspace.liveState.lastAccessed = Date()
     workspace.primaryTab?.lastAccessed = Date()
-    if let previous {
-      let freshPages = previous.tabs.filter(\.isFreshNewPage)
-      for page in freshPages { removeTab(page, userInitiated: false, canUndo: false, showLockWarning: false) }
-      checkToClosePrivateWorkspace(previous)
-    }
+    if leavesPrevious, let previous { windowDidLeave(previous) }
     fx.didSwitchWorkspace(from: previous, to: workspace)
     if let active = workspace.activeTab { fx.didActivate(active) }
   }
 
-  /// Closes an emptied incognito workspace that closes when empty, silently if it never held a real page.
+  /// A window stopped showing `workspace` (switched away, or closed): its fresh New Pages go, and an emptied incognito
+  /// workspace closes.
+  public func windowDidLeave(_ workspace: Workspace) {
+    let freshPages = workspace.tabs.filter(\.isFreshNewPage)
+    for page in freshPages { removeTab(page, userInitiated: false, canUndo: false, showLockWarning: false) }
+    checkToClosePrivateWorkspace(workspace)
+  }
+
+  /// Closes an emptied incognito workspace that closes when empty (closing its last page ends it),
+  /// silently if it never held a real page.
   func checkToClosePrivateWorkspace(_ workspace: Workspace) {
     guard workspace.closesWhenEmpty, workspace.isPrivate, workspace.tabs.isEmpty, library.workspaces.contains(workspace) else { return }
     deleteWorkspace(workspace, undoable: everNavigated.contains(workspace.id), userInitiated: false)
@@ -111,6 +119,8 @@ public final class BrowserActions {
   public func goToTab(_ tab: BrowserTab, userInitiated: Bool = true) {
     if tab.isApplet { goToApplet(tab); return }
     guard let workspace = tab.workspace else { return }
+    // Shown in another window: it comes forward first, so the page (and a split screen it opens) shows there.
+    if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
     if !tab.displayInSideView, library.activeApplet != nil, workspace === library.currentWorkspace {
       endAppletForMainPage(in: workspace)
       if tab.isPrimary {
@@ -281,6 +291,7 @@ public final class BrowserActions {
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
 
     if switchToTab {
+      if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
       if !displayInSideView {
         endAppletForMainPage(in: workspace)
         setPrimary(newTab, in: workspace)
@@ -299,6 +310,7 @@ public final class BrowserActions {
   @discardableResult
   public func newPage(inSide: Bool = false, in workspace: Workspace? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
+    if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
     let existing = (inSide ? workspace.secondaryTabs : workspace.primaryTabs).first(where: \.isFreshNewPage)
     let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, createLastTab: true)
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
@@ -743,18 +755,21 @@ public final class BrowserActions {
 
   public func goToWorkspace(_ workspace: Workspace, userInitiated: Bool = true) {
     guard workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
+    // Shown in another window: that window comes forward as it is, its right panel too.
+    let inOtherWindow = library.isShownInOtherWindow(workspace)
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
     if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
       setPrimary(first, in: workspace)
     }
     workspace.showBadge = false
-    if workspace.secondaryTab == nil { fx.setSplitScreen(open: false) }
+    if workspace.secondaryTab == nil, !inOtherWindow { fx.setSplitScreen(open: false) }
   }
 
+  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped.
   public func goToNextWorkspace() {
     guard let source = library.currentWorkspace else { return }
-    let visible = library.visibleWorkspaces
+    let visible = library.visibleWorkspacesInThisWindow
     guard !visible.isEmpty else { return }
     let newIndex = visible.firstIndex(of: source).map { ($0 + 1) % visible.count } ?? 0
     goToWorkspace(visible[newIndex])
@@ -762,7 +777,7 @@ public final class BrowserActions {
 
   public func goToPreviousWorkspace() {
     guard let source = library.currentWorkspace else { return }
-    let visible = library.visibleWorkspaces
+    let visible = library.visibleWorkspacesInThisWindow
     guard !visible.isEmpty, let oldIndex = visible.firstIndex(of: source) else { return }
     goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count])
   }
@@ -776,7 +791,7 @@ public final class BrowserActions {
 
   public func goToLastAccessedWorkspace() {
     guard let current = library.currentWorkspace else { return }
-    if let last = library.visibleWorkspaces.filter({ $0 !== current && $0.liveState.lastAccessed != nil })
+    if let last = library.visibleWorkspacesInThisWindow.filter({ $0 !== current && $0.liveState.lastAccessed != nil })
       .max(by: { $0.liveState.lastAccessed! < $1.liveState.lastAccessed! }) {
       goToWorkspace(last, userInitiated: false)
     } else {
@@ -942,7 +957,8 @@ public final class BrowserActions {
     for tab in tabs { fx.unload(tab) }
     WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
-    if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) { switchWorkspace(to: fallback) }
+    if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
+       !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.archive(ws, in: library)
     unloadUnshownApplets()
     fx.registerUndo(title: "Workspace archived", stack: false, undo: { [weak self] in
@@ -967,9 +983,12 @@ public final class BrowserActions {
     for tab in ws.tabs { fx.unload(tab) }
     WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
-    if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) { switchWorkspace(to: fallback) }
+    if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
+       !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.remove(ws, from: library)
-    if library.currentWorkspace === ws { library.currentWorkspace = library.workspaces.first }
+    if library.currentWorkspace === ws {
+      library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
+    }
     forgetClosedPages(of: ws)
     unloadUnshownApplets()
     guard undoable, let originalIndex else { return }
@@ -1035,7 +1054,9 @@ public final class BrowserActions {
   @discardableResult
   public func ensureWorkspaceExists() -> Workspace {
     if let current = library.currentWorkspace, library.workspaces.contains(current) { return current }
-    if let first = library.regularVisibleWorkspaces.first ?? library.workspaces.first(where: { !$0.isSpecial }) {
+    let inThisWindow = library.workspaces.filter { !library.isShownInOtherWindow($0) }
+    // The person's last workspace gone: Quick; only a first launch makes Home.
+    if let first = inThisWindow.first(where: { !$0.isSpecial }) ?? inThisWindow.first(where: \.isQuick) {
       switchWorkspace(to: first)
       return first
     }

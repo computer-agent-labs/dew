@@ -68,6 +68,7 @@ struct ExtensionIconButton: View {
   var interactive = true
   /// Shown only while its popup is open (not pinned).
   var isTemporary = false
+  @Environment(AppState.self) private var app
 
   var body: some View {
     let isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
@@ -78,7 +79,9 @@ struct ExtensionIconButton: View {
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: 29)
     .help(info.name)
-    .modifier(IconFrameReporter(system: system, id: info.id, enabled: interactive && workspaceID != nil && workspaceID == system.currentWorkspaceID))
+    // The active window's icons only (more windows: the popup hangs from the window it opened in).
+    .modifier(IconFrameReporter(system: system, id: info.id,
+                                enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))
     if interactive {
       button.e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {
         Button {} label: {

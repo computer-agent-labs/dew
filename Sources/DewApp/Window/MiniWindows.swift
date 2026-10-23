@@ -23,11 +23,11 @@ final class MiniWindowRegistry {
     // (BrowserHostView only takes a popped-out page when it is the mini-window's).
     let id = UUID()
     tab.liveState.miniWindowID = id
-    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external) { [weak self, weak app] in
+    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external) { [weak self] app in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
-      app?.refreshDisplayedTabs(immediately: true)
+      app.refreshDisplayedTabs(immediately: true)
     }
     controllers[tab.id] = controller
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
@@ -67,6 +67,11 @@ final class MiniWindowRegistry {
   /// A popup's browser closed (window.close()).
   func dismissPopup(_ popup: any BrowserHandle) {
     for controller in controllers.values { controller.modals.dismissPopup(popup) }
+  }
+
+  /// The browser window `old` closed: the mini-windows opened from it belong to `new` now (their page returns there).
+  func rehome(from old: AppState, to new: AppState) {
+    for controller in controllers.values where controller.app === old { controller.rehome(to: new) }
   }
 }
 
@@ -118,10 +123,12 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// Where the page's unanswered questions go when the window closes (`MiniWindowRegistry.close(tabID:handingPromptsTo:)`).
   var promptsHandOff: ModalPresenter?
   let state: MiniWindowState
-  private let onClose: () -> Void
-  private unowned let app: AppState
+  private let onClose: (AppState) -> Void
+  /// The browser window's state it was opened from (another one's once that window closed: `rehome`). Held: a closed
+  /// window's state lives on while its mini-windows do.
+  private(set) var app: AppState
 
-  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, onClose: @escaping () -> Void) {
+  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, onClose: @escaping (AppState) -> Void) {
     self.id = id
     self.tab = tab
     self.app = app
@@ -142,8 +149,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     window.tabbingMode = .disallowed
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(kind)?.isHidden = true }
     // Unwrap first: `…?.handleWindowKeyEvent(event) ?? event` would turn a consumed key (nil) back into the event.
-    window.keyEventFallback = { [weak app] event in
-      guard let monitor = app?.commandSystem?.monitor else { return event }
+    window.keyEventFallback = { [weak services = app.services] event in
+      guard let monitor = services?.commandSystem?.monitor else { return event }
       return monitor.handleWindowKeyEvent(event)
     }
     super.init(window: window)
@@ -153,18 +160,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
       guard let self, self.isPrompting, let view = responder as? NSView, let page = self.pageView else { return true }
       return !view.isDescendant(of: page)
     }
-    let root = MiniWindowRootView(tab: tab, prompt: prompt, modals: modals, window: state,
-                                  setFullScreen: { [weak window] on in
-                                    guard let window, window.styleMask.contains(.fullScreen) != on else { return }
-                                    window.toggleFullScreen(nil)
-                                  },
-                                  questionDidChange: { [weak self] showing in self?.questionDidChange(showing: showing) })
-      .environment(app)
-      .environment(app.palette)
-      .sidebarAnimationPolicy(app)
-    let hosting = NSHostingView(rootView: root)
-    hosting.sizingOptions = []
-    window.contentView = hosting
+    window.contentView = makeRootView(tab: tab)
     window.center()
     var origin = window.frame.origin
     origin.x += CGFloat(20 * index)
@@ -174,6 +170,29 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  private func makeRootView(tab: BrowserTab) -> NSView {
+    let root = MiniWindowRootView(tab: tab, prompt: prompt, modals: modals, window: state,
+                                  setFullScreen: { [weak self] on in
+                                    guard let window = self?.window, window.styleMask.contains(.fullScreen) != on else { return }
+                                    window.toggleFullScreen(nil)
+                                  },
+                                  questionDidChange: { [weak self] showing in self?.questionDidChange(showing: showing) })
+      .environment(app)
+      .environment(app.palette)
+      .sidebarAnimationPolicy(app)
+    let hosting = NSHostingView(rootView: root)
+    hosting.sizingOptions = []
+    return hosting
+  }
+
+  /// The browser window it was opened from closed: `app` is another window's now (its palette, its questions when the
+  /// page returns).
+  func rehome(to app: AppState) {
+    self.app = app
+    guard let tab, let window else { return }
+    window.contentView = makeRootView(tab: tab)
+  }
 
   /// "Open subpage?", a question of the page, or a command modal that shows here (`ModalCenter.showingInMiniWindowTabID`).
   var isPrompting: Bool {
@@ -211,7 +230,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
       app.commandSystem?.env.modals.miniWindowDidClose(tabID: tab.id, pageReturns: promptsHandOff != nil)
       app.runtime.browser(for: tab)?.setIgnoresMouseMoves(false)
     }
-    onClose()
+    onClose(app)
   }
 
   /// The page's unanswered questions follow it back to the main window; when it closes instead (Done, signing out,

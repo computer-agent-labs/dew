@@ -15,7 +15,7 @@ extension AppState: CommandContext {
       .map(summary(of:))
   }
 
-  var currentWorkspaceID: UUID? { library.currentWorkspace?.id }
+  var currentWorkspaceID: UUID? { currentWorkspace?.id }
 
   /// Tabs of the open workspaces, then of archived ones (the Archived Workspaces modal reads them through
   /// `tabs(inWorkspace:)`; Lazy Search only offers tabs of visible workspaces).
@@ -60,7 +60,7 @@ extension AppState: CommandContext {
   /// The web area that is actually first responder in the key main window (`.app` when native UI or the window
   /// itself has focus); other windows fall back to the workspace's focused pane.
   var focusedArea: FocusArea {
-    if let window = mainWindow, window.isKeyWindow, let responder = window.firstResponder {
+    if let window, window.isKeyWindow, let responder = window.firstResponder {
       if let area = webArea(containing: responder) { return area }
       // The real engine moves focus into the page asynchronously: right after `setKeyboardFocus` the window is still
       // first responder, so a just-requested web area counts as focused for a moment.
@@ -177,7 +177,7 @@ extension AppState: CommandContext {
     guard let tab = findTab(tabID) else { return }
     // Mark as done on an applet leaves it (back to the workspace's page); it stays pinned and loaded.
     if tab.isApplet {
-      if library.activeApplet === tab { actions.leaveApplet() }
+      if activeApplet === tab { actions.leaveApplet() }
       return
     }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
@@ -394,12 +394,16 @@ extension AppState: CommandContext {
     case .app:
       pendingKeyboardFocus = nil
       ws.liveState.focusedOn = .app
-      mainWindow?.makeFirstResponder(nil)
+      window?.makeFirstResponder(nil)
     }
     return true
   }
 
-  func toggleFullScreen() { mainWindow?.toggleFullScreen(nil) }
+  func toggleFullScreen() { window?.toggleFullScreen(nil) }
+
+  func openNewWindow() { services.windows.openNewWindow() }
+
+  func closeWindow() { services.windows.close(self) }
 
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     guard let tab = findTab(tabID) else { return }
@@ -492,7 +496,7 @@ extension AppState: CommandContext {
     if isPresented {
       // A modal shown in a mini-window takes the keyboard there (`MiniWindowController.questionDidChange`).
       if commandSystem?.env.modals.showingInMiniWindow == true { return }
-      if let window = mainWindow, !(window.firstResponder is NSTextView) { window.makeFirstResponder(nil) }
+      if let window, !(window.firstResponder is NSTextView) { window.makeFirstResponder(nil) }
     } else {
       refocusDisplayedPage()
     }
@@ -582,7 +586,8 @@ extension AppState: CommandContext {
 
   // MARK: Helpers
 
-  var mainWindow: NSWindow? { NSApp.windows.first { $0 is MainWindow } }
+  /// This browser window (more windows: each state's own).
+  var mainWindow: NSWindow? { window }
 
   /// Web area whose browser view contains `responder` (keyboard focus snapshot).
   func webArea(containing responder: NSResponder) -> FocusArea? {

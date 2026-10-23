@@ -27,7 +27,8 @@ struct RootView: View {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
         // An extension popup hanging from its icon in the sidebar: over the pages and the floating sidebar, under modals.
-        if !app.requiresSignIn, app.htmlFullscreenTab == nil, let extensions = app.extensions {
+        // The active window's (more windows: the command system's popups, command bar and keyboard modes are its).
+        if !app.requiresSignIn, app.htmlFullscreenTab == nil, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
         }
         if !app.requiresSignIn, let onboarding = app.onboarding {
@@ -44,7 +45,7 @@ struct RootView: View {
           ModalLayer(geometry: geo)
             .allowsHitTesting(app.modals.current != nil)
         }
-        if !app.requiresSignIn, let commands = app.commandSystem {
+        if !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
@@ -71,7 +72,8 @@ struct RootView: View {
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
       startedLoggedIn = true
       if app.enforcesAccountGate {
-        app.commandSystem?.env.modals.dismiss()
+        // The command modals are the active window's (every window runs this).
+        if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
         while app.modals.current != nil { app.modals.dismiss() }
         if app.requiresSignIn {
           for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
@@ -83,6 +85,7 @@ struct RootView: View {
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
+    .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
     .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
   }
 
@@ -105,7 +108,7 @@ struct RootView: View {
     }
     // Override key dim over each web area; like the modal layers, the fading dim
     // must not take clicks once the override key is released.
-    if let env = app.commandSystem?.env {
+    if app.isActiveWindow, let env = app.commandSystem?.env {
       OverrideDimView(env: env, area: .main)
         .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: WindowCorners.style))
         .placed(in: geo.mainHole)
@@ -191,7 +194,7 @@ private struct DisplayedTabsTriggers: ViewModifier {
   func body(content: Content) -> some View {
     content
       .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.library.activeApplet?.id) { _, _ in app.refreshDisplayedTabs() }
+      .onChange(of: app.activeApplet?.id) { _, _ in app.refreshDisplayedTabs() }
       .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
       .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
       .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }

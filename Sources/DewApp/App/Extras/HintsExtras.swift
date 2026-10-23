@@ -18,6 +18,12 @@ protocol HintsExtras: AnyObject {
   var agentQuestionWaiting: Bool { get }
   /// An agent has its mark on a page somewhere.
   var agentMarksShown: Bool { get }
+  /// Tidy may ask Dew Agent for `workspace` now: signed in, Tidy on, the workspace one it can tidy and not tidying.
+  func tidyAsksDew(_ workspace: Workspace, services: AppServices) -> Bool
+  /// Dew Agent's chat is in this build and made.
+  func hasChat(_ services: AppServices) -> Bool
+  /// Onboarding's setup, run out of sight this launch, while it isn't dismissed.
+  func backgroundSetup(_ services: AppServices) -> TourBackgroundSetup?
   /// The thread Dew Agent's panel in `app` shows, if it shows one.
   func panelThread(in app: AppState) -> UUID?
   /// The thread Dew Agent's panel in `app` shows has something in it (asked, or on its way).
@@ -26,6 +32,10 @@ protocol HintsExtras: AnyObject {
   func showAskDew(in app: AppState, list: Bool)
   /// Set Up with Dew starts in `app`; `answered` runs once it's settled. False with no chat.
   func startSetup(in app: AppState, answered: @escaping @MainActor () -> Void) -> Bool
+  /// Onboarding's waiting plan is set aside, as its own Not now does.
+  func setBackgroundSetupAside(_ services: AppServices)
+  /// Onboarding's setup's chat shows in Dew Agent's panel (opened, or only chosen): the window it shows in.
+  @discardableResult func showBackgroundSetup(open: Bool, in app: AppState?, services: AppServices) -> AppState?
   /// Ask Dew's field has the keyboard in `app`.
   func askFieldFocused(in app: AppState) -> Bool
   /// Ask Dew's field stops wanting the keyboard in `app`.

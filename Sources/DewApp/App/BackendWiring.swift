@@ -62,7 +62,7 @@ extension AppDelegate {
     }
     backend.presentSignIn = { [weak env] in env?.modals.present(.signIn) }
     backend.toast = { [weak app] title, subtitle, icon, negative in
-      app?.toasts.post(Toast(title: title, text: subtitle ?? "", icon: icon, iconColorRole: negative ? .failure : .accent))
+      app?.activeApp.toasts.post(Toast(title: title, text: subtitle ?? "", icon: icon, iconColorRole: negative ? .failure : .accent))
     }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in

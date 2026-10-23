@@ -156,11 +156,13 @@ final class DownloadsModel {
   func clearInactive() { entries.removeAll { !$0.isActive } }
 }
 
-/// Bridges model/runtime side effects to the UI (toasts, undo, modals, panels, mini-windows, downloads).
+/// Bridges model/runtime side effects to a window's UI (toasts, undo, modals, panels, mini-windows, downloads). Each
+/// browser window has one; `BrowserWindows` passes each effect to the right window's.
 @MainActor
 final class AppEffects: ActionEffects, TabRuntimeHost {
   private unowned let app: AppState
-  let miniWindows = MiniWindowRegistry()
+  /// The app's mini-windows (from any window).
+  var miniWindows: MiniWindowRegistry { app.services.miniWindows }
 
   init(app: AppState) { self.app = app }
 
@@ -253,9 +255,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// forward. Questions the page was asking there follow it.
   func returnFromMiniWindow(_ tab: BrowserTab) {
     guard miniWindows.isOpen(tab) else { return }
-    miniWindows.close(tabID: tab.id, handingPromptsTo: app.modals)
+    // More windows: the page shows in the window that shows its workspace, else in the active one — a new one when
+    // every browser window is closed (the mini-window kept the app running), so its questions have somewhere to go.
+    let windows = app.services.windows!
+    if windows.active?.isClosed != false { windows.showActiveWindow() }
+    let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
     app.actions.goToTab(tab)
-    app.mainWindow?.makeKeyAndOrderFront(nil)
+    windows.showActiveWindow()
   }
 
   /// "Open in" › a workspace: with "Remember for <host>" on, the
@@ -329,11 +336,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       buttons: [
         .init(title: "Close popout & open subpage", style: .main) { [weak prompt] in prompt?.answer(true) },
         .init(title: "Cancel", style: .cancel) { [weak prompt] in prompt?.answer(false) },
-      ])) { [weak self] open in
+      ])) { [weak self, weak source] open in
       guard open, let self else { decide(false); return }
-      self.miniWindows.close(tabID: tabID, handingPromptsTo: self.app.modals)
+      let windows = self.app.services.windows!
+      if windows.active?.isClosed != false { windows.showActiveWindow() }
+      let target = source?.workspace.flatMap(windows.window(showing:)) ?? self.app.activeApp
+      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals)
       decide(true)
-      self.app.mainWindow?.makeKeyAndOrderFront(nil)
+      windows.showActiveWindow()
     }
     return true
   }

@@ -19,8 +19,11 @@ struct WorkspaceTileView: View {
   @State private var isHovered = false
 
   private var hovered: Bool { isHovered && !app.sidebar.isDragging }
+  /// Another window shows it (and this one doesn't).
+  private var shownElsewhere: Bool { !isSelected && app.isShownInAnotherWindow(workspace) }
   /// The top-right corner's badge: an incognito workspace's hat and glasses. None when the icon already is the hat and
-  /// glasses (incognito workspaces made before they had names, 10-12).
+  /// glasses (incognito workspaces made before they had names, 10-12). (Quick workspaces' bolt went with them: Quick is
+  /// one inbox, its icon the bolt.)
   private var cornerBadge: CornerBadge? {
     workspace.isPrivate && workspace.icon != Workspace.incognitoIcon ? .incognito : nil
   }
@@ -52,9 +55,21 @@ struct WorkspaceTileView: View {
             .transaction { $0.animation = nil }
             .frame(width: 38, height: 38)
             .shadow(color: workspace.showBadge ? palette.accent.opacity(0.5) : .clear, radius: 4)
+          // Open in another window (more windows, 2026-10-23): pressed in; a click brings that window forward.
+          if shownElsewhere {
+            PressedInGlass(cornerRadius: 10)
+              .frame(width: 38, height: 38)
+              .allowsHitTesting(false)
+          }
           ZStack(alignment: .bottomTrailing) {
             SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
                             size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
+              // Always there (Quick) and empty: grayed out (2026-11-16), a little less while shown or hovered.
+              .saturation(workspace.isGrayedOut ? 0 : 1)
+              .opacity(workspace.isGrayedOut ? (isSelected || hovered ? 0.7 : 0.45) : 1)
+              // Sunk with its pressed-in tile.
+              .scaleEffect(shownElsewhere ? 0.92 : 1)
+              .offset(y: shownElsewhere ? 0.5 : 0)
               .frame(width: 38, height: 38)
               .scaleEffect(cornerBadge != nil && hovered ? 0.8 : 1, anchor: .bottomLeading)
               .overlay(alignment: .topTrailing) {

@@ -10,11 +10,13 @@ public final class BrowserLibrary {
   /// Ordered; invariant: regular workspaces come before special ones.
   public private(set) var workspaces: [Workspace] = []
   public private(set) var archivedWorkspaces: [Workspace] = []
+  /// The workspace of the active browser window (more windows: `otherWindowsWorkspaces` are the others').
   public var currentWorkspace: Workspace? {
     didSet {
       guard oldValue !== currentWorkspace else { return }
       workspaceSwitchCount &+= 1
       changeLog.touchCurrentWorkspace()
+      windowStateDidChange?()
     }
   }
   /// Counts the changes of `currentWorkspace` (UI state that lasts until the next workspace switch).
@@ -49,8 +51,19 @@ public final class BrowserLibrary {
   public private(set) var appletSets: [AppletScope: [BrowserTab]] = [:]
   public nonisolated static let maxApplets = 6
   /// The applet shown in the main pane instead of the current workspace's main page (not persisted; a workspace
-  /// switch or going to a page ends it).
-  public var activeApplet: BrowserTab?
+  /// switch or going to a page ends it). The active browser window's.
+  public var activeApplet: BrowserTab? {
+    didSet { if oldValue !== activeApplet { windowStateDidChange?() } }
+  }
+
+  /// More browser windows (2026-10-23): the workspaces the windows other than the active one show. A workspace
+  /// shows in one window only: switching to one of these brings its window forward instead (`windowStateDidChange`),
+  /// and the active window keeps what it shows. Set by the app; empty with one window.
+  public var otherWindowsWorkspaces: [Workspace] = []
+
+  /// `currentWorkspace` or `activeApplet` changed: the app keeps the active window's own copy of them, or brings forward
+  /// the window that shows the new current workspace.
+  @ObservationIgnored public var windowStateDidChange: (@MainActor () -> Void)?
 
   /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
   /// `BrowserLibrary+Shelves.swift`.
@@ -399,6 +412,22 @@ public final class BrowserLibrary {
 
   /// The sidebar's workspaces: every open one (none hides).
   public var visibleWorkspaces: [Workspace] { workspaces }
+
+  /// Shown in another browser window than the active one.
+  public func isShownInOtherWindow(_ workspace: Workspace) -> Bool {
+    otherWindowsWorkspaces.contains { $0 === workspace }
+  }
+
+  /// The visible workspaces the active window can switch to without another window coming forward (all of them with
+  /// one window): where it goes by itself (next / previous, last accessed, after its workspace goes away).
+  public var visibleWorkspacesInThisWindow: [Workspace] {
+    otherWindowsWorkspaces.isEmpty ? visibleWorkspaces : visibleWorkspaces.filter { !isShownInOtherWindow($0) }
+  }
+
+  /// The first regular workspace no window shows (a new window opens on it), else nil.
+  public var firstWorkspaceInNoWindow: Workspace? {
+    regularVisibleWorkspaces.first { $0 !== currentWorkspace && !isShownInOtherWindow($0) }
+  }
   public var regularVisibleWorkspaces: [Workspace] { workspaces.filter { !$0.isSpecial } }
   public var specialWorkspaces: [Workspace] { workspaces.filter { $0.isSpecial } }
 

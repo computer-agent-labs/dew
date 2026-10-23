@@ -41,8 +41,8 @@ public struct MenuBarModel: Sendable, Equatable {
 
 public extension CommandEnvironment {
   /// Current menu bar. Text-editing groups (Undo/Redo, Cut/Copy/Paste, Find, Spelling…) are `system` placeholders the
-  /// app expands with the standard AppKit items; File › New/Save/Close are intentionally absent (⌘W never closes the
-  /// main window).
+  /// app expands with the standard AppKit items. File has New Window (⌥⌘N) and Close Window (⇧⌘W) but no New/Save/Close
+  /// on ⌘N / ⌘S / ⌘W (⌘W is done with the page, never closing a window; ⌘N a new workspace).
   func menuBarModel() -> MenuBarModel {
     func commandItem(_ id: CommandID, _ title: String, handledByPipeline: Bool = false) -> MenuBarModel.Item {
       MenuBarModel.Item(id: id.rawValue, title: title, kind: .command(id), shortcut: shortcuts.displayShortcut(for: id), handledByPipeline: handledByPipeline)
@@ -64,6 +64,9 @@ public extension CommandEnvironment {
         .init(id: "quit", title: "Quit Dew", kind: .system("quit"), shortcut: Shortcut("q", .command), handledByPipeline: true),
       ]),
       .init(title: "File", items: [
+        commandItem(.newWindow, "New Window"),
+        commandItem(.closeWindow, "Close Window"),
+        .separator("file.sep1"),
         commandItem(.printPage, "Print"),
       ]),
       .init(title: "Edit", items: [

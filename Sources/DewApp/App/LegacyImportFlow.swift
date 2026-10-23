@@ -39,7 +39,7 @@ enum LegacyImportFlow {
       case .success(let snapshot):
         do {
           let s = try LegacyImportService(library: app.library, database: app.database).apply(snapshot)
-          app.refreshDisplayedTabs(immediately: true)
+          for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
           if !s.alreadyImported {
             // The imported default site settings, as after an edit in Preferences › Websites › Default.
             app.runtime.sitePreferenceDidChange(host: nil)
