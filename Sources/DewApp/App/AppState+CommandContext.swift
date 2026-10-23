@@ -276,7 +276,7 @@ extension AppState: CommandContext {
 
   @discardableResult
   func createWorkspace(title: String, icon: String, isPrivate: Bool, switchTo: Bool) -> UUID? {
-    let ws = actions.createWorkspace(title: title, icon: icon, isPrivate: isPrivate, closesWhenEmpty: isPrivate, goTo: switchTo, editTitle: title.isEmpty)
+    let ws = actions.createWorkspace(title: title, icon: icon, isPrivate: isPrivate, goTo: switchTo, editTitle: title.isEmpty)
     return ws.id
   }
 
@@ -484,16 +484,18 @@ extension AppState: CommandContext {
     }
   }
 
-  /// Preferences › Websites › Data: the sites with cookies in the default profile (`workspaceID` nil) or in a workspace
-  /// with its own cookies; other workspaces share the default profile and list nothing of their own.
-  func websiteDataRecords(workspaceID: UUID?) async -> [WebsiteDataRecord] {
-    guard let profile = websiteDataProfile(workspaceID) else { return [] }
+  var profiles: [BrowserProfile] { library.profiles }
+
+  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one).
+  /// Private pages list nothing (each page's context goes away with the page).
+  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] {
+    guard let profile = websiteDataProfile(profileID) else { return [] }
     return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile))
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
-  func clearWebsiteData(domains: [String]?, workspaceID: UUID?) async {
-    guard let profile = websiteDataProfile(workspaceID) else { return }
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
+    guard let profile = websiteDataProfile(profileID) else { return }
     if let domains {
       await engine.deleteWebsiteData(sites: domains, profile: profile)
     } else {
@@ -501,12 +503,10 @@ extension AppState: CommandContext {
     }
   }
 
-  /// The persistent profile whose data a workspace's row lists: its own (separate cookies). Shared-profile workspaces
-  /// list nothing of their own, private ones nothing at all (each page's context goes away with the page).
-  private func websiteDataProfile(_ workspaceID: UUID?) -> ProfileKind? {
-    guard let workspaceID else { return .shared }
-    guard let workspace = library.workspacesArray.first(where: { $0.id == workspaceID }), workspace.hasOwnDataStore else { return nil }
-    return workspace.persistentProfile
+  /// The Chromium profile of a known profile (nil: Personal's, the shared one).
+  private func websiteDataProfile(_ profileID: UUID?) -> ProfileKind? {
+    guard let profile = library.profile(withID: profileID) else { return nil }
+    return profile.engineProfile
   }
 
   func clearHistory() {
@@ -646,7 +646,8 @@ extension AppState: CommandContext {
     }
     return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
                             isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
-                            archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed, isQuick: ws.isQuick)
+                            archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
+                            profileID: ws.profileID, isQuick: ws.isQuick)
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {

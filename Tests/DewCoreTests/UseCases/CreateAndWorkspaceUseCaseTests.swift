@@ -107,9 +107,9 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
 
   override func setUp() async throws { library = Fixture.library() }
 
-  private func request(title: String = "W", tabs: [BrowserTab] = [], icon: String = "🛠", separateCookies: Bool = false,
+  private func request(title: String = "W", tabs: [BrowserTab] = [], icon: String = "🛠", ownProfile: Bool = false,
                        isPrivate: Bool = false, closesWhenEmpty: Bool = false) -> CreateWorkspaceUseCase.Request {
-    .init(library: library, title: title, tabs: tabs, icon: icon, separateCookies: separateCookies, isPrivate: isPrivate, closesWhenEmpty: closesWhenEmpty)
+    .init(library: library, title: title, tabs: tabs, icon: icon, ownProfile: ownProfile, isPrivate: isPrivate, closesWhenEmpty: closesWhenEmpty)
   }
 
   func testExecute_setsPropertiesAndAttachesToUser() {
@@ -140,13 +140,13 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
     XCTAssertTrue(library.workspaces.first === first && library.workspaces[1] === made)
   }
 
-  func testExecute_separateCookiesIsForcedOffWhenPrivate() {
-    XCTAssertFalse(CreateWorkspaceUseCase().execute(request(separateCookies: true, isPrivate: true)).separateCookies)
-    let isolated = CreateWorkspaceUseCase().execute(request(separateCookies: true, isPrivate: false))
-    XCTAssertTrue(isolated.separateCookies)
+  func testExecute_ownProfileIsForcedOffWhenPrivate() {
+    XCTAssertFalse(CreateWorkspaceUseCase().execute(request(ownProfile: true, isPrivate: true)).profileID != nil)
+    let isolated = CreateWorkspaceUseCase().execute(request(ownProfile: true, isPrivate: false))
+    XCTAssertTrue(isolated.profileID != nil)
     XCTAssertEqual(isolated.persistentProfile, .isolated(id: isolated.id.uuidString))
     XCTAssertEqual(isolated.profileKind(forPage: UUID()), .isolated(id: isolated.id.uuidString), "one profile for the workspace's pages")
-    XCTAssertFalse(CreateWorkspaceUseCase().execute(request(separateCookies: false, isPrivate: false)).separateCookies)
+    XCTAssertFalse(CreateWorkspaceUseCase().execute(request(ownProfile: false, isPrivate: false)).profileID != nil)
   }
 
   func testExecute_insertsProvidedTabs() {

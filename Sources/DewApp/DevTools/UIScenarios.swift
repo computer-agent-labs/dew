@@ -546,7 +546,7 @@ enum UIScenarios {
       case .appletsownprofile:
         // A workspace with its own profile: its own (empty) set, not the shared six.
         DemoContent.seedApplets(app: app, count: 6)
-        let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", separateCookies: true, goTo: true)
+        let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", ownProfile: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
       case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
         // An incognito workspace shows the shared set, only to open (2026-10-15): two tiles and no "+" in its

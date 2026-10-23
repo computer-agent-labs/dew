@@ -208,7 +208,7 @@ public struct SitePreferencesView: View {
           Text("Cookies, cache & local storage").font(SettingsMetrics.titleFont)
           Spacer(minLength: 0)
           Button {
-            Task { await env?.context.clearWebsiteData(domains: [host], workspaceID: nil) }
+            Task { await env?.context.clearWebsiteData(domains: [host], profileID: nil) }
           } label: {
             Text("Clear").font(.callout).padding(.horizontal, 3)
           }

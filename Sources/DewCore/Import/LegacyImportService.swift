@@ -52,7 +52,7 @@ public struct LegacyImportService {
       ws.iconURL = lw.iconURL.flatMap(URL.init(string:))
       ws.isPrivate = lw.isPrivate
       // SigmaOS's Separate Profiles: a profile of its own, keyed by the workspace's id (its Chromium profile's).
-      ws.separateCookies = !lw.isPrivate && lw.separateCookies
+      if !lw.isPrivate && lw.separateCookies { ws.profileID = ws.id }
       ws.closesWhenEmpty = lw.autoClosing && lw.isPrivate
       ws.showBadge = lw.showBadge
       ws.pinnedExtensionIds = Array(lw.pinnedExtensionIDs.prefix(3))

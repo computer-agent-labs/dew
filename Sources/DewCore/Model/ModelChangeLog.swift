@@ -10,6 +10,7 @@ public final class ModelChangeLog {
   public private(set) var dirtyWorkspaces: [ObjectIdentifier: Workspace] = [:]
   /// Pages that are, or were, applets.
   public private(set) var dirtyApplets: [ObjectIdentifier: BrowserTab] = [:]
+  public private(set) var dirtyProfiles: Set<UUID> = []
   public private(set) var dirtySites: [ObjectIdentifier: PagePreference] = [:]
   /// The keys of site rows taken out (`SiteRecord.key(for:)`).
   public private(set) var removedSites: Set<String> = []
@@ -28,7 +29,7 @@ public final class ModelChangeLog {
 
   public var isEmpty: Bool {
     dirtyTabs.isEmpty && dirtyWorkspaces.isEmpty && dirtyApplets.isEmpty
-      && dirtySites.isEmpty && removedSites.isEmpty && dirtySettings.isEmpty
+      && dirtyProfiles.isEmpty && dirtySites.isEmpty && removedSites.isEmpty && dirtySettings.isEmpty
       && !currentWorkspaceDirty && !libraryDirty
   }
 
@@ -42,6 +43,7 @@ public final class ModelChangeLog {
   public func touch(_ tab: BrowserTab) { record { dirtyTabs[ObjectIdentifier(tab)] = tab } }
   public func touch(_ workspace: Workspace) { record { dirtyWorkspaces[ObjectIdentifier(workspace)] = workspace } }
   public func touchApplet(_ tab: BrowserTab) { record { dirtyApplets[ObjectIdentifier(tab)] = tab } }
+  public func touchProfile(_ id: UUID) { record { dirtyProfiles.insert(id) } }
   public func touch(_ site: PagePreference) { record { dirtySites[ObjectIdentifier(site)] = site } }
   public func removeSite(key: String) { record { removedSites.insert(key) } }
   public func touchSetting(_ key: String) { record { dirtySettings.insert(key) } }
@@ -58,6 +60,7 @@ public final class ModelChangeLog {
     public var tabs: [BrowserTab] = []
     public var workspaces: [Workspace] = []
     public var applets: [BrowserTab] = []
+    public var profiles: Set<UUID> = []
     public var sites: [PagePreference] = []
     public var removedSites: Set<String> = []
     public var settings: Set<String> = []
@@ -67,12 +70,13 @@ public final class ModelChangeLog {
 
   public func drain() -> Drained {
     let d = Drained(tabs: Array(dirtyTabs.values), workspaces: Array(dirtyWorkspaces.values),
-                    applets: Array(dirtyApplets.values),
+                    applets: Array(dirtyApplets.values), profiles: dirtyProfiles,
                     sites: Array(dirtySites.values), removedSites: removedSites, settings: dirtySettings,
                     currentWorkspace: currentWorkspaceDirty, library: libraryDirty)
     dirtyTabs.removeAll(keepingCapacity: true)
     dirtyWorkspaces.removeAll(keepingCapacity: true)
     dirtyApplets.removeAll(keepingCapacity: true)
+    dirtyProfiles.removeAll(keepingCapacity: true)
     dirtySites.removeAll(keepingCapacity: true)
     removedSites.removeAll(keepingCapacity: true)
     dirtySettings.removeAll(keepingCapacity: true)

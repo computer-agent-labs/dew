@@ -3,10 +3,11 @@ import GRDB
 
 /// Migration "v5-dew-storage" (2026-11-02): every kind of item in its own table, one row per item.
 ///
-/// Before it, the applets and the library's settings were JSON in `appState`, and the site settings were rewritten
-/// whole on every change, as the old numbers (pop-outs inverted). It also drops what was kept unused: the pages'
-/// shared flag, sender and receive time, and the "quickSearch" open-in value. History visits get an id that is the same
-/// on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
+/// Before it, the profiles, the applets and the library's settings were JSON in `appState`, and the site settings were
+/// rewritten whole on every change, as the old numbers (pop-outs inverted). It also drops what was kept unused:
+/// the pages' shared flag, sender and receive time, the workspaces' Separate Profiles column (a workspace that had it
+/// is on a profile with its own id, as loading made it), and the "quickSearch" open-in value. History visits get an id
+/// that is the same on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
 ///
 /// Reads the old JSON with its own types (the app's have moved on), and skips what it can't read, as loading did.
 enum DewStorageMigration {
@@ -21,6 +22,13 @@ enum DewStorageMigration {
   // MARK: Tables
 
   static func createTables(_ db: Database) throws {
+    try db.create(table: "profile") { t in
+      t.primaryKey("id", .text)
+      t.column("sortKey", .double).notNull()
+      t.column("name", .text).notNull()
+      t.column("color", .text).notNull()
+      t.column("createdAt", .datetime).notNull()
+    }
     try db.create(table: "applet") { t in
       t.primaryKey("id", .text)
       t.column("scope", .text)
@@ -61,6 +69,10 @@ enum DewStorageMigration {
   // MARK: Workspaces and pages
 
   static func moveWorkspaces(_ db: Database) throws {
+    // Separate Profiles: on the profile with the workspace's id (the Chromium profile it used), which loading adds; an
+    // incognito workspace's is kept for when it isn't any more, as loading kept it.
+    try db.execute(sql: "UPDATE workspace SET profileId = id WHERE separateCookies = 1 AND profileId IS NULL")
+    try db.alter(table: "workspace") { t in t.drop(column: "separateCookies") }
     try db.alter(table: "tab") { t in
       t.drop(column: "isShared")
       t.drop(column: "senderId")
@@ -69,6 +81,13 @@ enum DewStorageMigration {
   }
 
   // MARK: appState's JSON
+
+  private struct OldProfile: Decodable {
+    var id: UUID
+    var name: String
+    var color: String
+    var createdAt: Date
+  }
 
   private struct OldApplet: Decodable {
     var id: String
@@ -88,13 +107,21 @@ enum DewStorageMigration {
     var dewAgentReport: String?
   }
 
-  static let oldKeys = ["applets", "globalPinnedExtensionIds"]
+  static let oldKeys = ["profiles", "defaultProfileId", "applets", "globalPinnedExtensionIds"]
 
   static func moveAppState(_ db: Database) throws {
     let state = Dictionary(try Row.fetchAll(db, sql: "SELECT key, value FROM appState").map { row -> (String, String?) in
       (row["key"], row["value"])
     }, uniquingKeysWith: { a, _ in a })
     func value(_ key: String) -> String? { state[key] ?? nil }
+
+    var profileIDs = Set<String>()
+    for (i, p) in (value("profiles").flatMap { decode([OldProfile].self, $0) } ?? []).enumerated() {
+      guard profileIDs.insert(p.id.uuidString).inserted else { continue }
+      // Personal first, the others in their order.
+      let sortKey = p.id == BrowserProfile.personalID ? 0 : Double(i + 1)
+      try ProfileRecord(id: p.id.uuidString, sortKey: sortKey, name: p.name, color: p.color, createdAt: p.createdAt).insert(db)
+    }
 
     var appletIDs = Set<String>()
     var places: [String: Double] = [:]
@@ -109,6 +136,9 @@ enum DewStorageMigration {
                        dewAgentReport: a.dewAgentReport).insert(db)
     }
 
+    if let id = value("defaultProfileId"), UUID(uuidString: id) != nil {
+      try SettingRecord(key: SettingKey.defaultProfileId, value: encode(id)).insert(db)
+    }
     if let pinned = value("globalPinnedExtensionIds").flatMap({ decode([String].self, $0) }), !pinned.isEmpty {
       try SettingRecord(key: SettingKey.globalPinnedExtensionIds, value: encode(pinned)).insert(db)
     }

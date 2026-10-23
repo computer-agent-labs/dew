@@ -728,7 +728,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(mock(a).profile, .shared)
     XCTAssertEqual(mock(b).profile, .shared)
 
-    let separate = actions.createWorkspace(title: "S", icon: "s", separateCookies: true, goTo: false)
+    let separate = actions.createWorkspace(title: "S", icon: "s", ownProfile: true, goTo: false)
     let s1 = actions.createTab(in: separate, url: URL(string: "https://s1.com")!, switchToTab: false)!
     let s2 = actions.createTab(in: separate, url: URL(string: "https://s2.com")!, switchToTab: false)!
     runtime.ensureBrowser(for: s1); runtime.ensureBrowser(for: s2)
@@ -811,7 +811,7 @@ final class TabRuntimeTests: XCTestCase {
   func testReloadOfAPageMovedToAnotherProfileRecreatesIt() {
     let tab = openTab("https://a.com")
     runtime.setVisibleTabs([tab])
-    let separate = actions.createWorkspace(title: "S", icon: "s", separateCookies: true, goTo: false)
+    let separate = actions.createWorkspace(title: "S", icon: "s", ownProfile: true, goTo: false)
     actions.moveTab(tab, to: separate)
     XCTAssertEqual(runtime.browser(for: tab)?.profile, .shared, "a moved page keeps its web view until reloaded")
     runtime.reload(tab)

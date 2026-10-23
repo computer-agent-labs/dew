@@ -447,7 +447,7 @@ extension UISuites {
       try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
       let ownPage = try ctx.unwrap(UUID(uuidString: p).flatMap(app.library.tab(withID:)), "page p")
       try await ctx.waitUntil("p is this workspace's applet", timeout: 3) { ownPage.isApplet }
-      ctx.expectEqual(ownPage.appletScope, .workspace(ownWorkspace.id), "in the workspace's own set")
+      ctx.expectEqual(ownPage.appletScope, .profile(ownWorkspace.id), "in the workspace's own set")
       ctx.expectEqual(d.e2eBrowser(tabID: p)?.profile, .isolated(id: own.ws), "in the workspace's own profile")
       try await ctx.waitUntil("its tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
       _ = ctx.capture(w, "applets-own-profile")

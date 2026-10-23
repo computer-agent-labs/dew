@@ -1,9 +1,9 @@
 import Foundation
 
-/// Applets (request, 2026-09-30): up to six pages pinned above a workspace's pages. The workspaces on the shared
-/// profile share one set; a workspace with its own profile has its own set (`AppletScope`). An applet is one live page
-/// for every workspace of its set (like a desktop app): opening it shows it in the main pane of the current workspace,
-/// whose own page waits underneath until the user goes to a page or another workspace.
+/// Applets (request, 2026-09-30): up to six pages pinned above a workspace's pages. The workspaces on a profile
+/// share its set (`AppletScope`). An applet is one live page for every workspace of its set (like a desktop app):
+/// opening it shows it in the main pane of the current workspace, whose own page waits underneath until the user goes to
+/// a page or another workspace.
 extension BrowserActions {
   /// Every workspace shows applets; a private one only while the shared set has some, as nothing is added there
   /// (without any, that space stays empty).
@@ -32,13 +32,11 @@ extension BrowserActions {
       && tab.liveState.miniWindowID == nil
   }
 
-  /// A workspace that shows `scope`'s set: the current one if it does, else the set's own workspace, else the most
-  /// recently used workspace on the shared profile (a private one only when there's no other: a notification click
-  /// shouldn't land in one).
+  /// A workspace that shows `scope`'s set: the current one if it does, else the most recently used workspace on the
+  /// set's profile (a private one only when there's no other: a notification click shouldn't land in one).
   func workspace(showing scope: AppletScope) -> Workspace? {
     if library.currentWorkspace?.appletScope == scope { return library.currentWorkspace }
     let live = library.workspaces.filter { $0.archivedTimestamp == nil && $0.appletScope == scope }
-    if case .workspace(let id) = scope { return live.first { $0.id == id } }
     let candidates = live.contains { !$0.isPrivate } ? live.filter { !$0.isPrivate } : live
     return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
   }
@@ -47,7 +45,7 @@ extension BrowserActions {
   /// it shows the applet's set and isn't private, else the most recently used one that does, else (the shared set) Quick.
   /// From a private workspace they follow the usual browser behaviour: they stay in the applet's
   /// profile, signed in, with `window.opener`, as an installed web app's links open in a normal window — never as private
-  /// pages. Nil for an applet whose own set's workspace is gone.
+  /// pages. Nil for an applet of a profile no workspace is on.
   public func workspace(forLinksOf applet: BrowserTab) -> Workspace? {
     guard applet.isApplet, let scope = applet.appletScope else { return nil }
     if let current = library.currentWorkspace, current.editableAppletScope == scope { return current }

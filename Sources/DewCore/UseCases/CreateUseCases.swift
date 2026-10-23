@@ -107,22 +107,29 @@ public struct CreateWorkspaceUseCase {
     public var tabs: [BrowserTab]
     public var icon: String
     public var iconURL: URL?
-    public var separateCookies: Bool
+    /// A profile of its own (keyed by the workspace's id) instead of the default one.
+    public var ownProfile: Bool
+    /// Its profile; nil: the default one (`BrowserLibrary.defaultProfileID`). `BrowserProfile.personalID` for Personal.
+    public var profileID: UUID?
     public var isPrivate: Bool
     /// Incognito only: it closes once its last page goes (`Workspace.closesWhenEmpty`).
     public var closesWhenEmpty: Bool
     public init(library: BrowserLibrary, title: String, tabs: [BrowserTab] = [], icon: String, iconURL: URL? = nil,
-                separateCookies: Bool = false, isPrivate: Bool = false, closesWhenEmpty: Bool = false) {
+                ownProfile: Bool = false, profileID: UUID? = nil, isPrivate: Bool = false, closesWhenEmpty: Bool = false) {
       self.library = library; self.title = title; self.tabs = tabs; self.icon = icon; self.iconURL = iconURL
-      self.separateCookies = separateCookies; self.isPrivate = isPrivate; self.closesWhenEmpty = closesWhenEmpty
+      self.ownProfile = ownProfile; self.profileID = profileID; self.isPrivate = isPrivate; self.closesWhenEmpty = closesWhenEmpty
     }
   }
 
+  /// A new workspace is on the profile asked for, else on the profile of the pages it's made with (moved there, dropped on
+  /// "+": they keep their sign-ins), else on the default one (an incognito one too: its profile once Incognito is off).
   @discardableResult
   public func execute(_ request: Request) -> Workspace {
     let ws = Workspace(title: request.title, icon: request.icon)
     ws.iconURL = request.iconURL
-    ws.separateCookies = !request.isPrivate && request.separateCookies
+    let source = request.tabs.first?.workspace.flatMap { $0.isPrivate ? nil : $0 }
+    ws.profileID = request.profileID ?? source.map { $0.profileID ?? BrowserProfile.personalID } ?? request.library.defaultProfile.id
+    if !request.isPrivate && request.ownProfile && ws.profileID == nil { ws.profileID = ws.id }
     ws.isPrivate = request.isPrivate
     ws.closesWhenEmpty = request.isPrivate && request.closesWhenEmpty
     request.library.insertIntoWorkspaces(ws, at: Self.insertionIndex(in: request.library))

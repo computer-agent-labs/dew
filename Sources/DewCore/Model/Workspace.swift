@@ -36,7 +36,17 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
       }
     }
   }
-  public var separateCookies: Bool = false { didSet { if oldValue != separateCookies { touch() } } }
+  /// The profile (`BrowserProfile`) its pages and applets use: nil for Personal, the shared one. Kept while the workspace
+  /// is incognito, for when it isn't any more. A profile the library doesn't know yet is added to it, named after the
+  /// workspace (`BrowserLibrary.adoptProfiles`).
+  public var profileID: UUID? = nil {
+    didSet {
+      if profileID == BrowserProfile.personalID { profileID = nil }
+      guard oldValue != profileID else { return }
+      touch()
+      library?.adoptProfiles()
+    }
+  }
   /// An incognito workspace that closes once its last page goes (made by ⇧W and the like; a user edit keeps it). Stored and
   /// synced as `autoClosing`, the name it had when quick workspaces closed too; only an incognito one has it (Quick
   /// is one inbox that stays).
@@ -154,7 +164,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var specialRank: Int { isQuick ? 1 : isSharedWithMe ? 3 : 0 }
   public var isSelectMode: Bool { !liveState.selection.isEmpty }
   public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isFreshNewPage) }
-  public var hasOwnDataStore: Bool { !isPrivate && separateCookies }
+  /// Not private, on a profile other than Personal.
+  public var hasOwnDataStore: Bool { !isPrivate && profileID != nil }
 
   /// Shared with me hides while it's empty; Quick never does (it's where Q goes, empty or not).
   public var canHide: Bool { isSharedWithMe }
@@ -164,17 +175,16 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isHidden: Bool { shouldHide && library?.currentWorkspace !== self }
 
   /// Chromium profile for a page of this workspace: private → an off-the-record context of the page's own;
-  /// separate cookies → the workspace's own persistent profile, kept while the setting is off; otherwise the
-  /// shared profile.
+  /// otherwise its profile's (Personal: the shared one).
   public func profileKind(forPage tabID: UUID) -> ProfileKind {
     persistentProfile ?? .incognito(id: tabID.uuidString)
   }
 
-  /// The workspace's persistent profile: its own (separate cookies) or the shared one; nil when private (nothing is
-  /// kept on disk, every page has its own context).
+  /// The workspace's persistent Chromium profile, its profile's; nil when private (nothing is kept on disk, every page
+  /// has its own context).
   public var persistentProfile: ProfileKind? {
     if isPrivate { return nil }
-    return separateCookies ? .isolated(id: id.uuidString) : .shared
+    return BrowserProfile.engineProfile(for: profileID)
   }
 
   /// The tab shown in the focused pane.

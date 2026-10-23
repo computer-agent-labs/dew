@@ -27,9 +27,10 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
+      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 

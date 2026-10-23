@@ -77,7 +77,7 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertNil(actions.addApplet(url: URL(string: "https://x.com")!))
     XCTAssertEqual(library.applets(in: .shared).count, 6)
     let separate = Fixture.workspace("Separate", in: library)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     XCTAssertTrue(actions.canPinAsApplet(tab("s", in: separate)), "a workspace with its own profile has its own six places")
     XCTAssertEqual(actions.appletPlacesLeft(in: separate), 6)
   }
@@ -85,10 +85,10 @@ final class AppletActionsTests: XCTestCase {
   func testAWorkspaceWithItsOwnProfileHasItsOwnSet() {
     let shared = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
     let separate = Fixture.workspace("Separate", in: library)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     let mine = tab("mine", in: separate)
     XCTAssertTrue(actions.pinAsApplet(mine))
-    XCTAssertEqual(mine.appletScope, .workspace(separate.id))
+    XCTAssertEqual(mine.appletScope, .profile(separate.id))
     XCTAssertEqual(library.applets(for: separate), [mine])
     XCTAssertEqual(library.applets(for: ws), [shared], "the shared set doesn't have it")
     XCTAssertEqual(library.applets(for: other), [shared], "every shared-profile workspace has the shared set")
@@ -105,7 +105,7 @@ final class AppletActionsTests: XCTestCase {
     actions.editWorkspace(separate, ownProfile: false)
     XCTAssertNil(library.activeApplet, "its own applet closes")
     XCTAssertEqual(library.applets(for: separate), [shared])
-    XCTAssertEqual(library.applets(in: .workspace(separate.id)), [mine])
+    XCTAssertEqual(library.applets(in: .profile(separate.id)), [mine])
     actions.editWorkspace(separate, ownProfile: true)
     XCTAssertEqual(library.applets(for: separate), [mine])
   }
@@ -422,7 +422,7 @@ final class AppletActionsTests: XCTestCase {
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
     let separate = Fixture.workspace("Separate", in: library)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     ws.liveState.lastAccessed = Date().addingTimeInterval(-600)
     other.liveState.lastAccessed = Date().addingTimeInterval(-1200)
     incognito.liveState.lastAccessed = Date()
@@ -555,7 +555,7 @@ final class AppletActionsTests: XCTestCase {
   func testNoPlaceOrAnotherSetLeavesItPinned() {
     let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
     XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: nil), in: ws, actions: actions), .cancelled)
-    other.separateCookies = true
+    other.profileID = other.id
     let o = tab("o", in: other)
     XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: o, above: true)), in: other, actions: actions), .cancelled,
                    "a workspace with its own set")
@@ -710,9 +710,9 @@ final class AppletSetsPersistenceTests: XCTestCase {
     let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-sets-\(UUID())")!))
     let ws = Fixture.workspace("W", in: library)
     let separate = Fixture.workspace("Separate", in: library)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     let gone = Fixture.workspace("Gone", in: library)
-    gone.separateCookies = true
+    gone.profileID = gone.id
     library.currentWorkspace = ws
     XCTAssertNotNil(actions.addApplet(url: URL(string: "https://linear.app")!, open: false))
     XCTAssertTrue(actions.pinAsApplet(Fixture.tab("https://mine.com", title: "Mine", in: separate)))
@@ -720,10 +720,14 @@ final class AppletSetsPersistenceTests: XCTestCase {
     store.flushSynchronously()
     library.removeFromWorkspaces(gone)
     store.flushSynchronously()
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .profile(gone.id)).map(\.title), ["Gone"],
+                   "a profile outlives its workspace, with its set")
+    library.removeProfile(gone.id)
+    store.flushSynchronously()
     let loaded = try SessionStore.loadLibrary(from: db)
     XCTAssertEqual(loaded.applets(in: .shared).map { $0.url?.host() }, ["linear.app"])
-    XCTAssertEqual(loaded.applets(in: .workspace(separate.id)).map(\.title), ["Mine"])
-    XCTAssertTrue(loaded.applets(in: .workspace(gone.id)).isEmpty, "the set of a workspace that's gone")
+    XCTAssertEqual(loaded.applets(in: .profile(separate.id)).map(\.title), ["Mine"])
+    XCTAssertTrue(loaded.applets(in: .profile(gone.id)).isEmpty, "the set of a profile that's gone")
   }
 }
 
@@ -777,7 +781,7 @@ final class AppletRuntimeTests: XCTestCase {
   func testAnOwnProfileWorkspacesAppletLoadsInThatProfile() {
     let separate = Workspace(title: "Separate")
     library.addToWorkspaces(separate)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     let page = actions.createTab(in: separate, url: URL(string: "https://a.com")!)!
     let handle = runtime.ensureBrowser(for: page)
     XCTAssertTrue(actions.pinAsApplet(page))
@@ -1113,7 +1117,7 @@ final class AppletEdgeTests: XCTestCase {
   func testOpeningAnAppletFromAWorkspaceThatDoesntShowItsSetGoesToOneThatDoes() {
     let shared = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
     let separate = Fixture.workspace("Separate", in: library)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     let mine = tab("mine", in: separate)
     XCTAssertTrue(actions.pinAsApplet(mine))
     let incognito = actions.createPrivateWorkspace()
@@ -1128,7 +1132,7 @@ final class AppletEdgeTests: XCTestCase {
 
   func testTheAppletsOfAWorkspaceThatsGoneStopRunning() {
     let separate = Fixture.workspace("Separate", in: library)
-    separate.separateCookies = true
+    separate.profileID = separate.id
     let mine = tab("mine", in: separate)
     XCTAssertTrue(actions.pinAsApplet(mine))
     mine.liveState.hasBrowser = true

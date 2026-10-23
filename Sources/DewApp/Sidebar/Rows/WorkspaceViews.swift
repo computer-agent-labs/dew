@@ -257,9 +257,9 @@ private struct PillPressButtonStyle: ButtonStyle {
 }
 
 /// Workspace settings popover (`WorkspaceSettingsPopover.swift`, 310 wide): icon + name (edited here, see
-/// `WorkspaceTitleView`), then Separate Profiles / Incognito toggles (edits THIS workspace — fixes the old bug that edited
-/// `currentWorkspace`) and the extensions slot. While the icon is being changed the icon picker takes that section's
-/// place (2026-09-29).
+/// `WorkspaceTitleView`), then its profile (the Separate Profiles toggle; 2026-10-23) and the Incognito toggle
+/// (edits THIS workspace — fixes the old bug that edited `currentWorkspace`) and the extensions slot. While the icon is
+/// being changed the icon picker takes that section's place (2026-09-29).
 struct WorkspaceSettingsPopover: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -300,17 +300,13 @@ struct WorkspaceSettingsPopover: View {
   private var settingsSection: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Preferences").font(.subheadline.weight(.medium)).foregroundColor(.secondary)
-      // "Separate Profiles" is shown on (and disabled) while Incognito is on — every private page is separate — and
-      // stays on when Incognito is turned off. A change applies at once: the workspace's open pages move to the new
-      // profile (`BrowserActions.editWorkspace`).
-      toggle("Separate Profiles", help: WorkspaceProfileTexts.separateProfilesHint, disabled: workspace.isPrivate,
-             isOn: Binding(get: { workspace.isPrivate || workspace.separateCookies }, set: { on in
-               guard !workspace.isPrivate else { return }
-               app.actions.editWorkspace(workspace, ownProfile: on, userInitiated: false)
-             }))
+      // The workspace's profile (the "Separate Profiles" toggle): a change applies at once, its open pages move to the
+      // new profile (`BrowserActions.setProfile`). Disabled while Incognito is on (every private page is separate); the
+      // workspace goes back to it when Incognito is turned off.
+      profileRow
       toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint,
              isOn: Binding(get: { workspace.isPrivate }, set: { on in
-               app.actions.editWorkspace(workspace, ownProfile: on ? nil : true, isPrivate: on, userInitiated: false)
+               app.actions.editWorkspace(workspace, isPrivate: on, userInitiated: false)
              }))
       ExtensionsSettingsSlot(workspace: workspace)
     }
@@ -384,6 +380,22 @@ struct WorkspaceSettingsPopover: View {
     newTitle = workspace.title ?? ""
     workspace.liveState.editingAttribute = nil
     if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
+  }
+
+  private var profileRow: some View {
+    HStack {
+      Text("Profile").fontWeight(.medium).foregroundColor(.primary).opacity(workspace.isPrivate ? 0.5 : 1)
+      Image(systemName: "questionmark.circle.fill").foregroundColor(.secondary.opacity(0.5))
+        .help(workspace.isPrivate ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint)
+      Spacer()
+      ProfilePickerMenu(app: app, workspace: workspace, manageProfiles: {
+        workspace.liveState.editingAttribute = nil
+        app.commandSystem?.env.modals.present(.accountPreferences(.profiles))
+      })
+      .disabled(workspace.isPrivate)
+      .opacity(workspace.isPrivate ? 0.5 : 1)
+    }
+    .e2eFrame("workspaceSettings.profile")
   }
 
   private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {

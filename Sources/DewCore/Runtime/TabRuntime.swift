@@ -227,15 +227,14 @@ public final class TabRuntime {
   /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
   /// private workspace gives each page an off-the-record context of its own).
   public func expectedProfile(for tab: BrowserTab) -> ProfileKind {
-    if tab.isApplet, let scope = tab.appletScope { return scope.profile }
+    if tab.isApplet, let scope = tab.appletScope { return scope.engineProfile }
     return tab.workspace?.profileKind(forPage: tab.id) ?? .shared
   }
 
-  /// A workspace's Separate Profiles / Incognito setting changed: its open pages move to the profile it uses now. Each
-  /// browser in another cookie jar closes (with its popup) and a new one loads the page's URL in the new profile — at
-  /// once for pages on screen (main, side, mini-windows), when next shown for the others. The old profile's data stays
-  /// (turning Separate Profiles off and on again finds its logins again). Returns the
-  /// pages moved.
+  /// A workspace's profile or Incognito setting changed: its open pages move to the profile it uses now. Each browser in
+  /// another cookie jar closes (with its popup) and a new one loads the page's URL in the new profile — at once for pages
+  /// on screen (main, side, mini-windows), when next shown for the others. The old profile's data stays (moving back
+  /// finds its logins again). Returns the pages moved.
   @discardableResult
   public func workspaceProfileDidChange(_ workspace: Workspace) -> [BrowserTab] {
     let moved = browsers.compactMap { id, handle -> BrowserTab? in
@@ -944,15 +943,21 @@ public final class TabRuntime {
 
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
     let url = browser.state.url ?? URL(string: "about:blank")!
-    // A tab Chrome created in a separate-cookies workspace's profile (its extensions) belongs to that workspace; one
-    // created in a private page's context (an extension acting on it) to that page's workspace. Never to a normal
-    // workspace (it would be saved and synced): with that page gone, to the workspace it was closed from, else to a
-    // private workspace, a new one if there is none. One in a kept profile that lands in a private workspace (the
-    // shared profile's extensions, a shared applet's, while it's current) loads its URL off the record there (`adopt`).
+    // A tab Chrome created in a profile other than Personal (its extensions) belongs to a workspace on that profile: the
+    // current one if it is, else the most recently used; one created in a private page's context (an extension acting
+    // on it) to that page's workspace. Never to a normal workspace (it would be saved and synced): with that page gone,
+    // to the workspace it was closed from, else to a private workspace, a new one if there is none. One in a kept
+    // profile that lands in a private workspace (the shared profile's extensions, a shared applet's, while it's current)
+    // loads its URL off the record there (`adopt`).
     var workspace = library.currentWorkspace
     switch browser.profile {
     case .isolated(let id):
-      if let uuid = UUID(uuidString: id), let owner = library.workspace(withID: uuid) { workspace = owner }
+      let onProfile = UUID(uuidString: id).map { uuid in library.workspaces.filter { $0.profileID == uuid && !$0.isPrivate } } ?? []
+      if let current = library.currentWorkspace, onProfile.contains(current) {
+        workspace = current
+      } else if let owner = onProfile.max(by: { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }) {
+        workspace = owner
+      }
     case .incognito(let id):
       let uuid = UUID(uuidString: id)
       let closedFrom = uuid.flatMap { uuid in actions.recentlyClosed.first { $0.id == uuid }?.privateWorkspaceID }

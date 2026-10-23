@@ -168,7 +168,8 @@ struct CommandModalContent: View {
 
     case .accountPreferences(let category):
       PreferencesModalView(env: env, selected: category, sites: system.sitePreferences,
-                           passwords: system.passwords.map { passwords in { AnyView(passwords.managerView()) } })
+                           passwords: system.passwords.map { passwords in { AnyView(passwords.managerView()) } },
+                           profiles: (env.context as? AppState).map { app in { AnyView(ProfilesPreferencesView(app: app, env: env)) } })
 
     case .preferencesList:
       if let sites = system.sitePreferences {

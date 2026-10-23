@@ -45,9 +45,9 @@ extension Commands {
         inv.context.startEditingWorkspace(id, attribute: .icon)
       },
 
-      CommandDefinition(.editWorkspaceSettings, row: { _ in
-        CommandRow(title: "Edit workspace settings", subtitle: "separate profiles, incognito…", icon: .symbol("gearshape.fill"),
-                   category: .workspaces, keywords: "edit preferences cookies anonymous private shared co-browsing", priority: .medium)
+      CommandDefinition(.editWorkspaceSettings, row: { env in
+        CommandRow(title: "Edit workspace settings", subtitle: "profile, incognito…", icon: .symbol("gearshape.fill"),
+                   disabled: env.context.currentWorkspace?.isQuick == true, category: .workspaces, keywords: "edit preferences cookies anonymous private shared co-browsing", priority: .medium)
       }) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.startEditingWorkspace(id, attribute: .settings)

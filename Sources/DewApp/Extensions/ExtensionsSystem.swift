@@ -64,6 +64,9 @@ final class ExtensionsSystem {
   @ObservationIgnored var holdSidebarOpen: (Bool) -> Void = { _ in }
   /// Relaunch into the "Workspace Settings" popover of a workspace (overflow menu item).
   @ObservationIgnored var openWorkspaceSettings: (UUID) -> Void = { _ in }
+  /// The workspaces on a profile (its isolated Chromium profile gets their extensions). Until the app sets it: the
+  /// workspace with the profile's id (Separate Profiles).
+  @ObservationIgnored var workspacesOnProfile: (UUID) -> [UUID] = { [$0] }
 
   var env: CommandEnvironment { commands.env }
   var context: any CommandContext { commands.env.context }
@@ -95,11 +98,11 @@ final class ExtensionsSystem {
     commands.env.extensions = self
     controller.onChange = { [weak self] in self?.installedDidChange() }
     controller.onInstallRequest = { [weak self] request in self?.presentInstallPrompt(request) }
-    // Workspaces with separate cookies have their own Chromium profile: the engine installs the extensions active
-    // there (global ∪ workspace scope) into it and keeps it in sync (profile id == workspace id).
+    // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
+    // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
-      guard let self, let workspace = UUID(uuidString: profileID) else { return [] }
-      return self.model.isolatedProfileExtensionIDs(for: workspace)
+      guard let self, let profile = UUID(uuidString: profileID) else { return [] }
+      return self.model.isolatedProfileExtensionIDs(forWorkspaces: self.workspacesOnProfile(profile))
     }
     model.onSettingsChange = { [weak controller] in controller?.isolatedProfileExtensionsDidChange() }
     writeIcons()

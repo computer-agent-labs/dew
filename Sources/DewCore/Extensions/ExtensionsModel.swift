@@ -131,6 +131,13 @@ public final class ExtensionsModel {
     Set(installed.map(\.id).filter { isActive($0, in: workspace) })
   }
 
+  /// Ids a profile other than Personal should have (`BrowserProfile`): global ∪ the scope of each of its workspaces; the
+  /// global ones alone for a profile no workspace is on (its applets).
+  public func isolatedProfileExtensionIDs(forWorkspaces workspaces: [UUID]) -> Set<String> {
+    let scopes: [UUID?] = workspaces.isEmpty ? [nil] : workspaces
+    return Set(installed.map(\.id).filter { id in scopes.contains { isActive(id, in: $0) } })
+  }
+
   /// Pinned extensions of a workspace, alphabetical.
   public func pinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] {
     activeExtensions(in: workspace).filter { isPinned($0.id, in: workspace) }

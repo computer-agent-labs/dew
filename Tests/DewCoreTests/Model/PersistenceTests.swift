@@ -33,7 +33,7 @@ final class SessionStoreTests: XCTestCase {
     let work = Fixture.workspace("Work", in: library)
     work.icon = "💼"
     let home = Fixture.workspace("Home", in: library)
-    home.separateCookies = true
+    home.profileID = home.id
     let a = Fixture.tab("https://a.com", in: work)
     let a1 = Fixture.tab("https://a.com/1", in: work, parent: a)
     let b = Fixture.tab("https://b.com", in: work)

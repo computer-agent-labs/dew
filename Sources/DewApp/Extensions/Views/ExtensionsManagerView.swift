@@ -120,7 +120,7 @@ struct ExtensionsManagerView: View {
       VStack(alignment: .leading, spacing: 20) {
         infoRow("🧩", "Download any extension",
                 "You can download extensions directly from the Chrome Extension Store, except ad-blockers (because it's already built-in!).")
-        infoRow("👌", "Workspace-specific", "Choose which workspaces to active your extensions in. They're installed in every workspace; one with Separate Profiles keeps their sign-in separate.")
+        infoRow("👌", "Workspace-specific", "Choose which workspaces to active your extensions in. They're installed in every workspace; each profile keeps their sign-in separate.")
         infoRow("📌", "Pinned", "Pin any extension to easily access it from your left panel.")
       }
       HStack(spacing: 8) {

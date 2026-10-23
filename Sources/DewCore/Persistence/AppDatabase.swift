@@ -4,9 +4,9 @@ import GRDB
 /// The app's SQLite database (GRDB). WAL mode (DatabasePool), explicit migrations.
 ///
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
-/// (fractional `sortKey` ordering, one-level `parentId`), applets, site settings by host and the library's settings.
-/// Plus this Mac's own state (`appState`), history items/visits with an FTS5 index on (title, url), and tags on history
-/// items.
+/// (fractional `sortKey` ordering, one-level `parentId`), profiles, applets, site settings by host and the library's
+/// settings. Plus this Mac's own state (`appState`), history items/visits with an FTS5 index on (title, url), and tags
+/// on history items.
 public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 
@@ -135,6 +135,10 @@ public struct AppDatabase: Sendable {
     }
     m.registerMigration("v2-dew-agent-reports") { db in
       try db.alter(table: "tab") { t in t.add(column: "dewAgentReport", .text) }
+    }
+    // Profiles (`BrowserProfile`): the workspace's, nil for Personal.
+    m.registerMigration("v3-profiles") { db in
+      try db.alter(table: "workspace") { t in t.add(column: "profileId", .text) }
     }
     m.registerMigration("v5-dew-storage", migrate: DewStorageMigration.migrate)
     return m

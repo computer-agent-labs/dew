@@ -32,9 +32,17 @@ public final class BrowserLibrary {
     didSet { if oldValue != globalPinnedExtensionIds { changeLog.touchSetting(SettingKey.globalPinnedExtensionIds) } }
   }
 
+  /// The profiles (`BrowserProfile`): Personal first, then the others in the order they were made. Workspaces refer to
+  /// them by id (`Workspace.profileID`), in `sortKey` order.
+  public private(set) var profiles: [BrowserProfile] = [.personal()]
+  /// The profile new workspaces get (Preferences › Profiles' default): Personal unless the user picked another.
+  public var defaultProfileID: UUID = BrowserProfile.personalID {
+    didSet { if oldValue != defaultProfileID { changeLog.touchSetting(SettingKey.defaultProfileId) } }
+  }
+
   /// Applets (request, 2026-09-30): up to `maxApplets` pages pinned above a workspace's pages, one set per
-  /// `AppletScope` (the shared profile's, and each Separate Profiles workspace's own). Ordered; each applet belongs to no
-  /// workspace (`BrowserTab.appletLibrary`).
+  /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace
+  /// (`BrowserTab.appletLibrary`).
   public private(set) var appletSets: [AppletScope: [BrowserTab]] = [:]
   public nonisolated static let maxApplets = 6
   /// The applet shown in the main pane instead of the current workspace's main page (not persisted; a workspace
@@ -108,7 +116,7 @@ public final class BrowserLibrary {
   public var promotedLegacyQuickWorkspaces = 0
 
   /// Quick, made when it's missing (first launch, an import, another Mac's record) and put back as Dew has it when it isn't
-  /// (its name, icon and place are Dew's, the same on every Mac). Recorded.
+  /// (its name, icon, profile and place are Dew's, the same on every Mac). Recorded.
   @discardableResult
   public func ensureQuick() -> Workspace {
     let ws = workspaces.first(where: \.isQuick) ?? archivedWorkspaces.first(where: \.isQuick) ?? Workspace(id: Workspace.quickWorkspaceId)
@@ -116,6 +124,7 @@ public final class BrowserLibrary {
     if ws.icon != Workspace.quickIcon { ws.icon = Workspace.quickIcon }
     if ws.iconURL != nil { ws.iconURL = nil }
     if ws.isPrivate { ws.isPrivate = false }
+    if ws.profileID != nil { ws.profileID = nil }
     if ws.closesWhenEmpty { ws.closesWhenEmpty = false }
     if ws.archivedTimestamp != nil { ws.archivedTimestamp = nil }
     removeFromArchivedWorkspaces(ws)
@@ -140,6 +149,10 @@ public final class BrowserLibrary {
     workspaces = sorted
     for ws in sorted { changeLog.touch(ws) }
   }
+
+  /// Another Mac's place for a profile (live sync): profiles have no place of their own yet (no `sortKey`), so
+  /// there is nothing to take.
+  func setProfileOrder(_ id: UUID, sortKey: Double) {}
 
   /// Another Mac's place for an applet in its set (live sync).
   func setAppletOrder(_ tab: BrowserTab, sortKey: Double) {
@@ -225,6 +238,89 @@ public final class BrowserLibrary {
     if let active = activeApplet, !active.isApplet { activeApplet = nil }
   }
 
+  // MARK: Profiles
+
+  public var personalProfile: BrowserProfile { profiles.first(where: \.isPersonal) ?? .personal() }
+
+  /// The profile with this id (nil: Personal).
+  public func profile(withID id: UUID?) -> BrowserProfile? {
+    let id = id ?? BrowserProfile.personalID
+    return profiles.first { $0.id == id }
+  }
+
+  /// The profile a workspace is on (Personal for one whose profile isn't known yet).
+  public func profile(of workspace: Workspace) -> BrowserProfile {
+    profile(withID: workspace.profileID) ?? personalProfile
+  }
+
+  /// The default profile, Personal if it's gone.
+  public var defaultProfile: BrowserProfile { profile(withID: defaultProfileID) ?? personalProfile }
+
+  /// The open, then the archived, workspaces on a profile, in order.
+  public func workspaces(onProfile id: UUID) -> [Workspace] {
+    let target: UUID? = id == BrowserProfile.personalID ? nil : id
+    return (workspaces + archivedWorkspaces.filter { !workspaces.contains($0) }).filter { $0.profileID == target }
+  }
+
+  public func addProfile(_ profile: BrowserProfile) {
+    guard !profiles.contains(where: { $0.id == profile.id }) else { return }
+    profiles.append(profile)
+    changeLog.touchProfile(profile.id)
+  }
+
+  /// Saves a renamed or recoloured profile.
+  public func updateProfile(_ profile: BrowserProfile) {
+    guard let i = profiles.firstIndex(where: { $0.id == profile.id }), profiles[i] != profile else { return }
+    profiles[i] = profile
+    changeLog.touchProfile(profile.id)
+  }
+
+  /// Takes a profile out of the list (never Personal); the default goes back to Personal if it was the default. Its
+  /// workspaces are moved first (`BrowserActions.deleteProfile`), or it would be adopted again.
+  public func removeProfile(_ id: UUID) {
+    guard id != BrowserProfile.personalID, let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+    profiles.remove(at: i)
+    if defaultProfileID == id { defaultProfileID = BrowserProfile.personalID }
+    changeLog.touchProfile(id)
+  }
+
+  /// Every workspace's profile is in the list: one the list doesn't have (a workspace that had Separate Profiles, one
+  /// from the SigmaOS import or a cloud session, one whose profile was deleted while it waited in an undo) is added,
+  /// named after the workspace, so the Chromium profile keyed by that id — and the logins in it — stay the workspace's.
+  public func adoptProfiles() {
+    let adopted = Self.profiles(profiles, adopting: workspaces + archivedWorkspaces)
+    guard adopted.count != profiles.count else { return }
+    let known = Set(profiles.map(\.id))
+    profiles = adopted
+    for profile in adopted where !known.contains(profile.id) { changeLog.touchProfile(profile.id) }
+  }
+
+  /// `profiles` and, after them, one for each workspace whose profile they don't have (`adoptProfiles`).
+  public static func profiles(_ profiles: [BrowserProfile], adopting workspaces: [Workspace]) -> [BrowserProfile] {
+    var result = profiles
+    var known = Set(profiles.map(\.id))
+    for ws in workspaces {
+      guard let id = ws.profileID, known.insert(id).inserted else { continue }
+      let title = ws.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let name = BrowserProfile.uniqueName(title.isEmpty ? "Profile" : title, avoiding: result.map(\.name))
+      let profile = BrowserProfile(id: id, name: name, color: ProfileColor.next(after: result.map(\.color)), createdAt: ws.createdAt)
+      result.append(profile)
+    }
+    return result
+  }
+
+  /// Restores the profiles without recording changes (session restore). Personal is always there, first; a default that
+  /// isn't in the list is Personal.
+  public func restoreProfiles(_ restored: [BrowserProfile], defaultID: UUID?) {
+    var seen = Set<UUID>()
+    let others = restored.filter { !$0.isPersonal && seen.insert($0.id).inserted }
+    profiles = [restored.first(where: \.isPersonal) ?? .personal()] + others
+    let fallback = BrowserProfile.personalID
+    changeLog.withoutRecording {
+      defaultProfileID = defaultID.flatMap { id in profiles.contains { $0.id == id } ? id : nil } ?? fallback
+    }
+  }
+
   public func addPagePreference(_ preference: PagePreference) {
     pagePreferences.append(preference)
     preference.library = self
@@ -247,11 +343,13 @@ public final class BrowserLibrary {
     self.pagePreferences = pagePreferences
     for p in pagePreferences { p.library = self }
     changeLog.withoutRecording { self.currentWorkspace = current }
+    adoptProfiles()
   }
 
   private func attach(_ workspace: Workspace) {
     workspace.library = self
     for tab in workspace.tabs { changeLog.touch(tab) }
+    adoptProfiles()
   }
 
   private func detach(_ workspace: Workspace) {

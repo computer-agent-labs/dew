@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Preferences › Websites › Data: sites with stored data per profile (default + workspaces with
-/// their own store), multi-select, "Clear data (all websites)" / "Clear data (N websites)".
+/// Preferences › Websites › Data: sites with stored data per profile (Personal, then every
+/// other profile with data), multi-select, "Clear data (all websites)" /
+/// "Clear data (N websites)".
 struct WebsiteDataManagerView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
 
   @State private var loaded = false
-  /// (workspace id or nil = default profile, records sorted by domain).
+  /// (profile id or nil = Personal, records sorted by domain).
   @State private var stores: [(UUID?, [WebsiteDataRecord])] = []
   @State private var selectedStore: UUID?
   @State private var searchText = ""
@@ -92,8 +93,7 @@ struct WebsiteDataManagerView: View {
     .popover(isPresented: Binding(get: { showDropDown && stores.count > 1 }, set: { showDropDown = $0 }), arrowEdge: .bottom) {
       VStack(spacing: 0) {
         ForEach(stores.map(\.0), id: \.self) { id in
-          ProfileCell(icon: id.flatMap(workspace)?.iconSpec ?? .symbol("globe"), title: id.flatMap(workspace)?.title ?? "All workspaces",
-                      isDefault: id == nil, selected: selectedStore == id) {
+          ProfileCell(profile: storeProfile(id), selected: selectedStore == id) {
             selectedStore = id
             toClear = []
             showDropDown = false
@@ -105,20 +105,21 @@ struct WebsiteDataManagerView: View {
     .smoothCornerRadius(5)
   }
 
-  private func workspace(_ id: UUID) -> WorkspaceSummary? { env.context.workspaces.first { $0.id == id } }
-
-  private func profileTitle(_ id: UUID?) -> String {
-    guard let id, let workspace = workspace(id) else { return "default profile" }
-    return IconText.titleWithIcon(workspace)
+  /// The profile of a store (nil: Personal).
+  private func storeProfile(_ id: UUID?) -> BrowserProfile {
+    let profiles = env.context.profiles
+    return profiles.first { $0.id == (id ?? BrowserProfile.personalID) } ?? profiles.first(where: \.isPersonal) ?? .personal()
   }
+
+  private func profileTitle(_ id: UUID?) -> String { "\(storeProfile(id).name) profile" }
 
   private func load() async {
     let ctx = env.context
-    let defaults = await ctx.websiteDataRecords(workspaceID: nil).sorted { $0.domain < $1.domain }
+    let defaults = await ctx.websiteDataRecords(profileID: nil).sorted { $0.domain < $1.domain }
     var loadedStores: [(UUID?, [WebsiteDataRecord])] = [(nil, defaults)]
-    for workspace in ctx.workspaces where !workspace.isPrivate {
-      let records = await ctx.websiteDataRecords(workspaceID: workspace.id).sorted { $0.domain < $1.domain }
-      if !records.isEmpty { loadedStores.append((workspace.id, records)) }
+    for profile in ctx.profiles where !profile.isPersonal {
+      let records = await ctx.websiteDataRecords(profileID: profile.id).sorted { $0.domain < $1.domain }
+      if !records.isEmpty { loadedStores.append((profile.id, records)) }
     }
     stores = loadedStores
     loaded = true
@@ -128,7 +129,7 @@ struct WebsiteDataManagerView: View {
     let store = selectedStore
     let domains = toClear.isEmpty ? nil : Array(toClear)
     Task {
-      await env.context.clearWebsiteData(domains: domains, workspaceID: store)
+      await env.context.clearWebsiteData(domains: domains, profileID: store)
       if let domains {
         stores = stores.map { id, records in (id, id == store ? records.filter { !domains.contains($0.domain) } : records) }
       } else {
@@ -172,12 +173,10 @@ private struct WebsiteDataRow: View {
   }
 }
 
-/// Old `WorkspaceWithDataStoreCell`: icon, title (primary when selected or hovered), " – default" for the default
-/// profile, 200 × 32.
+/// The profile's badge and name (primary when selected or hovered), 200 × 32. (No " – default": the default
+/// profile is the one new workspaces get, not always Personal.)
 private struct ProfileCell: View {
-  let icon: IconSpec
-  let title: String
-  let isDefault: Bool
+  let profile: BrowserProfile
   let selected: Bool
   let select: () -> Void
   @State private var hovering = false
@@ -185,11 +184,10 @@ private struct ProfileCell: View {
   var body: some View {
     Button(action: select) {
       HStack(spacing: 5) {
-        IconGlyph(icon: icon, font: .system(size: 13), size: 18)
+        ProfileBadge(profile: profile, size: 18)
         HStack(spacing: 0) {
-          Text(title)
+          Text(profile.name)
             .foregroundColor(selected || hovering ? .primary : .secondary)
-          if isDefault { Text(" – default").foregroundColor(.secondary) }
         }
         .font(.body.weight(.medium))
         .frame(maxWidth: .infinity, alignment: .leading)

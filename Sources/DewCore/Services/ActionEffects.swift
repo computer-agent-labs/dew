@@ -59,9 +59,11 @@ public protocol ActionEffects: AnyObject {
   func dismissModal()
   /// Drop the tab's engine browser (done / suspend / archive).
   func unload(_ tab: BrowserTab)
-  /// A workspace's Chromium profile changed (Separate Profiles / Incognito): its open pages move to the new profile
+  /// A workspace's Chromium profile changed (its profile, Incognito): its open pages move to the new profile
   /// (`TabRuntime.workspaceProfileDidChange`).
   func workspaceProfileDidChange(_ workspace: Workspace)
+  /// A deleted profile's cookies and site data go (`BrowserEngine.deleteProfileData`), once its pages have left it.
+  func deleteProfileData(_ profile: ProfileKind)
   /// Open or close the split-screen side panel (and show the side web view when opening).
   func setSplitScreen(open: Bool)
   /// Show the side panel's home (no side page).
@@ -83,6 +85,7 @@ public extension ActionEffects {
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
   func workspaceProfileDidChange(_ workspace: Workspace) {}
+  func deleteProfileData(_ profile: ProfileKind) {}
   func setSplitScreen(open: Bool) {}
   func showSideHome() {}
   func didActivate(_ tab: BrowserTab) {}
@@ -105,6 +108,7 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var undoStack: [(title: String, stack: Bool, undo: @MainActor () -> Void)] = []
   public private(set) var unloaded: [BrowserTab] = []
   public private(set) var profileChanges: [Workspace] = []
+  public private(set) var deletedProfileData: [ProfileKind] = []
   public private(set) var splitScreenOpen: Bool?
   public private(set) var activated: [BrowserTab] = []
   public private(set) var miniWindowRequests: [[BrowserTab]] = []
@@ -117,6 +121,7 @@ public final class RecordingEffects: ActionEffects {
   public func present(confirmation: ConfirmationRequest) { confirmations.append(confirmation) }
   public func unload(_ tab: BrowserTab) { unloaded.append(tab) }
   public func workspaceProfileDidChange(_ workspace: Workspace) { profileChanges.append(workspace) }
+  public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }
   public func setSplitScreen(open: Bool) { splitScreenOpen = open }
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
   public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }

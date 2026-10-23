@@ -186,6 +186,13 @@ public final class SessionStore {
         batch.deleteAppletIds.append(tab.id.uuidString)
       }
     }
+    for id in drained.profiles {
+      if let index = library.profiles.firstIndex(where: { $0.id == id }) {
+        batch.upsertProfiles.append(record(for: library.profiles[index], at: index))
+      } else {
+        batch.deleteProfileIds.append(id.uuidString)
+      }
+    }
     var written = Set<String>()
     for site in drained.sites {
       let isDefault = site === library.defaultPagePreference
@@ -202,6 +209,7 @@ public final class SessionStore {
   static func libraryRows(_ library: BrowserLibrary) -> ChangeBatch.LibraryRows {
     ChangeBatch.LibraryRows(
       applets: library.appletSets.flatMap { scope, tabs in tabs.map { appletRecord(for: $0, in: scope) } },
+      profiles: library.profiles.enumerated().map { record(for: $1, at: $0) },
       sites: siteRecords(library.pagePreferences, default: library.defaultPagePreference),
       settings: SettingKey.all.map { settingRecord($0, library) })
   }
@@ -214,6 +222,7 @@ public final class SessionStore {
 
   static func settingRecord(_ key: String, _ library: BrowserLibrary) -> SettingRecord {
     let value: String? = switch key {
+    case SettingKey.defaultProfileId: DewStorageMigration.encode(library.defaultProfileID.uuidString)
     case SettingKey.globalPinnedExtensionIds:
       library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
     default: nil
@@ -231,6 +240,12 @@ public final class SessionStore {
                  lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON)
   }
 
+  /// A profile's row; its place in the list is its order (Personal first).
+  static func record(for profile: BrowserProfile, at index: Int) -> ProfileRecord {
+    ProfileRecord(id: profile.id.uuidString, sortKey: profile.isPersonal ? 0 : Double(index), name: profile.name,
+                  color: profile.color.rawValue, createdAt: profile.createdAt)
+  }
+
   /// The creation date written for an incognito workspace and its pages: none of their times are kept.
   static let undated = Date(timeIntervalSince1970: 0)
 
@@ -239,12 +254,12 @@ public final class SessionStore {
   static func record(for ws: Workspace) -> WorkspaceRecord {
     let incognito = ws.isPrivate
     return WorkspaceRecord(id: ws.id.uuidString, sortKey: ws.sortKey, title: ws.title, icon: ws.icon, iconURL: ws.iconURL?.absoluteString,
-                           isPrivate: incognito, separateCookies: ws.separateCookies, autoClosing: ws.closesWhenEmpty,
+                           isPrivate: incognito, autoClosing: ws.closesWhenEmpty,
                            archivedAt: incognito ? ws.archivedTimestamp.map { _ in undated } : ws.archivedTimestamp,
                            showBadge: incognito ? false : ws.showBadge,
                            pinnedExtensionIds: encode(ws.pinnedExtensionIds), activeExtensionIds: encode(ws.activeExtensionIds),
                            primaryTabId: ws.primaryTab?.id.uuidString, secondaryTabId: ws.secondaryTab?.id.uuidString,
-                           createdAt: incognito ? undated : ws.createdAt)
+                           createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString)
   }
 
   /// An incognito workspace's page keeps only what reopens it in place (2026-10-12): its address, its title (and the
@@ -305,6 +320,7 @@ public final class SessionStore {
     var workspaces: [WorkspaceRecord]
     var tabs: [TabRecord]
     var applets: [AppletRecord]
+    var profiles: [ProfileRecord]
     var sites: [SiteRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
@@ -313,6 +329,7 @@ public final class SessionStore {
       StoredRows(workspaces: try WorkspaceRecord.order(Column("sortKey")).fetchAll(db),
                  tabs: try TabRecord.order(Column("workspaceId"), Column("sortKey")).fetchAll(db),
                  applets: try AppletRecord.order(Column("scope"), Column("sortKey")).fetchAll(db),
+                 profiles: try ProfileRecord.order(Column("sortKey")).fetchAll(db),
                  sites: try SiteRecord.fetchAll(db),
                  settings: try SettingRecord.fetchAll(db),
                  appState: try AppStateRecord.fetchAll(db))
@@ -344,7 +361,7 @@ public final class SessionStore {
         let ws = Workspace(id: id, title: r.title, icon: r.icon, createdAt: r.createdAt)
         ws.iconURL = r.iconURL.flatMap(URL.init(string:))
         ws.isPrivate = r.isPrivate
-        ws.separateCookies = r.separateCookies
+        ws.profileID = r.profileId.flatMap(UUID.init(uuidString:))
         // Only an incognito workspace closes when emptied; SigmaOS imports' and earlier builds' quick workspaces load as
         // ordinary ones, written back so the next save stores false.
         ws.closesWhenEmpty = r.autoClosing && r.isPrivate
@@ -396,21 +413,25 @@ public final class SessionStore {
       let p = pagePreference(from: r)
       if p.isDefault { defaultPref = p } else { prefs.append(p) }
     }
+    library.restoreProfiles(rows.profiles.compactMap(profile(from:)),
+                            defaultID: setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:)))
+    // Adopts the profiles of workspaces whose profile isn't in the list (recorded: written with the next flush).
     library.restore(workspaces: active, archived: archived, current: current, pagePreferences: prefs)
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
       library.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
       let pageIDs = Set((active + archived).flatMap(\.tabs).map(\.id))
-      library.restoreApplets(applets(rows.applets, excluding: pageIDs, owners: Set((active + archived).map(\.id))))
+      library.restoreApplets(applets(rows.applets, excluding: pageIDs,
+                                     owners: Set(library.profiles.map(\.id) + (active + archived).map(\.id))))
     }
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
     return library
   }
 
-  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages and place, its
-  /// flag written back as false. Only the "+" a window was left on goes: open, holding nothing but unused New Pages (no
-  /// Dew Agent report, no subpage), and no site naming it. A window that showed it opens as a new window does.
-  /// Recorded, so the rows are saved that way.
+  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages, profile and
+  /// place, its flag written back as false. Only the "+" a window was left on goes: open, holding nothing but unused
+  /// New Pages (no Dew Agent report, no subpage), and no site naming it. A window that showed it opens as a new window
+  /// does. Recorded, so the rows are saved that way.
   static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
     let prefs = library.pagePreferences + [library.defaultPagePreference]
     library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
@@ -426,14 +447,20 @@ public final class SessionStore {
     }
   }
 
+  static func profile(from r: ProfileRecord) -> BrowserProfile? {
+    guard let id = UUID(uuidString: r.id) else { return nil }
+    return BrowserProfile(id: id, name: r.name, color: ProfileColor(rawValue: r.color) ?? .blue, createdAt: r.createdAt)
+  }
+
   /// Applets from their rows, by set, in order. A page that is also in a workspace (a crash between the two writes)
-  /// stays a page; the set of a workspace that no longer exists is dropped.
+  /// stays a page; the set of a profile that no longer exists is dropped, unless a workspace has its id (the set a
+  /// workspace kept from Separate Profiles while it was off: a profile made from it gets that id, `BrowserActions.createProfile(for:)`).
   static func applets(_ records: [AppletRecord], excluding existing: Set<UUID>, owners: Set<UUID>) -> [AppletScope: [BrowserTab]] {
     var seen = existing
     var sets: [AppletScope: [BrowserTab]] = [:]
     for r in records {
       guard let scope = AppletScope(storageKey: r.scope), let id = UUID(uuidString: r.id), seen.insert(id).inserted else { continue }
-      if case .workspace(let owner) = scope, !owners.contains(owner) { continue }
+      if case .profile(let owner) = scope, !owners.contains(owner) { continue }
       sets[scope, default: []].append(applet(from: r))
     }
     return sets

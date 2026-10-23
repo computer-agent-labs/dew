@@ -1,33 +1,48 @@
 import Foundation
 
-/// Which set of applets a workspace shows (2026-09-30): the workspaces on the shared profile share one set; a
-/// workspace with its own profile (Separate Profiles) has a set of its own, signed in with that profile's cookies. A
-/// private workspace shows the shared set, only to open (2026-10-15; `Workspace.editableAppletScope`).
+/// Which set of applets a workspace shows (2026-09-30; by profile since 2026-10-23): the workspaces on a profile
+/// share its set, signed in with that profile's cookies — Personal's (the shared set) or another profile's own. A private
+/// workspace shows the shared set, only to open (2026-10-15; `Workspace.editableAppletScope`).
 public enum AppletScope: Hashable, Sendable {
   case shared
-  /// The applets of the workspace with this id, in its own profile.
-  case workspace(UUID)
+  /// The applets of the profile with this id (`BrowserProfile`, never Personal), loaded in it. A profile adopted from a
+  /// workspace with Separate Profiles has that workspace's id, so its set kept its key.
+  case profile(UUID)
 
   /// The Chromium profile the scope's applets load in.
-  public var profile: ProfileKind {
+  public var engineProfile: ProfileKind {
     switch self {
     case .shared: return .shared
-    case .workspace(let id): return .isolated(id: id.uuidString)
+    case .profile(let id): return BrowserProfile.engineProfile(for: id)
     }
   }
 
-  /// As stored (`AppletRecord.scope`): nil for the shared set, else the workspace's id.
+  /// The profile whose set it is (nil: Personal's, the shared set).
+  public var profileID: UUID? {
+    switch self {
+    case .shared: return nil
+    case .profile(let id): return id
+    }
+  }
+
+  /// The set of a profile (`Workspace.profileID`; nil: Personal, the shared set).
+  public init(profileID: UUID?) {
+    guard let profileID, profileID != BrowserProfile.personalID else { self = .shared; return }
+    self = .profile(profileID)
+  }
+
+  /// As stored (`AppletRecord.scope`): nil for the shared set, else the profile's id.
   public var storageKey: String? {
     switch self {
     case .shared: return nil
-    case .workspace(let id): return id.uuidString
+    case .profile(let id): return id.uuidString
     }
   }
 
   public init?(storageKey: String?) {
     guard let storageKey else { self = .shared; return }
     guard let id = UUID(uuidString: storageKey) else { return nil }
-    self = .workspace(id)
+    self = .profile(id)
   }
 }
 
@@ -52,10 +67,9 @@ public struct AppletOrigin: Hashable, Sendable {
 }
 
 extension Workspace {
-  /// The applets this workspace shows: its own (Separate Profiles), else the shared set. A private workspace shows the
-  /// shared set too.
+  /// The applets this workspace shows: its profile's. A private workspace shows the shared set.
   public var appletScope: AppletScope {
-    !isPrivate && separateCookies ? .workspace(id) : .shared
+    isPrivate ? .shared : AppletScope(profileID: profileID)
   }
 
   /// The set this workspace's pages are pinned into, its applets added to and unpinned into: none for a private one

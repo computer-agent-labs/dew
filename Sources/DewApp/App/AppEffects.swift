@@ -193,11 +193,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.runtime.unload(tab)
   }
 
-  /// Separate Profiles / Incognito toggled: the workspace's pages move to the new profile (shown ones reload there now,
-  /// mini-windows stay open), then visibility and activation are re-applied to the new browsers.
+  /// Profile / Incognito changed: the workspace's pages move to the new profile (shown ones reload there now,
+  /// mini-windows stay open), then visibility and activation are re-applied to the new browsers. The extensions its
+  /// workspace scope adds follow it to its new Chromium profile.
   func workspaceProfileDidChange(_ workspace: Workspace) {
+    app.engine.extensions.isolatedProfileExtensionsDidChange()
     guard !app.runtime.workspaceProfileDidChange(workspace).isEmpty else { return }
     app.refreshDisplayedTabs(immediately: true)
+  }
+
+  /// A deleted profile's cookies and site data (`BrowserActions.deleteProfile`, after its pages moved out).
+  func deleteProfileData(_ profile: ProfileKind) {
+    let engine = app.engine
+    Task { @MainActor in await engine.deleteProfileData(profile) }
   }
 
   func setSplitScreen(open: Bool) {

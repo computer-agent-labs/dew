@@ -32,7 +32,7 @@ extension UISuites {
       }
       try ctx.require(app.actions.pinAsApplet(drawn), "pinned as an applet, like Slack")
       if E2EPrivacy.enabled {
-        ctx.expectEqual(drawn.appletScope, .workspace(try ctx.unwrap(UUID(uuidString: t.ws), "fixture workspace ID")),
+        ctx.expectEqual(drawn.appletScope, .profile(try ctx.unwrap(UUID(uuidString: t.ws), "fixture workspace ID")),
                         "the fixture applet does not change the copied shared set")
       }
 

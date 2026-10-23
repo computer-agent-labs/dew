@@ -193,9 +193,11 @@ public protocol CommandContext: AnyObject {
   /// Called when a modal is presented or dismissed: the app should make the window first responder while a modal is
   /// up and return focus to the page afterwards, and ignore page mouse-moves.
   func modalPresentationDidChange(isPresented: Bool)
-  /// Websites with stored data for a profile (`nil` = default profile).
-  func websiteDataRecords(workspaceID: UUID?) async -> [WebsiteDataRecord]
-  func clearWebsiteData(domains: [String]?, workspaceID: UUID?) async
+  /// The profiles (`BrowserProfile`), Personal first.
+  var profiles: [BrowserProfile] { get }
+  /// Websites with stored data in a profile (`nil` = Personal, the shared one).
+  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord]
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async
   func clearAllCookies()
   func clearHistory()
   func toggleExtensionPopup(_ extensionID: String)
@@ -290,8 +292,9 @@ public extension CommandContext {
 public extension CommandContext {
   func image(for url: URL) async -> NSImage? { nil }
   func modalPresentationDidChange(isPresented: Bool) {}
-  func websiteDataRecords(workspaceID: UUID?) async -> [WebsiteDataRecord] { [] }
-  func clearWebsiteData(domains: [String]?, workspaceID: UUID?) async {}
+  var profiles: [BrowserProfile] { [.personal()] }
+  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { [] }
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {}
   func clearAllCookies() {}
   func clearHistory() {}
   func toggleExtensionPopup(_ extensionID: String) {}

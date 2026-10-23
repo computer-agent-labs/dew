@@ -785,11 +785,12 @@ public final class BrowserActions {
   }
 
   @discardableResult
-  public func createWorkspace(title: String, icon: String, iconURL: URL? = nil, tabs: [BrowserTab] = [], separateCookies: Bool = false,
-                              isPrivate: Bool = false, closesWhenEmpty: Bool = false, goTo: Bool = true, editTitle: Bool = false) -> Workspace {
+  public func createWorkspace(title: String, icon: String, iconURL: URL? = nil, tabs: [BrowserTab] = [], ownProfile: Bool = false,
+                              profileID: UUID? = nil, isPrivate: Bool = false, closesWhenEmpty: Bool = false, goTo: Bool = true,
+                              editTitle: Bool = false) -> Workspace {
     let ws = CreateWorkspaceUseCase().execute(.init(library: library, title: title, tabs: tabs, icon: icon, iconURL: iconURL,
-                                                    separateCookies: separateCookies, isPrivate: isPrivate, closesWhenEmpty: closesWhenEmpty))
-    // Created with its pages: not a "first page" (only workspaces that started empty are named).
+                                                    ownProfile: ownProfile, profileID: profileID, isPrivate: isPrivate,
+                                                    closesWhenEmpty: closesWhenEmpty))
     if !tabs.isEmpty { everNavigated.insert(ws.id) }
     if goTo { goToWorkspace(ws) }
     if editTitle { ws.liveState.editingAttribute = .title }
@@ -828,7 +829,9 @@ public final class BrowserActions {
   /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
   @discardableResult
   public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
-    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", goTo: false)
+    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
+    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
+    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
     for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
     if goTo {
       goToWorkspace(ws)
@@ -871,8 +874,11 @@ public final class BrowserActions {
     return createWorkspace(title: pick.title, icon: pick.icon, isPrivate: true, closesWhenEmpty: true, goTo: goTo)
   }
 
-  /// Rename / icon / settings; a user edit keeps an incognito workspace that closes when emptied. A profile change (Separate Profiles /
-  /// Incognito) applies at once: the workspace's open pages move to the new profile.
+  /// Rename / icon / settings; a user edit keeps an incognito workspace that closed when emptied. Not Quick: its name,
+  /// icon, profile and privacy are Dew's. A profile change (Incognito, or `ownProfile`: a
+  /// profile of its own, keyed by the workspace's id, or back on Personal) applies at once: the workspace's open pages
+  /// move to the new profile. An incognito workspace keeps its profile for when it
+  /// isn't any more (`ownProfile` is ignored meanwhile).
   public func editWorkspace(_ ws: Workspace, title: String? = nil, icon: String? = nil, iconURL: URL?? = nil,
                             ownProfile: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
     let profileBefore = ws.persistentProfile
@@ -882,15 +888,27 @@ public final class BrowserActions {
     if let iconURL { ws.iconURL = iconURL }
     if let isPrivate { ws.isPrivate = isPrivate }
     if ws.isPrivate && !wasPrivate { pagesTurnedPrivate(ws.tabs) }
-    if let ownProfile { ws.separateCookies = !ws.isPrivate && ownProfile }
+    if let ownProfile, !ws.isPrivate { ws.profileID = ownProfile ? (ws.profileID ?? ws.id) : nil }
     if userInitiated { ws.closesWhenEmpty = false }
-    if ws.persistentProfile != profileBefore {
-      // The workspace shows another set of applets: an open one gives the main pane back to its page.
-      if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
-      fx.workspaceProfileDidChange(ws)
-      unloadUnshownApplets()
-    }
+    workspaceProfileChanged(ws, from: profileBefore)
     onWorkspaceEdited?(ws)
+  }
+
+  /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
+  /// incognito workspace goes there when Incognito is turned off.
+  public func setProfile(_ profileID: UUID?, for ws: Workspace) {
+    let profileBefore = ws.persistentProfile
+    ws.profileID = profileID
+    workspaceProfileChanged(ws, from: profileBefore)
+    onWorkspaceEdited?(ws)
+  }
+
+  private func workspaceProfileChanged(_ ws: Workspace, from profileBefore: ProfileKind?) {
+    guard ws.persistentProfile != profileBefore else { return }
+    // The workspace shows another set of applets: an open one gives the main pane back to its page.
+    if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
+    fx.workspaceProfileDidChange(ws)
+    unloadUnshownApplets()
   }
 
   public func moveWorkspace(_ ws: Workspace, to index: Int) {

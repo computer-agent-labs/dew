@@ -142,7 +142,7 @@ final class PrivateBrowsingTests: XCTestCase {
     let secret = UUID(), home = UUID(), secretTab = UUID(), homeTab = UUID()
     try db.writer.write { db in
       for (id, title, isPrivate, sortKey) in [(home, "Home", false, 0.0), (secret, "Private", true, 1.0)] {
-        try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: nil, iconURL: nil, isPrivate: isPrivate, separateCookies: false,
+        try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: nil, iconURL: nil, isPrivate: isPrivate,
                             autoClosing: false, archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil,
                             primaryTabId: nil, secondaryTabId: nil, createdAt: Date()).insert(db)
       }

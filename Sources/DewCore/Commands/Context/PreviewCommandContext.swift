@@ -295,8 +295,8 @@ public final class PreviewCommandContext: CommandContext {
 
   public func image(for url: URL) async -> NSImage? { images[url] }
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
-  public func websiteDataRecords(workspaceID: UUID?) async -> [WebsiteDataRecord] { websiteData }
-  public func clearWebsiteData(domains: [String]?, workspaceID: UUID?) async {
+  public func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { profileID == nil ? websiteData : [] }
+  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
     if let domains { websiteData.removeAll { domains.contains($0.domain) } } else { websiteData = [] }
     record("clearWebsiteData(\(domains?.count ?? -1))")
   }

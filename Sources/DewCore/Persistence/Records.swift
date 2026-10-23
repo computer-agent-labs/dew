@@ -11,8 +11,6 @@ public struct WorkspaceRecord: Codable, Sendable, Equatable, FetchableRecord, Pe
   public var icon: String?
   public var iconURL: String?
   public var isPrivate: Bool
-  /// `Workspace.separateCookies` (Separate Profiles: the workspace's own cookies and logins).
-  public var separateCookies: Bool
   public var autoClosing: Bool
   public var archivedAt: Date?
   public var showBadge: Bool
@@ -21,6 +19,8 @@ public struct WorkspaceRecord: Codable, Sendable, Equatable, FetchableRecord, Pe
   public var primaryTabId: String?
   public var secondaryTabId: String?
   public var createdAt: Date
+  /// `Workspace.profileID` (nil: Personal).
+  public var profileId: String? = nil
 }
 
 public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
@@ -42,6 +42,17 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var dewAgentReport: String? = nil
 }
 
+/// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`: its place in the list).
+public struct ProfileRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "profile"
+  public var id: String
+  public var sortKey: Double
+  public var name: String
+  /// `ProfileColor`'s raw value.
+  public var color: String
+  public var createdAt: Date
+}
+
 /// A setting the library keeps (`SettingKey`): its value as JSON.
 public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "setting"
@@ -51,8 +62,9 @@ public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, Pers
 
 /// The settings the library keeps in `setting` (the Mac's own state is in `appState`).
 public enum SettingKey {
+  public static let defaultProfileId = "defaultProfileId"
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
-  public static let all = [globalPinnedExtensionIds]
+  public static let all = [defaultProfileId, globalPinnedExtensionIds]
 }
 
 public struct AppStateRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
@@ -164,6 +176,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteTabIds: [String] = []
   public var upsertApplets: [AppletRecord] = []
   public var deleteAppletIds: [String] = []
+  public var upsertProfiles: [ProfileRecord] = []
+  public var deleteProfileIds: [String] = []
   public var upsertSites: [SiteRecord] = []
   public var deleteSiteHosts: [String] = []
   public var settings: [SettingRecord] = []
@@ -175,14 +189,17 @@ public struct ChangeBatch: Sendable, Equatable {
 
   public struct LibraryRows: Sendable, Equatable {
     public var applets: [AppletRecord]
+    public var profiles: [ProfileRecord]
     public var sites: [SiteRecord]
     public var settings: [SettingRecord]
 
     public func replace(_ db: Database) throws {
       _ = try AppletRecord.deleteAll(db)
+      _ = try ProfileRecord.deleteAll(db)
       _ = try SiteRecord.deleteAll(db)
       _ = try SettingRecord.deleteAll(db)
       for row in applets { try row.insert(db) }
+      for row in profiles { try row.insert(db) }
       for row in sites { try row.insert(db) }
       for row in settings { try row.insert(db) }
     }
@@ -196,10 +213,12 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteWorkspaceIds { _ = try WorkspaceRecord.deleteOne(db, key: id) }
     for id in deleteTabIds { _ = try TabRecord.deleteOne(db, key: id) }
     for id in deleteAppletIds { _ = try AppletRecord.deleteOne(db, key: id) }
+    for id in deleteProfileIds { _ = try ProfileRecord.deleteOne(db, key: id) }
     for host in deleteSiteHosts { _ = try SiteRecord.deleteOne(db, key: host) }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
     for applet in upsertApplets { try applet.upsert(db) }
+    for profile in upsertProfiles { try profile.upsert(db) }
     for site in upsertSites { try site.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }
@@ -220,7 +239,7 @@ public enum AppStateKey {
 public struct AppletRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "applet"
   public var id: String
-  /// `AppletScope.storageKey`: nil for the shared set, else the id of the workspace whose set it is (Separate Profiles).
+  /// `AppletScope.storageKey`: nil for the shared set, else the id of the profile whose set it is in.
   public var scope: String?
   public var sortKey: Double
   public var url: String?
