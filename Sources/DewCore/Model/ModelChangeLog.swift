@@ -1,13 +1,15 @@
 import Foundation
 
 /// Records which model objects changed since the last flush. Every persisted-field setter on `BrowserTab`,
-/// `Workspace`, `PagePreference` and `BrowserLibrary` reports here, item by item; the
+/// `Workspace`, `PageFolder`, `PageDivider`, `PagePreference` and `BrowserLibrary` reports here, item by item; the
 /// persistence coordinator drains it once per coalescing window and writes only those rows (write-behind). Whether an
 /// item is written or deleted is decided then, from where it is in the graph.
 @MainActor
 public final class ModelChangeLog {
   public private(set) var dirtyTabs: [ObjectIdentifier: BrowserTab] = [:]
   public private(set) var dirtyWorkspaces: [ObjectIdentifier: Workspace] = [:]
+  public private(set) var dirtyFolders: [ObjectIdentifier: PageFolder] = [:]
+  public private(set) var dirtyDividers: [ObjectIdentifier: PageDivider] = [:]
   /// Pages that are, or were, applets.
   public private(set) var dirtyApplets: [ObjectIdentifier: BrowserTab] = [:]
   public private(set) var dirtyProfiles: Set<UUID> = []
@@ -28,7 +30,7 @@ public final class ModelChangeLog {
   public init() {}
 
   public var isEmpty: Bool {
-    dirtyTabs.isEmpty && dirtyWorkspaces.isEmpty && dirtyApplets.isEmpty
+    dirtyTabs.isEmpty && dirtyWorkspaces.isEmpty && dirtyFolders.isEmpty && dirtyDividers.isEmpty && dirtyApplets.isEmpty
       && dirtyProfiles.isEmpty && dirtySites.isEmpty && removedSites.isEmpty && dirtySettings.isEmpty
       && !currentWorkspaceDirty && !libraryDirty
   }
@@ -42,6 +44,8 @@ public final class ModelChangeLog {
 
   public func touch(_ tab: BrowserTab) { record { dirtyTabs[ObjectIdentifier(tab)] = tab } }
   public func touch(_ workspace: Workspace) { record { dirtyWorkspaces[ObjectIdentifier(workspace)] = workspace } }
+  public func touch(_ folder: PageFolder) { record { dirtyFolders[ObjectIdentifier(folder)] = folder } }
+  public func touch(_ divider: PageDivider) { record { dirtyDividers[ObjectIdentifier(divider)] = divider } }
   public func touchApplet(_ tab: BrowserTab) { record { dirtyApplets[ObjectIdentifier(tab)] = tab } }
   public func touchProfile(_ id: UUID) { record { dirtyProfiles.insert(id) } }
   public func touch(_ site: PagePreference) { record { dirtySites[ObjectIdentifier(site)] = site } }
@@ -59,6 +63,8 @@ public final class ModelChangeLog {
   public struct Drained {
     public var tabs: [BrowserTab] = []
     public var workspaces: [Workspace] = []
+    public var folders: [PageFolder] = []
+    public var dividers: [PageDivider] = []
     public var applets: [BrowserTab] = []
     public var profiles: Set<UUID> = []
     public var sites: [PagePreference] = []
@@ -69,12 +75,14 @@ public final class ModelChangeLog {
   }
 
   public func drain() -> Drained {
-    let d = Drained(tabs: Array(dirtyTabs.values), workspaces: Array(dirtyWorkspaces.values),
-                    applets: Array(dirtyApplets.values), profiles: dirtyProfiles,
+    let d = Drained(tabs: Array(dirtyTabs.values), workspaces: Array(dirtyWorkspaces.values), folders: Array(dirtyFolders.values),
+                    dividers: Array(dirtyDividers.values), applets: Array(dirtyApplets.values), profiles: dirtyProfiles,
                     sites: Array(dirtySites.values), removedSites: removedSites, settings: dirtySettings,
                     currentWorkspace: currentWorkspaceDirty, library: libraryDirty)
     dirtyTabs.removeAll(keepingCapacity: true)
     dirtyWorkspaces.removeAll(keepingCapacity: true)
+    dirtyFolders.removeAll(keepingCapacity: true)
+    dirtyDividers.removeAll(keepingCapacity: true)
     dirtyApplets.removeAll(keepingCapacity: true)
     dirtyProfiles.removeAll(keepingCapacity: true)
     dirtySites.removeAll(keepingCapacity: true)

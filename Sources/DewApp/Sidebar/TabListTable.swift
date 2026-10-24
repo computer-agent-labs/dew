@@ -84,6 +84,16 @@ struct TabListTable: NSViewRepresentable {
 final class TabListNSTableView: NSTableView {
   override var acceptsFirstResponder: Bool { false }
 
+  /// Right-click where there's no page, folder or divider (a section's label, the New Page row, a drop area): New Page,
+  /// New Folder (`SidebarEmptySpaceMenu`).
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let index = row(at: convert(event.locationInWindow, from: nil))
+    if let controller = delegate as? TabListController, controller.isEmptySpace(row: index, in: self) {
+      return controller.emptySpaceMenu()
+    }
+    return super.menu(for: event)
+  }
+
   /// Row updates re-apply the table's size, often unchanged. AppKit then still tells every descendant that its
   /// geometry in the window changed, so an unchanged size stops here.
   override func setFrameSize(_ newSize: NSSize) {
@@ -579,6 +589,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func apply(_ newRows: [SidebarRow], update: RowUpdate) {
     guard let table, let sideTable else { rows = newRows; return }
     let old = rows, oldStart = sideStart
+    // A row kept on a folder's card whose ends changed (a page came or went next to it) draws its new part of the card.
+    defer { if update != .reload { refreshCards(from: old) } }
     guard old.map(\.id) != newRows.map(\.id) else {
       rows = newRows
       return
@@ -621,6 +633,18 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
           table.noteHeightOfRows(withIndexesChanged: moved)
         }
       }
+    }
+  }
+
+  /// Rows of `rows` that were in `old` with other card ends (`SidebarRow.card`, not part of a row's identity) are given
+  /// their row again.
+  private func refreshCards(from old: [SidebarRow]) {
+    guard old.contains(where: { $0.card != nil }) || rows.contains(where: { $0.card != nil }) else { return }
+    let before = Dictionary(old.map { ($0.id, $0.card) }, uniquingKeysWith: { first, _ in first })
+    for (i, row) in rows.enumerated() {
+      guard let card = before[row.id], card != row.card, let (table, index) = place(ofRow: i),
+            let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView else { continue }
+      configure(cell, for: row, atTop: isListTop(index, in: table))
     }
   }
 
@@ -725,7 +749,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func rowHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
     switch row.kind {
     case .header: return TabListDividerView.height(atTop: isListTop(index, in: table))
-    case .tab, .createPage: return Metrics.tabRowPitch
+    case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
+    case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
       let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
                                                   quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
@@ -1093,6 +1118,29 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let target = window.flatMap { hoverTarget(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reused) }
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
+    let folderItem = target == nil ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0) } : nil
+    if app.sidebar.hoveredFolderItemID != folderItem { app.sidebar.hoveredFolderItemID = folderItem }
+  }
+
+  /// The folder or divider whose row is under the pointer at `point` (window coordinates), in view and not covered.
+  func folderItemHover(at point: NSPoint, in window: NSWindow) -> UUID? {
+    guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
+          !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
+    for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
+      let local = table.convert(point, from: nil)
+      guard table.visibleRect.contains(local) else { continue }
+      let index = table.row(at: local)
+      let id: UUID
+      switch row(index, in: table)?.kind {
+      case .folder(let folder)?: id = folder.id
+      case .divider(let divider, _)?:
+        guard local.x - table.rect(ofRow: index).minX >= FolderMetrics.indent else { return nil }
+        id = divider.id
+      default: return nil
+      }
+      return isFrontmost(table, at: point, in: window) ? id : nil
+    }
+    return nil
   }
 
   /// The page row and zone the pointer at `point` (window coordinates) hovers (the perf harness samples it directly).
@@ -1105,8 +1153,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // Only the part in view: the pinned New Page row sits over the rows past the scroll view's bottom edge.
       guard table.visibleRect.contains(local) else { continue }
       let index = table.row(at: local)
-      guard case .tab(let tab, _)? = row(index, in: table)?.kind else { return nil }
-      let zone = SidebarHoverGeometry.zone(at: local, inRow: table.rect(ofRow: index), isSubTab: tab.isSubTab)
+      guard let listRow = row(index, in: table), case .tab(let tab, _) = listRow.kind else { return nil }
+      let zone = SidebarHoverGeometry.zone(at: local, inRow: table.rect(ofRow: index), isSubTab: tab.isSubTab,
+                                           folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
+                                           trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
       guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
       return (tab, zone)
     }
@@ -1365,13 +1415,32 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .header(let section):
       TabListDividerView(section: section, atTop: atTop)
     case .tab(let tab, let section):
-      TabRowCell(tab: tab, section: section, rowID: row.id)
+      TabRowCell(tab: tab, section: section, rowID: row.id, card: row.card)
     case .createPage(let section):
       CreatePageButtonView(section: section)
     case .emptyDropArea(let section):
       EmptyAreaCell(section: section)
+    case .folder(let folder):
+      FolderRowView(folder: folder)
+    case .divider(let divider, let folder):
+      DividerRowView(divider: divider, folder: folder, card: row.card ?? .init(top: true, bottom: true))
+    case .folderDropArea(let folder):
+      FolderDropAreaRowView(folder: folder, card: row.card ?? .init(top: true, bottom: true))
     }
   }
+
+  // MARK: Empty space
+
+  /// Row `index` of `table` (or none, -1) is no page, folder or divider: right-clicking it is on the list's empty space.
+  func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
+    guard let listRow = row(index, in: table) else { return true }
+    switch listRow.kind {
+    case .header, .createPage, .emptyDropArea: return true
+    case .tab, .folder, .divider, .folderDropArea: return false
+    }
+  }
+
+  func emptySpaceMenu() -> NSMenu? { SidebarEmptySpaceMenu.make(app: app) }
 }
 
 /// Wraps the row with the drag-session-derived inputs (so the list's row identity doesn't depend on them).
@@ -1380,6 +1449,8 @@ struct TabRowCell: View {
   let section: TabListSection
   /// The table's row (page and section): it changes when the cell is given another row.
   let rowID: SidebarRow.RowID
+  /// On a folder's card: indented, its part of the card behind it (`FolderCardSlice`).
+  var card: SidebarRow.CardEdges? = nil
   @Environment(AppState.self) private var app
 
   var body: some View {
@@ -1402,6 +1473,9 @@ struct TabRowCell: View {
       }
       .animationWrapper(.easeInOut(duration: 0.1), value: isSub)
       .transaction(value: rowID) { $0.disablesAnimations = false }
+      .padding(.leading, card != nil ? FolderMetrics.indent : 0)
+      .padding(.trailing, card != nil ? FolderMetrics.cardInset : 0)
+      .background { if let card { FolderCardSlice(edges: card) } }
   }
 }
 
@@ -1482,6 +1556,14 @@ private final class PointerTracker: NSResponder {
 private final class TabListClipView: NSClipView {
   override func scroll(to newOrigin: NSPoint) {
     super.scroll(to: NSPoint(x: -contentInsets.left, y: newOrigin.y))
+  }
+
+  /// Under the last row: the list's empty space (`SidebarEmptySpaceMenu`).
+  override func menu(for event: NSEvent) -> NSMenu? {
+    if let table = documentView as? TabListNSTableView, let controller = table.delegate as? TabListController {
+      return controller.emptySpaceMenu()
+    }
+    return super.menu(for: event)
   }
 }
 

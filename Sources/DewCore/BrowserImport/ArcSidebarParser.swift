@@ -3,8 +3,8 @@ import Foundation
 
 /// Arc's `StorableSidebar.json` → workspaces: the profile's
 /// Favorites become a "Favorites (Arc)" ⭐️ workspace of locked pages; each space becomes a workspace with its pinned
-/// tabs locked and its unpinned tabs after them; folders are flattened one level (their path becomes a locked parent
-/// page); the last tab of a split view goes to the side; easels become their share URL.
+/// tabs locked and its unpinned tabs after them; folders keep their path (`BrowserImportApplier` makes the top one a
+/// folder and the ones in it dividers); the last tab of a split view goes to the side; easels become their share URL.
 ///
 /// Arc encodes Swift enums and dictionaries as alternating arrays (`[id, item, id, item…]`,
 /// `{"custom": {"_0": {"directoryBasename": "Profile 1"}}}`); this parser walks the JSON loosely instead of decoding

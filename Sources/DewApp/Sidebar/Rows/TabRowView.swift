@@ -343,6 +343,11 @@ struct TabRowView: View {
       app.actions.toggleSelection(tab)
       return
     }
+    // ⇧-click: the pages from the last one picked to this one.
+    if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+      app.actions.extendSelection(to: tab)
+      return
+    }
     guard let workspace else { return }
     if let popup = app.runtime.popupHandle(for: tab) {
       app.actions.goToTab(tab)

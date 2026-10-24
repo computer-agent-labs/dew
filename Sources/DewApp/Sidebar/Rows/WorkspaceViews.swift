@@ -545,7 +545,7 @@ struct WorkspaceIconEditor: View {
   }
 }
 
-private struct IconCell: View {
+struct IconCell: View {
   let value: String
   let isEmoji: Bool
   let selected: Bool

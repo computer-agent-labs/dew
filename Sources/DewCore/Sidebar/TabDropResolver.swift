@@ -34,11 +34,25 @@ public enum TabDropResolver {
     for (i, tab) in roots.enumerated() {
       let sub = session.draggedIsSubTab ?? tab.isSubTab
       drop(tab, slot: slot, sub: sub, actions: actions, excluded: { session.isSelected($0) })
+      // Out of a subpage: the slot's folder section (a subpage is in its parent's).
+      if let slot, tab.parent == nil { tab.setMembership(slot.membership) }
       if actions.preferences.orderedLockedTabList { actions.reorderForLockedList(tab, activelyFix: true) }
       tab.collapseChildren = false
-      // Batch: each following root lands right after the previous one (keeps selection order).
-      if i < roots.count - 1, tab.workspace != nil { slot = DropSlot(tab: tab, above: false) }
+      // Batch: each following root lands right after the previous one (keeps selection order), in the same section.
+      if i < roots.count - 1, tab.workspace != nil { slot = DropSlot(tab: tab, above: false, membership: slot?.membership) }
     }
+    if let workspace = session.draggingTab.workspace { FolderLayout.normalize(workspace) }
+    return .reordered
+  }
+
+  /// Drop on a closed or empty folder (`SidebarDropTarget.folder`), or a divider: the roots go in at the end of the
+  /// folder's own pages (or of the divider's), with their subpages, in selection order. Side and shared pages come to Main.
+  @discardableResult
+  public static func dropIntoFolder(_ folder: PageFolder, divider: PageDivider? = nil, session: TabDragSession,
+                                    actions: BrowserActions) -> Outcome {
+    guard folder.workspace === session.draggingTab.workspace else { return .cancelled }
+    actions.move(session.roots, into: folder, divider: divider)
+    session.draggingTab.workspace?.liveState.selection = []
     return .reordered
   }
 
@@ -89,8 +103,11 @@ public enum TabDropResolver {
   public static func dropOnSection(_ section: TabListSection, session: TabDragSession, actions: BrowserActions) -> Outcome {
     for tab in session.roots {
       if tab.displayInSideView != (section == .side) { actions.toggleTabInSideView(tab) }
+      // Main's drop area (an empty Main): outside any folder.
+      if section == .main { tab.setMembership(nil) }
       tab.collapseChildren = false
     }
+    if let workspace = session.draggingTab.workspace { FolderLayout.normalize(workspace) }
     return .sectionChanged
   }
 
@@ -126,6 +143,20 @@ public enum TabDropResolver {
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s
     case .workspace?, .newWorkspaceButton?, .splitScreen?, .applets?: return .cancelled
+    case .folder(let id)?:
+      guard actions.canUnpinApplet(tab, into: workspace), let folder = workspace.folder(withID: id) else { return .cancelled }
+      actions.unpinApplet(tab, into: workspace)
+      guard !tab.isApplet else { return .cancelled }
+      actions.move([tab], into: folder, divider: nil)
+      return .unpinnedApplet
+    case .divider(let id)?:
+      guard let folder = workspace.folders.first(where: { $0.divider(withID: id) != nil }), let divider = folder.divider(withID: id) else {
+        return .cancelled
+      }
+      actions.unpinApplet(tab, into: workspace)
+      guard !tab.isApplet else { return .cancelled }
+      actions.move([tab], into: folder, divider: divider)
+      return .unpinnedApplet
     case .createPage?, nil: break
     }
     let slot = session.draggedPosition.flatMap { $0.tab.workspace === workspace ? $0 : nil }
@@ -136,7 +167,9 @@ public enum TabDropResolver {
       if section == .side && !tab.displayInSideView { actions.toggleTabInSideView(tab) }
     } else if let slot {
       drop(tab, slot: slot, sub: session.draggedIsSubTab ?? false, actions: actions)
+      if tab.parent == nil { tab.setMembership(slot.membership) }
       if actions.preferences.orderedLockedTabList { actions.reorderForLockedList(tab, activelyFix: true) }
+      FolderLayout.normalize(workspace)
     }
     return .unpinnedApplet
   }

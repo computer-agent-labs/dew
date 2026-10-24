@@ -93,6 +93,8 @@ public extension CommandID {
   static let zoomTextIn: CommandID = "zoomTextIn"
   static let zoomTextOut: CommandID = "zoomTextOut"
   static let zoomReset: CommandID = "zoomReset"
+
+  static let newFolder: CommandID = "newFolder"
   // Documentation-only rows.
   static let openLinkAsSubpage: CommandID = "doc.openLinkAsSubpage"
   static let openLinkInSplitScreen: CommandID = "doc.openLinkInSplitScreen"

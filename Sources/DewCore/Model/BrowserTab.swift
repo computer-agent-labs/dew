@@ -23,14 +23,31 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var createdAt: Date
 
   /// One level of nesting (depth ≤ 1 is enforced by the use cases). Children are contiguous after
-  /// their parent in `Workspace.tabs`.
+  /// their parent in `Workspace.tabs`. A subpage is in its parent's folder (`folderID`).
   public var parent: BrowserTab? {
     didSet {
       guard oldValue !== parent else { return }
       oldValue?.children.removeAll { $0 === self }
       parent?.children.append(self)
+      if let parent, parent.membership != membership { setMembership(parent.membership) }
       touch()
     }
+  }
+
+  /// The folder the page is in (`PageFolder`) and the divider it's under there. A subpage always has its parent's.
+  /// Only a Main page of the folder's workspace shows in it (`FolderLayout`): the page keeps both while it's elsewhere
+  /// (the split screen, closed, pinned) and goes back into the folder when it comes back. Set them together
+  /// with `setMembership`.
+  public private(set) var folderID: UUID? { didSet { if oldValue != folderID { touch() } } }
+  public private(set) var dividerID: UUID? { didSet { if oldValue != dividerID { touch() } } }
+
+  public var membership: FolderMembership? { folderID.map { FolderMembership(folderID: $0, dividerID: dividerID) } }
+
+  /// Puts the page, and its subpages, in a folder (under one of its dividers), or out of any (nil).
+  public func setMembership(_ membership: FolderMembership?) {
+    if folderID != membership?.folderID { folderID = membership?.folderID }
+    if dividerID != membership?.dividerID { dividerID = membership?.dividerID }
+    for child in children where child.membership != membership { child.setMembership(membership) }
   }
 
   /// Unordered set semantics (sibling order comes from `Workspace.tabs`).

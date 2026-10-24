@@ -146,8 +146,11 @@ public final class BrowserActions {
     if workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
+  /// The pages ↑ / ↓ walk, as the list shows them: a closed folder's (or divider's) pages are skipped, but the page shown.
   private func navigationList(_ workspace: Workspace, primary: Bool) -> [BrowserTab] {
-    primary ? workspace.primaryTabs : workspace.secondaryTabs
+    guard primary else { return workspace.secondaryTabs }
+    let main = workspace.folders.isEmpty ? workspace.primaryTabs : FolderLayout.shownOrder(of: workspace, keeping: workspace.primaryTab)
+    return main
   }
 
   /// ↓ / j. Wraps; skips collapsed children; non-user-initiated (successor after removal) stays within the family.
@@ -288,6 +291,13 @@ public final class BrowserActions {
       workspace.insertIntoTabs(newTab, at: index)
     }
     lastCreated = parent.map { (newTab, $0) }
+    // A Main page goes in the folder section of the page it's put under (the one shown, or `belowTab`); one put last
+    // (New Page, ⌘T) is outside folders, after them.
+    if newTab.parent == nil, !displayInSideView, !createLastTab, !workspace.folders.isEmpty,
+       let under = belowTab ?? workspace.primaryTab, under.workspace === workspace {
+      newTab.setMembership(FolderLayout.membership(of: under))
+      FolderLayout.normalize(workspace)
+    }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
 
     if switchToTab {
@@ -568,6 +578,7 @@ public final class BrowserActions {
   }
 
   public func moveTabUp(_ tab: BrowserTab, ignoreChildren: Bool = false) {
+    if !ignoreChildren, applyFolderMove(of: tab, up: true) { return }
     guard let plan = MoveTabUseCase.planMoveUp(tab, ignoreChildren: ignoreChildren) else { return }
     if let r = plan.reparent { r.tab.parent = r.newParent }
     for m in plan.moves { moveTab(m.tab, to: m.toIndex) }
@@ -575,13 +586,37 @@ public final class BrowserActions {
   }
 
   public func moveTabDown(_ tab: BrowserTab, ignoreChildren: Bool = false) {
+    if !ignoreChildren, applyFolderMove(of: tab, up: false) { return }
     guard let plan = MoveTabUseCase.planMoveDown(tab, ignoreChildren: ignoreChildren) else { return }
     if let r = plan.reparent { r.tab.parent = r.newParent }
     for m in plan.moves { moveTab(m.tab, to: m.toIndex) }
     reorderForLockedList(tab, activelyFix: true)
   }
 
-  /// The workhorse relative move (drag drop, locked reordering). Handles the main ↔ side ↔ shared switch; with
+  /// A Main page moved up or down at a folder's edge (`FolderLayout.move`): into or out of the folder or divider next to
+  /// it, or over a closed folder. Returns false for an ordinary move.
+  private func applyFolderMove(of tab: BrowserTab, up: Bool) -> Bool {
+    guard let workspace = tab.workspace, !workspace.folders.isEmpty else { return false }
+    FolderLayout.normalize(workspace)
+    guard let move = FolderLayout.move(tab, up: up) else { return false }
+    switch move {
+    case .join(let membership):
+      tab.setMembership(membership)
+    case .jump(let folder, let up):
+      let own: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
+      let gap = up ? FolderLayout.gap(above: folder, excluding: own)
+        : FolderLayout.gap(in: folder, divider: folder.dividers.last, atEnd: true, excluding: own)
+      if let below = gap?.below {
+        moveTab(tab, relativeTo: below, isAbove: true)
+      } else if let last = gap?.last {
+        moveTab(tab, relativeTo: last, isAbove: false)
+      }
+    }
+    FolderLayout.normalize(workspace)
+    return true
+  }
+
+  /// The workhorse relative move (drag drop, locked reordering). Handles the main ↔ side switch; with
   /// `updateSection: false` (locked ordering) the page only moves and keeps its section, whatever `other`'s is.
   public func moveTab(_ tab: BrowserTab, relativeTo other: BrowserTab, isAbove: Bool = true, updateSection: Bool = true) {
     guard tab !== other, let workspace = tab.workspace else { return }
@@ -739,6 +774,29 @@ public final class BrowserActions {
     } else {
       selection.append(tab)
       for child in tab.childTabs where !child.liveState.pendingDeletion && !selection.contains(child) { selection.append(child) }
+    }
+    workspace.liveState.selection = selection
+  }
+
+  /// ⇧-click: the pages from the last one picked (else the page shown) to `tab`, as the list shows them, join the
+  /// selection (with their subpages).
+  public func extendSelection(to tab: BrowserTab) {
+    guard let workspace = tab.workspace else { return }
+    let list: [BrowserTab]
+    switch workspace.section(of: tab) {
+    case .main: list = FolderLayout.shownOrder(of: workspace).filter { $0.parent?.collapseChildren != true }
+    case .side: list = workspace.secondaryTabs.filter { $0.parent?.collapseChildren != true }
+    }
+    guard let anchor = workspace.liveState.selection.last ?? workspace.activeTab,
+          let from = list.firstIndex(of: anchor), let to = list.firstIndex(of: tab) else {
+      toggleSelection(tab)
+      return
+    }
+    var selection = workspace.liveState.selection
+    func add(_ page: BrowserTab) { if !selection.contains(page) { selection.append(page) } }
+    for page in from <= to ? Array(list[from...to]) : Array(list[to...from].reversed()) {
+      add(page)
+      for child in page.childTabs where !child.liveState.pendingDeletion { add(child) }
     }
     workspace.liveState.selection = selection
   }

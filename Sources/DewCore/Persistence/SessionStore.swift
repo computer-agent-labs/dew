@@ -158,7 +158,7 @@ public final class SessionStore {
     // has its rows and its pages' rows written again (`Workspace.isPrivate`).
     for ws in drained.workspaces {
       if live.contains(ObjectIdentifier(ws)) {
-        // (A workspace re-added by undo has its tabs touched by `BrowserLibrary.attach`.)
+        // (A workspace re-added by undo has its tabs and folders touched by `BrowserLibrary.attach`.)
         batch.upsertWorkspaces.append(record(for: ws))
       } else {
         batch.deleteWorkspaceIds.append(ws.id.uuidString)
@@ -169,6 +169,21 @@ public final class SessionStore {
         batch.upsertTabs.append(record(for: tab, in: ws))
       } else {
         batch.deleteTabIds.append(tab.id.uuidString)
+      }
+    }
+    for folder in drained.folders {
+      if let ws = folder.workspace, live.contains(ObjectIdentifier(ws)), let index = ws.folders.firstIndex(of: folder) {
+        batch.upsertFolders.append(record(for: folder, in: ws, at: index))
+      } else {
+        batch.deleteFolderIds.append(folder.id.uuidString)
+      }
+    }
+    for divider in drained.dividers {
+      if let folder = divider.folder, let index = folder.dividers.firstIndex(of: divider), let ws = folder.workspace,
+         live.contains(ObjectIdentifier(ws)), ws.folders.contains(folder) {
+        batch.upsertDividers.append(record(for: divider, in: folder, at: index))
+      } else {
+        batch.deleteDividerIds.append(divider.id.uuidString)
       }
     }
     if drained.currentWorkspace || drained.library {
@@ -248,6 +263,16 @@ public final class SessionStore {
                   sites: profile.sites.isEmpty ? nil : DewStorageMigration.encode(profile.sites))
   }
 
+  static func record(for folder: PageFolder, in ws: Workspace, at index: Int) -> FolderRecord {
+    FolderRecord(id: folder.id.uuidString, workspaceId: ws.id.uuidString, sortKey: Double(index + 1), name: folder.name, icon: folder.icon,
+                 collapsed: folder.isCollapsed, anchorBefore: folder.anchor.before?.uuidString, anchorAfter: folder.anchor.after?.uuidString)
+  }
+
+  static func record(for divider: PageDivider, in folder: PageFolder, at index: Int) -> DividerRecord {
+    DividerRecord(id: divider.id.uuidString, folderId: folder.id.uuidString, sortKey: Double(index + 1), name: divider.name,
+                  icon: divider.icon, collapsed: divider.isCollapsed)
+  }
+
   /// The creation date written for an incognito workspace and its pages: none of their times are kept.
   static let undated = Date(timeIntervalSince1970: 0)
 
@@ -265,20 +290,22 @@ public final class SessionStore {
   }
 
   /// An incognito workspace's page keeps only what reopens it in place (2026-10-12): its address, its title (and the
-  /// name it was given) and its position (order, parent, side, collapsed). No icon, lock, times or Dew Agent report;
-  /// its back/forward list, cookies and site data are never on disk.
+  /// name it was given) and its position (order, parent, side, collapsed, folder). No icon, lock, times or Dew Agent
+  /// report; its back/forward list, cookies and site data are never on disk.
   static func record(for tab: BrowserTab, in ws: Workspace) -> TabRecord {
     guard !ws.isPrivate else {
       return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                        url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle, faviconURL: nil,
                        displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
-                       collapseChildren: tab.collapseChildren, lastAccessed: nil, createdAt: undated, dewAgentReport: nil)
+                       collapseChildren: tab.collapseChildren, lastAccessed: nil, createdAt: undated, dewAgentReport: nil,
+                       folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
                      faviconURL: tab.faviconURL?.absoluteString, displayInSideView: tab.displayInSideView,
                      locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
-                     lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON)
+                     lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
+                     folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
   }
 
   static func record(for p: PagePreference) -> SiteRecord {
@@ -321,6 +348,8 @@ public final class SessionStore {
   struct StoredRows {
     var workspaces: [WorkspaceRecord]
     var tabs: [TabRecord]
+    var folders: [FolderRecord]
+    var dividers: [DividerRecord]
     var applets: [AppletRecord]
     var profiles: [ProfileRecord]
     var deletedProfiles: [DeletedProfileRecord]
@@ -331,6 +360,8 @@ public final class SessionStore {
     static func fetch(_ db: Database) throws -> StoredRows {
       StoredRows(workspaces: try WorkspaceRecord.order(Column("sortKey")).fetchAll(db),
                  tabs: try TabRecord.order(Column("workspaceId"), Column("sortKey")).fetchAll(db),
+                 folders: try FolderRecord.order(Column("workspaceId"), Column("sortKey")).fetchAll(db),
+                 dividers: try DividerRecord.order(Column("folderId"), Column("sortKey")).fetchAll(db),
                  applets: try AppletRecord.order(Column("scope"), Column("sortKey")).fetchAll(db),
                  profiles: try ProfileRecord.order(Column("sortKey")).fetchAll(db),
                  deletedProfiles: try DeletedProfileRecord.fetchAll(db),
@@ -355,6 +386,10 @@ public final class SessionStore {
     let library = BrowserLibrary()
     var tabsByWorkspace: [String: [TabRecord]] = [:]
     for t in rows.tabs { tabsByWorkspace[t.workspaceId, default: []].append(t) }
+    var foldersByWorkspace: [String: [FolderRecord]] = [:]
+    for f in rows.folders { foldersByWorkspace[f.workspaceId, default: []].append(f) }
+    var dividersByFolder: [String: [DividerRecord]] = [:]
+    for d in rows.dividers { dividersByFolder[d.folderId, default: []].append(d) }
 
     var active: [Workspace] = []
     var archived: [Workspace] = []
@@ -389,6 +424,9 @@ public final class SessionStore {
           tab.collapseChildren = tr.collapseChildren
           tab.lastAccessed = tr.lastAccessed
           if !ws.isPrivate, let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
+          if let folder = tr.folderId.flatMap(UUID.init(uuidString:)) {
+            tab.setMembership(FolderMembership(folderID: folder, dividerID: tr.dividerId.flatMap(UUID.init(uuidString:))))
+          }
           tab.sortKey = tr.sortKey
           byID[tr.id] = tab
           tabs.append(tab)
@@ -396,6 +434,8 @@ public final class SessionStore {
         let parentIDs = (tabsByWorkspace[r.id] ?? []).reduce(into: [String: String]()) { $0[$1.id] = $1.parentId }
         TabTreeRepair.link(tabs, parentID: { parentIDs[$0.id.uuidString].flatMap { byID[$0] } })
         ws.restoreTabs(tabs)
+        ws.restoreFolders(folders(foldersByWorkspace[r.id] ?? [], dividers: dividersByFolder))
+        FolderLayout.repair(ws)
         ws.primaryTab = r.primaryTabId.flatMap { byID[$0] }
         ws.secondaryTab = r.secondaryTabId.flatMap { byID[$0] }
         if r.archivedAt != nil { archived.append(ws) } else { active.append(ws) }
@@ -432,22 +472,37 @@ public final class SessionStore {
     return library
   }
 
-  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages, profile and
-  /// place, its flag written back as false. Only the "+" a window was left on goes: open, holding nothing but unused
-  /// New Pages (no Dew Agent report, no subpage), and no site naming it. A window that showed it opens as a new window
-  /// does. Recorded, so the rows are saved that way.
+  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages, folders,
+  /// profile and place, its flag written back as false. Only the "+" a window was left on goes: open, holding nothing
+  /// but unused New Pages (no Dew Agent report, no subpage), no folder, and no site naming it. A window that showed it
+  /// opens as a new window does. Recorded, so the rows are saved that way.
   static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
     let prefs = library.pagePreferences + [library.defaultPagePreference]
     library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
     for ws in legacy {
       ws.touch()
       let named = prefs.contains { $0.openInWorkspace == .workspace(workspaceId: ws.id.uuidString) }
-      guard library.workspaces.contains(ws), ws.tabs.allSatisfy(\.isFreshNewPage), !named else { continue }
+      guard library.workspaces.contains(ws), ws.tabs.allSatisfy(\.isFreshNewPage), ws.folders.isEmpty, !named else { continue }
       library.removeFromWorkspaces(ws)
       library.promotedLegacyQuickWorkspaces -= 1
       if library.currentWorkspace === ws {
         library.currentWorkspace = library.workspaces.first { !$0.isSpecial } ?? library.workspaces.first(where: \.isQuick)
       }
+    }
+  }
+
+  /// A workspace's folders from their rows, each with its dividers in order (unreadable ids and repeated ones skipped).
+  static func folders(_ records: [FolderRecord], dividers: [String: [DividerRecord]]) -> [PageFolder] {
+    var seen = Set<UUID>()
+    return records.compactMap { r in
+      guard let id = UUID(uuidString: r.id), seen.insert(id).inserted else { return nil }
+      let folder = PageFolder(id: id, name: r.name, icon: r.icon, isCollapsed: r.collapsed)
+      folder.anchor = FolderAnchor(before: r.anchorBefore.flatMap(UUID.init(uuidString:)), after: r.anchorAfter.flatMap(UUID.init(uuidString:)))
+      folder.restoreDividers((dividers[r.id] ?? []).compactMap { d in
+        guard let id = UUID(uuidString: d.id), seen.insert(id).inserted else { return nil }
+        return PageDivider(id: id, name: d.name, icon: d.icon, isCollapsed: d.collapsed)
+      })
+      return folder
     }
   }
 

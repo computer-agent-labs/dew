@@ -1,12 +1,23 @@
 import Foundation
 import Observation
 
-/// Where the dragged page would land: next to `tab`, above or below it (the projection anchor).
+/// Where the dragged page would land: next to `tab`, above or below it (the projection anchor), in `membership`'s folder
+/// section (`FolderLayout`): next to a page, its section; above a folder's first page, in the folder or right above it.
 public struct DropSlot: Equatable {
   public var tab: BrowserTab
   public var above: Bool
-  public init(tab: BrowserTab, above: Bool) { self.tab = tab; self.above = above }
-  public static func == (a: DropSlot, b: DropSlot) -> Bool { a.tab === b.tab && a.above == b.above }
+  public var membership: FolderMembership?
+  /// In `tab`'s section.
+  @MainActor
+  public init(tab: BrowserTab, above: Bool) {
+    self.init(tab: tab, above: above, membership: FolderLayout.membership(of: tab))
+  }
+  public init(tab: BrowserTab, above: Bool, membership: FolderMembership?) {
+    self.tab = tab
+    self.above = above
+    self.membership = membership
+  }
+  public static func == (a: DropSlot, b: DropSlot) -> Bool { a.tab === b.tab && a.above == b.above && a.membership == b.membership }
 }
 
 /// Non-row drop targets.
@@ -18,6 +29,10 @@ public enum SidebarDropTarget: Hashable {
   case splitScreen(toSide: Bool)
   /// The applets section: pins the dragged page.
   case applets
+  /// A closed or empty folder: the pages go in, at its end.
+  case folder(UUID)
+  /// A closed or empty divider: the pages go under it, at its end.
+  case divider(UUID)
 }
 
 /// State of an in-progress tab drag, as a projection model.
@@ -57,13 +72,14 @@ public final class TabDragSession {
     self.selectedTabs = selected
     self.selectedSet = Set(selected.map(ObjectIdentifier.init))
 
-    // Initial slot: the first non-selected tab below (above: true), else the last one above (above: false),
-    // so nothing jumps at pick-up.
+    // Initial slot: the first non-selected tab below (above: true), else the last one above (above: false), in the
+    // page's own folder section, so nothing jumps at pick-up.
     if let list = tab.workspace?.tabList(for: tab), let i = list.firstIndex(of: tab) {
+      let membership = FolderLayout.membership(of: tab)
       if let below = list.dropFirst(i + 1).first(where: { !selectedSet.contains(ObjectIdentifier($0)) }) {
-        draggedPosition = DropSlot(tab: below, above: true)
+        draggedPosition = DropSlot(tab: below, above: true, membership: membership)
       } else if let above = list.prefix(i).last(where: { !selectedSet.contains(ObjectIdentifier($0)) }) {
-        draggedPosition = DropSlot(tab: above, above: false)
+        draggedPosition = DropSlot(tab: above, above: false, membership: membership)
       }
     }
   }
@@ -93,13 +109,18 @@ public final class TabDragSession {
   }
 
   /// Horizontal rule over any row (including the placeholder): x < 45 % → top level, x > 55 % → sub-page,
-  /// 45–55 % keeps the previous value. Indenting is not allowed at the very top slot of a section.
+  /// 45–55 % keeps the previous value. Indenting is not allowed at the very top slot of a section, nor of a folder's
+  /// section (the page above is in another one).
   @discardableResult
   public func updateHorizontal(fractionX: Double) -> Bool {
     var subtabAllowed = true
     if let pos = draggedPosition, pos.above, let list = pos.tab.workspace?.tabList(for: pos.tab) {
-      let filtered = list.filter { !isSelected($0) }
-      if filtered.firstIndex(of: pos.tab) == 0 { subtabAllowed = false }
+      if FolderLayout.isMain(pos.tab), !(pos.tab.workspace?.folders.isEmpty ?? true) {
+        subtabAllowed = FolderLayout.pageAbove(pos.tab, above: true, membership: pos.membership, excluding: { self.isSelected($0) }) != nil
+      } else {
+        let filtered = list.filter { !isSelected($0) }
+        if filtered.firstIndex(of: pos.tab) == 0 { subtabAllowed = false }
+      }
     }
     if fractionX < 0.45 || !subtabAllowed {
       if draggedIsSubTab != false { draggedIsSubTab = false; return true }
@@ -132,9 +153,60 @@ public final class TabDragSession {
     hoveredTarget = target
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
-    case .workspace, .newWorkspaceButton, .applets, .emptyArea: return true
+    case .workspace, .newWorkspaceButton, .applets, .emptyArea, .folder, .divider: return true
     case .splitScreen, .createPage: return false
     }
+  }
+
+  /// Over a folder's row (`rowOf` the folder's rows): its upper half is right above the folder, outside it; its lower half
+  /// the top of the folder. A closed folder, or one without other pages, takes the pages (one lit target, `enter`).
+  /// Returns true when a haptic should fire.
+  @discardableResult
+  public func updateOverFolder(_ folder: PageFolder, fractionY: Double) -> Bool {
+    let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
+    let hasPages = FolderLayout.pages(in: folder).contains { !isSelected($0) }
+    guard !folder.isCollapsed, hasPages,
+          let gap = fractionY < 0.5 ? FolderLayout.gap(above: folder, excluding: excluded)
+            : FolderLayout.gap(in: folder, divider: nil, atEnd: false, excluding: excluded) else {
+      return enter(.folder(folder.id))
+    }
+    return update(to: gap)
+  }
+
+  /// Over a divider's row: its upper half is the end of the section above, its lower half the top of the divider's. A
+  /// closed divider, or one without other pages, takes the pages (one lit target).
+  @discardableResult
+  public func updateOverDivider(_ divider: PageDivider, fractionY: Double) -> Bool {
+    guard let folder = divider.folder else { return false }
+    let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
+    let hasPages = FolderLayout.pages(under: divider).contains { !isSelected($0) }
+    guard !divider.isCollapsed, hasPages, let gap = FolderLayout.gap(in: folder, divider: divider, atEnd: false, excluding: excluded) else {
+      return enter(.divider(divider.id))
+    }
+    if fractionY < 0.5, let index = folder.dividers.firstIndex(of: divider) {
+      // The section above's end: the same place, in that section.
+      let above = index > 0 ? folder.dividers[index - 1] : nil
+      return update(to: FolderLayout.Gap(below: gap.below, last: gap.last,
+                                         membership: FolderMembership(folderID: folder.id, dividerID: above?.id)))
+    }
+    return update(to: gap)
+  }
+
+  /// The slot for `gap` (above the page under it, or below the last page).
+  private func update(to gap: FolderLayout.Gap) -> Bool {
+    let slot: DropSlot
+    if let below = gap.below {
+      slot = DropSlot(tab: below, above: true, membership: gap.membership)
+    } else if let last = gap.last {
+      slot = DropSlot(tab: last, above: false, membership: gap.membership)
+    } else {
+      return false
+    }
+    guard draggedPosition != slot else { return false }
+    let haptic = draggedPosition.map { $0.tab === slot.tab || $0.above == slot.above } ?? true
+    draggedPosition = slot
+    if hoveredTarget != nil { hoveredTarget = nil }
+    return haptic
   }
 
   /// Pointer over no target (off every target "show nothing, cancel"): no slot and no target, the

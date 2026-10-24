@@ -40,6 +40,14 @@ extension Commands {
         inv.modals.present(.renameTab(tabID: tabID), keyboardShortcut: inv.keyboardShortcut)
       },
 
+      CommandDefinition(.newFolder, persistedID: false, row: { env in
+        CommandRow(title: env.context.isSelectMode ? "New folder with selected pages" : "New folder",
+                   subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"), category: .customization,
+                   keywords: "folder group organize divider section", priority: .medium)
+      }) { inv in
+        inv.context.newFolder()
+      },
+
       CommandDefinition(.duplicateMainPage, row: { env in
         CommandRow(title: "Duplicate page", icon: .symbol("doc.on.doc"), disabled: env.context.primaryTabID == nil, category: .customization,
                    keywords: "copy tab", priority: .high)

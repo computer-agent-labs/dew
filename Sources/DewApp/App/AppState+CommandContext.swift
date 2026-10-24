@@ -236,6 +236,18 @@ extension AppState: CommandContext {
   func moveTabUp(_ tabID: UUID) { findTab(tabID).map { actions.moveTabUp($0) } }
   func moveTabDown(_ tabID: UUID) { findTab(tabID).map { actions.moveTabDown($0) } }
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
+
+  func newFolder() {
+    guard let ws = currentWorkspace else { return }
+    if ws.isSelectMode, let grouping = actions.group(ws.liveState.selection) {
+      switch grouping {
+      case .folder(let folder): sidebar.renamingFolderItemID = folder.id
+      case .divider(let divider): sidebar.renamingFolderItemID = divider.id
+      }
+    } else if let folder = actions.createFolder(in: ws) {
+      sidebar.renamingFolderItemID = folder.id
+    }
+  }
   func removeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.removeSubtab($0) } }
   func goToNextTab(primary: Bool) { actions.goToNextTab(primary: primary) }
   func goToPreviousTab(primary: Bool) { actions.goToPreviousTab(primary: primary) }

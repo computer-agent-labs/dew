@@ -13,13 +13,34 @@ public struct SidebarRow: Identifiable, Equatable {
     /// Main's during a drag, and once Main fills the list it sits on the list's bottom edge with the split screen's icon
     /// above its text (`SideSectionPlacement`).
     case emptyDropArea(TabListSection)
+    /// A folder of Main pages (`PageFolder`): its pages follow it on a card, unless it's closed.
+    case folder(PageFolder)
+    /// A divider in a folder (`PageDivider`): its pages follow it, unless it's closed.
+    case divider(PageDivider, folder: PageFolder)
+    /// An open folder without pages: "Drop pages here" on its card (a drop target: into the folder).
+    case folderDropArea(PageFolder)
+
+    public static func == (a: Kind, b: Kind) -> Bool {
+      switch (a, b) {
+      case (.header(let x), .header(let y)): return x == y
+      case (.tab(let t, let s), .tab(let u, let r)): return t === u && s == r
+      case (.createPage(let x), .createPage(let y)): return x == y
+      case (.emptyDropArea(let x), .emptyDropArea(let y)): return x == y
+      case (.folder(let f), .folder(let g)): return f === g
+      case (.divider(let d, let f), .divider(let e, let g)): return d === e && f === g
+      case (.folderDropArea(let f), .folderDropArea(let g)): return f === g
+      default: return false
+      }
+    }
   }
 
   /// Cheap stable identity (no string building per rebuild). Tab rows are keyed by (tab id, section): moving
-  /// between sections is a new identity, like the old `.id(EquatableTuple(tab.id, section))`.
+  /// between sections is a new identity. Folder rows by the
+  /// folder's id, divider rows by the divider's.
   public struct RowID: Hashable, Sendable, CustomStringConvertible {
-    public enum Kind: UInt8, Sendable { case header, tab, create, empty }
+    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty }
     public var kind: Kind
+    /// The page's, folder's or divider's id.
     public var tabID: UUID?
     public var section: TabListSection?
     public var description: String {
@@ -28,27 +49,50 @@ public struct SidebarRow: Identifiable, Equatable {
       case .tab: return "tab.\(tabID?.uuidString ?? "").\(section?.rawValue ?? "")"
       case .create: return "create.\(section?.rawValue ?? "empty")"
       case .empty: return "empty.\(section?.rawValue ?? "")"
+      case .folder: return "folder.\(tabID?.uuidString ?? "")"
+      case .divider: return "divider.\(tabID?.uuidString ?? "")"
+      case .folderEmpty: return "folderEmpty.\(tabID?.uuidString ?? "")"
       }
+    }
+  }
+
+  /// A row on a folder's card (its pages, dividers and drop area): which ends of the card it draws. Not part of the
+  /// row's identity: a row keeps its view when a page comes or goes next to it (`TabListController` re-reads it).
+  public struct CardEdges: Hashable, Sendable {
+    public var top: Bool
+    public var bottom: Bool
+    public init(top: Bool, bottom: Bool) {
+      self.top = top
+      self.bottom = bottom
     }
   }
 
   public var kind: Kind
   public var id: RowID
+  /// Set on the rows of a folder's card.
+  public var card: CardEdges?
 
-  public init(kind: Kind) {
+  public init(kind: Kind, card: CardEdges? = nil) {
     self.kind = kind
+    self.card = card
     switch kind {
     case .header(let s): id = RowID(kind: .header, tabID: nil, section: s)
     case .tab(let t, let s): id = RowID(kind: .tab, tabID: t.id, section: s)
     case .createPage(let s): id = RowID(kind: .create, tabID: nil, section: s)
     case .emptyDropArea(let s): id = RowID(kind: .empty, tabID: nil, section: s)
+    case .folder(let f): id = RowID(kind: .folder, tabID: f.id, section: .main)
+    case .divider(let d, _): id = RowID(kind: .divider, tabID: d.id, section: .main)
+    case .folderDropArea(let f): id = RowID(kind: .folderEmpty, tabID: f.id, section: .main)
     }
   }
 
-  /// Readable identity for tests / logs ("header.main", "tab.<uuid>.side", "create.empty", "empty.side").
+  /// Readable identity for tests / logs ("header.main", "tab.<uuid>.side", "create.empty", "empty.side", "folder.<uuid>").
   public var debugID: String { id.description }
 
   public var tab: BrowserTab? { if case .tab(let t, _) = kind { return t } else { return nil } }
+
+  /// On a folder's card: pages, dividers and the empty folder's drop area, indented one step.
+  public var isInFolder: Bool { card != nil }
 
   public static func == (a: SidebarRow, b: SidebarRow) -> Bool { a.id == b.id }
 }
@@ -57,16 +101,21 @@ public struct SidebarRow: Identifiable, Equatable {
 @MainActor
 public enum SidebarRowsBuilder {
   /// Everything the rows depend on in the MODEL (the section lists with collapsed sub-pages removed). A drag never
-  /// mutates the model, so the list keeps one `Base` for a whole drag and only re-projects it per move.
+  /// mutates the model, so the list keeps one `Base` for a whole drag and only re-projects it per move. The folders'
+  /// names, pages and closed state are read when the rows are made (`rows(from:drag:)`), which the list observes too.
   public struct Base {
     public var primary: [BrowserTab] = []
     public var secondary: [BrowserTab] = []
     public var hasPrimaryTabs = false
     public var hasSecondaryTabs = false
+    /// The Main section's folders (`PageFolder`).
+    public var folders: [PageFolder] = []
+    public weak var workspace: Workspace?
   }
 
   public static func base(for workspace: Workspace) -> Base {
     var base = Base()
+    base.workspace = workspace
     func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
     let primary = workspace.primaryTabs
     let secondary = workspace.secondaryTabs
@@ -74,6 +123,7 @@ public enum SidebarRowsBuilder {
     base.secondary = expanded(secondary)
     base.hasPrimaryTabs = !primary.isEmpty
     base.hasSecondaryTabs = !secondary.isEmpty
+    base.folders = workspace.folders
     return base
   }
 
@@ -81,7 +131,7 @@ public enum SidebarRowsBuilder {
     rows(from: base(for: workspace), drag: drag)
   }
 
-  /// The rows of `base` with the drag projection applied (reads only the drag session).
+  /// The rows of `base` with the drag projection applied (reads only the drag session, and the folders).
   public static func rows(from base: Base, drag: TabDragSession?) -> [SidebarRow] {
     let dragging = drag != nil
 
@@ -110,18 +160,20 @@ public enum SidebarRowsBuilder {
     var rows: [SidebarRow] = []
     let primary = project(base.primary, .main)
     let secondary = project(base.secondary, .side)
+    let mainRows = self.mainRows(primary, base: base, drag: drag)
 
     // Not while a page is dragged: Main's header and drop area stand for an empty Main then, and a row at the top that
     // comes and goes with the page's slot moved every row under the pointer (the targets flipping at each move).
-    if primary.isEmpty && !dragging {
+    if mainRows.isEmpty && !dragging {
       rows.append(.init(kind: .createPage(nil)))
     }
-    if (base.hasSecondaryTabs && base.hasPrimaryTabs) || dragging {
+    let hasMain = base.hasPrimaryTabs || !base.folders.isEmpty
+    if (base.hasSecondaryTabs && hasMain) || dragging {
       rows.append(.init(kind: .header(.main)))
     }
-    if primary.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.main))) }
-    rows += primary.map { .init(kind: .tab($0, section: .main)) }
-    if !primary.isEmpty { rows.append(.init(kind: .createPage(.main))) }
+    if mainRows.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.main))) }
+    rows += mainRows
+    if !mainRows.isEmpty { rows.append(.init(kind: .createPage(.main))) }
 
     // The Side section as Main: while a page is dragged an empty Side section shows its drop area (growing to fit the
     // split screen's icon over Main's last pages once Main fills the list, `SideSectionPlacement`), and one with pages
@@ -131,6 +183,69 @@ public enum SidebarRowsBuilder {
       if secondary.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.side))) }
       rows += secondary.map { .init(kind: .tab($0, section: .side)) }
       if !secondary.isEmpty { rows.append(.init(kind: .createPage(.side))) }
+    }
+    return rows
+  }
+
+  /// The Main section's rows: pages outside folders where they are, each folder with its card (`FolderLayout.entries`).
+  /// A closed folder (or divider) shows only the page shown in the main pane, peeking out (Arc). The dragged page shows in
+  /// the section of its slot, as a subpage of the row above when it's indented.
+  static func mainRows(_ primary: [BrowserTab], base: Base, drag: TabDragSession?) -> [SidebarRow] {
+    guard !base.folders.isEmpty, let workspace = base.workspace else {
+      return primary.map { .init(kind: .tab($0, section: .main)) }
+    }
+    let dragged = drag?.draggedPosition != nil ? drag?.draggingTab : nil
+    let entries = FolderLayout.entries(
+      primary, folders: base.folders,
+      isRoot: { tab in
+        if let dragged, tab === dragged { return !(drag?.draggedIsSubTab ?? tab.isSubTab) }
+        return tab.parent == nil
+      },
+      membership: { root in
+        if let dragged, root === dragged { return drag?.draggedPosition?.membership }
+        return FolderLayout.resolve(root.membership, in: workspace)
+      })
+    // Only read with a closed folder or divider: page switches don't rebuild the rows otherwise.
+    let anyClosed = base.folders.contains { $0.isCollapsed || $0.dividers.contains(where: \.isCollapsed) }
+    let shown = anyClosed ? workspace.primaryTab : nil
+
+    var rows: [SidebarRow] = []
+    for entry in entries {
+      switch entry {
+      case .page(let family):
+        rows += family.tabs.map { .init(kind: .tab($0, section: .main)) }
+      case .folder(let folder, let sections):
+        rows.append(.init(kind: .folder(folder)))
+        var card: [SidebarRow.Kind] = []
+        func pages(_ families: [FolderLayout.Family], closed: Bool) {
+          for family in families {
+            if !closed {
+              card += family.tabs.map { .tab($0, section: .main) }
+            } else if let shown, family.tabs.contains(shown) {
+              card.append(.tab(shown, section: .main))
+            }
+          }
+        }
+        if folder.isCollapsed {
+          pages(sections.flatMap(\.families), closed: true)
+        } else {
+          for section in sections {
+            if let divider = section.divider {
+              card.append(.divider(divider, folder: folder))
+              pages(section.families, closed: divider.isCollapsed)
+            } else {
+              pages(section.families, closed: false)
+            }
+          }
+          if sections.allSatisfy({ $0.families.isEmpty }) {
+            // "Drop pages here" first, above any dividers it has.
+            card.insert(.folderDropArea(folder), at: 0)
+          }
+        }
+        for (i, kind) in card.enumerated() {
+          rows.append(.init(kind: kind, card: .init(top: i == 0, bottom: i == card.count - 1)))
+        }
+      }
     }
     return rows
   }
@@ -250,6 +365,7 @@ public enum StickyCreatePageRow {
   private static func belongs(_ row: SidebarRow, to section: TabListSection) -> Bool {
     switch row.kind {
     case .tab(_, let s), .emptyDropArea(let s): return s == section
+    case .folder, .divider, .folderDropArea: return section == .main
     case .header, .createPage: return false
     }
   }

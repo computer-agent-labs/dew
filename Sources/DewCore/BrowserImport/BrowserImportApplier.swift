@@ -151,31 +151,42 @@ public struct BrowserImportApplier {
 
   // MARK: Open tabs
 
+  /// An Arc space (or a browser window). Arc's folders become folders (`PageFolder`), and the folders inside them
+  /// dividers there (one level of folders; deeper ones are named by their path below the folder).
   func makeWorkspace(_ source: ImportedSessionWorkspace) -> Workspace {
     let workspace = Workspace(title: source.title, icon: source.icon)
-    var currentParent: BrowserTab?
+    var folders: [String: PageFolder] = [:]
     for tabSource in source.tabs {
-      if let folder = tabSource.folderPath {
-        if currentParent?.overriddenTitle != folder {
-          let blank = URL(string: "about:blank")!
-          let parent = BrowserTab(url: blank, title: "")
-          parent.overriddenTitle = folder
-          parent.locked = true
-          parent.lockedURL = blank
-          workspace.addToTabs(parent)
-          currentParent = parent
-        }
-      } else {
-        currentParent = nil
-      }
       let tab = BrowserTab(url: tabSource.url, title: tabSource.title ?? "")
       tab.overriddenTitle = tabSource.overriddenTitle
       tab.displayInSideView = tabSource.displayInSideView
       tab.locked = tabSource.locked
       if tabSource.locked { tab.lockedURL = tabSource.url }
       workspace.addToTabs(tab)
-      if let currentParent, !tab.displayInSideView { tab.parent = currentParent }
+      let path = (tabSource.folderPath ?? "").split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+      guard let name = path.first, !tab.displayInSideView else { continue }
+      let folder: PageFolder
+      if let existing = folders[name] {
+        folder = existing
+      } else {
+        folder = PageFolder(name: name)
+        workspace.insertFolder(folder)
+        folders[name] = folder
+      }
+      var divider: PageDivider?
+      if path.count > 1 {
+        let dividerName = path.dropFirst().joined(separator: "/")
+        if let existing = folder.dividers.first(where: { $0.name == dividerName }) {
+          divider = existing
+        } else {
+          let new = PageDivider(name: dividerName)
+          folder.insertDivider(new, at: folder.dividers.count)
+          divider = new
+        }
+      }
+      tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider?.id))
     }
+    FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
     workspace.secondaryTab = workspace.secondaryTabs.first
     return workspace

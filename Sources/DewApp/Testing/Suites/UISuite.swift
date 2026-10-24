@@ -545,6 +545,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
       addSidebarHoverTests(s)
 
+      // MARK: Folders and dividers of Main pages (UISidebarFolderTests.swift)
+      addSidebarFolderTests(s)
+
       // MARK: The selected page is embossed like an applet tile (UISidebarEmbossTests.swift)
       addSidebarEmbossTests(s)
 

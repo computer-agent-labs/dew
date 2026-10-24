@@ -85,6 +85,7 @@ public protocol CommandContext: AnyObject {
   func moveTabDown(_ tabID: UUID)
   func makeSubtab(_ tabID: UUID)
   func removeSubtab(_ tabID: UUID)
+  func newFolder()
   func goToNextTab(primary: Bool)
   func goToPreviousTab(primary: Bool)
   func goToPreviousLastAccessedTab(from tabID: UUID)
@@ -279,6 +280,12 @@ public enum BackendAction: String, Sendable {
 
 public extension CommandContext {
   var shelfLibrary: BrowserLibrary? { nil }
+  /// New Folder: one holding the selected pages (a divider when they're all in one folder), else an empty one at the end
+  /// of Main; its name ready to type.
+  func newFolder() {}
+}
+
+public extension CommandContext {
   var editsApplets: Bool { false }
   var appletPlacesLeft: Int { 0 }
   var appletURLs: [URL] { [] }

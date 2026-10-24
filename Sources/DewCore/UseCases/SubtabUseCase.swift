@@ -11,7 +11,12 @@ public enum SubtabUseCase {
     guard workspace.tabsArray.first != tab else { return nil }
     let tabList = !tab.displayInSideView ? workspace.primaryTabs : workspace.secondaryTabs
     guard let indexInTabList = tabList.firstIndex(of: tab) else { return nil }
-    return tabList[..<indexInTabList].last(where: { $0.parent == tab.parent })
+    let candidate = tabList[..<indexInTabList].last(where: { $0.parent == tab.parent })
+    // Not into another folder or divider, or out of one (`FolderLayout`).
+    if let candidate, !workspace.folders.isEmpty, FolderLayout.membership(of: candidate) != FolderLayout.membership(of: tab) {
+      return nil
+    }
+    return candidate
   }
 
   /// Where a subtab lands when promoted (just after its parent's remaining children), plus the

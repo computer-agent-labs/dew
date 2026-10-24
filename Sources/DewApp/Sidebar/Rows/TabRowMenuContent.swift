@@ -62,8 +62,7 @@ struct TabRowMenuContent: View {
     if !isSelectMode {
       Button { app.actions.duplicateTab(tab, belowTab: tab) } label: { Label("Duplicate", systemImage: "doc.on.doc") }
     }
-    Button {} label: { Label("Tag with…", systemImage: "tag") }
-      .disabled(true)
+    FolderPageMenuItems(tab: tab, pages: selectionOrTab)
     if tab.liveState.isMuted {
       Button { app.runtime.browser(for: tab)?.setAudioMuted(false) } label: { Label("Unmute page", systemImage: "speaker.wave.2.fill") }
     } else {

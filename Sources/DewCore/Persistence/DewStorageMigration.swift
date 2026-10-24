@@ -4,10 +4,11 @@ import GRDB
 /// Migration "v5-dew-storage" (2026-11-02): every kind of item in its own table, one row per item.
 ///
 /// Before it, the profiles, the deleted profiles' ids, the applets and the library's settings were JSON in `appState`,
-/// and the site settings were rewritten whole on every change, as the old numbers (pop-outs inverted). It also drops
-/// what was kept unused: the pages' shared flag, sender and receive time, the workspaces' Separate Profiles column
-/// (a workspace that had it is on a profile with its own id, as loading made it), and the "quickSearch" open-in value.
-/// History visits get an id that is the same on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
+/// a workspace's folders and dividers were JSON in its row, and the site settings were rewritten whole on every change,
+/// as the old numbers (pop-outs inverted). It also drops what was kept unused: the pages' shared flag, sender
+/// and receive time, the workspaces' Separate Profiles column (a workspace that had it is on a profile with its own id,
+/// as loading made it), and the "quickSearch" open-in value. History visits get an id that is the same on every Mac
+/// (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
 ///
 /// Reads the old JSON with its own types (the app's have moved on), and skips what it can't read, as loading did.
 enum DewStorageMigration {
@@ -22,6 +23,24 @@ enum DewStorageMigration {
   // MARK: Tables
 
   static func createTables(_ db: Database) throws {
+    try db.create(table: "folder") { t in
+      t.primaryKey("id", .text)
+      t.column("workspaceId", .text).notNull().indexed().references("workspace", onDelete: .cascade)
+      t.column("sortKey", .double).notNull()
+      t.column("name", .text).notNull()
+      t.column("icon", .text)
+      t.column("collapsed", .boolean).notNull().defaults(to: false)
+      t.column("anchorBefore", .text)
+      t.column("anchorAfter", .text)
+    }
+    try db.create(table: "divider") { t in
+      t.primaryKey("id", .text)
+      t.column("folderId", .text).notNull().indexed().references("folder", onDelete: .cascade)
+      t.column("sortKey", .double).notNull()
+      t.column("name", .text).notNull()
+      t.column("icon", .text)
+      t.column("collapsed", .boolean).notNull().defaults(to: false)
+    }
     try db.create(table: "profile") { t in
       t.primaryKey("id", .text)
       t.column("sortKey", .double).notNull()
@@ -72,11 +91,46 @@ enum DewStorageMigration {
 
   // MARK: Workspaces and pages
 
+  private struct OldFolder: Decodable {
+    var id: String
+    var name: String
+    var icon: String?
+    var collapsed: Bool?
+    var before: String?
+    var after: String?
+    var dividers: [OldDivider]?
+  }
+
+  private struct OldDivider: Decodable {
+    var id: String
+    var name: String
+    var icon: String?
+    var collapsed: Bool?
+    var before: String?
+    var after: String?
+  }
+
   static func moveWorkspaces(_ db: Database) throws {
     // Separate Profiles: on the profile with the workspace's id (the Chromium profile it used), which loading adds; an
     // incognito workspace's is kept for when it isn't any more, as loading kept it.
     try db.execute(sql: "UPDATE workspace SET profileId = id WHERE separateCookies = 1 AND profileId IS NULL")
-    try db.alter(table: "workspace") { t in t.drop(column: "separateCookies") }
+    var seen = Set<String>()
+    for row in try Row.fetchAll(db, sql: "SELECT id, folders FROM workspace WHERE folders IS NOT NULL") {
+      let workspaceID: String = row["id"]
+      guard let json: String = row["folders"], let folders = decode([OldFolder].self, json) else { continue }
+      for (index, folder) in folders.enumerated() where UUID(uuidString: folder.id) != nil && seen.insert(folder.id).inserted {
+        try FolderRecord(id: folder.id, workspaceId: workspaceID, sortKey: Double(index + 1), name: folder.name, icon: folder.icon, collapsed: folder.collapsed ?? false,
+                         anchorBefore: folder.before, anchorAfter: folder.after).insert(db)
+        for (i, d) in (folder.dividers ?? []).enumerated() where UUID(uuidString: d.id) != nil && seen.insert(d.id).inserted {
+          try DividerRecord(id: d.id, folderId: folder.id, sortKey: Double(i + 1), name: d.name, icon: d.icon,
+                            collapsed: d.collapsed ?? false).insert(db)
+        }
+      }
+    }
+    try db.alter(table: "workspace") { t in
+      t.drop(column: "separateCookies")
+      t.drop(column: "folders")
+    }
     try db.alter(table: "tab") { t in
       t.drop(column: "isShared")
       t.drop(column: "senderId")

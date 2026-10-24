@@ -23,6 +23,42 @@ public struct WorkspaceRecord: Codable, Sendable, Equatable, FetchableRecord, Pe
   public var profileId: String? = nil
 }
 
+/// A workspace's folder (`PageFolder`). A folder shows where its pages are; `sortKey` keeps the workspace's list of them
+/// in its order.
+public struct FolderRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "folder"
+  public var id: String
+  public var workspaceId: String
+  public var sortKey: Double
+  public var name: String
+  public var icon: String?
+  public var collapsed: Bool
+  /// `FolderAnchor`: where it shows while it has no pages.
+  public var anchorBefore: String?
+  public var anchorAfter: String?
+
+  public init(id: String, workspaceId: String, sortKey: Double, name: String, icon: String? = nil, collapsed: Bool = false,
+              anchorBefore: String? = nil, anchorAfter: String? = nil) {
+    self.id = id; self.workspaceId = workspaceId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
+    self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter
+  }
+}
+
+/// A folder's divider (`PageDivider`), in its folder's order (`sortKey`).
+public struct DividerRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "divider"
+  public var id: String
+  public var folderId: String
+  public var sortKey: Double
+  public var name: String
+  public var icon: String?
+  public var collapsed: Bool
+
+  public init(id: String, folderId: String, sortKey: Double, name: String, icon: String? = nil, collapsed: Bool = false) {
+    self.id = id; self.folderId = folderId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
+  }
+}
+
 public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "tab"
   public var id: String
@@ -40,6 +76,9 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var lastAccessed: Date?
   public var createdAt: Date
   public var dewAgentReport: String? = nil
+  /// The folder and divider the page is in (`BrowserTab.membership`).
+  public var folderId: String? = nil
+  public var dividerId: String? = nil
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
@@ -182,6 +221,10 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteWorkspaceIds: [String] = []
   public var upsertTabs: [TabRecord] = []
   public var deleteTabIds: [String] = []
+  public var upsertFolders: [FolderRecord] = []
+  public var deleteFolderIds: [String] = []
+  public var upsertDividers: [DividerRecord] = []
+  public var deleteDividerIds: [String] = []
   public var upsertApplets: [AppletRecord] = []
   public var deleteAppletIds: [String] = []
   public var upsertProfiles: [ProfileRecord] = []
@@ -220,15 +263,20 @@ public struct ChangeBatch: Sendable, Equatable {
   public init() {}
   public var isEmpty: Bool { self == ChangeBatch() }
 
-  /// Applies the batch in one transaction (deletes first so cascades never remove re-homed rows).
+  /// Applies the batch in one transaction (deletes first so cascades never remove re-homed rows; a workspace's folders
+  /// go with it, a folder's dividers with it).
   public func apply(_ db: Database) throws {
     for id in deleteWorkspaceIds { _ = try WorkspaceRecord.deleteOne(db, key: id) }
     for id in deleteTabIds { _ = try TabRecord.deleteOne(db, key: id) }
+    for id in deleteFolderIds { _ = try FolderRecord.deleteOne(db, key: id) }
+    for id in deleteDividerIds { _ = try DividerRecord.deleteOne(db, key: id) }
     for id in deleteAppletIds { _ = try AppletRecord.deleteOne(db, key: id) }
     for id in deleteProfileIds { _ = try ProfileRecord.deleteOne(db, key: id) }
     for host in deleteSiteHosts { _ = try SiteRecord.deleteOne(db, key: host) }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
+    for folder in upsertFolders { try folder.upsert(db) }
+    for divider in upsertDividers { try divider.upsert(db) }
     for applet in upsertApplets { try applet.upsert(db) }
     for profile in upsertProfiles { try profile.upsert(db) }
     for profile in deletedProfiles { try profile.upsert(db) }

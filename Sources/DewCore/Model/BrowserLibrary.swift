@@ -396,6 +396,7 @@ public final class BrowserLibrary {
   private func attach(_ workspace: Workspace) {
     workspace.library = self
     for tab in workspace.tabs { changeLog.touch(tab) }
+    for folder in workspace.folders { folder.touchAll() }
     adoptProfiles()
   }
 

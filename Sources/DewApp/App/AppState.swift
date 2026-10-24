@@ -455,6 +455,12 @@ final class SidebarUIState {
   /// while the sidebar is hidden, nil while it isn't shown at all (HTML fullscreen).
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
+  /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
+  var renamingFolderItemID: UUID?
+  /// The folder or divider whose icon picker is open.
+  var iconPickerItemID: UUID?
+  /// The folder or divider row under the pointer (`TabListController.reconcileHover` writes it, like the page rows').
+  var hoveredFolderItemID: UUID?
   var hoveringCleanUp = false
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?

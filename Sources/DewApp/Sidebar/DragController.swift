@@ -176,10 +176,20 @@ final class DragController {
       case .tab(let tab, _):
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
         haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
-        let labelFraction = tab.isSubTab && tab !== session.draggingTab
-          ? max(0, (hit.localX - Metrics.subTabIndent) / max(1, hit.width - Metrics.subTabIndent))
-          : hit.localX / max(1, hit.width)
+        // The label's left edge: past a subpage's indicator, and a folder's indent.
+        let indent = (tab.isSubTab && tab !== session.draggingTab ? Metrics.subTabIndent : 0)
+          + (hit.row.isInFolder ? FolderMetrics.indent : 0)
+        let labelFraction = max(0, (hit.localX - indent) / max(1, hit.width - indent))
         haptic = session.updateHorizontal(fractionX: labelFraction) || haptic
+      case .folder(let folder):
+        // Right above the folder or at its top (never indented there), or into a closed one.
+        haptic = session.updateOverFolder(folder, fractionY: hit.fractionY)
+        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+      case .divider(let divider, _):
+        haptic = session.updateOverDivider(divider, fractionY: hit.fractionY)
+        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+      case .folderDropArea(let folder):
+        haptic = session.enter(.folder(folder.id))
       case .createPage(nil):
         // The empty workspace's New Page row isn't shown during a drag (`SidebarRowsBuilder`); it would stand for Main.
         haptic = session.enter(.emptyArea(.main))
@@ -482,6 +492,14 @@ final class DragController {
           TabDropResolver.dropOnSplitScreen(session: session, actions: actions)
         case .createPage:
           TabDropResolver.dropOnList(session, actions: actions)
+        case .folder(let id):
+          if let folder = session.draggingTab.workspace?.folder(withID: id) {
+            TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
+          }
+        case .divider(let id):
+          if let folder = session.draggingTab.workspace?.folders.first(where: { $0.divider(withID: id) != nil }) {
+            TabDropResolver.dropIntoFolder(folder, divider: folder.divider(withID: id), session: session, actions: actions)
+          }
         case nil:
           if session.draggedPosition != nil { TabDropResolver.dropOnList(session, actions: actions) }
         }

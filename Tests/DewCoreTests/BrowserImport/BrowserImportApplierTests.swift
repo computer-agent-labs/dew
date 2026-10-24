@@ -97,22 +97,23 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(counts.2, 8)
   }
 
-  func testArcFoldersBecomeLockedParentPages() async throws {
+  func testArcFoldersBecomeFoldersAndFoldersInThemDividers() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(read(.arc, [.session]))
     XCTAssertEqual(summary.workspaces, 2)
     let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
     let titles = work.tabs.map { $0.overriddenTitle ?? $0.url?.absoluteString ?? "" }
-    XCTAssertEqual(titles, ["Projects", "Roadmap", "Projects/Archive", "https://docs.example.com/old", "https://left.example.com/",
-                            "https://right.example.com/", "Board"])
-    XCTAssertEqual(work.tabs[0].url?.absoluteString, "about:blank")
+    XCTAssertEqual(titles, ["Roadmap", "https://docs.example.com/old", "https://left.example.com/", "https://right.example.com/", "Board"])
+    XCTAssertEqual(work.folders.map(\.name), ["Projects"])
+    let folder = try XCTUnwrap(work.folders.first)
+    XCTAssertEqual(folder.dividers.map(\.name), ["Archive"], "a folder in a folder: a divider there")
+    XCTAssertEqual(FolderLayout.membership(of: work.tabs[0]), FolderMembership(folderID: folder.id))
+    XCTAssertEqual(FolderLayout.membership(of: work.tabs[1]), FolderMembership(folderID: folder.id, dividerID: folder.dividers[0].id))
     XCTAssertTrue(work.tabs[0].locked)
-    XCTAssertTrue(work.tabs[1].parent === work.tabs[0])
-    XCTAssertTrue(work.tabs[3].parent === work.tabs[2])
-    XCTAssertNil(work.tabs[4].parent)
-    XCTAssertTrue(work.tabs[5].displayInSideView)
-    XCTAssertTrue(work.secondaryTab === work.tabs[5])
+    XCTAssertNil(work.tabs[2].folderID)
+    XCTAssertTrue(work.tabs[3].displayInSideView)
+    XCTAssertTrue(work.secondaryTab === work.tabs[3])
     XCTAssertTrue(work.primaryTab === work.tabs[0])
   }
 

@@ -16,15 +16,17 @@ public enum SidebarHoverGeometry {
   /// The sub-page indicator's slot before a sub-page's pill.
   public static let subPageIndent = Metrics.tabPadding + Metrics.leftIconWidth
 
-  public static func pillRect(inRow row: CGRect, isSubTab: Bool) -> CGRect {
+  /// A page on a folder's card is indented by `folderIndent` more, and ends `trailingInset` short of the row's edge.
+  public static func pillRect(inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0, trailingInset: CGFloat = 0) -> CGRect {
     let inset = max(0, (row.height - Metrics.tabPillHeight) / 2)
-    let indent = isSubTab ? min(subPageIndent, row.width) : 0
-    return CGRect(x: row.minX + indent, y: row.minY + inset, width: row.width - indent, height: row.height - 2 * inset)
+    let indent = min((isSubTab ? subPageIndent : 0) + folderIndent, row.width)
+    return CGRect(x: row.minX + indent, y: row.minY + inset, width: max(0, row.width - indent - trailingInset), height: row.height - 2 * inset)
   }
 
   /// The zone under `point` (in the row's coordinates): `.none` outside the pill.
-  public static func zone(at point: CGPoint, inRow row: CGRect, isSubTab: Bool) -> SidebarRowHover {
-    let pill = pillRect(inRow: row, isSubTab: isSubTab)
+  public static func zone(at point: CGPoint, inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0,
+                          trailingInset: CGFloat = 0) -> SidebarRowHover {
+    let pill = pillRect(inRow: row, isSubTab: isSubTab, folderIndent: folderIndent, trailingInset: trailingInset)
     guard pill.contains(point) else { return .none }
     return point.x < pill.minX + pill.width / 3 ? .grip : .row
   }

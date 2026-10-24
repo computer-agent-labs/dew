@@ -65,6 +65,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// The ordered pages. Mutate only through `insertIntoTabs` / `removeFromTabs` / `addToTabs`.
   public private(set) var tabs: [BrowserTab] = []
 
+  /// The Main section's folders (`PageFolder`), in no particular order: a folder shows where its pages are
+  /// (`FolderLayout`). Mutate through `insertFolder` / `removeFolder`.
+  public private(set) var folders: [PageFolder] = []
+
   @ObservationIgnored public internal(set) weak var library: BrowserLibrary?
   @ObservationIgnored public internal(set) var sortKey: Double = 0
 
@@ -110,6 +114,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     tab._setWorkspace(self)
     assignSortKey(at: i)
     library?.changeLog.touch(tab)
+    scheduleFolderNormalize()
   }
 
   public func insertIntoTabs(_ newTabs: [BrowserTab], at index: Int) {
@@ -120,6 +125,92 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public func restoreTabs(_ restored: [BrowserTab]) {
     tabs = restored
     for tab in restored { tab._setWorkspace(self) }
+  }
+
+  /// Live sync: puts the pages in sort-key order (ties: id), each subpage right after its page, keeping the keys it was
+  /// given (`LiveSyncApplier` sets the other Mac's keys first) and giving a new one only to a page that would otherwise
+  /// be out of order. Recorded, so the keys are saved.
+  func syncTabOrder() {
+    let sorted = tabs.sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) }
+    let members = Set(sorted.map(ObjectIdentifier.init))
+    var children: [ObjectIdentifier: [BrowserTab]] = [:]
+    var roots: [BrowserTab] = []
+    for tab in sorted {
+      if let parent = tab.parent, parent !== tab, members.contains(ObjectIdentifier(parent)) {
+        children[ObjectIdentifier(parent), default: []].append(tab)
+      } else {
+        roots.append(tab)
+      }
+    }
+    let ordered = roots.flatMap { [$0] + (children[ObjectIdentifier($0)] ?? []) }
+    var changed = ordered != tabs
+    tabs = ordered
+    for (i, tab) in ordered.enumerated() {
+      let lower = i > 0 ? ordered[i - 1].sortKey : nil
+      guard let lower, tab.sortKey <= lower else { continue }
+      let upper = ordered[(i + 1)...].first { $0.sortKey > lower }?.sortKey
+      if let key = SortKey.between(lower, upper) {
+        tab.sortKey = key
+      } else {
+        for (t, key) in zip(ordered, SortKey.spaced(count: ordered.count)) { t.sortKey = key; library?.changeLog.touch(t) }
+      }
+      library?.changeLog.touch(tab)
+      changed = true
+    }
+    if changed {
+      for tab in ordered { library?.changeLog.touch(tab) }
+      scheduleFolderNormalize()
+    }
+  }
+
+  /// Reorders the list to `ordered` (the same pages), moving only the pages out of place.
+  public func reorderTabs(_ ordered: [BrowserTab]) {
+    guard ordered.count == tabs.count, ordered != tabs else { return }
+    for (index, tab) in ordered.enumerated() where tabs[safe: index] !== tab {
+      insertIntoTabs(tab, at: index)
+    }
+  }
+
+  // MARK: Folders
+
+  public func folder(withID id: UUID) -> PageFolder? { folders.first { $0.id == id } }
+
+  public func insertFolder(_ folder: PageFolder) {
+    guard !folders.contains(folder) else { return }
+    folders.append(folder)
+    folder.workspace = self
+    folder.touchAll()
+  }
+
+  public func removeFolder(_ folder: PageFolder) {
+    guard let index = folders.firstIndex(of: folder) else { return }
+    folder.touch()
+    folders.remove(at: index)
+    if folder.workspace === self { folder.workspace = nil }
+    // The ones after it move up a place.
+    for later in folders[index...] { later.touch() }
+  }
+
+  @ObservationIgnored private var folderNormalizeScheduled = false
+
+  /// After pages moved (by any means: an undo, an unpinned applet, a page back from the split screen), each folder's
+  /// pages are put together again once the current turn is over (`FolderLayout.normalize`). The rows group them anyway.
+  func scheduleFolderNormalize() {
+    guard !folders.isEmpty, !folderNormalizeScheduled else { return }
+    folderNormalizeScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.folderNormalizeScheduled = false
+        FolderLayout.normalize(self)
+      }
+    }
+  }
+
+  /// Replaces the folders without recording a change (session restore, a cloud session).
+  public func restoreFolders(_ restored: [PageFolder]) {
+    folders = restored
+    for folder in restored { folder.workspace = self }
   }
 
   private func assignSortKey(at i: Int) {

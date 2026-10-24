@@ -192,7 +192,7 @@ public struct ImportedSessionTab: Sendable, Equatable {
   public var title: String?
   public var overriddenTitle: String?
   public var locked: Bool
-  /// Arc folder path ("Folder/Sub"): tabs sharing it are nested under one locked parent page.
+  /// Arc folder path ("Folder/Sub"): the page goes in folder "Folder", under its divider "Sub" (`BrowserImportApplier`).
   public var folderPath: String?
   public var displayInSideView: Bool
   public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, locked: Bool = false, folderPath: String? = nil,
