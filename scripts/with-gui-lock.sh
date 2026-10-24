@@ -30,4 +30,4 @@ for i in {1..1200}; do
   fi
   sleep 1
 done
-echo "GUI lock timeout" >&2; exit 75
+echo "GUI lock timeout: held by $(cat "$LOCK/owner" 2>/dev/null || echo "an unknown run")" >&2; exit 75
