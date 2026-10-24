@@ -408,20 +408,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// External link (Dew as default browser): the site's page preference picks the workspace
-  /// ("Shared with me" by default; the page goes last there, below the current page elsewhere); with
+  /// ("Shared with me" by default; one on the profile whose sites have it; the page goes last there, below the current
+  /// page elsewhere); with
   /// pop-outs on (default) the page opens in an external mini-window ("Open in <workspace>"; a redirect before the
   /// first load re-applies the final site's rule), otherwise it is shown in the main window.
   func open(_ url: URL) {
     guard let app = appState else { pendingURLs.append(url); return }
     if handleDewURL(url) { return }
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-    let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+    let target = plan.targetWorkspace ?? plan.profileWithoutWorkspace.map(app.actions.createWorkspace(onProfile:)) ?? app.actions.ensureSharedWithMe()
     guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
+    // A redirect before its first load re-applies the rules (in the main window too: a profile's site).
+    tab.liveState.openingFromExternalLink = true
     if plan.closePopOut {
       app.actions.goToTab(tab)
       mainWindowController?.window?.makeKeyAndOrderFront(nil)
     } else {
-      tab.liveState.openingFromExternalLink = true
       app.effects.openMiniWindows(for: [tab], external: true)
     }
     if !E2EBackground.enabled { NSApp.activate() }

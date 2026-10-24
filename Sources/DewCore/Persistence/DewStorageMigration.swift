@@ -3,11 +3,11 @@ import GRDB
 
 /// Migration "v5-dew-storage" (2026-11-02): every kind of item in its own table, one row per item.
 ///
-/// Before it, the profiles, the applets and the library's settings were JSON in `appState`, and the site settings were
-/// rewritten whole on every change, as the old numbers (pop-outs inverted). It also drops what was kept unused:
-/// the pages' shared flag, sender and receive time, the workspaces' Separate Profiles column (a workspace that had it
-/// is on a profile with its own id, as loading made it), and the "quickSearch" open-in value. History visits get an id
-/// that is the same on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
+/// Before it, the profiles, the deleted profiles' ids, the applets and the library's settings were JSON in `appState`,
+/// and the site settings were rewritten whole on every change, as the old numbers (pop-outs inverted). It also drops
+/// what was kept unused: the pages' shared flag, sender and receive time, the workspaces' Separate Profiles column
+/// (a workspace that had it is on a profile with its own id, as loading made it), and the "quickSearch" open-in value.
+/// History visits get an id that is the same on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
 ///
 /// Reads the old JSON with its own types (the app's have moved on), and skips what it can't read, as loading did.
 enum DewStorageMigration {
@@ -28,6 +28,10 @@ enum DewStorageMigration {
       t.column("name", .text).notNull()
       t.column("color", .text).notNull()
       t.column("createdAt", .datetime).notNull()
+      t.column("sites", .text)
+    }
+    try db.create(table: "deletedProfile") { t in
+      t.primaryKey("id", .text)
     }
     try db.create(table: "applet") { t in
       t.primaryKey("id", .text)
@@ -87,6 +91,7 @@ enum DewStorageMigration {
     var name: String
     var color: String
     var createdAt: Date
+    var sites: [String]?
   }
 
   private struct OldApplet: Decodable {
@@ -107,7 +112,7 @@ enum DewStorageMigration {
     var dewAgentReport: String?
   }
 
-  static let oldKeys = ["profiles", "defaultProfileId", "applets", "globalPinnedExtensionIds"]
+  static let oldKeys = ["profiles", "defaultProfileId", "deletedProfileIds", "applets", "globalPinnedExtensionIds"]
 
   static func moveAppState(_ db: Database) throws {
     let state = Dictionary(try Row.fetchAll(db, sql: "SELECT key, value FROM appState").map { row -> (String, String?) in
@@ -118,9 +123,13 @@ enum DewStorageMigration {
     var profileIDs = Set<String>()
     for (i, p) in (value("profiles").flatMap { decode([OldProfile].self, $0) } ?? []).enumerated() {
       guard profileIDs.insert(p.id.uuidString).inserted else { continue }
+      let sites = p.sites.flatMap { $0.isEmpty ? nil : encode($0) }
       // Personal first, the others in their order.
       let sortKey = p.id == BrowserProfile.personalID ? 0 : Double(i + 1)
-      try ProfileRecord(id: p.id.uuidString, sortKey: sortKey, name: p.name, color: p.color, createdAt: p.createdAt).insert(db)
+      try ProfileRecord(id: p.id.uuidString, sortKey: sortKey, name: p.name, color: p.color, createdAt: p.createdAt, sites: sites).insert(db)
+    }
+    for id in Set(value("deletedProfileIds").flatMap { decode([String].self, $0) } ?? []) where UUID(uuidString: id) != nil {
+      try DeletedProfileRecord(id: id).insert(db)
     }
 
     var appletIDs = Set<String>()

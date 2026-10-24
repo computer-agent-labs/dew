@@ -2,7 +2,8 @@ import DewCore
 import SwiftUI
 
 /// Preferences › Profiles (2026-10-23): the profiles (`BrowserProfile`) with their colour, name, workspaces and
-/// menu (rename, colour, use for new workspaces, delete), "New Profile", and every workspace with the profile it's on.
+/// menu (rename, colour, use for new workspaces, add a site, delete), "New Profile", every workspace with the profile it's
+/// on, and the sites that always open in the selected profile (2026-10-24; a click on a profile selects it).
 /// Like Safari's, Personal is built in (it can be renamed, not deleted); like Firefox's containers, a profile keeps
 /// cookies and sign-ins apart while history and saved passwords are the same everywhere (the note at the bottom).
 struct ProfilesPreferencesView: View {
@@ -13,12 +14,19 @@ struct ProfilesPreferencesView: View {
   @State private var renaming: UUID?
   @State private var draftName = ""
   @FocusState private var nameFieldFocused: Bool
+  @State private var selectedID: UUID?
+  @State private var siteDraft = ""
+  @State private var siteMessage: String?
+  @FocusState private var siteFieldFocused: Bool
 
   private var library: BrowserLibrary { app.library }
   private var actions: BrowserActions { app.actions }
 
   /// The workspaces a profile can be picked for: incognito pages never use one, "Shared with me" and a quick
   /// workspace's "+" placeholder aren't the user's to sort.
+  /// The profile whose sites show: the one clicked last, else the default.
+  private var selectedProfile: BrowserProfile { library.profile(withID: selectedID) ?? library.defaultProfile }
+
   private var assignableWorkspaces: [Workspace] {
     library.workspaces.filter { !$0.isPrivate && !$0.isSpecial }
   }
@@ -34,6 +42,7 @@ struct ProfilesPreferencesView: View {
         profilesColumn.frame(width: 390)
         workspacesColumn.frame(maxWidth: .infinity)
       }
+      sitesSection
       separationNote
     }
     .padding(.top, 4)
@@ -70,13 +79,15 @@ struct ProfilesPreferencesView: View {
           }
         }
       }
-      .frame(height: 230)
+      .frame(height: 180, alignment: .top)
+      .settingsCard()
     }
   }
 
   private func profileRow(_ profile: BrowserProfile) -> some View {
     let workspaces = library.workspaces(onProfile: profile.id).filter { !$0.isPrivate }
     let isDefault = profile.id == library.defaultProfileID
+    let isSelected = profile.id == selectedProfile.id
     return HStack(spacing: 10) {
       ProfileBadge(profile: profile, size: 26)
       VStack(alignment: .leading, spacing: 2) {
@@ -114,6 +125,9 @@ struct ProfilesPreferencesView: View {
     .padding(.vertical, 7)
     .background(theme.background.highlighted(.low))
     .smoothCornerRadius(8)
+    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.accent, lineWidth: 1.5).opacity(isSelected ? 1 : 0))
+    .contentShape(Rectangle())
+    .onTapGesture { select(profile) }
     .e2eFrame("preferences.profiles.row.\(profile.name)")
   }
 
@@ -132,6 +146,7 @@ struct ProfilesPreferencesView: View {
     let applets = library.applets(in: AppletScope(profileID: profile.id)).count
     var parts = [workspaces.isEmpty ? "No workspaces" : "\(workspaces.count) \("workspace".pluralize(count: workspaces.count))"]
     if applets > 0 { parts.append("\(applets) \("applet".pluralize(count: applets))") }
+    if !profile.sites.isEmpty { parts.append("\(profile.sites.count) \("site".pluralize(count: profile.sites.count))") }
     return parts.joined(separator: " · ")
   }
 
@@ -144,6 +159,10 @@ struct ProfilesPreferencesView: View {
             if color == profile.color { Label(color.title, systemImage: "checkmark") } else { Text(color.title) }
           }
         }
+      }
+      Button("Add a Site…") {
+        select(profile)
+        Task { @MainActor in siteFieldFocused = true }
       }
       Button { actions.setDefaultProfile(profile.id) } label: {
         if isDefault { Label("Default for New Workspaces", systemImage: "checkmark") } else { Text("Use for New Workspaces") }
@@ -179,7 +198,8 @@ struct ProfilesPreferencesView: View {
           }
         }
       }
-      .frame(height: 230)
+      .frame(height: 180, alignment: .top)
+      .settingsCard()
     }
   }
 
@@ -194,6 +214,60 @@ struct ProfilesPreferencesView: View {
     .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
     .padding(.vertical, 6)
     .e2eFrame("preferences.profiles.workspace.\(ws.displayTitle)")
+  }
+
+  // MARK: Sites that always open in the selected profile
+
+  private var sitesSection: some View {
+    let profile = selectedProfile
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 6) {
+        Text("Always open in").font(.title3).fontWeight(.medium)
+        ProfileBadge(profile: profile, size: 18)
+        Text(profile.name).font(.title3).fontWeight(.medium).lineLimit(1)
+      }
+      .e2eFrame("preferences.profiles.sites.\(profile.name)")
+      Text("Links to these sites from other apps, and pages for them opened from the command bar, open in a workspace on this profile.")
+        .font(.callout)
+        .foregroundColor(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      SiteChipsLayout(spacing: 6) {
+        ForEach(profile.sites, id: \.self) { site in siteChip(site, in: profile) }
+        TextField("Add a site, like github.com", text: $siteDraft)
+          .textFieldStyle(.plain)
+          .focused($siteFieldFocused)
+          .onSubmit { addSite(to: profile) }
+          .frame(width: 210)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(theme.background.highlighted(.low))
+          .smoothCornerRadius(6)
+          .accessibilityIdentifier("preferences.profiles.sites.field")
+          .e2eFrame("preferences.profiles.sites.field")
+      }
+      if let siteMessage {
+        Text(siteMessage).font(.caption).foregroundColor(.secondary)
+      }
+    }
+  }
+
+  private func siteChip(_ site: String, in profile: BrowserProfile) -> some View {
+    HStack(spacing: 4) {
+      Text(site).lineLimit(1)
+      Button { actions.removeSite(site, from: profile.id) } label: {
+        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(.secondary)
+      }
+      .buttonStyle(.basic)
+      .help("Remove \(site)")
+      .accessibilityIdentifier("preferences.profiles.site.remove.\(site)")
+      .e2eFrame("preferences.profiles.site.remove.\(site)")
+    }
+    .padding(.leading, 8)
+    .padding(.trailing, 6)
+    .padding(.vertical, 4)
+    .background(profile.color.color.opacity(0.18))
+    .clipShape(Capsule())
+    .e2eFrame("preferences.profiles.site.\(site)")
   }
 
   // MARK: What a profile keeps apart
@@ -213,8 +287,30 @@ struct ProfilesPreferencesView: View {
 
   // MARK: Actions
 
+  private func select(_ profile: BrowserProfile) {
+    guard profile.id != selectedProfile.id else { return }
+    selectedID = profile.id
+    siteDraft = ""
+    siteMessage = nil
+  }
+
+  /// A typed site joins the profile's (and leaves another's: a site opens in one profile).
+  private func addSite(to profile: BrowserProfile) {
+    let typed = siteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !typed.isEmpty else { return }
+    guard let site = BrowserProfile.site(from: typed) else {
+      siteMessage = "“\(typed)” isn't a site address, like github.com."
+      return
+    }
+    let previous = library.profiles.first { $0.id != profile.id && $0.sites.contains(site) }
+    actions.addSite(site, to: profile.id)
+    siteDraft = ""
+    siteMessage = previous.map { "\(site) moved here from \($0.name)." }
+  }
+
   private func newProfile() {
     let profile = actions.createProfile(name: "New Profile")
+    select(profile)
     startRenaming(profile)
   }
 
@@ -252,6 +348,47 @@ struct ProfilesPreferencesView: View {
         },
         ModalButton(title: "Cancel", style: .cancelAction) { modals.present(.accountPreferences(.profiles)) },
       ]), large: false))
+  }
+}
+
+/// Chips left to right, wrapping onto the next line when the row is full.
+private struct SiteChipsLayout: Layout {
+  var spacing: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+    return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for row in arrange(width: bounds.width, subviews: subviews) {
+      var x = bounds.minX
+      for i in row.indices {
+        let size = subviews[i].sizeThatFits(.unspecified)
+        subviews[i].place(at: CGPoint(x: x, y: bounds.minY + row.y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+        x += size.width + spacing
+      }
+    }
+  }
+
+  private struct Row { var indices: [Int] = []; var y: CGFloat = 0; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+  private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+    var rows: [Row] = []
+    var row = Row()
+    for (i, subview) in subviews.enumerated() {
+      let size = subview.sizeThatFits(.unspecified)
+      if !row.indices.isEmpty, row.width + spacing + size.width > width {
+        let y = row.y + row.height + spacing
+        rows.append(row)
+        row = Row(y: y)
+      }
+      row.width += (row.indices.isEmpty ? 0 : spacing) + size.width
+      row.height = max(row.height, size.height)
+      row.indices.append(i)
+    }
+    if !row.indices.isEmpty { rows.append(row) }
+    return rows
   }
 }
 

@@ -586,6 +586,8 @@ final class UISuites: E2ESuiteProvider {
       s.summary = "Relaunch phase 1: build a tree (workspaces, sub-pages, side page, drag, close), record it, quit."
       // First: the tree recorded next includes its workspace (and no longer the page it pins as an applet).
       addFaviconPersistWriteTest(s)
+      // Also before the tree: it includes the saved profile's workspace (UIProfilePersistTests.swift).
+      addProfilePersistWriteTest(s)
       // Before the tree is recorded too: it includes the incognito workspace (kept since 2026-10-12).
       s.test("shell: an incognito workspace with two pages, kept through the relaunch", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, _) = try await ctx.shell()
@@ -662,6 +664,7 @@ final class UISuites: E2ESuiteProvider {
       s.summary = "Relaunch phase 2: the restored tree is identical."
       // First: nothing has loaded the pages whose icons it checks.
       addFaviconPersistVerifyTest(s)
+      addProfilePersistVerifyTest(s)
       // Dew Agent's report back after the relaunch (Private/).
       s.addTests(at: "beforeTree")
       s.test("shell: identical tree after relaunch (ids, order, hierarchy, areas, active pages, current workspace)", requires: [.shellDriver, .foreground]) { ctx in

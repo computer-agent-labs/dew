@@ -652,7 +652,8 @@ public enum BrowserColorScheme: Sendable {
   /// The content setting that applies to `origin` now: its own, else the profile's default (`.default`: unknown).
   /// Camera / microphone also hold what the site's prompts were answered (not in the site's settings row).
   func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue
-  /// Delete an isolated profile's data on disk (workspace deleted); an incognito context: close its browsers.
+  /// Delete an isolated profile's data (profile deleted): its browsers close, its cookies and cache go at once and its
+  /// folder, site storage too, at the next launch; an incognito context: close its browsers.
   /// Cookie / data calls on an incognito context that doesn't exist (no open page) do nothing and never create one.
   func deleteProfileData(_ profile: ProfileKind) async
   /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party

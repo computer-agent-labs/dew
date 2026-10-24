@@ -111,7 +111,13 @@ extension AppState: CommandContext {
 
   @discardableResult
   func createTab(url: URL, options: TabOpenOptions) -> UUID? {
-    let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
+    var ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
+    // A site a profile always opens in, opened from the command bar: in a workspace on that profile (not a subpage or a
+    // split-screen page, which belong where they were asked for).
+    if options.followsSiteRules, options.workspaceID == nil, options.parentID == nil, !options.inSide,
+       let routed = actions.workspaceForSiteRule(url, from: ws) {
+      ws = routed
+    }
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, createLastTab: options.createLast) else { return nil }
@@ -121,6 +127,14 @@ extension AppState: CommandContext {
 
   func navigate(tabID: UUID, to url: URL) {
     guard let tab = findTab(tabID) else { return }
+    // A new page given a site a profile always opens in: it goes to a workspace on that profile first, and is shown there.
+    if tab.isFreshNewPage, !tab.displayInSideView, let routed = actions.workspaceForSiteRule(url, from: tab.workspace) {
+      actions.moveTab(tab, to: routed, canUndo: false)
+      runtime.navigate(tab, to: url)
+      actions.goToTab(tab)
+      refreshDisplayedTabs()
+      return
+    }
     runtime.navigate(tab, to: url)
   }
 

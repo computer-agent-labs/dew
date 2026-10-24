@@ -225,6 +225,12 @@ public enum OpenInWorkspaceUseCase {
   public struct Plan {
     public let closePopOut: Bool
     public let targetWorkspace: Workspace?
+    /// The profile whose sites have the link when it has no workspace to open it in yet: the caller makes one
+    /// (`BrowserActions.createWorkspace(onProfile:)`).
+    public var profileWithoutWorkspace: BrowserProfile? = nil
+    /// The site has a rule of its own (its row names a workspace, or a profile's sites have it), not just the default
+    /// row's: only such a site moves a redirected link.
+    public var hasSiteRule = false
   }
 
   public static func plan(for url: URL?, in library: BrowserLibrary?) -> Plan {
@@ -252,17 +258,26 @@ extension OpenInWorkspaceUseCase {
   /// A link opened from another app: the site's row, else the default row
   /// (Preferences › External links) decides — each setting falling back to the default row on its own: mini-window
   /// unless "Preview links in mini-window" / "Open in mini-window" is off, in the chosen workspace (Shared with me when
-  /// it no longer exists). `plan(for:in:)` keeps the redirect rule, which only looks at a row naming a workspace.
+  /// it no longer exists). A site a profile always opens in (`BrowserProfile.sites`) goes to a workspace on that profile
+  /// instead, unless the site's own row picks a workspace. `plan(for:in:)` keeps the redirect rule, which only looks at
+  /// a row naming a workspace.
   public static func externalLinkPlan(for url: URL?, in library: BrowserLibrary?) -> Plan {
     let host = PagePreference.normalizedHost(url?.host()) ?? ""
     let defaultRow = library?.defaultPagePreference ?? PagePreference.makeBaseDefault()
-    let row = library?.pagePreferencesArray.first { PagePreference.normalizedHost($0.host) == host } ?? defaultRow
+    let siteRow = library?.pagePreferencesArray.first { PagePreference.normalizedHost($0.host) == host }
+    let row = siteRow ?? defaultRow
     let popOut = row.popOutSetting ?? defaultRow.popOutSetting ?? .on
+    if siteRow?.openInWorkspace == nil, let library, let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
+       let profile = library.profile(forHost: url?.host()) {
+      let target = library.workspaceToOpen(on: profile)
+      return Plan(closePopOut: popOut == .off, targetWorkspace: target, profileWithoutWorkspace: target == nil ? profile : nil,
+                  hasSiteRule: true)
+    }
     var target = library?.workspacesArray.first { $0.isSharedWithMe }
     if case .workspace(let id) = row.openInWorkspace ?? defaultRow.openInWorkspace,
        let existing = library?.workspacesArray.first(where: { $0.id.uuidString == id }) {
       target = existing
     }
-    return Plan(closePopOut: popOut == .off, targetWorkspace: target)
+    return Plan(closePopOut: popOut == .off, targetWorkspace: target, hasSiteRule: siteRow?.openInWorkspace != nil)
   }
 }

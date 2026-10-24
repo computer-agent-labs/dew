@@ -299,14 +299,22 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// Moves a page to its workspace, with the external-link rules of the URL the link ended on: out of the
   /// mini-window when that site opens in the main window, then into its workspace (followed there when not in a
-  /// mini-window).
+  /// mini-window), in that workspace's profile — only when the site has a rule of its own: a profile's site sending the
+  /// link to a sign-in page (jira → okta) keeps it in that profile.
   func externalLinkDidRedirect(_ tab: BrowserTab) {
     guard tab.workspace != nil else { return }
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: tab.url, in: app.library)
     if plan.closePopOut { returnFromMiniWindow(tab) }
-    let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+    guard plan.hasSiteRule else { return }
+    let target = plan.targetWorkspace ?? plan.profileWithoutWorkspace.map(app.actions.createWorkspace(onProfile:)) ?? app.actions.ensureSharedWithMe()
     guard target !== tab.workspace else { return }
     app.actions.moveTab(tab, to: target, canUndo: false)
+    // On a profile with other cookies (a profile's site): opened again in it, signed in there, still the link's first
+    // load (a further redirect follows the rules too).
+    if let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) {
+      app.runtime.reload(tab)
+      tab.liveState.openingFromExternalLink = true
+    }
     if !miniWindows.isOpen(tab) { app.actions.goToTab(tab, userInitiated: false) }
   }
 

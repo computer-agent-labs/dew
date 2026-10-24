@@ -35,6 +35,9 @@ public final class BrowserLibrary {
   /// The profiles (`BrowserProfile`): Personal first, then the others in the order they were made. Workspaces refer to
   /// them by id (`Workspace.profileID`), in `sortKey` order.
   public private(set) var profiles: [BrowserProfile] = [.personal()]
+  /// Profiles deleted here or on another Mac: none comes back (a cloud session never adds one, a workspace on one moves to
+  /// the default profile), and a cloud session carries them so the other Macs delete them too.
+  public private(set) var deletedProfileIDs: Set<UUID> = []
   /// The profile new workspaces get (Preferences › Profiles' default): Personal unless the user picked another.
   public var defaultProfileID: UUID = BrowserProfile.personalID {
     didSet { if oldValue != defaultProfileID { changeLog.touchSetting(SettingKey.defaultProfileId) } }
@@ -150,9 +153,14 @@ public final class BrowserLibrary {
     for ws in sorted { changeLog.touch(ws) }
   }
 
-  /// Another Mac's place for a profile (live sync): profiles have no place of their own yet (no `sortKey`), so
-  /// there is nothing to take.
-  func setProfileOrder(_ id: UUID, sortKey: Double) {}
+  /// Another Mac's place for a profile (live sync): it takes `sortKey`, and its place by it (Personal stays first).
+  func setProfileOrder(_ id: UUID, sortKey: Double) {
+    guard id != BrowserProfile.personalID, let i = profiles.firstIndex(where: { $0.id == id }), profiles[i].sortKey != sortKey else { return }
+    profiles[i].sortKey = sortKey
+    let others = profiles.filter { !$0.isPersonal }.sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) }
+    profiles = profiles.filter(\.isPersonal) + others
+    changeLog.touchProfile(id)
+  }
 
   /// Another Mac's place for an applet in its set (live sync).
   func setAppletOrder(_ tab: BrowserTab, sortKey: Double) {
@@ -262,8 +270,25 @@ public final class BrowserLibrary {
     return (workspaces + archivedWorkspaces.filter { !workspaces.contains($0) }).filter { $0.profileID == target }
   }
 
+  /// The profile whose sites a host is on (the most specific site wins), nil when no profile has it.
+  public func profile(forHost host: String?) -> BrowserProfile? {
+    profiles.compactMap { p in p.site(matching: host).map { (p, $0.count) } }.max { $0.1 < $1.1 }?.0
+  }
+
+  /// Where a page for a profile opens: the current workspace when it's on the profile, else the one on it used last
+  /// (open, not incognito, not Dew's own); nil when it has none.
+  public func workspaceToOpen(on profile: BrowserProfile) -> Workspace? {
+    let candidates = workspaces.filter {
+      !$0.isPrivate && !$0.isSpecial && $0.persistentProfile == profile.engineProfile
+    }
+    if let current = currentWorkspace, candidates.contains(current) { return current }
+    return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
+  }
+
   public func addProfile(_ profile: BrowserProfile) {
     guard !profiles.contains(where: { $0.id == profile.id }) else { return }
+    var profile = profile
+    profile.sortKey = (profiles.map(\.sortKey).max() ?? 0) + 1
     profiles.append(profile)
     changeLog.touchProfile(profile.id)
   }
@@ -271,6 +296,8 @@ public final class BrowserLibrary {
   /// Saves a renamed or recoloured profile.
   public func updateProfile(_ profile: BrowserProfile) {
     guard let i = profiles.firstIndex(where: { $0.id == profile.id }), profiles[i] != profile else { return }
+    var profile = profile
+    profile.sortKey = profiles[i].sortKey
     profiles[i] = profile
     changeLog.touchProfile(profile.id)
   }
@@ -280,6 +307,7 @@ public final class BrowserLibrary {
   public func removeProfile(_ id: UUID) {
     guard id != BrowserProfile.personalID, let i = profiles.firstIndex(where: { $0.id == id }) else { return }
     profiles.remove(at: i)
+    deletedProfileIDs.insert(id)
     if defaultProfileID == id { defaultProfileID = BrowserProfile.personalID }
     changeLog.touchProfile(id)
   }
@@ -288,6 +316,10 @@ public final class BrowserLibrary {
   /// from the SigmaOS import or a cloud session, one whose profile was deleted while it waited in an undo) is added,
   /// named after the workspace, so the Chromium profile keyed by that id — and the logins in it — stay the workspace's.
   public func adoptProfiles() {
+    // One on a deleted profile (back from an undo) goes to the default profile: a deleted one never comes back.
+    for ws in workspaces + archivedWorkspaces {
+      if let id = ws.profileID, deletedProfileIDs.contains(id) { ws.profileID = defaultProfileID }
+    }
     let adopted = Self.profiles(profiles, adopting: workspaces + archivedWorkspaces)
     guard adopted.count != profiles.count else { return }
     let known = Set(profiles.map(\.id))
@@ -303,7 +335,8 @@ public final class BrowserLibrary {
       guard let id = ws.profileID, known.insert(id).inserted else { continue }
       let title = ws.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let name = BrowserProfile.uniqueName(title.isEmpty ? "Profile" : title, avoiding: result.map(\.name))
-      let profile = BrowserProfile(id: id, name: name, color: ProfileColor.next(after: result.map(\.color)), createdAt: ws.createdAt)
+      var profile = BrowserProfile(id: id, name: name, color: ProfileColor.next(after: result.map(\.color)), createdAt: ws.createdAt)
+      profile.sortKey = (result.map(\.sortKey).max() ?? 0) + 1
       result.append(profile)
     }
     return result
@@ -311,10 +344,11 @@ public final class BrowserLibrary {
 
   /// Restores the profiles without recording changes (session restore). Personal is always there, first; a default that
   /// isn't in the list is Personal.
-  public func restoreProfiles(_ restored: [BrowserProfile], defaultID: UUID?) {
+  public func restoreProfiles(_ restored: [BrowserProfile], defaultID: UUID?, deleted: Set<UUID> = []) {
     var seen = Set<UUID>()
-    let others = restored.filter { !$0.isPersonal && seen.insert($0.id).inserted }
-    profiles = [restored.first(where: \.isPersonal) ?? .personal()] + others
+    deletedProfileIDs = deleted.subtracting([BrowserProfile.personalID])
+    let others = restored.filter { !$0.isPersonal && !deletedProfileIDs.contains($0.id) && seen.insert($0.id).inserted }
+    profiles = [restored.first(where: \.isPersonal) ?? .personal()] + others.sorted { $0.sortKey < $1.sortKey }
     let fallback = BrowserProfile.personalID
     changeLog.withoutRecording {
       defaultProfileID = defaultID.flatMap { id in profiles.contains { $0.id == id } ? id : nil } ?? fallback

@@ -503,11 +503,13 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
     completion();  // its context is released once those browsers are gone
     return;
   }
+  // Cookies and cache now; the whole folder (site storage too) at the next launch.
+  __weak DewEngineCore* weakSelf = self;
   [self clearBrowsingDataImpl:kind
                     profileID:profileID
                         since:nil
                    completion:^{
-                     // The on-disk directory is removed at the next launch if Chromium still holds files open.
+                     [weakSelf setProfileFolder:profileID deleted:YES];
                      completion();
                    }];
 }

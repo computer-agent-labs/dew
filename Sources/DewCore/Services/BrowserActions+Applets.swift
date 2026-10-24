@@ -53,6 +53,8 @@ extension BrowserActions {
     if let recent = live.max(by: { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }) {
       return recent
     }
+    // The shared set's links with no workspace of the person's on it: Quick, where pages without a home go, on
+    // Personal as the set is.
     return scope == .shared ? ensureQuick() : nil
   }
 

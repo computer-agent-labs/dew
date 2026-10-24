@@ -314,7 +314,7 @@ public final class LazySearchModel {
 
     switch option.action {
     case .historyVisit(let url):
-      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
+      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID, followsSiteRules: true))
       finish()
 
     case let .historyItem(url, openTabID, _):
@@ -325,7 +325,7 @@ public final class LazySearchModel {
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
         ctx.navigate(tabID: tabID, to: url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID, followsSiteRules: true))
       }
       finish()
 
@@ -452,7 +452,7 @@ public final class LazySearchModel {
       ctx.navigate(tabID: tabID, to: url)
     } else {
       ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
-                                                      workspaceID: targetWorkspaceID))
+                                                      workspaceID: targetWorkspaceID, followsSiteRules: true))
     }
   }
 

@@ -120,6 +120,10 @@ class BrowserPipe {
 /// Like -requestContextForKind:profileID: but never creates an incognito context (nullptr when it has no browser):
 /// cookie / data calls on a private page that is gone must not bring up a new, empty OTR profile.
 - (CefRefPtr<CefRequestContext>)existingRequestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// An isolated profile deleted (`-deleteProfileData:…`): its folder goes at the next launch, before Chromium opens it (it
+/// keeps a loaded profile's files open until it quits), and it's left out of `loadedIsolatedProfileIDs`. A page created
+/// in it again (`deleted` NO) keeps it.
+- (void)setProfileFolder:(nullable NSString*)profileID deleted:(BOOL)deleted;
 /// Off-the-record contexts alive now (one per private page / opener group).
 @property(nonatomic, readonly) NSInteger liveIncognitoContextCount;
 /// A browser left the registry (closed / never created): per-profile bookkeeping (Chrome's last-active browser).

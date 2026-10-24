@@ -42,7 +42,7 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var dewAgentReport: String? = nil
 }
 
-/// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`: its place in the list).
+/// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
 public struct ProfileRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "profile"
   public var id: String
@@ -51,6 +51,14 @@ public struct ProfileRecord: Codable, Sendable, Equatable, FetchableRecord, Pers
   /// `ProfileColor`'s raw value.
   public var color: String
   public var createdAt: Date
+  /// `BrowserProfile.sites` (JSON array; nil: none).
+  public var sites: String?
+}
+
+/// A deleted profile's id (`BrowserLibrary.deletedProfileIDs`): it never comes back.
+public struct DeletedProfileRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "deletedProfile"
+  public var id: String
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.
@@ -178,6 +186,7 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteAppletIds: [String] = []
   public var upsertProfiles: [ProfileRecord] = []
   public var deleteProfileIds: [String] = []
+  public var deletedProfiles: [DeletedProfileRecord] = []
   public var upsertSites: [SiteRecord] = []
   public var deleteSiteHosts: [String] = []
   public var settings: [SettingRecord] = []
@@ -190,16 +199,19 @@ public struct ChangeBatch: Sendable, Equatable {
   public struct LibraryRows: Sendable, Equatable {
     public var applets: [AppletRecord]
     public var profiles: [ProfileRecord]
+    public var deletedProfiles: [DeletedProfileRecord]
     public var sites: [SiteRecord]
     public var settings: [SettingRecord]
 
     public func replace(_ db: Database) throws {
       _ = try AppletRecord.deleteAll(db)
       _ = try ProfileRecord.deleteAll(db)
+      _ = try DeletedProfileRecord.deleteAll(db)
       _ = try SiteRecord.deleteAll(db)
       _ = try SettingRecord.deleteAll(db)
       for row in applets { try row.insert(db) }
       for row in profiles { try row.insert(db) }
+      for row in deletedProfiles { try row.insert(db) }
       for row in sites { try row.insert(db) }
       for row in settings { try row.insert(db) }
     }
@@ -219,6 +231,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for tab in upsertTabs { try tab.upsert(db) }
     for applet in upsertApplets { try applet.upsert(db) }
     for profile in upsertProfiles { try profile.upsert(db) }
+    for profile in deletedProfiles { try profile.upsert(db) }
     for site in upsertSites { try site.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }

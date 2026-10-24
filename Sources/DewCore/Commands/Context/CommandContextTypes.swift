@@ -222,8 +222,13 @@ public struct TabOpenOptions: Sendable, Hashable {
   public var createLast: Bool
   public var parentID: UUID?
   public var workspaceID: UUID?
-  public init(inSide: Bool = false, switchToTab: Bool = true, createLast: Bool = false, parentID: UUID? = nil, workspaceID: UUID? = nil) {
+  /// A page the user asked for in the command bar: a site a profile always opens in goes to a workspace on that profile
+  /// (`BrowserActions.workspaceForSiteRule`). Off for the app's own links (help, Web Store, an extension's popup).
+  public var followsSiteRules: Bool
+  public init(inSide: Bool = false, switchToTab: Bool = true, createLast: Bool = false, parentID: UUID? = nil, workspaceID: UUID? = nil,
+              followsSiteRules: Bool = false) {
     self.inSide = inSide; self.switchToTab = switchToTab; self.createLast = createLast; self.parentID = parentID; self.workspaceID = workspaceID
+    self.followsSiteRules = followsSiteRules
   }
 }
 

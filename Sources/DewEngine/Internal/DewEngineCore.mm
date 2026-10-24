@@ -209,6 +209,25 @@ void DropChromiumSessions(NSString* root) {
   }
 }
 
+// The folders of isolated profiles deleted while the app ran (`-setProfileFolder:deleted:`), removed at the next launch
+// before Chromium opens any: it keeps a loaded profile's files open until it quits, so only its cookies and cache could
+// go at once, not its site storage (localStorage, IndexedDB, service workers).
+NSString* const kDeletedProfileFolders = @"Deleted Profiles.plist";
+
+void RemoveDeletedProfileFolders(NSString* root) {
+  NSString* list = [root stringByAppendingPathComponent:kDeletedProfileFolders];
+  NSFileManager* fm = NSFileManager.defaultManager;
+  for (id name in [NSArray arrayWithContentsOfFile:list] ?: @[]) {
+    if (![name isKindOfClass:NSString.class] || ![name hasPrefix:@"Isolated-"] || [name containsString:@"/"]) {
+      continue;
+    }
+    if ([fm removeItemAtPath:[root stringByAppendingPathComponent:name] error:nil]) {
+      dew::Log("removed the folder of a deleted profile: %s", [name UTF8String]);
+    }
+  }
+  [fm removeItemAtPath:list error:nil];
+}
+
 // Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
 NSArray<NSString*>* ChromiumPatches() {
   NSString* path = [NSBundle.mainBundle.privateFrameworksPath
@@ -483,6 +502,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   CefRefPtr<dew::App> _app;
   NSMutableDictionary<NSNumber*, DewBrowser*>* _browsers;  // handleIdentifier -> browser (alive until closed)
   std::map<std::string, CefRefPtr<CefRequestContext>> _contexts;
+  NSMutableSet<NSString*>* _deletedProfileFolders;  // `-setProfileFolder:deleted:`, as in "Deleted Profiles.plist"
   // Off-the-record contexts by ProfileKind.incognito id (a private page's tab id), each its own Chrome OTR profile;
   // released when their last browser closes. `readyKey` (id + serial) tells a context's initialization apart from a
   // released one's with the same id (a private page closed and reopened).
@@ -618,6 +638,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
+  dew::RemoveDeletedProfileFolders(root);
   dew::DropChromiumSessions(root);
   NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String
@@ -730,6 +751,30 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   return [self requestContextForKind:kind profileID:profileID];
 }
 
+- (void)setProfileFolder:(NSString*)profileID deleted:(BOOL)deleted {
+  NSString* name = dew::SafeProfileDirName(profileID ?: @"default");
+  if ([_deletedProfileFolders containsObject:name] == deleted) {
+    return;
+  }
+  if (!_deletedProfileFolders) {
+    _deletedProfileFolders = [NSMutableSet set];
+  }
+  if (deleted) {
+    [_deletedProfileFolders addObject:name];
+  } else {
+    [_deletedProfileFolders removeObject:name];
+  }
+  char resolved[PATH_MAX];
+  NSString* base = realpath(_settings.userDataDirectory.fileSystemRepresentation, resolved) ? [NSString stringWithUTF8String:resolved]
+                                                                                            : _settings.userDataDirectory.path;
+  NSString* list = [base stringByAppendingPathComponent:dew::kDeletedProfileFolders];
+  if (_deletedProfileFolders.count) {
+    [_deletedProfileFolders.allObjects writeToFile:list atomically:YES];
+  } else {
+    [NSFileManager.defaultManager removeItemAtPath:list error:nil];
+  }
+}
+
 /// The key `profileContextDidInitialize:` reports for this profile's current context (creates it if needed).
 - (NSString*)readinessKeyForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
   [self requestContextForKind:kind profileID:profileID];
@@ -776,7 +821,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSMutableArray* ids = [NSMutableArray array];
   for (const auto& it : _contexts) {
     NSString* profileID = dew::ToNS(it.first);
-    if ([_initializedIsolatedProfiles containsObject:profileID]) {
+    // A deleted one isn't kept up to date (its extensions): touching it would bring its data back.
+    if ([_initializedIsolatedProfiles containsObject:profileID] &&
+        ![_deletedProfileFolders containsObject:dew::SafeProfileDirName(profileID)]) {
       [ids addObject:profileID];
     }
   }
@@ -1067,6 +1114,9 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
                          profileID:(NSString*)profileID
                    backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden {
+  if (kind == DewProfileKindIsolated) {
+    [self setProfileFolder:profileID deleted:NO];  // a page in it again: the profile is used, its folder stays
+  }
   DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
                                              profileKind:kind
                                                profileID:profileID
