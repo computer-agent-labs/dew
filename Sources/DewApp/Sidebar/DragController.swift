@@ -53,14 +53,27 @@ final class DragController {
   /// A folder picked up by its row (one with pages): its pages move together, the folder with them, in this list only
   /// (no workspace tile, split screen, applets or mini-windows).
   func beginFolderDrag(_ folder: PageFolder) {
-    guard !app.sidebar.isDragging, let window, folder.workspace === app.currentWorkspace,
+    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace,
           let session = TabDragSession(draggingFolder: folder) else { return }
+    beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol))
+  }
+
+  /// A divider picked up by its row (one with pages): the same, its pages moving with it.
+  func beginDividerDrag(_ divider: PageDivider) {
+    guard !app.sidebar.isDragging, divider.folder?.workspace === app.currentWorkspace,
+          let session = TabDragSession(draggingDivider: divider) else { return }
+    let title = divider.name.isEmpty ? "Divider" : divider.name
+    beginGroupDrag(session, preview: .folder(session, title: title, icon: divider.icon, fallback: PageDivider.defaultSymbol))
+  }
+
+  private func beginGroupDrag(_ session: TabDragSession, preview: PreviewSubject) {
+    guard let window else { return }
     tabDragStart = CACurrentMediaTime()
     splitDropAreaRetrackScheduled = false
     session.draggingTab.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     app.layout.isDraggingSidebarItem = true
-    showPanel(for: .folder(session, folder), in: window)
+    showPanel(for: preview, in: window)
     installMonitor()
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
@@ -156,7 +169,7 @@ final class DragController {
     if let session = app.sidebar.appletDrag {
       trackAppletDrag(session, at: point, outside: outside)
     } else if let session = app.sidebar.tabDrag {
-      trackTabDrag(session, at: point, outside: outside, otherTargets: session.draggedFolder == nil)
+      trackTabDrag(session, at: point, outside: outside, otherTargets: !session.movesGroup)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
@@ -186,17 +199,17 @@ final class DragController {
     // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
     let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
     if session.keptEmpty != keptEmpty { session.keptEmpty = keptEmpty }
-    // A folder only moves in Main.
-    let folderDrag = session.draggedFolder != nil
+    // A folder or divider only moves in Main.
+    let groupDrag = session.movesGroup
     if listTakesIt, let hit = tabListHit(point) {
       switch hit.row.kind {
-      case .emptyDropArea where folderDrag:
+      case .emptyDropArea where groupDrag:
         session.leaveTargets()
-      case .createPage(nil) where folderDrag:
+      case .createPage(nil) where groupDrag:
         session.leaveTargets()
-      case .createPage(let section?) where folderDrag && section != .main:
+      case .createPage(let section?) where groupDrag && section != .main:
         session.leaveTargets()
-      case .tab(_, let section) where folderDrag && section != .main:
+      case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
       case .tab(let tab, _):
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
@@ -503,8 +516,8 @@ final class DragController {
     } else if let session = app.sidebar.tabDrag {
       let actions = app.actions
       if session.isOutsideWindow {
-        // A folder doesn't become mini-windows.
-        if session.draggedFolder == nil { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
+        // A folder or divider doesn't become mini-windows.
+        if !session.movesGroup { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
       } else {
         // What the drag shows is what happens (`trackTabDrag`): the lit target, else the slot in the list, else nothing.
         switch session.hoveredTarget {
@@ -571,7 +584,13 @@ final class DragController {
 
   // MARK: Preview panel
 
-  private enum PreviewSubject { case tab(TabDragSession), folder(TabDragSession, PageFolder), workspace(Workspace), applet(BrowserTab) }
+  private enum PreviewSubject {
+    case tab(TabDragSession)
+    /// A folder or divider: its row's icon and name.
+    case folder(TabDragSession, title: String, icon: String?, fallback: String)
+    case workspace(Workspace)
+    case applet(BrowserTab)
+  }
 
   private func showPanel(for subject: PreviewSubject, in window: NSWindow) {
     let size: CGSize
@@ -584,12 +603,12 @@ final class DragController {
       size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
       cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
       view = AnyView(TabDragPreviewView(session: session, width: rowWidth))
-    case .folder(let session, let folder):
-      // The folder's row card, the stack and its pages' count.
+    case .folder(let session, let title, let icon, let fallback):
+      // The folder's or divider's row card, the stack and its pages' count.
       let rowWidth = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
       size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
       cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
-      view = AnyView(FolderDragPreviewView(session: session, folder: folder, width: rowWidth))
+      view = AnyView(FolderDragPreviewView(session: session, title: title, icon: icon, fallback: fallback, width: rowWidth))
     case .workspace(let ws):
       size = CGSize(width: max(Metrics.workspaceTileSize + 20, 190), height: 175)
       cursorOffsetFromTop = 18

@@ -30,6 +30,7 @@ public enum TabDropResolver {
       return .cancelled
     }
     if let folder = session.draggedFolder { return dropFolder(folder, session: session, actions: actions) }
+    if let divider = session.draggedDivider { return dropDivider(divider, session: session, actions: actions) }
     let roots = session.roots
     var slot = session.draggedPosition
     for (i, tab) in roots.enumerated() {
@@ -49,12 +50,12 @@ public enum TabDropResolver {
   }
 
   /// A folder dragged by its row, released on a slot: its pages go there in their order, still in it, so the folder
-  /// moves with them; in another folder's section it becomes a divider there (one level of folders), its pages moved by
-  /// `mergeFolder` (so its undo puts them back where they were).
+  /// moves with them; in another folder's section it becomes a divider right there (one level of folders), its pages
+  /// moved by `mergeFolder` (so its undo puts them back where they were).
   static func dropFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let first = session.draggedPosition, let workspace = folder.workspace else { return .cancelled }
-    if let target = first.membership.flatMap({ workspace.folder(withID: $0.folderID) }), target !== folder {
-      actions.mergeFolder(folder, into: target, after: first.membership?.dividerID)
+    if let m = first.membership, let target = workspace.folder(withID: m.folderID), target !== folder {
+      actions.mergeFolder(folder, into: target, after: m.dividerID, splittingAt: split(at: first, session: session))
       return .reordered
     }
     var slot = first
@@ -68,14 +69,39 @@ public enum TabDropResolver {
     return .reordered
   }
 
+  /// A divider dragged by its row, released on a slot: in a folder it goes right there with its pages, splitting the
+  /// section between two pages (`moveDivider`); outside folders it becomes a folder there (one level of folders).
+  static func dropDivider(_ divider: PageDivider, session: TabDragSession, actions: BrowserActions) -> Outcome {
+    guard let slot = session.draggedPosition, let workspace = divider.folder?.workspace else { return .cancelled }
+    if let m = slot.membership, let target = workspace.folder(withID: m.folderID) {
+      actions.moveDivider(divider, into: target, after: m.dividerID, splittingAt: split(at: slot, session: session))
+    } else {
+      actions.makeFolder(of: divider, at: FolderLayout.gap(at: slot, excluding: { session.isSelected($0) }))
+    }
+    return .reordered
+  }
+
+  /// The page a folder or divider dropped on `slot` splits its section at (it and the ones under it in the section go
+  /// under the dropped one), nil at the section's end.
+  static func split(at slot: DropSlot, session: TabDragSession) -> BrowserTab? {
+    guard let below = FolderLayout.gap(at: slot, excluding: { session.isSelected($0) })?.below,
+          FolderLayout.membership(of: below) == slot.membership else { return nil }
+    return below
+  }
+
   /// Drop on a folder without pages (`SidebarDropTarget.folder`): the roots go in, with their subpages, in selection
-  /// order. Side and shared pages come to Main. A dragged folder becomes a divider there, after the folder's last one.
+  /// order. Side and shared pages come to Main. A dragged folder becomes a divider there, after the folder's last one; a
+  /// dragged divider goes there.
   @discardableResult
   public static func dropIntoFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard folder.workspace === session.draggingTab.workspace else { return .cancelled }
     if let dragged = session.draggedFolder {
       guard dragged !== folder else { return .cancelled }
       actions.mergeFolder(dragged, into: folder, after: folder.dividers.last?.id)
+      return .reordered
+    }
+    if let divider = session.draggedDivider {
+      actions.moveDivider(divider, into: folder, after: folder.dividers.last { $0 !== divider }?.id)
       return .reordered
     }
     actions.move(session.roots, into: folder)

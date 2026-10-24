@@ -230,6 +230,17 @@ public enum FolderLayout {
     return Gap(below: flat[safe: index]?.root, last: index < flat.count ? nil : flat.last?.tabs.last, membership: membership)
   }
 
+  /// The gap `slot` stands for as the list shows (`excluding` the dragged pages): above its page when it's above it and
+  /// it's no subpage, else above the page after it and its subpages, else after the last page; nil when its page is a
+  /// dragged one. A folder or divider dropped there in a folder splits the slot's section at `below` when it's in it.
+  public static func gap(at slot: DropSlot, excluding excluded: (BrowserTab) -> Bool) -> Gap? {
+    guard let workspace = slot.tab.workspace else { return nil }
+    let families = entries(of: workspace, excluding: excluded).flatMap(\.families)
+    guard let i = families.firstIndex(where: { $0.tabs.contains { $0 === slot.tab } }) else { return nil }
+    let below = slot.above && families[i].root === slot.tab ? families[i] : families[safe: i + 1]
+    return Gap(below: below?.root, last: below == nil ? families.last?.tabs.last : nil, membership: slot.membership)
+  }
+
   /// Right above the folder, outside it (`excluding` the dragged pages).
   public static func gap(above folder: PageFolder, excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Gap? {
     guard var gap = gap(in: folder, divider: nil, atEnd: false, excluding: excluded) else { return nil }

@@ -230,11 +230,14 @@ extension BrowserActions {
   }
 
   /// A folder dropped into another: one level of folders, so it becomes a divider there named after it, with its own
-  /// pages, followed by its dividers with theirs, right after the section `after` (nil: the folder's own pages). The
-  /// target stays open or closed. Undoable.
-  public func mergeFolder(_ folder: PageFolder, into target: PageFolder, after dividerID: UUID?) {
+  /// pages, followed by its dividers with theirs, right after the section `after` (nil: the folder's own pages). Dropped
+  /// between two pages of that section (`split`, the one under it), it goes right there (2026-10-24): `split` and
+  /// the pages under it in the section go under its last divider, as under New Divider Above. The target stays open or
+  /// closed. Undoable.
+  public func mergeFolder(_ folder: PageFolder, into target: PageFolder, after dividerID: UUID?, splittingAt split: BrowserTab? = nil) {
     guard folder !== target, let workspace = target.workspace, folder.workspace === workspace else { return }
     let snapshot = FolderSnapshot(workspace)
+    let tail = split.map { sectionRoots(of: target, divider: dividerID, from: $0) } ?? []
     let head = PageDivider(name: folder.name == PageFolder.defaultName ? "" : folder.name, icon: folder.icon)
     var at = dividerID.flatMap { id in target.dividers.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
     target.insertDivider(head, at: at)
@@ -248,17 +251,83 @@ extension BrowserActions {
     // Its pages go to their place in the target first: a folder shows where its first page is, and the target stays put.
     let roots = FolderLayout.rootPages(in: folder)
     let moving = Set(roots.map(ObjectIdentifier.init))
-    place(roots, at: FolderLayout.gap(in: target, divider: carried.last ?? head, atEnd: true,
-                                      excluding: { moving.contains(ObjectIdentifier($0.parent ?? $0)) }), in: workspace)
+    let last = carried.last ?? head
+    place(roots, at: split.map { FolderLayout.Gap(below: $0, last: nil, membership: nil) }
+      ?? FolderLayout.gap(in: target, divider: last, atEnd: true, excluding: { moving.contains(ObjectIdentifier($0.parent ?? $0)) }),
+      in: workspace)
     let kept = Set(carried.map(\.id))
     for page in workspace.tabs where page.parent == nil && page.folderID == folder.id {
       let divider = page.dividerID.flatMap { kept.contains($0) ? $0 : nil } ?? head.id
       page.setMembership(FolderMembership(folderID: target.id, dividerID: divider))
     }
+    for page in tail { page.setMembership(FolderMembership(folderID: target.id, dividerID: last.id)) }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
     fx.registerUndo(title: "Folder moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
     fx.present(toast: .init(title: "Now a divider in “\(target.displayName)”", icon: "minus", primary: true, showsUndo: true))
+  }
+
+  /// A divider dragged by its row into a folder, its own or another (dividers drag like pages):
+  /// it goes right after the section `after` (nil: the folder's own pages) with its pages. Dropped between two pages of
+  /// that section (`split`, the one under it), it goes right there: `split` and the pages under it in the section go
+  /// under it, as under New Divider Above. It keeps its name, icon, and open or closed. Undoable.
+  public func moveDivider(_ divider: PageDivider, into target: PageFolder, after dividerID: UUID?, splittingAt split: BrowserTab? = nil) {
+    guard let source = divider.folder, let workspace = target.workspace, source.workspace === workspace, dividerID != divider.id,
+          let from = source.dividers.firstIndex(of: divider) else { return }
+    // Back in its place: nothing moves.
+    let to = dividerID.flatMap { id in target.dividers.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+    if source === target, split == nil, to == from { return }
+    let snapshot = FolderSnapshot(workspace)
+    let tail = split.map { sectionRoots(of: target, divider: dividerID, from: $0) } ?? []
+    let roots = FolderLayout.pages(under: divider).filter { $0.parent == nil }
+    let named = pagesNaming(divider, in: source)
+    source.removeDivider(divider)
+    target.insertDivider(divider, at: dividerID.flatMap { id in target.dividers.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0)
+    let moving = Set(roots.map(ObjectIdentifier.init))
+    place(roots, at: split.map { FolderLayout.Gap(below: $0, last: nil, membership: nil) }
+      ?? FolderLayout.gap(in: target, divider: divider, atEnd: false, excluding: { moving.contains(ObjectIdentifier($0.parent ?? $0)) }),
+      in: workspace)
+    // Its pages in the split screen too, for when they come back.
+    for page in named + tail { page.setMembership(FolderMembership(folderID: target.id, dividerID: divider.id)) }
+    FolderLayout.normalize(workspace)
+    fx.registerUndo(title: "Divider moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+  }
+
+  /// A divider dragged out of its folder: one level of folders, so it becomes a folder at `gap` named after it, with its
+  /// pages, its icon, and open or closed (the mirror of a folder dropped into another). Undoable.
+  @discardableResult
+  public func makeFolder(of divider: PageDivider, at gap: FolderLayout.Gap?) -> PageFolder? {
+    guard let source = divider.folder, let workspace = source.workspace else { return nil }
+    let snapshot = FolderSnapshot(workspace)
+    let roots = FolderLayout.pages(under: divider).filter { $0.parent == nil }
+    let named = pagesNaming(divider, in: source)
+    let folder = PageFolder(name: divider.name.isEmpty ? PageFolder.defaultName : divider.name, icon: divider.icon,
+                            isCollapsed: divider.isCollapsed)
+    place(roots, at: gap, in: workspace)
+    source.removeDivider(divider)
+    workspace.insertFolder(folder)
+    for page in named { page.setMembership(FolderMembership(folderID: folder.id)) }
+    FolderLayout.normalize(workspace)
+    fx.registerUndo(title: "Divider moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.present(toast: .init(title: "Now a folder", icon: "folder", primary: true, showsUndo: true))
+    return folder
+  }
+
+  /// The pages naming `divider` of `folder` (its Main pages, and those in the split screen).
+  private func pagesNaming(_ divider: PageDivider, in folder: PageFolder) -> [BrowserTab] {
+    folder.workspace?.tabs.filter { $0.parent == nil && $0.folderID == folder.id && $0.dividerID == divider.id } ?? []
+  }
+
+  /// The pages of `folder`'s section `dividerID` (nil: its own pages) from `page` on, as they show.
+  private func sectionRoots(of folder: PageFolder, divider dividerID: UUID?, from page: BrowserTab) -> [BrowserTab] {
+    guard let workspace = folder.workspace else { return [] }
+    for entry in FolderLayout.entries(of: workspace) {
+      guard case .folder(let f, let sections) = entry, f === folder,
+            let section = sections.first(where: { $0.divider?.id == dividerID }) else { continue }
+      let roots = section.families.map(\.root)
+      return roots.firstIndex { $0 === page }.map { Array(roots[$0...]) } ?? []
+    }
+    return []
   }
 
   // MARK: Editing

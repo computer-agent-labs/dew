@@ -15,7 +15,8 @@ public struct SidebarRow: Identifiable, Equatable {
     case emptyDropArea(TabListSection)
     /// A folder of Main pages (`PageFolder`): its pages follow it on a card, unless it's closed.
     case folder(PageFolder)
-    /// A divider in a folder (`PageDivider`): its pages follow it, unless it's closed.
+    /// A divider in a folder (`PageDivider`): its pages follow it, unless it's closed. Dragged by its row, it shows where
+    /// it lands, outside folders too (no card there).
     case divider(PageDivider, folder: PageFolder)
     /// An open folder without pages: "Drop pages here" on its card (a drop target: into the folder).
     case folderDropArea(PageFolder)
@@ -200,11 +201,16 @@ public enum SidebarRowsBuilder {
       return primary.map { .init(kind: .tab($0, section: .main)) }
     }
     let dragged = drag?.draggedPosition != nil ? drag?.draggingTab : nil
-    // A dragged folder shows as its row where its first page lands, its pages hidden (`TabDragSession.draggedFolder`).
+    // A dragged folder or divider shows as its row where its first page lands, its pages hidden
+    // (`TabDragSession.draggedFolder`, `draggedDivider`).
     let draggedFolder = drag?.draggedFolder
+    let draggedDivider = drag?.draggedDivider
     let folders = draggedFolder.map { moving in base.folders.filter { $0 !== moving } } ?? base.folders
     func kind(_ tab: BrowserTab) -> SidebarRow.Kind {
-      if let draggedFolder, tab === drag?.draggingTab { return .folder(draggedFolder) }
+      if tab === drag?.draggingTab {
+        if let draggedFolder { return .folder(draggedFolder) }
+        if let draggedDivider, let folder = draggedDivider.folder { return .divider(draggedDivider, folder: folder) }
+      }
       return .tab(tab, section: .main)
     }
     let entries = FolderLayout.entries(
@@ -246,6 +252,11 @@ public enum SidebarRowsBuilder {
         } else {
           for section in sections {
             if let divider = section.divider {
+              // The dragged divider's row is its first page's: here until the drag has a slot, then where that is.
+              guard divider !== draggedDivider else {
+                pages(section.families, closed: false)
+                continue
+              }
               card.append(.divider(divider, folder: folder))
               pages(section.families, closed: divider.isCollapsed)
             } else {

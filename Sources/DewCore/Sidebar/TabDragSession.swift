@@ -57,8 +57,14 @@ public final class TabDragSession {
   /// The side panel was closed at drag start and opened in hover mode (restored at the end).
   public var openedSplitScreenForDrag = false
   /// A folder dragged by its row: its pages move together and the folder with them (`draggingTab` is its first page,
-  /// shown as the folder's row). Into another folder it becomes a divider there (`BrowserActions.mergeFolder`).
+  /// shown as the folder's row). Into another folder it becomes a divider where it's dropped (`BrowserActions.mergeFolder`).
   public private(set) var draggedFolder: PageFolder?
+  /// A divider dragged by its row (dividers drag like pages): its pages move together and the
+  /// divider with them (`draggingTab` is its first page, shown as the divider's row). In a folder it goes where it's
+  /// dropped (`BrowserActions.moveDivider`); outside folders it becomes a folder (`BrowserActions.makeFolder(of:at:)`).
+  public private(set) var draggedDivider: PageDivider?
+  /// A folder or a divider is dragged by its row: it moves in Main only, and is never indented.
+  public var movesGroup: Bool { draggedFolder != nil || draggedDivider != nil }
 
   public init(draggingTab tab: BrowserTab) {
     self.draggingTab = tab
@@ -106,6 +112,26 @@ public final class TabDragSession {
     pickUp = draggedPosition
   }
 
+  /// A divider picked up by its row (one with pages): they're the selection, its first page stands for it. It starts in
+  /// its place, the end of the section above it, so nothing jumps at pick-up.
+  public init?(draggingDivider divider: PageDivider) {
+    let pages = FolderLayout.pages(under: divider)
+    guard let folder = divider.folder, let index = folder.dividers.firstIndex(of: divider),
+          let first = pages.first(where: { $0.parent == nil }) else { return nil }
+    draggingTab = first
+    draggedDivider = divider
+    selectedTabs = pages
+    selectedSet = Set(pages.map(ObjectIdentifier.init))
+    let above = index > 0 ? folder.dividers[index - 1] : nil
+    let gap = FolderLayout.gap(in: folder, divider: above, atEnd: true, excluding: { pages.contains($0) })
+    if let below = gap?.below {
+      draggedPosition = DropSlot(tab: below, above: true, membership: gap?.membership)
+    } else if let last = gap?.last {
+      draggedPosition = DropSlot(tab: Self.shownRow(last), above: false, membership: gap?.membership)
+    }
+    pickUp = draggedPosition
+  }
+
   public func isSelected(_ tab: BrowserTab) -> Bool { selectedSet.contains(ObjectIdentifier(tab)) }
 
   /// Roots of the selection (tabs whose parent is not also selected), dragged tab first.
@@ -126,18 +152,17 @@ public final class TabDragSession {
     if let divider = FolderLayout.divider(of: tab), divider.isCollapsed, let folder = divider.folder {
       return intoEnd(of: folder, divider: divider)
     }
-    return move(to: landing(DropSlot(tab: tab, above: fractionY < 0.5)))
+    // A dragged folder or divider shows right there, in another folder too (a folder dropped between
+    // two pages becomes a divider "right there").
+    let slot = DropSlot(tab: tab, above: fractionY < 0.5)
+    return move(to: movesGroup ? betweenFamilies(slot) : slot)
   }
 
-  /// Where `slot` lands: a dragged folder in another folder's section becomes a divider after that section
-  /// (`BrowserActions.mergeFolder`), so its row shows at the section's end.
-  private func landing(_ slot: DropSlot) -> DropSlot {
-    guard let draggedFolder, let m = slot.membership, m.folderID != draggedFolder.id,
-          let folder = slot.tab.workspace?.folder(withID: m.folderID),
-          let gap = FolderLayout.gap(in: folder, divider: m.dividerID.flatMap(folder.divider(withID:)), atEnd: true,
-                                     excluding: { self.isSelected($0) }) else { return slot }
-    if let below = gap.below { return DropSlot(tab: below, above: true, membership: gap.membership) }
-    if let last = gap.last { return DropSlot(tab: Self.shownRow(last), above: false, membership: gap.membership) }
+  /// A folder or divider lands after a page's subpages, never between them (`TabDropResolver.drop`): its row shows there.
+  private func betweenFamilies(_ slot: DropSlot) -> DropSlot {
+    guard let gap = FolderLayout.gap(at: slot, excluding: { self.isSelected($0) }) else { return slot }
+    if let below = gap.below { return DropSlot(tab: below, above: true, membership: slot.membership) }
+    if let last = gap.last { return DropSlot(tab: Self.shownRow(last), above: false, membership: slot.membership) }
     return slot
   }
 
@@ -146,8 +171,8 @@ public final class TabDragSession {
   /// section (the page above is in another one).
   @discardableResult
   public func updateHorizontal(fractionX: Double) -> Bool {
-    // A folder is never indented, nor a page into a closed folder or divider (its pages don't show).
-    var subtabAllowed = draggedFolder == nil && !inClosedSection && !(draggedPosition.map { isSelected($0.tab) } ?? false)
+    // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show).
+    var subtabAllowed = !movesGroup && !inClosedSection && !(draggedPosition.map { isSelected($0.tab) } ?? false)
     if subtabAllowed, let pos = draggedPosition, let list = pos.tab.workspace?.tabList(for: pos.tab) {
       if FolderLayout.isMain(pos.tab), !(pos.tab.workspace?.folders.isEmpty ?? true) {
         // Under the page above, in the slot's section (a section's end below a page of the one before: not its subpage).
@@ -176,9 +201,10 @@ public final class TabDragSession {
     case .side: list = workspace.secondaryTabs
     }
     if section == .main, !workspace.folders.isEmpty {
-      // Main's end, outside any folder (one ending the list keeps its pages).
-      draggedPosition = FolderLayout.shownOrder(of: workspace, hidden: false).last { !isSelected($0) }
-        .map { DropSlot(tab: Self.shownRow($0), above: false, membership: nil) }
+      // Main's end, outside any folder (one ending the list keeps its pages). A folder or divider holding every Main page:
+      // its first page's row (as in `intoEnd`), so a divider becomes a folder there.
+      let last = FolderLayout.shownOrder(of: workspace, hidden: false).last { !isSelected($0) } ?? (movesGroup ? roots.first : nil)
+      draggedPosition = last.map { DropSlot(tab: Self.shownRow($0), above: false, membership: nil) }
     } else {
       draggedPosition = list.last(where: { !isSelected($0) }).map { DropSlot(tab: $0, above: false) }
     }
@@ -225,15 +251,16 @@ public final class TabDragSession {
   /// closed divider, or one without other pages, takes the pages at its end (`intoEnd`).
   @discardableResult
   public func updateOverDivider(_ divider: PageDivider, fractionY: Double) -> Bool {
-    guard let folder = divider.folder else { return false }
+    // The dragged divider's own row (its place in the list): the slot stays.
+    guard let folder = divider.folder, divider !== draggedDivider else { return false }
     let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
     let hasPages = FolderLayout.pages(under: divider).contains { !isSelected($0) }
     guard !divider.isCollapsed, hasPages, let gap = FolderLayout.gap(in: folder, divider: divider, atEnd: false, excluding: excluded) else {
       return intoEnd(of: folder, divider: divider)
     }
     if fractionY < 0.5, let index = folder.dividers.firstIndex(of: divider) {
-      // The section above's end: the same place, in that section.
-      let above = index > 0 ? folder.dividers[index - 1] : nil
+      // The section above's end: the same place, in that section (the dragged divider's has gone with it).
+      let above = folder.dividers[..<index].last { $0 !== draggedDivider }
       return update(to: FolderLayout.Gap(below: gap.below, last: gap.last,
                                          membership: FolderMembership(folderID: folder.id, dividerID: above?.id)))
     }
@@ -241,11 +268,11 @@ public final class TabDragSession {
   }
 
   /// The end of a folder's own pages (closed, or without other pages), or of a divider's: what its row and its page
-  /// peeking out stand for. The dragged page shows there, on the card, as in any slot; a dragged folder goes after the
-  /// folder's last divider. With no page to place a slot by (Main empty but for the folder), an open folder is one
-  /// target and a closed one takes nothing.
+  /// peeking out stand for. The dragged page shows there, on the card, as in any slot; a dragged folder or divider goes
+  /// after the folder's last divider. With no page to place a slot by (Main empty but for the folder), an open folder
+  /// is one target and a closed one takes nothing.
   private func intoEnd(of folder: PageFolder, divider: PageDivider?) -> Bool {
-    let section = divider ?? (draggedFolder != nil ? folder.dividers.last : nil)
+    let section = divider ?? (movesGroup ? folder.dividers.last { $0 !== draggedDivider } : nil)
     guard let gap = FolderLayout.gap(in: folder, divider: section, atEnd: true, excluding: { self.isSelected($0) }) else {
       return enter(.folder(folder.id))
     }
@@ -281,8 +308,8 @@ public final class TabDragSession {
 
   /// The slot for `gap` (above the page under it, or below the last page).
   private func update(to gap: FolderLayout.Gap) -> Bool {
-    if let below = gap.below { return move(to: landing(DropSlot(tab: below, above: true, membership: gap.membership))) }
-    if let last = gap.last { return move(to: landing(DropSlot(tab: Self.shownRow(last), above: false, membership: gap.membership))) }
+    if let below = gap.below { return move(to: DropSlot(tab: below, above: true, membership: gap.membership)) }
+    if let last = gap.last { return move(to: DropSlot(tab: Self.shownRow(last), above: false, membership: gap.membership)) }
     return false
   }
 

@@ -1423,7 +1423,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .folder(let folder):
       FolderRowView(folder: folder, card: row.card)
     case .divider(let divider, let folder):
-      DividerRowView(divider: divider, folder: folder, card: row.card ?? .init(top: true, bottom: true))
+      DividerRowView(divider: divider, folder: folder, card: row.card)
     case .folderDropArea(let folder):
       FolderDropAreaRowView(folder: folder, card: row.card ?? .init(top: true, bottom: true))
     }

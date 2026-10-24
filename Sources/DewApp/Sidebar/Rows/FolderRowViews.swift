@@ -200,11 +200,13 @@ struct FolderRowView: View {
 }
 
 /// A divider on a folder's card: its icon in the favicons' line, its name in the titles', then its dashes to the edge
-/// and its caret. A click opens or closes it, a double-click renames it.
+/// and its caret. A click opens or closes it, a double-click renames it. Dragged (one with pages), its pages move with
+/// it; meanwhile this row is the dashed outline of where it lands, off the card when it'd become a folder there (`card`
+/// nil).
 struct DividerRowView: View {
   let divider: PageDivider
   let folder: PageFolder
-  let card: SidebarRow.CardEdges
+  var card: SidebarRow.CardEdges? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var renameText = ""
@@ -212,17 +214,31 @@ struct DividerRowView: View {
 
   private var isRenaming: Bool { app.sidebar.renamingFolderItemID == divider.id }
   private var hovered: Bool { app.sidebar.hoveredFolderItemID == divider.id && !app.sidebar.isDragging }
+  /// This row is the dragged divider's: an outline in its place, lit where it lands.
+  private var dragged: TabDragSession? { app.sidebar.tabDrag.flatMap { $0.draggedDivider === divider ? $0 : nil } }
 
   var body: some View {
-    Button { app.actions.toggleCollapse(divider) } label: { label }
+    Button { app.actions.toggleCollapse(divider) } label: {
+      label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
+        if !isRenaming { app.dragController.beginDividerDrag(divider) }
+      })
+    }
       .buttonStyle(.plain)
+      .opacity(dragged != nil ? 0 : 1)
+      .overlay {
+        if let dragged {
+          PageDropOutline(color: palette.accent, isLit: dragged.draggedPosition != nil)
+            .padding(.vertical, 2)
+            .allowsHitTesting(false)
+        }
+      }
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = divider.id })
       .contextMenu { DividerMenuContent(divider: divider, folder: folder) }
       .dewPointerStyle(.link)
-      .padding(.leading, FolderMetrics.indent)
-      .padding(.trailing, FolderMetrics.cardInset)
+      .padding(.leading, card != nil ? FolderMetrics.indent : 0)
+      .padding(.trailing, card != nil ? FolderMetrics.cardInset : 0)
       .frame(height: FolderMetrics.dividerRowHeight)
-      .background { FolderCardSlice(edges: card) }
+      .background { if let card { FolderCardSlice(edges: card) } }
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
       }
@@ -317,19 +333,21 @@ struct FolderDropAreaRowView: View {
   }
 }
 
-/// A dragged folder's floating preview: its row card (icon and name), with the stack and its pages' count.
+/// A dragged folder's or divider's floating preview: its row card (icon and name), with the stack and its pages' count.
 struct FolderDragPreviewView: View {
   @Environment(\.colorScheme) private var colorScheme
   let session: TabDragSession
-  let folder: PageFolder
+  let title: String
+  let icon: String?
+  let fallback: String
   let width: CGFloat
   @Environment(Palette.self) private var palette
   @State private var showStack = false
 
   var body: some View {
-    TabDragPreview(title: folder.displayName, rowWidth: width, count: session.selectedTabs.count,
+    TabDragPreview(title: title, rowWidth: width, count: session.selectedTabs.count,
                    isOutsideWindow: false, showsStack: showStack) { size in
-      FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: size)
+      FolderItemIcon(icon: icon, fallback: fallback, size: size)
     }
     .environment(\.colorScheme, palette.preferredColorScheme ?? colorScheme)
     .onAppear { DispatchQueue.main.async { withAppAnimation(.interactiveSpring()) { showStack = true } } }
@@ -368,7 +386,10 @@ struct DividerMenuContent: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    Button { app.actions.newPage(in: folder, divider: divider) } label: { Label("New Page Under Divider", systemImage: "plus") }
+    // Its folder now: a row kept after the divider was dragged into another folder may still name the one it left.
+    Button { app.actions.newPage(in: divider.folder ?? folder, divider: divider) } label: {
+      Label("New Page Under Divider", systemImage: "plus")
+    }
     Divider()
     Button { app.sidebar.renamingFolderItemID = divider.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
     Button { app.sidebar.iconPickerItemID = divider.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
