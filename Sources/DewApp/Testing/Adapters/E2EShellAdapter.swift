@@ -263,7 +263,6 @@ final class E2EShellAdapter: E2EShellDriving {
     case .createPage: return "createPage"
     case .applets: return "applets"
     case .folder: return "folder"
-    case .divider: return "divider"
     }
   }
 

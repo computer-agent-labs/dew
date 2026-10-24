@@ -249,6 +249,18 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(order, ["a", "d", "b", "c"], "no reversal at the end of the list (fixed quirk)")
   }
 
+  func testMultiDropAtEndKeepsEachPagesSubpagesWithIt() {
+    tab("a"); let b = tab("b"); tab("b1", parent: b); let c = tab("c"); let d = tab("d")
+    actions.toggleSelection(b)
+    actions.toggleSelection(c)
+    let s = TabDragSession(draggingTab: b)
+    s.updateVertical(over: d, fractionY: 0.9)
+    s.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(order, ["a", "d", "b", "b1", "c"], "the next page after the subpages, not between them")
+    XCTAssertEqual(parentOf("b1"), "b")
+  }
+
   func testDropNextToSideTabMovesToSideArea() {
     let a = tab("a"); let b = tab("b"); let s1 = tab("s1"); s1.displayInSideView = true
     actions.setPrimary(a, in: ws)

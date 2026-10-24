@@ -29,31 +29,64 @@ public enum TabDropResolver {
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
       return .cancelled
     }
+    if let folder = session.draggedFolder { return dropFolder(folder, session: session, actions: actions) }
     let roots = session.roots
     var slot = session.draggedPosition
     for (i, tab) in roots.enumerated() {
       let sub = session.draggedIsSubTab ?? tab.isSubTab
       drop(tab, slot: slot, sub: sub, actions: actions, excluded: { session.isSelected($0) })
-      // Out of a subpage: the slot's folder section (a subpage is in its parent's).
-      if let slot, tab.parent == nil { tab.setMembership(slot.membership) }
+      // Out of a subpage, in Main: the slot's folder section (a subpage is in its parent's). In the split screen it keeps
+      // its folder, for when it comes back (as a drop on their section does).
+      if let slot, tab.parent == nil, FolderLayout.isMain(tab) { tab.setMembership(slot.membership) }
       if actions.preferences.orderedLockedTabList { actions.reorderForLockedList(tab, activelyFix: true) }
       tab.collapseChildren = false
-      // Batch: each following root lands right after the previous one (keeps selection order), in the same section.
-      if i < roots.count - 1, tab.workspace != nil { slot = DropSlot(tab: tab, above: false, membership: slot?.membership) }
+      // Batch: each following root lands right after the previous one and its subpages (keeps selection order), in the
+      // same section. After the page itself, the next one went between it and its subpages at the end of a list.
+      if i < roots.count - 1, tab.workspace != nil { slot = DropSlot(tab: lastOfFamily(tab), above: false, membership: slot?.membership) }
     }
     if let workspace = session.draggingTab.workspace { FolderLayout.normalize(workspace) }
     return .reordered
   }
 
-  /// Drop on a closed or empty folder (`SidebarDropTarget.folder`), or a divider: the roots go in at the end of the
-  /// folder's own pages (or of the divider's), with their subpages, in selection order. Side and shared pages come to Main.
+  /// A folder dragged by its row, released on a slot: its pages go there in their order, still in it, so the folder
+  /// moves with them; in another folder's section it becomes a divider there (one level of folders), its pages moved by
+  /// `mergeFolder` (so its undo puts them back where they were).
+  static func dropFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
+    guard let first = session.draggedPosition, let workspace = folder.workspace else { return .cancelled }
+    if let target = first.membership.flatMap({ workspace.folder(withID: $0.folderID) }), target !== folder {
+      actions.mergeFolder(folder, into: target, after: first.membership?.dividerID)
+      return .reordered
+    }
+    var slot = first
+    for root in session.roots {
+      let membership = root.membership
+      drop(root, slot: slot, sub: false, actions: actions, excluded: { session.isSelected($0) })
+      root.setMembership(membership)
+      slot = DropSlot(tab: lastOfFamily(root), above: false, membership: first.membership)
+    }
+    FolderLayout.normalize(workspace)
+    return .reordered
+  }
+
+  /// Drop on a folder without pages (`SidebarDropTarget.folder`): the roots go in, with their subpages, in selection
+  /// order. Side and shared pages come to Main. A dragged folder becomes a divider there, after the folder's last one.
   @discardableResult
-  public static func dropIntoFolder(_ folder: PageFolder, divider: PageDivider? = nil, session: TabDragSession,
-                                    actions: BrowserActions) -> Outcome {
+  public static func dropIntoFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard folder.workspace === session.draggingTab.workspace else { return .cancelled }
-    actions.move(session.roots, into: folder, divider: divider)
+    if let dragged = session.draggedFolder {
+      guard dragged !== folder else { return .cancelled }
+      actions.mergeFolder(dragged, into: folder, after: folder.dividers.last?.id)
+      return .reordered
+    }
+    actions.move(session.roots, into: folder)
     session.draggingTab.workspace?.liveState.selection = []
     return .reordered
+  }
+
+  /// `tab`'s last subpage in its list, or `tab`.
+  static func lastOfFamily(_ tab: BrowserTab) -> BrowserTab {
+    guard let workspace = tab.workspace, !tab.childTabs.isEmpty else { return tab }
+    return tab.childTabs.compactMap { child in workspace.tabs.firstIndex(of: child).map { ($0, child) } }.max { $0.0 < $1.0 }?.1 ?? tab
   }
 
   /// One root's list drop.
@@ -144,18 +177,10 @@ public enum TabDropResolver {
     case .emptyArea(let s)?: section = s
     case .workspace?, .newWorkspaceButton?, .splitScreen?, .applets?: return .cancelled
     case .folder(let id)?:
-      guard actions.canUnpinApplet(tab, into: workspace), let folder = workspace.folder(withID: id) else { return .cancelled }
+      guard let folder = workspace.folder(withID: id) else { return .cancelled }
       actions.unpinApplet(tab, into: workspace)
       guard !tab.isApplet else { return .cancelled }
       actions.move([tab], into: folder, divider: nil)
-      return .unpinnedApplet
-    case .divider(let id)?:
-      guard let folder = workspace.folders.first(where: { $0.divider(withID: id) != nil }), let divider = folder.divider(withID: id) else {
-        return .cancelled
-      }
-      actions.unpinApplet(tab, into: workspace)
-      guard !tab.isApplet else { return .cancelled }
-      actions.move([tab], into: folder, divider: divider)
       return .unpinnedApplet
     case .createPage?, nil: break
     }

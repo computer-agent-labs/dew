@@ -229,6 +229,38 @@ extension BrowserActions {
     }
   }
 
+  /// A folder dropped into another: one level of folders, so it becomes a divider there named after it, with its own
+  /// pages, followed by its dividers with theirs, right after the section `after` (nil: the folder's own pages). The
+  /// target stays open or closed. Undoable.
+  public func mergeFolder(_ folder: PageFolder, into target: PageFolder, after dividerID: UUID?) {
+    guard folder !== target, let workspace = target.workspace, folder.workspace === workspace else { return }
+    let snapshot = FolderSnapshot(workspace)
+    let head = PageDivider(name: folder.name == PageFolder.defaultName ? "" : folder.name, icon: folder.icon)
+    var at = dividerID.flatMap { id in target.dividers.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+    target.insertDivider(head, at: at)
+    at += 1
+    let carried = folder.dividers
+    for divider in carried {
+      folder.removeDivider(divider)
+      target.insertDivider(divider, at: at)
+      at += 1
+    }
+    // Its pages go to their place in the target first: a folder shows where its first page is, and the target stays put.
+    let roots = FolderLayout.rootPages(in: folder)
+    let moving = Set(roots.map(ObjectIdentifier.init))
+    place(roots, at: FolderLayout.gap(in: target, divider: carried.last ?? head, atEnd: true,
+                                      excluding: { moving.contains(ObjectIdentifier($0.parent ?? $0)) }), in: workspace)
+    let kept = Set(carried.map(\.id))
+    for page in workspace.tabs where page.parent == nil && page.folderID == folder.id {
+      let divider = page.dividerID.flatMap { kept.contains($0) ? $0 : nil } ?? head.id
+      page.setMembership(FolderMembership(folderID: target.id, dividerID: divider))
+    }
+    workspace.removeFolder(folder)
+    FolderLayout.normalize(workspace)
+    fx.registerUndo(title: "Folder moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.present(toast: .init(title: "Now a divider in “\(target.displayName)”", icon: "minus", primary: true, showsUndo: true))
+  }
+
   // MARK: Editing
 
   /// An empty name gives the folder its default name back.
@@ -286,6 +318,8 @@ extension BrowserActions {
       return
     }
     let count = pages.filter { !$0.locked }.count
+    // Only locked pages: nothing would close.
+    guard count > 0 else { return }
     let locked = pages.count - count
     var message = "The \(count == 1 ? "page" : "\(count) pages") in “\(folder.displayName)” will close"
     message += locked > 0 ? ". Locked pages stay, and the folder with them." : ", and the folder goes with them."
@@ -301,14 +335,14 @@ extension BrowserActions {
       ]))
   }
 
-  /// Marks the folder's unlocked pages as done (their subpages too) and removes the folder unless locked pages stay in
-  /// it. One Undo brings everything back.
+  /// Marks the folder's unlocked pages as done (a locked page's unlocked subpages too) and removes the folder unless
+  /// locked pages stay in it. One Undo brings everything back.
   public func markFolderAsDone(_ folder: PageFolder) {
     guard let workspace = folder.workspace else { return }
-    let roots = FolderLayout.rootPages(in: folder)
     var stacked = false
-    for root in roots where !root.locked {
-      removingTab(root, userInitiated: false, canUndo: true, stackUndo: stacked)
+    // A page takes its unlocked subpages with it (those are gone by their turn).
+    for page in FolderLayout.pages(in: folder) where !page.locked && page.workspace === workspace {
+      removingTab(page, userInitiated: false, canUndo: true, stackUndo: stacked)
       stacked = true
     }
     // Locked subpages of a closed page stay, out of their page: they keep the folder too.
@@ -330,25 +364,26 @@ extension BrowserActions {
 @MainActor
 struct FolderSnapshot {
   weak var workspace: Workspace?
-  let folders: [(folder: PageFolder, dividers: [PageDivider])]
+  let folders: [(folder: PageFolder, dividers: [PageDivider], anchor: FolderAnchor)]
   let memberships: [(tab: BrowserTab, membership: FolderMembership?)]
   let order: [BrowserTab]
 
   init(_ workspace: Workspace) {
     self.workspace = workspace
-    folders = workspace.folders.map { ($0, $0.dividers) }
+    folders = workspace.folders.map { ($0, $0.dividers, $0.anchor) }
     memberships = workspace.tabs.map { ($0, $0.membership) }
     order = workspace.tabs
   }
 
-  /// Back as it was: the folders and their dividers, each page's section, and the order of the pages still there (pages
-  /// added since go after them).
+  /// Back as it was: the folders, their dividers and anchors, each page's section, and the order of the pages still there
+  /// (pages added since go after them).
   func restore() {
     guard let workspace else { return }
     let wanted = Set(folders.map { ObjectIdentifier($0.folder) })
     for folder in workspace.folders where !wanted.contains(ObjectIdentifier(folder)) { workspace.removeFolder(folder) }
-    for (folder, dividers) in folders {
+    for (folder, dividers, anchor) in folders {
       workspace.insertFolder(folder)
+      folder.setAnchor(anchor)
       for divider in folder.dividers where !dividers.contains(divider) { folder.removeDivider(divider) }
       for (i, divider) in dividers.enumerated() where folder.dividers[safe: i] !== divider { folder.insertDivider(divider, at: i) }
     }

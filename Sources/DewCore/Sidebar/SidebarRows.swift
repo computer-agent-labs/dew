@@ -146,6 +146,11 @@ public enum SidebarRowsBuilder {
       // label standing for Main's end (`keptEmpty`).
       let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section) && drag.keptEmpty != section
       for tab in list {
+        // A slot on a dragged page itself (no other page to place them by, `TabDragSession.intoEnd`): the page shown there.
+        if let pos = position, pos.tab === tab, drag.isSelected(tab) {
+          out.append(drag.draggingTab)
+          continue
+        }
         let visible = !drag.isSelected(tab) || (inPlace && tab === drag.draggingTab)
         guard visible else { continue }
         if let pos = position, pos.tab === tab {
@@ -195,8 +200,15 @@ public enum SidebarRowsBuilder {
       return primary.map { .init(kind: .tab($0, section: .main)) }
     }
     let dragged = drag?.draggedPosition != nil ? drag?.draggingTab : nil
+    // A dragged folder shows as its row where its first page lands, its pages hidden (`TabDragSession.draggedFolder`).
+    let draggedFolder = drag?.draggedFolder
+    let folders = draggedFolder.map { moving in base.folders.filter { $0 !== moving } } ?? base.folders
+    func kind(_ tab: BrowserTab) -> SidebarRow.Kind {
+      if let draggedFolder, tab === drag?.draggingTab { return .folder(draggedFolder) }
+      return .tab(tab, section: .main)
+    }
     let entries = FolderLayout.entries(
-      primary, folders: base.folders,
+      primary, folders: folders,
       isRoot: { tab in
         if let dragged, tab === dragged { return !(drag?.draggedIsSubTab ?? tab.isSubTab) }
         return tab.parent == nil
@@ -206,21 +218,24 @@ public enum SidebarRowsBuilder {
         return FolderLayout.resolve(root.membership, in: workspace)
       })
     // Only read with a closed folder or divider: page switches don't rebuild the rows otherwise.
-    let anyClosed = base.folders.contains { $0.isCollapsed || $0.dividers.contains(where: \.isCollapsed) }
+    let anyClosed = folders.contains { $0.isCollapsed || $0.dividers.contains(where: \.isCollapsed) }
     let shown = anyClosed ? workspace.primaryTab : nil
 
     var rows: [SidebarRow] = []
     for entry in entries {
       switch entry {
       case .page(let family):
-        rows += family.tabs.map { .init(kind: .tab($0, section: .main)) }
+        rows += family.tabs.map { .init(kind: kind($0)) }
       case .folder(let folder, let sections):
         rows.append(.init(kind: .folder(folder)))
         var card: [SidebarRow.Kind] = []
         func pages(_ families: [FolderLayout.Family], closed: Bool) {
           for family in families {
             if !closed {
-              card += family.tabs.map { .tab($0, section: .main) }
+              card += family.tabs.map(kind)
+            } else if family.root === dragged {
+              // The dragged page (or folder) shows where it lands, a closed section's end too (only its own row).
+              card.append(kind(family.root))
             } else if let shown, family.tabs.contains(shown) {
               card.append(.tab(shown, section: .main))
             }
@@ -237,7 +252,10 @@ public enum SidebarRowsBuilder {
               pages(section.families, closed: false)
             }
           }
-          if sections.allSatisfy({ $0.families.isEmpty }) {
+          // Without pages, or none but the dragged one's when it had none (the area stays under the pointer then; a page
+          // picked up from it doesn't bring it).
+          if sections.allSatisfy({ $0.families.isEmpty })
+              || sections.allSatisfy({ $0.families.allSatisfy { $0.root === dragged } }) && FolderLayout.pages(in: folder).isEmpty {
             // "Drop pages here" first, above any dividers it has.
             card.insert(.folderDropArea(folder), at: 0)
           }

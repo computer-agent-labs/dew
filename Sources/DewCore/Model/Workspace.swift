@@ -100,6 +100,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     tabs.remove(at: index)
     library?.changeLog.touch(tab)
     if tab.workspace === self { tab._setWorkspace(nil) }
+    scheduleFolderNormalize()
   }
 
   /// Inserts (or moves, if already present) `tab` at `index` (clamped to `0...count`). An applet stops being one (e.g. the
@@ -193,8 +194,9 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   @ObservationIgnored private var folderNormalizeScheduled = false
 
-  /// After pages moved (by any means: an undo, an unpinned applet, a page back from the split screen), each folder's
-  /// pages are put together again once the current turn is over (`FolderLayout.normalize`). The rows group them anyway.
+  /// After pages moved or left (by any means: an undo, an unpinned applet, a page back from the split screen, a page
+  /// closed), each folder's pages are put together again and its anchor follows, once the current turn is over
+  /// (`FolderLayout.normalize`). The rows group them anyway.
   func scheduleFolderNormalize() {
     guard !folders.isEmpty, !folderNormalizeScheduled else { return }
     folderNormalizeScheduled = true

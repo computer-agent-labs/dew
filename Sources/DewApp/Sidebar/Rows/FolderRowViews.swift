@@ -62,9 +62,12 @@ struct DividerDashes: Shape {
 }
 
 /// A folder's row: its caret in the pages' icon line, its icon one indent right, its name; closed, how many pages it
-/// holds. A click opens or closes it, a double-click renames it; ⋯ and ✓ on hover.
+/// holds. A click opens or closes it, a double-click renames it; ⋯ and ✓ on hover. Dragged (one with pages), its pages
+/// move with it; meanwhile this row is the dashed outline of where it lands, on another folder's card when it'd become
+/// a divider there (`card`).
 struct FolderRowView: View {
   let folder: PageFolder
+  var card: SidebarRow.CardEdges? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var renameText = ""
@@ -73,11 +76,27 @@ struct FolderRowView: View {
 
   private var isRenaming: Bool { app.sidebar.renamingFolderItemID == folder.id }
   private var hovered: Bool { app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging }
-  private var isTarget: Bool { app.sidebar.tabDrag?.hoveredTarget == .folder(folder.id) }
+  /// This row is the dragged folder's: an outline in its place, lit where it lands.
+  private var dragged: TabDragSession? { app.sidebar.tabDrag.flatMap { $0.draggedFolder === folder ? $0 : nil } }
 
   var body: some View {
-    Button { app.actions.toggleCollapse(folder) } label: { label }
+    Button { app.actions.toggleCollapse(folder) } label: {
+      label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
+        if !isRenaming { app.dragController.beginFolderDrag(folder) }
+      })
+    }
       .buttonStyle(BouncyButtonStyle.tab)
+      .opacity(dragged != nil ? 0 : 1)
+      .overlay {
+        if let dragged {
+          PageDropOutline(color: palette.accent, isLit: dragged.draggedPosition != nil)
+            .padding(.vertical, 2)
+            .allowsHitTesting(false)
+        }
+      }
+      .padding(.leading, card != nil ? FolderMetrics.indent : 0)
+      .padding(.trailing, card != nil ? FolderMetrics.cardInset : 0)
+      .background { if let card { FolderCardSlice(edges: card) } }
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = folder.id })
       .contextMenu { FolderMenuContent(folder: folder) }
       .dewPointerStyle(.link)
@@ -98,10 +117,7 @@ struct FolderRowView: View {
   private var label: some View {
     ZStack(alignment: .leading) {
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-        .fill(isTarget ? palette.accent.opacity(0.12) : hovered ? palette.frameHighlight : .clear)
-      if isTarget {
-        PageDropOutline(color: palette.accent, isLit: true)
-      }
+        .fill(hovered ? palette.frameHighlight : .clear)
       HStack(spacing: Metrics.tabPadding) {
         Image(systemName: "arrowtriangle.right.fill")
           .scaleEffect(x: 0.5, y: 1)
@@ -196,7 +212,6 @@ struct DividerRowView: View {
 
   private var isRenaming: Bool { app.sidebar.renamingFolderItemID == divider.id }
   private var hovered: Bool { app.sidebar.hoveredFolderItemID == divider.id && !app.sidebar.isDragging }
-  private var isTarget: Bool { app.sidebar.tabDrag?.hoveredTarget == .divider(divider.id) }
 
   var body: some View {
     Button { app.actions.toggleCollapse(divider) } label: { label }
@@ -222,7 +237,7 @@ struct DividerRowView: View {
   }
 
   private var label: some View {
-    let dashes = palette.accent.opacity(isTarget ? 1 : 0.5)
+    let dashes = palette.accent.opacity(0.5)
     return HStack(spacing: Metrics.tabPadding) {
       FolderItemIcon(icon: divider.icon, fallback: PageDivider.defaultSymbol, size: Metrics.faviconSize)
         .frame(width: Metrics.leftIconWidth)
@@ -259,7 +274,7 @@ struct DividerRowView: View {
     .frame(maxHeight: .infinity)
     .background {
       RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous)
-        .fill(isTarget ? palette.accent.opacity(0.12) : hovered ? palette.frameHighlight : .clear)
+        .fill(hovered ? palette.frameHighlight : .clear)
         .padding(.vertical, 2)
     }
     .contentShape(Rectangle())
@@ -299,6 +314,25 @@ struct FolderDropAreaRowView: View {
       .contextMenu { FolderMenuContent(folder: folder) }
       .accessibilityIdentifier("folderDropArea.\(folder.id.uuidString)")
       .e2eFrame("folderDropArea.\(folder.id.uuidString)")
+  }
+}
+
+/// A dragged folder's floating preview: its row card (icon and name), with the stack and its pages' count.
+struct FolderDragPreviewView: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let session: TabDragSession
+  let folder: PageFolder
+  let width: CGFloat
+  @Environment(Palette.self) private var palette
+  @State private var showStack = false
+
+  var body: some View {
+    TabDragPreview(title: folder.displayName, rowWidth: width, count: session.selectedTabs.count,
+                   isOutsideWindow: false, showsStack: showStack) { size in
+      FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: size)
+    }
+    .environment(\.colorScheme, palette.preferredColorScheme ?? colorScheme)
+    .onAppear { DispatchQueue.main.async { withAppAnimation(.interactiveSpring()) { showStack = true } } }
   }
 }
 
@@ -483,10 +517,10 @@ enum SidebarEmptySpaceMenu {
   static func make(app: AppState) -> NSMenu? {
     guard let workspace = app.currentWorkspace else { return nil }
     let menu = NSMenu()
-    menu.addItem(ClosureMenuItem(title: "New Page", symbol: "plus") { [weak app] in
+    menu.addItem(ClosureMenuAction.item(title: "New Page", symbol: "plus") { [weak app] in
       app?.actions.newPage(inSide: false)
     })
-    menu.addItem(ClosureMenuItem(title: "New Folder", symbol: "folder.badge.plus") { [weak app, weak workspace] in
+    menu.addItem(ClosureMenuAction.item(title: "New Folder", symbol: "folder.badge.plus") { [weak app, weak workspace] in
       guard let app, let workspace, let folder = app.actions.createFolder(in: workspace) else { return }
       app.sidebar.renamingFolderItemID = folder.id
     })
@@ -494,22 +528,19 @@ enum SidebarEmptySpaceMenu {
   }
 }
 
-/// An `NSMenuItem` that runs a closure.
-final class ClosureMenuItem: NSMenuItem {
+/// An `NSMenuItem` running a closure: its target, kept alive by the item (a menu item's target is weak).
+@MainActor
+final class ClosureMenuAction: NSObject {
   private let handler: @MainActor () -> Void
+  init(_ handler: @escaping @MainActor () -> Void) { self.handler = handler }
+  @objc func run() { handler() }
 
-  init(title: String, symbol: String? = nil, handler: @escaping @MainActor () -> Void) {
-    self.handler = handler
-    super.init(title: title, action: #selector(run), keyEquivalent: "")
-    target = self
-    if let symbol { image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-  }
-
-  @available(*, unavailable)
-  required init(coder: NSCoder) { fatalError() }
-
-  @objc private func run() {
-    let handler = self.handler
-    MainActor.assumeIsolated { handler() }
+  static func item(title: String, symbol: String? = nil, handler: @escaping @MainActor () -> Void) -> NSMenuItem {
+    let action = ClosureMenuAction(handler)
+    let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")
+    item.target = action
+    item.representedObject = action
+    if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+    return item
   }
 }

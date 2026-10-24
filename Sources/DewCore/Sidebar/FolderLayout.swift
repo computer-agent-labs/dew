@@ -131,7 +131,9 @@ public enum FolderLayout {
     }
     var placed: [Int: [Entry]] = [:]
     for folder in empty {
-      let at = index(holding: folder.anchor.before) ?? index(holding: folder.anchor.after).map { $0 + 1 } ?? entries.count
+      // A page under it and none above it (`normalize`'s anchor at the top): the top while that page is away.
+      let top = folder.anchor.before != nil && folder.anchor.after == nil
+      let at = index(holding: folder.anchor.before) ?? index(holding: folder.anchor.after).map { $0 + 1 } ?? (top ? 0 : entries.count)
       placed[at, default: []].append(.folder(folder, sections: sections(folder)))
     }
     var out: [Entry] = []
@@ -273,7 +275,8 @@ public enum FolderLayout {
   // MARK: Keeping the order
 
   /// Puts each folder's pages together in `Workspace.tabs` where they show (its own, then each divider's), leaving every
-  /// other page in its place, and notes where each folder with pages is (its anchor, for when it's emptied).
+  /// other page in its place, and notes where each folder is (its anchor, for when it's emptied, or loses the page it
+  /// was placed by while empty).
   public static func normalize(_ workspace: Workspace) {
     guard !workspace.folders.isEmpty else { return }
     let entries = entries(of: workspace)
@@ -295,12 +298,11 @@ public enum FolderLayout {
       }
       workspace.reorderTabs(array)
     }
-    // Anchors: the pages around each folder with pages.
-    let shown = entries.filter { !$0.families.isEmpty }
-    for (i, entry) in shown.enumerated() {
+    // Anchors: the pages around each folder, where it shows.
+    for (i, entry) in entries.enumerated() {
       guard let folder = entry.folder else { continue }
-      folder.setAnchor(FolderAnchor(before: shown[safe: i + 1]?.families.first?.root.id,
-                                    after: i > 0 ? shown[i - 1].families.last?.root.id : nil))
+      folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first { !$0.families.isEmpty }?.families.first?.root.id,
+                                    after: entries[..<i].last { !$0.families.isEmpty }?.families.last?.root.id))
     }
   }
 

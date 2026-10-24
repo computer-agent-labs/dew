@@ -50,6 +50,21 @@ final class DragController {
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
+  /// A folder picked up by its row (one with pages): its pages move together, the folder with them, in this list only
+  /// (no workspace tile, split screen, applets or mini-windows).
+  func beginFolderDrag(_ folder: PageFolder) {
+    guard !app.sidebar.isDragging, let window, folder.workspace === app.currentWorkspace,
+          let session = TabDragSession(draggingFolder: folder) else { return }
+    tabDragStart = CACurrentMediaTime()
+    splitDropAreaRetrackScheduled = false
+    session.draggingTab.liveState.isDraggedInSidebar = true
+    app.sidebar.tabDrag = session
+    app.layout.isDraggingSidebarItem = true
+    showPanel(for: .folder(session, folder), in: window)
+    installMonitor()
+    if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
+  }
+
   func beginWorkspaceDrag(_ workspace: Workspace) {
     guard !app.sidebar.isDragging, let window, !workspace.isSpecial else { return }
     let session = WorkspaceDragSession(draggingWorkspace: workspace, in: app.library)
@@ -141,7 +156,7 @@ final class DragController {
     if let session = app.sidebar.appletDrag {
       trackAppletDrag(session, at: point, outside: outside)
     } else if let session = app.sidebar.tabDrag {
-      trackTabDrag(session, at: point, outside: outside, otherTargets: true)
+      trackTabDrag(session, at: point, outside: outside, otherTargets: session.draggedFolder == nil)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
@@ -171,8 +186,18 @@ final class DragController {
     // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
     let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
     if session.keptEmpty != keptEmpty { session.keptEmpty = keptEmpty }
+    // A folder only moves in Main.
+    let folderDrag = session.draggedFolder != nil
     if listTakesIt, let hit = tabListHit(point) {
       switch hit.row.kind {
+      case .emptyDropArea where folderDrag:
+        session.leaveTargets()
+      case .createPage(nil) where folderDrag:
+        session.leaveTargets()
+      case .createPage(let section?) where folderDrag && section != .main:
+        session.leaveTargets()
+      case .tab(_, let section) where folderDrag && section != .main:
+        session.leaveTargets()
       case .tab(let tab, _):
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
         haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
@@ -478,7 +503,8 @@ final class DragController {
     } else if let session = app.sidebar.tabDrag {
       let actions = app.actions
       if session.isOutsideWindow {
-        TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects)
+        // A folder doesn't become mini-windows.
+        if session.draggedFolder == nil { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
       } else {
         // What the drag shows is what happens (`trackTabDrag`): the lit target, else the slot in the list, else nothing.
         switch session.hoveredTarget {
@@ -495,10 +521,6 @@ final class DragController {
         case .folder(let id):
           if let folder = session.draggingTab.workspace?.folder(withID: id) {
             TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
-          }
-        case .divider(let id):
-          if let folder = session.draggingTab.workspace?.folders.first(where: { $0.divider(withID: id) != nil }) {
-            TabDropResolver.dropIntoFolder(folder, divider: folder.divider(withID: id), session: session, actions: actions)
           }
         case nil:
           if session.draggedPosition != nil { TabDropResolver.dropOnList(session, actions: actions) }
@@ -549,7 +571,7 @@ final class DragController {
 
   // MARK: Preview panel
 
-  private enum PreviewSubject { case tab(TabDragSession), workspace(Workspace), applet(BrowserTab) }
+  private enum PreviewSubject { case tab(TabDragSession), folder(TabDragSession, PageFolder), workspace(Workspace), applet(BrowserTab) }
 
   private func showPanel(for subject: PreviewSubject, in window: NSWindow) {
     let size: CGSize
@@ -562,6 +584,12 @@ final class DragController {
       size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
       cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
       view = AnyView(TabDragPreviewView(session: session, width: rowWidth))
+    case .folder(let session, let folder):
+      // The folder's row card, the stack and its pages' count.
+      let rowWidth = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
+      size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
+      cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
+      view = AnyView(FolderDragPreviewView(session: session, folder: folder, width: rowWidth))
     case .workspace(let ws):
       size = CGSize(width: max(Metrics.workspaceTileSize + 20, 190), height: 175)
       cursorOffsetFromTop = 18

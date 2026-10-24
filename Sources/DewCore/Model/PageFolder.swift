@@ -19,8 +19,9 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   /// Top to bottom. Mutate through `insertDivider` / `removeDivider`.
   public private(set) var dividers: [PageDivider] = []
   /// Where the folder shows while it has no pages: before the page `anchor.before` (a Main page, or the first page of
-  /// the folder it's in), else after `anchor.after`, else at the end of Main. Kept up to date while it has pages
-  /// (`FolderLayout.normalize`), so a folder emptied by any means stays in its place.
+  /// the folder it's in), else after `anchor.after`, else at the top of Main when it has only a `before` (nothing was
+  /// above it), else at the end of Main. Kept up to date where it shows (`FolderLayout.normalize`), so a folder emptied
+  /// by any means stays in its place.
   @ObservationIgnored public internal(set) var anchor = FolderAnchor() { didSet { if oldValue != anchor { touch() } } }
 
   @ObservationIgnored public internal(set) weak var workspace: Workspace?

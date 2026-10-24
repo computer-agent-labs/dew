@@ -238,7 +238,8 @@ extension AppState: CommandContext {
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
 
   func newFolder() {
-    guard let ws = currentWorkspace else { return }
+    // Folders in Quick too (Organize makes them there); not in Shared with me.
+    guard let ws = currentWorkspace, !ws.isSharedWithMe else { return }
     if ws.isSelectMode, let grouping = actions.group(ws.liveState.selection) {
       switch grouping {
       case .folder(let folder): sidebar.renamingFolderItemID = folder.id
