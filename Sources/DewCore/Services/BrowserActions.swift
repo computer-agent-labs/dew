@@ -706,11 +706,27 @@ public final class BrowserActions {
     if !ignoreChildren { for child in tab.childTabs { child.displayInSideView = tab.displayInSideView } }
     tab.collapseChildren = false
     reorderForLockedList(tab)
+    // After the locked order, which doesn't know folders: in a folder, its place wins.
+    if !tab.displayInSideView { placeBackInFolder(tab) }
     if tab.displayInSideView {
       fx.setSplitScreen(open: true)
     } else if workspace.secondaryTab == nil {
       fx.showSideHome()
     }
+  }
+
+  /// A page back in Main from the split screen, in a folder: at the end of its section, wherever the folder is now. A
+  /// folder shows where its first page is, so the page's old place would pull the folder back there if it moved.
+  private func placeBackInFolder(_ tab: BrowserTab) {
+    guard let folder = FolderLayout.folder(of: tab), let workspace = tab.workspace else { return }
+    let gap = FolderLayout.gap(in: folder, divider: FolderLayout.divider(of: tab), atEnd: true,
+                               excluding: { $0 === tab || $0.parent === tab })
+    if let below = gap?.below {
+      moveTab(tab, relativeTo: below, isAbove: true)
+    } else if let last = gap?.last {
+      moveTab(tab, relativeTo: last, isAbove: false)
+    }
+    FolderLayout.normalize(workspace)
   }
 
   /// Moves a page (and its non-side children) to another workspace; undoable.

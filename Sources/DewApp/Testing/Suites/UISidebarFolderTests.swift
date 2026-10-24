@@ -217,6 +217,41 @@ extension UISuites {
       try await ctx.waitUntil("Undo makes it a divider again", timeout: 3) { workspace.folders == [folder] && folder.dividers == [divider] }
       ctx.checkTree(d, "after a divider became a folder and back")
     }
+
+    s.test("folders: a page back from the split screen joins its folder where the folder is now", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Split back", tree: [("a", []), ("b", []), ("e", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let o = t.order
+      let pages = try o.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group([pages[0], pages[1]]) else { try ctx.fail("a folder") }
+      folder.name = "Work"
+      @MainActor func shown() -> [String] { FolderLayout.entries(of: workspace).map { $0.folder?.name ?? ($0.families.first?.root.id.uuidString ?? "?") } }
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+
+      // 1. Its first page goes to the split screen; 2. the folder is dragged below the last page meanwhile.
+      app.actions.toggleTabInSideView(pages[0])
+      try await ctx.waitUntil("a in the split screen", timeout: 3) { pages[0].displayInSideView }
+      await ctx.sleep(0.6)
+      try await ctx.dragFolder(d, w, folder, onto: { d.e2eSidebarRowFrame(tabID: o[2]) }, fromTop: 0.8) {
+        d.e2eDragProjection().map { $0.anchorTabID == o[2] && !$0.above } ?? false
+      }
+      try await ctx.waitUntil("the folder below the page", timeout: 3) { shown() == [o[2], "Work"] }
+
+      // 3. Back in Main: at the folder's end, and the folder stays where it was moved (it used to jump back up).
+      app.actions.toggleTabInSideView(pages[0])
+      try await ctx.waitUntil("a back in Main", timeout: 3) { !pages[0].displayInSideView }
+      ctx.expectEqual(shown(), [o[2], "Work"], "the folder stays below the page")
+      ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[1].id, pages[0].id], "at its end")
+      try await ctx.waitUntil("its row under the page's", timeout: 3) {
+        guard let a = d.e2eSidebarRowFrame(tabID: o[0]), let e = d.e2eSidebarRowFrame(tabID: o[2]) else { return false }
+        return a.maxY <= e.minY
+      }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-back-from-split")
+      ctx.checkTree(d, "after a page came back from the split screen")
+    }
   }
 
   /// The menu a right-click at `point` (window coordinates) would show: the first view from the one under the point up

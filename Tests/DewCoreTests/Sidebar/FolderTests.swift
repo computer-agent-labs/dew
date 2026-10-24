@@ -1024,6 +1024,33 @@ final class FolderLayoutTests: XCTestCase {
     _ = a
   }
 
+  func testAPageBackFromTheSplitScreenJoinsItsFolderWhereItIsNow() {
+    let docs = tab("docs"); let notes = tab("notes"); let r = tab("r"); let mail = tab("mail")
+    let work = folder("Work", dividers: ["D"]); let home = folder("Home")
+    put(docs, in: work); put(notes, in: work); put(r, in: work, 0); put(mail, in: home)
+    FolderLayout.normalize(ws)
+    actions.toggleTabInSideView(docs)
+    // Work moved under Home while docs was away.
+    actions.moveTab(notes, relativeTo: mail, isAbove: false)
+    actions.moveTab(r, relativeTo: notes, isAbove: false)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "-D", "r"])
+    actions.toggleTabInSideView(docs)
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "docs", "-D", "r"], "at the end of its section, the folder stays")
+  }
+
+  func testALockedPageBackFromTheSplitScreenStaysInItsFolderWithTheLockedOrderOn() {
+    actions.preferences.orderedLockedTabList = true
+    let mail = tab("mail"); let docs = tab("docs"); let notes = tab("notes")
+    docs.locked = true
+    let home = folder("Home"); let work = folder("Work")
+    put(mail, in: home); put(docs, in: work); put(notes, in: work)
+    FolderLayout.normalize(ws)
+    actions.toggleTabInSideView(docs)
+    actions.toggleTabInSideView(docs)
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "docs"], "not above the first unlocked page, in another folder")
+  }
+
   func testAnEmptyFolderStaysWhereItShowsWhenThePageBeforeItGoesIn() throws {
     tab("a"); let l = tab("l")
     let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
