@@ -1,0 +1,100 @@
+import AppKit
+
+/// When something reaches the screen in one of our windows: a background thread captures a region of the window as the
+/// window server has it (`CGWindowListCreateImage`, like `E2ECapture`: no Screen Recording permission for our own
+/// windows), back to back, with the time each capture returned, until `stop()`.
+final class E2EScreenSampler: @unchecked Sendable {
+  struct Sample: @unchecked Sendable, CustomStringConvertible {
+    let time: TimeInterval
+    /// The region's mean colour, 0–255 per channel.
+    let r: Double, g: Double, b: Double
+    /// The capture itself (`keepsImages`).
+    var image: CGImage?
+    func distance(to other: Sample) -> Double { max(abs(r - other.r), abs(g - other.g), abs(b - other.b)) }
+    var description: String { String(format: "rgb(%.0f, %.0f, %.0f)", r, g, b) }
+  }
+
+  private typealias CreateImageFn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+  nonisolated(unsafe) private static let createImage: CreateImageFn? = {
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil } // RTLD_DEFAULT
+    return unsafeBitCast(sym, to: CreateImageFn.self)
+  }()
+
+  private let lock = NSLock()
+  private var samples: [Sample] = []
+  private var stopped = false
+  private let finished = DispatchSemaphore(value: 0)
+
+  /// Samples `rect` (window coordinates) of `window`; `keepsImages` keeps each capture (a frame strip).
+  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false) {
+    guard Self.createImage != nil, window.windowNumber > 0, let primary = NSScreen.screens.first else { return nil }
+    // Global display coordinates: top-left origin of the primary display.
+    let onScreen = window.convertToScreen(rect)
+    let region = CGRect(x: onScreen.minX, y: primary.frame.maxY - onScreen.maxY, width: onScreen.width, height: onScreen.height)
+    let windowID = UInt32(window.windowNumber)
+    let thread = Thread { [self] in
+      var lastKept: Sample?
+      while !isStopped {
+        // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution.
+        let image = Self.createImage?(region, 1 << 3, windowID, 1 << 0 | 1 << 4)?.takeRetainedValue()
+        let time = ProcessInfo.processInfo.systemUptime
+        if let image, var sample = Self.mean(of: image, at: time) {
+          // Images only of frames that changed (memory: a whole window per capture).
+          if keepsImages, lastKept.map({ sample.distance(to: $0) >= 0.5 }) ?? true {
+            sample.image = image
+            lastKept = sample
+          }
+          append(sample)
+        }
+        // Leaves the window server and a core some room: the app being measured runs meanwhile.
+        Thread.sleep(forTimeInterval: 0.002)
+      }
+      finished.signal()
+    }
+    thread.qualityOfService = .userInteractive
+    thread.start()
+  }
+
+  /// The samples so far, oldest first; the thread is done once this returns.
+  func stop() -> [Sample] {
+    lock.withLock { stopped = true }
+    finished.wait()
+    return lock.withLock { samples }
+  }
+
+  /// When the region first got at least half way from how it looked at `before` to how it looks in the last sample:
+  /// nearer the settled look than half the change (a frame changing some other way doesn't count). Nil: no visible change.
+  static func firstChange(in samples: [Sample], before: TimeInterval) -> TimeInterval? {
+    guard let baseline = samples.last(where: { $0.time < before }), let settled = samples.last else { return nil }
+    let full = settled.distance(to: baseline)
+    guard full >= 8 else { return nil }
+    return samples.first { $0.time >= before && $0.distance(to: settled) <= full / 2 }?.time
+  }
+
+  private var isStopped: Bool { lock.withLock { stopped } }
+  private func append(_ sample: Sample) { lock.withLock { samples.append(sample) } }
+
+  /// The mean colour of `part` (window coordinates) in a capture of `rect` (a sample's `image`): two regions read from
+  /// one frame.
+  static func mean(of image: CGImage, part: NSRect, of rect: NSRect, at time: TimeInterval) -> Sample? {
+    let sx = CGFloat(image.width) / rect.width, sy = CGFloat(image.height) / rect.height
+    let crop = CGRect(x: (part.minX - rect.minX) * sx, y: (rect.maxY - part.maxY) * sy, width: part.width * sx, height: part.height * sy)
+    guard let cropped = image.cropping(to: crop.integral) else { return nil }
+    return mean(of: cropped, at: time)
+  }
+
+  /// The image's mean colour, drawn down to 8 × 8.
+  private static func mean(of image: CGImage, at time: TimeInterval) -> Sample? {
+    let side = 8
+    var buffer = [UInt8](repeating: 0, count: side * side * 4)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: &buffer, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .medium
+    context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+    var r = 0.0, g = 0.0, b = 0.0
+    for i in stride(from: 0, to: buffer.count, by: 4) { r += Double(buffer[i]); g += Double(buffer[i + 1]); b += Double(buffer[i + 2]) }
+    let n = Double(side * side)
+    return Sample(time: time, r: r / n, g: g / n, b: b / n)
+  }
+}

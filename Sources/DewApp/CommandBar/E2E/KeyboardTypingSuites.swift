@@ -447,6 +447,99 @@ extension CommandTrackSuites {
       }
       await d.e2eCloseTab(id: pageID)
     }
+
+    // ⌘T's New Page hides the page left behind once the window has committed its first frame (2026-10-24): that frame
+    // goes out without the hide's work, and must not show the old page. On a red page, as the window server shows the
+    // window: no frame from the card's first on has red beside it, in place and deferred; then the page's view is hidden.
+    s.test("command bar: ⌘T's first frame has the New Page, the page left behind hidden after it", timeout: 90,
+           requires: web.union([.foreground, .inProcessGPU, .captures])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      defer { AppState.defersEngineUntilCommitted = true }
+      let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: pageID), "page browser")
+      _ = try await ctx.waitForJS(b, "document.readyState === 'complete' && !!document.body", timeout: 10)
+      _ = try await ctx.js(b, "(document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = 'rgb(220, 0, 0)', true)")
+      // Where the card shows (its field's row and the rows under it), and a corner of the page below it.
+      await E2EInput.press("t", modifiers: .command, in: w)
+      try await ctx.waitUntil("the bar's field", timeout: 3) { CommandBarFieldRegistry.field?.window === w }
+      let field = try ctx.unwrap(CommandBarFieldRegistry.field.map { $0.convert($0.bounds, to: nil) }, "the field's frame")
+      let cardRegion = NSRect(x: field.minX, y: field.minY - 40, width: field.width, height: field.height + 40)
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+      func isRed(_ sample: E2EScreenSampler.Sample) -> Bool { sample.r - max(sample.g, sample.b) > 60 }
+
+      for defers in [true, false] {
+        AppState.defersEngineUntilCommitted = defers
+        let label = defers ? "hidden after the first frame" : "hidden in ⌘T's handler"
+        let (frames, passes) = try await Self.cardFrames(ctx, d, w, c, system, pageID: pageID, page: b, cardRegion: cardRegion)
+        let opening = try ctx.unwrap(system.monitor.lastCommandBarOpening, "the opening")
+        // The pass that committed the New Page and the card: just before its commit, and just after.
+        let commit = try ctx.unwrap(opening.commitPoint, "the card's commit point")
+        let beforeCommit = try ctx.unwrap(passes.last { !$0.afterCommit && $0.time <= commit }, "the pass before the commit")
+        let afterCommit = try ctx.unwrap(passes.first { $0.afterCommit && $0.time >= commit }, "the pass after the commit")
+        ctx.expect(beforeCommit.pageVisible == defers, "\(label): the page left behind \(defers ? "still shown" : "already hidden") as the window commits")
+        ctx.expect(!afterCommit.pageVisible, "\(label): hidden right after that commit, in the same pass (not by the 100 ms refresh)")
+        let onScreen = try ctx.unwrap(E2EScreenSampler.firstChange(in: frames.map(\.card), before: opening.keyTimestamp), "the card reached the screen")
+        let before = try ctx.unwrap(frames.last { $0.card.time < opening.keyTimestamp }?.corner, "the page's corner before ⌘T")
+        let after = frames.filter { $0.card.time >= onScreen }
+        ctx.log("\(label): card on screen \(String(format: "%.0f", (onScreen - opening.keyTimestamp) * 1000)) ms after ⌘T (commit point \(opening.commitPoint.map { String(format: "%.0f", ($0 - opening.keyTimestamp) * 1000) } ?? "-")); corner before \(before); \(frames.count) frames")
+        ctx.log("\(label) frames: " + frames.map { "\(String(format: "%.0f", ($0.card.time - opening.keyTimestamp) * 1000)) card \($0.card) corner \($0.corner)" }.joined(separator: " | "))
+        ctx.expect(isRed(before), "the page is red before ⌘T", "\(before)")
+        ctx.expect(!after.isEmpty && !after.contains { isRed($0.corner) }, "\(label): from the card's first frame on, the New Page beside it, never the page left behind",
+                   after.filter { isRed($0.corner) }.map { "\(String(format: "%.0f", ($0.card.time - opening.keyTimestamp) * 1000)) ms \($0.corner)" }.joined(separator: ", "))
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+      }
+      await d.e2eCloseTab(id: pageID)
+    }
+  }
+
+  /// The page's engine visibility just before and just after Core Animation's commit, on each main run loop pass.
+  struct CommitPass { var time: TimeInterval; var afterCommit: Bool; var pageVisible: Bool }
+
+  /// ⌘T from `pageID`, with the window as the window server shows it captured back to back: for each frame that
+  /// changed, the card's region and a corner of the page below it, read from that one frame; and the run loop's passes.
+  @MainActor static func cardFrames(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ c: any E2ECommandDriving, _ system: CommandSystem,
+                                    pageID: String, page b: any BrowserHandle, cardRegion: NSRect)
+    async throws -> (frames: [(card: E2EScreenSampler.Sample, corner: E2EScreenSampler.Sample)], passes: [CommitPass]) {
+    await d.e2eSelectTab(id: pageID)
+    try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+    await ctx.sleep(0.4)
+    let pageFrame = b.view.convert(b.view.bounds, to: nil)
+    let corner = NSRect(x: pageFrame.minX + 20, y: pageFrame.minY + 20, width: 40, height: 40)
+    // Left of the card (822 pt wide around its field), so the glass never covers it.
+    ctx.expect(corner.maxX < cardRegion.minX - 60, "the page's corner is beside the card", "corner \(corner), field row \(cardRegion)")
+    let both = cardRegion.union(corner)
+    let runtime = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").runtime
+    let page = try ctx.unwrap(UUID(uuidString: pageID), "the page's id")
+    final class Passes { var list: [CommitPass] = [] }
+    let passes = Passes()
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observers = [(false, 1_999_000), (true, 2_000_100)].map { afterCommit, order in
+      CFRunLoopObserverCreateWithHandler(nil, activities, true, order) { _, _ in
+        MainActor.assumeIsolated {
+          passes.list.append(CommitPass(time: ProcessInfo.processInfo.systemUptime, afterCommit: afterCommit, pageVisible: runtime.visibleTabIDs.contains(page)))
+        }
+      }!
+    }
+    let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: both, keepsImages: true), "window sampler")
+    for observer in observers { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    await ctx.sleep(0.1)
+    for event in keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
+    let opened = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
+    if opened { await ctx.sleep(0.4) }
+    for observer in observers { CFRunLoopObserverInvalidate(observer) }
+    let samples = sampler.stop()
+    try ctx.require(opened, "the bar is open")
+    let frames = samples.compactMap { frame -> (card: E2EScreenSampler.Sample, corner: E2EScreenSampler.Sample)? in
+      guard let image = frame.image, let card = E2EScreenSampler.mean(of: image, part: cardRegion, of: both, at: frame.time),
+            let beside = E2EScreenSampler.mean(of: image, part: corner, of: both, at: frame.time) else { return nil }
+      return (card, beside)
+    }
+    return (frames, passes.list)
   }
 
   /// A key's press and release (with its modifiers' flagsChanged around it), to post in one go.

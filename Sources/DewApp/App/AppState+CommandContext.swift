@@ -141,7 +141,10 @@ extension AppState: CommandContext {
   @discardableResult
   func newPage(inSide: Bool) -> UUID? {
     let id = actions.newPage(inSide: inSide, openCommandBar: false)?.id
-    refreshDisplayedTabs(immediately: true)
+    // From a page (⌘T): the page left behind hides its engine view (~17 ms with 1,131 open pages) after the window's
+    // commit of the New Page and the command bar, so that frame goes out first. (Callers that switch workspaces have
+    // synced already, on the workspace change.)
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
     return id
   }
 
@@ -310,7 +313,8 @@ extension AppState: CommandContext {
   @discardableResult
   func openQuick() -> UUID? {
     let id = actions.openQuick()?.id
-    refreshDisplayedTabs(immediately: true)
+    // As ⌘T's: the New Page and the command bar's frame go out first, the page left behind after it.
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
     return id
   }
 

@@ -239,7 +239,10 @@ final class AppState {
 
   // MARK: Displayed tabs (debounced) + engine visibility
 
-  func refreshDisplayedTabs(immediately: Bool = false) {
+  /// `refreshDisplayedTabs(engineAfterCommit:)` defers as asked (false: in place; perf comparison).
+  static var defersEngineUntilCommitted = true
+
+  func refreshDisplayedTabs(immediately: Bool = false, engineAfterCommit: Bool = false) {
     noteActiveTabChange()
     displayDebounce?.cancel()
     let apply: @MainActor () -> Void = { [weak self] in
@@ -254,7 +257,11 @@ final class AppState {
       let primary = self.mainPaneTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
-      self.syncEngineVisibility()
+      if engineAfterCommit, Self.defersEngineUntilCommitted {
+        self.syncEngineVisibilityAfterCommit()
+      } else {
+        self.syncEngineVisibility()
+      }
     }
     if immediately {
       apply()
@@ -273,6 +280,27 @@ final class AppState {
     guard isActiveWindow, focusedTab?.id != lastActiveTabID else { return }
     lastActiveTabID = focusedTab?.id
     extensions?.activeTabDidChange()
+  }
+
+  /// A `syncEngineVisibilityAfterCommit` observer is waiting: one sync covers the refreshes of that pass.
+  private var engineSyncAfterCommitPending = false
+
+  /// `syncEngineVisibility` after the main run loop's Core Animation commit (its observer, at order 2,000,000 on these
+  /// activities, as observed; not a documented guarantee): the frame with the new state is committed first. Perf
+  /// (E2E captures) is what shows it reaching the screen sooner.
+  private func syncEngineVisibilityAfterCommit() {
+    guard !engineSyncAfterCommitPending else { return }
+    engineSyncAfterCommitPending = true
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.engineSyncAfterCommitPending = false
+        guard !self.isClosed else { return }
+        self.syncEngineVisibility()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   func syncEngineVisibility() {

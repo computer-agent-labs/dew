@@ -493,9 +493,13 @@ final class RealWorldSuites: E2ESuiteProvider {
 
       // ⌘T with a letter queued right behind it (what a busy app sees), from the shown page: when the bar's field had the
       // keyboard, when that letter was in it, when the run loop first reached a Core Animation commit point with the card
-      // laid out, all from the key's event time; then ⌘T alone (the empty card's commit point). ⌘T's handler laying the card out and focusing its field ("layout_now"),
-      // and the same build with that off, the field focusing itself on SwiftUI's next pass ("layout_later"; the safety
-      // net's holding and Modern's reserved ⌘T stay on in both).
+      // laid out, all from the key's event time; then ⌘T alone: the empty card's commit point, and when the card's region
+      // of the window first showed it as the window server has it ("on_screen", captures from a background thread).
+      // Three variants, alternating: the field focusing itself on SwiftUI's next pass ("layout_later"), ⌘T's handler
+      // laying the card out and focusing its field ("layout_now"), both hiding the page left behind in the handler; and
+      // layout_now with that hide after the window's first commit ("hide_after"); the safety net's holding and Modern's
+      // reserved ⌘T stay on in all. Last, a frame strip of ⌘T in layout_now and hide_after (Traditional; not in private
+      // runs).
       s.test(real ? "command bar: ⌘T → field has the keyboard → first letter → commit point, with the real profile"
                    : "command bar: ⌘T → field has the keyboard → first letter → commit point, 1,131 open pages", timeout: 300,
              requires: shell.union([.commandDriver])) { ctx in
@@ -508,23 +512,40 @@ final class RealWorldSuites: E2ESuiteProvider {
         defer {
           system.env.setMappingMode(savedMode)
           system.monitor.focusesCommandBarInHandler = true
+          AppState.defersEngineUntilCommitted = true
         }
         func ms(_ from: TimeInterval, _ to: TimeInterval?) -> Double? { to.map { ($0 - from) * 1000 } }
+        @MainActor func setVariant(_ variant: String) {
+          system.monitor.focusesCommandBarInHandler = variant != "layout_later"
+          AppState.defersEngineUntilCommitted = variant == "hide_after"
+        }
+        // The card's region: the field's row and the results below it, from an opening ahead of the rounds.
+        await d.e2eSelectTab(id: page)
+        _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
+        await E2EInput.press("t", modifiers: .command, in: w)
+        _ = await ctx.poll(timeout: 3) { CommandBarFieldRegistry.field?.window === w && c.e2eIsCommandBarOpen }
+        let fieldRect = try ctx.unwrap(CommandBarFieldRegistry.field.map { $0.convert($0.bounds, to: nil) }, "the bar's field")
+        // The field's row and the first rows under it: inside the card.
+        let cardBottom = max(0, fieldRect.minY - 40)
+        let cardRegion = NSRect(x: fieldRect.minX, y: cardBottom, width: fieldRect.width, height: fieldRect.maxY - cardBottom)
+        if !E2ECapture.isAvailable { ctx.log("no window captures: on_screen isn't measured") }
+        await E2EInput.press(.escape, in: w)
+        _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
         for mapping in [ShortcutMappingMode.traditional, .modern] {
           system.env.setMappingMode(mapping)
           var samples: [String: [Double]] = [:]
           var notDirect = 0, failed: [String] = []
-          // Alternating, so both see the same state of the app.
-          for round in 0..<16 {
-            let inHandler = round % 2 == 0
-            system.monitor.focusesCommandBarInHandler = inHandler
+          var sampleIntervals: [Double] = []
+          for round in 0..<18 {
+            let mode = ["layout_later", "layout_now", "hide_after"][round % 3]
+            setVariant(mode)
+            let inHandler = mode != "layout_later"
             await d.e2eSelectTab(id: page)
             _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
             await ctx.sleep(0.4)
             for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) + CommandTrackSuites.keyEvents("h", in: w) {
               E2EInput.dispatch(event)
             }
-            let mode = inHandler ? "layout_now" : "layout_later"
             let done = await ctx.poll(timeout: 3, interval: 0.005) {
               guard let o = system.monitor.lastCommandBarOpening, o.session == system.env.modals.modalID else { return false }
               return o.focused != nil && o.firstEdit != nil && o.commitPoint != nil && c.e2eCommandBarText == "h"
@@ -542,18 +563,28 @@ final class RealWorldSuites: E2ESuiteProvider {
             await E2EInput.press(.escape, in: w)
             _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
 
-            // ⌘T alone: how soon the empty card reaches a commit point.
+            // ⌘T alone: how soon the empty card reaches a commit point, and the screen.
             await d.e2eSelectTab(id: page)
             _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
             await ctx.sleep(0.4)
+            let sampler = E2EScreenSampler(window: w, rect: cardRegion)
+            await ctx.sleep(0.05)
             for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
             let alone = await ctx.poll(timeout: 3, interval: 0.005) {
               guard let o = system.monitor.lastCommandBarOpening, o.session == system.env.modals.modalID else { return false }
               return o.focused != nil && o.commitPoint != nil
             }
+            await ctx.sleep(0.3)
+            let screen = sampler?.stop() ?? []
+            if screen.count > 1 { sampleIntervals.append((screen.last!.time - screen.first!.time) * 1000 / Double(screen.count - 1)) }
             if alone, let o = system.monitor.lastCommandBarOpening {
-              for (name, value) in [("alone.focus", ms(o.keyTimestamp, o.focused)), ("alone.commit_point", ms(o.keyTimestamp, o.commitPoint))] {
+              let onScreen = E2EScreenSampler.firstChange(in: screen, before: o.keyTimestamp)
+              for (name, value) in [("alone.focus", ms(o.keyTimestamp, o.focused)), ("alone.commit_point", ms(o.keyTimestamp, o.commitPoint)),
+                                    ("alone.on_screen", ms(o.keyTimestamp, onScreen))] {
                 if let value { samples["\(mode).\(name)", default: []].append(value) }
+              }
+              if sampler != nil, onScreen == nil {
+                failed.append("\(mode) round \(round), ⌘T alone: the card's region never changed on screen (\(screen.count) captures)")
               }
             } else {
               failed.append("\(mode) round \(round), ⌘T alone: no opening measured")
@@ -564,8 +595,38 @@ final class RealWorldSuites: E2ESuiteProvider {
           for (name, values) in samples.sorted(by: { $0.key < $1.key }) {
             ctx.metric("rw.commandbar.cmd_t.\(mapping).\(name)", samples: values)
           }
+          ctx.log("\(mapping): window captures every \(sampleIntervals.sorted().dropFirst(sampleIntervals.count / 2).first.map { String(format: "%.1f", $0) } ?? "-") ms (median)")
           ctx.expect(failed.isEmpty, "\(mapping): every ⌘T opening measured, the letter in the bar", failed.joined(separator: " | "))
           ctx.expectEqual(notDirect, 0, "\(mapping): ⌘T's handler focused the field, nothing waited for it")
+        }
+
+        // Frame strips: the whole window as the window server had it, ⌘T to 200 ms.
+        guard !E2EPrivacy.enabled else { return }
+        system.env.setMappingMode(.traditional)
+        for variant in ["layout_now", "hide_after"] {
+          setVariant(variant)
+          await d.e2eSelectTab(id: page)
+          _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
+          await ctx.sleep(0.4)
+          let content = try ctx.unwrap(w.contentView, "content view")
+          let sampler = E2EScreenSampler(window: w, rect: content.convert(content.bounds, to: nil), keepsImages: true)
+          await ctx.sleep(0.05)
+          for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
+          _ = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
+          await ctx.sleep(0.25)
+          let frames = sampler?.stop() ?? []
+          if let key = system.monitor.lastCommandBarOpening?.keyTimestamp {
+            // The sampler kept the frames that changed; the strip starts with the last one before ⌘T.
+            let kept = frames.filter { $0.image != nil }
+            let start = kept.lastIndex { $0.time < key } ?? 0
+            for frame in kept[start...] where frame.time - key <= 0.2 {
+              if let image = frame.image.flatMap({ Self.scaled($0, width: 800) }), let png = E2ECapture.pngData(image) {
+                ctx.attach(png, name: "cmd-t-\(variant)-\(String(format: "%03.0f", max(0, (frame.time - key) * 1000)))ms.png")
+              }
+            }
+          }
+          await E2EInput.press(.escape, in: w)
+          _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
         }
       }
     }
@@ -898,5 +959,18 @@ extension E2EContext {
     if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) {
       attach(data, name: name, allowedWhenPrivate: allowedWhenPrivate)
     }
+  }
+}
+
+extension RealWorldSuites {
+  /// `image` drawn `width` pixels wide (a frame strip's frames).
+  static func scaled(_ image: CGImage, width: Int) -> CGImage? {
+    let height = Int((Double(image.height) * Double(width) / Double(image.width)).rounded())
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage()
   }
 }
