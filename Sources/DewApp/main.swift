@@ -20,12 +20,19 @@ final class DewApplication: DewEngineApplication {
   /// Give missed quit key-downs the same pipeline path before that happens.
   @MainActor var quitKeyDownFallback: ((NSEvent) -> Bool)?
 
+  /// Called around a key-down's dispatch: a menu key equivalent that opens the command bar focuses its field before the
+  /// next key is read (`KeyboardMonitor.keyDownDispatched`).
+  @MainActor var keyDownWillDispatch: ((NSEvent) -> Void)?
+  @MainActor var keyDownDispatched: ((NSEvent) -> Void)?
+
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
     if event.type == .keyDown, event.modifierFlags.contains(.command),
        event.charactersIgnoringModifiers?.lowercased() == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
+    if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
     super.sendEvent(event)
+    if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
     if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
   }
 }

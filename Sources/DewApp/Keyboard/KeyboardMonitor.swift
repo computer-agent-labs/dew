@@ -118,6 +118,11 @@ final class KeyboardMonitor {
       let box = EventBox(event)
       return MainActor.assumeIsolated { () -> EventBox in
         guard let self else { return box }
+        // Noted: `keyUpDispatched` runs after every key-up's dispatch, also one held here.
+        if self.holdsAfterHeldKey(box.event!) {
+          self.noteHandled(box.event!)
+          return EventBox(nil)
+        }
         return EventBox(self.keyUp(box.event!))
       }.event
     }) { monitors.append(monitor) }
@@ -135,6 +140,12 @@ final class KeyboardMonitor {
     observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.pipeline.handleFlagsChanged([], timestamp: ProcessInfo.processInfo.systemUptime) }
     })
+    CommandBarFieldRegistry.fieldTookKeyboard = { [weak self] session in self?.commandBarFieldTookKeyboard(session) }
+    CommandBarFieldRegistry.fieldDidEdit = { [weak self] session in self?.commandBarFieldDidEdit(session) }
+    CommandBarFieldRegistry.isCurrentSession = { [weak self] session in
+      guard let session, let modals = self?.pipeline.env.modals else { return true }
+      return modals.modal?.isLazySearch == true && modals.modalID == session
+    }
     keyboardLayoutChanged()
   }
 
@@ -189,6 +200,15 @@ final class KeyboardMonitor {
     droppedRedispatches += 1
     guard event.type == .keyDown else { return true }
     let snapshot = resolver.snapshot(for: NSApp.keyWindow ?? NSApp.mainWindow)
+    let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID, outerKey = handlingKey
+    handlingKey = event.timestamp
+    defer { pageAnswered(event.timestamp) }
+    defer { focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started) }
+    defer { handlingKey = outerKey }
+    if pageOpenerWasCancelled(event) {
+      noteSecondPass(event, consumed: true)
+      return true
+    }
     if snapshot.editableFocused, performMenuKeyEquivalent(event) { return true }
     let consumed: Bool
     if let done = secondPassDone.first(where: { $0.timestamp == event.timestamp }) {
@@ -232,11 +252,19 @@ final class KeyboardMonitor {
   }
 
   private func keyDown(_ event: NSEvent) -> NSEvent? {
+    if holdsForCommandBar(event) { return nil }
+    let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID
     observedKeyDowns += 1
     noteHandled(event)
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
-    switch pipeline.handleKeyDown(KeyEvent(event), snapshot: snapshot) {
+    let outerKey = handlingKey
+    handlingKey = event.timestamp
+    let dispatch = pipeline.handleKeyDown(KeyEvent(event), snapshot: snapshot)
+    handlingKey = outerKey
+    focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started)
+    switch dispatch {
     case .passThrough:
+      awaitPageIfOpensCommandBar(event, snapshot: snapshot)
       return event
     case .consume:
       return nil
@@ -246,6 +274,261 @@ final class KeyboardMonitor {
     case .replace(let replacement):
       return replacement.nsEvent(type: .keyDown, windowNumber: event.windowNumber) ?? event
     }
+  }
+
+  // MARK: Opening the command bar by key
+
+  /// How the last opening of the command bar by a key went (E2E, perf), on the clock of `NSEvent.timestamp` (system
+  /// uptime).
+  struct CommandBarOpening {
+    let session: UUID
+    /// The key that opened it (its event timestamp), and when its handler started: the monitor (pre-dispatch), the
+    /// page handing it back (second pass) or the menu.
+    let keyTimestamp: TimeInterval
+    let handlerStarted: TimeInterval
+    /// The field took the keyboard (in its key window), and whether before that handler returned.
+    var focused: TimeInterval?
+    var focusedInHandler = false
+    /// The opening's work in that handler done: the command, the card's layout, the field's focus.
+    var handlerReturned: TimeInterval?
+    /// The first text typed into the field.
+    var firstEdit: TimeInterval?
+    /// The main run loop's first commit point (where Core Animation commits) once the card's field is in the window: a
+    /// proxy for the card being on its way to the screen, not its display.
+    var commitPoint: TimeInterval?
+    /// Keys that waited for the page to answer, or for the field.
+    var heldForPage = 0
+    var heldForField = 0
+  }
+
+  private(set) var lastCommandBarOpening: CommandBarOpening?
+  /// A key that opens the command bar lays the bar out and focuses its field before the key's handler returns (false:
+  /// on the next layout pass, as before; E2E / perf comparison).
+  var focusesCommandBarInHandler = true
+  /// Lays out the command modal layer's hosting view now (`CommandSystem`).
+  var layOutCommandBar: (() -> Void)?
+  /// `ModalCenter.modalID` before each key-down being dispatched (`keyDownWillDispatch`) and when, innermost last.
+  private var dispatching: [(modalID: UUID, started: TimeInterval, outerKey: TimeInterval?)] = []
+
+  /// AppKit is dispatching a key-down (`DewApplication.sendEvent`): a menu key equivalent may open the command bar.
+  func keyDownWillDispatch(_ event: NSEvent) {
+    dispatching.append((pipeline.env.modals.modalID, ProcessInfo.processInfo.systemUptime, handlingKey))
+    handlingKey = event.timestamp
+  }
+
+  func keyDownDispatched(_ event: NSEvent) {
+    guard let before = dispatching.popLast() else { return }
+    handlingKey = before.outerKey
+    focusCommandBarIfPresented(since: before.modalID, by: event, handlerStarted: before.started)
+  }
+
+  /// A key just ran a command: if that presented the command bar, its card is laid out now and its field takes the
+  /// keyboard before the key's handler returns, so the next key read from the queue already goes to the field. Without
+  /// this, the bar was drawn on the next layout pass and the field focused itself after that: keys typed in between
+  /// were lost (⌘T and typing at once gave "ttp://…"). Presentations that aren't a key's (a click)
+  /// keep the field's own focusing.
+  private func focusCommandBarIfPresented(since modalID: UUID, by event: NSEvent, handlerStarted: TimeInterval) {
+    let modals = pipeline.env.modals
+    // Once per presentation: a key the monitors missed runs `keyDown` inside the window's dispatch.
+    guard modals.modal?.isLazySearch == true, modals.modalID != modalID, lastCommandBarOpening?.session != modals.modalID else { return }
+    let session = modals.modalID
+    lastCommandBarOpening = CommandBarOpening(session: session, keyTimestamp: event.timestamp, handlerStarted: handlerStarted)
+    noteCommitPoint(session)
+    if focusesCommandBarInHandler, focusedCommandBarID != session {
+      layOutCommandBar?()
+      if let field = CommandBarFieldRegistry.field, field.commandBarSession == session, let window = field.window,
+         showsCommandBar(in: window), window.isKeyWindow {
+        field.takeKeyboardFocus()
+      }
+      if focusedCommandBarID == session { lastCommandBarOpening?.focusedInHandler = true }
+    }
+    lastCommandBarOpening?.handlerReturned = ProcessInfo.processInfo.systemUptime
+  }
+
+  /// The first point where the main run loop commits Core Animation transactions (CA's own observer runs at order
+  /// 2,000,000 on the same activities) with the session's field in its window.
+  private func noteCommitPoint(_ session: UUID) {
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] observer, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.lastCommandBarOpening?.session == session, self.lastCommandBarOpening?.commitPoint == nil,
+              self.pipeline.env.modals.modal?.isLazySearch == true, self.pipeline.env.modals.modalID == session else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        guard let field = CommandBarFieldRegistry.field, field.commandBarSession == session, field.window != nil else { return }
+        self.lastCommandBarOpening?.commitPoint = ProcessInfo.processInfo.systemUptime
+        CFRunLoopObserverInvalidate(observer)
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  private func commandBarFieldDidEdit(_ session: UUID?) {
+    guard let session, lastCommandBarOpening?.session == session, lastCommandBarOpening?.firstEdit == nil else { return }
+    lastCommandBarOpening?.firstEdit = ProcessInfo.processInfo.systemUptime
+  }
+
+  // MARK: Keys typed while the command bar opens
+
+  /// A key handed to the page that opens the command bar if the page passes on it (⌘T in Modern, ⌘L: layer-behind
+  /// shortcuts, the page has them first), with the keys typed since, oldest first.
+  private var awaitingPage: (timestamp: TimeInterval, windowNumber: Int, held: [NSEvent])?
+  private let awaitingPageTimeout = DelayedAction()
+  /// Keys that opened no bar after all (Esc while the page still had them, or a newer opening), by event timestamp: when
+  /// the page passes on one, it runs nothing. The latest few.
+  private var cancelledPageOpeners: [TimeInterval] = []
+  /// Keys typed after the command bar was asked for but before its field had the keyboard, oldest first, with the
+  /// presentation (`ModalCenter.modalID`) they were typed for.
+  private var commandBarTypeAhead: (modalID: UUID, events: [NSEvent])?
+  /// The presentation whose field has taken the keyboard.
+  private var focusedCommandBarID: UUID?
+  /// Keys held for the command bar, handed to its field, and dropped with a bar that didn't open (E2E diagnostics).
+  private(set) var heldForCommandBar = 0
+  private(set) var releasedForCommandBar = 0
+  private(set) var droppedForCommandBar = 0
+
+  /// The safety net for the keys the opening can't take yet: on a page the bar opens only once the page has passed on
+  /// the key; and when its field couldn't take the keyboard with the key (`focusCommandBarIfPresented`) it focuses
+  /// itself on the next layout pass. Typing keys that come meanwhile are held, then handed to the field in order (to
+  /// the page as typed if it kept the shortcut). Esc while the page still has the key cancels the bar
+  /// ⌘ / ⌃ shortcuts (but ⌘V) go on as usual, and so do auto-repeats and releases of keys that weren't
+  /// held.
+  private func holdsForCommandBar(_ event: NSEvent) -> Bool {
+    // A bar showing that the awaited key didn't open (a click opened it, or a newer key): that key is out.
+    if let awaiting = awaitingPage, pipeline.env.modals.modal?.isLazySearch == true, lastCommandBarOpening?.keyTimestamp != awaiting.timestamp {
+      retireAwaitingPage()
+    }
+    if let awaiting = awaitingPage, awaiting.windowNumber == event.windowNumber, event.keyCode == KeyCode.escape, !event.isARepeat {
+      retireAwaitingPage()
+      return true
+    }
+    if event.isARepeat { return holdsAfterHeldKey(event) }
+    let flags = event.modifierFlags.intersection([.command, .control, .option])
+    let paste = flags == .command && event.charactersIgnoringModifiers?.lowercased() == "v"
+    guard event.keyCode != KeyCode.escape, paste || flags.isDisjoint(with: [.command, .control]) else { return false }
+    if awaitingPage?.windowNumber == event.windowNumber {
+      awaitingPage?.held.append(event)
+      heldForCommandBar += 1
+      return true
+    }
+    let modals = pipeline.env.modals
+    guard modals.modal?.isLazySearch == true, focusedCommandBarID != modals.modalID,
+          let window = event.window ?? NSApp.keyWindow, showsCommandBar(in: window) else { return false }
+    heldForCommandBar += 1
+    if lastCommandBarOpening?.session == modals.modalID { lastCommandBarOpening?.heldForField += 1 }
+    holdForCommandBar([event])
+    return true
+  }
+
+  /// A held key's repeats and its release wait behind it: the field or the page gets them in order.
+  private func holdsAfterHeldKey(_ event: NSEvent) -> Bool {
+    func isDown(in held: [NSEvent]) -> Bool { held.last { $0.keyCode == event.keyCode }?.type == .keyDown }
+    if let awaiting = awaitingPage, awaiting.windowNumber == event.windowNumber, isDown(in: awaiting.held) {
+      awaitingPage?.held.append(event)
+    } else if let typeAhead = commandBarTypeAhead, typeAhead.modalID == pipeline.env.modals.modalID, isDown(in: typeAhead.events) {
+      commandBarTypeAhead?.events.append(event)
+    } else {
+      return false
+    }
+    heldForCommandBar += 1
+    return true
+  }
+
+  /// `events` wait for the command bar's field: after the keys already waiting, or before them (typed earlier).
+  private func holdForCommandBar(_ events: [NSEvent], first: Bool = false) {
+    let modals = pipeline.env.modals
+    var waiting = commandBarTypeAhead?.modalID == modals.modalID ? commandBarTypeAhead?.events ?? [] : []
+    waiting.insert(contentsOf: events, at: first ? 0 : waiting.count)
+    commandBarTypeAhead = (modals.modalID, waiting)
+    // Already on screen, its own focus still queued: now.
+    if focusesCommandBarInHandler, let field = CommandBarFieldRegistry.field, field.commandBarSession == modals.modalID,
+       let window = field.window, showsCommandBar(in: window), window.isKeyWindow {
+      field.takeKeyboardFocus()
+    }
+  }
+
+  /// The command bar shows in a browser window (the active one), never in a mini-window (`Modal.canShowInMiniWindow`).
+  private func showsCommandBar(in window: NSWindow) -> Bool { resolver.isBrowserWindow?(window) ?? true }
+
+  /// A key-down is going to the page: if the page passing on it opens the command bar, keys typed until it answers wait.
+  private func awaitPageIfOpensCommandBar(_ event: NSEvent, snapshot: KeyboardFocusSnapshot) {
+    guard awaitingPage == nil, snapshot.isWebContent,
+          let command = pipeline.secondPassCommand(KeyEvent(event), snapshot: snapshot), CommandID.opensCommandBar.contains(command) else { return }
+    let timestamp = event.timestamp
+    awaitingPage = (timestamp, event.windowNumber, [])
+    // A page that keeps the key never says so: then the held keys go to it after a moment.
+    awaitingPageTimeout.schedule(after: 0.5) { [weak self] in self?.pageAnswered(timestamp) }
+  }
+
+  /// The key whose handling is running (pre-dispatch, a second pass, a menu key equivalent): a bar presented meanwhile
+  /// is that key's.
+  private var handlingKey: TimeInterval?
+
+  /// Lazy Search was presented (`CommandSystem`, from `CommandEnvironment.modalPresented`): unless the key still waiting
+  /// for the page's answer opened it, that key opens nothing now (a click or another key replaced it), before its late
+  /// answer can replace this bar.
+  func commandBarPresented() {
+    guard let awaiting = awaitingPage, handlingKey != awaiting.timestamp else { return }
+    retireAwaitingPage()
+  }
+
+  /// The awaited key opens no bar after all (Esc, or a newer opening replaced it): the keys typed for that bar go with it.
+  private func retireAwaitingPage() {
+    guard let awaiting = awaitingPage else { return }
+    awaitingPage = nil
+    awaitingPageTimeout.cancel()
+    cancelledPageOpeners.append(awaiting.timestamp)
+    if cancelledPageOpeners.count > 8 { cancelledPageOpeners.removeFirst(cancelledPageOpeners.count - 8) }
+    droppedForCommandBar += awaiting.held.count
+  }
+
+  /// The page passed on a key whose bar was cancelled meanwhile: nothing runs.
+  private func pageOpenerWasCancelled(_ event: NSEvent) -> Bool {
+    guard let index = cancelledPageOpeners.firstIndex(of: event.timestamp) else { return false }
+    cancelledPageOpeners.remove(at: index)
+    return true
+  }
+
+  /// The page passed on a key (its second pass ran) or kept it (timeout): keys held meanwhile go to the command bar if
+  /// that opened it, else on as typed.
+  private func pageAnswered(_ timestamp: TimeInterval) {
+    guard let awaiting = awaitingPage, awaiting.timestamp == timestamp else { return }
+    awaitingPage = nil
+    awaitingPageTimeout.cancel()
+    let modals = pipeline.env.modals
+    // The bar this key opened, not any other showing.
+    let opened = modals.modal?.isLazySearch == true && lastCommandBarOpening?.session == modals.modalID
+      && lastCommandBarOpening?.keyTimestamp == timestamp
+    guard opened else { return repost(awaiting.held) }
+    lastCommandBarOpening?.heldForPage = awaiting.held.count
+    if focusedCommandBarID != modals.modalID {
+      holdForCommandBar(awaiting.held, first: true)
+    } else {
+      releasedForCommandBar += awaiting.held.count
+      repost(awaiting.held)
+    }
+  }
+
+  /// The command bar's field took the keyboard: the held keys go to it, ahead of anything typed since (a held key left
+  /// for a bar that has closed since is dropped: it would reach the page as a shortcut).
+  private func commandBarFieldTookKeyboard(_ session: UUID?) {
+    let modals = pipeline.env.modals
+    let held = commandBarTypeAhead
+    commandBarTypeAhead = nil
+    guard modals.modal?.isLazySearch == true, session == nil || session == modals.modalID else { return }
+    focusedCommandBarID = modals.modalID
+    if lastCommandBarOpening?.session == modals.modalID, lastCommandBarOpening?.focused == nil {
+      lastCommandBarOpening?.focused = ProcessInfo.processInfo.systemUptime
+    }
+    guard let held, held.modalID == modals.modalID else { return }
+    releasedForCommandBar += held.events.count
+    repost(held.events)
+  }
+
+  /// Back to the front of the event queue, in order: they come through the monitors again, now as typed.
+  private func repost(_ events: [NSEvent]) {
+    for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
   }
 
   private func keyUp(_ event: NSEvent) -> NSEvent? {
@@ -276,6 +559,16 @@ final class KeyboardMonitor {
       return keyDown(event) == nil
     }
     guard !isPreDispatch, event.type == .keyDown else { return false }
+    let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID, outerKey = handlingKey
+    handlingKey = event.timestamp
+    // In this order: the bar it opened takes the keyboard, then the keys held while the page decided go to it.
+    defer { pageAnswered(event.timestamp) }
+    defer { focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started) }
+    defer { handlingKey = outerKey }
+    if pageOpenerWasCancelled(event) {
+      noteSecondPass(event, consumed: true)
+      return true
+    }
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
     // Chromium hands a key the page didn't handle to the menus by re-dispatching it through the Chromium window the
     // event arrived in (`UnhandledKeyboardEventHandler` → `NativeWidgetMacNSWindowHost::RedispatchKeyEvent`). A page

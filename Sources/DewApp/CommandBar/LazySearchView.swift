@@ -9,6 +9,8 @@ struct LazySearchView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
 
   let model: LazySearchModel
+  /// The presentation (`ModalCenter.modalID`) the bar shows for.
+  var sessionID: UUID?
   /// Off-screen warm-up layout (`CommandSystem.warmUpLazySearchViews`): the field neither registers as the command
   /// bar's nor takes focus.
   var isWarmUp = false
@@ -108,6 +110,7 @@ struct LazySearchView: View {
       HStack(spacing: 10) {
         NavigableTextField(
           isCommandBar: !isWarmUp,
+          commandBarSession: sessionID,
           placeholder: model.placeholder,
           text: Binding(get: { model.searchText }, set: { model.searchText = $0 }),
           fontSize: 18,

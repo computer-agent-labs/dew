@@ -490,6 +490,84 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.commandbar.keystroke_to_results", samples: ms, keepSamples: false)
         ctx.expect(ms.count >= 20, "command bar answered keystrokes", "\(ms.count)")
       }
+
+      // ⌘T with a letter queued right behind it (what a busy app sees), from the shown page: when the bar's field had the
+      // keyboard, when that letter was in it, when the run loop first reached a Core Animation commit point with the card
+      // laid out, all from the key's event time; then ⌘T alone (the empty card's commit point). ⌘T's handler laying the card out and focusing its field ("layout_now"),
+      // and the same build with that off, the field focusing itself on SwiftUI's next pass ("layout_later"; the safety
+      // net's holding and Modern's reserved ⌘T stay on in both).
+      s.test(real ? "command bar: ⌘T → field has the keyboard → first letter → commit point, with the real profile"
+                   : "command bar: ⌘T → field has the keyboard → first letter → commit point, 1,131 open pages", timeout: 300,
+             requires: shell.union([.commandDriver])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let c = E2EDrivers.commands!
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let current = d.e2eWorkspaces().first { $0.id == d.e2eCurrentWorkspaceID() }
+        let page = try ctx.unwrap(current?.primaryTabID ?? current?.tabs.first?.id, "the shown page")
+        let savedMode = system.env.settings.settings.shortcutMappingMode
+        defer {
+          system.env.setMappingMode(savedMode)
+          system.monitor.focusesCommandBarInHandler = true
+        }
+        func ms(_ from: TimeInterval, _ to: TimeInterval?) -> Double? { to.map { ($0 - from) * 1000 } }
+        for mapping in [ShortcutMappingMode.traditional, .modern] {
+          system.env.setMappingMode(mapping)
+          var samples: [String: [Double]] = [:]
+          var notDirect = 0, failed: [String] = []
+          // Alternating, so both see the same state of the app.
+          for round in 0..<16 {
+            let inHandler = round % 2 == 0
+            system.monitor.focusesCommandBarInHandler = inHandler
+            await d.e2eSelectTab(id: page)
+            _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
+            await ctx.sleep(0.4)
+            for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) + CommandTrackSuites.keyEvents("h", in: w) {
+              E2EInput.dispatch(event)
+            }
+            let mode = inHandler ? "layout_now" : "layout_later"
+            let done = await ctx.poll(timeout: 3, interval: 0.005) {
+              guard let o = system.monitor.lastCommandBarOpening, o.session == system.env.modals.modalID else { return false }
+              return o.focused != nil && o.firstEdit != nil && o.commitPoint != nil && c.e2eCommandBarText == "h"
+            }
+            if done, let o = system.monitor.lastCommandBarOpening {
+              for (name, value) in [("focus", ms(o.keyTimestamp, o.focused)), ("first_letter", ms(o.keyTimestamp, o.firstEdit)),
+                                    ("commit_point", ms(o.keyTimestamp, o.commitPoint)),
+                                    ("handler", ms(o.handlerStarted, o.handlerReturned))] {
+                if let value { samples["\(mode).\(name)", default: []].append(value) }
+              }
+              if inHandler, !o.focusedInHandler || o.heldForField > 0 { notDirect += 1 }
+            } else {
+              failed.append("\(mode) round \(round): bar has \"\(c.e2eCommandBarText)\"")
+            }
+            await E2EInput.press(.escape, in: w)
+            _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
+
+            // ⌘T alone: how soon the empty card reaches a commit point.
+            await d.e2eSelectTab(id: page)
+            _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
+            await ctx.sleep(0.4)
+            for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
+            let alone = await ctx.poll(timeout: 3, interval: 0.005) {
+              guard let o = system.monitor.lastCommandBarOpening, o.session == system.env.modals.modalID else { return false }
+              return o.focused != nil && o.commitPoint != nil
+            }
+            if alone, let o = system.monitor.lastCommandBarOpening {
+              for (name, value) in [("alone.focus", ms(o.keyTimestamp, o.focused)), ("alone.commit_point", ms(o.keyTimestamp, o.commitPoint))] {
+                if let value { samples["\(mode).\(name)", default: []].append(value) }
+              }
+            } else {
+              failed.append("\(mode) round \(round), ⌘T alone: no opening measured")
+            }
+            await E2EInput.press(.escape, in: w)
+            _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
+          }
+          for (name, values) in samples.sorted(by: { $0.key < $1.key }) {
+            ctx.metric("rw.commandbar.cmd_t.\(mapping).\(name)", samples: values)
+          }
+          ctx.expect(failed.isEmpty, "\(mapping): every ⌘T opening measured, the letter in the bar", failed.joined(separator: " | "))
+          ctx.expectEqual(notDirect, 0, "\(mapping): ⌘T's handler focused the field, nothing waited for it")
+        }
+      }
     }
   }
 

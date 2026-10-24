@@ -253,4 +253,10 @@ public extension CommandID {
   static let closePopup: CommandID = "closePopup"
   static let sendPopupToSideView: CommandID = "sendPopupToSideView"
   static let sendPopupToMiniWindow: CommandID = "sendPopupToMiniWindow"
+
+  /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.
+  static let opensCommandBar: Set<CommandID> = [
+    .newPage, .newPageInSide, .lazySearch, .lazySearchInSide, .lazySearchHistory, .lazySearchCommands,
+    .editMainPageLink, .editSidePageLink, .editActivePageLink, .goToQuick, .createPrivateWorkspace,
+  ]
 }

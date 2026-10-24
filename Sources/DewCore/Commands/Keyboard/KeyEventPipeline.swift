@@ -192,9 +192,22 @@ public final class KeyEventPipeline {
   }
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
+    guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
+    env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters)
+    env.classicShortcutNudgeIfNeeded(for: match.shortcut)
+    return consumed(event)
+  }
+
+  /// The command the "page didn't handle it" second pass would run for `event` (a ⌘ or layer-behind shortcut), if any:
+  /// what a key handed to the page becomes when the page passes on it.
+  public func secondPassCommand(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> CommandID? {
+    secondPassMatch(event, snapshot: snapshot)?.id
+  }
+
+  private func secondPassMatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> (id: CommandID, shortcut: Shortcut)? {
     // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
     // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
-    if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return .passThrough }
+    if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return nil }
     let flags = event.relevantModifiers
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
@@ -212,12 +225,10 @@ public final class KeyEventPipeline {
         // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode.
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
         guard shortcutFlags == flags, character == shortcut.key.character else { continue }
-        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
-        env.classicShortcutNudgeIfNeeded(for: shortcut)
-        return consumed(event)
+        return (pair.id, shortcut)
       }
     }
-    return .passThrough
+    return nil
   }
 
   // MARK: - Main dispatch (step 14)

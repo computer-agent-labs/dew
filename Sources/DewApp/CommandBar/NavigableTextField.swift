@@ -5,7 +5,14 @@ import SwiftUI
 /// Tracks the Lazy Search text field so the keyboard pipeline can recognise its field editor.
 @MainActor
 enum CommandBarFieldRegistry {
-  static weak var field: NSTextField?
+  static weak var field: NavigableNSTextField?
+  /// The field of the presentation (`ModalCenter.modalID`) took the keyboard (`KeyboardMonitor` hands it the keys typed
+  /// while the bar was opening).
+  static var fieldTookKeyboard: ((_ session: UUID?) -> Void)?
+  /// The presentation is still the one showing (a field kept for a dismissed or replaced bar never takes the keyboard).
+  static var isCurrentSession: (_ session: UUID?) -> Bool = { _ in true }
+  /// The text was first edited in the field of the presentation (`KeyboardMonitor`'s opening timings).
+  static var fieldDidEdit: ((_ session: UUID?) -> Void)?
 
   /// Whether `responder` is the field editor currently editing the Lazy Search field.
   static func isCommandBarFieldEditor(_ responder: NSResponder) -> Bool {
@@ -30,6 +37,8 @@ struct NavigableTextField: NSViewRepresentable {
   }
 
   var isCommandBar = false
+  /// The command bar's presentation (`ModalCenter.modalID`) the field belongs to.
+  var commandBarSession: UUID?
   var placeholder: String
   @Binding var text: String
   var fontSize: CGFloat = 20
@@ -63,6 +72,7 @@ struct NavigableTextField: NSViewRepresentable {
     field.stringValue = text
     field.placeholderString = placeholder
     field.autoFocus = autoFocus
+    field.commandBarSession = isCommandBar ? commandBarSession : nil
     field.insertionColor = insertionColor.map { NSColor($0) }
     context.coordinator.field = field
     if isCommandBar { CommandBarFieldRegistry.field = field }
@@ -87,7 +97,7 @@ struct NavigableTextField: NSViewRepresentable {
     }
     coordinator.updateSuggestionsIfNeeded(options.autoCompleteSuggestions, allowComplete: options.allowComplete)
 
-    if modelChanged, field.stringValue != text && coordinator.lastEditedText != text,
+    if modelChanged, !coordinator.isComposing, field.stringValue != text && coordinator.lastEditedText != text,
        field.stringValue != coordinator.currentSuggestion || coordinator.currentPrefix != text {
       field.stringValue = text
       coordinator.lastEditedText = text
@@ -128,9 +138,11 @@ struct NavigableTextField: NSViewRepresentable {
     }
 
     private var editor: NSTextView? { field?.currentEditor() as? NSTextView }
+    /// An input method is composing (marked text): writing the text or the selection now would end the composition.
+    var isComposing: Bool { editor?.hasMarkedText() ?? false }
 
     func updateSuggestionsIfNeeded(_ suggestions: [String], allowComplete newAllow: Bool) {
-      guard let field else { return }
+      guard let field, !isComposing else { return }
       if newAllow != allowComplete, let suggestion = currentSuggestion {
         allowComplete = newAllow
         if newAllow {
@@ -153,7 +165,7 @@ struct NavigableTextField: NSViewRepresentable {
     }
 
     func resetAndUpdateText(clearAutocomplete: Bool) {
-      guard !freezeAutoComplete, let field else { return }
+      guard !freezeAutoComplete, let field, !isComposing else { return }
       if !currentPrefix.isEmpty && clearAutocomplete {
         var index = editor?.selectedRange().location
         if index == 0 { index = nil }
@@ -167,7 +179,10 @@ struct NavigableTextField: NSViewRepresentable {
       textUpdated()
     }
 
-    func controlTextDidChange(_ obj: Notification) { textUpdated() }
+    func controlTextDidChange(_ obj: Notification) {
+      textUpdated()
+      if let field, CommandBarFieldRegistry.field === field { CommandBarFieldRegistry.fieldDidEdit?(field.commandBarSession) }
+    }
 
     func textUpdated() {
       guard let field else { return }
@@ -177,6 +192,8 @@ struct NavigableTextField: NSViewRepresentable {
         lastActionIsInsert = field.stringValue.count > lastEditedText.count || currentSuggestion != nil
         lastEditedText = field.stringValue
       }
+      // Completion waits for the composed text.
+      guard !isComposing else { return }
       let value = field.stringValue
       guard value.hasPrefix(currentPrefix) else {
         updatePrefix(value)
@@ -273,18 +290,64 @@ struct NavigableTextField: NSViewRepresentable {
 final class NavigableNSTextField: NSTextField {
   var autoFocus = true
   var insertionColor: NSColor?
+  /// Set on the command bar's field: its presentation (`ModalCenter.modalID`).
+  var commandBarSession: UUID?
   private var didAutoFocus = false
+  private(set) var tookKeyboard = false
+  private var keyWindowObserver: NSObjectProtocol?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if window == nil { stopWaitingForKeyWindow() }
     guard autoFocus, !didAutoFocus, let window else { return }
     didAutoFocus = true
+    // Usually a no-op for the command bar: the key that opened it focused the field already (`KeyboardMonitor`).
     DispatchQueue.main.async { [weak self] in
       guard let self, self.window === window else { return }
-      window.makeFirstResponder(self)
-      self.currentEditor()?.selectAll(nil)
-      self.applyInsertionColor()
+      self.takeKeyboardFocus()
     }
+  }
+
+  /// Focuses the field with its text selected (typing replaces a prefilled address), once: on appear, or sooner when the
+  /// key that opened the command bar lays it out (`KeyboardMonitor`). Selecting again later would select what was typed.
+  /// The command bar's field only while its presentation is the one showing. True once the field has the keyboard.
+  @discardableResult
+  func takeKeyboardFocus() -> Bool {
+    guard !tookKeyboard else { return true }
+    guard let window else { return false }
+    let registered = CommandBarFieldRegistry.field === self
+    // A command bar's field left from a bar that was dismissed or replaced meanwhile.
+    if commandBarSession != nil, !registered || !CommandBarFieldRegistry.isCurrentSession(commandBarSession) { return false }
+    guard window.makeFirstResponder(self), let editor = currentEditor(), window.firstResponder === editor else { return false }
+    tookKeyboard = true
+    editor.selectAll(nil)
+    applyInsertionColor()
+    if registered { announceKeyboard(in: window) }
+    return true
+  }
+
+  /// The command bar's field has the keyboard once its window is key too: keys held for the bar would reach another
+  /// window before that.
+  private func announceKeyboard(in window: NSWindow) {
+    if window.isKeyWindow {
+      CommandBarFieldRegistry.fieldTookKeyboard?(commandBarSession)
+      return
+    }
+    guard keyWindowObserver == nil else { return }
+    keyWindowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.stopWaitingForKeyWindow()
+        guard self.window === window, let editor = self.currentEditor(), window.firstResponder === editor,
+              CommandBarFieldRegistry.field === self, CommandBarFieldRegistry.isCurrentSession(self.commandBarSession) else { return }
+        CommandBarFieldRegistry.fieldTookKeyboard?(self.commandBarSession)
+      }
+    }
+  }
+
+  private func stopWaitingForKeyWindow() {
+    if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
+    keyWindowObserver = nil
   }
 
   override func becomeFirstResponder() -> Bool {

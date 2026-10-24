@@ -171,14 +171,53 @@ final class KeyEventPipelineTests: XCTestCase {
   // MARK: Layer-behind (pre vs post dispatch)
 
   func testLayerBehindShortcutWaitsForThePage() {
-    // ⌘T with the page focused: pre-dispatch passes it to the page…
-    let cmdT = down("t", .command)
-    XCTAssertEqual(pipeline.handleKeyDown(cmdT, snapshot: page), .passThrough)
-    XCTAssertFalse(context.log.contains("newPage(side:false)"))
+    // ⌘L with the page focused: pre-dispatch passes it to the page…
+    let cmdL = down("l", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(cmdL, snapshot: page), .passThrough)
+    XCTAssertNil(env.modals.modal)
     // …the page didn't consume it → the engine's post-dispatch path runs it.
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdT, snapshot: page))
-    XCTAssertTrue(context.log.contains("newPage(side:false)"))
-    XCTAssertEqual(pipeline.handleKeyUp(up("t", .command), snapshot: page), .consume)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdL, snapshot: page))
+    XCTAssertEqual(env.lastExecutedCommandID, .editActivePageLink)
+    XCTAssertEqual(env.modals.modal?.isLazySearch, true)
+    XCTAssertEqual(pipeline.handleKeyUp(up("l", .command), snapshot: page), .consume)
+  }
+
+  /// Modern's ⌘T runs before the page, also while it's typed in, as in Traditional (Chrome's reserved new tab;
+  /// 2026-10-24: typing an address right after it must not wait for the page). ⇧⌘N still waits for the page in Modern.
+  func testModernNewPageRunsBeforeThePageAlsoWhileTyping() {
+    let workspace = context.currentWorkspaceID
+    for snapshot in [page, typingInPage] {
+      // Back on a page (⌘T on the New Page it made would only show it again).
+      context.primaryTabID = context.tabs.first { $0.workspaceID == workspace && !$0.isFreshNewPage }?.id
+      let before = context.log.filter { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }.count
+      XCTAssertEqual(press("t", .command, snapshot).down, .consume, "typing: \(snapshot.editableFocused)")
+      XCTAssertEqual(context.log.filter { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }.count, before + 1)
+      XCTAssertEqual(env.modals.modal?.isLazySearch, true)
+      env.modals.dismiss()
+    }
+    XCTAssertEqual(pipeline.handleKeyDown(down("n", [.shift, .command]), snapshot: page), .passThrough)
+  }
+
+  /// What a key handed to the page becomes if the page passes on it, without running it: the keyboard monitor holds the
+  /// keys typed after ⌘L until then (they're meant for the command bar).
+  func testSecondPassCommandNamesTheCommandWithoutRunningIt() {
+    let cmdL = down("l", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(cmdL, snapshot: page), .passThrough)
+    XCTAssertEqual(pipeline.secondPassCommand(cmdL, snapshot: page), .editActivePageLink)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertNil(pipeline.secondPassCommand(down("h"), snapshot: page), "single keys never run post-dispatch")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdL, snapshot: page))
+    XCTAssertTrue(CommandID.opensCommandBar.contains(env.lastExecutedCommandID ?? "none"))
+    XCTAssertEqual(env.modals.modal?.isLazySearch, true)
+  }
+
+  func testCommandsListedAsOpeningTheCommandBarOpenIt() {
+    for id in CommandID.opensCommandBar.sorted(by: { $0.rawValue < $1.rawValue }) {
+      env.modals.dismiss()
+      context.secondaryTabID = context.tabs[1].id  // "Search in current side page" needs one (a new workspace has none)
+      env.run(id)
+      XCTAssertEqual(env.modals.modal?.isLazySearch, true, "\(id)")
+    }
   }
 
   /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too; ⇧⌘N in both mappings: after the page in

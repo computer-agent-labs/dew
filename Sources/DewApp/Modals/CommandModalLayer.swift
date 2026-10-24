@@ -68,6 +68,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.safeAreaRegions = []
     let modals = system.env.modals
     view.receivesEvents = { [weak modals] in modals.map { CommandModalLayer.showsContent($0) } ?? false }
+    system.modalHostingView = view
     return view
   }
 
@@ -159,7 +160,7 @@ struct CommandModalContent: View {
   var body: some View {
     switch modal {
     case .lazySearch(let request):
-      LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request))
+      LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,

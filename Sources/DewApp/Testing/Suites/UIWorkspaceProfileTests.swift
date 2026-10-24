@@ -237,18 +237,11 @@ extension UISuites {
       // A page typed in the command bar in a workspace on Personal: in the profile's workspace, shown there.
       app.actions.goToWorkspace(hereWS)
       try await ctx.env.ensureForeground(w)
-      await E2EInput.press("t", modifiers: .command, in: w)
-      try await ctx.waitUntil("⌘T opens the command bar, its field takes typing", timeout: 3) {
-        commands.e2eIsCommandBarOpen && NSApp.keyWindow?.firstResponder is NSTextView
-      }
       let typed = try onSite("/nav/c.html", ["via": "typed-\(tag)"])
+      // Typed right after ⌘T: keys that come while the bar opens wait for its field (the first one was lost: "ttp://…").
+      await E2EInput.press("t", modifiers: .command, in: w)
       await E2EInput.type(typed.absoluteString, in: w)
-      // Typed as the bar appeared, the first key can be lost ("ttp://…"): once more, over it.
-      if (try? await ctx.waitUntil("the address typed", timeout: 2) { commands.e2eCommandBarText == typed.absoluteString }) == nil {
-        ctx.log("retyped the address (the bar had \(commands.e2eCommandBarText.count) of \(typed.absoluteString.count) characters)")
-        await E2EInput.press("a", modifiers: .command, in: w)
-        await E2EInput.type(typed.absoluteString, in: w)
-      }
+      try await ctx.waitUntil("the command bar has the whole address", timeout: 3) { commands.e2eCommandBarText == typed.absoluteString }
       // Return once the top result is the typed address (on a real profile, a large history updates the results later).
       do {
         try await ctx.waitUntil("the typed address is the top result", timeout: 5) {

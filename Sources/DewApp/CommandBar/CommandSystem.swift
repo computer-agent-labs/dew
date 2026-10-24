@@ -23,6 +23,8 @@ final class CommandSystem {
   /// Site preferences (Preferences › Websites › Settings, website settings list, page settings popover). Set by the app:
   /// `SitePreferencesHost(store: LibrarySitePreferenceStore(library:onChange:), engine: engine)`.
   var sitePreferences: SitePreferencesHost?
+  /// The command modal layer's own hosting view (`CommandModalLayerHost`), laid out at once when a key opens the bar.
+  weak var modalHostingView: NSView?
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
@@ -64,7 +66,10 @@ final class CommandSystem {
       guard let self, case .lazySearch(let request) = modal else { return }
       self.lazySearchViewsWarm = true
       _ = self.lazySearchModel(modalID: modalID, request: request)
+      self.monitor.commandBarPresented()
     }
+    // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
+    monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
   }
 
   /// Install the NSEvent monitors. Browser windows (`MainWindow`) get every command; other windows only ⌘W/PiP.

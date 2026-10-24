@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ObjectiveC
 import DewCore
 
@@ -252,6 +253,213 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("page done", timeout: 3) { ctx.tab(d, tabID) == nil }
       }
     }
+
+    // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
+    // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
+    // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.
+    s.test("command bar: typed right after ⌘T, from a page or a new page, every letter lands (Modern and Traditional)", timeout: 150,
+           requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let savedMode = system.env.settings.settings.shortcutMappingMode
+      defer { system.env.setMappingMode(savedMode) }
+      await c.e2eSeedHistory(count: 300)
+      let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+
+      // Where each typed key landed: the bar's field (and what it held then) or something else.
+      var landed: [String] = []
+      let logger = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty, let typed = event.characters else { return event }
+        let responder = w.firstResponder
+        let inBar = responder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        let editor = responder as? NSTextView
+        landed.append("\(typed)→\(inBar ? "bar[\(editor?.string ?? "")|\(editor.map { NSStringFromRange($0.selectedRange()) } ?? "-")]" : responder.map { NSStringFromClass(type(of: $0)) } ?? "nil")")
+        return event
+      }
+      ctx.onCleanup { if let logger { NSEvent.removeMonitor(logger) } }
+
+      var dropped: [String] = [], notDirect: [String] = []
+      let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
+      for round in 0..<16 {
+        // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
+        // release (E2EInput.press settles ~50 ms), 40 ms after that, or every key already queued when ⌘T is handled.
+        let mapping: ShortcutMappingMode = round < 8 ? .modern : .traditional
+        if system.env.settings.settings.shortcutMappingMode != mapping { system.env.setMappingMode(mapping) }
+        let fromPage = round % 2 == 0
+        if fromPage {
+          await d.e2eSelectTab(id: pageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          await ctx.sleep(0.3)
+        }
+        let delay: Double? = [0, 0.04, nil, nil][round / 2 % 4]
+        let typed = "https://e2e-\(round).test/first-letter"
+        landed = []
+        if let delay {
+          await E2EInput.press("t", modifiers: .command, in: w)
+          await ctx.sleep(delay)
+          await E2EInput.type(typed, in: w)
+        } else {
+          for event in Self.keyEvents("t", modifiers: .command, in: w) + typed.flatMap({ Self.keyEvents($0, in: w) }) {
+            E2EInput.dispatch(event)
+          }
+        }
+        let mode = delay.map { "\(Int($0 * 1000)) ms after the release" } ?? "queued"
+        let complete = await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }
+        if !complete {
+          ctx.log("round \(round) (\(mapping), \(fromPage ? "page" : "new page"), \(mode)): bar has \"\(c.e2eCommandBarText)\", modal \(system.env.modals.modal?.screenName ?? "none"); keys: \(landed.joined(separator: ", "))")
+          dropped.append("\(mapping) \(mode): \(c.e2eCommandBarText)")
+        }
+        // The key's own handler gave the field the keyboard: no key waited, for the page or the field.
+        if let opening = system.monitor.lastCommandBarOpening, opening.session == system.env.modals.modalID {
+          if !opening.focusedInHandler || opening.heldForField > 0 || opening.heldForPage > 0 {
+            notDirect.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): focused in handler \(opening.focusedInHandler), held for the page \(opening.heldForPage), for the field \(opening.heldForField)")
+          }
+        } else {
+          notDirect.append("\(mapping) \(mode): no opening recorded")
+        }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        await ctx.sleep(0.2)
+      }
+      ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
+      ctx.expect(notDirect.isEmpty, "⌘T's handler focused the field: typed keys went straight in", notDirect.joined(separator: " | "))
+      let held = system.monitor.heldForCommandBar - heldBefore, handed = system.monitor.releasedForCommandBar - handedBefore
+      ctx.expectEqual(held, 0, "no key typed after ⌘T had to wait")
+      ctx.expectEqual(handed, held, "every held key went to the bar's field")
+
+      for mapping in [ShortcutMappingMode.modern, .traditional] {
+        try await ctx.step("\(mapping), ⌘L, typing at once: the keys wait for the page, then replace the address, and it stays so") {
+          system.env.setMappingMode(mapping)
+          let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
+          await d.e2eSelectTab(id: pageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          await ctx.sleep(0.3)
+          for event in Self.keyEvents("l", modifiers: .command, in: w) + "abc".flatMap({ Self.keyEvents($0, in: w) }) {
+            E2EInput.dispatch(event)
+          }
+          try await ctx.waitUntil("the bar has what was typed", timeout: 3) { c.e2eCommandBarText == "abc" }
+          await ctx.sleep(0.4)
+          let editor = w.firstResponder as? NSTextView
+          ctx.expectEqual(c.e2eCommandBarText, "abc", "nothing reselected or rewrote it later")
+          // An inline completion (a real profile's history) may follow it, selected to the end.
+          ctx.expect(editor.map { $0.selectedRange().location == 3 && NSMaxRange($0.selectedRange()) == ($0.string as NSString).length } == true,
+                     "the caret after the typed text", editor.map { "\(NSStringFromRange($0.selectedRange())) of \(($0.string as NSString).length)" } ?? "no editor")
+          let opening = system.monitor.lastCommandBarOpening
+          ctx.expect(opening?.focusedInHandler == true && opening?.heldForField == 0, "the page's answer focused the field",
+                     "focused in handler \(opening?.focusedInHandler ?? false), held for the field \(opening?.heldForField ?? -1)")
+          ctx.expectEqual(system.monitor.releasedForCommandBar - handedBefore, system.monitor.heldForCommandBar - heldBefore,
+                          "the keys held while the page decided went to the field")
+          await E2EInput.press(.escape, in: w)
+          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        }
+
+        try await ctx.step("\(mapping), Esc while the page still has ⌘L: no bar, and the letters typed for it go too") {
+          await d.e2eSelectTab(id: pageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          let b = try ctx.unwrap(d.e2eBrowser(tabID: pageID), "page browser")
+          try await ctx.focusField("plain", in: b, window: w)
+          _ = try await ctx.js(b, "(document.getElementById('plain').value = '', true)")
+          for event in Self.keyEvents("l", modifiers: .command, in: w) + "ab".flatMap({ Self.keyEvents($0, in: w) })
+            + Self.keyEvents(.escape, in: w) {
+            E2EInput.dispatch(event)
+          }
+          await ctx.sleep(1)
+          ctx.expect(!c.e2eIsCommandBarOpen, "no command bar")
+          let value = try await ctx.js(b, "window.__fieldValue('plain')")
+          ctx.expectEqual(value.string, "", "the page's field got none of them")
+        }
+      }
+
+      try await ctx.step("⌘L kept by the page, then ⌘T at once: the letters typed after ⌘T go to its bar, the older ⌘L opens nothing") {
+        await d.e2eSelectTab(id: pageID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: pageID), "page browser")
+        _ = try await ctx.js(b, "(window.__keepCmdL = function (e) { if (e.metaKey && e.key === 'l') e.preventDefault(); }, document.addEventListener('keydown', window.__keepCmdL, true), true)")
+        try await ctx.focusField("plain", in: b, window: w)
+        _ = try await ctx.js(b, "(document.getElementById('plain').value = '', true)")
+        for event in Self.keyEvents("l", modifiers: .command, in: w) + Self.keyEvents("x", in: w)
+          + Self.keyEvents("t", modifiers: .command, in: w) + "abc".flatMap({ Self.keyEvents($0, in: w) }) {
+          E2EInput.dispatch(event)
+        }
+        try await ctx.waitUntil("⌘T's bar has what was typed after it", timeout: 3) { c.e2eCommandBarText == "abc" }
+        let opening = system.monitor.lastCommandBarOpening
+        ctx.expect(opening?.focusedInHandler == true && opening?.heldForField == 0, "⌘T's handler focused its field at once")
+        await ctx.sleep(0.8)
+        ctx.expectEqual(c.e2eCommandBarText, "abc", "nothing else reached it (the x typed for ⌘L's bar went with it)")
+        ctx.expect(system.env.modals.modalID == opening?.session, "the older ⌘L didn't open a bar over it")
+        _ = try await ctx.js(b, "(document.removeEventListener('keydown', window.__keepCmdL, true), true)")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+      }
+
+      try await ctx.step("a page that keeps ⌘L: the keys typed after it still reach the page, each press before its release") {
+        await d.e2eSelectTab(id: pageID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: pageID), "page browser")
+        _ = try await ctx.js(b, "(document.addEventListener('keydown', function (e) { if (e.metaKey && e.key === 'l') e.preventDefault(); }, true), true)")
+        _ = try await ctx.js(b, "(window.__order = [], ['keydown', 'keyup'].forEach(function (type) { document.getElementById('plain').addEventListener(type, function (e) { if (!e.metaKey && e.key.length === 1) window.__order.push((type === 'keydown' ? 'down ' : 'up ') + e.key); }, true); }), true)")
+        try await ctx.focusField("plain", in: b, window: w)
+        for event in Self.keyEvents("l", modifiers: .command, in: w) + "abc".flatMap({ Self.keyEvents($0, in: w) }) {
+          E2EInput.dispatch(event)
+        }
+        let value = try await ctx.waitForJS(b, "window.__fieldValue('plain').length >= 3 ? window.__fieldValue('plain') : null", timeout: 3)
+        ctx.expectEqual(value.string, "abc", "typed into the page's field, in order")
+        let order = try await ctx.waitForJS(b, "window.__order.length >= 6 ? window.__order.join(', ') : null", timeout: 2)
+        ctx.expectEqual(order.string, "down a, up a, down b, up b, down c, up c", "each key's press, then its release")
+        ctx.expect(!c.e2eIsCommandBarOpen, "no command bar")
+      }
+
+      // More windows (2026-10-23): the bar shows in the active window only, so ⌘T there lays out that window's bar.
+      try await ctx.step("a second window: ⌘T there, typing at once: its own bar's field has the keyboard at once") {
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let windows = try ctx.unwrap(app.services.windows, "windows")
+        let first = windows.active
+        try await ctx.env.ensureForeground(w)
+        await E2EInput.press("n", modifiers: [.command, .option], in: w)
+        try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+          windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
+        }
+        let second = try ctx.unwrap(windows.active, "second window's state")
+        let w2 = try ctx.unwrap(second.window, "second window")
+        ctx.onCleanup { if !second.isClosed { w2.close() } }
+        try await ctx.env.ensureForeground(w2)
+        // A new window on a new workspace opens with its bar: closed first, ⌘T would close it.
+        if c.e2eIsCommandBarOpen {
+          await E2EInput.press(.escape, in: w2)
+          try await ctx.waitUntil("Esc closes the new window's bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        }
+        await ctx.sleep(0.3)
+        for event in Self.keyEvents("t", modifiers: .command, in: w2) + "abc".flatMap({ Self.keyEvents($0, in: w2) }) {
+          E2EInput.dispatch(event)
+        }
+        try await ctx.waitUntil("the second window's bar has what was typed", timeout: 3) { c.e2eCommandBarText == "abc" }
+        let opening = system.monitor.lastCommandBarOpening
+        ctx.expect(opening?.focusedInHandler == true && opening?.heldForField == 0 && opening?.heldForPage == 0,
+                   "⌘T's handler focused the second window's field at once",
+                   "focused in handler \(opening?.focusedInHandler ?? false), held for the page \(opening?.heldForPage ?? -1), for the field \(opening?.heldForField ?? -1)")
+        ctx.expect(CommandBarFieldRegistry.field?.window === w2, "the bar is in the second window")
+        await E2EInput.press(.escape, in: w2)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        w2.close()
+        try await ctx.waitUntil("the second window closes", timeout: 4) { windows.open.count == 1 && second.isClosed }
+      }
+      await d.e2eCloseTab(id: pageID)
+    }
+  }
+
+  /// A key's press and release (with its modifiers' flagsChanged around it), to post in one go.
+  @MainActor static func keyEvents(_ character: Character, modifiers: NSEvent.ModifierFlags = [], in w: NSWindow) -> [NSEvent] {
+    E2EInput.Key.character(character).map { keyEvents($0, modifiers: modifiers, in: w) } ?? []
+  }
+
+  @MainActor static func keyEvents(_ key: E2EInput.Key, modifiers: NSEvent.ModifierFlags = [], in w: NSWindow) -> [NSEvent] {
+    let command = modifiers.contains(.command)
+    return [command ? E2EInput.flagsChanged(.command, keyCode: UInt16(kVK_Command), in: w) : nil,
+            E2EInput.keyEvent(.keyDown, key: key, modifiers: modifiers, in: w),
+            E2EInput.keyEvent(.keyUp, key: key, modifiers: modifiers, in: w),
+            command ? E2EInput.flagsChanged([], keyCode: UInt16(kVK_Command), in: w) : nil].compactMap { $0 }
   }
 }
 

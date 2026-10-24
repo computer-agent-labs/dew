@@ -69,6 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return commands.monitor.handleWindowKeyEvent(event) == nil
       }
       (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
+      (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands] event in commands?.monitor.keyDownWillDispatch(event) }
+      (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
       else if app.requiresSignIn, let window = controller.window {

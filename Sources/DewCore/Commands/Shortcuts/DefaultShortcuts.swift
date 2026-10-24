@@ -259,7 +259,7 @@ public enum DefaultShortcuts {
   public static let underlying = ShortcutMapping(underlyingPairs)
 
   /// Chrome's shortcuts (macOS) on the Dew commands that do the same job, with the order Chrome gives each against
-  /// the page. Traditional mode only (Modern keeps its own order for now). ⌘Q, also reserved, is the pipeline's own
+  /// the page. Traditional mode (Modern keeps its own order, but ⌘T: `modernReserved`). ⌘Q, also reserved, is the pipeline's own
   /// step. Dew's own shortcuts on Chrome's keys (⌘D, ⌘1–9, ⌘← / ⌘→…) aren't here: the "If shortcuts conflict…"
   /// preference orders them.
   public static let chrome: [ChromeShortcut] = [
@@ -310,12 +310,20 @@ public enum DefaultShortcuts {
     return ordered
   }
 
-  /// Modern: underlying + classic aliases available in Modern, as layer-behind shortcuts.
+  /// Modern's shortcuts that run before the page, as Chrome's reserved ones do: ⌘T only for now (the
+  /// one that must react fastest, typing an address right after it; Modern's other keys are reviewed one by one).
+  public static let modernReserved: [(shortcut: Shortcut, command: CommandID)] = [(Shortcut("t", .command), .newPage)]
+
+  /// Modern: underlying + classic aliases available in Modern, as layer-behind shortcuts (but `modernReserved`).
   public static let modern: ShortcutMapping = {
     var mapping = underlying
     for classic in DefaultShortcuts.classic where classic.availableInModernMapping {
       var shortcut = classic.shortcut
-      shortcut.layerBehind = true
+      if modernReserved.contains(where: { $0.command == classic.command && $0.shortcut == shortcut }) {
+        shortcut.reserved = true
+      } else {
+        shortcut.layerBehind = true
+      }
       mapping.append(shortcut, for: classic.command)
     }
     return mapping

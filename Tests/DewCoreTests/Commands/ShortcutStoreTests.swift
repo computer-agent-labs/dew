@@ -34,7 +34,8 @@ final class ShortcutStoreTests: XCTestCase {
     let (store, _) = makeStore()
     let newPage = store.shortcuts(for: .newPage)
     XCTAssertEqual(newPage, [Shortcut("t", .command)])
-    XCTAssertTrue(newPage[0].layerBehind)
+    XCTAssertTrue(newPage[0].reserved, "before the page, as in Traditional (2026-10-24)")
+    XCTAssertFalse(newPage[0].layerBehind)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
     XCTAssertNil(store.standardMapping[.nextPageInActive], "⌃⇥ is Traditional-only")
     // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
@@ -82,10 +83,14 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.miniWindowMapping[.doneActivePage]?.first?.reserved, true, "⌘W in a mini-window too")
   }
 
-  /// Modern keeps its order: the classic aliases it has are layer-behind, none is reserved, zoom runs before the page.
-  func testModernKeepsItsOrder() {
+  /// Modern keeps its order: the classic aliases it has are layer-behind, zoom runs before the page; ⌘T only is reserved
+  /// (2026-10-24).
+  func testModernKeepsItsOrderButNewPageIsReserved() {
     let (store, _) = makeStore()
-    XCTAssertFalse(store.appMapping.pairs.contains { $0.shortcut.reserved })
+    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage])
+    XCTAssertEqual(store.appMapping[.newPage]?.first { $0 == Shortcut("t", .command) }?.layerBehind, false)
+    XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true)
+    XCTAssertEqual(store.appMapping[.editActivePageLink]?.first { $0 == Shortcut("l", .command) }?.layerBehind, true)
     XCTAssertEqual(store.appMapping[.doneActivePage]?.first?.layerBehind, true)
     XCTAssertEqual(store.appMapping[.zoomIn]?.first?.layerBehind, false)
     XCTAssertNil(store.standardMapping[.previousPageInActive])
@@ -116,7 +121,7 @@ final class ShortcutStoreTests: XCTestCase {
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
     XCTAssertEqual(store.appMapping[.undoLastAction]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
-    XCTAssertFalse(store.appMapping.pairs.contains { $0.shortcut.reserved })
+    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage], "Modern's own: ⌘T only")
     XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.layerBehind, true, "Modern's ⌘N alias")
   }
 
