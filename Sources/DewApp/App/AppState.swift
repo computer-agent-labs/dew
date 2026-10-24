@@ -209,11 +209,10 @@ final class AppState {
   }
 
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
-  /// switching (e.g. "i" → Insert mode) must not be undone by a late "active tab changed".
+  /// switching (e.g. one opening an extension's popup) must not be undone by a late "active tab changed".
   func noteActiveTabChange() {
     guard focusedTab?.id != lastActiveTabID else { return }
     lastActiveTabID = focusedTab?.id
-    commandSystem?.env.activeTabDidChange()
     extensions?.activeTabDidChange()
   }
 

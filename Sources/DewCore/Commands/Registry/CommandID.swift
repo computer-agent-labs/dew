@@ -53,9 +53,6 @@ public extension CommandID {
   static let copyLinkSidePage: CommandID = "copyLinkSidePage"
   static let moveMainPage: CommandID = "moveMainPage"
   static let moveSidePage: CommandID = "moveSidePage"
-  static let enterInsertMode: CommandID = "enterInsertMode"
-  static let enterInsertModeInSideView: CommandID = "enterInsertModeInSideView"
-  static let exitInsertMode: CommandID = "exitInsertMode"
   static let togglePipInMainPage: CommandID = "togglePipInMainPage"
   static let togglePipInSidePage: CommandID = "togglePipInSidePage"
 

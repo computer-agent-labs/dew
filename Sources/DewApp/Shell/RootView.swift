@@ -45,12 +45,6 @@ struct RootView: View {
             .allowsHitTesting(app.modals.current != nil)
         }
         if !app.requiresSignIn, let commands = app.commandSystem {
-          if app.focus.inInsertMode, let hole = app.currentWorkspace?.liveState.focusedOn == .secondary ? geo.sideHole : geo.mainHole {
-            InsertModeToastView(primary: app.currentWorkspace?.liveState.focusedOn != .secondary) { commands.env.exitInsertMode() }
-              .padding(10)
-              .frame(width: hole.width, height: hole.height, alignment: .bottomTrailing)
-              .offset(x: hole.minX, y: hole.minY)
-          }
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
@@ -109,7 +103,7 @@ struct RootView: View {
       SidePaneCard(card: sideCard, band: geo.toolbarBand, content: sideContent, cornerRadius: geo.cornerRadius,
                    isOverlay: app.rightPanel.showHover)
     }
-    // Override key / Insert mode dim over each web area; like the modal layers, the fading dim
+    // Override key dim over each web area; like the modal layers, the fading dim
     // must not take clicks once the override key is released.
     if let env = app.commandSystem?.env {
       OverrideDimView(env: env, area: .main)

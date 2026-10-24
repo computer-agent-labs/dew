@@ -75,6 +75,6 @@ public extension CommandEnvironment {
     if case .other = snapshot.window { return false }
     snapshot.editableFocused = false
     return strictMappingState(snapshot) == .app
-      && shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) != .preferWebsite
+      && shortcutMode(includePanelOverride: true, snapshot: snapshot) != .preferWebsite
   }
 }

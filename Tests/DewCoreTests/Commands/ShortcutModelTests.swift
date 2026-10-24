@@ -91,7 +91,7 @@ final class ShortcutModeResolutionTests: XCTestCase {
   func testEditableFocusPrefersWebsiteAndOverrideInverts() {
     XCTAssertEqual(mode(.preferDew, editable: true), .preferWebsite)
     XCTAssertEqual(mode(.preferDew, override: true, editable: true), .preferDew)
-    // Insert mode ignores the text field check.
+    // Esc asks which shortcuts apply once the field is left.
     XCTAssertEqual(mode(.preferDew, ignoreTextField: true, editable: true), .preferDew)
   }
 

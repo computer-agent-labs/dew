@@ -103,11 +103,11 @@ public final class CommandEnvironment {
   }
 
   /// `global` commands run even when Dew shortcuts are blocked. Focus mode is global iff "Enter and Leave Focus
-  /// mode with the same shortcut" is on, the preference isn't Prefer Website and Insert mode is off.
+  /// mode with the same shortcut" is on and the preference isn't Prefer Website.
   public func isGlobal(_ id: CommandID) -> Bool {
     if id == .focusMode {
       let s = settings.settings
-      return s.mergeEnterAndExitFocusMode && s.shortcutPreference != .preferWebsite && !keyboard.inInsertMode
+      return s.mergeEnterAndExitFocusMode && s.shortcutPreference != .preferWebsite
     }
     return registry[id]?.global ?? false
   }
@@ -135,8 +135,8 @@ public final class CommandEnvironment {
   }
 
   /// Which mapping applies (strict), or `nil` (no Dew shortcuts; the key goes to
-  /// the responder).
-  public func strictMappingState(_ snapshot: KeyboardFocusSnapshot) -> ShortcutMappingState? {
+  /// the responder). `overPageTyping`: a page's field being typed in doesn't count (Chrome's reserved shortcuts).
+  public func strictMappingState(_ snapshot: KeyboardFocusSnapshot, overPageTyping: Bool = false) -> ShortcutMappingState? {
     let override = keyboard.overrideMode
     let appFieldFocused: Bool = {
       switch snapshot.responder {
@@ -145,7 +145,7 @@ public final class CommandEnvironment {
       }
     }()
     // Typing in a web view — a page or an extension popup: no Dew shortcuts.
-    let webViewFocused = (snapshot.isWebContent || snapshot.responder == .extensionPopup) && snapshot.editableFocused
+    let webViewFocused = ((snapshot.isWebContent && !overPageTyping) || snapshot.responder == .extensionPopup) && snapshot.editableFocused
     if case .miniWindow(let tabID) = snapshot.window {
       // A sign-in popup over the mini-window's page: its own commands, like the main window's.
       if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? .popup : nil }
@@ -168,7 +168,7 @@ public final class CommandEnvironment {
   }
 
   /// Old `Preference.getMode(overrideMode:focusMode:ignoreTextField:includePanelOverride:)`.
-  public func shortcutMode(ignoreTextField: Bool, includePanelOverride: Bool = false, snapshot: KeyboardFocusSnapshot? = nil) -> ShortcutMode {
+  public func shortcutMode(ignoreTextField: Bool = false, includePanelOverride: Bool = false, snapshot: KeyboardFocusSnapshot? = nil) -> ShortcutMode {
     let snapshot = snapshot ?? focusSnapshot
     let chrome = context.chrome
     return ShortcutModePreference.mode(ShortcutModeInputs(
@@ -184,44 +184,19 @@ public final class CommandEnvironment {
     ))
   }
 
-  public var currentShortcutMode: ShortcutMode { shortcutMode(ignoreTextField: keyboard.inInsertMode) }
+  public var currentShortcutMode: ShortcutMode { shortcutMode() }
 
   public var overrideFlag: ShortcutModifiers { settings.settings.overrideModifier.flag }
 
-  // MARK: Override & insert mode
+  // MARK: Override key
 
-  /// Override key held (or Insert mode): inverts the shortcut preference. The app mirrors it into its focus state
-  /// (sidebar peek after 0.08 s when Dew shortcuts become preferred, restored on release).
+  /// Override key held: inverts the shortcut preference. The app mirrors it into its focus state (sidebar peek after
+  /// 0.08 s when Dew shortcuts become preferred, restored on release).
   public func setOverrideMode(_ on: Bool) {
     guard keyboard.overrideMode != on else { return }
     keyboard.overrideMode = on
     context.overrideModeDidChange(on)
   }
-
-  public func enterInsertMode(area: FocusArea, tabID: UUID) {
-    guard !context.chrome.focusMode else { return }
-    guard context.setKeyboardFocus(area), context.focusedArea == area else { return }
-    keyboard.inInsertMode = true
-    keyboard.insertModeArea = area
-    // Blur the hidden focus sink so the page's own key handling works.
-    context.evaluatePageScript(tabID, script: PageFocusScripts.blurFocusSink, mainFrameOnly: false)
-    setOverrideMode(true)
-    context.insertModeDidChange(true, area: area)
-  }
-
-  /// Exit Insert mode (⌘⎋, tapping the dim overlay, or automatically on tab switch / new tab).
-  public func exitInsertMode(userInitiated: Bool = true) {
-    guard keyboard.inInsertMode else { return }
-    keyboard.inInsertMode = false
-    if let tabID = context.activeTabID {
-      context.evaluatePageScript(tabID, script: PageFocusScripts.unfocus, mainFrameOnly: PageFocusScripts.isGoogleDocs(host: context.focusedPageHost))
-    }
-    setOverrideMode(false)
-    context.insertModeDidChange(false, area: keyboard.insertModeArea)
-  }
-
-  /// The app calls this when the active tab changes (tab switch, new tab): Insert mode ends.
-  public func activeTabDidChange() { exitInsertMode(userInitiated: false) }
 
   // MARK: Focus mode
 
@@ -353,13 +328,6 @@ public enum PageFocusScripts {
       document.activeElement.blur()
     }
   })()
-  """
-
-  /// Insert mode: leave the focus sink so the page's own key handling works.
-  public static let blurFocusSink = """
-  if (document.activeElement.id === "dew-focus-handler") {
-    document.activeElement.blur()
-  }
   """
 
   public static func isGoogleDocs(host: String?) -> Bool {

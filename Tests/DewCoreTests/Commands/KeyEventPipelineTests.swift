@@ -181,7 +181,8 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyUp(up("t", .command), snapshot: page), .consume)
   }
 
-  /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too; ⇧⌘N, after the page, in both mappings.
+  /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too; ⇧⌘N in both mappings: after the page in
+  /// Modern, before it in Traditional (Chrome's reserved new incognito window).
   func testShiftWControlWAndShiftCommandNMakeAnIncognitoWorkspace() {
     // A random name and emoji (2026-10-12; the preview context's is fixed).
     let incognito: (String) -> Bool = { $0.hasPrefix("createWorkspace(") && $0.hasSuffix(",private:true,ephemeral:true)") }
@@ -192,15 +193,15 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(press("w", .control, page).down, .consume)
     XCTAssertEqual(context.log.filter(incognito).count, 2)
     env.modals.dismiss()
-    for mode in [ShortcutMappingMode.modern, .traditional] {
-      env.setMappingMode(mode)
-      let before = context.log.filter(incognito).count
-      let shiftCmdN = down("n", [.shift, .command])
-      XCTAssertEqual(pipeline.handleKeyDown(shiftCmdN, snapshot: page), .passThrough, "\(mode): the page has it first")
-      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(shiftCmdN, snapshot: page), "\(mode)")
-      XCTAssertEqual(context.log.filter(incognito).count, before + 1, "\(mode)")
-      env.modals.dismiss()
-    }
+    let shiftCmdN = down("n", [.shift, .command])
+    XCTAssertEqual(pipeline.handleKeyDown(shiftCmdN, snapshot: page), .passThrough, "Modern: the page has it first")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(shiftCmdN, snapshot: page))
+    XCTAssertEqual(context.log.filter(incognito).count, 3)
+    env.modals.dismiss()
+    env.setMappingMode(.traditional)
+    XCTAssertEqual(pipeline.handleKeyDown(down("n", [.shift, .command]), snapshot: page), .consume, "Traditional: before the page")
+    XCTAssertEqual(context.log.filter(incognito).count, 4)
+    env.modals.dismiss()
   }
 
   func testLayerBehindFiresImmediatelyWhenNativeChromeHasFocus() {
@@ -332,21 +333,18 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(context.selectedTabIDs.isEmpty)
   }
 
-  // MARK: Insert mode
+  // MARK: No Insert mode
 
-  func testInsertModeIsStickyUntilCommandEscape() {
-    XCTAssertEqual(pipeline.handleKeyDown(down("i"), snapshot: page), .consume)
-    XCTAssertTrue(env.keyboard.inInsertMode)
-    // Dew single keys are off (the page gets them), even without an editable focused.
-    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .passThrough)
-    XCTAssertEqual(closedTabs(), 0)
-    // Releasing modifiers doesn't end the override while in insert mode.
-    flags([])
-    XCTAssertTrue(env.keyboard.overrideMode)
-    // ⌘⎋ exits (and is not swallowed).
+  /// Insert mode is gone (2026-10-23): I / ⇧I go to the page, and ⌘⎋ only leaves Focus mode.
+  func testIAndCommandEscapeNoLongerToggleInsertMode() {
+    for flags: NSEvent.ModifierFlags in [[], .shift] {
+      XCTAssertEqual(pipeline.handleKeyDown(down("i", flags), snapshot: page), .passThrough)
+      XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("i", flags), snapshot: page))
+    }
+    XCTAssertFalse(env.keyboard.overrideMode)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}", flags: .command), snapshot: page), .passThrough)
-    XCTAssertFalse(env.keyboard.inInsertMode)
-    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .consume)
+    XCTAssertEqual(context.log, [], "nothing ran")
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .consume, "single keys still work")
   }
 
   func testCommandEscapeLeavesFocusMode() {
@@ -644,6 +642,175 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(content.title, "About Shortcuts…")
   }
 
+  // MARK: Traditional follows Chrome's order (2026-10-23)
+
+  private func controlPage(_ keyCode: UInt16, repeat isARepeat: Bool = false) -> KeyEvent {
+    event(.keyDown, keyCode: keyCode, characters: USKeyLayout.eventCharacters(forKeyCode: keyCode)!, flags: [.control, .function], repeat: isARepeat)
+  }
+
+  /// Chrome's reserved shortcuts run before the page, which never gets them, also while one of its fields is typed in.
+  func testTraditionalReservedShortcutsRunBeforeThePageAlsoWhileTyping() {
+    env.setMappingMode(.traditional)
+    let workspace = context.currentWorkspaceID
+    // Back to a page of the first workspace (⌘N / ⇧⌘N switch workspaces, ⌘W closes the page).
+    func reset() {
+      context.currentWorkspaceID = workspace
+      context.primaryTabID = context.tabs.first { $0.workspaceID == workspace && !$0.isFreshNewPage }?.id
+    }
+    let cases: [(key: Character, flags: NSEvent.ModifierFlags, ran: (String) -> Bool)] = [
+      // New Page, or back to the empty one the first ⌘T made (`newPageCommand` reuses it).
+      ("t", .command, { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }),
+      ("t", [.command, .shift], { $0 == "undo" }),
+      ("]", [.command, .shift], { $0 == "goToNextTab(primary:true)" }),
+      ("[", [.command, .shift], { $0 == "goToPreviousTab(primary:true)" }),
+      ("w", .command, { $0.hasPrefix("closeTab(") }),
+      ("n", .command, { $0.hasPrefix("createWorkspace(") && $0.contains("private:false") }),
+      ("n", [.command, .shift], { $0.hasPrefix("createWorkspace(") && $0.contains("private:true") }),
+    ]
+    for snapshot in [page, typingInPage] {
+      for c in cases {
+        reset()
+        let name = "\(Shortcut(c.key, ShortcutModifiers(rawValue: c.flags.rawValue)).glyphDescription), typing: \(snapshot.editableFocused)"
+        let before = context.log.filter(c.ran).count
+        XCTAssertEqual(press(c.key, c.flags, snapshot).down, .consume, name)
+        XCTAssertEqual(context.log.filter(c.ran).count, before + 1, name)
+        env.modals.dismiss()
+      }
+    }
+    reset()
+    let previous = context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: [.control, .shift]), snapshot: typingInPage), .consume, "⌃⇧Tab")
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume, "⌃Tab")
+    XCTAssertEqual(context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count, previous + 1)
+  }
+
+  /// Neither the "If shortcuts conflict…" preference, Focus mode nor the override key changes a reserved shortcut.
+  func testTraditionalReservedShortcutsIgnoreThePreferenceFocusModeAndOverrideKey() {
+    env.setMappingMode(.traditional)
+    env.settings.settings.shortcutPreference = .preferWebsite
+    context.chrome.focusMode = true
+    XCTAssertEqual(press("w", .command, page).down, .consume)
+    XCTAssertEqual(closedTabs(), 1)
+    context.primaryTabID = context.tabs[0].id
+    env.settings.settings.overrideModifier = .control
+    flags(.control)
+    XCTAssertTrue(env.keyboard.overrideMode)
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume)
+    XCTAssertTrue(context.log.contains("goToNextTab(primary:true)"))
+  }
+
+  /// Dew's own fields and modals keep their keys: no reserved shortcut over them.
+  func testTraditionalReservedShortcutsLeaveDewFieldsAndModalsAlone() {
+    env.setMappingMode(.traditional)
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    XCTAssertEqual(press("w", .command, field).down, .passThrough)
+    XCTAssertEqual(press("t", .command, KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))).down, .passThrough)
+    env.presentLazySearch()
+    XCTAssertEqual(press("w", .command, typingInPage).down, .passThrough, "a modal is up")
+    XCTAssertEqual(closedTabs(), 0)
+    XCTAssertFalse(context.log.contains("newPage(side:false)"))
+  }
+
+  /// Chrome's other next / previous page keys: ⌘⌥→ / ⌘⌥← and ⌃PgDn / ⌃PgUp, Traditional only.
+  func testChromesOtherNextAndPreviousPageKeys() {
+    let keys: [(event: () -> KeyEvent, next: Bool)] = [
+      ({ self.arrowDown(KeyCode.rightArrow, [.command, .option]) }, true), ({ self.arrowDown(KeyCode.leftArrow, [.command, .option]) }, false),
+      ({ self.controlPage(121) }, true), ({ self.controlPage(116) }, false),
+    ]
+    for key in keys {
+      XCTAssertEqual(pipeline.handleKeyDown(key.event(), snapshot: page), .passThrough, "Modern: not a shortcut")
+      XCTAssertFalse(pipeline.handleUnconsumedKeyDown(key.event(), snapshot: page))
+    }
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("goToNextTab") || $0.hasPrefix("goToPreviousTab") })
+    env.setMappingMode(.traditional)
+    for key in keys {
+      XCTAssertEqual(pipeline.handleKeyDown(key.event(), snapshot: typingInPage), .consume)
+      XCTAssertEqual(context.log.last, key.next ? "goToNextTab(primary:true)" : "goToPreviousTab(primary:true)")
+    }
+    // ⌃ as the override key: Page Up / Down events carry fn, like arrows.
+    env.settings.settings.overrideModifier = .control
+    for key in keys {
+      let logged = context.log.count
+      XCTAssertEqual(pipeline.handleKeyDown(key.event(), snapshot: typingInPage), .consume, "⌃ override")
+      XCTAssertGreaterThan(context.log.count, logged, "⌃ override")
+      XCTAssertEqual(context.log.last, key.next ? "goToNextTab(primary:true)" : "goToPreviousTab(primary:true)", "⌃ override")
+    }
+  }
+
+  /// A layout without a table (Dvorak): the key decides, not the character it types. ⌘ + the key typing "t" is ⌘K, and
+  /// ⌘ + the key typing "w" is ⌘, (Preferences once the page passes on it), not ⌘T or ⌘W.
+  func testTraditionalShortcutsGoByTheKeyNotTheCharacterItTypes() {
+    env.setMappingMode(.traditional)
+    let k = event(.keyDown, keyCode: USKeyLayout.keyCode(for: "k")!, characters: "t", flags: .command)
+    XCTAssertEqual(pipeline.handleKeyDown(k, snapshot: page), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .lazySearchCommands)
+    let comma = event(.keyDown, keyCode: USKeyLayout.keyCode(for: ",")!, characters: "w", flags: .command)
+    XCTAssertEqual(pipeline.handleKeyDown(comma, snapshot: page), .passThrough)
+    XCTAssertEqual(env.lastExecutedCommandID, .lazySearchCommands, "not ⌘W")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(comma, snapshot: page))
+    XCTAssertEqual(env.lastExecutedCommandID, .accountPreferences)
+  }
+
+  /// With a layout table, Chrome's page-first key counts as the table converts it (a custom table moving ⌘, to the key
+  /// typing "d"): it waits for the page instead of running ⌘D Done.
+  func testTraditionalPageFirstKeyUnderALayoutTableWaitsForThePage() {
+    env.setMappingMode(.traditional)
+    env.shortcuts.customLayoutTables = [KeyboardLayoutTable(layoutKeys: "always", map: [(from: ",", to: "x")])]
+    env.shortcuts.rebuild()
+    let x = event(.keyDown, keyCode: USKeyLayout.keyCode(for: "x")!, characters: "d", flags: .command)
+    XCTAssertEqual(pipeline.handleKeyDown(x, snapshot: page), .passThrough)
+    XCTAssertNotEqual(env.lastExecutedCommandID, .doneMainPage)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(x, snapshot: page))
+    XCTAssertEqual(env.lastExecutedCommandID, .accountPreferences)
+  }
+
+  /// A held ⌘T opens one page (Chrome drops the repeats); a held ⌃Tab keeps going.
+  func testHeldNewPageShortcutDoesNotRepeat() {
+    env.setMappingMode(.traditional)
+    XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: page), .consume)
+    env.modals.dismiss()
+    XCTAssertEqual(pipeline.handleKeyDown(down("t", .command, repeat: true), snapshot: page), .consume, "the repeat doesn't reach the page either")
+    XCTAssertEqual(context.log.filter { $0 == "newPage(side:false)" }.count, 1)
+    XCTAssertEqual(pipeline.handleKeyDown(controlPage(121), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyDown(controlPage(121, repeat: true), snapshot: page), .consume)
+    XCTAssertEqual(context.log.filter { $0 == "goToNextTab(primary:true)" }.count, 2)
+  }
+
+  /// Chrome's other shortcuts go to the page first, then to Dew if the page didn't handle them; Modern still zooms
+  /// before the page.
+  func testTraditionalPageFirstShortcutsWaitForThePage() {
+    let cmdEquals = down("=", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(cmdEquals, snapshot: page), .consume, "Modern: Dew first, as before")
+    env.setMappingMode(.traditional)
+    for (key, ran) in [("=", "zoom(zoomIn)"), ("-", "zoom(zoomOut)"), ("0", "zoom(reset)")] as [(Character, String)] {
+      let before = context.log.filter { $0 == ran }.count
+      let event = down(key, .command)
+      XCTAssertEqual(pipeline.handleKeyDown(event, snapshot: page), .passThrough, "⌘\(key): the page has it first")
+      XCTAssertEqual(context.log.filter { $0 == ran }.count, before)
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(event, snapshot: page), "⌘\(key): the page left it")
+      XCTAssertEqual(context.log.filter { $0 == ran }.count, before + 1)
+    }
+    let cmdY = down("y", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(cmdY, snapshot: page), .passThrough)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdY, snapshot: page))
+    XCTAssertNotNil(env.modals.modal, "⌘Y opened the history")
+    env.modals.dismiss()
+    let cmdL = down("l", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(cmdL, snapshot: typingInPage), .passThrough)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdL, snapshot: typingInPage))
+    XCTAssertNotNil(env.modals.modal, "⌘L: edit the page's link")
+  }
+
+  /// ⌘W in a mini-window's page is reserved too: it marks that page done while one of its fields is typed in.
+  func testTraditionalCommandWInAMiniWindowPageWhileTyping() {
+    env.setMappingMode(.traditional)
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary), editableFocused: true)
+    XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: snapshot), .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, ["closeTab(\(mini))"])
+  }
+
   // MARK: Windows, popups, mini-windows
 
   func testCommandWClosesNonMainWindows() {
@@ -857,12 +1024,10 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(ran)
   }
 
-  func testOverrideAndInsertModeAreMirroredToTheApp() {
+  func testOverrideModeIsMirroredToTheApp() {
     flags(.function)
     flags([])
     XCTAssertEqual(context.log.filter { $0.hasPrefix("overrideMode") }, ["overrideMode(true)", "overrideMode(false)"])
-    _ = pipeline.handleKeyDown(down("i"), snapshot: page)
-    XCTAssertTrue(context.log.contains("insertMode(true,primary)"))
   }
 
   func testUITrackModalsBlockShortcutsAndPopupMappingApplies() {

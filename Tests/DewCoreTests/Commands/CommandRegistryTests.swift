@@ -77,7 +77,7 @@ final class CommandRegistryTests: XCTestCase {
 
   func testRowShortcutsComeFromMappingOrFixedShortcut() {
     XCTAssertEqual(env.rowShortcutStrings(.doneMainPage, row: env.row(.doneMainPage)!), ["d"])
-    XCTAssertEqual(env.rowShortcutStrings(.exitInsertMode, row: env.row(.exitInsertMode)!), ["command", "escape"])
+    XCTAssertEqual(env.rowShortcutStrings(.toggleFocus, row: env.row(.toggleFocus)!), ["command", ";"])
     XCTAssertEqual(env.rowShortcutStrings(.renameMainPage, row: env.row(.renameMainPage)!), [])
   }
 
@@ -182,7 +182,8 @@ final class CommandRegistryTests: XCTestCase {
     env.settings.settings.shortcutPreference = .preferWebsite
     XCTAssertFalse(env.isGlobal(.focusMode))
     env.settings.settings.shortcutPreference = .preferDew
-    env.keyboard.inInsertMode = true
+    XCTAssertTrue(env.isGlobal(.focusMode))
+    env.settings.settings.mergeEnterAndExitFocusMode = false
     XCTAssertFalse(env.isGlobal(.focusMode))
     XCTAssertTrue(env.isGlobal(.toggleLeftPanel))
     XCTAssertFalse(env.isGlobal(.doneMainPage))
@@ -200,23 +201,12 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.chrome.leftPanelShowing)
   }
 
-  func testInsertModeEnterExit() {
-    let tab = context.primaryTabID!
-    env.run(.enterInsertMode, keyboardShortcut: true)
-    XCTAssertTrue(env.keyboard.inInsertMode)
-    XCTAssertTrue(env.keyboard.overrideMode, "insert mode inverts the preference")
-    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.blurFocusSink)
-    env.run(.exitInsertMode, keyboardShortcut: true)
-    XCTAssertFalse(env.keyboard.inInsertMode)
-    XCTAssertFalse(env.keyboard.overrideMode)
-    XCTAssertEqual(context.scripts.last?.tabID, tab)
-    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.unfocus)
-  }
-
-  func testInsertModeRefusedInFocusMode() {
-    context.chrome.focusMode = true
-    env.run(.enterInsertMode)
-    XCTAssertFalse(env.keyboard.inInsertMode)
+  /// Insert mode is gone (2026-10-23): no commands, no rows.
+  func testNoInsertModeCommands() {
+    for id: CommandID in ["enterInsertMode", "enterInsertModeInSideView", "exitInsertMode"] {
+      XCTAssertNil(env.definition(id), id.rawValue)
+      XCTAssertNil(env.row(id), id.rawValue)
+    }
   }
 
   func testClearWorkspaceConfirmationCopy() {

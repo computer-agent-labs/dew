@@ -63,21 +63,6 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in inv.modals.present(.workspaceMoveView(target), keyboardShortcut: inv.keyboardShortcut) }
       },
 
-      CommandDefinition(.enterInsertMode, row: { env in
-        CommandRow(title: "Enter insert mode", subtitle: "temporarily deactivate Dew shortcuts", icon: .symbol("keyboard"),
-                   disabled: env.context.primaryTabID == nil, category: .pages, keywords: "shortcuts interfere deactivate focus", priority: .high)
-      }) { inv in
-        guard let tabID = inv.tabID(.primaryTab) else { return }
-        inv.env.enterInsertMode(area: .primary, tabID: tabID)
-      },
-
-      CommandDefinition(.exitInsertMode, global: true, row: { _ in
-        CommandRow(title: "Exit insert mode", icon: .symbol("keyboard"), category: .pages, keywords: "tab", priority: .medium,
-                   fixedShortcut: Shortcut(.escape, .command))
-      }) { inv in
-        inv.env.exitInsertMode()
-      },
-
       CommandDefinition(.togglePipInMainPage, row: { env in
         CommandRow(title: "Toggle Picture in Picture", icon: .symbol("pip.enter"), disabled: env.context.primaryTabID == nil,
                    category: .pages, keywords: "tab pip video picture-in-picture", priority: .medium)
@@ -131,15 +116,6 @@ extension Commands {
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
         inv.env.closeSubpages(of: tabID, source: inv.source)
-      },
-
-      CommandDefinition(.enterInsertModeInSideView, row: { env in
-        CommandRow(title: "Insert mode in side page", subtitle: "temporarily deactivate Dew shortcuts", icon: .symbol("keyboard"),
-                   disabled: env.context.secondaryTabID == nil, shiftOption: true, category: .pages,
-                   keywords: "shortcuts interfere deactivate focus", priority: .low)
-      }) { inv in
-        guard let tabID = inv.tabID(.secondaryTab) else { return }
-        inv.env.enterInsertMode(area: .secondary, tabID: tabID)
       },
 
       CommandDefinition(.togglePipInSidePage, row: { env in

@@ -31,7 +31,7 @@ public struct ShortcutModeInputs: Sendable {
   public var preference: ShortcutModePreference
   public var overrideMode: Bool
   public var focusMode: Bool
-  /// Insert mode ignores the text-field check (old `ignoreTextField: inInsertMode`).
+  /// Skip the text-field check: Esc asks which shortcuts apply once the page's field is left.
   public var ignoreTextField: Bool
   public var includePanelOverride: Bool
   public var mappingState: ShortcutMappingState

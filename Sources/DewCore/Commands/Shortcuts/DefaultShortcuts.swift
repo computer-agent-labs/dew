@@ -84,6 +84,23 @@ public struct ClassicShortcut: Equatable, Sendable {
   public var trapID: CommandID { CommandID(shortcut.strings.joined(separator: " ")) }
 }
 
+/// How Chrome orders one of its shortcuts against the page (`BrowserCommandController::IsReservedCommandOrKey`,
+/// `ChromeCommandDispatcherDelegate` pre / post `performKeyEquivalent:`). Traditional mode follows it.
+public enum ChromeKeyPriority: Sendable {
+  /// Chrome's reserved commands (`kReservedCommandIds`): the browser runs them before the page, which never gets the
+  /// key, also while one of its fields is being typed in.
+  case reserved
+  /// The page has the key first; the browser runs the command only if the page didn't handle it.
+  case pageFirst
+}
+
+/// One of Chrome's shortcuts, on the Dew command that does the same job.
+public struct ChromeShortcut: Sendable {
+  public let shortcut: Shortcut
+  public let command: CommandID
+  public let priority: ChromeKeyPriority
+}
+
 public enum DefaultShortcuts {
   public static let classic: [ClassicShortcut] = [
     .init(shortcut: Shortcut("n", .command), command: .createWorkspace, mappedCommand: nil, prompt: "New window?", availableInModernMapping: true),
@@ -238,6 +255,58 @@ public enum DefaultShortcuts {
 
   public static let underlying = ShortcutMapping(underlyingPairs)
 
+  /// Chrome's shortcuts (macOS) on the Dew commands that do the same job, with the order Chrome gives each against
+  /// the page. Traditional mode only (Modern keeps its own order for now). ⌘Q, also reserved, is the pipeline's own
+  /// step. Dew's own shortcuts on Chrome's keys (⌘D, ⌘1–9, ⌘← / ⌘→…) aren't here: the "If shortcuts conflict…"
+  /// preference orders them.
+  public static let chrome: [ChromeShortcut] = [
+    .init(shortcut: Shortcut("t", .command), command: .newPage, priority: .reserved),
+    .init(shortcut: Shortcut("n", .command), command: .createWorkspace, priority: .reserved),
+    .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, priority: .reserved),
+    .init(shortcut: Shortcut("w", .command), command: .doneActivePage, priority: .reserved),
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .undoLastAction, priority: .reserved),
+    .init(shortcut: Shortcut(.tab, .control), command: .nextPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.rightArrow, [.command, .option]), command: .nextPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.pageDown, .control), command: .nextPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .previousPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut("[", [.command, .shift]), command: .previousPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.leftArrow, [.command, .option]), command: .previousPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.pageUp, .control), command: .previousPageInActive, priority: .reserved),
+
+    .init(shortcut: Shortcut("l", .command), command: .editActivePageLink, priority: .pageFirst),
+    .init(shortcut: Shortcut("[", .command), command: .goBackInActive, priority: .pageFirst),
+    .init(shortcut: Shortcut("]", .command), command: .goForwardInActive, priority: .pageFirst),
+    .init(shortcut: Shortcut("r", .command), command: .reloadPage, priority: .pageFirst),
+    .init(shortcut: Shortcut("f", .command), command: .findText, priority: .pageFirst),
+    .init(shortcut: Shortcut("p", .command), command: .printPage, priority: .pageFirst),
+    .init(shortcut: Shortcut("=", .command), command: .zoomIn, priority: .pageFirst),
+    .init(shortcut: Shortcut("-", .command), command: .zoomOut, priority: .pageFirst),
+    .init(shortcut: Shortcut("0", .command), command: .zoomReset, priority: .pageFirst),
+    .init(shortcut: Shortcut("y", .command), command: .lazySearchHistory, priority: .pageFirst),
+    .init(shortcut: Shortcut(",", .command), command: .accountPreferences, priority: .pageFirst),
+  ]
+
+  /// Chrome drops the key repeats of a held new tab / window / incognito window shortcut.
+  public static let chromeUnrepeated: Set<CommandID> = [.newPage, .createWorkspace, .createPrivateWorkspace]
+
+  /// `mapping` with Chrome's order on its shortcuts (`chrome`): reserved ones run before the page, the others after it
+  /// (layer-behind). A remap keeps it on the default shortcuts it keeps (`ShortcutStore.rebuild`).
+  static func chromeOrdered(_ mapping: ShortcutMapping) -> ShortcutMapping {
+    var ordered = mapping
+    for entry in mapping.entries {
+      let shortcuts = entry.shortcuts.map { shortcut -> Shortcut in
+        guard let match = Self.chrome.first(where: { $0.command == entry.id && $0.shortcut == shortcut }) else { return shortcut }
+        var flagged = shortcut
+        flagged.reserved = match.priority == .reserved
+        flagged.layerBehind = match.priority == .pageFirst
+        return flagged
+      }
+      ordered.set(shortcuts, for: entry.id)
+    }
+    return ordered
+  }
+
   /// Modern: underlying + classic aliases available in Modern, as layer-behind shortcuts.
   public static let modern: ShortcutMapping = {
     var mapping = underlying
@@ -249,7 +318,8 @@ public enum DefaultShortcuts {
     return mapping
   }()
 
-  /// Traditional: underlying + all classic shortcuts, as layer-behind shortcuts.
+  /// Traditional: underlying + all classic shortcuts, as layer-behind shortcuts, + Chrome's other next / previous page
+  /// keys (⌘⌥→ / ⌘⌥←, ⌃PgDn / ⌃PgUp); Chrome's shortcuts in Chrome's order (`chromeOrdered`).
   public static let traditional: ShortcutMapping = {
     var mapping = underlying
     for classic in DefaultShortcuts.classic {
@@ -257,7 +327,10 @@ public enum DefaultShortcuts {
       shortcut.layerBehind = true
       mapping.append(shortcut, for: classic.command)
     }
-    return mapping
+    for chrome in DefaultShortcuts.chrome where !(mapping[chrome.command] ?? []).contains(chrome.shortcut) {
+      mapping.append(chrome.shortcut, for: chrome.command)
+    }
+    return chromeOrdered(mapping)
   }()
 
   public static func defaults(for mode: ShortcutMappingMode) -> ShortcutMapping {

@@ -219,11 +219,9 @@ public protocol CommandContext: AnyObject {
   func endWalkthrough()
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
-  /// The override key (fn/⌃) was pressed/released, or Insert mode forced it: mirror into `AppFocusState.overrideMode`
-  /// (whose sidebar peek asks `CommandEnvironment.currentShortcutMode`) and the dim overlay.
+  /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
+  /// `CommandEnvironment.currentShortcutMode`) and the dim overlay.
   func overrideModeDidChange(_ on: Bool)
-  /// Insert mode toggled (toast + dim overlay live in the shell).
-  func insertModeDidChange(_ on: Bool, area: FocusArea)
   /// A UI-track modal (page prompt, confirmation, popup) is showing: app shortcuts are off like for any modal.
   var isShowingUIModal: Bool { get }
   /// The mini-window showing `tabID` asks something over its page ("Open subpage?"): its shortcuts are off.
@@ -317,7 +315,6 @@ public extension CommandContext {
   func endWalkthrough() {}
   func handlePopup(_ popupID: UUID, action: PopupAction) {}
   func overrideModeDidChange(_ on: Bool) {}
-  func insertModeDidChange(_ on: Bool, area: FocusArea) {}
   var isShowingUIModal: Bool { false }
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { false }
   var popupModalTabID: UUID? { nil }

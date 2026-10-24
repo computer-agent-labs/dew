@@ -185,6 +185,73 @@ extension CommandTrackSuites {
         ctx.log("Edit-menu key equivalents via Chromium's re-dispatch: \(system.monitor.menuKeyEquivalents - menuBefore)")
       }
     }
+
+    // Traditional ("classic") shortcuts follow Chrome's order against the page: Chrome's reserved ones (new page, done,
+    // next / previous page…) run before the page, which never gets them, also while one of its fields is typed in; the
+    // others (⌘L, zoom…) go to the page first. The page here keeps every one of them for itself (preventDefault).
+    s.test("classic shortcuts: Chrome's reserved ones run before the page, also while typing; the others go to the page first",
+           timeout: 90, requires: web) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let savedMode = system.env.settings.settings.shortcutMappingMode
+      system.env.setMappingMode(.traditional)
+      defer { system.env.setMappingMode(savedMode) }
+      let workspace = d.e2eCurrentWorkspaceID()
+      _ = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html", ["n": "other"]), workspaceID: workspace, parentID: nil, select: false)
+      let consume = "meta+t,meta+w,control+tab,control+shift+tab,meta+l,meta+="
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": consume]), workspaceID: workspace, parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      // The key-downs the page saw (`?consume=` makes it keep them), as "meta+t" style combos.
+      @MainActor func pageKeys() async throws -> [String] {
+        let log = try await ctx.js(b, "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' }).map(function (e) { return e.combo })")
+        return log.array?.compactMap(\.string) ?? []
+      }
+
+      try await ctx.step("⌃Tab / ⌃⇧Tab while typing in the page's field: the next page and back; the page never gets them") {
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press(.tab, modifiers: .control, in: w)
+        try await ctx.waitUntil("on the next page", timeout: 3) { d.e2eActiveTabID() != tabID }
+        await E2EInput.press(.tab, modifiers: [.control, .shift], in: w)
+        try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
+        let keys = try await pageKeys()
+        ctx.expect(!keys.contains("control+tab") && !keys.contains("control+shift+tab"), "the page didn't get ⌃Tab or ⌃⇧Tab", keys.joined(separator: " "))
+      }
+
+      try await ctx.step("⌘L and ⌘= go to the page first: it keeps them, no Lazy Search and no zoom") {
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press("l", modifiers: .command, in: w)
+        // Out of the field: Dew used to zoom before the page there.
+        _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
+        try await ctx.waitUntil("field left", timeout: 3) { !b.state.isEditableFocused }
+        let zoom = b.state.zoomLevel
+        await E2EInput.press("=", modifiers: .command, in: w)
+        await ctx.sleep(0.4)
+        let keys = try await pageKeys()
+        ctx.expect(keys.contains("meta+l") && keys.contains("meta+="), "the page got ⌘L and ⌘=", keys.joined(separator: " "))
+        ctx.expect(system.env.modals.modal == nil, "no Lazy Search")
+        ctx.expectEqual(b.state.zoomLevel, zoom, "the page wasn't zoomed")
+      }
+
+      try await ctx.step("⌘T while typing: a new page; the page never gets it") {
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("Lazy Search for a new page", timeout: 3) { system.env.lastExecutedCommandID == .newPage && system.env.modals.modal != nil }
+        let keys = try await pageKeys()
+        ctx.expect(!keys.contains("meta+t"), "the page didn't get ⌘T", keys.joined(separator: " "))
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.env.modals.modal == nil }
+        await d.e2eSelectTab(id: tabID)
+        try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
+      }
+
+      try await ctx.step("⌘W while typing: the page is done, although it keeps ⌘W for itself") {
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press("w", modifiers: .command, in: w)
+        try await ctx.waitUntil("page done", timeout: 3) { ctx.tab(d, tabID) == nil }
+      }
+    }
   }
 }
 

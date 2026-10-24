@@ -147,7 +147,7 @@ public struct ShortcutKey: Hashable, Sendable, CustomStringConvertible {
 
 // MARK: - Shortcut
 
-/// A keyboard shortcut. Equality/hash ignore `layerBehind`.
+/// A keyboard shortcut. Equality/hash ignore the dispatch flags `layerBehind` and `reserved`.
 public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
   public let key: ShortcutKey
   public let modifiers: ShortcutModifiers
@@ -155,12 +155,15 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
   public let displayKey: String?
   /// "The website's own shortcut always has priority": only fires if web content did not consume the key.
   public var layerBehind: Bool
+  /// Chrome's reserved shortcut (Traditional, `ChromeKeyPriority.reserved`): runs before the page, which never gets it.
+  public var reserved: Bool
 
-  public init(_ key: ShortcutKey, _ modifiers: ShortcutModifiers = [], layerBehind: Bool = false) {
+  public init(_ key: ShortcutKey, _ modifiers: ShortcutModifiers = [], layerBehind: Bool = false, reserved: Bool = false) {
     self.key = key
     self.modifiers = modifiers
     self.displayKey = nil
     self.layerBehind = layerBehind
+    self.reserved = reserved
   }
 
   public init(_ character: Character, _ modifiers: ShortcutModifiers = [], layerBehind: Bool = false) {
@@ -173,6 +176,7 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
     self.modifiers = modifiers
     self.displayKey = keyString
     self.layerBehind = false
+    self.reserved = false
   }
 
   public var isFake: Bool { displayKey != nil }
@@ -223,7 +227,7 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
     return modifiers.glyphs + keyText
   }
 
-  // Legacy Codable format: `{ "key": String(character), "modifier": UInt }` (layerBehind not persisted).
+  // Legacy Codable format: `{ "key": String(character), "modifier": UInt }` (the dispatch flags aren't persisted).
   enum CodingKeys: String, CodingKey { case key, modifier }
 
   public init(from decoder: any Decoder) throws {
@@ -242,11 +246,11 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
 }
 
 public extension Shortcut {
-  /// The modifier set used for matching: arrow shortcuts implicitly include `.function` (macOS sets fn on arrow
-  /// key events) unless fn is the override modifier (in which case it is stripped from events instead).
+  /// The modifier set used for matching: arrow and Page Up / Page Down shortcuts implicitly include `.function` (macOS
+  /// sets fn on their key events) unless fn is the override modifier (in which case it is stripped from events instead).
   func matchingModifiers(overrideFlag: ShortcutModifiers) -> ShortcutModifiers {
     var flags = modifiers
-    if key.isArrow && overrideFlag != .function { flags.formUnion(.function) }
+    if (key.isArrow || key == .pageUp || key == .pageDown) && overrideFlag != .function { flags.formUnion(.function) }
     return flags
   }
 }

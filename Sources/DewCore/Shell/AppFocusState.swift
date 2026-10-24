@@ -70,8 +70,6 @@ public final class AppFocusState {
   public var focusModeAnimating: Bool = false
   /// Set when the toggle also animates a visible sidebar out/in (theme without background image).
   public var focusModeLeftPanelAnimating: Bool = false
-  /// Insert mode (shortcuts deactivated while typing in the page).
-  public var inInsertMode: Bool = false
 
   /// Toggles focus mode. Returns the toast to post.
   /// - Parameter paletteShowsBackground: `Palette.showBackground` of the active theme; when false and the

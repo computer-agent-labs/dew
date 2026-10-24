@@ -31,8 +31,6 @@ final class E2ECommandDriver: E2ECommandDriving {
     }
   }
 
-  var e2eIsInsertMode: Bool { system?.env.keyboard.inInsertMode ?? false }
-
   /// Case name of the command system's modal ("lazySearch", "workspaceMoveView", "sensitiveOperation", …).
   var e2ePresentedModalID: String? {
     guard let modal = system?.env.modals.modal else { return nil }

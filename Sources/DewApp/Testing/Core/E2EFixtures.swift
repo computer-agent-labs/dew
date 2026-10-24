@@ -25,6 +25,8 @@ final class E2EFixtures {
     var items = parts.count > 1 ? (URLComponents(string: "?" + parts[1])?.queryItems ?? []) : []
     items += query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
     comps.queryItems = items.isEmpty ? nil : items
+    // URLComponents leaves a value's "+" as is, which the page's URLSearchParams reads as a space ("meta+l" → "meta l").
+    comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     return comps.url!
   }
 

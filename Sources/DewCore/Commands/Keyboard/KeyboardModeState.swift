@@ -1,16 +1,12 @@
 import Foundation
 import Observation
 
-/// Live keyboard state: insert mode, override mode and modifier tracking.
-/// The shell observes it for the Insert-mode toast, the focus overlay and ⌘-hold hints.
+/// Live keyboard state: override mode and modifier tracking.
+/// The shell observes it for the focus overlay and ⌘-hold hints.
 @MainActor
 @Observable
 public final class KeyboardModeState {
-  /// Sticky Insert mode: Dew shortcuts are off until ⌘⎋ / tab switch.
-  public var inInsertMode = false
-  /// Area Insert mode was entered for (toast placement: main → accent dot, side → accentAlt dot).
-  public var insertModeArea: FocusArea = .primary
-  /// Override modifier (fn/🌐 or ⌃) held, or Insert mode active: inverts the shortcut preference.
+  /// Override modifier (fn/🌐 or ⌃) held: inverts the shortcut preference.
   public internal(set) var overrideMode = false
 
   /// Currently held modifiers (∩ flagsThatMatter).

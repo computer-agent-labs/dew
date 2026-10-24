@@ -87,7 +87,6 @@ public extension CommandEnvironment {
         .init(id: "fullScreen", title: "Enter Full Screen", kind: .command(.windowFullscreen), shortcut: shortcuts.displayShortcut(for: .windowFullscreen)),
       ]),
       .init(title: "Commands", items: [
-        // Ignored in Insert mode so web apps keep their own ⌘K (the pipeline's second pass still runs it if unused).
         commandItem(.lazySearchCommands, "Command Line"),
       ]),
       .init(title: "Window", items: [
@@ -102,9 +101,7 @@ public extension CommandEnvironment {
 
 public extension CommandEnvironment {
   /// Run a menu item's command. `keyEvent` is the key-down that triggered it (nil for mouse clicks).
-  /// In Insert mode ⌘K (key code 40) is ignored so web apps keep their own ⌘K.
   func performMenuCommand(_ id: CommandID, keyEvent: KeyEvent?) {
-    if id == .lazySearchCommands, keyboard.inInsertMode, keyEvent?.keyCode == 40 { return }
     run(id, keyboardShortcut: keyEvent != nil)
   }
 }

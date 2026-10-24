@@ -319,7 +319,6 @@ public final class PreviewCommandContext: CommandContext {
   public func endWalkthrough() { record("endWalkthrough") }
   public func handlePopup(_ popupID: UUID, action: PopupAction) { record("handlePopup(\(action))") }
   public func overrideModeDidChange(_ on: Bool) { record("overrideMode(\(on))") }
-  public func insertModeDidChange(_ on: Bool, area: FocusArea) { record("insertMode(\(on),\(area))") }
   public var isShowingUIModal = false
   /// Mini-window asking "Open subpage?" (tests).
   public var promptingMiniWindowTabID: UUID?

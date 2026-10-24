@@ -159,7 +159,6 @@ private extension Array {
   /// Increments whenever the visible result list changes (keystroke → results latency).
   var e2eCommandBarResultsVersion: Int { get }
   func e2eCommandBarResults() -> [E2ECommandBarRow]
-  var e2eIsInsertMode: Bool { get }
   /// Identifier of the presented modal ("lazySearch", "popup", "jsDialog", …) or nil.
   var e2ePresentedModalID: String? { get }
   /// Last command executed through the shortcut pipeline / command bar (command id, e.g. "nextTab").

@@ -55,7 +55,7 @@ public final class ShortcutStore {
 
   public var isDefaultMapping: Bool { standardMapping == defaultStandardMapping }
 
-  public var remappedCount: Int { settings.settings.remappedCommands.count }
+  public var remappedCount: Int { remappableOrder.filter { settings.settings.remappedCommands[$0.rawValue] != nil }.count }
 
   /// Shortcuts appearing more than once across the standard mapping (each occurrence listed).
   public var conflictingShortcuts: [Shortcut] {
@@ -160,8 +160,12 @@ public final class ShortcutStore {
     let remaps = settings.settings.remappedCommands
     for id in remappableOrder {
       guard let shortcuts = remaps[id.rawValue] else { continue }
+      // Remaps aren't saved with dispatch flags, and one recorded in the other mapping holds that mapping's: a default
+      // shortcut the remap keeps gets this mapping's flags (Chrome's order in Traditional, Modern's layer-behind
+      // aliases), any other shortcut none.
+      let defaults = mapping[id] ?? []
       mapping.remove(id)
-      mapping.set(shortcuts, for: id)
+      mapping.set(shortcuts.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
     }
     standardMapping = DefaultShortcuts.yieldingLast(mapping)
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)
@@ -171,7 +175,7 @@ public final class ShortcutStore {
       app = app.mapShortcuts { shortcut in
         let converted = table.convert(shortcut.key)
         guard converted != shortcut.key else { return shortcut }
-        return Shortcut(converted, shortcut.modifiers, layerBehind: shortcut.layerBehind)
+        return Shortcut(converted, shortcut.modifiers, layerBehind: shortcut.layerBehind, reserved: shortcut.reserved)
       }
     }
     for classic in DefaultShortcuts.classic {

@@ -49,21 +49,75 @@ final class ShortcutStoreTests: XCTestCase {
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
-    XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut(.tab, .control), Shortcut("]", [.command, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut(.tab, .control), Shortcut("]", [.command, .shift]),
+                                                             Shortcut(.rightArrow, [.command, .option]), Shortcut(.pageDown, .control)])
+    XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut(.tab, [.control, .shift]), Shortcut("[", [.command, .shift]),
+                                                                 Shortcut(.leftArrow, [.command, .option]), Shortcut(.pageUp, .control)])
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
     XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("w", .shift))
   }
 
-  func testClassicTrapsAreAppendedToAppMappingOnly() {
+  /// Traditional follows Chrome's order: its reserved shortcuts run before the page, its others after it; Dew's own
+  /// keep theirs.
+  func testTraditionalGivesChromesShortcutsChromesOrder() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .traditional
+    let (store, _) = makeStore(settings)
+    func flags(_ id: CommandID, _ shortcut: Shortcut) -> (reserved: Bool, layerBehind: Bool)? {
+      store.appMapping[id]?.first { $0 == shortcut }.map { ($0.reserved, $0.layerBehind) }
+    }
+    for chrome in DefaultShortcuts.chrome {
+      let found = flags(chrome.command, chrome.shortcut)
+      XCTAssertNotNil(found, "\(chrome.command) \(chrome.shortcut)")
+      XCTAssertEqual(found?.reserved, chrome.priority == .reserved, "\(chrome.command) \(chrome.shortcut)")
+      XCTAssertEqual(found?.layerBehind, chrome.priority == .pageFirst, "\(chrome.command) \(chrome.shortcut)")
+    }
+    XCTAssertEqual(flags(.newPage, Shortcut("t", .command))?.reserved, true)
+    XCTAssertEqual(flags(.zoomIn, Shortcut("=", .command))?.layerBehind, true)
+    XCTAssertEqual(flags(.undoLastAction, Shortcut("z", .command))?.layerBehind, true, "⌘Z isn't Chrome's: layer-behind, as before")
+    XCTAssertEqual(flags(.undoLastAction, Shortcut("z", .command))?.reserved, false)
+    XCTAssertEqual(flags(.doneMainPage, Shortcut("d", .command))?.reserved, false, "Dew's own ⌘D")
+    XCTAssertEqual(flags(.doneMainPage, Shortcut("d", .command))?.layerBehind, false)
+    XCTAssertEqual(flags(.goToWorkspace(0), Shortcut("1", .command))?.layerBehind, false)
+    XCTAssertEqual(store.miniWindowMapping[.doneActivePage]?.first?.reserved, true, "⌘W in a mini-window too")
+  }
+
+  /// Modern keeps its order: the classic aliases it has are layer-behind, none is reserved, zoom runs before the page.
+  func testModernKeepsItsOrder() {
     let (store, _) = makeStore()
-    let trap = store.appMapping.entries.first { $0.id == CommandID("shift command t") }
-    XCTAssertNotNil(trap)
-    XCTAssertEqual(trap?.classicTrap?.command, .undoLastAction)
-    XCTAssertNil(store.standardMapping[CommandID("shift command t")])
-    // Traps come after every real command (first match wins).
-    let firstTrapIndex = store.appMapping.entries.firstIndex { $0.classicTrap != nil }!
-    XCTAssertTrue(store.appMapping.entries[..<firstTrapIndex].allSatisfy { $0.classicTrap == nil })
-    XCTAssertEqual(store.appMapping.entries[firstTrapIndex...].count, DefaultShortcuts.classic.count)
+    XCTAssertFalse(store.appMapping.pairs.contains { $0.shortcut.reserved })
+    XCTAssertEqual(store.appMapping[.doneActivePage]?.first?.layerBehind, true)
+    XCTAssertEqual(store.appMapping[.zoomIn]?.first?.layerBehind, false)
+    XCTAssertNil(store.standardMapping[.previousPageInActive])
+  }
+
+  /// Remaps don't persist the order: a remapped command's Chrome shortcut keeps it, also under a keyboard layout.
+  func testTraditionalRemapKeepsChromesOrder() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .traditional
+    let (store, persistence) = makeStore(settings)
+    store.update(Shortcut("u"), replacing: Shortcut("z"), for: .undoLastAction)
+    XCTAssertEqual(store.appMapping[.undoLastAction]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
+    let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder,
+                                 layoutID: "com.apple.keylayout.French")
+    XCTAssertEqual(reloaded.appMapping[.undoLastAction]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
+    XCTAssertEqual(reloaded.appMapping[.nextPageInActive]?.first?.reserved, true)
+  }
+
+  /// A remap recorded in Traditional doesn't take Chrome's order into Modern: its kept shortcuts get Modern's.
+  func testRemapRecordedInTraditionalGetsModernsOrderInModern() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .traditional
+    let (store, _) = makeStore(settings)
+    store.update(Shortcut("u"), replacing: Shortcut("z"), for: .undoLastAction)
+    store.update(Shortcut("u", .shift), replacing: nil, for: .createWorkspace)
+    XCTAssertTrue(store.shortcuts(for: .createWorkspace).contains(Shortcut("u", .shift)))
+    XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.reserved, true)
+    store.settings.settings.shortcutMappingMode = .modern
+    store.rebuild()
+    XCTAssertEqual(store.appMapping[.undoLastAction]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
+    XCTAssertFalse(store.appMapping.pairs.contains { $0.shortcut.reserved })
+    XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.layerBehind, true, "Modern's ⌘N alias")
   }
 
   // MARK: Remapping

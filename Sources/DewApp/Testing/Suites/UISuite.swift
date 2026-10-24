@@ -452,9 +452,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Shortcuts / command bar (need the command-bar track's hook)
 
-      s.test("shortcuts: single-key shortcuts vs typing (editable focus) and insert mode", requires: web.union([.commandDriver])) { ctx in
+      s.test("shortcuts: single-key shortcuts vs typing (editable focus)", requires: web.union([.commandDriver])) { ctx in
         let (d, w) = try await ctx.shell()
-        let c = E2EDrivers.commands!
         let kt = try await ctx.workspace(d, "Keys", tree: [("a", []), ("b", [])], urls: [try ctx.fixture("/focus/editable.html"), try ctx.fixture("/tab", ["n": "60"])])
         let ids = [kt["a"], kt["b"]]
         try await ctx.clickRow(d, w, ids[0])
@@ -468,14 +467,6 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("blurred", timeout: 4) { !br.state.isEditableFocused }
         await E2EInput.press("j", in: w)
         try await ctx.waitUntil("'j' switched to the next tab", timeout: 4) { d.e2eActiveTabID() == ids[1] }
-        try await ctx.clickRow(d, w, ids[0])
-        await E2EInput.press("i", in: w)
-        try await ctx.waitUntil("insert mode on", timeout: 3) { c.e2eIsInsertMode }
-        await E2EInput.press("j", in: w)
-        await E2EInput.settle(0.3)
-        ctx.expectEqual(d.e2eActiveTabID(), ids[0], "'j' ignored by Dew in insert mode")
-        await E2EInput.press(.escape, modifiers: .command, in: w)
-        try await ctx.waitUntil("insert mode off", timeout: 3) { !c.e2eIsInsertMode }
       }
 
       s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver])) { ctx in

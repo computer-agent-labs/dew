@@ -552,7 +552,6 @@ extension AppState: CommandContext {
   }
 
   func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
-  func insertModeDidChange(_ on: Bool, area: FocusArea) { focus.inInsertMode = on }
 
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
   var isShowingUIModal: Bool { modals.current != nil }

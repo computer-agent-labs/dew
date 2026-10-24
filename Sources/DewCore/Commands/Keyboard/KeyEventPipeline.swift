@@ -114,16 +114,12 @@ public final class KeyEventPipeline {
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }
-      if context.isSelectMode, env.shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) == .preferDew {
+      if context.isSelectMode, env.shortcutMode(includePanelOverride: true, snapshot: snapshot) == .preferDew {
         context.selectedTabIDs = []
         return consumed(event)
       }
       if flags.contains(.command) {
-        if context.chrome.focusMode {
-          env.run(.focusMode, keyboardShortcut: true)
-        } else if keyboard.inInsertMode {
-          env.run(.exitInsertMode, keyboardShortcut: true)
-        }
+        if context.chrome.focusMode { env.run(.focusMode, keyboardShortcut: true) }
       } else if case .webContent(let area) = snapshot.responder, snapshot.editableFocused,
                 env.shortcutMode(ignoreTextField: true, snapshot: snapshot) == .preferDew {
         // Esc leaves the page's text field (focus moves to the hidden focus sink) so single keys work again;
@@ -165,6 +161,13 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
+    // 13. Chrome's reserved shortcuts (Traditional: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T, next / previous page) run before the page,
+    // which never gets them: also while one of its fields is typed in, whatever the "If shortcuts conflict…"
+    // preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's own fields and modals keep them.
+    if let dispatch = reservedDispatch(event, keyCharacter: keyCharacter, snapshot: snapshot) {
+      return dispatch
+    }
+
     // 14. Main dispatch.
     if let dispatch = mainDispatch(event, keyCharacter: keyCharacter, snapshot: snapshot, overrideMapping: overrideMapping) {
       return dispatch
@@ -204,7 +207,7 @@ public final class KeyEventPipeline {
         // edited: there ⌘Z is the Edit menu's (undo typing), like ⌘C / ⌘V.
         guard (preferDew && !snapshot.editableFocused) || keyboard.overrideMode || shortcut != Shortcut("z", .command) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
-        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind else { continue }
+        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved else { continue }
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
         // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode.
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
@@ -238,17 +241,26 @@ public final class KeyEventPipeline {
     guard let state = overrideMapping ?? env.strictMappingState(snapshot),
           !isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { return nil }
 
-    let shortcutsBlocked = env.shortcutMode(ignoreTextField: keyboard.inInsertMode, includePanelOverride: true, snapshot: snapshot) == .preferWebsite
+    let shortcutsBlocked = env.shortcutMode(includePanelOverride: true, snapshot: snapshot) == .preferWebsite
     // Layer-behind shortcuts run now when no page has the key (none will hand it back): native UI of the main window,
     // or a mini-window whose page doesn't hold the keyboard (the window itself, just opened or its header clicked).
     let appChromeFocused = snapshot.miniWindowTabID == nil ? context.focusedArea == .app : !snapshot.isWebContent
     let pairs = env.shortcuts.mapping(for: state).pairs
     for character in [eventCharacter, baseEventCharacter].compactMap({ $0 }) {
+      var waitsForPage = false
       for pair in pairs {
         let shortcut = pair.shortcut
         guard shortcut.matchingModifiers(overrideFlag: env.overrideFlag) == eventFlags, character == shortcut.key.character else { continue }
         let layerBehind = env.isLayerBehind(pair.id) || shortcut.layerBehind
-        guard overrideMapping != nil || !layerBehind || appChromeFocused else { continue }
+        guard overrideMapping != nil || !layerBehind || appChromeFocused else {
+          // The mapping's keys went through the layout table; Chrome's list didn't.
+          let table = env.shortcuts.layoutTable
+          waitsForPage = waitsForPage || DefaultShortcuts.chrome.contains { chrome in
+            chrome.priority == .pageFirst && chrome.command == pair.id
+              && Shortcut(table?.convert(chrome.shortcut.key) ?? chrome.shortcut.key, chrome.shortcut.modifiers) == shortcut
+          }
+          continue
+        }
         if shortcutsBlocked && !env.isGlobal(pair.id) {
           // Blocked: the key goes to the page; a quick second press shows "Shortcuts disabled" (on keyUp).
           if !override { processShortcutOnKeyUp = (event.keyCode, event.modifiers) }
@@ -258,6 +270,33 @@ public final class KeyEventPipeline {
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
       }
+      // Traditional: the key's page-first Chrome shortcut waits for the page; the character it types doesn't take the key
+      // from it (Dvorak: ⌘ + the key typing "w" is ⌘, — Preferences, not Done). Dew's own keys are left as they were.
+      if waitsForPage && env.shortcuts.mappingMode == .traditional { return nil }
+    }
+    return nil
+  }
+
+  // MARK: - Chrome's reserved shortcuts (step 13)
+
+  private func reservedDispatch(_ event: KeyEvent, keyCharacter: Character?, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
+    guard let state = env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
+    let flags = event.relevantModifiers
+    let pairs = env.shortcuts.mapping(for: state).pairs
+    // The key's own character first, as in main dispatch: on a layout without a table (Dvorak) ⌘ + the key typing "t"
+    // is still ⌘K. A reserved shortcut runs only when the character that matches is its own.
+    for character in [keyCharacter, event.characters?.first].compactMap({ $0 }) {
+      let matches = pairs.filter { pair in
+        let shortcutFlags = pair.shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
+        return (flags == shortcutFlags || flags.subtracting(env.overrideFlag) == shortcutFlags) && character == pair.shortcut.key.character
+      }
+      if matches.isEmpty { continue }
+      guard let pair = matches.first(where: { $0.shortcut.reserved }) else { return nil }
+      // A held ⌘T / ⌘N / ⌘⇧N opens one page or workspace: Chrome drops its repeats.
+      if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(pair.id)) {
+        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
+      }
+      return consumed(event)
     }
     return nil
   }
@@ -309,9 +348,7 @@ public final class KeyEventPipeline {
     longPressTimer.cancel()
     if keyboard.modifiersLongPressed { keyboard.modifiersLongPressed = false }
 
-    if !keyboard.inInsertMode {
-      env.setOverrideMode(flags.contains(env.overrideFlag))
-    }
+    env.setOverrideMode(flags.contains(env.overrideFlag))
 
     var doubleTapped = false
     if !flags.isEmpty, let last = keyboard.lastNonEmptyModifiers {
