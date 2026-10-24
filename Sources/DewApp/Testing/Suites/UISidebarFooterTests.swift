@@ -50,6 +50,8 @@ extension UISuites {
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      // A private workspace shows the shared set's applets: a real profile's copy has some.
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let tree = try await ctx.workspace(d, "Title", tree: [("a", []), ("b", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
       // The list's order (new pages go on top).

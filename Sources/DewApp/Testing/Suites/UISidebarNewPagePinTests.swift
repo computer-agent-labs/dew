@@ -99,6 +99,8 @@ extension UISuites {
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      // A private workspace shows the shared set's applets: a real profile's copy has some.
+      Self.isolatePrivateAppletFixtures(ctx, app)
       let t = try await ctx.workspace(d, "Long resize", tree: (1...40).map { ("\($0)", []) })
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       let container = try ctx.unwrap(list.container, "list container")
