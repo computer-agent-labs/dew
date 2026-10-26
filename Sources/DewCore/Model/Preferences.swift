@@ -48,6 +48,10 @@ public final class Preferences {
   public var languagesWithTranslationDisabled: [String] {
     didSet { defaults.set(languagesWithTranslationDisabled, forKey: Keys.languagesWithTranslationDisabled) }
   }
+  /// "Always allow opening <App>" (the "Open <App>?" question): the apps pages open without asking, by bundle id.
+  public var appsOpenedWithoutAsking: [String] {
+    didSet { defaults.set(appsOpenedWithoutAsking, forKey: Keys.appsOpenedWithoutAsking) }
+  }
 
   public init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -69,6 +73,7 @@ public final class Preferences {
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
+    appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
     // Retired: the "Liquid Glass" setting (2026-09-30 → 10-01; the glass is on wherever macOS has it) and the review
     // builds' Liquid Glass slider.
     for key in ["liquidGlass", "liquidGlassTint"] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
@@ -138,6 +143,7 @@ public final class Preferences {
       (Keys.glassBackground, "glassBackground"),
       (Keys.preferredLanguage, "preferredLanguage"),
       (Keys.languagesWithTranslationDisabled, "languagesWithTranslationDisabled"),
+      (Keys.appsOpenedWithoutAsking, "appsOpenedWithoutAsking"),
       // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
       (DewAgentSettings.Keys.model, "chatBotModel"),
   ]
@@ -175,5 +181,6 @@ public final class Preferences {
     public static let glassBackground = "dew.preferences.glassBackground"
     public static let preferredLanguage = "dew.preferences.translationLanguage"
     public static let languagesWithTranslationDisabled = "dew.preferences.languagesNotTranslated"
+    public static let appsOpenedWithoutAsking = "dew.preferences.appsOpenedWithoutAsking"
   }
 }

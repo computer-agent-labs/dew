@@ -96,6 +96,18 @@ public final class TabRuntime {
   private var popupHandles: [BrowserID: any BrowserHandle] = [:]
   /// Engine-created children waiting for the "Open subpage?" answer (mini-window links), by identity.
   private var pendingSubpages: [ObjectIdentifier: any BrowserHandle] = [:]
+  /// Pages another page opened (subpages, pop-ups), followed to see whether they went signing in and came back
+  /// (`LeftoverPages.SignInTrail`), and the closing a returned one waits on.
+  private var signInTrails: [BrowserID: LeftoverPages.SignInTrail] = [:]
+  private var signInCloses: [BrowserID: Task<Void, Never>] = [:]
+  /// Pages whose current document opened another app by itself (a launcher page, `LeftoverPages`).
+  private var launcherPages: Set<BrowserID> = []
+  /// Launcher pages already going back or closing: a page asking again before it's gone is left to it.
+  private var leavingPages: Set<BrowserID> = []
+  /// `LeftoverPages.signInGrace` (shorter in tests).
+  var signInGrace: TimeInterval = LeftoverPages.signInGrace
+  /// Opens a link in another app; true when an app took it. Tests record the link instead.
+  public var openInOtherApp: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
   public private(set) var visibleTabIDs: Set<UUID> = []
   private var lastRecordedURL: [UUID: URL] = [:]
@@ -728,6 +740,7 @@ public final class TabRuntime {
   // MARK: Delegate handling
 
   fileprivate func stateChanged(_ browser: any BrowserHandle, _ changed: BrowserState.Fields) {
+    if changed.contains(.loading), !browser.state.isLoading { signInPageLoaded(browser) }
     guard let tab = tab(for: browser) else { return }
     apply(browser.state, to: tab, changed: changed)
   }
@@ -792,6 +805,7 @@ public final class TabRuntime {
       popupHandles[child.id] = child
       child.delegate = delegateProxy
       source.liveState.popupBrowserID = child.id
+      followSignIn(child, openedBy: source, isPopup: true)
       host?.presentPopup(child, for: source)
     case .newPictureInPicture:
       child.delegate = delegateProxy
@@ -824,6 +838,7 @@ public final class TabRuntime {
                                    displayInSideView: parent?.displayInSideView ?? false, parent: parent) {
       adopt(child, for: tab)
       tab.liveState.opener = source
+      if let source { followSignIn(child, openedBy: source, isPopup: false) }
       if foreground { actions.goToTab(tab, userInitiated: false) }
       didOpenPage(tab, from: source, foreground: foreground)
     }
@@ -878,13 +893,18 @@ public final class TabRuntime {
       return
     }
     guard let tab = tab(for: browser) else { browser.close(force: true); return }
-    actions.removeTab(tab, userInitiated: false, canUndo: true, showLockWarning: false)
+    // A subpage closing itself (a sign-in done) goes back to the page that opened it, not to the last page shown.
+    removeReturningToOpener(tab, opener: tab.liveState.opener)
   }
 
   fileprivate func didClose(_ browser: any BrowserHandle) {
     lastActivatedHandle = nil
     pendingSubpages[ObjectIdentifier(browser as AnyObject)] = nil
     let registered = registeredID(of: browser)
+    signInTrails[registered] = nil
+    signInCloses.removeValue(forKey: registered)?.cancel()
+    launcherPages.remove(registered)
+    leavingPages.remove(registered)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.popupBrowserID = nil
@@ -923,7 +943,9 @@ public final class TabRuntime {
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     if scheme == "dew" || scheme == "sigmaos" { return .cancel }
-    return userAgentPolicy(browser, request)
+    let policy = userAgentPolicy(browser, request)
+    if policy == .allow { signInPageNavigated(browser, request) }
+    return policy
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
@@ -980,6 +1002,142 @@ public final class TabRuntime {
     }
   }
 
+  // MARK: Leftover pages (`LeftoverPages`)
+
+  /// A page wants to open a link in another app: opened at once when the person said "Always allow opening <App>",
+  /// else asked ("Open <App>?"). The runtime opens the app itself (`openInOtherApp`), never the engine. A page that
+  /// asked by itself, not on a click, is a launcher page: once the app took a link from it, it's left behind.
+  fileprivate func externalProtocol(_ browser: any BrowserHandle, _ request: any ExternalProtocolRequest) {
+    let url = request.url
+    if !request.userGesture { launcherPages.insert(registeredID(of: browser)) }
+    if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID) {
+      request.respond(open: false, remember: false)
+      openOtherApp(url, from: browser)
+      return
+    }
+    guard let host else { request.respond(open: false, remember: false); return }
+    let asked = OtherAppRequest(asked: request) { [weak self, weak browser] open, remember in
+      guard let self, open else { return }
+      if remember, let appID = Self.appID(toOpen: url), !self.preferences.appsOpenedWithoutAsking.contains(appID) {
+        self.preferences.appsOpenedWithoutAsking.append(appID)
+      }
+      self.openOtherApp(url, from: browser)
+    }
+    host.present(externalProtocol: asked, for: askingTab(for: browser))
+  }
+
+  /// The bundle id of the app that opens `url`.
+  static func appID(toOpen url: URL) -> String? {
+    NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
+  }
+
+  private func openOtherApp(_ url: URL, from browser: (any BrowserHandle)?) {
+    guard openInOtherApp(url), let browser, launcherPages.contains(registeredID(of: browser)) else { return }
+    let appURL = NSWorkspace.shared.urlForApplication(toOpen: url)
+    let executable = appURL.flatMap(Bundle.init(url:))?.infoDictionary?["CFBundleExecutable"] as? String
+    let title = "Opened in \(PromptCopy.appName(bundleExecutable: executable, bundleURL: appURL) ?? "another app")"
+    let icon = "arrow.up.forward.app"
+    if popups[registeredID(of: browser)] != nil {
+      // A pop-up that only opened an app: nothing to come back to in it.
+      closePopup(browser)
+      host?.popupDidClose(browser)
+      actions.fx.present(toast: ActionToast(title: title, icon: icon))
+      return
+    }
+    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isApplet,
+          !tab.liveState.keptAfterAppHandoff, leavingPages.insert(registeredID(of: browser)).inserted else { return }
+    let current = browser.state.url
+    Task { @MainActor [weak self, weak tab, weak browser] in
+      guard let browser else { return }
+      let history = await browser.navigationHistory()
+      guard let self, let tab, !tab.liveState.pendingDeletion, self.browsers[tab.id] === browser else { return }
+      if let offset = LeftoverPages.backOffset(in: history, from: current) {
+        // Opened in this page's tab after other pages: back to the page before it.
+        browser.goToHistoryOffset(offset)
+        self.actions.fx.present(toast: ActionToast(title: title, icon: icon, primary: !tab.displayInSideView))
+      } else {
+        tab.liveState.keptAfterAppHandoff = true   // only Undo brings it back
+        self.closeLeftover(tab, returningTo: tab.liveState.opener, toast: ActionToast(title: title, icon: icon, showsUndo: true))
+      }
+    }
+  }
+
+  /// Closes the leftover `tab` (Undo brings it back). If it was on screen, `opener` is shown, else the page the person
+  /// was on before.
+  private func closeLeftover(_ tab: BrowserTab, returningTo opener: BrowserTab?, toast: ActionToast) {
+    var toast = toast
+    toast.primary = !tab.displayInSideView
+    if let workspace = tab.workspace, tab === workspace.primaryTab || tab === workspace.secondaryTab {
+      actions.voluntaryChange = false   // the successor is the last page shown, not the next in the list
+    }
+    removeReturningToOpener(tab, opener: opener)
+    guard tab.liveState.pendingDeletion else { actions.voluntaryChange = true; return }
+    actions.fx.present(toast: toast)
+  }
+
+  /// Removes `tab` as the page closing itself (Undo brings it back) and, when it was on screen, shows the page that
+  /// opened it (the page the person started from), if that's still there.
+  private func removeReturningToOpener(_ tab: BrowserTab, opener: BrowserTab?) {
+    let wasShown = visibleTabIDs.contains(tab.id)
+    actions.removeTab(tab, userInitiated: false, canUndo: true, showLockWarning: false)
+    guard tab.liveState.pendingDeletion, wasShown, let opener, opener.workspace != nil, !opener.liveState.pendingDeletion else { return }
+    actions.goToTab(opener)
+  }
+
+  /// Starts following `child`, opened by `opener`, for a sign-in that ends back on the opener's site.
+  private func followSignIn(_ child: any BrowserHandle, openedBy opener: BrowserTab, isPopup: Bool) {
+    guard var trail = LeftoverPages.SignInTrail(openerURL: browsers[opener.id]?.state.url ?? opener.url,
+                                                fromSignInPageOnly: !isPopup) else { return }
+    // Its first navigation may have been decided before the page was handed over.
+    if let url = child.state.url { trail.navigated(to: url, sentByPage: false) }
+    signInTrails[registeredID(of: child)] = trail
+  }
+
+  private func signInPageNavigated(_ browser: any BrowserHandle, _ request: NavigationRequest) {
+    let id = registeredID(of: browser)
+    guard var trail = signInTrails[id] else { return }
+    trail.navigated(to: request.url, sentByPage: request.isRedirect || !request.userGesture)
+    signInTrails[id] = trail
+    if !trail.returned { signInCloses.removeValue(forKey: id)?.cancel() }
+  }
+
+  /// A page that went signing in loaded back on its opener's site: unless it closes itself in
+  /// `LeftoverPages.signInGrace`, it closes and its opener is shown and reloaded, signed in.
+  private func signInPageLoaded(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    guard signInTrails[id]?.returned == true else { return }
+    signInCloses[id]?.cancel()
+    let grace = signInGrace
+    signInCloses[id] = Task { @MainActor [weak self, weak browser] in
+      try? await Task.sleep(for: .seconds(grace))
+      guard !Task.isCancelled, let self, let browser else { return }
+      self.signInCloses[id] = nil
+      guard self.signInTrails[id]?.returned == true, !browser.state.isLoading else { return }
+      self.closeSignedInPage(browser)
+    }
+  }
+
+  private func closeSignedInPage(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    if let source = popupSource(of: browser) {
+      signInTrails[id] = nil
+      closePopup(browser)
+      host?.popupDidClose(browser)
+      reload(source)
+      actions.fx.present(toast: ActionToast(title: "Signed in", subtitle: source.titleForTabRow, icon: "person.crop.circle.badge.checkmark",
+                                            sentiment: .positive))
+      return
+    }
+    // The page the sign-in started from must still be there: else the signed-in page is the only one left.
+    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isApplet,
+          let opener = tab.liveState.opener, opener.workspace != nil, !opener.liveState.pendingDeletion else { return }
+    signInTrails[id] = nil
+    closeLeftover(tab, returningTo: opener, toast: ActionToast(title: "Signed in", subtitle: "Back to \(opener.titleForTabRow)",
+                                                                icon: "person.crop.circle.badge.checkmark", sentiment: .positive,
+                                                                showsUndo: true))
+    reload(opener)
+  }
+
   // MARK: Engine delegate proxy (keeps TabRuntime's API free of the delegate protocols)
 
   @MainActor
@@ -988,6 +1146,9 @@ public final class TabRuntime {
 
     func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) { runtime?.stateChanged(browser, changed) }
     func browserDidStartMainDocument(_ browser: any BrowserHandle) {
+      let id = runtime?.registeredID(of: browser) ?? browser.id
+      runtime?.launcherPages.remove(id)
+      runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       runtime.holdToolbar(of: tab)
       runtime.onDocumentLoadStarted?(tab.id)
@@ -1028,7 +1189,7 @@ public final class TabRuntime {
       if let host = runtime?.host { host.present(fileChooser: request, for: runtime?.tab(for: browser)) } else { request.respond(urls: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) {
-      if let host = runtime?.host { host.present(externalProtocol: request, for: runtime?.askingTab(for: browser)) } else { request.respond(open: false, remember: false) }
+      if let runtime { runtime.externalProtocol(browser, request) } else { request.respond(open: false, remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
@@ -1126,5 +1287,28 @@ public enum SuspensionPolicy {
       let idle = now.timeIntervalSince(c.lastAccessed ?? .distantPast) > maxIdle
       return idle || !recent.contains(c.id)
     }.map(\.id)
+  }
+}
+
+/// "Open <App>?" as the runtime asks it: the answer goes to the runtime, which opens the app (the engine is told no).
+@MainActor
+private final class OtherAppRequest: ExternalProtocolRequest {
+  private let asked: any ExternalProtocolRequest
+  private var answered: (@MainActor (_ open: Bool, _ remember: Bool) -> Void)?
+
+  init(asked: any ExternalProtocolRequest, answered: @escaping @MainActor (_ open: Bool, _ remember: Bool) -> Void) {
+    self.asked = asked
+    self.answered = answered
+  }
+
+  var url: URL { asked.url }
+  var origin: URL? { asked.origin }
+  var userGesture: Bool { asked.userGesture }
+
+  func respond(open: Bool, remember: Bool) {
+    guard let answered else { return }
+    self.answered = nil
+    asked.respond(open: false, remember: false)
+    answered(open, remember)
   }
 }

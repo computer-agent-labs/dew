@@ -90,6 +90,9 @@ public final class TabLiveState {
   public var popupBrowserID: BrowserID?
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.
   public weak var opener: BrowserTab?
+  /// The page closed itself after opening another app and Undo brought it back: it stays this time (it opens the app
+  /// again as it reloads), `LeftoverPages`.
+  public var keptAfterAppHandoff = false
 
   // Sidebar
   /// The page is being dragged in the sidebar: only its row observes the drag session (the other rows would all

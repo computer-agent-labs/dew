@@ -1,0 +1,20 @@
+<!doctype html>
+<html data-fixture="popup.app-link">
+<head>
+<meta charset="utf-8">
+<title>Launching the app…</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Launching the app…</h1>
+<p>Like Zoom's join page: it opens the app link by itself as it loads.</p>
+<script>
+(function () {
+  F.ready();
+  setTimeout(function () { location.href = F.params.get('to'); }, 100);
+})();
+</script>
+</body>
+</html>

@@ -187,6 +187,11 @@ public protocol CommandContext: AnyObject {
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.
   var preferredLanguage: String { get set }
+  /// Page languages (ISO 639 codes) the translator no longer offers for by itself ("Don't show for <Language>").
+  var languagesWithTranslationDisabled: [String] { get set }
+  /// Preferences › External links "Apps pages open without asking": bundle ids of the apps "Always allow opening
+  /// <App>" was ticked for.
+  var appsOpenedWithoutAsking: [String] { get set }
   /// The system's default web browser (Preferences › External links).
   var defaultBrowserStatus: DefaultBrowserStatus { get }
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.

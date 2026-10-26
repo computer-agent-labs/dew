@@ -1,0 +1,33 @@
+<!doctype html>
+<html data-fixture="popup.leftover">
+<head>
+<meta charset="utf-8">
+<title>Leftover pages</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Pages left behind</h1>
+<p>Each button opens a subpage (window.open without features) that does its job and is left behind.</p>
+<div class="row"><button id="open-app-link">App link</button> the subpage hands a link to another app at once, by itself</div>
+<div class="row"><button id="open-sign-in">Sign in</button> the subpage signs in on another site, which sends it back here</div>
+<pre id="state"></pre>
+<script>
+(function () {
+  // The provider must be another site: the alt origin is only another port of 127.0.0.1, so it's asked for as localhost.
+  const alt = (F.config.altOrigin || location.origin).replace('//127.0.0.1:', '//localhost:');
+  window.__loadID = Math.random().toString(36).slice(2, 10);
+  window.__signedIn = F.params.get('signedin') === '1';
+  document.getElementById('open-app-link').onclick = function () {
+    window.open('/popup/app-link.html?to=' + encodeURIComponent(F.params.get('app') || 'facetime:e2e@example.invalid'));
+  };
+  document.getElementById('open-sign-in').onclick = function () {
+    const back = location.origin + '/popup/leftover.html?signedin=1';
+    window.open(alt + '/popup/signin/authorize.html?client_id=e2e&redirect_uri=' + encodeURIComponent(back));
+  };
+  F.ready();
+})();
+</script>
+</body>
+</html>

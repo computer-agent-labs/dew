@@ -1,0 +1,23 @@
+<!doctype html>
+<html data-fixture="popup.signin">
+<head>
+<meta charset="utf-8">
+<title>Sign in — E2E Provider</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body style="background:#eef3ff">
+<h1>E2E Identity Provider</h1>
+<p>"Continue" goes back to the site through the server's redirect, as a provider's consent form does.</p>
+<button id="continue">Continue</button>
+<script>
+(function () {
+  document.getElementById('continue').onclick = function () {
+    location.href = '/redirect?to=' + encodeURIComponent(F.params.get('redirect_uri'));
+  };
+  F.ready();
+})();
+</script>
+</body>
+</html>

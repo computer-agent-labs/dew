@@ -27,9 +27,10 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
+      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -339,6 +340,8 @@ struct PagesAndLinksPreferencesView: View {
           }
         }
         .settingsUnavailable(!routes)
+        AppsOpenedWithoutAskingRows(env: env)
+          .settingsRowPadding()
       }
       SettingsGroup("Hover") {
         SettingsToggle("Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", id: "Preview URL",
@@ -361,5 +364,47 @@ struct PagesAndLinksPreferencesView: View {
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
+  }
+}
+
+/// Links pages open in other apps: the apps "Always allow opening <App>" was ticked for, opened without asking, each
+/// with Remove (asked again next time).
+struct AppsOpenedWithoutAskingRows: View {
+  let env: CommandEnvironment
+  @State private var apps: [String] = []
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      SettingsRowText(title: "Apps that open without asking",
+                      subtitle: apps.isEmpty ? "None yet: tick “Always allow” when a page asks to open an app."
+                                             : "Remove an app to be asked again.")
+      ForEach(apps, id: \.self) { id in
+        HStack(spacing: 8) {
+          Image(nsImage: Self.icon(id))
+            .resizable()
+            .frame(width: 18, height: 18)
+          Text(Self.name(id))
+          Spacer()
+          Button("Remove") {
+            env.context.appsOpenedWithoutAsking.removeAll { $0 == id }
+            apps = env.context.appsOpenedWithoutAsking
+          }
+          .accessibilityIdentifier("preferences.externalLinks.removeApp.\(id)")
+          .e2eFrame("preferences.externalLinks.removeApp.\(id)")
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onAppear { apps = env.context.appsOpenedWithoutAsking }
+  }
+
+  private static func appURL(_ id: String) -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) }
+
+  static func name(_ id: String) -> String {
+    appURL(id).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
+  }
+
+  static func icon(_ id: String) -> NSImage {
+    appURL(id).map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .application)
   }
 }

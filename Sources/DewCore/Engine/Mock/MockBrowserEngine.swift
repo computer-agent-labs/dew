@@ -182,7 +182,16 @@ public final class MockBrowserHandle: BrowserHandle {
   // MARK: Navigation
 
   public func load(_ url: URL) {
-    let request = NavigationRequest(url: url, isMainFrame: true, userGesture: true, isRedirect: false, transition: "typed")
+    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: true, isRedirect: false, transition: "typed"))
+  }
+
+  /// A navigation the page or its server started (a server redirect by default): decided as such, then loaded.
+  public func simulateNavigation(to url: URL, userGesture: Bool = false, isRedirect: Bool = true) {
+    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: userGesture, isRedirect: isRedirect, transition: "link"))
+  }
+
+  private func navigate(_ request: NavigationRequest) {
+    let url = request.url
     let policy = delegate?.browser(self, decidePolicyFor: request) ?? .allow
     guard policy == .allow else { return }
     loadedURLs.append(url)
@@ -445,6 +454,14 @@ public final class MockBrowserHandle: BrowserHandle {
     return req
   }
 
+  /// The page opens a link in another app (a `zoommtg:` link).
+  @discardableResult
+  public func simulateExternalProtocol(_ url: URL, userGesture: Bool = false) -> MockExternalProtocolRequest {
+    let req = MockExternalProtocolRequest(url: url, origin: state.url, userGesture: userGesture)
+    delegate?.browser(self, requestsExternalProtocol: req)
+    return req
+  }
+
   @discardableResult
   public func simulatePermissionRequest(_ kinds: Set<PermissionKind>) -> MockPermissionRequest {
     let req = MockPermissionRequest(origin: state.url, kinds: kinds)
@@ -664,6 +681,16 @@ public final class MockJSDialogRequest: JSDialogRequest {
     self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt
   }
   public func respond(accept: Bool, text: String?) { if response == nil { response = (accept, text) } }
+}
+
+@MainActor
+public final class MockExternalProtocolRequest: ExternalProtocolRequest {
+  public let url: URL
+  public let origin: URL?
+  public let userGesture: Bool
+  public private(set) var response: (open: Bool, remember: Bool)?
+  init(url: URL, origin: URL?, userGesture: Bool) { self.url = url; self.origin = origin; self.userGesture = userGesture }
+  public func respond(open: Bool, remember: Bool) { if response == nil { response = (open, remember) } }
 }
 
 @MainActor

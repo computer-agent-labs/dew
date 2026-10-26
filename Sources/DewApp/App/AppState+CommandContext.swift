@@ -482,6 +482,16 @@ extension AppState: CommandContext {
     set { preferences.preferredLanguage = newValue }
   }
 
+  var languagesWithTranslationDisabled: [String] {
+    get { preferences.languagesWithTranslationDisabled }
+    set { preferences.languagesWithTranslationDisabled = newValue }
+  }
+
+  var appsOpenedWithoutAsking: [String] {
+    get { preferences.appsOpenedWithoutAsking }
+    set { preferences.appsOpenedWithoutAsking = newValue }
+  }
+
   func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
 
   // MARK: Optional

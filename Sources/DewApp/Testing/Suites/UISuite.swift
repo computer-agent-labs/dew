@@ -721,6 +721,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
       addMiniWindowLeftoverTests(s)
 
+      // MARK: Leftover pages: an app link's or a sign-in's subpage closes, back to its opener (UILeftoverPagesTests.swift)
+      addLeftoverPagesTests(s)
+
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
 
