@@ -22,6 +22,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) {}
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {}
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {}
+  func browserUserDidEdit(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool { false }
   func browser(_ browser: any BrowserHandle, findResult: FindResult) {}
   func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool { false }
@@ -62,6 +63,7 @@ public extension ExtensionsController {
 }
 
 public extension BrowserHandle {
+  func rendererProcessIDs() async -> [Int32] { [] }
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
 }

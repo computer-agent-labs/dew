@@ -454,6 +454,10 @@ final class AppState {
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .enableAnimations:
       AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
+    case .preferHardwareVideoOnYouTube:
+      // YouTube pages loaded from now on get the script (or no longer do).
+      PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
+      if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground:
       break
@@ -582,7 +586,12 @@ struct SidebarDropFrames {
 
 /// Scripts injected into every page (typing detection feeds `isEditableFocused` through the engine).
 enum PageScripts {
-  static let all: [UserScript] = [WebNotificationFilter.userScript]
+  /// Preferences › Advanced › Experimental "Hardware video on YouTube" (set from the preference by `AppServices`).
+  nonisolated(unsafe) static var youTubeHardwareVideo = false
+
+  static var all: [UserScript] {
+    [WebNotificationFilter.userScript] + (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo) ? [YouTubeVideoCodec.userScript] : [])
+  }
 }
 
 extension NSAppearance {

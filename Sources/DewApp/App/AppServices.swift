@@ -90,6 +90,7 @@ final class AppServices {
       guard runtime?.isPrivate(tab) == false else { return }   // its row uses `liveState.faviconImage`; nothing kept
       FaviconLoader.shared.store(image, for: url)
     }
+    PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
     engine.setUserScripts(PageScripts.all)
   }
 
@@ -104,11 +105,39 @@ final class AppServices {
     }
     session.startAutosave()
     startSuspensionTimer()
+    startMemoryPressureWatch()
     Task { @MainActor [weak self] in
       guard let self else { return }
       await self.historyIndex.load(from: self.history)
       self.commandSystem?.prewarmLazySearch()
     }
+  }
+
+  @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
+
+  /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass a third of the Mac's
+  /// memory (checked every 30 s, off the main thread): `TabRuntime.relieveMemoryPressure`.
+  private func startMemoryPressureWatch() {
+    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    source.setEventHandler { [weak self, weak source] in
+      guard let event = source?.data else { return }
+      let level: PressureRelief.Level = event.contains(.critical) ? .critical : .warning
+      Task { @MainActor [weak self] in await self?.relieveMemoryPressure(level) }
+    }
+    source.resume()
+    memoryPressureSource = source
+    Task { @MainActor [weak self] in
+      while true {
+        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        await self?.relieveMemoryPressure(.budget)
+      }
+    }
+  }
+
+  private func relieveMemoryPressure(_ level: PressureRelief.Level) async {
+    guard runtime.automaticPressureRelief else { return }
+    let census = await Task.detached(priority: .utility) { ProcessCensus.current() }.value
+    await runtime.relieveMemoryPressure(level, census: census)
   }
 
   private func startSuspensionTimer() {

@@ -110,6 +110,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
       }
     }
   }
+  func rendererProcessIDs() async -> [Int32] {
+    await withCheckedContinuation { c in
+      core.rendererProcessIDs { pids in c.resume(returning: pids.map(\.int32Value)) }
+    }
+  }
   func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
   func stopLoading() { core.stopLoading() }
 
@@ -278,6 +283,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, renderProcessTerminated reason: String) {
     delegate?.browser(self, renderProcessTerminated: reason)
   }
+
+  func browserUserDidEdit(_ browser: DewBrowser) { delegate?.browserUserDidEdit(self) }
 
   func browser(_ browser: DewBrowser, requestsJSDialog request: DewJSDialogRequest) -> Bool {
     guard let delegate else { return false }

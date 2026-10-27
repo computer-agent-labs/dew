@@ -27,6 +27,10 @@ struct AdvancedPreferencesView: View {
                          revision += 1
                          env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: nil), large: false))
                        }))
+        SettingsToggle("Hardware video on YouTube",
+                       subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
+                         : "Uses less battery. Reload YouTube to apply.",
+                       disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
       }
     }
   }

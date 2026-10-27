@@ -33,6 +33,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.prefer60FPS, "`prefer60FPS = true` by default: High refresh rate off")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
+    XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default for now (2026-10-27)")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
@@ -46,7 +47,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableAutoHideTopbar: "enableAutoHideTopbar", .enableAnimations: "enableAnimations", .reduceHints: "reduceHints",
       .orderedLockedTabList: "orderedLockedTabList", .showUrlInTitleBar: "showUrlInTitleBar", .prefer60FPS: "prefer60FPS",
       .enableNudges: "enableNudges", .onlyColorLoadedTabIcons: "onlyColorLoadedTabIcons",
-      .glassBackground: "glassBackground",
+      .glassBackground: "glassBackground", .preferHardwareVideoOnYouTube: "preferHardwareVideoOnYouTube",
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     XCTAssertTrue(keys.values.allSatisfy { $0.hasPrefix("dew.preferences.") })

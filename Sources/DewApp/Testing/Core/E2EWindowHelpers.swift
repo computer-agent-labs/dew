@@ -55,7 +55,7 @@ enum E2EWindowHelpers {
     let popovers = descendants(window)
       .filter { $0.isVisible && $0.alphaValue > 0.05 && (isPopoverPart($0) || (includingToolTips && String(describing: type(of: $0)).hasSuffix("ToolTipWindow"))) }
       .sorted { $0.orderedIndex > $1.orderedIndex }
-    guard !popovers.isEmpty, !E2EPrivacy.enabled,
+    guard !popovers.isEmpty, !(E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures),
           let base = E2ECapture.windowImage(window) else { return ctx.capture(window, name) }
     let scale = CGFloat(base.width) / window.frame.width
     // The canvas in the window's points (bottom-left origin): the window, and with `extendsCanvas` every popover too.
@@ -97,7 +97,7 @@ enum E2EWindowHelpers {
     }
     guard let composed = canvas.makeImage() else { return ctx.capture(window, name) }
     ctx.log("\(name): \(popovers.count) popover window(s) laid in: \(popovers.map { NSStringFromRect($0.frame) })")
-    if let png = E2ECapture.pngData(composed) { _ = ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: false) }
+    if let png = E2ECapture.pngData(composed) { _ = ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return composed
   }
 

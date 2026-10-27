@@ -34,6 +34,8 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser requestsActivation:(DewActivationReason)reason detail:(NSString*)detail;
 - (void)browser:(DewBrowser*)browser didHoverLink:(nullable NSURL*)url;
 - (void)browser:(DewBrowser*)browser renderProcessTerminated:(NSString*)reason;
+/// The user changed a field in one of the page's frames (a trusted `input` event), once per frame document.
+- (void)browserUserDidEdit:(DewBrowser*)browser;
 - (BOOL)browser:(DewBrowser*)browser requestsJSDialog:(DewJSDialogRequest*)request;
 - (void)browser:(DewBrowser*)browser findResultCount:(NSInteger)count activeOrdinal:(NSInteger)ordinal final:(BOOL)isFinal;
 - (BOOL)browser:(DewBrowser*)browser handleKeyEvent:(NSEvent*)event preDispatch:(BOOL)preDispatch;
@@ -129,6 +131,9 @@ NS_SWIFT_UI_ACTOR
 - (void)goForward;
 - (void)goToHistoryOffset:(NSInteger)offset;
 - (void)navigationHistoryWithCompletion:(void (^)(NSArray<DewNavigationEntry*>* entries))completion;
+/// The renderer processes the page's frames live in (its main frame's and each out-of-process iframe's), each once.
+/// Frames that don't answer within half a second are left out; none when the browser has no page.
+- (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>* pids))completion;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
 - (void)stopLoading;
 

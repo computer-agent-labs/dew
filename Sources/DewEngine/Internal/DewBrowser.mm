@@ -536,6 +536,13 @@ struct PendingPopup {
 };
 }  // namespace
 
+/// A `rendererProcessIDsWithCompletion:` waiting for its frames' answers.
+struct ProcessQuery {
+  std::set<int> pids;
+  size_t pending = 0;
+  void (^completion)(NSArray<NSNumber*>*) = nil;
+};
+
 @implementation DewBrowser {
   __weak DewEngineCore* _engine;
   CefRefPtr<CefRequestContext> _requestContext;
@@ -652,6 +659,8 @@ struct PendingPopup {
   int _nextDevToolsId;
   double _devToolsTimeout;
   std::set<std::string> _editableFrames;
+  int _nextProcessQuery;
+  std::map<int, ProcessQuery> _processQueries;
   std::map<std::string, std::array<bool, 3>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP
   BOOL _docPiP;
   DewStateFields _pendingFields;
@@ -1894,6 +1903,54 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
                    }];
 }
 
+- (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>*))completion {
+  std::vector<CefString> ids;
+  if (_cefBrowser) {
+    _cefBrowser->GetFrameIdentifiers(ids);
+  }
+  if (ids.empty()) {
+    completion(@[]);
+    return;
+  }
+  const int query = ++_nextProcessQuery;
+  ProcessQuery& q = _processQueries[query];
+  q.completion = completion;
+  for (const auto& fid : ids) {
+    CefRefPtr<CefFrame> f = _cefBrowser->GetFrameByIdentifier(fid);
+    if (!f || !f->IsValid()) {
+      continue;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_PROCESS);
+    msg->GetArgumentList()->SetInt(0, query);
+    f->SendProcessMessage(PID_RENDERER, msg);
+    ++q.pending;
+  }
+  if (q.pending == 0) {
+    [self finishProcessQuery:query];
+    return;
+  }
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf finishProcessQuery:query];
+  });
+}
+
+- (void)finishProcessQuery:(int)query {
+  auto it = _processQueries.find(query);
+  if (it == _processQueries.end()) {
+    return;
+  }
+  NSMutableArray<NSNumber*>* pids = [NSMutableArray array];
+  for (int pid : it->second.pids) {
+    [pids addObject:@(pid)];
+  }
+  void (^completion)(NSArray<NSNumber*>*) = it->second.completion;
+  _processQueries.erase(it);
+  if (completion) {
+    completion(pids);
+  }
+}
+
 - (void)navigationHistoryWithCompletion:(void (^)(NSArray<DewNavigationEntry*>*))completion {
   if (!_cefBrowser) {
     completion(@[]);
@@ -2521,6 +2578,20 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (now != _isEditableFocused) {
       _isEditableFocused = now;
       [self notify:DewStateFieldFocus];
+    }
+  } else if (name == DEW_MSG_EDITED) {
+    [self.delegate browserUserDidEdit:self];
+  } else if (name == DEW_MSG_PROCESS) {
+    if (!args || args->GetSize() < 2) {
+      return;
+    }
+    auto it = _processQueries.find(args->GetInt(0));
+    if (it == _processQueries.end()) {
+      return;
+    }
+    it->second.pids.insert(args->GetInt(1));
+    if (it->second.pending > 0 && --it->second.pending == 0) {
+      [self finishProcessQuery:args->GetInt(0)];
     }
   } else if (name == DEW_MSG_MEDIA) {
     if (!args || args->GetSize() < 3) {

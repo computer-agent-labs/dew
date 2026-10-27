@@ -16,8 +16,13 @@ enum E2EPrivacy {
   /// Set once when the runner starts (read from any isolation).
   nonisolated(unsafe) private(set) static var enabled = false
 
+  /// `--e2e-private-captures`: window captures are kept in a private run too, for a walkthrough looked at on
+  /// the Mac it ran on (they show the profile's pages). Only asked for explicitly; results text is scrubbed as always.
+  nonisolated(unsafe) private(set) static var keepsCaptures = false
+
   static func configure(_ options: LaunchOptions) {
     enabled = options.passthroughSwitches[switchName] != nil || options.passthroughSwitches["rw-real-profile"] != nil
+    keepsCaptures = options.passthroughSwitches["e2e-private-captures"] != nil
   }
 
   static let redacted = "‹redacted›"

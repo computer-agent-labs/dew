@@ -9,6 +9,8 @@
 //   The reporting functions are captured in closures and never exposed on window.
 #include "helper_app.h"
 
+#include <unistd.h>
+
 #include <map>
 #include <string>
 #include <vector>
@@ -25,6 +27,8 @@ constexpr char kMsgMedia[] = "dew.media";
 constexpr char kMsgColors[] = "dew.colors";
 constexpr char kMsgScripts[] = "dew.scripts";
 constexpr char kMsgPopupTarget[] = "dew.popuptarget";
+constexpr char kMsgProcess[] = "dew.pid";
+constexpr char kMsgEdited[] = "dew.edited";
 
 struct UserScript {
   std::string name;
@@ -212,6 +216,8 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetBool(1, bits.size() > 1 && bits[1] == '1');
       msg->GetArgumentList()->SetBool(2, bits.size() > 2 && bits[2] == '1');
       frame->SendProcessMessage(PID_BROWSER, msg);
+    } else if (n == "edited") {
+      frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
     } else if (n == "colors") {
       CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgColors);
       msg->GetArgumentList()->SetString(0, str(0));
@@ -229,6 +235,26 @@ class Bridge : public CefV8Handler {
  private:
   IMPLEMENT_REFCOUNTING(Bridge);
 };
+
+// The user changed a field: a trusted `input` event (typing, paste from any menu, drop, dictation, emoji, autofill) in
+// an input, textarea, select or editable element of this frame (shadow roots included). Reported once per document;
+// the page can't call it (the function is only passed to this factory). Editors in about:blank iframes (CKEditor 4,
+// older TinyMCE) fill them with document.open()/write(), which erases a document's listeners: the listener is put back
+// whenever the document's children are replaced.
+const char kEditObserver[] = R"JS((function (report) {
+  let done = false;
+  const onInput = e => {
+    if (done || !e.isTrusted) return;
+    done = true;
+    document.removeEventListener('input', onInput, true);
+    watch.disconnect();
+    report();
+  };
+  const listen = () => { if (!done) document.addEventListener('input', onInput, true); };
+  const watch = new MutationObserver(listen);
+  watch.observe(document, { childList: true });
+  listen();
+}))JS";
 
 // Tracks media elements through capture-phase listeners (no prototype patching). Reports
 // "<audible><hasVideo><inPiP>" when it changes. WebAudio-only sound is not detected (documented gap).
@@ -1050,7 +1076,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     const std::string url = frame->GetURL().ToString();
     const bool is_main = frame->IsMain();
-    const bool is_web = url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0 || url.rfind("file://", 0) == 0;
+    const bool is_web = IsWeb(url);
 
     CefRefPtr<Bridge> bridge = new Bridge();
     // window.dew.postMessage(name, body)
@@ -1061,6 +1087,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
                                                              V8_PROPERTY_ATTRIBUTE_DONTDELETE));
 
+    if (is_web || IsBlankFrameOfWebPage(frame)) {
+      RunWithFunction(context, kEditObserver, CefV8Value::CreateFunction("edited", bridge));
+    }
     if (is_web) {
       RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
       if (is_main) {
@@ -1151,6 +1180,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       d.popup_target_window = message->GetArgumentList()->GetInt(1);
       return true;
     }
+    if (name == kMsgProcess && frame) {
+      // Which renderer process this frame lives in (the browser counts a page's processes: its iframes' too).
+      CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgProcess);
+      reply->GetArgumentList()->SetInt(0, message->GetArgumentList()->GetInt(0));
+      reply->GetArgumentList()->SetInt(1, static_cast<int>(getpid()));
+      frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
     return false;
   }
 
@@ -1164,6 +1201,25 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     }
     CefRefPtr<CefV8Context> main = frame->GetV8Context();
     return main && main->IsValid() && main->IsSame(context);
+  }
+
+  static bool IsWeb(const std::string& url) {
+    return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0 || url.rfind("file://", 0) == 0;
+  }
+
+  // An about:blank or about:srcdoc iframe (nested ones too) of a web page: where editors keep what's typed.
+  static bool IsBlankFrameOfWebPage(CefRefPtr<CefFrame> frame) {
+    for (CefRefPtr<CefFrame> f = frame; f && !f->IsMain(); f = f->GetParent()) {
+      const std::string url = f->GetURL().ToString();
+      if (!url.empty() && url.rfind("about:blank", 0) != 0 && url.rfind("about:srcdoc", 0) != 0) {
+        return false;
+      }
+      CefRefPtr<CefFrame> parent = f->GetParent();
+      if (parent && IsWeb(parent->GetURL().ToString())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static void RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {

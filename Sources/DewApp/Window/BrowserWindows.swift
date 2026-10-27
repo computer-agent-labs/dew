@@ -328,7 +328,8 @@ final class BrowserWindows {
 
   /// `app`'s window is closing: its questions are answered no, mini-windows it opened move to another window, the next
   /// window in front becomes active, and its workspace is left as a switch away leaves one (fresh New Pages go, an
-  /// emptied incognito workspace closes). Its pages keep running; the workspace keeps everything done in it.
+  /// emptied incognito workspace closes). The workspace keeps everything done in it; its pages are freed after a few
+  /// seconds unless a window shows it again (`TabRuntime.releasePagesOfClosedWindow`).
   func windowWillClose(_ app: AppState) {
     guard !quitting, let index = entries.firstIndex(where: { $0.app === app }) else { return }
     let wasActive = active === app
@@ -363,6 +364,7 @@ final class BrowserWindows {
       closing = app
       services.actions.windowDidLeave(workspace)
       closing = nil
+      if library.workspaces.contains(workspace) { services.runtime.releasePagesOfClosedWindow(showing: workspace) }
     }
     saveWindows()
   }

@@ -35,6 +35,8 @@
 #define DEW_MSG_COLORS "dew.colors"         // [themeColor css or "", bgColor css or "", MIME type, classic scrollbar width CSS px (negative: on the left), at the top "1" / "0"]
 #define DEW_MSG_SCRIPTS_UPDATE "dew.scripts" // [version, list]
 #define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]
+#define DEW_MSG_EDITED "dew.edited"         // [] the user changed a field of the frame (trusted input event)
+#define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil

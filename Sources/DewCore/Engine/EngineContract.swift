@@ -397,6 +397,9 @@ public enum ActivationReason: Sendable, Equatable {
   func goForward()
   func goToHistoryOffset(_ offset: Int)
   func navigationHistory() async -> [NavigationEntry]
+  /// The renderer processes the page's frames run in (its main frame's and each out-of-process iframe's); empty when
+  /// the engine doesn't tell (diagnostics: a freed page's processes are gone).
+  func rendererProcessIDs() async -> [Int32]
   func reload(ignoringCache: Bool)
   func stopLoading()
 
@@ -477,6 +480,9 @@ public enum ActivationReason: Sendable, Equatable {
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?)
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String)
+  /// The user changed a field of the page (a trusted `input` event: typing, paste, drop, dictation, autofill), once per
+  /// frame document.
+  func browserUserDidEdit(_ browser: any BrowserHandle)
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool  // false → engine default UI
   func browser(_ browser: any BrowserHandle, findResult: FindResult)
 

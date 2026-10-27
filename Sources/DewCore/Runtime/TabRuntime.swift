@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import os
 
 /// UI hooks the runtime needs from the app (prompts, popups, downloads, keyboard). All optional.
@@ -90,6 +91,10 @@ public final class TabRuntime {
   /// Conservative protection: once an editable element was focused, a URL-only reload cannot safely restore its
   /// contents. Keep the browser for its lifetime; blur is not evidence that edits were saved.
   private var editableTabs: Set<UUID> = []
+  /// Pages the user typed into, pasted, dropped or dictated text into (a key reached a focused field, or a field of the
+  /// page got a trusted `input`): what's typed is lost if the page is freed. For the browser's lifetime (Back can bring a
+  /// draft back from the back/forward cache). Narrower than `editableTabs` (pages focus their own fields as they load).
+  private var typedTabs: Set<UUID> = []
   private var activeDownloads: [Int: any DownloadItem] = [:]
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
@@ -275,6 +280,8 @@ public final class TabRuntime {
   public func unload(_ tab: BrowserTab) {
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     editableTabs.remove(tab.id)
+    typedTabs.remove(tab.id)
+    hiddenSince[tab.id] = nil
     toolbarHolds[tab.id] = nil
     toolbarOrigins[tab.id] = nil
     toolbarLooks[tab.id] = nil
@@ -307,12 +314,17 @@ public final class TabRuntime {
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
   public func setVisibleTabs(_ tabs: [BrowserTab]) {
     let ids = Set(tabs.map(\.id))
+    let now = Date()
     for (id, handle) in browsers {
       let visible = ids.contains(id)
       if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
+      if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
     visibleTabIDs = ids
   }
+
+  /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
+  private var hiddenSince: [UUID: Date] = [:]
 
   /// The browser `activate` last made current, until the engine creates or hands over another browser (which Chrome
   /// may treat as its last active one).
@@ -412,17 +424,248 @@ public final class TabRuntime {
 
   /// Read-only policy snapshot for diagnostics; it contains identities and protection flags, never page content.
   public var suspensionCandidates: [SuspensionPolicy.Candidate] {
-    browsers.keys.compactMap(findTab).filter { !$0.isApplet }.map { tab in
-      SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
-                                 isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
-                                 isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
-                                 notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
-                                 hasPopup: tab.liveState.popupBrowserID != nil,
-                                 hasNonRestorableState: editableTabs.contains(tab.id) || tab.liveState.canGoBack || tab.liveState.canGoForward,
-                                 isInPictureInPicture: tab.liveState.isInPictureInPicture,
-                                 hasActiveDownload: activeDownloads.values.contains {
-                                   $0.originatingBrowser == nil || $0.originatingBrowser == browsers[tab.id]?.id
-                                 })
+    browsers.keys.compactMap(findTab).filter { !$0.isApplet }.map(candidate(for:))
+  }
+
+  private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
+    SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
+                               isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
+                               isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
+                               notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
+                               hasPopup: tab.liveState.popupBrowserID != nil,
+                               hasNonRestorableState: editableTabs.contains(tab.id) || tab.liveState.canGoBack || tab.liveState.canGoForward,
+                               isInPictureInPicture: tab.liveState.isInPictureInPicture,
+                               hasActiveDownload: activeDownloads.values.contains {
+                                 $0.originatingBrowser == nil || $0.originatingBrowser == browsers[tab.id]?.id
+                               },
+                               hasEdits: typedTabs.contains(tab.id), inFullscreenWindow: tab.liveState.inFullscreenWindow)
+  }
+
+  // MARK: Pages of closed windows (2026-10-27)
+
+  /// How long a workspace a closed window showed keeps its pages loaded, in case it comes back to a window.
+  public var closedWindowGracePeriod: Duration = .seconds(10)
+  /// Between two pages freed: one page's browser closes per run-loop turn, never a burst in one frame.
+  var closedWindowReleaseSpacing: Duration = .milliseconds(16)
+  /// Workspaces a closed window showed that no window has shown since, with when they're next looked at: the end of
+  /// their grace period, then every grace period while a page is kept for what it's doing (capturing, in a mini-window,
+  /// typed into…), so it's freed soon after that ends.
+  private var closedWorkspaces: [UUID: ClosedWorkspace] = [:]
+  private struct ClosedWorkspace {
+    var due: ContinuousClock.Instant
+    /// Which closing this is: a workspace shown and closed again gets a new one, and a pass that started on the old one
+    /// leaves it alone.
+    var generation: Int
+  }
+  private var closedWorkspaceGeneration = 0
+  private var closedWorkspaceTimer: Task<Void, Never>?
+  private var releasingClosedWorkspaces = false
+  private var observingShownWorkspaces = false
+
+  /// What the last pass over closed windows' workspaces did (counts only; diagnostics and tests).
+  public struct ClosedWindowRelease: Equatable, Sendable {
+    public var freed = 0
+    public var kept: [SuspensionPolicy.KeepReason: Int] = [:]
+  }
+  public private(set) var lastClosedWindowRelease = ClosedWindowRelease()
+  /// Every page freed because its window closed, since launch.
+  public private(set) var closedWindowFreedCount = 0
+
+  /// A browser window closed and no other window shows `workspace`: after the grace period its pages' browsers close
+  /// (their renderers go with them), unless a window shows it again first. Unlike automatic suspension this doesn't wait
+  /// for the preference, the 10 most recent pages or 12 hours, and a page's back/forward history doesn't keep it: it
+  /// reloads at its URL when it's opened again. What the user still sees or would lose work in stays, not sound: it
+  /// stops with its window, as in Chrome (`SuspensionPolicy.closedWindowKeepReason`). Its title, icon, URL and place in
+  /// the sidebar stay.
+  public func releasePagesOfClosedWindow(showing workspace: Workspace) {
+    guard !isShown(workspace) else { return }
+    closedWorkspaceGeneration += 1
+    closedWorkspaces[workspace.id] = ClosedWorkspace(due: ContinuousClock.now + closedWindowGracePeriod, generation: closedWorkspaceGeneration)
+    observeShownWorkspaces()
+    scheduleClosedWorkspaceTimer()
+  }
+
+  /// The workspaces still waiting to be freed (tests, diagnostics).
+  public var closedWorkspaceIDs: Set<UUID> { Set(closedWorkspaces.keys) }
+
+  /// Shown in a window: the library's current workspace (the active window's, or the last one's while only mini-windows
+  /// are open) or another window's.
+  private func isShown(_ workspace: Workspace) -> Bool {
+    library.currentWorkspace === workspace || library.isShownInOtherWindow(workspace)
+  }
+
+  /// A window shows one of them again: it's no longer a closed window's (leaving it later is an ordinary switch).
+  private func observeShownWorkspaces() {
+    guard !observingShownWorkspaces, !closedWorkspaces.isEmpty else { return }
+    observingShownWorkspaces = true
+    withObservationTracking {
+      _ = library.currentWorkspace
+      _ = library.otherWindowsWorkspaces
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        self.observingShownWorkspaces = false
+        self.forgetShownWorkspaces()
+        self.observeShownWorkspaces()
+      }
+    }
+  }
+
+  private func forgetShownWorkspaces() {
+    for id in closedWorkspaces.keys {
+      guard let workspace = library.workspaces.first(where: { $0.id == id }) else { closedWorkspaces[id] = nil; continue }
+      if isShown(workspace) { closedWorkspaces[id] = nil }
+    }
+    if closedWorkspaces.isEmpty {
+      closedWorkspaceTimer?.cancel()
+      closedWorkspaceTimer = nil
+    }
+  }
+
+  /// Wakes when the next workspace is due, at once for one that became due while a pass was running.
+  private func scheduleClosedWorkspaceTimer() {
+    closedWorkspaceTimer?.cancel()
+    closedWorkspaceTimer = nil
+    guard let deadline = closedWorkspaces.values.map(\.due).min() else { return }
+    closedWorkspaceTimer = Task { @MainActor [weak self] in
+      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      // Its own task: a window showing one of them meanwhile cancels the timer, not a pass that's freeing pages.
+      Task { @MainActor [weak self] in await self?.releaseClosedWorkspacePages() }
+    }
+  }
+
+  /// Frees the pages of closed windows' workspaces that are due. Each page is checked again right before its browser
+  /// closes.
+  private func releaseClosedWorkspacePages() async {
+    guard !releasingClosedWorkspaces else { return }
+    forgetShownWorkspaces()
+    let now = ContinuousClock.now
+    let due = closedWorkspaces.filter { $0.value.due <= now }.map { ($0.key, $0.value.generation) }
+    guard !due.isEmpty else { scheduleClosedWorkspaceTimer(); return }
+    releasingClosedWorkspaces = true
+    defer {
+      releasingClosedWorkspaces = false
+      scheduleClosedWorkspaceTimer()
+    }
+    var pass = ClosedWindowRelease()
+    for (id, generation) in due {
+      guard let workspace = library.workspaces.first(where: { $0.id == id }) else { closedWorkspaces[id] = nil; continue }
+      var kept = false
+      for tab in workspace.tabs where browsers[tab.id] != nil {
+        // Anything may have changed while the previous page closed: the workspace back in a window (and maybe closed
+        // again: a new grace period), the page shown, deleted (waiting for Undo).
+        guard closedWorkspaces[id]?.generation == generation, !isShown(workspace), browsers[tab.id] != nil, tab.workspace === workspace,
+              !tab.liveState.pendingDeletion else { continue }
+        if let reason = SuspensionPolicy.closedWindowKeepReason(candidate(for: tab)) {
+          pass.kept[reason, default: 0] += 1
+          kept = true
+          continue
+        }
+        unload(tab)
+        pass.freed += 1
+        closedWindowFreedCount += 1
+        try? await Task.sleep(for: closedWindowReleaseSpacing)
+      }
+      // Done once nothing is kept; a page kept for now is looked at again a grace period later.
+      if closedWorkspaces[id]?.generation == generation {
+        closedWorkspaces[id] = kept ? ClosedWorkspace(due: ContinuousClock.now + closedWindowGracePeriod, generation: generation) : nil
+      }
+    }
+    lastClosedWindowRelease = pass
+    if pass.freed > 0 || !pass.kept.isEmpty {
+      let keptCount = pass.kept.values.reduce(0, +)
+      log.info("closed window: \(pass.freed, privacy: .public) page(s) freed, \(keptCount, privacy: .public) kept")
+    }
+  }
+
+  // MARK: Memory pressure (proposal B)
+
+  /// A page hidden for less than this stays, unless the pressure is critical.
+  public var pressureMinimumHidden: TimeInterval = PressureRelief.minimumHidden
+  /// The app's watch (macOS memory pressure, the 30 s budget check) runs passes only while this is on (a test running
+  /// its own passes turns it off).
+  public var automaticPressureRelief = true
+  private var relievingPressure = false
+  /// macOS's warning or critical that came while a pass was running (macOS says it once): the strongest runs next.
+  private var pendingPressureLevel: PressureRelief.Level?
+  /// The last pass that freed pages, or found it needed to (counts and sizes only).
+  public private(set) var lastPressureRelief: PressureRelief.Result?
+
+  /// The renderer processes each loaded page (applets included) lives in. All pages are asked at once (each answers
+  /// within half a second).
+  public func rendererProcessIDsByPage() async -> [UUID: Set<Int32>] {
+    let asked = browsers.map { id, handle in (id, Task { @MainActor in await handle.rendererProcessIDs() }) }
+    var out: [UUID: Set<Int32>] = [:]
+    for (id, answer) in asked { out[id] = Set(await answer.value) }
+    return out
+  }
+
+  /// The hidden pages a pass may free now, with what their own renderers hold (`census`).
+  public func pressureCandidates(census: ProcessCensus, level: PressureRelief.Level) async -> [PressureRelief.Page] {
+    let pids = await rendererProcessIDsByPage()
+    var users: [Int32: Int] = [:]
+    for set in pids.values { for pid in set { users[pid, default: 0] += 1 } }
+    let renderers = census.renderers
+    let now = Date()
+    return browsers.keys.compactMap(findTab).compactMap { tab -> PressureRelief.Page? in
+      guard !tab.isApplet, !tab.liveState.pendingDeletion, SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { return nil }
+      if level != .critical, now.timeIntervalSince(hiddenSince[tab.id] ?? now) < pressureMinimumHidden { return nil }
+      let own = (pids[tab.id] ?? []).filter { users[$0] == 1 && renderers[$0] != nil }
+      return PressureRelief.Page(id: tab.id, reclaimableBytes: own.reduce(0) { $0 + (renderers[$1] ?? 0) }, ownRenderers: own.count,
+                                 lastAccessed: tab.lastAccessed)
+    }
+  }
+
+  /// Frees hidden pages until the app is under `budget`'s target (`PressureRelief`): the ones whose own renderers hold
+  /// the most first, one per run-loop turn, each checked again right before its browser closes. Applets stay.
+  @discardableResult
+  public func relieveMemoryPressure(_ level: PressureRelief.Level, census: ProcessCensus,
+                                    budget: UInt64 = PressureRelief.budgetBytes) async -> PressureRelief.Result {
+    var result = PressureRelief.Result(level: level)
+    let excess = PressureRelief.excess(at: level, footprint: census.footprintBytes, budget: budget)
+    guard excess != 0 else { return result }
+    guard !relievingPressure else {
+      if level != .budget, (pendingPressureLevel.map { Self.strength($0) < Self.strength(level) } ?? true) { pendingPressureLevel = level }
+      return result
+    }
+    relievingPressure = true
+    defer {
+      relievingPressure = false
+      if let next = pendingPressureLevel {
+        pendingPressureLevel = nil
+        Task { @MainActor [weak self] in
+          let census = await Task.detached(priority: .utility) { ProcessCensus.current() }.value
+          await self?.relieveMemoryPressure(next, census: census, budget: budget)
+        }
+      }
+    }
+    var pages = await pressureCandidates(census: census, level: level)
+    // The app's own budget: only pages whose own renderers give memory back (the browser, GPU and shared processes alone
+    // can be over it; freeing the rest every 30 s would change nothing). macOS's warning and critical free them too.
+    if level == .budget { pages.removeAll { $0.reclaimableBytes == 0 } }
+    result.candidates = pages.count
+    let byID = Dictionary(uniqueKeysWithValues: pages.map { ($0.id, $0) })
+    for id in PressureRelief.pagesToFree(pages, excessBytes: excess) {
+      // Checked again after the previous page's turn: shown, an applet, deleted, kept for a reason, or shown moments ago.
+      guard let tab = findTab(id), browsers[id] != nil, !tab.isApplet, !tab.liveState.pendingDeletion,
+            SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil,
+            level == .critical || Date().timeIntervalSince(hiddenSince[id] ?? Date()) >= pressureMinimumHidden else { continue }
+      unload(tab)
+      result.freed.append(id)
+      result.estimatedBytes += byID[id]?.reclaimableBytes ?? 0
+      result.renderers += byID[id]?.ownRenderers ?? 0
+      try? await Task.sleep(for: closedWindowReleaseSpacing)
+    }
+    lastPressureRelief = result
+    log.info("memory pressure (\(level.rawValue, privacy: .public)): \(result.freed.count, privacy: .public) of \(result.candidates, privacy: .public) hidden page(s) freed, ~\(result.estimatedBytes >> 20, privacy: .public) MB in \(result.renderers, privacy: .public) renderer(s)")
+    return result
+  }
+
+  private static func strength(_ level: PressureRelief.Level) -> Int {
+    switch level {
+    case .budget: return 0
+    case .warning: return 1
+    case .critical: return 2
     }
   }
 
@@ -914,6 +1157,8 @@ public final class TabRuntime {
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
       editableTabs.remove(id)
+      typedTabs.remove(id)
+      hiddenSince[id] = nil
       toolbarHolds[id] = nil
       toolbarOrigins[id] = nil
       toolbarLooks[id] = nil
@@ -955,6 +1200,25 @@ public final class TabRuntime {
 
   fileprivate func findResult(_ browser: any BrowserHandle, _ result: FindResult) {
     tab(for: browser)?.liveState.findResult = result
+  }
+
+  /// A key the app didn't take goes to the page: typed into a focused field (characters, delete, return, paste or cut),
+  /// the page now holds the user's edits.
+  fileprivate func noteKeyReachingPage(_ event: NSEvent, in browser: any BrowserHandle) {
+    guard event.type == .keyDown, browser.state.isEditableFocused, let tab = tab(for: browser), !typedTabs.contains(tab.id) else { return }
+    let mods = event.modifierFlags.intersection([.command, .control])
+    let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    let edits: Bool
+    if mods == .command {
+      edits = key == "v" || key == "x"
+    } else if mods.isEmpty {
+      // Not a function key (arrows, F-keys, Home…: private-use characters), Tab or Esc.
+      let scalar = event.characters?.unicodeScalars.first?.value ?? 0
+      edits = scalar != 0 && scalar != 0x09 && scalar != 0x1b && !(0xF700...0xF8FF).contains(scalar)
+    } else {
+      edits = false
+    }
+    if edits { typedTabs.insert(tab.id) }
   }
 
   fileprivate func focusChanged(_ browser: any BrowserHandle, _ focused: Bool) {
@@ -1203,9 +1467,15 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, findResult: FindResult) { runtime?.findResult(browser, findResult) }
     func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool {
-      runtime?.host?.handleKeyEvent(event, from: runtime?.tab(for: browser), isPreDispatch: isPreDispatch) ?? false
+      let handled = runtime?.host?.handleKeyEvent(event, from: runtime?.tab(for: browser), isPreDispatch: isPreDispatch) ?? false
+      if isPreDispatch, !handled { runtime?.noteKeyReachingPage(event, in: browser) }
+      return handled
     }
     func browser(_ browser: any BrowserHandle, didChangeFocus focused: Bool) { runtime?.focusChanged(browser, focused) }
+    func browserUserDidEdit(_ browser: any BrowserHandle) {
+      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      runtime.typedTabs.insert(tab.id)
+    }
     func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
       guard let runtime, let tab = runtime.tab(for: browser) else { return [] }
       return runtime.contextMenuActions(for: tab, context: context)
@@ -1263,15 +1533,60 @@ public enum SuspensionPolicy {
     public var hasNonRestorableState: Bool
     public var isInPictureInPicture: Bool
     public var hasActiveDownload: Bool
+    /// The user typed into a field of the page (`TabRuntime.noteKeyReachingPage`).
+    public var hasEdits: Bool
+    /// The page plays in its own full-screen window (a video's full screen).
+    public var inFullscreenWindow: Bool
     public init(id: UUID, lastAccessed: Date?, isVisible: Bool, isPlayingAudio: Bool = false, inMiniWindow: Bool = false,
                 isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false, hasPopup: Bool = false,
-                hasNonRestorableState: Bool = false, isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false) {
+                hasNonRestorableState: Bool = false, isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false,
+                hasEdits: Bool = false, inFullscreenWindow: Bool = false) {
       self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.isPlayingAudio = isPlayingAudio
       self.inMiniWindow = inMiniWindow; self.isCapturingMedia = isCapturingMedia
       self.notificationsAlwaysAllowed = notificationsAlwaysAllowed; self.hasPopup = hasPopup
       self.hasNonRestorableState = hasNonRestorableState
       self.isInPictureInPicture = isInPictureInPicture; self.hasActiveDownload = hasActiveDownload
+      self.hasEdits = hasEdits; self.inFullscreenWindow = inFullscreenWindow
     }
+  }
+
+  /// Why a page of a closed window's workspace keeps its browser.
+  public enum KeepReason: String, CaseIterable, Sendable {
+    /// On screen: in a window, a mini-window or a full-screen video window.
+    case shown
+    /// Picture in picture (a video's, or a document's PiP window).
+    case pictureInPicture
+    /// Using the camera, the microphone or sharing the screen.
+    case capturing
+    /// Playing sound the user hears (a muted page isn't heard): kept under memory pressure only. A closed window's
+    /// page stops playing with its window, as in Chrome (2026-10-27).
+    case audible
+    /// Typed into: what was typed would be lost.
+    case edits
+    /// Its popup (a sign-in window) is open.
+    case popup
+    /// A download it started is running.
+    case download
+  }
+
+  /// A closed window's page stays loaded only for what the user still sees, or would lose (2026-10-27): not for
+  /// sound it plays (it stops with its window), not for being recent, not for its back/forward history
+  /// (it reloads at its URL), and not for its site being allowed to notify (its notifications come again once the page
+  /// is open).
+  public static func closedWindowKeepReason(_ c: Candidate) -> KeepReason? {
+    if c.isVisible || c.inMiniWindow || c.inFullscreenWindow { return .shown }
+    if c.isInPictureInPicture { return .pictureInPicture }
+    if c.isCapturingMedia { return .capturing }
+    if c.hasEdits { return .edits }
+    if c.hasPopup { return .popup }
+    if c.hasActiveDownload { return .download }
+    return nil
+  }
+
+  /// A hidden page stays loaded under memory pressure for a closed window's reasons and for sound it plays (a page of an
+  /// open window the user is listening to).
+  public static func pressureKeepReason(_ c: Candidate) -> KeepReason? {
+    closedWindowKeepReason(c) ?? (c.isPlayingAudio ? .audible : nil)
   }
 
   public static let maxIdle: TimeInterval = 12 * 3600

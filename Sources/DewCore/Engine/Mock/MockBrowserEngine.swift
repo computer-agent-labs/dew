@@ -476,6 +476,31 @@ public final class MockBrowserHandle: BrowserHandle {
     return req
   }
 
+  /// The renderer processes the page reports (`rendererProcessIDs`).
+  public var simulatedRendererPIDs: [Int32] = []
+  public func rendererProcessIDs() async -> [Int32] { simulatedRendererPIDs }
+
+  /// The page uses the camera, the microphone or shares the screen (or stops).
+  public func simulateCapture(camera: Bool = false, microphone: Bool = false, screen: Bool = false) {
+    state.isCapturingCamera = camera
+    state.isCapturingMicrophone = microphone
+    state.isCapturingScreen = screen
+    notify(.capture)
+  }
+
+  /// A key pressed while the page has the keyboard: the engine asks before the page gets it. Returns whether the app
+  /// took it.
+  @discardableResult
+  public func simulateKeyDown(_ characters: String, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                       context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                       isARepeat: false, keyCode: 0) else { return false }
+    return delegate?.browser(self, handleKeyEvent: event, isPreDispatch: true) ?? false
+  }
+
+  /// Text arrived in a field without a key (Paste from a menu, a drop, dictation, autofill): the page's `input` event.
+  public func simulateUserEdit() { delegate?.browserUserDidEdit(self) }
+
   public func simulateEditableFocus(_ focused: Bool) {
     state.isEditableFocused = focused
     notify(.focus)

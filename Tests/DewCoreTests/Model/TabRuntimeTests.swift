@@ -723,6 +723,359 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: form), "Blur must not lose form protection")
   }
 
+  // MARK: Pages of closed windows
+
+  /// A workspace a closed window showed, with loaded pages (all hidden: no window shows it).
+  private func closedWindowWorkspace(_ urls: [String]) -> (Workspace, [BrowserTab]) {
+    let closed = Workspace(title: "Closed")
+    library.addToWorkspaces(closed)
+    let tabs = urls.map { url -> BrowserTab in
+      let tab = actions.createTab(in: closed, url: URL(string: url)!, switchToTab: false)!
+      runtime.ensureBrowser(for: tab)
+      tab.lastAccessed = Date()
+      return tab
+    }
+    runtime.setVisibleTabs([])
+    runtime.closedWindowGracePeriod = .milliseconds(100)
+    runtime.closedWindowReleaseSpacing = .zero
+    return (closed, tabs)
+  }
+
+  private func waitForClosedWindowRelease() async { try? await Task.sleep(for: .milliseconds(400)) }
+
+  func testClosedWindowFreesItsWorkspacesPagesAfterTheGracePeriodWithHistoryAndRecentPages() async {
+    let (closed, tabs) = closedWindowWorkspace(["https://a.test/", "https://b.test/one", "https://c.test/"])
+    mock(tabs[1]).load(URL(string: "https://b.test/two")!)
+    XCTAssertTrue(tabs[1].liveState.canGoBack)
+    actions.preferences.enableAutomaticPageSuspension = false
+    let handles = tabs.map(mock)
+    let rows = closed.tabs.map(\.id)
+    let titles = tabs.map(\.title), urls = tabs.map(\.url), icons = tabs.map(\.faviconURL)
+
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    runtime.runSuspensionPass()
+    XCTAssertEqual(tabs.filter { runtime.browser(for: $0) != nil }.count, 3, "nothing goes during the grace period")
+    await waitForClosedWindowRelease()
+
+    for (tab, handle) in zip(tabs, handles) {
+      XCTAssertNil(runtime.browser(for: tab), "freed: \(tab.url!)")
+      XCTAssertTrue(handle.isClosed, "its browser closed")
+      XCTAssertFalse(tab.liveState.hasBrowser)
+    }
+    XCTAssertEqual(runtime.lastClosedWindowRelease.freed, 3, "history, recency and the suspension preference don't keep them")
+    XCTAssertEqual(tabs.map(\.title), titles)
+    XCTAssertEqual(tabs.map(\.url), urls, "the page with history reloads at its URL")
+    XCTAssertEqual(tabs.map(\.faviconURL), icons)
+    XCTAssertEqual(closed.tabs.map(\.id), rows, "same pages, same places in the sidebar")
+    XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
+
+    // Opened again: the page loads at its URL.
+    runtime.activate(tabs[1])
+    XCTAssertEqual(runtime.browser(for: tabs[1])?.state.url, URL(string: "https://b.test/two")!)
+  }
+
+  func testClosedWindowKeepsWhatTheUserSeesOrWouldLoseNotItsSound() async {
+    let (closed, tabs) = closedWindowWorkspace([
+      "https://shown.test/", "https://mini.test/", "https://fullscreen.test/video", "https://pip.test/video",
+      "https://camera.test/", "https://music.test/audio", "https://form.test/", "https://muted.test/audio",
+      "https://control.test/",
+    ])
+    let (shown, mini, fullscreen, pip, camera, music, form, muted, control) =
+      (tabs[0], tabs[1], tabs[2], tabs[3], tabs[4], tabs[5], tabs[6], tabs[7], tabs[8])
+    runtime.setVisibleTabs([shown])
+    mini.liveState.miniWindowID = UUID()
+    fullscreen.liveState.inFullscreenWindow = true
+    mock(pip).togglePictureInPicture()
+    mock(camera).simulateCapture(camera: true)
+    XCTAssertTrue(music.liveState.isPlayingAudio)
+    mock(form).simulateEditableFocus(true)
+    mock(form).simulateKeyDown("h")
+    mock(form).simulateEditableFocus(false)
+    mock(muted).setAudioMuted(true)
+    // Focused fields that weren't typed into (pages focus their own as they load), or keys that didn't type.
+    let focusedOnly = actions.createTab(in: closed, url: URL(string: "https://search.test/")!, switchToTab: false)!
+    runtime.ensureBrowser(for: focusedOnly)
+    mock(focusedOnly).simulateEditableFocus(true)
+    mock(focusedOnly).simulateKeyDown("\t")
+    mock(focusedOnly).simulateKeyDown("c", modifiers: .command)
+    mock(focusedOnly).simulateKeyDown(String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)))
+    mock(control).simulateKeyDown("a")
+    // A site always allowed to notify: its notifications come again once its workspace is open.
+    let notifying = PagePreference(host: "notify.test")
+    notifying.notifications = .always
+    library.addPagePreference(notifying)
+    let notify = actions.createTab(in: closed, url: URL(string: "https://notify.test/")!, switchToTab: false)!
+    runtime.ensureBrowser(for: notify)
+    XCTAssertTrue(runtime.suspensionCandidates.first { $0.id == notify.id }!.notificationsAlwaysAllowed)
+
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+
+    for tab in [shown, mini, fullscreen, pip, camera, form] {
+      XCTAssertNotNil(runtime.browser(for: tab), "kept: \(tab.url!)")
+    }
+    XCTAssertNil(runtime.browser(for: music), "playing sound: it stops with its window, as in Chrome")
+    XCTAssertNil(runtime.browser(for: muted), "muted: freed too")
+    XCTAssertNil(runtime.browser(for: focusedOnly), "focused, not typed into: freed")
+    XCTAssertNil(runtime.browser(for: notify), "allowed to notify: freed")
+    XCTAssertNil(runtime.browser(for: control))
+    XCTAssertEqual(runtime.lastClosedWindowRelease.kept,
+                   [.shown: 3, .pictureInPicture: 1, .capturing: 1, .edits: 1])
+    XCTAssertEqual(runtime.closedWorkspaceIDs, [closed.id], "looked at again every grace period while pages are kept")
+
+    // Once the camera is off and the mini-window is back: the next pass frees them.
+    mock(camera).simulateCapture()
+    mini.liveState.miniWindowID = nil
+    await waitForClosedWindowRelease()
+    XCTAssertNil(runtime.browser(for: camera))
+    XCTAssertNil(runtime.browser(for: mini))
+    XCTAssertNotNil(runtime.browser(for: form), "typed-in pages stay")
+
+    // Away and back: Back can bring the draft back from the back/forward cache, so the page stays typed into.
+    mock(form).load(URL(string: "https://form.test/elsewhere")!)
+    await waitForClosedWindowRelease()
+    XCTAssertNotNil(runtime.browser(for: form), "typed into for the browser's lifetime")
+  }
+
+  func testTextPastedOrDroppedWithoutAKeyKeepsThePage() async {
+    let (closed, tabs) = closedWindowWorkspace(["https://pasted.test/", "https://control.test/"])
+    mock(tabs[0]).simulateUserEdit()   // Edit › Paste, a drop, dictation: the page's input event, no key
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertNotNil(runtime.browser(for: tabs[0]))
+    XCTAssertNil(runtime.browser(for: tabs[1]))
+    XCTAssertEqual(runtime.lastClosedWindowRelease.kept, [.edits: 1])
+  }
+
+  func testAWorkspaceThatBecomesDueWhileAnotherIsFreedIsFreedToo() async {
+    // A workspace with many pages takes a while; another closed 50 ms after it is due while that pass runs.
+    let (first, firstTabs) = closedWindowWorkspace((0..<10).map { "https://first\($0).test/" })
+    runtime.closedWindowReleaseSpacing = .milliseconds(40)
+    let second = Workspace(title: "Second")
+    library.addToWorkspaces(second)
+    let secondTabs = (0..<3).map { i -> BrowserTab in
+      let tab = actions.createTab(in: second, url: URL(string: "https://second\(i).test/")!, switchToTab: false)!
+      runtime.ensureBrowser(for: tab)
+      return tab
+    }
+    runtime.setVisibleTabs([])
+    runtime.releasePagesOfClosedWindow(showing: first)
+    try? await Task.sleep(for: .milliseconds(50))
+    runtime.releasePagesOfClosedWindow(showing: second)
+    try? await Task.sleep(for: .milliseconds(1_200))
+    XCTAssertTrue((firstTabs + secondTabs).allSatisfy { runtime.browser(for: $0) == nil }, "both freed")
+    XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
+  }
+
+  func testAWorkspaceShownAndClosedAgainDuringItsPassGetsAWholeNewGracePeriod() async {
+    let (closed, tabs) = closedWindowWorkspace((0..<10).map { "https://p\($0).test/" })
+    runtime.closedWindowReleaseSpacing = .milliseconds(40)
+    runtime.closedWindowGracePeriod = .milliseconds(300)
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    // The pass has started and freed a page or two; the workspace comes to a window and its window closes again.
+    _ = await pollUntil(timeout: 2) { tabs.contains { self.runtime.browser(for: $0) == nil } }
+    library.otherWindowsWorkspaces = [closed]
+    library.otherWindowsWorkspaces = []
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    let loaded = tabs.filter { runtime.browser(for: $0) != nil }.count
+    try? await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(tabs.filter { runtime.browser(for: $0) != nil }.count, loaded, "nothing more goes before the new grace period ends")
+    try? await Task.sleep(for: .milliseconds(1_000))
+    XCTAssertTrue(tabs.allSatisfy { runtime.browser(for: $0) == nil }, "then everything goes")
+    XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
+  }
+
+  func testAClosedWindowsPageWaitingForUndoKeepsItsBrowser() async {
+    let (closed, tabs) = closedWindowWorkspace(["https://deleted.test/", "https://control.test/"])
+    tabs[0].liveState.pendingDeletion = true
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertNotNil(runtime.browser(for: tabs[0]), "Undo's to decide")
+    XCTAssertNil(runtime.browser(for: tabs[1]))
+  }
+
+  private func pollUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
+    let end = Date().addingTimeInterval(timeout)
+    while Date() < end {
+      if condition() { return true }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    return condition()
+  }
+
+  func testTypingIntoAPageCountsOnlyKeysThatReachAFocusedField() {
+    let page = openTab("https://editor.test/")
+    let candidate = { self.runtime.suspensionCandidates.first { $0.id == page.id }! }
+    mock(page).simulateKeyDown("a")
+    XCTAssertFalse(candidate().hasEdits, "no field has the focus")
+    mock(page).simulateEditableFocus(true)
+    XCTAssertFalse(candidate().hasEdits, "focused only")
+    mock(page).simulateKeyDown("v", modifiers: .command)
+    XCTAssertTrue(candidate().hasEdits, "pasted")
+  }
+
+  func testClosedWindowReleaseIsCancelledWhenTheWorkspaceComesBackToAWindow() async {
+    let (closed, tabs) = closedWindowWorkspace(["https://a.test/", "https://b.test/"])
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    // Another window shows it before the grace period ends, then switches away from it: an ordinary switch now.
+    library.otherWindowsWorkspaces = [closed]
+    await nextTurn()
+    library.otherWindowsWorkspaces = []
+    await waitForClosedWindowRelease()
+    XCTAssertEqual(tabs.filter { runtime.browser(for: $0) != nil }.count, 2, "kept: it came back to a window")
+    XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
+
+    // The active window going to it cancels too.
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    library.currentWorkspace = closed
+    await waitForClosedWindowRelease()
+    XCTAssertEqual(tabs.filter { runtime.browser(for: $0) != nil }.count, 2)
+
+    // A workspace a window still shows is never freed.
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
+    library.currentWorkspace = ws
+    await waitForClosedWindowRelease()
+    XCTAssertEqual(tabs.filter { runtime.browser(for: $0) != nil }.count, 2)
+  }
+
+  func testClosedWindowReleaseLeavesOtherWorkspacesAlone() async {
+    let other = openTab("https://current.test/")
+    let (closed, tabs) = closedWindowWorkspace(["https://a.test/"])
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertNil(runtime.browser(for: tabs[0]))
+    XCTAssertNotNil(runtime.browser(for: other), "the hidden page of a shown workspace is the suspension timer's")
+  }
+
+  // MARK: Memory pressure (proposal B)
+
+  private func census(_ renderers: [Int32], mbEach: UInt64 = 100, mainMB: UInt64 = 500) -> ProcessCensus {
+    ProcessCensus(processes: [.init(pid: 99_999, type: "", footprintBytes: mainMB << 20)]
+                  + renderers.map { .init(pid: $0, type: "renderer", footprintBytes: mbEach << 20) })
+  }
+
+  func testMemoryPressureFreesFirstTheHiddenPageWhoseOwnRenderersHoldTheMost() async {
+    let visible = openTab("https://visible.test/")
+    let iframes = openTab("https://iframes.test/")
+    let light = openTab("https://light.test/")
+    let sharing = openTab("https://sharing.test/")
+    let typed = openTab("https://typed.test/")
+    let audio = openTab("https://music.test/audio")
+    mock(visible).simulatedRendererPIDs = [1]
+    mock(iframes).simulatedRendererPIDs = [2, 3, 4, 5]   // a page full of other sites' iframes: one renderer each
+    mock(light).simulatedRendererPIDs = [6]
+    mock(sharing).simulatedRendererPIDs = [1]            // the visible page's renderer: nothing of its own
+    mock(typed).simulatedRendererPIDs = [7, 8]
+    mock(audio).simulatedRendererPIDs = [9, 10]
+    mock(typed).simulateEditableFocus(true)
+    mock(typed).simulateKeyDown("x")
+    runtime.setVisibleTabs([visible])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .zero
+    let all = census(Array(1...10))   // 1,500 MB
+
+    // Over a 1,300 MB budget, down to its 85 % (1,105 MB): 395 MB to free; the page with 4 renderers of its own is enough.
+    let first = await runtime.relieveMemoryPressure(.budget, census: all, budget: 1_300 << 20)
+    XCTAssertEqual(first.freed, [iframes.id])
+    XCTAssertEqual(first.renderers, 4)
+    XCTAssertEqual(first.estimatedBytes, 400 << 20)
+    XCTAssertEqual(first.candidates, 2, "visible, typed-in and playing pages aren't candidates, nor in a budget pass one with no renderer of its own")
+    XCTAssertTrue(iframes.liveState.hasBrowser == false && iframes.url == URL(string: "https://iframes.test/"))
+
+    // Under the budget: nothing.
+    let under = await runtime.relieveMemoryPressure(.budget, census: census([1, 6, 7, 8, 9, 10]), budget: 1_300 << 20)
+    XCTAssertTrue(under.freed.isEmpty)
+    XCTAssertNotNil(runtime.browser(for: light))
+
+    // Critical: every page that may be freed, own renderers first.
+    let critical = await runtime.relieveMemoryPressure(.critical, census: census([1, 6, 7, 8, 9, 10]))
+    XCTAssertEqual(critical.freed, [light.id, sharing.id])
+    for tab in [visible, typed, audio] { XCTAssertNotNil(runtime.browser(for: tab), "kept: \(tab.url!)") }
+  }
+
+  func testMemoryPressureLeavesPagesHiddenMomentsAgoUnlessCritical() async {
+    let shown = openTab("https://shown.test/")
+    let left = openTab("https://left.test/")
+    mock(left).simulatedRendererPIDs = [2]
+    runtime.setVisibleTabs([shown])
+    runtime.closedWindowReleaseSpacing = .zero
+    let warning = await runtime.relieveMemoryPressure(.warning, census: census([1, 2]))
+    XCTAssertTrue(warning.freed.isEmpty, "hidden for less than a minute")
+    let critical = await runtime.relieveMemoryPressure(.critical, census: census([1, 2]))
+    XCTAssertEqual(critical.freed, [left.id])
+  }
+
+  func testABudgetPassLeavesPagesWithNoRendererOfTheirOwn() async {
+    // The browser and shared processes alone are over the budget: freeing pages that share their renderer gives nothing.
+    let shown = openTab("https://shown.test/")
+    let sharing = openTab("https://sharing.test/")
+    mock(shown).simulatedRendererPIDs = [1]
+    mock(sharing).simulatedRendererPIDs = [1]
+    runtime.setVisibleTabs([shown])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .zero
+    let pass = await runtime.relieveMemoryPressure(.budget, census: census([1], mainMB: 2_000), budget: 1_000 << 20)
+    XCTAssertTrue(pass.freed.isEmpty)
+    XCTAssertNotNil(runtime.browser(for: sharing))
+    let warning = await runtime.relieveMemoryPressure(.warning, census: census([1], mainMB: 2_000), budget: 1_000 << 20)
+    XCTAssertEqual(warning.freed, [sharing.id], "macOS's warning frees it")
+  }
+
+  func testCriticalPressureDuringAPassRunsOnceThatPassEnds() async {
+    let shown = openTab("https://shown.test/")
+    let pages = (0..<4).map { openTab("https://p\($0).test/") }
+    for (i, page) in pages.enumerated() { mock(page).simulatedRendererPIDs = [Int32(10 + i)] }
+    mock(shown).simulatedRendererPIDs = [1]
+    runtime.setVisibleTabs([shown])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .milliseconds(50)
+    // A budget pass that frees two pages (1,000 MB over a 950 MB budget, each page 100 MB of its own); macOS says
+    // critical meanwhile.
+    let budget = Task { await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 10, 11, 12, 13]), budget: 950 << 20) }
+    try? await Task.sleep(for: .milliseconds(10))
+    let dropped = await runtime.relieveMemoryPressure(.critical, census: census([1, 10, 11, 12, 13]))
+    XCTAssertTrue(dropped.freed.isEmpty, "a pass is running")
+    _ = await budget.value
+    try? await Task.sleep(for: .milliseconds(1_000))
+    XCTAssertTrue(pages.allSatisfy { runtime.browser(for: $0) == nil }, "critical ran after it")
+    XCTAssertNotNil(runtime.browser(for: shown))
+  }
+
+  func testAPressurePassChecksEachPageAgainBeforeFreeingIt() async {
+    let shown = openTab("https://shown.test/")
+    let first = openTab("https://first.test/")
+    let second = openTab("https://second.test/")
+    mock(first).simulatedRendererPIDs = [2, 3]
+    mock(second).simulatedRendererPIDs = [4]
+    runtime.setVisibleTabs([shown])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .milliseconds(100)
+    let pass = Task { await self.runtime.relieveMemoryPressure(.warning, census: self.census([2, 3, 4])) }
+    try? await Task.sleep(for: .milliseconds(30))
+    // While the first page closes, the second is shown, then hidden again moments later.
+    runtime.setVisibleTabs([second])
+    runtime.pressureMinimumHidden = 60
+    runtime.setVisibleTabs([shown])
+    let result = await pass.value
+    XCTAssertEqual(result.freed, [first.id])
+    XCTAssertNotNil(runtime.browser(for: second), "hidden moments ago when its turn came")
+  }
+
+  func testPressureReliefExcessAndOrder() {
+    let gb: UInt64 = 1 << 30
+    XCTAssertEqual(PressureRelief.excess(at: .budget, footprint: 5 * gb, budget: 6 * gb), 0, "under the budget")
+    XCTAssertEqual(PressureRelief.excess(at: .budget, footprint: 7 * gb, budget: 6 * gb), 7 * gb - PressureRelief.targetBytes(budget: 6 * gb))
+    XCTAssertEqual(PressureRelief.excess(at: .warning, footprint: 1 * gb, budget: 6 * gb), PressureRelief.warningMinimumBytes)
+    XCTAssertNil(PressureRelief.excess(at: .critical, footprint: 1 * gb, budget: 6 * gb))
+    let old = Date(timeIntervalSince1970: 1), new = Date()
+    let a = PressureRelief.Page(id: UUID(), reclaimableBytes: 0, ownRenderers: 0, lastAccessed: old)
+    let b = PressureRelief.Page(id: UUID(), reclaimableBytes: 300, ownRenderers: 3, lastAccessed: new)
+    let c = PressureRelief.Page(id: UUID(), reclaimableBytes: 0, ownRenderers: 0, lastAccessed: new)
+    XCTAssertEqual(PressureRelief.pagesToFree([c, a, b], excessBytes: nil), [b.id, a.id, c.id])
+    XCTAssertEqual(PressureRelief.pagesToFree([c, a, b], excessBytes: 200), [b.id])
+  }
+
   func testProfilePerPage_sharedByDefault_separatePerWorkspace_privatePerPage() async {
     let a = openTab("https://a.com"), b = openTab("https://b.com")
     XCTAssertEqual(mock(a).profile, .shared)

@@ -278,6 +278,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case enableAnimations, reduceHints, orderedLockedTabList, showUrlInTitleBar, prefer60FPS, enableNudges
   /// "Only Color Loaded Page Icons", shown in Advanced.
   case onlyColorLoadedTabIcons, glassBackground
+  /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
+  case preferHardwareVideoOnYouTube
 }
 
 /// Web notification preference.
