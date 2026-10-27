@@ -63,7 +63,11 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(d.e2eActiveTabID(), o[0], "closing the last tab selects the previous one")
         let undoTarget = NSApp.target(forAction: Selector(("undo:")), to: nil, from: nil).map { String(describing: type(of: $0)) } ?? "nil"
         ctx.log("⌘Z → undo: resolves to \(undoTarget); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-        ctx.expect(undoTarget == "AppDelegate", "Edit ▸ Undo (⌘Z) reaches the app's undo (responder chain)", "undo: resolves to \(undoTarget)")
+        // The page shown after the switch takes the keyboard focus on the next turn + 50 ms: once it has it, Edit ▸ Undo is
+        // the page's own undo (as in any browser); ⌘Z itself still reaches the app's (checked below).
+        let pageFocused = w.firstResponder.map { String(describing: type(of: $0)) } == "RenderWidgetHostViewCocoa"
+        ctx.expect(undoTarget == "AppDelegate" || pageFocused, "Edit ▸ Undo (⌘Z) reaches the app's undo (responder chain) until the page takes the focus",
+                   "undo: resolves to \(undoTarget)")
         await E2EInput.press("z", modifiers: .command, in: w)
         if await ctx.poll(timeout: 1.5, { ctx.tab(d, o[2]) != nil }) {
           await E2EInput.press("z", modifiers: .command, in: w)
@@ -775,6 +779,8 @@ final class UISuites: E2ESuiteProvider {
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
+      // MARK: Page switch, tile click and resize lag (UILagTests.swift)
+      addLagTests(s)
     }
   }
 

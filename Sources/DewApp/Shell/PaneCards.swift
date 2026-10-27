@@ -457,10 +457,11 @@ struct BrowserHostView: NSViewRepresentable {
   }
 
   func updateNSView(_ view: BrowserContainerView, context: Context) {
-    updateBrowser(in: view, coordinator: context.coordinator)
+    updateBrowser(in: view, coordinator: context.coordinator, animated: context.transaction.animation != nil)
   }
 
-  func updateBrowser(in view: BrowserContainerView, coordinator: Coordinator) {
+  /// - Parameter animated: SwiftUI animates this update (the container's frame changes over the next frames).
+  func updateBrowser(in view: BrowserContainerView, coordinator: Coordinator, animated: Bool = false) {
     coordinator.updateGeneration &+= 1
     let generation = coordinator.updateGeneration
     view.layer?.cornerRadius = cornerRadius
@@ -471,7 +472,7 @@ struct BrowserHostView: NSViewRepresentable {
       return
     }
     if let browser = runtime.browser(for: tab) {
-      view.show(browser.view, frame: contentFrame, containerSize: containerSize)
+      view.show(browser.view, frame: contentFrame, containerSize: containerSize, animated: animated)
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
@@ -526,20 +527,45 @@ final class BrowserContainerView: NSView {
   /// every display frame but calls `show` once, and a page framed for the final layout sat at its end size inside a
   /// still-moving container (leaving focus mode flickered the right side, shrank the page, then resized it).
   private var pageInsets = NSEdgeInsets()
+  /// The container's size in the layout `show` was given (where an animation of its frame ends).
+  private var targetSize: CGSize?
+  /// The page's size while the container moves: resizing a Chromium page holds the window's frames until the page has
+  /// drawn at the new size, so a page resized on every animation frame froze sidebar / focus mode / split animations
+  /// (~0.28 s on real pages) and halved live resize's frame rate. While the container animates the page keeps
+  /// the larger of its size and its end size and only the clip moves: no
+  /// blank strip, one resize at each end. Through a live resize it grows ahead of the window and follows it at most
+  /// every `liveResizeInterval`.
+  private var heldSize: CGSize?
+  private var lastResize: TimeInterval = 0
+  private var attachedFresh = false
+  /// The last `show` came with an animation: a direct change (a divider step) needs no hold.
+  private var holdsThroughAnimation = false
+  private var settleTimer: Timer?
+  static let liveResizeInterval: TimeInterval = 0.1
+  /// How far ahead of the window the page grows during a live resize (points).
+  static let liveResizeSlack: CGFloat = 120
 
   /// - Parameters:
   ///   - frame: the page's frame for the container's final size.
   ///   - containerSize: that final size (defaults to the frame filling the container).
-  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil) {
+  ///   - animated: SwiftUI animates the container to that size (the page is held meanwhile); else the page just fits.
+  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false) {
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else { return }
     if browserView.superview !== self {
       browserView.removeFromSuperview()
       addSubview(browserView)
+      // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
+      heldSize = nil
+      attachedFresh = true
     }
     browserView.autoresizingMask = []
     let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
     pageInsets = NSEdgeInsets(top: frame.minY, left: frame.minX, bottom: container.height - frame.maxY, right: container.width - frame.maxX)
+    // A re-show with the same target mid-animation (the browser created a turn later, an observation re-run) isn't the
+    // end of the animation: it keeps the hold.
+    if animated || targetSize != container { holdsThroughAnimation = animated }
+    targetSize = container
     placePage()
   }
 
@@ -548,13 +574,67 @@ final class BrowserContainerView: NSView {
     placePage()
   }
 
+  override func viewDidEndLiveResize() {
+    super.viewDidEndLiveResize()
+    placePage()
+  }
+
+  private func pageSize(in container: CGSize) -> CGSize {
+    CGSize(width: max(0, container.width - pageInsets.left - pageInsets.right),
+           height: max(0, container.height - pageInsets.top - pageInsets.bottom))
+  }
+
   /// Frames the page from the container's current bounds (flipped: y from the top).
-  private func placePage() {
+  private func placePage(settled: Bool = false) {
     guard let page = subviews.first else { return }
-    let frame = CGRect(x: pageInsets.left, y: pageInsets.top,
-                       width: max(0, bounds.width - pageInsets.left - pageInsets.right),
-                       height: max(0, bounds.height - pageInsets.top - pageInsets.bottom))
-    if page.frame != frame { page.frame = frame }
+    // A spring's last frames wobble within half a point of its end: the page fits the end (each sub-point refit was a
+    // page resize, several per sidebar toggle).
+    let atTarget = targetSize.map { abs($0.width - bounds.width) < 0.5 && abs($0.height - bounds.height) < 0.5 } ?? true
+    let wobble = !settled && holdsThroughAnimation && !inLiveResize && targetSize != nil && atTarget
+    let exact = pageSize(in: bounds.size)
+    let fit = wobble ? pageSize(in: targetSize ?? bounds.size) : exact
+    let current = attachedFresh ? fit : page.frame.size
+    attachedFresh = false
+    var size = fit
+    if !settled, inLiveResize {
+      let held = heldSize ?? current
+      let ahead = CGSize(width: fit.width + Self.liveResizeSlack, height: fit.height + Self.liveResizeSlack)
+      let recent = ProcessInfo.processInfo.systemUptime - lastResize < Self.liveResizeInterval
+      if fit.width > held.width || fit.height > held.height {
+        // The window outgrew it (the card would show a strip it doesn't cover): at once, ahead of the window both ways.
+        size = CGSize(width: max(held.width, ahead.width), height: max(held.height, ahead.height))
+      } else if recent || held.width - fit.width <= 2 * Self.liveResizeSlack && held.height - fit.height <= 2 * Self.liveResizeSlack {
+        size = held
+      } else {
+        // Well past the shrinking window: it follows, still ahead of it (a step back needs no resize).
+        size = ahead
+      }
+    } else if !settled, !atTarget, holdsThroughAnimation {
+      let end = targetSize.map { pageSize(in: $0) } ?? fit
+      let held = heldSize ?? current
+      size = CGSize(width: max(held.width, end.width, fit.width), height: max(held.height, end.height, fit.height))
+    }
+    // Sized to the end while the card is a fraction of a point off it: fitted exactly once the card stands still.
+    if size == exact {
+      heldSize = nil
+      settleTimer?.invalidate()
+      settleTimer = nil
+    } else {
+      heldSize = size
+      // An animation's last frame can stop short of the layout's size (rounding) and a live resize can pause: the page
+      // fits once its container has stood still (0.4 s, a live resize 0.6 s: a busy Mac's frames and steps come slower).
+      settleTimer?.invalidate()
+      let timer = Timer(timeInterval: inLiveResize ? 0.6 : 0.4, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { self?.placePage(settled: true) }
+      }
+      RunLoop.main.add(timer, forMode: .common)   // live resize runs the event-tracking mode
+      settleTimer = timer
+    }
+    let frame = CGRect(origin: CGPoint(x: pageInsets.left, y: pageInsets.top), size: size)
+    if page.frame != frame {
+      if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
+      page.frame = frame
+    }
   }
 
   func hideAll() {

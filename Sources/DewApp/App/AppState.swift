@@ -128,6 +128,10 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
+  @ObservationIgnored private var nextTurnRefreshPending = false
+  /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
+  @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
   /// in an extension popup.
@@ -199,6 +203,7 @@ final class AppState {
     isClosed = true
     isActiveWindow = false
     displayDebounce?.cancel()
+    nextTurnRefreshPending = false
     focusTask?.cancel()
     displayedPrimaryTab = nil
     displayedSecondaryTab = nil
@@ -240,9 +245,24 @@ final class AppState {
   /// `refreshDisplayedTabs(engineAfterCommit:)` defers as asked (false: in place; perf comparison).
   static var defersEngineUntilCommitted = true
 
-  func refreshDisplayedTabs(immediately: Bool = false, engineAfterCommit: Bool = false) {
+  /// Shows the panes' pages and syncs the engine: `immediately`, on the next main-loop turn (`nextTurn`: a page the user
+  /// switched to, with whatever else the same input changed — the focused pane, a split screen opening), or after 100 ms
+  /// (background changes, coalesced). The pages are read when it applies: rapid switching shows the last one asked for.
+  /// Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the way
+  /// aren't shown, so they aren't loaded either.
+  func refreshDisplayedTabs(immediately: Bool = false, nextTurn: Bool = false, engineAfterCommit: Bool = false) {
     noteActiveTabChange()
+    var nextTurn = nextTurn
+    if nextTurn {
+      let now = ProcessInfo.processInfo.systemUptime
+      if now - lastNextTurnRequest < 0.1 { nextTurn = false }
+      lastNextTurnRequest = now
+    }
+    // A next-turn refresh is due: it shows the latest pages, sooner than a debounced one asked meanwhile would (each
+    // switch is also seen by `DisplayedTabsTriggers` and the action that made it).
+    if !immediately, !nextTurn, nextTurnRefreshPending { return }
     displayDebounce?.cancel()
+    nextTurnRefreshPending = false
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
       guard !self.isClosed else {
@@ -253,8 +273,12 @@ final class AppState {
       // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
       let primary = self.mainPaneTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
+        .subtracting([primary, secondary].compactMap { $0?.id })
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
+      // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
+      if !left.isEmpty { self.modals.dismissQuestions(of: left) }
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {
@@ -263,6 +287,15 @@ final class AppState {
     }
     if immediately {
       apply()
+      return
+    }
+    if nextTurn {
+      nextTurnRefreshPending = true
+      displayDebounce = Task { @MainActor [weak self] in
+        guard !Task.isCancelled, let self else { return }
+        self.nextTurnRefreshPending = false
+        apply()
+      }
       return
     }
     displayDebounce = Task { @MainActor in

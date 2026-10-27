@@ -68,6 +68,27 @@ final class ModalPresenter {
     return taken
   }
 
+  /// A site's permission or camera / microphone question, asked by a page with no popup of its up (a popup's questions
+  /// are its opener's: they stay with the popup): the sidebar stays usable under it (`ModalLayer`) and it goes with its
+  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
+  func isPageQuestion(_ modal: Modal) -> Bool {
+    switch modal {
+    case .permission, .mediaCapture: break
+    default: return false
+    }
+    guard let asker = askers[modal.id] else { return false }
+    return !stack.contains { if case .popup(_, let source) = $0 { return source == asker } else { return false } }
+  }
+
+  /// The page questions (`isPageQuestion`) of these pages (they left the screen: another page or workspace was gone
+  /// to), answered as a click beside them is.
+  func dismissQuestions(of tabIDs: Set<UUID>) {
+    let gone = stack.filter { modal in isPageQuestion(modal) && askers[modal.id].map(tabIDs.contains) == true }
+    guard !gone.isEmpty else { return }
+    stack.removeAll { modal in gone.contains { $0.id == modal.id } }
+    gone.forEach(Self.answerDefault)
+  }
+
   private func asker(of modal: Modal) -> UUID? {
     if case .popup(_, let sourceTabID) = modal { return sourceTabID }
     return askers[modal.id]
@@ -222,7 +243,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     if app.rightPanel.sideViewType == .sideWebView { app.rightPanel.sideViewType = .home }
   }
 
-  func didActivate(_ tab: BrowserTab) { app.refreshDisplayedTabs() }
+  /// A page the user went to shows on the next main-loop turn (not after the 100 ms debounce of background refreshes).
+  func didActivate(_ tab: BrowserTab) { app.refreshDisplayedTabs(nextTurn: true) }
 
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {
     if to.secondaryTab == nil, app.rightPanel.sideViewType == .sideWebView { app.rightPanel.showing = false }

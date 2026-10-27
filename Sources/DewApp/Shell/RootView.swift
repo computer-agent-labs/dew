@@ -190,11 +190,16 @@ private struct DisplayedTabsTriggers: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.activeApplet?.id) { _, _ in app.refreshDisplayedTabs() }
+      // A page switch (`AppEffects.didActivate`) has usually shown its page by now: no second refresh 100 ms later.
+      .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in refreshUnlessShown() }
+      .onChange(of: app.activeApplet?.id) { _, _ in refreshUnlessShown() }
       .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
       .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
       .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
       .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
+  }
+
+  private func refreshUnlessShown() {
+    if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
   }
 }

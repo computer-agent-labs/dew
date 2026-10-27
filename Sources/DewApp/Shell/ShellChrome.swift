@@ -85,7 +85,13 @@ struct SplitHandleView: View {
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
             if dragStart == nil { dragStart = start }
-            app.rightPanel.width = app.rightPanel.rubberBandedWidth(start - value.translation.width)
+            // The panel follows the pointer: `RootView` animates width changes, and a spring on every drag event re-laid
+            // out the window and resized both pages on each of its frames (~1 s of layout for a 0.4 s drag, real pages).
+            var direct = Transaction()
+            direct.disablesAnimations = true
+            withTransaction(direct) {
+              app.rightPanel.width = app.rightPanel.rubberBandedWidth(start - value.translation.width)
+            }
           }
           .onEnded { _ in
             dragStart = nil
@@ -253,7 +259,14 @@ struct ModalLayer: View {
   var body: some View {
     if let modal = app.modals.current {
       ZStack {
+        // A page's question leaves the shown sidebar usable: a site asking for a permission as its page showed took the
+        // next click on a workspace tile or page row (it only answered the question). A hidden sidebar is still laid out
+        // past the window's edge or over the page: no hole there.
+        let size = geometry.input.windowSize
+        let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
+        let open = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
         Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
+          .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
           .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
         // A popup's card is centred below the top bar.
         PresentedModalView(modal: modal, presenter: app.modals, popupSize: Metrics.popupModalSize)

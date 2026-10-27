@@ -630,6 +630,7 @@ struct PendingPopup {
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
+  BOOL _geometrySyncScheduled;
   NSMutableArray* _fillObservers;
   int _findCount, _findOrdinal;
   BOOL _findIsNext, _findForward, _findFinalDelivered;
@@ -1372,9 +1373,47 @@ struct PendingPopup {
   [self scheduleContentFill];
 }
 
+// The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
+// frame or a split divider step sent several per run-loop pass, each moving the ghost window and messaging the renderer.
+// The compositor container follows the host at once (it's what the window shows); the rest is synced once per pass,
+// after Core Animation's commit and before the next event is handled (input and IME coordinates stay current).
 - (void)hostViewGeometryChanged {
-  [self syncGeometry];
+  [self syncContainerFrame];
+  [self scheduleGeometrySync];
   [self topEdgeGeometryChanged];
+}
+
+- (void)syncContainerFrame {
+  NSSize size = _hostView.bounds.size;
+  if (!_ghostNSWindow || _closed || size.width < 1 || size.height < 1) {
+    return;
+  }
+  NSRect containerFrame = NSMakeRect(-_insets.left, -_insets.bottom, size.width + _insets.left + _insets.right,
+                                     size.height + _insets.top + _insets.bottom);
+  if (!NSEqualRects(_container.frame, containerFrame)) {
+    _container.frame = containerFrame;
+  }
+}
+
+- (void)scheduleGeometrySync {
+  if (_geometrySyncScheduled) {
+    return;
+  }
+  _geometrySyncScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  // Order 2,000,001: after the commit observer (2,000,000) of the same pass; `exit`: before an event is dispatched.
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000001, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        DewBrowser* s = weakSelf;
+        if (s && s->_geometrySyncScheduled) {
+          s->_geometrySyncScheduled = NO;
+          [s syncGeometry];
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  // Asked during that commit (layout): the next pass comes at once.
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 - (void)topEdgeGeometryChanged {
