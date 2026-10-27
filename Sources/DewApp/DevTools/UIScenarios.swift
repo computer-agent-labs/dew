@@ -336,7 +336,8 @@ enum UIScenarios {
           else { _ = try? await browser.evaluateJavaScript("document.documentElement.requestFullscreen()", userGesture: true) }
           try? await Task.sleep(for: .seconds(1.5))
           let v = browser.view
-          let log = "fullscreenTab=\(app.htmlFullscreenTab?.id == tab.id) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.convert(v.bounds, to: nil)) content=\(window.contentView?.bounds ?? .zero)\n"
+          let fullscreenWindow = app.htmlFullscreenWindows.first { $0.tab === tab }?.window
+          let log = "fullscreenTab=\(fullscreenWindow != nil) ownWindow=\(v.window === fullscreenWindow) fullscreenWindowFS=\(fullscreenWindow?.styleMask.contains(.fullScreen) ?? false) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.convert(v.bounds, to: nil)) content=\(fullscreenWindow?.contentView?.bounds ?? .zero) title=\(fullscreenWindow?.title ?? "")\n"
           try? log.write(toFile: "/tmp/dew-ui-htmlfs.txt", atomically: true, encoding: .utf8)
         }
       case .editurl:
@@ -600,12 +601,12 @@ enum UIScenarios {
     func reset(app: AppState) async {
       switch self {
       case .htmlfullscreen:
-        // Esc through the real key path (posted event → monitors → page → engine key delegate).
+        // Esc through the real key path (posted event → monitors → page → engine key delegate), in the fullscreen window.
         guard let window = app.mainWindow else { break }
-        UIScenarios.postKey("\u{1b}", window: window)
+        UIScenarios.postKey("\u{1b}", window: app.htmlFullscreenWindows.first?.window ?? window)
         try? await Task.sleep(for: .seconds(1.5))
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
-        let log = "afterEsc fullscreenTab=\(app.htmlFullscreenTab != nil) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
+        let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
       case .onboarding:
         app.onboarding = nil

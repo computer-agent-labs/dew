@@ -4,51 +4,69 @@ import SwiftUI
 
 /// HTML (element / video) fullscreen presentation. The engine keeps its ghost and
 /// host windows out of fullscreen and only reports `BrowserState.isFullscreen`; the shell presents it the way WebKit's
-/// `WebCoreFullScreenWindow` looks: the page fills the whole window with every piece of chrome hidden, and the
-/// main window enters macOS full screen if it wasn't already (left again afterwards). Esc — or leaving window full
-/// screen, switching away, ⌘W — calls `BrowserHandle.exitFullscreen()`.
+/// `WebCoreFullScreenWindow` does: the page moves to a window of its own that enters macOS full screen in its own
+/// Space, named after the page (Mission Control, the Window menu). The browser window stays where it was and usable,
+/// its pane showing a placeholder. Esc, ⌘W, leaving that window's full screen or closing the browser window call
+/// `BrowserHandle.exitFullscreen()`; the page comes back to its pane and the window closes.
 extension AppState {
-  /// A displayed main-window page that asked for HTML fullscreen (pop-out pages go full screen in their mini-window).
-  var htmlFullscreenCandidate: BrowserTab? {
-    [displayedPrimaryTab, displayedSecondaryTab].lazy.compactMap { $0 }
-      .first { $0.liveState.isFullscreen && $0.liveState.miniWindowID == nil }
+  /// Displayed main-window pages that asked for HTML fullscreen and have no window for it yet (pop-out pages go full
+  /// screen in their mini-window). Not while the page's last window is still on its way out, nor until the page has
+  /// confirmed it left fullscreen: its exit is asynchronous, and it still says fullscreen for a moment after ⌘W, the
+  /// green button or a closing browser window ended that window.
+  var htmlFullscreenRequests: [BrowserTab] {
+    [displayedPrimaryTab, displayedSecondaryTab].compactMap { $0 }.filter { tab in
+      let live = tab.liveState
+      return live.isFullscreen && !live.fullscreenExitPending && live.miniWindowID == nil && !live.inFullscreenWindow
+        && !live.pendingDeletion && !htmlFullscreenWindows.contains { $0.tab === tab }
+    }
   }
 
-  /// Enter / leave the presentation to match `htmlFullscreenCandidate`.
+  /// The pages presented in a fullscreen window of this browser window.
+  var htmlFullscreenTabs: [BrowserTab] { htmlFullscreenWindows.filter { !$0.state.isEnding }.map(\.tab) }
+
+  /// What `updateHTMLFullscreen` follows: pages to present, and presented pages that left fullscreen (or went away).
+  var htmlFullscreenChanges: [UUID] {
+    htmlFullscreenRequests.map(\.id) + htmlFullscreenWindows.filter { !$0.state.isEnding && !$0.staysOpen }.map(\.tab.id)
+  }
+
+  /// Opens a window for each new request and ends the windows whose page left fullscreen.
   func updateHTMLFullscreen() {
-    let candidate = htmlFullscreenCandidate
-    guard candidate !== htmlFullscreenTab else { return }
-    if let previous = htmlFullscreenTab, previous !== candidate, previous.liveState.isFullscreen {
-      // Switched away while the page was fullscreen: the page leaves fullscreen too.
-      runtime.browser(for: previous)?.exitFullscreen()
+    for controller in htmlFullscreenWindows where !controller.state.isEnding && !controller.staysOpen { controller.end() }
+    for tab in htmlFullscreenRequests { presentHTMLFullscreenWindow(for: tab) }
+  }
+
+  private func presentHTMLFullscreenWindow(for tab: BrowserTab) {
+    guard let browser = runtime.browser(for: tab) else { return }
+    // The window zooms into full screen from where the page was.
+    let view = browser.view
+    let pageFrame = view.window.map { $0.convertToScreen(view.convert(view.bounds, to: nil)) }
+    let frame = pageFrame.flatMap { $0.width > 1 && $0.height > 1 ? $0 : nil } ?? mainWindow?.frame
+      ?? NSRect(x: 0, y: 0, width: 960, height: 540)
+    let controller = HTMLFullscreenWindowController(tab: tab, app: self, frame: frame) { [weak self] closed in
+      guard let self else { return }
+      self.htmlFullscreenWindows.removeAll { $0 === closed }
+      self.syncEngineVisibility()
     }
-    htmlFullscreenTab = candidate
+    htmlFullscreenWindows.append(controller)
+    tab.liveState.inFullscreenWindow = true
     syncEngineVisibility()
-    guard let window = mainWindow else { return }
-    if let candidate {
-      if !isFullScreen && !htmlFullscreenOwnsWindowFullScreen {
-        htmlFullscreenOwnsWindowFullScreen = true
-        window.toggleFullScreen(nil)
-      }
-      window.makeFirstResponder(nil)
-      runtime.browser(for: candidate)?.focusContent()
-    } else if htmlFullscreenOwnsWindowFullScreen {
-      htmlFullscreenOwnsWindowFullScreen = false
-      if isFullScreen { window.toggleFullScreen(nil) }
-    }
+    controller.present()
   }
 
-  /// Leave HTML fullscreen (Esc, ⌘W, window leaving full screen).
+  /// Every page of this window leaves HTML fullscreen (a cloud session swaps the pages).
   func exitHTMLFullscreen() {
-    guard let tab = htmlFullscreenTab else { return }
-    if tab.liveState.isFullscreen { runtime.browser(for: tab)?.exitFullscreen() }
+    for tab in htmlFullscreenTabs where tab.liveState.isFullscreen { runtime.browser(for: tab)?.exitFullscreen() }
   }
 
-  /// The user took the window out of full screen while a page was fullscreen: the page follows.
-  func windowWillExitFullScreenDuringHTMLFullscreen() {
-    guard htmlFullscreenTab != nil else { return }
-    htmlFullscreenOwnsWindowFullScreen = false
-    exitHTMLFullscreen()
+  /// The browser window is closing (its views stop updating): the pages leave fullscreen and their windows close at
+  /// once, without animating out of full screen (AppKit can ignore that toggle while the browser window closes).
+  func closeHTMLFullscreenWindows() {
+    for controller in htmlFullscreenWindows { controller.end(animated: false) }
+  }
+
+  /// Fullscreen window of `window`'s page, if it is one (the keyboard snapshot treats it as a separate window).
+  func htmlFullscreenTab(in window: NSWindow) -> BrowserTab? {
+    htmlFullscreenWindows.first { $0.window === window && !$0.state.isEnding }?.tab
   }
 
   /// Esc exits HTML fullscreen (from the engine's key path; the command pipeline passes Esc through to the page).
@@ -61,18 +79,249 @@ extension AppState {
   }
 }
 
-/// The fullscreen page: black backdrop, the page edge to edge (no radius, no margins).
-struct HTMLFullscreenLayer: View {
+/// What the fullscreen window's view follows.
+@MainActor
+@Observable
+final class HTMLFullscreenWindowState {
+  /// The page left fullscreen: the window is on its way out and no longer holds the page.
+  var isEnding = false
+}
+
+/// The window a page's HTML fullscreen is presented in: black, the page edge to edge,
+/// in macOS full screen in a Space of its own. Closed once it is back out of full screen.
+@MainActor
+final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate {
   let tab: BrowserTab
-  let size: CGSize
+  let state = HTMLFullscreenWindowState()
+  /// Held until the window closes (`onClose` lets the browser window's state drop it).
+  private let app: AppState
+  private let onClose: (HTMLFullscreenWindowController) -> Void
+  private enum Phase { case windowed, entering, fullScreen, exiting }
+  private var phase = Phase.windowed
+  /// Closing hands the keys back to the browser window (not when that window is the one closing).
+  private var returnsKeyToBrowserWindow = true
+  /// How long the window waits for a full-screen transition before it closes anyway.
+  private static let transitionDeadline: Duration = .seconds(3)
+
+  init(tab: BrowserTab, app: AppState, frame: NSRect, onClose: @escaping (HTMLFullscreenWindowController) -> Void) {
+    self.tab = tab
+    self.app = app
+    self.onClose = onClose
+    let window = HTMLFullscreenWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                      backing: .buffered, defer: false)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.backgroundColor = .black
+    window.isReleasedWhenClosed = false
+    window.tabbingMode = .disallowed
+    window.collectionBehavior = [.fullScreenPrimary]
+    window.title = tab.titleForWindow
+    // Unwrap first: `…?.handleWindowKeyEvent(event) ?? event` would turn a consumed key (nil) back into the event.
+    window.keyEventFallback = { [weak services = app.services] event in
+      guard let monitor = services?.commandSystem?.monitor else { return event }
+      return monitor.handleWindowKeyEvent(event)
+    }
+    super.init(window: window)
+    window.delegate = self
+    let root = HTMLFullscreenRootView(tab: tab, state: state, titleDidChange: { [weak window] title in window?.title = title })
+      .environment(app)
+      .environment(app.palette)
+    let hosting = NSHostingView(rootView: root)
+    hosting.sizingOptions = []
+    window.contentView = hosting
+    window.setFrame(frame, display: false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// The page still belongs here: it is fullscreen, has its browser, and wasn't closed or popped out.
+  var staysOpen: Bool {
+    let live = tab.liveState
+    return live.isFullscreen && live.hasBrowser && !live.pendingDeletion && live.miniWindowID == nil
+  }
+
+  func present() {
+    // Asked while macOS is still changing Space towards the browser window (it was brought forward from another
+    // video's full-screen Space): the window would go full screen in the Space being left and macOS takes it straight
+    // back out, which ends the page's fullscreen. It goes once that Space change is done (at most a second).
+    if let main = app.mainWindow, main.isVisible, !main.isOnActiveSpace || NSApp.keyWindow is HTMLFullscreenWindow {
+      spaceChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.spaceChangeDone() }
+      }
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: Self.spaceChangeWait)
+        self?.spaceChangeDone()
+      }
+      return
+    }
+    enterFullScreen()
+  }
+
+  /// Set while `present` waits for a Space change.
+  private var spaceChangeObserver: NSObjectProtocol?
+  private static let spaceChangeWait: Duration = .seconds(1)
+
+  private func spaceChangeDone() {
+    guard let observer = spaceChangeObserver else { return }
+    NSWorkspace.shared.notificationCenter.removeObserver(observer)
+    spaceChangeObserver = nil
+    if !state.isEnding { enterFullScreen() }
+  }
+
+  private func enterFullScreen() {
+    guard let window else { return }
+    window.makeKeyAndOrderFront(nil)
+    window.toggleFullScreen(nil)
+    app.runtime.browser(for: tab)?.focusContent()
+    // AppKit can ignore the toggle without a word (a Space change under way), or start it and never finish: a window
+    // not in full screen by the deadline ends rather than staying a plain window over the browser.
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.transitionDeadline)
+      guard let self, !self.state.isEnding, self.phase == .windowed || self.phase == .entering else { return }
+      let stalled = self.phase == .entering
+      self.end()
+      if stalled { self.close() }
+    }
+  }
+
+  /// The page goes back to its pane (leaving HTML fullscreen if it hasn't yet); the window leaves full screen (once
+  /// entering it is done) and closes. `animated: false` closes it straight away.
+  func end(animated: Bool = true) {
+    if !animated { returnsKeyToBrowserWindow = false }
+    guard !state.isEnding else {
+      // Already on its way out (⌘W, Esc) when its browser window closes: no waiting for the animation any more.
+      if !animated, window?.isVisible == true { close() }
+      return
+    }
+    state.isEnding = true
+    if tab.liveState.inFullscreenWindow { tab.liveState.inFullscreenWindow = false }
+    if tab.liveState.isFullscreen {
+      tab.liveState.fullscreenExitPending = true
+      app.runtime.browser(for: tab)?.exitFullscreen()
+    }
+    app.syncEngineVisibility()
+    switch phase {
+    case .windowed: close()
+    case _ where !animated: close()
+    // Ended from the browser window (its placeholder, the page's tab closed) with the video in a Space you aren't
+    // looking at: leaving full screen there would take you to that Space for the animation and back.
+    case .fullScreen where window?.isOnActiveSpace == false: close()
+    case .fullScreen:
+      window?.toggleFullScreen(nil)
+      closeAfterDeadline()
+    case .entering, .exiting: closeAfterDeadline()  // windowDidEnterFullScreen / windowDidExitFullScreen go on from there.
+    }
+  }
+
+  /// AppKit ignores a full-screen toggle it can't start (another window's transition or a Space change under way), and
+  /// a transition can stall without its last notification: a window still there after the deadline closes without the
+  /// animation.
+  private func closeAfterDeadline() {
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.transitionDeadline)
+      guard let self, self.window?.isVisible == true else { return }
+      self.close()
+    }
+  }
+
+  /// The browser window takes the keys back when this one was in front.
+  override func close() {
+    if returnsKeyToBrowserWindow, window?.isKeyWindow == true, !app.isClosed, let main = app.mainWindow, main.isVisible {
+      main.makeKeyAndOrderFront(nil)
+    }
+    super.close()
+  }
+
+  // MARK: NSWindowDelegate
+
+  /// ⌘W and the close button (shown in full screen) take the page out of fullscreen; the window closes after.
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    end()
+    return false
+  }
+
+  func windowWillEnterFullScreen(_ notification: Notification) { phase = .entering }
+
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    phase = .fullScreen
+    if state.isEnding { window?.toggleFullScreen(nil) } else { app.runtime.browser(for: tab)?.focusContent() }
+  }
+
+  /// macOS wouldn't take the window to full screen: the page leaves HTML fullscreen and goes back to its pane rather
+  /// than staying in a plain window.
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    phase = .windowed
+    if state.isEnding { close() } else { end() }
+  }
+
+  /// Leaving full screen (green button, ⌃⌘F, Esc in Mission Control) also takes the page out of HTML fullscreen.
+  func windowWillExitFullScreen(_ notification: Notification) {
+    phase = .exiting
+    if !state.isEnding, tab.liveState.isFullscreen { app.runtime.browser(for: tab)?.exitFullscreen() }
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    phase = .windowed
+    if state.isEnding { close() } else { end() }
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    phase = .fullScreen
+    if state.isEnding { close() } else { end(animated: false) }
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    if let observer = spaceChangeObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(observer)
+      spaceChangeObserver = nil
+    }
+    if !state.isEnding {
+      state.isEnding = true
+      if tab.liveState.inFullscreenWindow { tab.liveState.inFullscreenWindow = false }
+    }
+    onClose(self)
+  }
+}
+
+final class HTMLFullscreenWindow: NSWindow {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { true }
+
+  /// See `MainWindow.keyEventFallback`: ⌘W and the PiP shortcut (`KeyboardFocusSnapshot.Window.other`).
+  var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
+
+  override func sendEvent(_ event: NSEvent) {
+    guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
+    if let event = fallback(event) { super.sendEvent(event) }
+  }
+}
+
+/// The fullscreen page: black backdrop, the page edge to edge (no radius, no margins).
+struct HTMLFullscreenRootView: View {
+  let tab: BrowserTab
+  let state: HTMLFullscreenWindowState
+  var titleDidChange: (String) -> Void = { _ in }
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
 
   var body: some View {
-    ZStack(alignment: .topLeading) {
-      Color.black
-      PaneContent(tab: tab, contentFrame: CGRect(origin: .zero, size: size), cornerRadius: 0)
-        .frame(width: size.width, height: size.height)
+    GeometryReader { proxy in
+      ZStack(alignment: .topLeading) {
+        Color.black
+        if !state.isEnding {
+          BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: proxy.size), cornerRadius: 0,
+                          isFullscreenWindow: true, browserGeneration: tab.liveState.browserGeneration)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+      }
+      .frame(width: proxy.size.width, height: proxy.size.height)
     }
-    .frame(width: size.width, height: size.height)
+    .ignoresSafeArea()
+    .preferredColorScheme(palette.resolvedColorScheme)
     .accessibilityIdentifier("htmlFullscreen")
+    .onChange(of: tab.titleForWindow, initial: true) { _, title in titleDidChange(title) }
   }
 }

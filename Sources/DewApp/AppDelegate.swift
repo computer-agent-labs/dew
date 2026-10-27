@@ -102,16 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// What every browser window gets once built: sidebar drags, the edge reveal, held-⌘ badges, its keys through the
-  /// keyboard pipeline, ⌘W leaving a page's HTML fullscreen, and the shortcut mode for its focus state.
+  /// keyboard pipeline, and the shortcut mode for its focus state.
   private func configure(_ app: AppState, _ controller: MainWindowController) {
     guard let window = controller.window as? MainWindow else { return }
     app.dragController.window = window
     app.edgeReveal.install(on: window)
-    window.closeInterceptor = { [weak app] in
-      guard let app, app.htmlFullscreenTab != nil else { return false }
-      app.exitHTMLFullscreen()
-      return true
-    }
     app.commandHold.install()
     let commands = commandSystem
     // Unwrap first: `commands?.monitor.handleWindowKeyEvent(event) ?? event` flattens a consumed key (nil) back into the event.
@@ -147,8 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak self] window in
-      guard window is MainWindow else { return nil }
-      return self?.services?.windows.open.first { $0.window === window }?.htmlFullscreenTab?.id
+      guard window is HTMLFullscreenWindow else { return nil }
+      return self?.services?.windows.open.lazy.compactMap { $0.htmlFullscreenTab(in: window) }.first?.id
     }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in
       commands?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false

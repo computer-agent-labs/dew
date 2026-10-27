@@ -283,6 +283,8 @@ public final class TabRuntime {
     live.hasVideo = false
     live.isInPictureInPicture = false
     live.isEditableFocused = false
+    live.isFullscreen = false
+    live.fullscreenExitPending = false
     live.startedFirstLoad = false
     live.findResult = nil
     live.isFinding = false
@@ -581,7 +583,10 @@ public final class TabRuntime {
     }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
     if changed.contains(.audio) { live.isAudible = state.isAudible; live.isMuted = state.isMuted }
-    if changed.contains(.fullscreen) { live.isFullscreen = state.isFullscreen }
+    if changed.contains(.fullscreen) {
+      live.isFullscreen = state.isFullscreen
+      if !state.isFullscreen { live.fullscreenExitPending = false }
+    }
     if changed.contains(.colors) {
       live.themeColor = state.themeColor
       live.pageTopColor = state.pageTopColor
@@ -896,7 +901,7 @@ public final class TabRuntime {
       appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }
-    if let tab = findTab(id) { tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded }
+    if let tab = findTab(id) { tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false }
     pendingTabs[id] = nil
   }
 

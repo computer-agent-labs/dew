@@ -76,6 +76,11 @@ public final class TabLiveState {
   // Windows / presentation
   /// Non-nil while the tab lives in a mini-window (pop-out); the value identifies that window.
   public var miniWindowID: UUID?
+  /// The page is shown in its own HTML fullscreen window (a video's full screen button), not in its pane.
+  public var inFullscreenWindow = false
+  /// That window was let go and the page was asked to leave fullscreen, which it hasn't confirmed yet: it gets no new
+  /// window meanwhile (cleared when the engine reports the page out of fullscreen).
+  public var fullscreenExitPending = false
   /// A link from another app shown in a mini-window, until its first page finishes loading: a redirect
   /// to another host in that time re-applies the final host's "open in" rule.
   public var openingFromExternalLink = false

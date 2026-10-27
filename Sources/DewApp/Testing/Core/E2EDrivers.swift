@@ -114,6 +114,8 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2ePresentedModalIDs() -> [String]
   /// Optional: the page view to click for a tab (the mock engine draws links at fixed positions).
   func e2ePageView(tabID: String) -> NSView?
+  /// Optional: the window a page's HTML fullscreen is presented in (nil while it isn't).
+  func e2eHTMLFullscreenWindow(tabID: String) -> NSWindow?
   /// Optional: bulk setup (no per-tab settling). `parents[i]` is the index of tab i's parent in the same batch, or nil.
   func e2eCreateTabs(urls: [URL], parents: [Int?], workspaceID: String) async -> [String]
   /// Optional: bulk "mark as done" (no per-tab settling).
@@ -134,6 +136,7 @@ extension E2EShellDriving {
   func e2eReloadPersistedWorkspaces() async -> [E2EWorkspaceSnapshot]? { nil }
   func e2ePresentedModalIDs() -> [String] { [] }
   func e2ePageView(tabID: String) -> NSView? { e2eBrowser(tabID: tabID)?.view }
+  func e2eHTMLFullscreenWindow(tabID: String) -> NSWindow? { nil }
   func e2eCloseTabs(ids: [String]) async { for id in ids { await e2eCloseTab(id: id) } }
   func e2eDeleteWorkspace(id: String) async {}
   func e2eLiveBrowserCount() -> Int? { nil }

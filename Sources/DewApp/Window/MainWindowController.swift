@@ -94,7 +94,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     saveFrame()
     // In full screen too: the frame it leaves full screen to.
     app.defaults.set(NSStringFromRect(windowedFrame), forKey: Self.frameKey)
-    if !app.htmlFullscreenOwnsWindowFullScreen { app.defaults.set(window.styleMask.contains(.fullScreen), forKey: Self.fullScreenKey) }
+    app.defaults.set(window.styleMask.contains(.fullScreen), forKey: Self.fullScreenKey)
   }
 
   /// Re-fits an open side panel to the window without the shell's split-screen animation (`RootView`): during a live
@@ -127,13 +127,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowWillEnterFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(false)
     app.isFullScreen = true
-    // Full screen entered only to present a page's HTML fullscreen isn't restored at the next launch.
-    if !app.htmlFullscreenOwnsWindowFullScreen, app.isActiveWindow { app.defaults.set(true, forKey: Self.fullScreenKey) }
+    if app.isActiveWindow { app.defaults.set(true, forKey: Self.fullScreenKey) }
   }
 
   func windowWillExitFullScreen(_ notification: Notification) {
     app.layout.shiftTopBar = false
-    app.windowWillExitFullScreenDuringHTMLFullscreen()
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
@@ -182,15 +180,6 @@ final class MainWindow: NSWindow {
     }
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
-  }
-
-  /// Returns true when it handled the close itself (⌘W during HTML fullscreen leaves fullscreen, like closing the old
-  /// app's separate fullscreen window).
-  var closeInterceptor: (@MainActor () -> Bool)?
-
-  override func performClose(_ sender: Any?) {
-    if closeInterceptor?() == true { return }
-    super.performClose(sender)
   }
 
   /// Edit ▸ Undo / ⌘Z: text views and web content earlier in the responder chain keep their own undo; past them the

@@ -20,15 +20,12 @@ struct RootView: View {
           SignInModalView(welcomeWindow: true, startedLoggedIn: startedLoggedIn)
             .environment(\.commandEnvironment, app.commandSystem?.env)
             .frame(width: proxy.size.width, height: proxy.size.height)
-        } else if let fullscreenTab = app.htmlFullscreenTab {
-          // HTML fullscreen (element/video): the page fills the window, all chrome hidden.
-          HTMLFullscreenLayer(tab: fullscreenTab, size: proxy.size)
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
         // An extension popup hanging from its icon in the sidebar: over the pages and the floating sidebar, under modals.
         // The active window's (more windows: the command system's popups, command bar and keyboard modes are its).
-        if !app.requiresSignIn, app.htmlFullscreenTab == nil, app.isActiveWindow, let extensions = app.extensions {
+        if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
         }
         if !app.requiresSignIn, let onboarding = app.onboarding {
@@ -86,10 +83,10 @@ struct RootView: View {
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
-    .onChange(of: app.htmlFullscreenCandidate?.id) { _, _ in app.updateHTMLFullscreen() }
+    .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
   }
 
-  /// Frame, content holes, chrome and sidebar overlays (everything hidden while a page is in HTML fullscreen).
+  /// Frame, content holes, chrome and sidebar overlays.
   @ViewBuilder
   private func shell(geo: ShellGeometry, size: CGSize, focusGlass: Bool) -> some View {
     // Frame: Liquid Glass tinted with the palette background, or the solid palette background; in Magic + focus mode

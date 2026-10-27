@@ -384,7 +384,7 @@ struct PaneContent: View {
   @ViewBuilder
   private var page: some View {
     if let tab, !tab.isNewPage {
-      if tab.liveState.miniWindowID != nil {
+      if tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow {
         PoppedOutPlaceholderView(tab: tab)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.top, topInset)
@@ -440,6 +440,8 @@ struct BrowserHostView: NSViewRepresentable {
   var containerSize: CGSize?
   /// The mini-window's host: the only one that shows a popped-out page (the main pane never re-claims it).
   var isMiniWindow = false
+  /// The HTML fullscreen window's host: the only one that shows its page while it is there.
+  var isFullscreenWindow = false
   /// `TabLiveState.browserGeneration`: a new browser for the tab (crash reload, workspace profile change) updates the
   /// host even when nothing else about the page changed.
   var browserGeneration = 0
@@ -462,9 +464,9 @@ struct BrowserHostView: NSViewRepresentable {
     coordinator.updateGeneration &+= 1
     let generation = coordinator.updateGeneration
     view.layer?.cornerRadius = cornerRadius
-    // Ownership: a popped-out page belongs to its mini-window's host, otherwise to the main pane. The other host
-    // releases it (never re-claims), whichever of the two SwiftUI updates first.
-    guard !tab.liveState.pendingDeletion, (tab.liveState.miniWindowID != nil) == isMiniWindow else {
+    // Ownership: a page in its fullscreen window belongs to that window's host, a popped-out page to its mini-window's
+    // host, otherwise to the main pane. The other hosts release it (never re-claim), whichever SwiftUI updates first.
+    guard !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow) else {
       view.show(nil, frame: contentFrame)
       return
     }
@@ -474,17 +476,22 @@ struct BrowserHostView: NSViewRepresentable {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
       let runtime = self.runtime, tab = self.tab, frame = contentFrame, containerSize = self.containerSize
-      let isMiniWindow = self.isMiniWindow
+      let isMiniWindow = self.isMiniWindow, isFullscreenWindow = self.isFullscreenWindow
       DispatchQueue.main.async { [weak view] in
         MainActor.assumeIsolated {
           // A later update (or dismantle) owns the container now. Check before creating or attaching any browser.
           guard let view, coordinator.updateGeneration == generation,
-                !tab.liveState.pendingDeletion, (tab.liveState.miniWindowID != nil) == isMiniWindow,
+                !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
                 let b = runtime.ensureBrowser(for: tab) else { return }
           view.show(b.view, frame: frame, containerSize: containerSize)
         }
       }
     }
+  }
+
+  private static func owns(_ tab: BrowserTab, isMiniWindow: Bool, isFullscreenWindow: Bool) -> Bool {
+    if tab.liveState.inFullscreenWindow { return isFullscreenWindow }
+    return !isFullscreenWindow && (tab.liveState.miniWindowID != nil) == isMiniWindow
   }
 
   static func dismantleNSView(_ view: BrowserContainerView, coordinator: Coordinator) {

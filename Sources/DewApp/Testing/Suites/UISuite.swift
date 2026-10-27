@@ -384,7 +384,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: HTML fullscreen
 
-      s.test("html fullscreen: the page fills the window with the chrome hidden; Esc restores the layout", requires: shell) { ctx in
+      s.test("html fullscreen: the page goes full screen in a window of its own, the browser window stays; Esc brings it back", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Fullscreen", tree: [("A", []), ("B", [])])
         let id = t.order[0]
@@ -392,15 +392,6 @@ final class UISuites: E2ESuiteProvider {
         let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
         let hole = b.view.convert(b.view.bounds, to: nil)
         let wasFullScreen = w.styleMask.contains(.fullScreen)
-        // The window's full-screen transitions end with didEnter / didExit: key events posted while the window is
-        // still animating are dropped by AppKit (or dispatched without the local monitors), so keys wait for them.
-        var entered = false, exited = false
-        let center = NotificationCenter.default
-        let observers = [
-          center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: w, queue: .main) { _ in MainActor.assumeIsolated { entered = true } },
-          center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { _ in MainActor.assumeIsolated { exited = true } },
-        ]
-        ctx.onCleanup { observers.forEach(center.removeObserver) }
         if let mock = b as? MockBrowserHandle {
           mock.simulateHTMLFullscreen(true)
         } else {
@@ -409,28 +400,231 @@ final class UISuites: E2ESuiteProvider {
           await E2EInput.click(at: try await ctx.windowPoint(for: "#enter", handle: b), in: w)
         }
         try await ctx.waitUntil("page reports fullscreen", timeout: 5) { b.state.isFullscreen }
-        try await ctx.waitUntil("page fills the window", timeout: 5) {
-          guard let content = w.contentView?.bounds, b.view.window === w else { return false }
+        try await ctx.waitUntil("page in a fullscreen window of its own", timeout: 5) {
+          guard let fw = d.e2eHTMLFullscreenWindow(tabID: id) else { return false }
+          return fw !== w && b.view.window === fw
+        }
+        let fw = try ctx.unwrap(d.e2eHTMLFullscreenWindow(tabID: id), "fullscreen window")
+        // Its full-screen transitions end with didEnter / willClose: key events posted while the window is still
+        // animating are dropped by AppKit (or dispatched without the local monitors), so keys wait for them. The style
+        // mask says full screen as soon as the transition starts: only the notification says it ended.
+        var entered = false, closed = false
+        let center = NotificationCenter.default
+        let observers = [
+          center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: fw, queue: .main) { _ in MainActor.assumeIsolated { entered = true } },
+          center.addObserver(forName: NSWindow.willCloseNotification, object: fw, queue: .main) { _ in MainActor.assumeIsolated { closed = true } },
+        ]
+        ctx.onCleanup { observers.forEach(center.removeObserver) }
+        try await ctx.waitUntil("fullscreen window finished entering full screen", timeout: 5) { entered }
+        try await ctx.waitUntil("page fills the fullscreen window", timeout: 5) {
+          guard let content = fw.contentView?.bounds, b.view.window === fw else { return false }
           let f = b.view.convert(b.view.bounds, to: nil)
           return abs(f.width - content.width) < 1 && abs(f.height - content.height) < 1
         }
-        try await ctx.waitUntil("window in full screen", timeout: 5) { w.styleMask.contains(.fullScreen) }
-        _ = ctx.capture(w, "html-fullscreen")
-        if !wasFullScreen { try await ctx.waitUntil("window finished entering full screen", timeout: 5) { entered } }
+        // Named after the page in Mission Control and the Window menu, not after the workspace.
+        if fw.title == w.title { try ctx.fail("fullscreen window is named after the workspace (\(fw.title))") }
+        if w.styleMask.contains(.fullScreen) != wasFullScreen { try ctx.fail("the browser window changed its own full screen") }
+        if !w.isVisible { try ctx.fail("the browser window went away") }
+        _ = ctx.capture(fw, "html-fullscreen")
         await ctx.sleep(0.3)
-        await E2EInput.press(.escape, in: w)
+        ctx.log("before Esc: key=\(fw.isKeyWindow) fr=\(fw.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") title=\(fw.title.isEmpty ? "empty" : "set")")
+        await E2EInput.press(.escape, in: fw)
         try await ctx.waitUntil("Esc leaves page fullscreen", timeout: 5) { !b.state.isFullscreen }
-        try await ctx.waitUntil("window back out of full screen", timeout: 6) { w.styleMask.contains(.fullScreen) == wasFullScreen }
-        if !wasFullScreen { try await ctx.waitUntil("window finished leaving full screen", timeout: 6) { exited } }
+        try await ctx.waitUntil("fullscreen window closed", timeout: 6) { closed && d.e2eHTMLFullscreenWindow(tabID: id) == nil }
         try await ctx.waitUntil("page back in its content hole", timeout: 5) {
           let f = b.view.convert(b.view.bounds, to: nil)
           return b.view.window === w && abs(f.width - hole.width) < 1 && abs(f.height - hole.height) < 1
         }
         ctx.checkTree(d, "after html fullscreen")
-        // Leaving macOS full screen switches Spaces; later keyboard tests need the window key again.
+        // Leaving the fullscreen window's Space switches Spaces; later keyboard tests need the window key again.
         ctx.log("after exit: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
         try await ctx.env.ensureForeground(w)
         await ctx.sleep(0.5)
+      }
+
+      s.test("html fullscreen: ⌘W in the video window brings the page back, and no second video window opens", requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Fullscreen W", tree: [("A", [])])
+        let id = t.order[0]
+        try await ctx.clickRow(d, w, id)
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
+        let fw = try await ctx.enterHTMLFullscreen(d, w, id, b)
+        var closed = false
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: fw, queue: .main) { _ in
+          MainActor.assumeIsolated { closed = true }
+        }
+        ctx.onCleanup { NotificationCenter.default.removeObserver(observer) }
+        await E2EInput.press("w", modifiers: .command, in: fw)
+        try await ctx.waitUntil("⌘W leaves page fullscreen", timeout: 5) { !b.state.isFullscreen }
+        try await ctx.waitUntil("the video window closed", timeout: 6) { closed }
+        // The page said fullscreen for a moment after its window was let go: it must not get a new one.
+        var reopened = false
+        _ = await ctx.poll(timeout: 2, interval: 0.02) {
+          if d.e2eHTMLFullscreenWindow(tabID: id) != nil || NSApp.windows.contains(where: { $0 is HTMLFullscreenWindow && $0.isVisible }) { reopened = true }
+          return reopened
+        }
+        if reopened { try ctx.fail("a second video window opened after ⌘W") }
+        try await ctx.waitUntil("page back in the browser window", timeout: 5) { b.view.window === w }
+        try await ctx.env.ensureForeground(w)
+      }
+
+      // "Exit full screen" clicked in the browser window, with the video in its own Space, took you
+      // to that Space for the exit animation and back.
+      s.test("html fullscreen: Exit full screen clicked in the browser window closes the video window where it is, without a Space change",
+             timeout: 60, requires: shell) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Fullscreen placeholder", tree: [("A", [])])
+        let id = t.order[0]
+        try await ctx.clickRow(d, w, id)
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
+        let hole = b.view.convert(b.view.bounds, to: nil)
+        let fw = try await ctx.enterHTMLFullscreen(d, w, id, b)
+        if let videoScreen = fw.screen, let browserScreen = w.screen, videoScreen != browserScreen {
+          try ctx.skip("the video went full screen on another display: its Space is the one in front there")
+        }
+        var closed = false, spaceChanges = 0
+        let center = NotificationCenter.default, workspaceCenter = NSWorkspace.shared.notificationCenter
+        let closeObserver = center.addObserver(forName: NSWindow.willCloseNotification, object: fw, queue: .main) { _ in
+          MainActor.assumeIsolated { closed = true }
+        }
+        let spaceObserver = workspaceCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+          MainActor.assumeIsolated { spaceChanges += 1 }
+        }
+        ctx.onCleanup { center.removeObserver(closeObserver); workspaceCenter.removeObserver(spaceObserver) }
+        // Back to the browser window: macOS goes to its Space, the video stays full screen in its own.
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the browser window is in front, the video in a Space you aren't looking at", timeout: 6) {
+          w.isKeyWindow && w.isOnActiveSpace && !fw.isOnActiveSpace
+        }
+        await ctx.sleep(0.8)
+        spaceChanges = 0
+        _ = ctx.capture(w, "html-fullscreen-placeholder")
+        await E2EInput.hover(to: NSPoint(x: hole.midX, y: hole.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: hole.midX, y: hole.midY), in: w)
+        try await ctx.waitUntil("the page leaves full screen", timeout: 5) { !b.state.isFullscreen }
+        try await ctx.waitUntil("the video window closes at once", timeout: 1.5) { closed }
+        await ctx.sleep(2)
+        ctx.expectEqual(spaceChanges, 0, "no Space change: you stay where you clicked")
+        ctx.expect(w.isKeyWindow, "the browser window keeps the keyboard")
+        try await ctx.waitUntil("page back in the browser window", timeout: 5) { b.view.window === w }
+      }
+
+      s.test("html fullscreen: closing the browser window of a page in full screen closes its video window too, even one already on its way out", timeout: 90,
+             requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let first = try ctx.unwrap(delegate.appState, "app state")
+        let windows = try ctx.unwrap(first.services.windows, "windows")
+        // The first window stays on another workspace; the second shows the page's (one window per workspace).
+        let stay = try await ctx.workspace(d, "Fullscreen stays", tree: [("S", [])])
+        // Round 1: the browser window closes while its video is in full screen. Round 2: the video window was just asked
+        // to close (⌘W's path, an animated exit) when its browser window closes: it mustn't wait for that animation.
+        for videoClosingFirst in [false, true] {
+          let round = videoClosingFirst ? "video window closing first" : "plain"
+          let t = try await ctx.workspace(d, "Fullscreen parent", tree: [("A", [])])
+          let id = t.order[0]
+          await d.e2eSelectWorkspace(id: stay.ws)
+          try await ctx.env.ensureForeground(w)
+          await E2EInput.press("n", modifiers: [.command, .option], in: w)
+          try await ctx.waitUntil("\(round): ⌥⌘N opens a second window, the active one", timeout: 4) {
+            windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
+          }
+          let second = try ctx.unwrap(windows.active, "second window's state")
+          let w2 = try ctx.unwrap(second.window, "second window")
+          ctx.onCleanup { if !second.isClosed { w2.close() } }
+          await d.e2eSelectWorkspace(id: t.ws)
+          try await ctx.waitUntil("\(round): the second window shows the page", timeout: 10) { ctx.isDisplayed(d, w2, id) }
+          let b = try await ctx.readyBrowser(d, w2, id, fixtureReady: false)
+          let fw = try await ctx.enterHTMLFullscreen(d, w2, id, b)
+          var closed = false
+          let observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: fw, queue: .main) { _ in
+            MainActor.assumeIsolated { closed = true }
+          }
+          ctx.onCleanup { NotificationCenter.default.removeObserver(observer) }
+          if videoClosingFirst { fw.performClose(nil) }
+          w2.performClose(nil)
+          try await ctx.waitUntil("\(round): the browser window closed", timeout: 4) { second.isClosed }
+          // Well under the 3 s transition deadline: closed by the browser window, not by the fallback.
+          try await ctx.waitUntil("\(round): its video window closed with it", timeout: 1.5) { closed }
+          try await ctx.waitUntil("\(round): no video window left on screen", timeout: 6) {
+            !NSApp.windows.contains { $0 is HTMLFullscreenWindow && $0.isVisible }
+          }
+          try await ctx.waitUntil("\(round): the page left fullscreen", timeout: 5) { !b.state.isFullscreen }
+          try await ctx.env.ensureForeground(w)
+        }
+      }
+
+      s.test("html fullscreen: a second window's video asked for as that window comes forward from the first video's Space goes full screen too",
+             timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let first = try ctx.unwrap(delegate.appState, "app state")
+        let windows = try ctx.unwrap(first.services.windows, "windows")
+        let one = try await ctx.workspace(d, "Fullscreen one", tree: [("A", [])])
+        let two = try await ctx.workspace(d, "Fullscreen two", tree: [("B", [])])
+        let id1 = one.order[0], id2 = two.order[0]
+        await d.e2eSelectWorkspace(id: one.ws)
+        try await ctx.env.ensureForeground(w)
+        try await ctx.waitUntil("the first window shows its page", timeout: 10) { ctx.isDisplayed(d, w, id1) }
+        let b1 = try await ctx.readyBrowser(d, w, id1, fixtureReady: false)
+        await E2EInput.press("n", modifiers: [.command, .option], in: w)
+        try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+          windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
+        }
+        let second = try ctx.unwrap(windows.active, "second window's state")
+        let w2 = try ctx.unwrap(second.window, "second window")
+        ctx.onCleanup { if !second.isClosed { w2.close() } }
+        await d.e2eSelectWorkspace(id: two.ws)
+        try await ctx.waitUntil("the second window shows its page", timeout: 10) { ctx.isDisplayed(d, w2, id2) }
+        let b2 = try await ctx.readyBrowser(d, w2, id2, fixtureReady: false)
+        try await ctx.loadFixture(b2, "/media/fullscreen.html", ready: "window.__ready === true || !!document.querySelector('#enter')")
+        try await ctx.loadFixture(b1, "/media/fullscreen.html", ready: "window.__ready === true || !!document.querySelector('#enter')")
+        windows.bringForward(first)
+        try await ctx.env.ensureForeground(w)
+        // Video windows that finished entering full screen (the style mask says full screen from the start of the zoom).
+        var entered: [ObjectIdentifier] = []
+        let enterObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main) { note in
+          let id = (note.object as AnyObject?).map { ObjectIdentifier($0) }
+          MainActor.assumeIsolated { if let id { entered.append(id) } }
+        }
+        ctx.onCleanup { NotificationCenter.default.removeObserver(enterObserver) }
+        @MainActor func inFullScreen(_ id: String, _ b: any BrowserHandle) -> NSWindow? {
+          guard let fw = d.e2eHTMLFullscreenWindow(tabID: id), b.view.window === fw, fw.styleMask.contains(.fullScreen),
+                entered.contains(ObjectIdentifier(fw)) else { return nil }
+          return fw
+        }
+        // The first page's fullscreen as the second's below: the fixture's button pressed with a user gesture.
+        _ = try await ctx.js(b1, "(document.querySelector('#enter').click(), true)", userGesture: true)
+        try await ctx.waitUntil("the first page reports fullscreen", timeout: 5) { b1.state.isFullscreen }
+        try await ctx.waitUntil("the first page's video window finished entering full screen", timeout: 8) { inFullScreen(id1, b1) != nil }
+        let fw1 = try ctx.unwrap(inFullScreen(id1, b1), "first video window")
+        await ctx.sleep(1)
+        ctx.onCleanup {
+          for b in [b2, b1] where b.state.isFullscreen { b.exitFullscreen() }
+        }
+        // From the first video's Space, the second window comes forward and its page asks for fullscreen at once (a click
+        // landing while macOS is still changing Space): the new video window must not land in the Space being left.
+        windows.bringForward(second)
+        _ = try await ctx.js(b2, "(document.querySelector('#enter').click(), true)", userGesture: true)
+        try await ctx.waitUntil("the second page reports fullscreen", timeout: 5) { b2.state.isFullscreen }
+        try await ctx.waitUntil("the second page's own video window finished entering full screen", timeout: 8) {
+          inFullScreen(id2, b2).map { $0 !== fw1 } ?? false
+        }
+        await ctx.sleep(1.5)
+        ctx.expect(b2.state.isFullscreen && inFullScreen(id2, b2) != nil, "the second video stays in full screen")
+        ctx.expect(b1.state.isFullscreen && fw1.styleMask.contains(.fullScreen), "the first video is still in full screen")
+        // Out again, one after the other.
+        b2.exitFullscreen()
+        try await ctx.waitUntil("the second page back in its browser window", timeout: 8) {
+          !b2.state.isFullscreen && b2.view.window === w2 && d.e2eHTMLFullscreenWindow(tabID: id2) == nil
+        }
+        b1.exitFullscreen()
+        try await ctx.waitUntil("no video window left on screen", timeout: 8) {
+          !NSApp.windows.contains { $0 is HTMLFullscreenWindow && $0.isVisible }
+        }
+        w2.performClose(nil)
+        try await ctx.waitUntil("the second window closed", timeout: 4) { second.isClosed }
+        try await ctx.env.ensureForeground(w)
       }
 
       // MARK: Quit guard
@@ -813,6 +1007,30 @@ extension E2EContext {
   }
 
   /// The tab's page view is on screen in `w` (displayed pane).
+  /// Takes the page in `w` to HTML fullscreen (a real click on the fixture's button; the mock flips its state) and
+  /// returns its video window once that has finished entering full screen (keys sent during the animation are dropped).
+  func enterHTMLFullscreen(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String, _ b: any BrowserHandle) async throws -> NSWindow {
+    if let mock = b as? MockBrowserHandle {
+      mock.simulateHTMLFullscreen(true)
+    } else {
+      try await loadFixture(b, "/media/fullscreen.html", ready: "window.__ready === true || !!document.querySelector('#enter')")
+      await E2EInput.click(at: try await windowPoint(for: "#enter", handle: b), in: w)
+    }
+    try await waitUntil("page reports fullscreen", timeout: 5) { b.state.isFullscreen }
+    try await waitUntil("page in its video window", timeout: 5) {
+      d.e2eHTMLFullscreenWindow(tabID: id).map { b.view.window === $0 } ?? false
+    }
+    let fw = try unwrap(d.e2eHTMLFullscreenWindow(tabID: id), "video window")
+    var entered = false
+    let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: fw, queue: .main) { _ in
+      MainActor.assumeIsolated { entered = true }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    try await waitUntil("video window finished entering full screen", timeout: 5) { entered }
+    await sleep(0.3)
+    return fw
+  }
+
   func isDisplayed(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) -> Bool {
     guard d.e2eActiveTabID() == id, let b = d.e2eBrowser(tabID: id) else { return false }
     return b.view.window === w && !b.view.isHiddenOrHasHiddenAncestor

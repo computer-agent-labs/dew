@@ -64,13 +64,24 @@ struct ErrorPageView: View {
 
 /// Placeholder shown in the pane while the page lives in a mini-window:
 /// accent (main/side) @30 % over a blurred background; pip / "Page open in
-/// mini-window" swap to pip.exit / "Bring back page" on hover with a soft pulse; click brings the page back.
+/// mini-window" swap to pip.exit / "Bring back page" on hover with a soft pulse; click brings the page back. Also while
+/// the page is in its HTML fullscreen window: "Playing in full screen", click exits the fullscreen.
 struct PoppedOutPlaceholderView: View {
   let tab: BrowserTab
   @Environment(AppState.self) private var app
   @State private var hovering = false
 
   private var color: Color { Color.secondary.opacity(hovering ? 0.8 : 0.4) }
+  /// In its HTML fullscreen window rather than a mini-window: a click ends the fullscreen.
+  private var fullscreen: Bool { tab.liveState.inFullscreenWindow }
+  private var icon: String {
+    if fullscreen { return hovering ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right" }
+    return hovering ? "pip.exit" : "pip"
+  }
+  private var text: String {
+    if fullscreen { return hovering ? "Exit full screen" : "Playing in full screen" }
+    return hovering ? "Bring back page" : "Page open in mini-window"
+  }
 
   var body: some View {
     ZStack {
@@ -78,12 +89,12 @@ struct PoppedOutPlaceholderView: View {
       ContentVisualEffect()
 
       VStack(spacing: 5) {
-        Image(systemName: hovering ? "pip.exit" : "pip")
-          .scaleEffect(x: -1)
+        Image(systemName: icon)
+          .scaleEffect(x: fullscreen ? 1 : -1)
           .font(.system(size: 30, weight: .medium))
           .foregroundStyle(color)
           .padding(10)
-        Text(hovering ? "Bring back page" : "Page open in mini-window")
+        Text(text)
           .font(.system(size: 20, weight: .medium))
           .foregroundStyle(color)
       }
@@ -93,7 +104,9 @@ struct PoppedOutPlaceholderView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
-    .onTapGesture { app.effects.returnFromMiniWindow(tab) }
+    .onTapGesture {
+      if fullscreen { app.runtime.browser(for: tab)?.exitFullscreen() } else { app.effects.returnFromMiniWindow(tab) }
+    }
     .accessibilityIdentifier("content.poppedOutPlaceholder")
   }
 }

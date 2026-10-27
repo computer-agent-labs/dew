@@ -159,6 +159,12 @@ final class E2EShellAdapter: E2EShellDriving {
     return app.runtime.browser(for: t)
   }
 
+  func e2eHTMLFullscreenWindow(tabID: String) -> NSWindow? {
+    guard let app else { return nil }
+    return app.services.windows.open.lazy.flatMap(\.htmlFullscreenWindows)
+      .first { $0.tab.id == UUID(uuidString: tabID) && !$0.state.isEnding }?.window
+  }
+
   func e2ePageView(tabID: String) -> NSView? {
     guard let root = e2eBrowser(tabID: tabID)?.view else { return nil }
     func find(_ v: NSView) -> NSView? {

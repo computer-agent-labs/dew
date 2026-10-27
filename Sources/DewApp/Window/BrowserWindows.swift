@@ -339,7 +339,7 @@ final class BrowserWindows {
     for modal in app.modals.take() {
       if case .popup(let handle, _) = modal { services.runtime.closePopup(handle) } else { ModalPresenter.answerDefault(modal) }
     }
-    app.exitHTMLFullscreen()
+    app.closeHTMLFullscreenWindows()
     app.windowDidClose()
     // The controller (and its window) go once AppKit is done closing it.
     let controller = entries[index].controller

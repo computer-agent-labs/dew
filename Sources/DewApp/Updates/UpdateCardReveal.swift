@@ -7,8 +7,8 @@ import DewCore
 /// - a mini-window in front, the main window minimized, or none open: the active main window comes forward (or opens);
 /// - for `UpdateCardState.answerTime` after the card's latest answer (and all through Checking…, however long), the
 ///   reveal holds on;
-/// - Dew not the active app (a download someone waited for finishing while they're in another app): nothing comes
-///   forward; the card is right when they look.
+/// - a page in fullscreen, or Dew not the active app (a download someone waited for finishing while they're in another
+///   app): nothing comes forward; the card is right when they look.
 ///
 /// "You're up to date", "Couldn't check" and Check for updates' "Couldn't download" go after the same time. One per
 /// account's services (`AppDelegate.attachUpdater`): held weakly, an account switch lets them go.
@@ -29,7 +29,7 @@ final class UpdateCardReveal {
 
   /// Someone asked: bring the card into sight.
   func reveal() {
-    guard let services, appIsActive() else { return }
+    guard let services, appIsActive(), !(NSApp.keyWindow is HTMLFullscreenWindow) else { return }
     if !(NSApp.keyWindow is MainWindow) { services.windows.showActiveWindow() }
     revealing = true
     // After `showActiveWindow`: a window it opened is the active one once it's set up.

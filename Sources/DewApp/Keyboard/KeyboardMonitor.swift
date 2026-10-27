@@ -34,8 +34,8 @@ final class KeyboardFocusResolver {
     if let tabID = miniTabID {
       kind = .miniWindow(tabID: tabID)
     } else if let fullscreenTabID = htmlFullscreenTabID(window) {
-      // A page presented in HTML fullscreen (even inside the main window) behaves like the old separate fullscreen
-      // window: only ⌘W and the PiP shortcut are handled; everything else goes to the page.
+      // A page in its HTML fullscreen window behaves like the old separate fullscreen window: only ⌘W and the PiP
+      // shortcut are handled; everything else goes to the page.
       kind = .other(htmlFullscreenTabID: fullscreenTabID)
     } else if isBrowserWindow?(window) ?? true {
       kind = .main

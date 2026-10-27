@@ -114,10 +114,8 @@ final class AppState {
 
   // Window state
   var isFullScreen = false
-  /// Page presented in HTML fullscreen over the whole window (see `HTMLFullscreen.swift`).
-  var htmlFullscreenTab: BrowserTab?
-  /// The window entered macOS full screen for the HTML fullscreen (and leaves it afterwards).
-  @ObservationIgnored var htmlFullscreenOwnsWindowFullScreen = false
+  /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
+  var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
   var isKeyWindow = true
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
   var showsStandInDesktop = false
@@ -322,14 +320,16 @@ final class AppState {
     focusDisplayedPage()
   }
 
-  /// The pages this window has on screen: its HTML fullscreen page, else its panes' (not those popped out).
+  /// The pages this window has on screen: its panes' (not those popped out or in their fullscreen window), and those
+  /// in its HTML fullscreen windows.
   var windowVisibleTabs: [BrowserTab] {
     guard !isClosed else { return [] }
-    if let fullscreen = htmlFullscreenTab { return [fullscreen] }
+    let fullscreen = htmlFullscreenTabs
     // Not a page of a workspace that just went away (archived elsewhere, a cloud session): `BrowserWindows` gives the
     // window another one at once.
-    return [displayedPrimaryTab, displayedSecondaryTab].compactMap { $0 }.filter { tab in
-      tab.liveState.miniWindowID == nil && (tab.workspace.map { library.workspaces.contains($0) } ?? true)
+    return fullscreen + [displayedPrimaryTab, displayedSecondaryTab].compactMap { $0 }.filter { tab in
+      tab.liveState.miniWindowID == nil && !fullscreen.contains { $0 === tab }
+        && (tab.workspace.map { library.workspaces.contains($0) } ?? true)
     }
   }
 
