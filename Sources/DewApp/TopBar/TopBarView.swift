@@ -364,7 +364,7 @@ struct TopBarRightButtons: View {
         Button {
           withAppAnimation(.fastSnap) {
             if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
-            app.rightPanel.showing.toggle()
+            app.rightPanel.toggleShowing()
           }
           app.refreshDisplayedTabs()
         } label: {

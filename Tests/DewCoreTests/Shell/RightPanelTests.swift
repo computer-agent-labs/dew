@@ -126,6 +126,26 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(panel.contentWidth, 0)
   }
 
+  func testTwoTogglesWithinOpenStepCancel() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.toggleShowing()
+    panel.toggleShowing()
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertFalse(panel.showing)
+    XCTAssertEqual(panel.width, 0)
+    XCTAssertEqual(panel.contentWidth, 0)
+  }
+
+  func testThreeTogglesWithinOpenStepFinishOpen() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.toggleShowing()
+    panel.toggleShowing()
+    panel.toggleShowing()
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.width, RightPanelState.initialWidth)
+  }
+
   func testOpenClampsToWindowFraction() {
     let panel = makePanel(windowWidth: 1000, sideViewType: .downloadManager) // max = 220
     panel.showing = true

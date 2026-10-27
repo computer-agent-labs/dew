@@ -361,7 +361,7 @@ extension AppState: CommandContext {
   func toggleSplitScreen() {
     withAppAnimation(.fastSnap) {
       if !rightPanel.showing, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
-      rightPanel.showing.toggle()
+      rightPanel.toggleShowing()
     }
     refreshDisplayedTabs()
   }

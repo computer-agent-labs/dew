@@ -748,6 +748,12 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
       addFocusModeResizeTests(s)
 
+      // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
+      addWindowFullScreenTests(s)
+
+      // MARK: The Undo pill takes a click anywhere (UIToastUndoTests.swift)
+      addToastUndoTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 

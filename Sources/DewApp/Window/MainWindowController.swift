@@ -130,6 +130,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if app.isActiveWindow { app.defaults.set(true, forKey: Self.fullScreenKey) }
   }
 
+  /// macOS gave up an entry it announced (⌃⌘F again while the window was still leaving full screen): back to what
+  /// `windowWillEnterFullScreen` changed, or the window stays windowed with the app's full-screen look (no stoplights
+  /// of its own, the system's shown, a solid frame) and the next launch opens in full screen.
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    (window as? MainWindow)?.setStandardButtonsHidden(true)
+    app.isFullScreen = false
+    if app.isActiveWindow { app.defaults.set(false, forKey: Self.fullScreenKey) }
+  }
+
   func windowWillExitFullScreen(_ notification: Notification) {
     app.layout.shiftTopBar = false
   }

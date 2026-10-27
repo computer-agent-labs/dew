@@ -359,7 +359,7 @@ struct TabRowView: View {
     if tab.displayInSideView {
       if inPlace && workspace.secondaryTab === tab && app.rightPanel.sideViewType == .sideWebView && app.rightPanel.showing {
         if workspace.liveState.focusedOn == .secondary {
-          withAppAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
+          withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
           app.refreshDisplayedTabs()
         } else {
           workspace.liveState.focusedOn = .secondary

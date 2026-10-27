@@ -124,9 +124,12 @@ private struct ToastActionPill: View {
         }
       }
       .foregroundStyle(palette.accent)
+      // A plain button takes clicks only on what it draws: the gap between the title and the key caps went through.
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("toast.action")
+    .e2eFrame("toast.action")
   }
 }
 

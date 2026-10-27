@@ -136,6 +136,12 @@ public final class RightPanelState {
     set { setShowing(newValue) }
   }
 
+  /// Toggles the requested state, including an open whose delayed width step has not run yet.
+  /// Two inputs delivered in one run-loop pass cancel rather than scheduling another open.
+  public func toggleShowing() {
+    setShowing(!(showing || pendingOpen != nil))
+  }
+
   /// Re-fits an open panel to the window: the width the user chose (`savedWidth`), capped at the window's share for the
   /// side view (`maxWidth`) and never below `minWidth`, so resizing never closes it. Call once the window's width is known
   /// at launch (the saved width is restored as is) and on every resize: a panel opened in a wide window would otherwise

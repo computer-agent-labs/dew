@@ -162,6 +162,9 @@ final class EdgeRevealController {
   private func delayed(_ d: Duration, _ action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
     Task { @MainActor in
       do { try await Task.sleep(for: d) } catch { return }
+      // Cancelled after the sleep ended but before this ran (a busy main thread: the pointer left the edge meanwhile):
+      // a reveal now would leave the sidebar out with the pointer elsewhere until the pointer moves again.
+      guard !Task.isCancelled else { return }
       action()
     }
   }

@@ -196,6 +196,134 @@ final class WalkthroughSuites: E2ESuiteProvider {
         shot(w, "08-end-first-window", crop: pane1)
         ctx.expectEqual(allVideoWindows(), 0, "no video window left")
       }
+
+      // Bug fixes, each done by hand: ⌃⌘F pressed again while leaving full screen, split screen
+      // toggles while it's opening, the floating sidebar brushed at its edge, the toast's Undo clicked in its middle.
+      // Public pages in a workspace of the walkthrough's own; shots keep only its pages' pane and the toast.
+      s.test("bug fixes: ⌃⌘F again mid-exit, split toggles while opening, a brushed sidebar edge, the toast's Undo",
+             timeout: 600, requires: [.shellDriver, .foreground, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        try await ctx.env.ensureForeground(w)
+        let urls = ["https://example.com/", "https://en.wikipedia.org/wiki/Big_Buck_Bunny", "https://www.blender.org/"].compactMap(URL.init(string:))
+        let t = try await ctx.workspace(d, "Walkthrough", tree: [("a", []), ("b", []), ("c", [])], urls: urls)
+        @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)") }
+        let ws = try ctx.unwrap(app.currentWorkspace, "walkthrough workspace")
+        let (a, b, c) = (try page("a"), try page("b"), try page("c"))
+        try await ctx.clickRow(d, w, t["a"])
+        _ = try await ctx.readyBrowser(d, w, t["a"], fixtureReady: false, timeout: 30)
+        @MainActor func shot(_ name: String, _ rect: NSRect?) {
+          guard let rect, let image = E2ECapture.windowImage(w), let content = w.contentView else { return }
+          let scale = CGFloat(image.width) / content.bounds.width
+          let r = CGRect(x: rect.minX * scale, y: (content.bounds.height - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale)
+          if let cropped = image.cropping(to: r.integral), let png = E2ECapture.pngData(cropped) {
+            _ = ctx.attach(png, name: "walkthrough-bugs-\(name).png", allowedWhenPrivate: true)
+          }
+        }
+        @MainActor func pane(_ tab: BrowserTab) -> NSRect? {
+          app.runtime.browser(for: tab).flatMap { $0.view.window === w ? $0.view.convert($0.view.bounds, to: nil) : nil }
+        }
+
+        // 1. ⌃⌘F, then ⌃⌘F twice, the second 250 ms into the exit animation: the app's state follows the window.
+        @MainActor final class Transitions { var inFlight = 0 }
+        let transitions = Transitions()
+        var tokens: [NSObjectProtocol] = []
+        for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
+                              (NSWindow.willExitFullScreenNotification, 1), (NSWindow.didExitFullScreenNotification, -1)] {
+          tokens.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated { transitions.inFlight = max(0, transitions.inFlight + delta) }
+          })
+        }
+        ctx.onCleanup {
+          tokens.forEach(NotificationCenter.default.removeObserver)
+          if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+        }
+        for round in 1...3 {
+          await E2EInput.press("f", modifiers: [.control, .command], in: w)
+          try await ctx.waitUntil("round \(round): full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
+          await ctx.sleep(0.6)
+          await E2EInput.press("f", modifiers: [.control, .command], in: w)
+          await ctx.sleep(0.25)
+          await E2EInput.press("f", modifiers: [.control, .command], in: w)
+          _ = await ctx.poll(timeout: 6) { transitions.inFlight == 0 }
+          transitions.inFlight = 0
+          await ctx.sleep(1.5)
+          let fs = w.styleMask.contains(.fullScreen)
+          ctx.expect(app.isFullScreen == fs, "round \(round): the app's full screen follows the window (window \(fs), app \(app.isFullScreen))")
+          if fs {
+            await E2EInput.press("f", modifiers: [.control, .command], in: w)
+            _ = await ctx.poll(timeout: 8) { !w.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
+            await ctx.sleep(1)
+          }
+        }
+
+        // 2. Split screen: b as the side page, then ⌘→ pressed six times in a row (an even count: closed), then once.
+        app.actions.toggleTabInSideView(b)
+        app.actions.setPrimary(a, in: ws)
+        await ctx.sleep(1)
+        if app.rightPanel.showing { await E2EInput.press(.rightArrow, modifiers: .command, in: w); await ctx.sleep(1) }
+        for _ in 1...6 { await E2EInput.press(.rightArrow, modifiers: .command, in: w) }
+        await ctx.sleep(1.2)
+        ctx.expect(!app.rightPanel.showing, "six ⌘→ in a row leave the split screen closed")
+        await E2EInput.press(.rightArrow, modifiers: .command, in: w)
+        try await ctx.waitUntil("one more ⌘→ opens it", timeout: 4) { app.rightPanel.showing }
+        await ctx.sleep(1)
+        if let main = pane(a), let side = pane(b) { shot("01-split-open", main.union(side)) }
+        await E2EInput.press(.rightArrow, modifiers: .command, in: w)
+        try await ctx.waitUntil("and one more closes it", timeout: 4) { !app.rightPanel.showing }
+        await ctx.sleep(0.8)
+
+        // 3. The floating sidebar: a pointer that rests on the left edge brings it out; brushing the edge and leaving
+        // (ten times, as a hand passing by) doesn't keep it out.
+        let layout = app.layout
+        let wasFloating = layout.leftPanelFloatingEnabled, wasShown = layout.showLeftPanel
+        ctx.onCleanup { layout.leftPanelFloatingEnabled = wasFloating; layout.showLeftPanel = wasShown }
+        layout.leftPanelFloatingEnabled = true
+        layout.showLeftPanel = false
+        await ctx.sleep(0.8)
+        let y = (w.contentView?.bounds.height ?? 600) / 2
+        await E2EInput.hover(to: NSPoint(x: 600, y: y), in: w)
+        await E2EInput.hover(to: NSPoint(x: 0, y: y), in: w)
+        try await ctx.waitUntil("resting on the edge brings the sidebar out", timeout: 2) { layout.showLeftPanel }
+        await E2EInput.hover(to: NSPoint(x: 700, y: y), in: w)
+        try await ctx.waitUntil("leaving it hides it again", timeout: 2) { !layout.showLeftPanel }
+        var outAfterBrush = 0
+        for _ in 1...10 {
+          await E2EInput.hover(to: NSPoint(x: 0, y: y), in: w)
+          await ctx.sleep(0.03)
+          await E2EInput.hover(to: NSPoint(x: 700, y: y), in: w)
+          await ctx.sleep(0.03)
+        }
+        await E2EInput.hover(to: NSPoint(x: 720, y: y), in: w)
+        if !(await ctx.poll(timeout: 1.5) { !layout.showLeftPanel }) { outAfterBrush += 1 }
+        ctx.log("brushed 10 times: sidebar out afterwards \(outAfterBrush)")
+        layout.leftPanelFloatingEnabled = wasFloating
+        layout.showLeftPanel = wasShown
+        await ctx.sleep(0.8)
+
+        // 4. The toast: c marked done with the keyboard, then Undo clicked in its middle; its key is undo's own.
+        try await ctx.clickRow(d, w, t["c"])
+        try await ctx.waitUntil("c shown", timeout: 6) { d.e2eActiveTabID() == t["c"] }
+        await ctx.sleep(0.6)
+        await E2EInput.press("w", modifiers: .command, in: w)   // Done, in every mapping
+        try await ctx.waitUntil("c marked done, Undo offered", timeout: 4) {
+          c.liveState.pendingDeletion || !(app.currentWorkspace?.tabs.contains(c) ?? true)
+        }
+        try await ctx.waitUntil("the Undo pill shows", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
+        let hint = app.toasts.visibleToasts.first { $0.action?.title == "Undo" }?.action?.shortcutHint ?? []
+        ctx.expectEqual(hint, app.commandSystem?.env.shortcuts.displayShortcut(for: .undoLastAction)?.strings ?? [], "the toast shows undo's own key")
+        var pill = try ctx.unwrap(E2EViewFrames.frame("toast.action", in: w), "Undo pill")
+        await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
+        await ctx.sleep(0.5)
+        pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
+        shot("02-toast-undo", pill.insetBy(dx: -60, dy: -50))
+        await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
+        try await ctx.waitUntil("Undo clicked in its middle brings c back", timeout: 3) {
+          !c.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(c) ?? false)
+        }
+        await ctx.sleep(0.8)
+        shot("03-after-undo", pane(c))
+      }
     }]
   }
 }

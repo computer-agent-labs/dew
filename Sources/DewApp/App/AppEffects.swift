@@ -174,7 +174,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let role: Toast.IconColorRole = toast.sentiment == .negative ? .failure : (toast.primary ? .accent : .accentAlt)
     var action: Toast.Action?
     if toast.showsUndo {
-      action = Toast.Action(title: "Undo", shortcutHint: ["command", "Z"]) { [weak app] in app?.undo() }
+      // Undo's first enabled key (remapped ones too), as tooltips and menus show it; none: no key caps.
+      let hint = app.commandSystem?.env.shortcuts.displayShortcut(for: .undoLastAction)?.strings ?? []
+      action = Toast.Action(title: "Undo", shortcutHint: hint) { [weak app] in app?.undo() }
     } else if let title = toast.actionTitle, let perform = toast.action {
       action = Toast.Action(title: title, perform: perform)
     }

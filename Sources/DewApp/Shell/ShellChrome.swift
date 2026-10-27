@@ -96,7 +96,7 @@ struct SplitHandleView: View {
           }
       )
       .simultaneousGesture(TapGesture(count: 2).onEnded {
-        withAppAnimation(.fastSnap) { app.rightPanel.showing.toggle() }
+        withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
         app.refreshDisplayedTabs()
       })
       .animationWrapper(.interactiveSpring(), value: hovering)
