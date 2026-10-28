@@ -146,6 +146,66 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(panel.width, RightPanelState.initialWidth)
   }
 
+  func testOpeningCountsAsShowingOrOpening() {
+    let panel = makePanel(windowWidth: 1440)
+    XCTAssertFalse(panel.isShowingOrOpening)
+    panel.showing = true
+    XCTAssertFalse(panel.showing, "the width trails the open")
+    XCTAssertTrue(panel.isShowingOrOpening)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertTrue(panel.isShowingOrOpening)
+    panel.showing = false
+    XCTAssertFalse(panel.isShowingOrOpening)
+  }
+
+  func testSideViewToggledTwiceWithinOpenStepCancels() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.toggleSideView(.cheatSheet)
+    panel.toggleSideView(.cheatSheet)
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertFalse(panel.showing)
+    XCTAssertEqual(panel.width, 0)
+    XCTAssertEqual(panel.contentWidth, 0)
+  }
+
+  func testSideViewToggledSixTimesWithinOpenStepEndsClosed() {
+    let panel = makePanel(windowWidth: 1440)
+    for _ in 0..<6 { panel.toggleSideView(.cheatSheet) }
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertFalse(panel.showing)
+    XCTAssertEqual(panel.width, 0)
+  }
+
+  func testSideViewToggledThreeTimesWithinOpenStepFinishesOpen() {
+    let panel = makePanel(windowWidth: 1440)
+    for _ in 0..<3 { panel.toggleSideView(.downloadManager) }
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.sideViewType, .downloadManager)
+  }
+
+  func testAnotherSideViewWhileOpeningSwitchesAndKeepsOpening() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.toggleSideView(.cheatSheet)
+    panel.toggleSideView(.extensions)
+    XCTAssertEqual(panel.sideViewType, .extensions)
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertTrue(panel.showing, "another side view's toggle shows it, it doesn't close the panel")
+    XCTAssertEqual(panel.sideViewType, .extensions)
+  }
+
+  func testSideViewToggleOnAnOpenPanel() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.toggleSideView(.cheatSheet)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    panel.toggleSideView(.downloadManager)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.sideViewType, .downloadManager)
+    panel.toggleSideView(.downloadManager)
+    XCTAssertFalse(panel.showing)
+  }
+
   func testOpenClampsToWindowFraction() {
     let panel = makePanel(windowWidth: 1000, sideViewType: .downloadManager) // max = 220
     panel.showing = true

@@ -79,12 +79,13 @@ extension AppState: CommandContext {
 
   var chrome: ChromeState {
     ChromeState(leftPanelShowing: layout.showLeftPanel, leftPanelFloating: layout.leftPanelFloatingEnabled,
-                rightPanelShowing: rightPanel.showing, sideView: sideViewKind, topBarShowing: layout.currentShowTopBar,
+                rightPanelShowing: rightPanel.isShowingOrOpening, sideView: sideViewKind, topBarShowing: layout.currentShowTopBar,
                 focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
   }
 
+  /// Opening counts as showing (`RightPanelState.isShowingOrOpening`): a command run right after another's open sees it.
   private var sideViewKind: SideViewKind? {
-    guard rightPanel.showing else { return nil }
+    guard rightPanel.isShowingOrOpening else { return nil }
     switch rightPanel.sideViewType {
     case .cheatSheet: return .cheatSheet
     case .extensions: return .extensions
@@ -360,7 +361,7 @@ extension AppState: CommandContext {
 
   func toggleSplitScreen() {
     withAppAnimation(.fastSnap) {
-      if !rightPanel.showing, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
+      if !rightPanel.isShowingOrOpening, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
       rightPanel.toggleShowing()
     }
     refreshDisplayedTabs()
@@ -375,14 +376,7 @@ extension AppState: CommandContext {
     case .assistant: type = .assistant
     default: return
     }
-    withAppAnimation(.fastSnap) {
-      if rightPanel.showing && rightPanel.sideViewType == type {
-        rightPanel.showing = false
-      } else {
-        rightPanel.sideViewType = type
-        rightPanel.showing = true
-      }
-    }
+    withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
   }
 
@@ -416,7 +410,32 @@ extension AppState: CommandContext {
     return true
   }
 
-  func toggleFullScreen() { window?.toggleFullScreen(nil) }
+  /// ⌃⌘F acts on the key window, as in macOS: for a sheet or a child window, the window it belongs to. A mini-window
+  /// goes in or out of its own full screen; a page's video window ends its full screen (the page goes back to its
+  /// pane); a browser window (any of them, not only this one) toggles its own; another window toggles its own when it
+  /// can go full screen (Preferences can't: nothing happens). With no key window, this browser window.
+  func toggleFullScreen() {
+    guard var key = NSApp.keyWindow else {
+      window?.toggleFullScreen(nil)
+      return
+    }
+    while let up = key.sheetParent ?? key.parent { key = up }
+    if effects.miniWindows.tabID(for: key) != nil {
+      key.toggleFullScreen(nil)
+    } else if let video = services.windows?.open.flatMap(\.htmlFullscreenWindows).first(where: { $0.window === key }) {
+      video.end()
+    } else if services.windows?.open.contains(where: { $0.window === key }) == true || Self.canGoFullScreen(key) {
+      key.toggleFullScreen(nil)
+    }
+  }
+
+  /// A window macOS lets go full screen: one asking for it, or a resizable one that doesn't opt out.
+  private static func canGoFullScreen(_ window: NSWindow) -> Bool {
+    let behavior = window.collectionBehavior
+    if behavior.contains(.fullScreenPrimary) { return true }
+    if behavior.contains(.fullScreenNone) || behavior.contains(.fullScreenAuxiliary) { return false }
+    return window.styleMask.contains(.resizable)
+  }
 
   func openNewWindow() { services.windows.openNewWindow() }
 

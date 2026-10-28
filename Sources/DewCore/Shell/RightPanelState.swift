@@ -136,10 +136,25 @@ public final class RightPanelState {
     set { setShowing(newValue) }
   }
 
+  /// Showing, or opening (its delayed width step has not run yet): what a toggle reads. `showing` follows the width, which
+  /// trails an open by `openStepDelay`, so a toggle pressed in between read the panel as closed and opened it again.
+  public var isShowingOrOpening: Bool { showing || pendingOpen != nil }
+
   /// Toggles the requested state, including an open whose delayed width step has not run yet.
   /// Two inputs delivered in one run-loop pass cancel rather than scheduling another open.
   public func toggleShowing() {
-    setShowing(!(showing || pendingOpen != nil))
+    setShowing(!isShowingOrOpening)
+  }
+
+  /// A side view's toggle (cheat sheet, extensions, downloads, …): closes the panel when it shows `type` or is opening on it,
+  /// else shows `type`. Same rule as `toggleShowing()`.
+  public func toggleSideView(_ type: SideViewType) {
+    if isShowingOrOpening && sideViewType == type {
+      setShowing(false)
+    } else {
+      sideViewType = type
+      setShowing(true)
+    }
   }
 
   /// Re-fits an open panel to the window: the width the user chose (`savedWidth`), capped at the window's share for the

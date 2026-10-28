@@ -224,6 +224,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    keyKeeper.cancel()
     prompt.answer(false)
     settlePagePrompts()
     if let tab {
@@ -250,7 +251,14 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
 
   func windowDidBecomeKey(_ notification: Notification) { state.isKey = true }
-  func windowDidResignKey(_ notification: Notification) { state.isKey = false }
+  func windowDidResignKey(_ notification: Notification) {
+    state.isKey = false
+    keyKeeper.keyMoved()
+  }
+
+  /// Out of full screen, macOS hands the keyboard to the browser window about half a second later: the mini-window that
+  /// was key as it began leaving keeps it, unless something chose another window meanwhile (`ExitKeyKeeper`).
+  private lazy var keyKeeper = ExitKeyKeeper(window: window, browserWindow: { [weak self] in self?.app.window })
 
   func windowWillEnterFullScreen(_ notification: Notification) {
     state.isFullScreen = true
@@ -259,10 +267,32 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   /// Leaving window full screen also takes the page out of HTML fullscreen.
   func windowWillExitFullScreen(_ notification: Notification) {
+    if window?.isKeyWindow == true { keyKeeper.exitBegan() }
     state.isFullScreen = false
     setStandardButtonsHidden(true)
     guard let tab, tab.liveState.isFullscreen else { return }
     app.runtime.browser(for: tab)?.exitFullscreen()
+  }
+
+  /// macOS gave up an entry it announced (⌃⌘F again while the window was still leaving full screen): back to the
+  /// windowed look `windowWillEnterFullScreen` changed, or the window stays windowed with the system's stoplights shown
+  /// over its header and its own hidden. As the browser window (`MainWindowController.windowDidFailToEnterFullScreen`).
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    state.isFullScreen = false
+    setStandardButtonsHidden(true)
+    // An entry for the page's HTML fullscreen: the page leaves it too, as on the way out (`windowWillExitFullScreen`),
+    // or it stays in fullscreen inside a plain window.
+    guard let tab, tab.liveState.isFullscreen else { return }
+    app.runtime.browser(for: tab)?.exitFullscreen()
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) { keyKeeper.exitEnded() }
+
+  /// The way back that `windowWillExitFullScreen` announced didn't happen: still in full screen, its look again.
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    keyKeeper.cancel()
+    state.isFullScreen = true
+    setStandardButtonsHidden(false)
   }
 
   private func setStandardButtonsHidden(_ hidden: Bool) {
@@ -272,6 +302,200 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   func windowDidResize(_ notification: Notification) {
     guard let window else { return }
     app.defaults.set(NSStringFromSize(window.frame.size), forKey: MiniWindowRegistry.sizeKey)
+  }
+}
+
+/// Keeps the keyboard for a mini-window leaving full screen: macOS hands it to the browser window around the end of the
+/// exit (⌃⌘F pressed to go back in, and every key, went there). Armed as the exit begins, if the mini-window is key. It
+/// gives up as soon as anything chooses another window: a mouse button pressed or let go, or a key pressed, anywhere but
+/// in this mini-window (input there goes on choosing it, unless the keyboard moves while it's handled: ⌘`, a key
+/// equivalent bringing a window forward); another window taking the keyboard while such input is handled; a menu item; the app leaving the front or hiding; a Space change after the exit's own; an Apple event; or the
+/// app bringing a window forward itself (`BrowserWindows.bringForward`, a link from another app). Otherwise, as the exit
+/// ends, it makes the mini-window key again if the keyboard went to its own browser window (or nowhere); and once,
+/// within the 1.5 s after, takes it back the same way. Everything is checked again when that runs.
+@MainActor
+final class ExitKeyKeeper {
+  static let windowChosen = Notification.Name("DewWindowChosen")
+  /// How long after the exit it takes the keyboard back (macOS's handoff comes around the exit's end).
+  static let keepsKeyFor: TimeInterval = 1.5
+  /// How many times a keeper made its mini-window key again (E2E: who moved the keyboard).
+  static private(set) var takeBacks = 0
+  private static let choosingInput: Set<NSEvent.EventType> = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                                             .otherMouseDown, .otherMouseUp, .keyDown]
+  /// The last clicks and keys browser windows and mini-windows were sent (timestamp, window): one delivered by a
+  /// full-screen transition's own event loop reaches no event monitor, only the window.
+  private static var inputs: [(time: TimeInterval, window: ObjectIdentifier)] = []
+
+  /// Clicks and keys noted so far (E2E: did the windows see the input).
+  static private(set) var notedInputs = 0
+
+  static func noteInput(_ event: NSEvent, in window: NSWindow) {
+    guard choosingInput.contains(event.type) else { return }
+    notedInputs += 1
+    inputs.append((event.timestamp, ObjectIdentifier(window)))
+    if inputs.count > 32 { inputs.removeFirst(inputs.count - 32) }
+  }
+
+  /// A click or a key since the exit began in another window than this mini-window, other than the one it began with.
+  private var inputElsewhereSinceArming: Bool {
+    guard let armedAt else { return false }
+    let mine = window.map(ObjectIdentifier.init)
+    return Self.inputs.contains { $0.time > armedAt && $0.time != armingEvent && $0.window != mine }
+  }
+
+  /// Input that chooses another window: a click or a key, not the one the exit began with, not in this mini-window.
+  private func choosesElsewhere(_ event: NSEvent) -> Bool {
+    Self.choosingInput.contains(event.type) && event.timestamp != armingEvent && (event.window == nil || event.window !== window)
+  }
+  private weak var window: NSWindow?
+  private let browserWindow: () -> NSWindow?
+  private var armed = false
+  /// A key pressed in this mini-window (its timestamp) is being handled: set by the monitor, cleared on the next
+  /// main-queue turn. If the keyboard moves while that very key is the event being handled, the key chose the other
+  /// window (⌘`, a key equivalent bringing a window forward); macOS's own handoff comes with an event of its own.
+  private var ownKeyInFlight: TimeInterval?
+  private var exitDone = false
+  private var deadline: TimeInterval = 0
+  private var monitor: Any?
+  private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+  private var generation = 0
+  /// The event the exit began with (⌃⌘F, the green button): what it brings along (its menu action, its key-up) isn't a
+  /// new choice.
+  private var armingEvent: TimeInterval?
+  /// When it was armed, on the events' clock (`ProcessInfo.systemUptime`).
+  private var armedAt: TimeInterval?
+
+  init(window: NSWindow?, browserWindow: @escaping () -> NSWindow?) {
+    self.window = window
+    self.browserWindow = browserWindow
+  }
+
+  func exitBegan() {
+    cancel()
+    armed = true
+    exitDone = false
+    generation &+= 1
+    // The event the exit began with is this mini-window's (⌃⌘F pressed there, its green button). On a busy Mac the
+    // exit can be announced while other input is handled (a click on the browser window): that one is a choice, not
+    // the exit's own.
+    let current = NSApp.currentEvent
+    armingEvent = current.flatMap { $0.window === window ? $0.timestamp : nil }
+    armedAt = armingEvent ?? ProcessInfo.processInfo.systemUptime
+    let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
+    monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+      nonisolated(unsafe) let event = event
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if self.choosesElsewhere(event) {
+          self.cancel()
+        } else if event.type == .keyDown, event.window === self.window, event.timestamp != self.armingEvent {
+          let key = event.timestamp
+          self.ownKeyInFlight = key
+          DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { if self?.ownKeyInFlight == key { self?.ownKeyInFlight = nil } }
+          }
+        }
+      }
+      return event
+    }
+    let center = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
+    let cancelling: [(NotificationCenter, Notification.Name)] = [
+      (center, NSApplication.didResignActiveNotification), (center, NSApplication.didHideNotification),
+      (center, NSMenu.didSendActionNotification), (center, Self.windowChosen),
+    ]
+    for (c, name) in cancelling {
+      observers.append((c, c.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.cancelUnlessArmingEvent() }
+      }))
+    }
+    // The exit's own Space change comes before it ends: only one after it counts.
+    observers.append((workspace, workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { if self?.exitDone == true { self?.cancel() } }
+    }))
+    // An exit that never ends (a stalled transition) doesn't keep it armed.
+    let armedGeneration = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      MainActor.assumeIsolated { if let self, self.generation == armedGeneration, !self.exitDone { self.cancel() } }
+    }
+  }
+
+  func exitEnded() {
+    guard armed else { return }
+    if inputElsewhereSinceArming { cancel(); return }
+    exitDone = true
+    deadline = ProcessInfo.processInfo.systemUptime + Self.keepsKeyFor
+    takeBackIfAllowed()
+    let armedGeneration = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.keepsKeyFor) { [weak self] in
+      MainActor.assumeIsolated { if let self, self.generation == armedGeneration { self.cancel() } }
+    }
+  }
+
+  /// The mini-window stopped being key. While a click or a key elsewhere is being handled, or a key of this
+  /// mini-window's (⌘`, a key equivalent bringing another window forward), that input chose the other window (the
+  /// transition's own event loop can deliver a click unseen by the monitor): it stays. Otherwise it's macOS handing the
+  /// keyboard on: once the exit is over, taken back on the next turn (checked again there); during it, as it ends.
+  func keyMoved() {
+    guard armed else { return }
+    if let key = ownKeyInFlight, let event = NSApp.currentEvent, event.type == .keyDown, event.timestamp == key {
+      cancel()
+      return
+    }
+    if let event = NSApp.currentEvent, choosesElsewhere(event) {
+      cancel()
+      return
+    }
+    guard exitDone else { return }
+    let armedGeneration = generation
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == armedGeneration, self.armed else { return }
+        if self.takeBackIfAllowed() { self.cancel() }
+      }
+    }
+  }
+
+  /// Makes the mini-window key when nothing chose another window: still armed, within the deadline, the app in front,
+  /// no Apple event under way, and the keyboard with its own browser window or nowhere. True when it did.
+  @discardableResult
+  private func takeBackIfAllowed() -> Bool {
+    guard armed, !inputElsewhereSinceArming, let window, window.isVisible, !window.isKeyWindow, NSApp.isActive,
+          ProcessInfo.processInfo.systemUptime < deadline, NSAppleEventManager.shared().currentAppleEvent == nil
+    else { return false }
+    let key = NSApp.keyWindow
+    guard key == nil || key === browserWindow() else { return false }
+    window.makeKeyAndOrderFront(nil)
+    Self.takeBacks += 1
+    return true
+  }
+
+  /// A menu action, a chosen window…: unless it came with the event the exit began with. One that came with a key
+  /// pressed in this mini-window (a key equivalent typed there) cancels only if the keyboard went elsewhere with it
+  /// (seen once the key is handled: `bringForward` announces the window before making it key).
+  private func cancelUnlessArmingEvent() {
+    if let event = NSApp.currentEvent {
+      if let armingEvent, event.timestamp == armingEvent { return }
+      if event.type == .keyDown, event.window === window {
+        let armedGeneration = generation
+        DispatchQueue.main.async { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.generation == armedGeneration, self.armed, let key = NSApp.keyWindow, key !== self.window else { return }
+            self.cancel()
+          }
+        }
+        return
+      }
+    }
+    cancel()
+  }
+
+  func cancel() {
+    armed = false
+    generation &+= 1
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    for (center, token) in observers { center.removeObserver(token) }
+    observers.removeAll()
   }
 }
 
@@ -289,6 +513,7 @@ final class MiniWindow: NSWindow {
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
   override func sendEvent(_ event: NSEvent) {
+    ExitKeyKeeper.noteInput(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
   }

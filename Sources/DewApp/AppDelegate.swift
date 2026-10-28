@@ -446,6 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// pop-outs on (default) the page opens in an external mini-window ("Open in <workspace>"; a redirect before the
   /// first load re-applies the final site's rule), otherwise it is shown in the main window.
   func open(_ url: URL) {
+    NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window
     guard let app = appState else { pendingURLs.append(url); return }
     if handleDewURL(url) { return }
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
@@ -480,12 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
   }
   @objc func toggleSplitScreen(_ sender: Any?) {
-    guard let app = appState else { return }
-    withAppAnimation(.fastSnap) {
-      if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
-      app.rightPanel.toggleShowing()
-    }
-    app.refreshDisplayedTabs()
+    appState?.toggleSplitScreen()
   }
   @objc func findInPage(_ sender: Any?) {
     guard let tab = appState?.focusedTab else { return }

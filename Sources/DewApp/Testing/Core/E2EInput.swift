@@ -314,6 +314,23 @@ enum E2EInput {
     await settle(0.02)
   }
 
+  /// Press and release one key at once (`NSApp.sendEvent`, no yield): presses sent back to back are all handled before
+  /// any timer or task of the app runs between them, as two quick presses arriving while the main thread is busy.
+  static func pressNow(_ key: Key, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
+    let mods = modifiers.intersection([.command, .shift, .option, .control])
+    var current: NSEvent.ModifierFlags = []
+    for (flag, code) in modifierKeyCodes where mods.contains(flag) {
+      current.insert(flag)
+      if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: .send) }
+    }
+    if let e = keyEvent(.keyDown, key: key, modifiers: modifiers, in: window) { dispatch(e, via: .send) }
+    if let e = keyEvent(.keyUp, key: key, modifiers: modifiers, in: window) { dispatch(e, via: .send) }
+    for (flag, code) in modifierKeyCodes.reversed() where mods.contains(flag) {
+      current.remove(flag)
+      if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: .send) }
+    }
+  }
+
   /// Press a character key ("j", "K", "/") optionally with modifiers.
   static func press(_ character: Character, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow, via: Delivery? = nil) async {
     guard let k = Key.character(character) else { return }

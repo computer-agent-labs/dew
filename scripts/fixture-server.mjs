@@ -37,6 +37,8 @@
 //                                one only its own session can fetch: /favicon/session.png?color=RRGGBB (32x32 PNG,
 //                                403 without the cookie the page sets)
 //   /tab?n=N&color=RRGGBB        tiny page titled "Tab N" (tab stress)
+//   /bfcache?color=RRGGBB        page painted that colour, served without no-store so the back-forward cache can keep it;
+//                                window.__shows counts its pageshow events, window.__persisted says the last came from it
 //   /stress/dom?n=N              server-rendered heavy DOM page (n rows)
 //   /stress/iframes?n=N&cross=1  page with N iframes (alternating cross-origin when cross=1)
 //   /mock-api/…, /mock-files/…  mock Dew backend (scripts/mock-dew/index.mjs documents its routes)
@@ -393,6 +395,15 @@ async function route(req, res, url, isAlt) {
     return sendHTML(res, 200, page(`Favicon ${mode}`, `<p>favicon: ${mode}</p>` +
       `<script>const link = document.createElement('link'); link.rel = 'icon'; ${icon} document.head.appendChild(link);` +
       ` F.report('mode', '${mode}'); F.ready();</script>`));
+  }
+  if (p === '/bfcache') {
+    const color = hex(q.get('color'), '#202024');
+    const body = `<!doctype html><html><head><meta charset="utf-8"><title>Back-forward ${color}</title>` +
+      `<style>html,body{margin:0;height:100%;background:${color}}</style></head><body>` +
+      `<script>window.__shows=0;addEventListener('pageshow',e=>{window.__shows++;window.__persisted=e.persisted;});window.__ready=true;</script></body></html>`;
+    const buf = Buffer.from(body);
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=0', 'Content-Length': buf.length});
+    return res.end(buf);
   }
   if (p === '/tab') {
     const n = clampInt(q.get('n'), 0, 0, 1e9);

@@ -324,6 +324,176 @@ final class WalkthroughSuites: E2ESuiteProvider {
         await ctx.sleep(0.8)
         shot("03-after-undo", pane(c))
       }
+
+      // Follow-up fixes, each done by hand: a dark page grown (the sidebar hidden, focus mode on) shows its
+      // own colour where it grows, the side views' toggles pressed again while the panel opens close it, and a
+      // mini-window's ⌃⌘F pressed again 250 ms into leaving full screen. Public pages in a workspace of the
+      // walkthrough's own; shots keep only its pages (the pane, the mini-window).
+      s.test("follow-ups: a dark page grown shows its colour, side-view toggles while opening, a mini-window's ⌃⌘F again mid-exit",
+             timeout: 600, requires: [.shellDriver, .foreground, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let commands = try ctx.unwrap(app.commandSystem, "command system")
+        try await ctx.env.ensureForeground(w)
+        let urls = ["https://example.org/", "https://example.com/"].compactMap(URL.init(string:))
+        let t = try await ctx.workspace(d, "Walkthrough", tree: [("dark", []), ("mini", [])], urls: urls)
+        @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)") }
+        let dark = try page("dark")
+        @MainActor func crop(_ window: NSWindow, _ name: String, _ rect: NSRect?) {
+          guard let rect, let image = E2ECapture.windowImage(window), let content = window.contentView else { return }
+          let scale = CGFloat(image.width) / content.bounds.width
+          let r = CGRect(x: rect.minX * scale, y: (content.bounds.height - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale)
+          if let cropped = image.cropping(to: r.integral), let png = E2ECapture.pngData(cropped) {
+            _ = ctx.attach(png, name: "walkthrough-followups-\(name).png", allowedWhenPrivate: true)
+          }
+        }
+        @MainActor func pane(_ tab: BrowserTab) -> NSRect? {
+          app.runtime.browser(for: tab).flatMap { $0.view.window === w ? $0.view.convert($0.view.bounds, to: nil) : nil }
+        }
+
+        // 1. The dark page (example.org painted dark, its text light): ⌘← hides the sidebar and focus mode comes on, 5 times
+        // each; the strip by the card's right edge (where it grows) is watched on screen for a white frame.
+        let restore = LagLayout.dock(app)
+        ctx.onCleanup { restore() }
+        try await ctx.clickRow(d, w, t["dark"])
+        let darkBrowser = try await ctx.readyBrowser(d, w, t["dark"], fixtureReady: false, timeout: 30)
+        _ = try await ctx.waitForJS(darkBrowser, "document.readyState === 'complete' && !!document.body", timeout: 20)
+        _ = try await ctx.js(darkBrowser, "(document.documentElement.style.background = document.body.style.background = 'rgb(24, 24, 28)', document.body.style.color = 'rgb(230, 230, 230)', true)")
+        try await ctx.waitUntil("the dark page reports its background", timeout: 20) {
+          darkBrowser.state.pageBackgroundColor.map { max($0.r, $0.g, $0.b) < 0.2 } ?? false
+        }
+        await ctx.sleep(1.5)
+        let bg = darkBrowser.state.pageBackgroundColor
+        ctx.log(String(format: "dark page background rgb(%.0f, %.0f, %.0f)", (bg?.r ?? 0) * 255, (bg?.g ?? 0) * 255, (bg?.b ?? 0) * 255))
+        let container = try ctx.unwrap(darkBrowser.view.superview, "page container")
+        let focus = try ctx.unwrap(commands.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
+        var whiteFrames = 0, frames = 0
+        var unsampled: [String] = [], unsettled: [String] = []
+        for round in 1...5 {
+          for (label, grow, back) in [("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
+                                       { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
+                                      ("focus mode on", { await LagInput.press(focus, in: w) },
+                                       { await E2EInput.press(.escape, modifiers: .command, in: w) })] as [(String, () async -> Void, () async -> Void)] {
+            let card = container.convert(container.bounds, to: nil)
+            let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
+            let sampler = E2EScreenSampler(window: w, rect: strip)
+            await ctx.sleep(0.05)
+            await grow()
+            await ctx.sleep(0.7)
+            let samples = sampler?.stop() ?? []
+            frames += samples.count
+            // Every growth watched; settled, the strip is the page's own rgb(24, 24, 28); and no frame is lighter than
+            // that by much (the lag test's rule: max(r, g, b) > 90 is a white or grey strip).
+            if samples.isEmpty { unsampled.append("round \(round) \(label)") }
+            if let last = samples.last, max(abs(last.r - 24), abs(last.g - 24), abs(last.b - 28)) > 12 {
+              unsettled.append("round \(round) \(label): \(last)")
+            }
+            let white = samples.filter { max($0.r, $0.g, $0.b) > 90 }.count
+            whiteFrames += white
+            if white > 0 { ctx.log("round \(round), \(label): \(white) light frames of \(samples.count)") }
+            if round == 1, label == "focus mode on" { crop(w, "01-dark-page-focus-mode", pane(dark)) }
+            await back()
+            await ctx.sleep(0.7)
+          }
+        }
+        ctx.log("dark page grown 10 times: \(frames) frames of its strip on screen, \(whiteFrames) light")
+        ctx.expect(unsampled.isEmpty, "every growth's strip was watched on screen", unsampled.joined(separator: ", "))
+        ctx.expect(unsettled.isEmpty, "settled, the strip shows the page's own colour", unsettled.joined(separator: "; "))
+        ctx.expect(whiteFrames == 0, "the dark page shows its own colour where it grows, never a white frame", "\(whiteFrames) light frames")
+        crop(w, "02-dark-page-sidebar-back", pane(dark))
+
+        // 2. The side views' toggles, each pressed six times in a row (an even count: closed), then once (open), then
+        // once more (closed). The window holds the keyboard, as after a click on the sidebar.
+        let panel = app.rightPanel
+        let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+        ctx.onCleanup {
+          panel.showing = false
+          panel.sideViewType = wasType
+          if wasShowing { panel.showing = true }
+        }
+        if panel.showing { withAppAnimation(.fastSnap) { panel.showing = false }; await ctx.sleep(0.8) }
+        for (name, id, type) in [("cheat sheet", CommandID.toggleCheatSheet, SideViewType.cheatSheet),
+                                 ("extensions", .toggleExtensionsManager, .extensions)] {
+          guard let key = commands.env.shortcuts.shortcuts(for: id).first else { ctx.log("\(name): no key in this mapping"); continue }
+          w.makeFirstResponder(nil)
+          for _ in 1...6 { await LagInput.press(key, in: w) }
+          await ctx.sleep(1.2)
+          ctx.expect(!panel.showing, "\(name): six presses in a row leave the panel closed")
+          if panel.showing { withAppAnimation(.fastSnap) { panel.showing = false }; await ctx.sleep(0.8) }
+          await LagInput.press(key, in: w)
+          try await ctx.waitUntil("\(name): one more press opens it", timeout: 4) { panel.showing && panel.sideViewType == type }
+          await ctx.sleep(0.8)
+          await LagInput.press(key, in: w)
+          try await ctx.waitUntil("\(name): and one more closes it", timeout: 4) { !panel.showing }
+          await ctx.sleep(0.8)
+        }
+
+        // 3. The example page in a mini-window: ⌃⌘F, then ⌃⌘F twice, the second 250 ms into the exit animation (3 rounds):
+        // its look (its own stoplights, or the system's in full screen) follows the window.
+        try await ctx.clickRow(d, w, t["mini"])
+        _ = try await ctx.readyBrowser(d, w, t["mini"], fixtureReady: false, timeout: 30)
+        let miniTab = try page("mini")
+        await d.e2eOpenMiniWindow(tabID: t["mini"])
+        try await ctx.waitUntil("mini-window open", timeout: 4) { d.e2eMiniWindow(tabID: t["mini"]) != nil }
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: t["mini"]), "mini-window")
+        let controller = try ctx.unwrap(mini.windowController as? MiniWindowController, "its controller")
+        @MainActor final class Transitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
+        let transitions = Transitions()
+        var tokens: [NSObjectProtocol] = []
+        for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
+                              (NSWindow.willExitFullScreenNotification, 1), (NSWindow.didExitFullScreenNotification, -1)] {
+          tokens.append(NotificationCenter.default.addObserver(forName: name, object: mini, queue: .main) { _ in
+            MainActor.assumeIsolated {
+              transitions.inFlight = max(0, transitions.inFlight + delta)
+              if name == NSWindow.willEnterFullScreenNotification { transitions.willEnter += 1 }
+              if name == NSWindow.didEnterFullScreenNotification { transitions.didEnter += 1 }
+            }
+          })
+        }
+        ctx.onCleanup {
+          tokens.forEach(NotificationCenter.default.removeObserver)
+          if mini.styleMask.contains(.fullScreen) {
+            mini.toggleFullScreen(nil)
+            _ = await ctx.poll(timeout: 6) { !mini.styleMask.contains(.fullScreen) }
+            await ctx.sleep(1)
+          }
+          app.effects.miniWindows.close(tabID: miniTab.id)
+        }
+        try await ctx.env.ensureForeground(mini)
+        await ctx.sleep(1)
+        crop(mini, "03-mini-window", mini.contentView?.bounds)
+        var givenUp = 0
+        for round in 1...3 {
+          if !mini.isKeyWindow { mini.makeKeyAndOrderFront(nil); await ctx.sleep(0.3) }
+          await E2EInput.press("f", modifiers: [.control, .command], in: mini)
+          try await ctx.waitUntil("round \(round): the mini-window is in full screen", timeout: 8) {
+            mini.styleMask.contains(.fullScreen) && transitions.inFlight == 0
+          }
+          await ctx.sleep(0.6)
+          if round == 1 { crop(mini, "04-mini-window-full-screen", mini.contentView?.bounds) }
+          let (willBefore, didBefore) = (transitions.willEnter, transitions.didEnter)
+          await E2EInput.press("f", modifiers: [.control, .command], in: mini)
+          await ctx.sleep(0.25)
+          await E2EInput.press("f", modifiers: [.control, .command], in: mini)
+          _ = await ctx.poll(timeout: 6) { transitions.inFlight == 0 }
+          if transitions.willEnter - willBefore > transitions.didEnter - didBefore { givenUp += 1 }
+          transitions.inFlight = 0
+          await ctx.sleep(1.5)
+          let fs = mini.styleMask.contains(.fullScreen)
+          let systemStoplights = mini.standardWindowButton(.closeButton).map { !$0.isHidden } ?? false
+          ctx.expect(controller.state.isFullScreen == fs && systemStoplights == fs,
+                     "round \(round): the mini-window's look follows it (window \(fs), look \(controller.state.isFullScreen), system stoplights \(systemStoplights))")
+          if fs {
+            await E2EInput.press("f", modifiers: [.control, .command], in: mini)
+            _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
+            await ctx.sleep(1)
+          }
+        }
+        // Whether macOS gave an entry up (the case the fix is for) is logged, not assumed.
+        ctx.log("mini-window: macOS gave up an entry in \(givenUp) of 3 rounds" + (givenUp == 0 ? " (the given-up path wasn't exercised)" : ""))
+        ctx.expect(!w.styleMask.contains(.fullScreen), "the browser window stayed out of full screen")
+        crop(mini, "05-mini-window-after", mini.contentView?.bounds)
+      }
     }]
   }
 }

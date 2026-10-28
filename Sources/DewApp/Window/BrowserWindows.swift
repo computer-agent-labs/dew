@@ -226,6 +226,7 @@ final class BrowserWindows {
 
   /// Makes `app` the active window and brings its window forward.
   func bringForward(_ app: AppState) {
+    NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a mini-window leaving full screen lets it be
     activate(app)
     guard let window = controller(of: app)?.window else { return }
     if window.isMiniaturized { window.deminiaturize(nil) }

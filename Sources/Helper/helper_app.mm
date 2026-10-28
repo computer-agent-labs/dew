@@ -224,7 +224,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
       msg->GetArgumentList()->SetString(3, str(3));
-      for (size_t i = 4; i < 12; ++i) {  // … kind, key under the top bar, background is the page's own, colour there
+      for (size_t i = 4; i < 14; ++i) {  // … kind, key under the top bar, background is the page's own, colour there, canvas, document
         msg->GetArgumentList()->SetString(i, str(i));
       }
       frame->SendProcessMessage(PID_BROWSER, msg);
@@ -339,10 +339,14 @@ const char kMediaObserver[] = R"JS((function (report) {
 // measured by the engine only once the page has settled there; this observer says when that is. Scrolled
 // from its top, it says what's under the top bar instead (see `underBar`).
 // Report: [theme, background, MIME, gutter, at top "1"/"0", settled "1"/"0", top signature, reusable "1"/"0", kind,
-// key of what's under the bar, background is the page's own "1" / the default canvas "0", colour under the bar]. kind
+// key of what's under the bar, background is the page's own "1" / the default canvas "0", colour under the bar, the
+// canvas colour as numeric sRGB (what the page's edge shows where nothing else paints)]. kind
 // "report": the state above, sent when it changes. kind "dirty": something at the page's top just changed (a capture
 // under way must not be used); a "report" follows within 250 ms.
 const char kColorObserver[] = R"JS((function (report) {
+  // This document's id, in every report: the engine binds the first one it takes after a load start and drops reports
+  // of any other document (a page just left can report after the next one's load start).
+  const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   let ctx = null, last = null, timer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
   let forced = false;  // a "dirty" went out: the next report is sent even if nothing it carries changed
   // Scrolled from the top, what's under the bar: the key of what's at its edge (its colour, or what styles can't tell)
@@ -413,9 +417,11 @@ const char kColorObserver[] = R"JS((function (report) {
     for (const el of owners) o += ',' + el.scrollTop;
     return o;
   };
+  // An HTML element, in an SVG or XML document too (`createElement` there makes one with no style, no canvas).
+  const html = name => document.createElementNS('http://www.w3.org/1999/xhtml', name);
   const norm = c => {
     if (!c) return '';
-    ctx = ctx || document.createElement('canvas').getContext('2d');
+    ctx = ctx || html('canvas').getContext('2d');
     if (!ctx) return '';
     ctx.fillStyle = '#000000'; ctx.fillStyle = c; return String(ctx.fillStyle);
   };
@@ -437,9 +443,45 @@ const char kColorObserver[] = R"JS((function (report) {
     bgOwn = false;
     // No background of its own: the default canvas (white; Chromium's dark canvas for a dark-scheme page), like
     // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's colour).
-    const dark = matchMedia('(prefers-color-scheme: dark)').matches &&
-      /dark/.test(getComputedStyle(document.documentElement).colorScheme || '');
-    return dark ? '#121212' : '#ffffff';
+    return darkCanvas() ? '#121212' : '#ffffff';
+  };
+  const darkCanvas = () => matchMedia('(prefers-color-scheme: dark)').matches &&
+    /dark/.test(getComputedStyle(document.documentElement).colorScheme || '');
+  // The canvas: what the page's edge shows where nothing else paints (a strip the page grows by shows it until Chromium
+  // paints it there). The root's background colour, else body's when the root paints no background at all (no colour,
+  // no image: only then does CSS propagate body's), over the default canvas; as "rgb(r, g, b)" (oklch / color() read
+  // back in sRGB by `rgba`). Not `bg` (Magic's): a narrower or translucent body over a dark root isn't what's at the
+  // edge, and the default canvas follows the root's used color-scheme, not only the system's preference.
+  const canvas = () => {
+    const root = document.documentElement, body = document.body;
+    if (!root) return '';
+    const rs = getComputedStyle(root);
+    let c = rgba(rs.backgroundColor);
+    if (c[3] === 0 && rs.backgroundImage === 'none' && body) c = rgba(getComputedStyle(body).backgroundColor);
+    const base = canvasBase(rs.colorScheme);
+    const mix = i => Math.round(c[i] * c[3] + base[i] * (1 - c[3]));
+    return 'rgb(' + mix(0) + ', ' + mix(1) + ', ' + mix(2) + ')';
+  };
+  // The default canvas colour for the root's used color-scheme (`color-scheme: dark` is dark under a light system
+  // preference; `light dark` follows the preference): the CSS system colour Canvas as an element inheriting the root's
+  // scheme resolves it, read once per scheme and preference from a probe that's added and removed before any paint.
+  // A page's own MutationObserver on the root sees that one addition and removal each time.
+  let canvasBaseKey = null, canvasBaseValue = [255, 255, 255];
+  const canvasBase = scheme => {
+    const key = scheme + '|' + matchMedia('(prefers-color-scheme: dark)').matches;
+    if (key === canvasBaseKey) return canvasBaseValue;
+    // An element of its own name, its style inline and !important: no page rule reaches it (`html > div`, `*` with
+    // !important); `all: initial` first undoes whatever it would inherit, then the scheme comes back from the root.
+    const probe = html('dew-probe');
+    probe.style.cssText = 'all: initial !important; display: block !important; position: absolute !important; ' +
+      'width: 0 !important; height: 0 !important; background: Canvas !important; color-scheme: inherit !important; ' +
+      'forced-color-adjust: none !important';
+    document.documentElement.appendChild(probe);
+    const v = rgba(getComputedStyle(probe).backgroundColor);
+    probe.remove();
+    canvasBaseKey = key;
+    canvasBaseValue = v[3] > 0 ? [v[0], v[1], v[2]] : [255, 255, 255];
+    return canvasBaseValue;
   };
   // The document can scroll with a scrollbar along the page's edge: the viewport (not hidden), or a viewport-wide body.
   const overlayScrollbar = () => {
@@ -477,15 +519,21 @@ const char kColorObserver[] = R"JS((function (report) {
     else {
       // Another colour space (oklch, color()): drawn once and read back in sRGB.
       v = [0, 0, 0, 0];
-      pixel = pixel || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-      if (c && c !== 'transparent' && pixel) {
-        pixel.clearRect(0, 0, 1, 1);
-        pixel.fillStyle = '#0000';
-        pixel.fillStyle = c;
-        pixel.fillRect(0, 0, 1, 1);
-        const d = pixel.getImageData(0, 0, 1, 1).data;
-        v = [d[0], d[1], d[2], d[3] / 255];
-      }
+      try {
+        if (!pixel) {
+          const surface = html('canvas');
+          surface.width = surface.height = 1;
+          pixel = surface.getContext('2d', { willReadFrequently: true });
+        }
+        if (c && c !== 'transparent' && pixel) {
+          pixel.clearRect(0, 0, 1, 1);
+          pixel.fillStyle = '#0000';
+          pixel.fillStyle = c;
+          pixel.fillRect(0, 0, 1, 1);
+          const d = pixel.getImageData(0, 0, 1, 1).data;
+          v = [d[0], d[1], d[2], d[3] / 255];
+        }
+      } catch (e) {}  // no canvas to draw on: unknown (transparent)
     }
     if (parsed.size > 256) parsed.clear();
     parsed.set(c, v);
@@ -848,8 +896,11 @@ const char kColorObserver[] = R"JS((function (report) {
     const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0', scrolling || stale ? '0' : '1', sig,
       reusable ? '1' : '0'];
     const key = atTop ? topKey : underKey;
-    const k = v.join('|') + '|' + key + '|' + bgOwn + '|' + underColor;
-    if (k !== last || forced) { last = k; forced = false; report(...v, 'report', key, bgOwn ? '1' : '0', underColor); }
+    // The canvas colour can't keep the report from going out ('': the engine keeps what it has).
+    let edge = '';
+    try { edge = canvas(); } catch (e) {}
+    const k = v.join('|') + '|' + key + '|' + bgOwn + '|' + underColor + '|' + edge;
+    if (k !== last || forced) { last = k; forced = false; report(...v, 'report', key, bgOwn ? '1' : '0', underColor, edge, docId); }
     if (stale) later();  // read again once the page is back under the point
   };
   const later = () => { if (!timer) timer = setTimeout(send, 250); };
@@ -859,7 +910,7 @@ const char kColorObserver[] = R"JS((function (report) {
     if (dirtySent || !atTop || scrolling) return;
     dirtySent = true;
     forced = true;
-    report('', '', '', '', '', '', '', '', 'dirty');
+    report('', '', '', '', '', '', '', '', 'dirty', '', '', '', '', docId);
   };
   // The innermost element under the page's top edge containing `t` (null: none).
   const topOf = t => {
@@ -872,8 +923,11 @@ const char kColorObserver[] = R"JS((function (report) {
   // classes, data-theme), or a stylesheet coming, going or changing. A title, scripts or nodes added further down the
   // page (as pages do all the time while loading) are not.
   const sheet = n => n.nodeName === 'STYLE' || (n.nodeName === 'LINK' && /stylesheet/i.test(n.rel || ''));
+  const isProbe = n => n.localName === 'dew-probe';
   const relevantMutation = r => {
     const t = r.target;
+    // The canvas probe (`canvasBase`), added and removed in one go.
+    if (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isProbe)) return false;
     if (sheet(t) || (t.parentNode && sheet(t.parentNode))) return true;
     if (r.type === 'childList') {
       for (const n of r.addedNodes) {
@@ -951,13 +1005,21 @@ const char kColorObserver[] = R"JS((function (report) {
     document.addEventListener('transitionend', ended, true);
     document.addEventListener('animationend', ended, true);
     listen(document);
-    // Back / forward from the back-forward cache shows this page again without a load: report it afresh.
-    window.addEventListener('pageshow', e => { if (e.persisted) { last = null; send(); } });
+    // Back / forward from the back-forward cache shows this page again without a load: report it afresh, and again a
+    // moment later (`reportTwice`).
+    window.addEventListener('pageshow', e => { if (e.persisted) reportTwice(); });
     window.addEventListener('resize', () => { revalidate(); later(); });
+  };
+  // A full report now and another ~300 ms later, changed or not: one that reached the engine ahead of the load start it
+  // belongs with (which clears the document it takes reports from) is followed by one that lands after it.
+  const reportTwice = () => {
+    last = null;
+    send();
+    setTimeout(() => { last = null; send(); }, 300);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
-  window.addEventListener('load', () => { revalidate(); later(); }, { once: true });
+  window.addEventListener('load', () => { revalidate(); reportTwice(); }, { once: true });
 }))JS";
 
 // Hosted extension action popup: the popup lives in its own (hidden) Chrome window, so "current window" would

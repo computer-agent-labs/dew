@@ -361,13 +361,7 @@ struct TopBarRightButtons: View {
           DownloadsGlyph()
           Divider().padding(.vertical, 5).opacity(0.5)
         }
-        Button {
-          withAppAnimation(.fastSnap) {
-            if !app.rightPanel.showing, app.currentWorkspace?.secondaryTab != nil { app.rightPanel.sideViewType = .sideWebView }
-            app.rightPanel.toggleShowing()
-          }
-          app.refreshDisplayedTabs()
-        } label: {
+        Button { app.toggleSplitScreen() } label: {
           Image(systemName: "sidebar.right")
         }
         .buttonStyle(TopBarButtonStyle())
@@ -758,15 +752,7 @@ struct DownloadsGlyph: View {
   var body: some View {
     let showingDownloads = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
     Button {
-      withAppAnimation(.fastSnap) {
-        if showingDownloads {
-          app.rightPanel.showing = false
-        } else {
-          app.rightPanel.sideViewType = .downloadManager
-          app.rightPanel.showing = true
-        }
-      }
-      app.refreshDisplayedTabs()
+      app.toggleSideView(.downloadManager)
     } label: {
       VStack(spacing: 2) {
         Image(systemName: showingDownloads && app.currentWorkspace?.secondaryTabs.isEmpty == false ? "globe" : "arrow.down.circle")

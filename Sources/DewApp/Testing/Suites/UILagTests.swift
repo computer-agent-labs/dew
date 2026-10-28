@@ -227,6 +227,200 @@ extension UISuites {
       }
     }
 
+    // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
+    // strip it grows by a frame or two later; about 1 run in 15 on a real profile showed one white frame there. On a
+    // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
+    // own colour.
+    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
+           timeout: 720, requires: shell.union([.realEngine, .inProcessGPU])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let restore = LagLayout.dock(app)
+      defer { restore() }
+      let (page, b) = try await LagPage.painted(ctx, d, w, "Grow", "rgb(28, 28, 32)")
+      try await ctx.waitUntil("the page reports its dark background", timeout: 5) {
+        b.state.pageBackgroundColor.map { $0.r < 0.2 && $0.g < 0.2 && $0.b < 0.2 } ?? false
+      }
+      // A busy page, as heavy real ones are: its main thread works 20 ms of every frame and 60 ms on each resize
+      // (on the base build this didn't make the white much more frequent: what's late is the browser's pass, not the
+      // page).
+      _ = try await ctx.js(b, "(window.__jank = true, (function f() { const t = performance.now(); while (performance.now() - t < 20) {} if (window.__jank) requestAnimationFrame(f); })(), addEventListener('resize', () => { const t = performance.now(); while (performance.now() - t < 60) {} }), true)")
+      ctx.onCleanup { _ = try? await ctx.js(b, "(window.__jank = false, true)") }
+      await ctx.sleep(0.5)
+      let container = try ctx.unwrap(page.superview, "page container")
+      let focus = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
+      let grows: [(String, () async -> Void, () async -> Void)] = [
+        ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
+         { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
+        ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) }),
+      ]
+      var events = 0, sampled = 0, frames = 0
+      var light: [String: Int] = [:]
+      var seen: [String] = []
+      // 150 growths: the base build showed white in about 2 in 100 (a run of 60 caught it in 2 of 6), so a run without
+      // the fix fails with ~95 % odds.
+      for round in 1...75 {
+        for (label, grow, back) in grows {
+          let card = container.convert(container.bounds, to: nil)
+          // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
+          let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
+          let sampler = E2EScreenSampler(window: w, rect: strip)
+          await ctx.sleep(0.05)
+          await grow()
+          await ctx.sleep(0.7)
+          let samples = sampler?.stop() ?? []
+          events += 1
+          if !samples.isEmpty { sampled += 1 }
+          frames += samples.count
+          // White, or anything well lighter than the page's rgb(28, 28, 32).
+          let bright = samples.filter { max($0.r, $0.g, $0.b) > 90 }
+          if !bright.isEmpty {
+            light[label, default: 0] += 1
+            if seen.count < 6 { seen.append("round \(round) \(label): \(bright.count) of \(samples.count) frames, \(bright.prefix(2).map(\.description).joined(separator: " "))") }
+          }
+          await back()
+          await ctx.sleep(0.7)
+        }
+      }
+      let total = light.values.reduce(0, +)
+      ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
+              + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))
+      ctx.expect(sampled == events, "every growth's strip was sampled on screen", "\(sampled) of \(events)")
+      ctx.expect(total == 0, "where the page grows it shows its own dark colour on every frame, never white", seen.joined(separator: "; "))
+    }
+
+    // The colour behind the page (what the strip shows until Chromium paints it) is the page's canvas: the root's
+    // background, else body's (CSS propagates it), over the default canvas; modern colour spaces in sRGB; and the default
+    // again on a page that reports none (about:blank), not the previous page's.
+    s.test("lag: behind the page is its canvas colour (root over body, translucent, oklch, display-p3, a dark color-scheme), the default after about:blank",
+           timeout: 90, requires: shell.union([.realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (page, b) = try await LagPage.painted(ctx, d, w, "Canvas", "rgb(28, 28, 32)")
+      @MainActor func backing() -> [Double]? {
+        guard let cg = page.layer?.backgroundColor, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) else { return nil }
+        return [c.redComponent * 255, c.greenComponent * 255, c.blueComponent * 255]
+      }
+      @MainActor func describe(_ v: [Double]?) -> String { v.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0[0], $0[1], $0[2]) } ?? "none" }
+      enum Expected {
+        case rgb([Double])
+        /// The root's colour as the page itself draws it in sRGB, read back from a 1 px canvas.
+        case drawn
+        /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
+        case defaultCanvas
+      }
+      // (what, root's and body's styles, the canvas expected within 3). a development Mac's system preference is light: a root asking
+      // for a dark scheme has a dark canvas all the same.
+      let cases: [(String, String, String, Expected)] = [
+        ("a dark root, a narrower white body", "background: rgb(10, 10, 10)", "background: white; width: 50%", .rgb([10, 10, 10])),
+        ("a translucent white body over a black root", "background: black", "background: rgba(255, 255, 255, 0.5)", .rgb([0, 0, 0])),
+        ("a translucent black body, no root background", "background: transparent", "background: rgba(0, 0, 0, 0.5)", .rgb([128, 128, 128])),
+        ("an oklch root", "background: oklch(0.2 0.02 260)", "background: transparent", .drawn),
+        ("a display-p3 root", "background: color(display-p3 0.02 0.1 0.2)", "background: transparent", .drawn),
+        ("a dark color-scheme, no backgrounds", "color-scheme: dark; background: transparent", "background: transparent", .defaultCanvas),
+        ("a root with only a background image, a black body", "background: linear-gradient(transparent, transparent)",
+         "background: black", .defaultCanvas),
+        // Page rules reaching every element but body with !important (`*`, `html > :not(body)`, `div`) don't change what the
+        // canvas is (a rule turning body white would: CSS gives the canvas body's colour then).
+        ("a dark color-scheme under hostile page CSS", "color-scheme: dark only; background: transparent", "background: transparent",
+         .rgb([18, 18, 18])),
+      ]
+      let dark = (try? await ctx.js(b, "matchMedia('(prefers-color-scheme: dark)').matches"))?.bool ?? false
+      ctx.log("system preference: \(dark ? "dark" : "light")")
+      @MainActor func style(_ root: String, _ body: String) async throws {
+        _ = try await ctx.js(b, "(document.documentElement.setAttribute('style', '\(root)'), document.body.setAttribute('style', '\(body)'), true)")
+      }
+      @MainActor func rgb(_ v: JSONValue) -> [Double] { (0..<3).compactMap { v[$0].double } }
+      @MainActor func close(_ v: [Double]?, _ expected: [Double]) -> Bool { v.map { zip($0, expected).allSatisfy { abs($0 - $1) <= 3 } } ?? false }
+      var wrong: [String] = []
+      for (what, root, body, given) in cases {
+        // From a known other colour each time: a case whose colour never arrives can't pass on the previous one's.
+        try await style("background: rgb(200, 0, 0)", "background: transparent")
+        _ = await ctx.poll(timeout: 3) { close(backing(), [200, 0, 0]) }
+        let hostile = what.contains("hostile")
+        if hostile {
+          _ = try await ctx.js(b, "(() => { const s = document.createElement('style'); s.id = 'hostile'; s.textContent = '* { background: transparent !important; } html > :not(head):not(body), div { background: white !important; }'; document.head.appendChild(s); return true; })()")
+        }
+        try await style(root, body)
+        var expected: [Double] = []
+        switch given {
+        case .rgb(let v): expected = v
+        case .drawn:
+          let css = String(root.dropFirst("background: ".count))
+          expected = rgb(try await ctx.js(b, "(() => { const s = document.createElement('canvas'); s.width = s.height = 1; const c = s.getContext('2d'); c.fillStyle = '\(css)'; c.fillRect(0, 0, 1, 1); return Array.from(c.getImageData(0, 0, 1, 1).data).slice(0, 3); })()"))
+        case .defaultCanvas:
+          expected = rgb(try await ctx.js(b, "(() => { const p = document.createElement('div'); p.style.cssText = 'background: Canvas; color-scheme: inherit'; document.documentElement.appendChild(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c.replace(/[^\\d.,]/g, '').split(',').slice(0, 3).map(Number); })()"))
+        }
+        var ok = false
+        if expected.count == 3 { ok = await ctx.poll(timeout: 3) { close(backing(), expected) } }
+        ctx.log("\(what): behind the page \(describe(backing())), expected \(describe(expected.count == 3 ? expected : nil))")
+        if !ok { wrong.append("\(what): \(describe(backing())), expected \(describe(expected.count == 3 ? expected : nil))") }
+        if hostile { _ = try await ctx.js(b, "(document.getElementById('hostile')?.remove(), true)") }
+      }
+      ctx.expect(wrong.isEmpty, "behind the page is the page's canvas colour", wrong.joined(separator: "; "))
+      // Dark again, then a page that reports no colour: the default (white), not the dark page's.
+      _ = try await ctx.js(b, "(document.documentElement.setAttribute('style', 'background: rgb(28, 28, 32)'), true)")
+      _ = await ctx.poll(timeout: 3) { backing().map { $0.allSatisfy { $0 < 60 } } ?? false }
+      b.load(URL(string: "about:blank")!)
+      let reset = await ctx.poll(timeout: 6) { backing().map { $0.allSatisfy { $0 > 250 } } ?? false }
+      ctx.expect(reset, "after about:blank, behind the page is the default again", describe(backing()))
+    }
+
+    // A page back from the back-forward cache reports its colour on `pageshow`, which can reach the engine ahead of the
+    // load start it comes with; the observer only reports again on a change. The colour behind it must stay its own
+    // (the engine cleared it 1.2 s after the load as a page that never reported).
+    s.test("lag: a dark page back from the back-forward cache keeps its colour behind it", timeout: 90,
+           requires: shell.union([.realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let dark = try ctx.fixture("/bfcache", ["color": "202024"]), light = try ctx.fixture("/bfcache", ["color": "f0f0f0"])
+      let t = try await ctx.workspace(d, "Back cache", tree: [("p", [])], urls: [dark])
+      try await ctx.clickRow(d, w, t["p"])
+      let b = try await ctx.readyBrowser(d, w, t["p"], fixtureReady: false)
+      let page = b.view
+      @MainActor func backing() -> [Double]? {
+        guard let cg = page.layer?.backgroundColor, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) else { return nil }
+        return [c.redComponent * 255, c.greenComponent * 255, c.blueComponent * 255]
+      }
+      @MainActor func describe(_ v: [Double]?) -> String { v.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0[0], $0[1], $0[2]) } ?? "none" }
+      @MainActor func near(_ expected: [Double]) -> Bool { backing().map { zip($0, expected).allSatisfy { abs($0 - $1) <= 3 } } ?? false }
+      try await ctx.waitUntil("behind the dark page, its colour", timeout: 6) { near([32, 32, 36]) }
+      b.load(light)
+      try await ctx.waitUntil("behind the light page, its colour", timeout: 10) { near([240, 240, 240]) }
+      await ctx.sleep(1.5)
+      b.goBack()
+      let restored = (try? await ctx.waitForJS(b, "window.__persisted === true", timeout: 10)) != nil
+      try ctx.require(restored, "the dark page came back from the back-forward cache (pageshow persisted)")
+      let back = await ctx.poll(timeout: 3) { near([32, 32, 36]) }
+      ctx.log("back: behind the page \(describe(backing()))")
+      await ctx.sleep(2)
+      ctx.log("2 s later: behind the page \(describe(backing()))")
+      ctx.expect(back && near([32, 32, 36]), "2 s after Back, behind the page is still the dark page's colour", describe(backing()))
+    }
+
+    // In an SVG (XML) document, `document.createElement` makes an element with no style and no canvas,
+    // and the canvas probe threw: the colour observer never started and the page reported nothing. An SVG page as the
+    // main page reports its colours (the page's own background, the theme's source) and its colour is behind it.
+    s.test("lag: an SVG document as the page reports its colours, and its colour is behind it", timeout: 60,
+           requires: shell.union([.realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let t = try await ctx.workspace(d, "SVG page", tree: [("s", [])], urls: [try ctx.fixture("/theme/dark.svg")])
+      try await ctx.clickRow(d, w, t["s"])
+      let b = try await ctx.readyBrowser(d, w, t["s"], fixtureReady: false)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tab = try ctx.unwrap(UUID(uuidString: t["s"]).flatMap(app.findTab), "the SVG page")
+      @MainActor func near(_ c: RGBA?) -> Bool { c.map { abs($0.r * 255 - 30) < 3 && abs($0.g * 255 - 30) < 3 && abs($0.b * 255 - 34) < 3 } ?? false }
+      let reported = await ctx.poll(timeout: 8) { near(b.state.pageBackgroundColor) }
+      ctx.log("reported background \(b.state.pageBackgroundColor.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0.r * 255, $0.g * 255, $0.b * 255) } ?? "none")")
+      ctx.expect(reported, "the SVG page reports its background (the colour observer runs there)")
+      ctx.expect(near(tab.liveState.pageBackgroundColor), "the page's colours reach the theme (its live state)")
+      let page = b.view
+      let behind = await ctx.poll(timeout: 3) {
+        guard let cg = page.layer?.backgroundColor, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) else { return false }
+        return abs(c.redComponent * 255 - 30) < 3 && abs(c.greenComponent * 255 - 30) < 3 && abs(c.blueComponent * 255 - 34) < 3
+      }
+      ctx.expect(behind, "behind the SVG page is its colour")
+    }
+
     s.test("lag: the split divider follows the pointer: the pages are resized with each drag step and stop with the pointer", timeout: 180,
            requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
@@ -416,6 +610,15 @@ enum LagStats {
 @MainActor enum LagInput {
   /// A configured shortcut, pressed with its modifiers.
   static func press(_ shortcut: Shortcut, in w: NSWindow) async {
+    if let (key, mods) = input(shortcut) { await E2EInput.press(key, modifiers: mods, in: w) }
+  }
+
+  /// The same at once (`E2EInput.pressNow`): no yield, nothing of the app runs before it returns.
+  static func pressNow(_ shortcut: Shortcut, in w: NSWindow) {
+    if let (key, mods) = input(shortcut) { E2EInput.pressNow(key, modifiers: mods, in: w) }
+  }
+
+  private static func input(_ shortcut: Shortcut) -> (E2EInput.Key, NSEvent.ModifierFlags)? {
     var mods: NSEvent.ModifierFlags = []
     if shortcut.modifiers.contains(.command) { mods.insert(.command) }
     if shortcut.modifiers.contains(.shift) { mods.insert(.shift) }
@@ -423,7 +626,7 @@ enum LagStats {
     if shortcut.modifiers.contains(.control) { mods.insert(.control) }
     let special: [ShortcutKey: E2EInput.Key] = [.upArrow: .upArrow, .downArrow: .downArrow, .leftArrow: .leftArrow,
                                                 .rightArrow: .rightArrow, .escape: .escape, .space: .space, .return: .returnKey]
-    if let key = special[shortcut.key] ?? E2EInput.Key.character(shortcut.key.character) { await E2EInput.press(key, modifiers: mods, in: w) }
+    return (special[shortcut.key] ?? E2EInput.Key.character(shortcut.key.character)).map { ($0, mods) }
   }
 }
 
@@ -481,14 +684,20 @@ extension LagInput {
 @MainActor enum LagPage {
   /// A fixture page painted red in a new workspace, shown in the main pane: its view.
   static func red(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ title: String) async throws -> NSView {
+    try await painted(ctx, d, w, title, "rgb(220, 0, 0)").0
+  }
+
+  /// A fixture page painted `colour` (CSS) in a new workspace, shown in the main pane: its view and browser.
+  static func painted(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ title: String,
+                      _ colour: String) async throws -> (NSView, any BrowserHandle) {
     let t = try await ctx.workspace(d, title, tree: [("r", [])], urls: [try ctx.fixture("/theme/none.html")])
     let id = t["r"]
     try await ctx.clickRow(d, w, id)
     let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
     _ = try await ctx.waitForJS(b, "document.readyState === 'complete' && !!document.body", timeout: 10)
-    _ = try await ctx.js(b, "(document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = 'rgb(220, 0, 0)', true)")
+    _ = try await ctx.js(b, "(document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = '\(colour)', true)")
     await ctx.sleep(0.5)
-    return b.view
+    return (b.view, b)
   }
 
   /// The page ends at its container's right and bottom edges (it may start past the top / left: under a floating bar).

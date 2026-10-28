@@ -679,6 +679,12 @@ struct ProcessQuery {
   NSColor* _themeColor;
   NSColor* _pageTopColor;
   NSColor* _pageBackgroundColor;
+  /// The canvas colour the page last reported (`updateHostBackground`), and the document it came from.
+  NSColor* _canvasColor;
+  NSUInteger _canvasColorDocument;
+  /// The colour observer's id of the document whose reports are taken: the first one accepted since the main frame's
+  /// load start (DEW_MSG_COLORS); nil until then.
+  NSString* _colorDocument;
   double _zoomLevel;
   BOOL _isCrashed;
   NSInteger _errorCode;
@@ -765,6 +771,23 @@ struct ProcessQuery {
 }
 - (NSColor*)backgroundColor {
   return _backgroundColor;
+}
+
+/// What shows behind Chromium's content where it hasn't drawn yet: a page made larger (the sidebar hiding, focus mode
+/// on) is resized at once, and the strip it grows by shows the host until Chromium paints it, a frame or two later on
+/// a busy page. That strip takes the page's canvas as it last reported it (its root's background, else body's, over the
+/// default canvas: what its edge shows), not the browser's default (white: a white flash on a dark page). A new
+/// document keeps the last page's until it reports its own; one that reports none (about:blank, chrome://, extension
+/// pages) has the default from shortly after it has loaded (`onLoadEndMainFrame`).
+- (void)updateHostBackground {
+  NSColor* base = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
+  NSColor* canvas = [_canvasColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  CGColorRef color = (canvas.alphaComponent >= 1 ? canvas : base).CGColor;
+  CALayer* layer = _hostView.layer;
+  if (!layer || (layer.backgroundColor && CGColorEqualToColor(layer.backgroundColor, color))) {
+    return;
+  }
+  layer.backgroundColor = color;  // a view's own layer: no implicit animation
 }
 - (NSURL*)url {
   return _url;
@@ -2368,6 +2391,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _pageScrolledFromTop = NO;
   _scrollStateKnown = NO;
   ++_activityGeneration;
+  // The new document's first report binds it (DEW_MSG_COLORS).
+  _colorDocument = nil;
   // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
   _scrollbarGutter = 0;
   if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled || _underBarColor || _underBarTop) {
@@ -2410,6 +2435,16 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
       // A document the colour observer doesn't run in never reports its scroll: take it as at its top, as before.
       s->_scrollStateKnown = YES;
       [s scheduleTopColorSample:0];
+    }
+  });
+  // Its canvas: with no report taken 1.5 s after the load (about:blank, chrome://, extension pages, a renderer
+  // without the observer), the previous page's colour goes (`updateHostBackground`); a report later sets it again. The
+  // observer sends twice after a load (`reportTwice`), so one that raced ahead of the load start is followed by another.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_documentGeneration == generation && s->_canvasColor && s->_canvasColorDocument != generation) {
+      s->_canvasColor = nil;
+      [s updateHostBackground];
     }
   });
   if (_webContentsView.superview != _container || _compositorView.superview != _container) {
@@ -2603,6 +2638,18 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (!args || args->GetSize() < 2 || (frame && !frame->IsMain())) {
       return;
     }
+    // Only the current main frame's, and of one document: the first report taken since the main frame's load start
+    // binds its document's id, and a report of another (a page just left: its timer firing after the next one's load
+    // start) is dropped whole, theme, scroll and signature too.
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    NSString* doc = args->GetSize() > 13 ? ToNS(args->GetString(13)) : @"";
+    if ((frame && main && frame->GetIdentifier().ToString() != main->GetIdentifier().ToString()) ||
+        (doc.length && _colorDocument && ![doc isEqualToString:_colorDocument])) {
+      return;
+    }
+    if (doc.length && !_colorDocument) {
+      _colorDocument = doc;
+    }
     ++_pageColorReportCount;
     if (args->GetSize() > 8 && args->GetString(8).ToString() == "dirty") {
       const NSTimeInterval now = DewUptime();
@@ -2706,6 +2753,11 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
     _themeColor = theme;
     _pageBackgroundColor = bg;
+    if (NSColor* canvas = args->GetSize() > 12 ? ParseCSSColor(ToNS(args->GetString(12))) : nil) {
+      _canvasColor = canvas;
+      _canvasColorDocument = _documentGeneration;
+      [self updateHostBackground];
+    }
     if (changed) {
       [self notify:DewStateFieldColors];
     }
