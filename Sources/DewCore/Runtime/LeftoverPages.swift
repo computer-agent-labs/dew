@@ -15,12 +15,13 @@ public enum LeftoverPages {
   public static let signInGrace: TimeInterval = 2
 
   /// A launcher page that handed its link to an app: the entry to go back to in its tab, the nearest earlier page of
-  /// another site (the launcher's own pages, a hash change or a redirect of it, would launch the app again), or nil
-  /// when there's none and the page closes.
+  /// another site (the launcher's own pages, a hash change or a redirect of it, would launch the app again) that isn't
+  /// a sign-in page (Google's "Continue" before Superhuman's or Zoom's page that opens the app is spent), or nil when
+  /// there's none and the page closes.
   public static func backOffset(in history: [NavigationEntry], from current: URL?) -> Int? {
     let launcherSite = SiteMatching.host(of: current).map(SiteMatching.site(of:))
     return history.filter { entry in
-      guard entry.offset < 0, let host = SiteMatching.host(of: entry.url) else { return false }
+      guard entry.offset < 0, let url = entry.url, let host = SiteMatching.host(of: url), !isSignInPage(url) else { return false }
       return SiteMatching.site(of: host) != launcherSite
     }.max { $0.offset < $1.offset }?.offset
   }

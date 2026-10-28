@@ -123,6 +123,18 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertEqual(LeftoverPages.backOffset(in: entries(["https://calendar.test/", "https://zoom.us/j/1", zoom.absoluteString]), from: zoom), -2,
                    "back past the launcher's redirect to the page before it")
     XCTAssertNil(LeftoverPages.backOffset(in: entries(["about:blank", zoom.absoluteString]), from: zoom))
+
+    // A sign-in the app started (a link from the app): its sign-in pages are spent, never gone back to.
+    let google = "https://accounts.google.com/signin/oauth/consent?authuser=0&client_id=1"
+    let superhuman = URL(string: "https://mail.superhuman.com/~auth/google/callback?code=1")!
+    XCTAssertNil(LeftoverPages.backOffset(in: entries(["https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=x",
+                                                      google, superhuman.absoluteString]), from: superhuman),
+                 "Google's \"Continue\" page, then the app's page that opened it: it closes")
+    XCTAssertNil(LeftoverPages.backOffset(in: entries(["https://zoom.us/signin", google, zoom.absoluteString]), from: zoom),
+                 "Zoom's own sign-in, then Google's: it closes")
+    XCTAssertEqual(LeftoverPages.backOffset(in: entries(["https://calendar.test/", "https://zoom.us/signin", google,
+                                                        zoom.absoluteString]), from: zoom), -3,
+                   "back past the sign-in to the page the person was on")
   }
 
   // MARK: App links
@@ -169,6 +181,21 @@ final class LeftoverPagesTests: XCTestCase {
     await settle()
     XCTAssertFalse(tab.liveState.pendingDeletion, "the page stays")
     XCTAssertEqual(mock(tab).state.url?.host(), "calendar.test", "back on the page before the launcher")
+  }
+
+  func testLinkFromAnotherAppThatSignedInAndOpenedTheAppCloses() async throws {
+    // Superhuman's (or Zoom's) "Sign in with Google": the app opens Google's page, Continue, the app's page opens it.
+    let tab = await openTab("https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=x")
+    XCTAssertNil(tab.liveState.opener, "a link from another app has no opener")
+    mock(tab).load(URL(string: "https://accounts.google.com/signin/oauth/consent?client_id=1")!)
+    await settle()
+    mock(tab).load(URL(string: "https://mail.superhuman.test/~auth/google/callback?code=1")!)
+    await settle()
+    mock(tab).simulateExternalProtocol(URL(string: "superhuman://auth?code=1")!)
+    host.appQuestions.last?.respond(open: true, remember: false)
+    await settle()
+    XCTAssertTrue(tab.liveState.pendingDeletion, "closes, not back on Google's \"Continue\" page")
+    XCTAssertTrue(try XCTUnwrap(effects.toasts.last).showsUndo)
   }
 
   func testPagesStayWhenTheClickWasTheirs() async throws {
