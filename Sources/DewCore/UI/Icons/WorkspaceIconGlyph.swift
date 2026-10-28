@@ -107,7 +107,9 @@ public struct WorkspaceIconGlyph: View {
   private func glyph(_ s: String) -> some View {
     let natural = SidebarGlyphView(icon: s, color: color).applyIf(font != nil) { $0.font(font) }
     if !ignoreSizeForIcons {
-      natural.aspectRatio(contentMode: .fit).frame(width: size, height: size)
+      // Natural size, centred in the box (overflowing it if bigger). An emoji is text: proposed less than its own
+      // size (15 pt is 21 × 19 pt, more than the mini-window's 18 pt "Open in" box) it draws cut flat at the top.
+      natural.fixedSize().frame(width: size, height: size)
     } else if let maxGlyphWidth, case .symbol(let name) = SidebarGlyph.resolve(s) {
       // The natural glyph if it fits the width, else the same symbol scaled down to fit it.
       ViewThatFits(in: .horizontal) {

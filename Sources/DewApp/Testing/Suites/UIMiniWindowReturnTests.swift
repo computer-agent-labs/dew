@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import SwiftUI
 
 /// Found: a link opened from another app showed the internal mini-window header (no "Open in"), and
 /// its close / pip.exit only closed the window — the page vanished into a workspace that wasn't shown. Now
@@ -62,6 +63,7 @@ extension UISuites {
       let app = try ctx.unwrap(delegate.appState, "app state")
       let t = try await ctx.workspace(d, "Open in target", tree: [("home", [])])
       let target = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "target workspace")
+      target.icon = "📖"   // the list drew emoji cut flat at the top
       let url = try ctx.fixture("/popup/links.html", ["via": "external-\(UUID().uuidString.prefix(8))"])
       if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut {
         try ctx.skip("this profile opens links from other apps in the main window")
@@ -98,6 +100,13 @@ extension UISuites {
       ctx.capture(list, "open-in-workspace-list")
       // Newly created, the target is last: past the list's 250 pt fold once a run has made enough workspaces.
       let row = try await ctx.visibleControl(rowID, in: list, "target row")
+      if let full = E2EViewFrames.frame(rowID, in: list), let drawn = Self.emojiInk(inRow: full, of: list) {
+        let whole = Self.emojiInk("📖", size: 15, background: drawn.background)
+        ctx.expect(whole.map { Double(drawn.pixels) >= 0.95 * Double($0) } ?? false, "the target's emoji icon is drawn whole (not cut at the top)",
+                   "\(drawn.pixels) px of ink, whole \(whole ?? -1) px")
+      } else {
+        ctx.expect(false, "the target row's icon could be drawn")
+      }
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: list)
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: list)
 
@@ -152,5 +161,52 @@ extension UISuites {
       }
       ctx.checkTree(d, "after the mini-window round trips")
     }
+  }
+
+  /// Ink pixels in the icon column of an "Open in" list row (10 pt in, 18 pt wide, plus room for an emoji's overflow):
+  /// the pixels that differ from the row's background, drawn by AppKit (`cacheDisplay`). A cut emoji has fewer (its top
+  /// cut flat: 274 vs 348 for 📖 at 2×), with the same top and bottom.
+  @MainActor
+  static func emojiInk(inRow row: NSRect, of window: NSWindow) -> (pixels: Int, background: NSColor)? {
+    guard let view = window.contentView?.superview ?? window.contentView, let image = E2ECapture.viewImage(view) else { return nil }
+    let rowInView = view.convert(row, from: nil)
+    let column = NSRect(x: rowInView.minX + 5, y: rowInView.minY, width: 27, height: rowInView.height)
+    return inkPixels(image, scale: CGFloat(image.width) / view.bounds.width, flipped: view.isFlipped, viewHeight: view.bounds.height,
+                     column: column, backgroundAt: NSPoint(x: rowInView.minX + 2, y: rowInView.midY))
+  }
+
+  /// The same emoji drawn on its own, unconstrained, on `background`.
+  @MainActor
+  static func emojiInk(_ emoji: String, size: CGFloat, background: NSColor) -> Int? {
+    let canvas = NSRect(x: 0, y: 0, width: size * 4, height: size * 4)
+    let host = NSHostingView(rootView: Text(emoji).font(.system(size: size)).frame(width: canvas.width, height: canvas.height)
+      .background(Color(nsColor: background)))
+    let window = NSWindow(contentRect: canvas, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    guard let image = E2ECapture.viewImage(host) else { return nil }
+    return inkPixels(image, scale: CGFloat(image.width) / canvas.width, flipped: host.isFlipped, viewHeight: canvas.height,
+                     column: canvas.insetBy(dx: 2, dy: 2), backgroundAt: NSPoint(x: 1, y: 1))?.pixels
+  }
+
+  @MainActor
+  private static func inkPixels(_ image: CGImage, scale: CGFloat, flipped: Bool, viewHeight: CGFloat, column: NSRect,
+                                backgroundAt point: NSPoint) -> (pixels: Int, background: NSColor)? {
+    func topLeft(_ p: NSPoint) -> CGPoint { CGPoint(x: p.x, y: flipped ? p.y : viewHeight - p.y) }
+    guard let bg = E2ECapture.pixel(image, atTopLeftPoint: topLeft(point), scale: scale) else { return nil }
+    let top = topLeft(NSPoint(x: column.minX, y: flipped ? column.minY : column.maxY)).y
+    var pixels = 0
+    for y in Int((top * scale).rounded(.down))..<Int(((top + column.height) * scale).rounded(.up)) {
+      for x in Int((column.minX * scale).rounded(.down))..<Int((column.maxX * scale).rounded(.up)) {
+        guard let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale), scale: scale),
+              !p.close(to: bg, tolerance: 40) else { continue }
+        pixels += 1
+      }
+    }
+    let color = NSColor(srgbRed: CGFloat(bg.r) / 255, green: CGFloat(bg.g) / 255, blue: CGFloat(bg.b) / 255, alpha: 1)
+    return pixels > 0 ? (pixels, color) : nil
   }
 }

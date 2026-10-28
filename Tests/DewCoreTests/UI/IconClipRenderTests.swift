@@ -144,6 +144,24 @@ final class IconClipRenderTests: XCTestCase {
     }
   }
 
+  /// An emoji in a box smaller than its own size is whole on screen: the mini-window's "Open in" list (15 pt in 18 pt)
+  /// and button (13 pt in 16 pt) drew workspace emoji cut flat at the top. Drawn in a window: `ImageRenderer` doesn't
+  /// show that cut.
+  func testWorkspaceEmojiInASmallBoxIsWholeOnScreen() throws {
+    for (pointSize, box) in [(CGFloat(15), CGFloat(18)), (13, 16)] {
+      for emoji in ["📖", "🆕"] {
+        let label = "\(emoji) \(pointSize) pt in \(box) pt"
+        let margin: CGFloat = 24
+        let canvas = CGSize(width: box + 2 * margin, height: box + 2 * margin)
+        let glyph = WorkspaceIconGlyph(icon: .symbolOrEmoji(emoji), font: .system(size: pointSize), size: box)
+          .frame(width: box, height: box).padding(margin)
+        let real = try XCTUnwrap(renderInWindow(glyph, size: canvas).flatMap(A.inkBounds), label)
+        let whole = try XCTUnwrap(renderInWindow(Text(emoji).font(.system(size: pointSize)), size: canvas).flatMap(A.inkBounds), label)
+        assertSameInk(real, whole, label)
+      }
+    }
+  }
+
   /// Fixed workspace-icon slots (`maxGlyphWidth`): the header's 35 pt button (20 pt glyphs, symbols wider than 33 pt)
   /// and the 38 pt tile (18 pt medium, wider than 38 pt). Wider symbols are scaled down to fit, whole and never
   /// enlarged; narrower ones keep their natural size.
@@ -213,6 +231,20 @@ final class IconClipRenderTests: XCTestCase {
     let margin = A.margin(for: style)
     let content = view.foregroundStyle(Color.black).frame(width: box.width, height: box.height).padding(margin)
     return A.render(content, size: CGSize(width: box.width + 2 * margin, height: box.height + 2 * margin))
+  }
+
+  /// `view` drawn by AppKit in a window (`cacheDisplay`), as the screen shows it.
+  private func renderInWindow(_ view: some View, size: CGSize) -> RenderedImage? {
+    let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).environment(\.colorScheme, .light))
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    return rep.cgImage.flatMap { RenderedImage($0, scale: CGFloat(rep.pixelsWide) / size.width) }
   }
 
   /// Ink bounds (box coordinates) of `view` drawn in `box`, with the style's margin of room around it.
