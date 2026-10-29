@@ -14,7 +14,7 @@ struct SyncBrowserModalView: View {
     }
     .padding(20)
     .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Metrics.appCornerRadius) } else { theme.background }
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Metrics.appCornerRadius, rimInset: 1) } else { theme.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true)
   }

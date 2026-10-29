@@ -90,7 +90,7 @@ struct ArchivedWorkspacesModalView: View {
     }
     .padding(.vertical, 35)
     .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { background }
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { background }
     }
     .panelOverlay(showOverlay: true, cornerRadius: 18)
   }

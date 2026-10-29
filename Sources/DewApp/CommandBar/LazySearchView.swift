@@ -56,7 +56,7 @@ struct LazySearchView: View {
     }
     // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
     .environment(\.commandImagesOffline, model.isPrivate)
-    .background(PanelGlass())
+    .background(PanelGlass(rimInset: 1))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
     .onChange(of: model.env.keyboard.modifierLockGestureCount) { _, _ in
       model.applyLockGesture(model.env.keyboard.lastLockGestureModifiers)

@@ -192,7 +192,7 @@ private struct QuickSearchPanelView: View {
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, QuickSearchPanel.barWidth) }, height: dimensions.height)
           .compositingGroup()
-          .withElevation(.high)
+          .glassPanelShadow()
           .padding(.top, QuickSearchPanel.cornerInset)
           .padding(.trailing, QuickSearchPanel.cornerInset)
       }

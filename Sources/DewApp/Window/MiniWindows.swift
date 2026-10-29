@@ -618,7 +618,7 @@ struct MiniWindowRootView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { prompt.answer(false) }
               ConfirmationModalView(request: request)
-                .withElevation(.high)
+                .glassPanelShadow()
             }
             .transition(.opacity)
           } else if let modal = modals.current {

@@ -81,7 +81,7 @@ struct CredentialsListView: View {
     .smoothCornerRadius(8)
     .environment(\.colorScheme, .dark)
     .frame(maxWidth: 300)
-    .withElevation(.low)
+    .glassPanelShadow(else: .low)
     .onHover { hovering in if hovering { system.controller.cancelHide(tabID) } }
   }
 

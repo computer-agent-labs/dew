@@ -162,15 +162,14 @@ struct ExtensionPopoverCard: View {
     }
     .frame(width: layout.card.width, height: layout.card.height, alignment: .top)
     .background {
-      Group {
-        if LiquidGlass.isAvailable {
-          FrameGlass(fill: theme.background, shape: shape,
-                     fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
-        } else {
-          shape.fill(theme.background)
-        }
+      if LiquidGlass.isAvailable {
+        GlassPanelShadow(shape: shape)
+        FrameGlass(fill: theme.background, shape: shape,
+                   fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
+      } else {
+        shape.fill(theme.background)
+          .withElevation(.high)
       }
-      .withElevation(.high)
     }
     .overlay {
       shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
@@ -341,7 +340,7 @@ struct ExtensionPopupCard: View {
       .padding(.vertical, 20)
       .padding(.horizontal, 20)
       .frame(width: size.width + 40)
-      .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { theme.background } }
+      .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { theme.background } }
       .panelOverlay(showOverlay: true, cornerRadius: 18)
       .padding(.top, max(0, (windowSize.height - 24 - (size.height + 180)) / 2) + topBarHeight)
     }

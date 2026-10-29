@@ -229,7 +229,7 @@ private struct ModalCardBackground: ViewModifier {
     if style == .popover {
       content.shadow(color: Color(white: 0.1).opacity(0.03), radius: 3, y: 1)
     } else {
-      content.background(PanelGlass()).panelOverlay(showOverlay: true, cornerRadius: 14)
+      content.background(PanelGlass(rimInset: 1)).panelOverlay(showOverlay: true, cornerRadius: 14)
     }
   }
 }
@@ -443,7 +443,7 @@ struct ModalHintPill: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 5)
-    .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 8) } else { theme.background } }
+    .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 8, rimInset: 1) } else { theme.background } }
     .opacity(showing ? 1 : 0)
     .panelOverlay(showOverlay: true, cornerRadius: 8)
     .offset(y: showing ? 0 : 50)

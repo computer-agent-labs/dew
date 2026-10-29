@@ -57,7 +57,7 @@ struct ContentModalCard<Content: View>: View {
     .padding(.horizontal, 20)
     .frame(width: Metrics.modalWidthSkinny)
     .background {  // the Lazy Search glass from macOS 26, like the app's dialogs (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { palette.background }
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { palette.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: 18)
   }

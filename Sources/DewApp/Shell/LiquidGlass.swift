@@ -152,11 +152,14 @@ struct MiniWindowBackground: View {
 /// The panel of Lazy Search, the list pickers (`ModalSearchList`), the split-screen drop area (2026-10-28) and
 /// onboarding, Magic Preview and the password list (2026-10-29): Liquid Glass with the frame's fill, so it's as frosted
 /// as the frame (the incognito frame's fill in a private window), and a `GlassRim` for its light. Before macOS 26, a
-/// frosted blur.
+/// frosted blur. Its frame goes up as a `PanelGlassFrame` for `glassPanelShadow`.
 struct PanelGlass: View {
   var cornerRadius: CGFloat = 14
   /// Another fill than the theme's (the password list's accent).
   var fill: Color?
+  /// 1 under `panelOverlay`, which clips its content 1 pt in: the rim is drawn on that edge, else the clip cut most of
+  /// it away (the light as bright as onboarding's everywhere).
+  var rimInset: CGFloat = 0
   @Environment(Palette.self) private var palette: Palette?
 
   var body: some View {
@@ -164,9 +167,73 @@ struct PanelGlass: View {
       let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
       FrameGlass(fill: fill ?? CommandTheme(palette).background, shape: shape,
                  fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
-        .overlay { GlassRim(cornerRadius: cornerRadius) }
+        .overlay { GlassRim(cornerRadius: cornerRadius, inset: rimInset) }
+        .anchorPreference(key: PanelGlassFrame.Key.self, value: .bounds) {
+          [PanelGlassFrame(bounds: $0, cornerRadius: cornerRadius, inset: rimInset)]
+        }
     } else {
       ModalGlassSurface()
+    }
+  }
+}
+
+/// Where a `PanelGlass` is, for the shadow around it (`glassPanelShadow`).
+struct PanelGlassFrame {
+  let bounds: Anchor<CGRect>
+  let cornerRadius: CGFloat
+  /// How far in its edge shows (`PanelGlass.rimInset`).
+  let inset: CGFloat
+
+  struct Key: PreferenceKey {
+    static let defaultValue: [PanelGlassFrame] = []
+    static func reduce(value: inout [PanelGlassFrame], nextValue: () -> [PanelGlassFrame]) { value += nextValue() }
+  }
+}
+
+/// A floating glass panel's shadow: a faint shadow all around `shape`, a little more below, and a thin contact shadow
+/// at its edge, drawn outside the shape only: glass shows what's under it, so a shadow beneath showed through and
+/// greyed the panel.
+struct GlassPanelShadow<S: Shape>: View {
+  let shape: S
+  /// How far the shadow can reach past the shape (past the blur's tail: radius 16, 3 down).
+  static var reach: CGFloat { 40 }
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    shape.fill(Color.black)
+      .shadow(color: .black.opacity(dark ? 0.32 : 0.11), radius: 16, y: 3)
+      .shadow(color: .black.opacity(dark ? 0.3 : 0.07), radius: 1.5, y: 0.5)
+      .maskedOutside(reach: Self.reach) { shape.fill(Color.black) }
+      .allowsHitTesting(false)
+  }
+}
+
+extension View {
+  /// Puts this view's frame up like a `PanelGlass` does, for a panel that's still solid, so `glassPanelShadow` finds it
+  /// (`inset` 1 under `panelOverlay`, as `PanelGlass.rimInset`).
+  func glassPanelFrame(cornerRadius: CGFloat, inset: CGFloat = 0) -> some View {
+    anchorPreference(key: PanelGlassFrame.Key.self, value: .bounds) {
+      [PanelGlassFrame(bounds: $0, cornerRadius: cornerRadius, inset: inset)]
+    }
+  }
+
+  /// From macOS 26, `GlassPanelShadow` around the largest `PanelGlass` inside (none without one); before, `fallback`.
+  @ViewBuilder func glassPanelShadow(else fallback: Elevation = .high) -> some View {
+    if LiquidGlass.isAvailable {
+      backgroundPreferenceValue(PanelGlassFrame.Key.self) { frames in
+        GeometryReader { proxy in
+          let rects = frames.map { (frame: $0, rect: proxy[$0.bounds].insetBy(dx: $0.inset, dy: $0.inset)) }
+          if let panel = rects.max(by: { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }) {
+            GlassPanelShadow(shape: RoundedRectangle(cornerRadius: max(0, panel.frame.cornerRadius - panel.frame.inset),
+                                                     style: panel.frame.inset > 0 ? .circular : .continuous))
+              .frame(width: panel.rect.width, height: panel.rect.height)
+              .offset(x: panel.rect.minX, y: panel.rect.minY)
+          }
+        }
+      }
+    } else {
+      withElevation(fallback)
     }
   }
 }
@@ -194,17 +261,19 @@ extension View {
 /// The light along a glass panel's edge. Liquid Glass draws its own on small shapes (chips, rows) but next to none on a
 /// panel, so it's painted: 1 pt of white just inside the edge, brightest along the top, fading down the sides, faint at
 /// the bottom, over a darker hairline at the edge so the light still reads on a light panel (2026-10-28).
+/// `inset` (`PanelGlass.rimInset`) draws it on `panelOverlay`'s clip instead, circular like that clip.
 struct GlassRim: View {
   let cornerRadius: CGFloat
+  var inset: CGFloat = 0
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let dark = colorScheme == .dark
     let peak = dark ? 0.32 : 0.9
-    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: inset > 0 ? .circular : .continuous)
     ZStack {
-      shape.strokeBorder(.black.opacity(dark ? 0.3 : 0.14), lineWidth: 0.75)
-      shape.inset(by: 0.75)
+      shape.inset(by: inset).strokeBorder(.black.opacity(dark ? 0.3 : 0.14), lineWidth: 0.75)
+      shape.inset(by: inset + 0.75)
         .strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(peak), location: 0),
                                              .init(color: .white.opacity(peak * 0.45), location: 0.25),
                                              .init(color: .white.opacity(peak * 0.2), location: 0.7),

@@ -117,9 +117,10 @@ public struct LinkPreviewBubble: View {
       .padding(8)
       .background { if let surface { surface } else { theme.background } }
       .cornerRadius(6)
-      .shadow(color: Color.heavyShadow.opacity(0.1), radius: 48, x: 0, y: 13)
-      .shadow(color: Color.heavyShadow.opacity(0.2), radius: 15, x: 0, y: 8)
-      .shadow(color: Color.heavyShadow.opacity(0.42), radius: 3, x: 0, y: 0)
+      // A surface (glass) brings its own shadow: one under it showed through.
+      .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.1 : 0), radius: 48, x: 0, y: 13)
+      .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.2 : 0), radius: 15, x: 0, y: 8)
+      .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.42 : 0), radius: 3, x: 0, y: 0)
       .padding(6)
       .e2eFrame("page.linkPreview")
       .frame(maxWidth: 350, alignment: .leading)

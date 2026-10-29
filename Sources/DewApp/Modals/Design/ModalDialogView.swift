@@ -59,7 +59,7 @@ struct ModalDialogView<Content: View>: View {
     .padding(.horizontal, style == .wide ? 40 : 20)
     .frame(width: style.width)
     .background {  // the Lazy Search glass from macOS 26 (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { theme.background }
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: showBorder ? 1 : 0) } else { theme.background }
     }
     .modifier(OptionalPanelOverlay(show: showBorder, cornerRadius: 18))
   }

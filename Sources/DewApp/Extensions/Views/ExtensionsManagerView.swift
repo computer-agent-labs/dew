@@ -144,7 +144,8 @@ struct ExtensionsManagerView: View {
     }
     .padding(.horizontal, 25)
     .padding(.vertical, 20)
-    .background(ZStack { theme.background; Color.information.opacity(0.1) })
+    // Its tint over the side panel's glass from macOS 26 (2026-10-29); over the theme colour before.
+    .background(ZStack { if !LiquidGlass.isAvailable { theme.background }; Color.information.opacity(0.1) })
     .smoothCornerRadius(8)
     .e2eFrame("extensions.info")
   }

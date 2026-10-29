@@ -724,6 +724,7 @@ struct PageLinkPreview: View {
                         icon: isPrivate ? nil : FaviconURL.forPage(link).flatMap { app.commandSystem?.imageCache.image(for: $0) },
                         movesRight: LinkPreview.movesRight(pointer: pointer(in: frame), in: frame.size),
                         surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: 6)) : nil)
+        .glassPanelShadow(else: .base)  // before macOS 26 the bubble's own
     }
   }
 

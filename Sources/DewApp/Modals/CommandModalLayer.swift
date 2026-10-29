@@ -2,7 +2,8 @@ import DewCore
 import SwiftUI
 
 /// The command system's modal layer: backdrop, then the current modal
-/// centred horizontally at its width / top offset (`ModalLayout`) below the top bar, with `withElevation(.high)`.
+/// centred horizontally at its width / top offset (`ModalLayout`) below the top bar, with `glassPanelShadow()`
+/// (`withElevation(.high)` before macOS 26).
 /// Put it above the window content (below toasts). Popups are rendered by the shell's own modal layer.
 struct CommandModalLayer: View {
   let system: CommandSystem
@@ -33,7 +34,7 @@ struct CommandModalLayer: View {
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
-          .withElevation(.high)
+          .glassPanelShadow()
           .padding(.top, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height))
           .padding(.top, ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       }
@@ -178,11 +179,12 @@ struct CommandModalContent: View {
                            passwords: system.passwords.map { passwords in { AnyView(passwords.managerView()) } },
                            profiles: (env.context as? AppState).map { app in { AnyView(ProfilesPreferencesView(app: app, env: env)) } },
                            // The Lazy Search glass from macOS 26 (2026-10-29).
-                           surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: Metrics.appCornerRadius)) : nil)
+                           surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: Metrics.appCornerRadius, rimInset: 1)) : nil)
 
     case .preferencesList:
       if let sites = system.sitePreferences {
         SitePreferencesModalView(sites: sites, env: env)
+          .glassPanelFrame(cornerRadius: Metrics.appCornerRadius, inset: 1)  // still solid, under panelOverlay
       } else {
         ModalStubView(title: modal.screenName)
       }
@@ -230,6 +232,7 @@ struct CommandModalContent: View {
 
     case .renameTab(let tabID):
       RenameTabModalView(tabID: tabID, initialText: env.context.tab(tabID)?.overriddenTitle ?? "")
+        .glassPanelFrame(cornerRadius: 8, inset: 1)  // still solid, under panelOverlay
 
     case .editLockedUrl(let tabID):
       EditLockedUrlModalView(tabID: tabID)
