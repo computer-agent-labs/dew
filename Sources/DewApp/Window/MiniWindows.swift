@@ -45,8 +45,7 @@ final class MiniWindowRegistry {
 
   /// M in a mini-window: its "Keep in" ⌄ list (a link from another app's; a popped-out page has none).
   func toggleWorkspaceList(tabID: UUID) {
-    guard let state = controllers[tabID]?.state, state.external else { return }
-    state.showWorkspaceList.toggle()
+    controllers[tabID]?.workspaceList?.toggle()
   }
 
   /// - Parameter main: the page goes back to the main window: the questions it was asking here show there (else they
@@ -123,8 +122,11 @@ final class MiniWindowState {
   var isKey = false
   /// macOS full screen: the native traffic lights show instead of the header's own.
   var isFullScreen = false
-  /// The header's workspace list is open (its ⌄, or M).
+  /// The header's workspace list shows (its ⌄, or M): mirrors `MiniWindowWorkspaceList`, which sets it.
   var showWorkspaceList = false
+  /// Lights coloured, toasts shown: the window has the keyboard, or its own ⌄ list has (a popover's window stays the
+  /// active one, as in macOS — the lights greying and toasts fading under the opening list redrew the whole window).
+  var looksKey: Bool { isKey || showWorkspaceList }
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
 
@@ -141,6 +143,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// Where the page's unanswered questions go when the window closes (`MiniWindowRegistry.close(tabID:handingPromptsTo:)`).
   var promptsHandOff: ModalPresenter?
   let state: MiniWindowState
+  /// A link's "Keep in" ⌄ list, kept built for the window's life (nil for a page popped out from the sidebar).
+  private(set) var workspaceList: MiniWindowWorkspaceList?
   private let onClose: (AppState) -> Void
   /// The browser window's state it was opened from (another one's once that window closed: `rehome`). Held: a closed
   /// window's state lives on while its mini-windows do.
@@ -178,7 +182,9 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
       guard let self, self.isPrompting, let view = responder as? NSView, let page = self.pageView else { return true }
       return !view.isDescendant(of: page)
     }
+    if external { workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app) }
     window.contentView = makeRootView(tab: tab)
+    workspaceList?.prepareSoon()
     window.center()
     var origin = window.frame.origin
     origin.x += CGFloat(20 * index)
@@ -190,7 +196,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   private func makeRootView(tab: BrowserTab) -> NSView {
-    let root = MiniWindowRootView(tab: tab, prompt: prompt, modals: modals, window: state,
+    let root = MiniWindowRootView(tab: tab, prompt: prompt, modals: modals, window: state, workspaceList: workspaceList,
                                   setFullScreen: { [weak self] on in
                                     guard let window = self?.window, window.styleMask.contains(.fullScreen) != on else { return }
                                     window.toggleFullScreen(nil)
@@ -209,7 +215,12 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   func rehome(to app: AppState) {
     self.app = app
     guard let tab, let window else { return }
+    if let old = workspaceList {
+      old.dispose()
+      workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app)
+    }
     window.contentView = makeRootView(tab: tab)
+    workspaceList?.prepareSoon()
   }
 
   /// "Open subpage?", a question of the page, or a command modal that shows here (`ModalCenter.showingInMiniWindowTabID`).
@@ -242,6 +253,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    workspaceList?.dispose()
     keyKeeper.cancel()
     prompt.answer(false)
     settlePagePrompts()
@@ -542,6 +554,8 @@ struct MiniWindowRootView: View {
   let prompt: MiniWindowPrompt
   let modals: ModalPresenter
   let window: MiniWindowState
+  /// A link's ⌄ list (`MiniWindowController.workspaceList`).
+  var workspaceList: MiniWindowWorkspaceList?
   /// HTML fullscreen in a pop-out: the mini-window goes full screen with the page edge to edge.
   var setFullScreen: (Bool) -> Void = { _ in }
   /// A question came up over the page (true) or the last one went away.
@@ -567,7 +581,7 @@ struct MiniWindowRootView: View {
           Color.black
         } else {
           MiniWindowBackground(cornerRadius: 10)
-          MiniWindowHeaderView(tab: tab, window: window)
+          MiniWindowHeaderView(tab: tab, window: window, workspaceList: workspaceList)
             .frame(width: proxy.size.width, height: header)
         }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size),
@@ -618,9 +632,9 @@ struct MiniWindowRootView: View {
         ToastStackView()
           .frame(width: cardFrame.width, height: cardFrame.height, alignment: .bottom)
           .offset(x: cardFrame.minX, y: cardFrame.minY)
-          .opacity(window.isKey ? 1 : 0)
-          .allowsHitTesting(window.isKey)
-          .animationWrapper(.easeInOut(duration: 0.2), value: window.isKey)
+          .opacity(window.looksKey ? 1 : 0)
+          .allowsHitTesting(window.looksKey)
+          .animationWrapper(.easeInOut(duration: 0.2), value: window.looksKey)
         // The first link from another app: under the header's right end, pointing at its ways out.
         if window.showsTip, !fullscreen, !commandModalShowing, !window.showWorkspaceList {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }

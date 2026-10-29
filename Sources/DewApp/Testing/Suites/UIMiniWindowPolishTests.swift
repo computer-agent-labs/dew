@@ -116,8 +116,9 @@ extension UISuites {
       // The header (not the page) has the keyboard: M is Dew's.
       mini.makeFirstResponder(nil)
       await E2EInput.press("m", in: mini)
-      let rowID = "miniWindow.openIn.workspace.\(target.id.uuidString)"
-      @MainActor func listWindow() -> NSWindow? { NSApp.windows.first { $0.isVisible && E2EViewFrames.frame(rowID, in: $0) != nil } }
+      @MainActor func listWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("miniWindow.openIn.popover", in: $0) != nil }
+      }
       try await ctx.waitUntil("M opens the workspace list", timeout: 3) { listWindow() != nil }
       let list = try ctx.unwrap(listWindow(), "list")
       ctx.env.registerOwnWindow(list)

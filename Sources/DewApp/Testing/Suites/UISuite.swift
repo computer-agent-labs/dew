@@ -729,6 +729,12 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
       addMiniWindowLeftoverTests(s)
 
+      // MARK: Mini-window: the "Open in" ⌄ list opens and closes smoothly (UIMiniWindowDropdownPerfTests.swift)
+      addMiniWindowDropdownPerfTests(s)
+
+      // MARK: Mini-window: the ⌄ list starts fresh each time and ⌄ again closes it (UIMiniWindowWorkspaceListTests.swift)
+      addMiniWindowWorkspaceListTests(s)
+
       // MARK: Leftover pages: an app link's or a sign-in's subpage closes, back to its opener (UILeftoverPagesTests.swift)
       addLeftoverPagesTests(s)
 

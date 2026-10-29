@@ -14,6 +14,8 @@ import SwiftUI
 struct MiniWindowHeaderView: View {
   let tab: BrowserTab
   let window: MiniWindowState
+  /// A link's ⌄ list (nil for a page popped out from the sidebar).
+  let workspaceList: MiniWindowWorkspaceList?
 
   @State private var hoveringDone = false
 
@@ -24,12 +26,12 @@ struct MiniWindowHeaderView: View {
   var body: some View {
     HStack(spacing: 10) {
       if !window.isFullScreen {
-        MiniWindowTrafficLights(tab: tab, isKey: window.isKey)
+        MiniWindowTrafficLights(tab: tab, isKey: window.looksKey)
       }
       TitleBarPill(tab: tab, side: false, showsWorkspace: !window.external, miniWindow: true,
                    strikethrough: hoveringDone && !tab.locked)
         .frame(minWidth: 0, maxWidth: .infinity)
-      MiniWindowActions(tab: tab, window: window, hoveringDone: $hoveringDone)
+      MiniWindowActions(tab: tab, window: window, workspaceList: workspaceList, hoveringDone: $hoveringDone)
     }
     .frame(height: Metrics.tabPillHeight)
     .padding(.horizontal, 12)
@@ -45,7 +47,8 @@ struct MiniWindowHeaderView: View {
 /// background. A thin divider between two buttons melds into the hover fill of either (2026-10-29).
 private struct MiniWindowActions: View {
   let tab: BrowserTab
-  @Bindable var window: MiniWindowState
+  let window: MiniWindowState
+  let workspaceList: MiniWindowWorkspaceList?
   @Binding var hoveringDone: Bool
 
   @Environment(AppState.self) private var app
@@ -78,21 +81,11 @@ private struct MiniWindowActions: View {
         divider(hidden: doneHovered || hoveringKeep)
         keepButton(workspace)
         divider(hidden: hoveringKeep || hoveringChevron || window.showWorkspaceList)
-        Button { window.showWorkspaceList.toggle() } label: { Image(systemName: "chevron.down") }
-          .buttonStyle(TabBindingButtonStyle(hovering: .constant(hoveringChevron || window.showWorkspaceList)))
-          .frame(width: Metrics.leftIconWidth)
-          .onHover { hoveringChevron = $0 }
-          .topBarToolTip([TopBarToolTip("Another workspace", shortcut: ["m"])])
-          .popover(isPresented: $window.showWorkspaceList, arrowEdge: .bottom) {
-            OpenInWorkspaceList(tab: tab) { workspace, remember in
-              window.showWorkspaceList = false
-              app.effects.openInWorkspace(tab, workspace, remember: remember)
-            }
-            .environment(app)
-            .environment(app.palette)
-          }
-          .accessibilityIdentifier("miniWindow.openIn.list")
-          .e2eFrame("miniWindow.openIn.list.\(tab.id.uuidString)")
+        if let workspaceList {
+          WorkspaceListChevron(list: workspaceList, open: window.showWorkspaceList, hovering: $hoveringChevron)
+            .accessibilityIdentifier("miniWindow.openIn.list")
+            .e2eFrame("miniWindow.openIn.list.\(tab.id.uuidString)")
+        }
       } else {
         divider(hidden: doneHovered || hoveringExit)
         Button { app.effects.returnFromMiniWindow(tab) } label: {
@@ -268,137 +261,3 @@ private struct MiniWindowTrafficLightButton: View {
     .frame(width: size, height: size)
   }
 }
-
-
-// MARK: - Workspace list
-
-/// Old `OpenInSelectorButton` popover: the page's workspace first ("– default"), then every other one; hovering a row
-/// shows "Go" ("Save and Go" with "Remember for <host>" on, which makes it the site's workspace for links from other
-/// apps). Typing filters it; ↩ goes to the first row left (2026-10-28).
-private struct OpenInWorkspaceList: View {
-  let tab: BrowserTab
-  let go: (Workspace, Bool) -> Void
-
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
-  @State private var remember = false
-  @State private var query = ""
-  @FocusState private var queryFocused: Bool
-
-  var body: some View {
-    let current = tab.workspace
-    // Only workspaces the page can move to (none across the private browsing boundary, `BrowserActions.canMove`).
-    let all = (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
-    let trimmed = query.trimmingCharacters(in: .whitespaces)
-    let workspaces = trimmed.isEmpty ? all : all.filter { $0.displayTitle.localizedCaseInsensitiveContains(trimmed) }
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 6) {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField("Workspace…", text: $query)
-          .textFieldStyle(.plain)
-          .focused($queryFocused)
-          .onSubmit { if let first = workspaces.first { go(first, remember) } }
-          .accessibilityIdentifier("miniWindow.openIn.filter")
-      }
-      .font(.body)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 6)
-      ScrollView(.vertical, showsIndicators: false) {
-        VStack(spacing: 0) {
-          ForEach(workspaces) { workspace in
-            OpenInWorkspaceRow(workspace: workspace, isDefault: !remember && workspace === current, remember: remember,
-                               highlighted: !trimmed.isEmpty && workspace === workspaces.first) {
-              go(workspace, remember)
-            }
-          }
-        }
-      }
-      .padding(.bottom, -5)
-      Divider()
-        .opacity(0.5)
-        .padding(.horizontal, 7)
-      HStack(spacing: 5) {
-        Spacer(minLength: 0)
-        (Text("Remember for ").font(.caption) + Text(tab.url?.host() ?? "this website").font(.caption.weight(.medium)))
-          .foregroundStyle(Color.secondary.opacity(0.7))
-          .lineLimit(1)
-        Toggle("", isOn: $remember)
-          .toggleStyle(.switch)
-          .labelsHidden()
-          .scaleEffect(0.6)
-          .tint(palette.accent)
-          .accessibilityIdentifier("miniWindow.openIn.remember")
-      }
-    }
-    .padding(5)
-    .frame(width: 300)
-    .frame(maxHeight: 290)
-    .onAppear { queryFocused = true }
-    .background(palette.background.padding(-60))
-    .accessibilityIdentifier("miniWindow.openIn.popover")
-  }
-}
-
-private struct OpenInWorkspaceRow: View {
-  let workspace: Workspace
-  let isDefault: Bool
-  let remember: Bool
-  /// The row ↩ goes to (the first one a typed filter leaves).
-  var highlighted = false
-  let go: () -> Void
-
-  @Environment(Palette.self) private var palette
-  @State private var hovering = false
-
-  var body: some View {
-    Button(action: go) {
-      HStack(spacing: 5) {
-        OpenInWorkspaceIcon(workspace: workspace, size: 15)
-          .frame(width: 18)
-        HStack(spacing: 0) {
-          Text(workspace.displayTitle)
-            .foregroundStyle(isDefault || hovering || highlighted ? Color.primary : Color.secondary)
-          if isDefault {
-            Text(" – default").foregroundStyle(.secondary)
-          }
-        }
-        .font(.body.weight(.medium))
-        .lineLimit(1)
-        Spacer(minLength: 0)
-        if hovering || highlighted {
-          HStack(spacing: 4) {
-            Text(remember ? "Save and Go" : "Go")
-              .foregroundStyle(palette.accent.opacity(0.8))
-              .fontWeight(.medium)
-            Image(systemName: "arrow.right")
-              .foregroundStyle(palette.accent)
-              .font(.body.weight(.medium))
-          }
-        }
-      }
-      .padding(.vertical, 8)
-      .padding(.horizontal, 10)
-      .frame(height: 32)
-      .background(palette.accent.opacity(hovering || highlighted ? 0.1 : 0))
-      .smoothCornerRadius(6)
-      .contentShape(Rectangle())
-      .onHover { hovering = $0 }
-      .frame(minWidth: 200)
-    }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier("miniWindow.openIn.workspace")
-    .e2eFrame("miniWindow.openIn.workspace.\(workspace.id.uuidString)")
-  }
-}
-
-/// A workspace's icon at the header's text size (old: a letter → "<letter>.circle.fill", emoji, SF Symbol; images too).
-private struct OpenInWorkspaceIcon: View {
-  let workspace: Workspace
-  let size: CGFloat
-
-  var body: some View {
-    let icon = workspace.workspaceIcon
-    SidebarIconView(icon: icon, font: .system(size: size), size: icon.isIconLike ? size + 3 : size, imageCornerRadius: 3)
-  }
-}
-

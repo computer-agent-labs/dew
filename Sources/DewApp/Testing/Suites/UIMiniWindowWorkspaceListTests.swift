@@ -1,0 +1,120 @@
+import AppKit
+import DewCore
+
+/// The link mini-window's "Keep in" ⌄ list, kept built for the window's life (`MiniWindowWorkspaceList`): every
+/// showing starts fresh, its field has the keyboard, ⌄ on an open list closes it for good, and the list goes with its
+/// window. Timing is `UIMiniWindowDropdownPerfTests`.
+extension UISuites {
+  func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {
+    s.test("mini-window: the ⌄ list starts fresh each time, types into its field (m too), and ⌄ again closes it",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
+      let id = tab.id.uuidString
+      let list = try ctx.unwrap((mini.windowController as? MiniWindowController)?.workspaceList, "the link's ⌄ list")
+      let state = try ctx.unwrap((mini.windowController as? MiniWindowController)?.state, "mini-window state")
+      try await ctx.waitUntil("the list is built after the window opens", timeout: 5) { list.isPrepared }
+      try await ctx.waitUntil("⌄ in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
+      list.onMark = { step in ctx.log("list: \(step)") }
+      let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
+      let at = NSPoint(x: chevron.midX, y: chevron.midY)
+      let pageBefore = tab.workspace
+
+      // Open: the field has the keyboard, the theme's appearance, and "m" types.
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("⌄ opens the list", timeout: 3) { list.phase == .shown }
+      let window = try ctx.unwrap(list.window, "list window")
+      ctx.env.registerOwnWindow(window)
+      try await ctx.waitUntil("its field has the keyboard", timeout: 2) { window.isKeyWindow && window.firstResponder is NSTextView }
+      ctx.expect(state.showWorkspaceList, "the header knows it's open")
+      let dark = app.palette.resolvedColorScheme == .dark
+      ctx.expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == (dark ? .darkAqua : .aqua),
+                 "the list takes the theme's \(dark ? "dark" : "light"), not the system's")
+      let size = window.contentView.map { $0.convert($0.bounds, to: nil).size }
+      ctx.log("list window \(window.frame.size), content \(size.map { "\($0)" } ?? "-")")
+      let height = window.frame.height
+      await E2EInput.type("zqmz", in: window)
+      try await ctx.waitUntil("typing \"m\" goes into the field", timeout: 2) { list.session.query == "zqmz" }
+      ctx.expect(list.phase == .shown, "M typed in the field doesn't close the list")
+      ctx.expect(abs(window.frame.height - height) < 0.5, "filtering doesn't resize it", "\(height) → \(window.frame.height)")
+      await E2EInput.press(.returnKey, in: window)
+      await ctx.sleep(0.3)
+      ctx.expect(list.phase == .shown && tab.workspace === pageBefore, "↩ with nothing matching does nothing")
+      list.session.remember = true
+
+      // Esc closes; the next showing starts fresh.
+      await E2EInput.press(.escape, in: window)
+      try await ctx.waitUntil("Esc closes it", timeout: 3) { list.phase == .hidden }
+      ctx.expect(!state.showWorkspaceList, "the header knows it's closed")
+      ctx.expect(list.session.query.isEmpty && !list.session.remember, "a closed list is reset (search, Remember)")
+      try await ctx.waitUntil("the mini-window has the keyboard back", timeout: 2) { mini.isKeyWindow }
+
+      // With "Allow Animations" off too (the list still animates, as before): Esc gives the keyboard back, and one click
+      // on ⌄ opens it again.
+      let animations = app.preferences.enableAnimations
+      ctx.onCleanup { app.preferences.enableAnimations = animations }
+      app.preferences.enableAnimations = false
+      for round in 1...3 {
+        await E2EInput.click(at: at, in: mini)
+        try await ctx.waitUntil("no animations, round \(round): ⌄ opens it", timeout: 3) { list.phase == .shown }
+        let again = try ctx.unwrap(list.window, "list window")
+        try await ctx.waitUntil("no animations, round \(round): its field has the keyboard again", timeout: 2) {
+          again.isKeyWindow && again.firstResponder is NSTextView
+        }
+        await E2EInput.type("q", in: again)
+        try await ctx.waitUntil("no animations, round \(round): typing goes into it", timeout: 2) { list.session.query == "q" }
+        if let window = list.window { await E2EInput.press(.escape, in: window) }
+        try await ctx.waitUntil("no animations, round \(round): Esc closes it", timeout: 3) { list.phase == .hidden }
+        try await ctx.waitUntil("no animations, round \(round): the mini-window has the keyboard back", timeout: 2) { mini.isKeyWindow }
+      }
+      app.preferences.enableAnimations = animations
+
+      // ⌄ on the open list closes it and it stays closed.
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("⌄ opens it again", timeout: 3) { list.phase == .shown }
+      await ctx.sleep(0.3)
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("⌄ again closes it", timeout: 3) { list.phase == .hidden }
+      await ctx.sleep(0.5)
+      ctx.expect(list.phase == .hidden, "and it stays closed (no reopening on the same click)")
+
+      // ⌄ (or M) while it's closing: it shows again once closed.
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("open", timeout: 3) { list.phase == .shown }
+      list.close()
+      list.toggle()
+      try await ctx.waitUntil("M while closing shows it again once closed", timeout: 3) { list.phase == .shown }
+      list.close()
+      try await ctx.waitUntil("closed", timeout: 3) { list.phase == .hidden }
+
+      // A click outside it, through the window server (a posted event doesn't reach NSPopover's transient monitor).
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("open", timeout: 3) { list.phase == .shown }
+      await ctx.sleep(0.3)
+      let page = NSPoint(x: mini.frame.midX, y: mini.frame.minY + mini.frame.height / 3)
+      let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+      let cgPoint = CGPoint(x: page.x, y: screenHeight - page.y)
+      for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: cgPoint, mouseButton: .left)?.post(tap: .cghidEventTap)
+        await ctx.sleep(0.05)
+      }
+      if await ctx.poll(timeout: 1.5, { list.phase == .hidden }) {
+        ctx.expect(true, "a click on the page closes the list")
+      } else {
+        ctx.log("UNTESTED: a click outside through the window server didn't arrive (no Accessibility permission?)")
+        list.close()
+        try await ctx.waitUntil("closed", timeout: 3) { list.phase == .hidden }
+      }
+
+      // The mini-window closing while the list shows takes the list with it.
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("open", timeout: 3) { list.phase == .shown }
+      let listWindow = list.window
+      app.effects.closeMiniWindow(tab)
+      try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+      await ctx.sleep(0.3)
+      ctx.expect(listWindow?.isVisible != true, "no list left on screen")
+      ctx.expect(!list.isPrepared, "the list was let go")
+    }
+  }
+}

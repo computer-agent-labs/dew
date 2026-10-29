@@ -80,17 +80,23 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
 
       let rowID = "miniWindow.openIn.workspace.\(target.id.uuidString)"
-      @MainActor func listWindow() -> NSWindow? { NSApp.windows.first { $0.isVisible && E2EViewFrames.frame(rowID, in: $0) != nil } }
-      try await ctx.waitUntil("the workspace list shows the target workspace", timeout: 3) { listWindow() != nil }
+      @MainActor func listWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("miniWindow.openIn.popover", in: $0) != nil }
+      }
+      try await ctx.waitUntil("the workspace list shows", timeout: 3) { listWindow() != nil }
       let list = try ctx.unwrap(listWindow(), "workspace list")
       ctx.env.registerOwnWindow(list)
-      if let current = tab.workspace, let first = E2EViewFrames.frame("miniWindow.openIn.workspace.\(current.id.uuidString)", in: list),
-         let other = E2EViewFrames.frame(rowID, in: list) {
-        ctx.expect(first.minY > other.minY, "the page's workspace is listed first", "\(Int(first.minY)) vs \(Int(other.minY))")
+      let listed = OpenInWorkspaceList.workspaces(for: tab, app: app)
+      ctx.expect(listed.first === tab.workspace && listed.contains { $0 === target }, "the page's workspace first, the target listed")
+      if listed.count > 1, let first = E2EViewFrames.frame("miniWindow.openIn.workspace.\(listed[0].id.uuidString)", in: list),
+         let second = E2EViewFrames.frame("miniWindow.openIn.workspace.\(listed[1].id.uuidString)", in: list) {
+        ctx.expect(first.minY > second.minY, "the page's workspace is the top row", "\(Int(first.minY)) vs \(Int(second.minY))")
       }
       await ctx.sleep(0.3)
       ctx.capture(list, "open-in-workspace-list")
-      // Newly created, the target is last: past the list's 250 pt fold once a run has made enough workspaces.
+      // Newly created, the target is last, below the fold (rows are built as they scroll in): the filter brings it up.
+      try await ctx.waitUntil("its filter has the keyboard", timeout: 3) { list.isKeyWindow && list.firstResponder is NSTextView }
+      await E2EInput.type(target.displayTitle, in: list)
       let row = try await ctx.visibleControl(rowID, in: list, "target row")
       if let full = E2EViewFrames.frame(rowID, in: list), let drawn = Self.emojiInk(inRow: full, of: list) {
         let whole = Self.emojiInk("📖", size: 15, background: drawn.background)

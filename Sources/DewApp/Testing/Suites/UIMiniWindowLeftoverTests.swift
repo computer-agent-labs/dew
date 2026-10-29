@@ -91,10 +91,13 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: try ctx.unwrap(mini, "mini-window"))
       let rowID = "miniWindow.openIn.workspace.\(target.id.uuidString)"
       try await ctx.waitUntil("the workspace list shows", timeout: 3) {
-        NSApp.windows.contains { $0.isVisible && E2EViewFrames.frame(rowID, in: $0) != nil }
+        NSApp.windows.contains { $0.isVisible && E2EViewFrames.frame("miniWindow.openIn.popover", in: $0) != nil }
       }
-      weak let list = NSApp.windows.first { $0.isVisible && E2EViewFrames.frame(rowID, in: $0) != nil }
+      weak let list = NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("miniWindow.openIn.popover", in: $0) != nil }
       ctx.env.registerOwnWindow(try ctx.unwrap(list, "workspace list"))
+      // Rows are built as they scroll in: the filter brings the new (last) workspace up.
+      try await ctx.waitUntil("its filter has the keyboard", timeout: 3) { list?.isKeyWindow == true && list?.firstResponder is NSTextView }
+      await E2EInput.type(target.displayTitle, in: try ctx.unwrap(list, "workspace list"))
       let row = try await ctx.visibleControl(rowID, in: try ctx.unwrap(list, "workspace list"), "target row")
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: try ctx.unwrap(list, "workspace list"))
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: try ctx.unwrap(list, "workspace list"))
