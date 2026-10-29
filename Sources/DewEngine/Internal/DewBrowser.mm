@@ -1478,10 +1478,30 @@ struct ProcessQuery {
   });
 }
 
+// Chromium's occlusion checker keeps an "occluded" flag per window and ignores occlusion changes of windows that hold no
+// page. A page moved into a window that was uncovered while it held none (the main window while its page was in a
+// mini-window) read the stale flag and stayed occluded: no frames, no scrolling (a page picked in
+// ⌥⌘N's bar over another app, brought back). The checker recomputes every window's flag on the next turn.
+static void ScheduleChromiumOcclusionUpdate() {
+  Class checker = NSClassFromString(@"WebContentsOcclusionCheckerMac");
+  SEL shared = NSSelectorFromString(@"sharedInstance");
+  SEL schedule = NSSelectorFromString(@"scheduleOcclusionStateUpdates");
+  if (![checker respondsToSelector:shared]) {
+    return;
+  }
+  id instance = ((id (*)(id, SEL))objc_msgSend)(checker, shared);
+  if ([instance respondsToSelector:schedule]) {
+    ((void (*)(id, SEL))objc_msgSend)(instance, schedule);
+  }
+}
+
 - (void)hostViewWindowChanged {
   [self updateGhostVisibility];
   [self syncGeometry];
   [self observeFirstResponder];
+  if (_hostView.window) {
+    ScheduleChromiumOcclusionUpdate();
+  }
   if (_wantsFocus && _hostView.window) {
     [self focusContent];
   }

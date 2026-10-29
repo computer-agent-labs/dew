@@ -166,6 +166,111 @@ extension UISuites {
       }
       ctx.checkTree(d, "after the mini-window round trips")
     }
+
+    // Found (2026-10-29): the page shown in the main window, picked in ⌥⌘N's bar over another app, went into a
+    // mini-window; brought back with a click on the pane's "Page open in mini-window" it was frozen: no scrolling, no
+    // drawing. Chromium still took the main window as covered (it ignores windows holding no page). The harness's
+    // `--disable-backgrounding-occluded-windows` keeps such a page drawing; the page still reports itself hidden.
+    s.test("mini-window: the shown page, picked in ⌥⌘N's bar over another app and brought back from the pane, draws and scrolls",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let finder = try ctx.unwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first, "Finder")
+      ctx.onCleanup {
+        delegate.quickSearch.hide()
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+      }
+      let t = try await ctx.workspace(d, "Quick pick", tree: [("feed", [])], urls: [try ctx.fixture("/theme/scroll.html", ["mutate": "0"])])
+      let id = try ctx.unwrap(t["feed"], "page")
+      let uuid = try ctx.unwrap(UUID(uuidString: id), "page id")
+      try await ctx.clickRow(d, w, id)
+      let browser = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(app.library.tab(withID: uuid), "page")
+      // A title only this page has, to find it in the bar; frames counted to see it draw.
+      let token = "frozenfeed\(Int.random(in: 10000...99999))"
+      _ = try await ctx.js(browser, "(document.title = '\(token)', window.__frames = 0, (function f() { window.__frames++; requestAnimationFrame(f) })(), 1)")
+      try await ctx.waitUntil("the page has its title", timeout: 3) { tab.title?.contains(token) == true }
+      @MainActor func shown() async -> String { (try? await ctx.js(browser, "document.visibilityState").string) ?? "?" }
+
+      // The other app's window covers Dew's (an opaque window over the main one).
+      let cover = NSWindow(contentRect: w.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+      cover.isReleasedWhenClosed = false
+      cover.backgroundColor = .gray
+      cover.isOpaque = true
+      ctx.env.registerOwnWindow(cover)
+      ctx.onCleanup { cover.orderOut(nil) }
+      cover.order(.above, relativeTo: w.windowNumber)
+      finder.activate()
+      try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive }
+      try await ctx.waitUntil("the main window is covered", timeout: 3) { !w.occlusionState.contains(.visible) }
+      await ctx.sleep(0.5)
+      delegate.showQuickSearch()
+      try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
+        delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
+      }
+      let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
+      ctx.env.registerOwnWindow(panel)
+      await E2EInput.type(token, in: panel)
+      // Listed as an open page, or as its history entry that jumps to it.
+      @MainActor func row() -> Int? {
+        system.currentLazySearchModel?.flatOptions.firstIndex {
+          switch $0.action {
+          case .tab(let tabID, _): tabID == uuid
+          case .historyItem(_, let tabID, _): tabID == uuid
+          default: false
+          }
+        }
+      }
+      let listed = await ctx.poll(timeout: 3) { row() != nil }
+      if !listed {
+        let model = system.currentLazySearchModel
+        ctx.log("typed \"\(model?.searchText ?? "?")\": " + (model?.flatOptions.map { "\($0.action.name) \($0.title)" } ?? []).joined(separator: " | "))
+      }
+      try await ctx.waitUntil("the open page is listed", timeout: 1) { row() != nil }
+      system.currentLazySearchModel?.highlightedIndex = try ctx.unwrap(row(), "row")
+      await E2EInput.press(.returnKey, in: panel)
+      try await ctx.waitUntil("the page goes into a mini-window", timeout: 5) { d.e2eMiniWindow(tabID: id) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      try await ctx.waitUntil("the page is in the mini-window", timeout: 3) { browser.view.window === mini }
+      try await ctx.waitUntil("the panel is gone", timeout: 3) { !delegate.quickSearch.isShown }
+      await ctx.sleep(0.5)
+
+      // Back to the main window (a click on it: Dew comes forward, the other app's window goes behind it), then a click
+      // on the pane's "Page open in mini-window". A step of its own: the other app was in front only before it.
+      cover.orderOut(nil)
+      NSApp.activate()
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("Dew is in front", timeout: 3) { NSApp.isActive && w.isKeyWindow }
+      try await ctx.step("brought back from the pane, the page shows, draws and scrolls") {
+        let placeholder = "content.poppedOutPlaceholder.\(id)"
+        try await ctx.waitUntil("the pane shows the page is in a mini-window", timeout: 3) { E2EViewFrames.frame(placeholder, in: w) != nil }
+        let area = try ctx.unwrap(E2EViewFrames.frame(placeholder, in: w), "placeholder")
+        await E2EInput.hover(to: NSPoint(x: area.midX, y: area.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: area.midX, y: area.midY), in: w)
+        try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+        try await ctx.waitUntil("the page view is back in the main window", timeout: 3) { ctx.isDisplayed(d, w, id) }
+        // At once: a stale "covered" leaves it hidden for Chromium's 1 s occlusion delay, then occluded (which the harness's
+        // flag shows as visible).
+        try await ctx.waitUntil("the page knows it's shown", timeout: 0.5) { await shown() == "visible" }
+        await ctx.sleep(1.2)
+        ctx.expectEqual(await shown(), "visible", "the page is still shown past that delay")
+        let frames = try await ctx.js(browser, "window.__frames").double ?? 0
+        await ctx.sleep(0.5)
+        let framesLater = try await ctx.js(browser, "window.__frames").double ?? 0
+        ctx.expect(framesLater > frames + 5, "the page draws", "\(Int(framesLater - frames)) frames in 0.5 s")
+        let top = try await ctx.js(browser, "scrollY").double ?? 0
+        let page = browser.view.convert(browser.view.bounds, to: nil)
+        for _ in 0..<6 {
+          E2EInput.scroll(dy: -120, at: NSPoint(x: page.midX, y: page.midY), in: w)
+          await ctx.sleep(0.05)
+        }
+        try await ctx.waitUntil("the wheel scrolls the page", timeout: 3) { (try await ctx.js(browser, "scrollY").double ?? 0) > top + 100 }
+      }
+    }
   }
 
   /// Ink pixels in the icon column of an "Open in" list row (10 pt in, 18 pt wide, plus room for an emoji's overflow):

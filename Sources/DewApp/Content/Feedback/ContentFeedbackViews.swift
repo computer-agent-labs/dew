@@ -108,5 +108,6 @@ struct PoppedOutPlaceholderView: View {
       if fullscreen { app.runtime.browser(for: tab)?.exitFullscreen() } else { app.effects.returnFromMiniWindow(tab) }
     }
     .accessibilityIdentifier("content.poppedOutPlaceholder")
+    .e2eFrame("content.poppedOutPlaceholder.\(tab.id.uuidString)")
   }
 }
