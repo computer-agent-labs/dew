@@ -9,6 +9,7 @@ import SwiftUI
 /// "Clear all", and a descendant's `.allowsHitTesting(true)` can't turn it back on.
 struct ToastStackView: View {
   @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
 
   private var toasts: [Toast] { app.toasts.visibleToasts }
 
@@ -18,7 +19,7 @@ struct ToastStackView: View {
 
       if !toasts.isEmpty {
         ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
-                   onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
+                   glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
           ToastCardView(toast: toast)
         }
         .transition(.move(edge: .bottom))
@@ -93,15 +94,31 @@ private struct ToastCardView: View {
     .padding(.top, 15)
     .padding(.horizontal, 18)
     .padding(.bottom, 15)
-    .background(palette.background)
-    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 7, style: .continuous)
-        .strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5)
-    )
-    // No shadow here: `ToastStack` applies it after its clip (a shadow inside the clip was cut into a grey box).
+    .background { ToastCardBackground() }
     .allowsHitTesting(true)
     .accessibilityIdentifier("toast.\(toast.id)")
+    .e2eFrame("toast.\(toast.id)")
+  }
+}
+
+/// A toast's card: on the glass frame the update card's look, the frame's glass with the selected pages' emboss
+/// (`EmbossedEdges`: the soft shadow down and right, outside the card only, and the thin light along the top and right
+/// side); `ToastStack` leaves room for the shadow and casts none of its own. Else the frame colour with a hairline, and
+/// `ToastStack`'s shadows after its clip (a shadow inside the clip was cut into a grey box). Rounded like the pages and
+/// the update card (2026-10-28).
+private struct ToastCardBackground: View {
+  static let cornerRadius = Metrics.tabRowCornerRadius
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+    if palette.glassFrame {
+      FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+        .embossed(cornerRadius: Self.cornerRadius)
+    } else {
+      shape.fill(palette.background)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
+    }
   }
 }
 

@@ -197,8 +197,8 @@ final class FloatingChromeRenderTests: XCTestCase {
       .padding(.bottom, 15)
       .frame(height: Self.height)
       .background(palette.background)
-      .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
+      .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
     }
     static let height: CGFloat = 72
   }

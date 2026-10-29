@@ -7,25 +7,34 @@ import SwiftUI
 /// shadows come AFTER it, as in the old view: SwiftUI draws a shadow applied to a group once per card (per leaf), and
 /// outside the clip. The first port put the shadows on each card, inside the clip, so the clip cut the 20 pt shadow
 /// into a grey rectangle with hard edges behind the stack (wider than the older, scaled-down cards, and 20 pt above).
+///
+/// Glass cards (`glass`, on the glass frame) cast their own shadow, outside their shape only (the emboss's): glass shows
+/// what's under it, so the stack's shadows would darken each card from beneath. The clip then leaves `glassShadowRoom`
+/// below the stack for it. For the same reason an older glass card at rest shows only its strip above the next card
+/// (`ToastPeekMask`): the rest of it, under the next card, would show through it.
 public struct ToastStack<Item: Identifiable, Card: View>: View {
   public static var width: CGFloat { 350 }
   /// Old `APP_MARGIN + 5` below the stack.
   public static var bottomMargin: CGFloat { ToastStackLayout.margin + 5 }
   /// Transparent margin inside the clip above and beside the cards (old `.padding([.top, .horizontal], 20)`).
   public static var clipMargin: CGFloat { 20 }
+  /// Room the clip leaves below glass cards for their own shadow (the emboss's, 5 pt down and right).
+  public static var glassShadowRoom: CGFloat { 8 }
 
   public let items: [Item]
   public let hovered: Bool
   public let showsClearAll: Bool
+  public let glass: Bool
   public let onHover: (Bool) -> Void
   public let onClearAll: () -> Void
   public let card: (Item) -> Card
 
-  public init(items: [Item], hovered: Bool, showsClearAll: Bool, onHover: @escaping (Bool) -> Void,
+  public init(items: [Item], hovered: Bool, showsClearAll: Bool, glass: Bool = false, onHover: @escaping (Bool) -> Void,
               onClearAll: @escaping () -> Void, @ViewBuilder card: @escaping (Item) -> Card) {
     self.items = items
     self.hovered = hovered
     self.showsClearAll = showsClearAll
+    self.glass = glass
     self.onHover = onHover
     self.onClearAll = onClearAll
     self.card = card
@@ -36,7 +45,7 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
       HStack {
         Spacer(minLength: 0)
         if showsClearAll {
-          ToastClearAllButton(action: onClearAll)
+          ToastClearAllButton(glass: glass, action: onClearAll)
             .transition(.opacity)
         }
       }
@@ -45,6 +54,10 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
           let position = ToastStackLayout.position(index: index, count: items.count)
           let scale = ToastStackLayout.scale(position: position, hovered: hovered)
           card(item)
+            .mask {
+              ToastPeekMask(peek: ToastStackLayout.peekAmount(position: position) + Metrics.tabRowCornerRadius, room: Self.glassShadowRoom,
+                            revealed: glass && position > 0 && !hovered ? 0 : 1)
+            }
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .scaleEffect(x: scale, y: scale, anchor: .top)
             .opacity(ToastStackLayout.opacity(position: position, hovered: hovered))
@@ -53,15 +66,44 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
     }
     .frame(width: Self.width)
     .padding([.top, .horizontal], Self.clipMargin)
-    .clipped()
+    .clipShape(ToastStackClip(roomBelow: glass ? Self.glassShadowRoom : 0))
     .padding(.bottom, Self.bottomMargin)
     .onHover(perform: onHover)
-    .shadow(color: .black.opacity(0.05), radius: 20)
-    .shadow(color: .black.opacity(0.06), radius: 10)
-    .shadow(color: .black.opacity(0.18), radius: 2)
+    .shadow(color: .black.opacity(glass ? 0 : 0.05), radius: 20)
+    .shadow(color: .black.opacity(glass ? 0 : 0.06), radius: 10)
+    .shadow(color: .black.opacity(glass ? 0 : 0.18), radius: 2)
     .animationWrapper(.interactiveSpring(response: 0.5, dampingFraction: 0.55), value: hovered)
     .animationWrapper(.easeInOut(duration: 0.1), value: showsClearAll)
     .animationWrapper(.spring(dampingFraction: items.count <= 1 ? 0.55 : 0.8), value: items.count)
+  }
+}
+
+/// The stack's clip: its frame, and `roomBelow` more under it (a glass card's own shadow).
+struct ToastStackClip: Shape {
+  var roomBelow: CGFloat
+
+  func path(in rect: CGRect) -> Path {
+    Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + roomBelow))
+  }
+}
+
+/// What shows of a toast card (before its scale): at rest under a glass stack (`revealed` 0) its strip above the next
+/// card, `peek` down from its top (the peek plus the cards' corner radius, so the next card's rounded top corners show
+/// it, not a cut); all of it at 1 (the newest card, hovered, or solid). `room` around it is left for its shadow.
+struct ToastPeekMask: Shape {
+  var peek: CGFloat
+  var room: CGFloat
+  var revealed: CGFloat
+
+  var animatableData: CGFloat {
+    get { revealed }
+    set { revealed = newValue }
+  }
+
+  func path(in rect: CGRect) -> Path {
+    let full = rect.height + room
+    let height = max(0, min(full, peek + (full - peek) * revealed))
+    return Path(CGRect(x: rect.minX - room, y: rect.minY - room, width: rect.width + 2 * room, height: room + height))
   }
 }
 
@@ -108,13 +150,19 @@ public struct ToastDepthStack: Layout {
   }
 }
 
-/// "Clear all" capsule shown after hovering the stack for 0.4 s.
+/// "Clear all" capsule shown after hovering the stack for 0.4 s. On the glass frame, glass
+/// filled like the frame's, with the floating sidebar's faint outline.
 public struct ToastClearAllButton: View {
+  public var glass = false
   public let action: () -> Void
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
   @State private var hovering = false
 
-  public init(action: @escaping () -> Void) { self.action = action }
+  public init(glass: Bool = false, action: @escaping () -> Void) {
+    self.glass = glass
+    self.action = action
+  }
 
   public var body: some View {
     Button(action: action) {
@@ -123,8 +171,15 @@ public struct ToastClearAllButton: View {
         .foregroundStyle(Color.secondary.opacity(hovering ? 0.9 : 0.7))
         .padding(.vertical, 4)
         .padding(.horizontal, 8)
-        .background(Capsule().fill(palette.background))
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
+        .background {
+          if glass {
+            Capsule().fill(palette.background.opacity(palette.frameGlassFillOpacity(dark: colorScheme == .dark)))
+              .liquidGlass(in: Capsule())
+          } else {
+            Capsule().fill(palette.background)
+          }
+        }
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(glass ? 0.05 : 0.3), lineWidth: glass ? 1 : 0.5))
     }
     .buttonStyle(.plain)
     .scaleEffect(hovering ? 1.02 : 1)

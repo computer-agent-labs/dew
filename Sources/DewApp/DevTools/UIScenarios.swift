@@ -119,7 +119,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
+    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
@@ -162,6 +162,21 @@ enum UIScenarios {
         }
       case .toast:
         if let t = ws?.primaryTabs.last { app.actions.removeTab(t) }
+      case .toasts, .toastshover, .toastsdark:
+        // Three toasts stacked (a download, a progress bar, Undo), kept on screen; fanned out as the pointer hovers them.
+        if self == .toastsdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        app.toasts.post(Toast(id: "ui.toast.progress", title: "Downloading…", text: "Archive.zip", icon: "arrow.down.circle.fill",
+                              sticky: true, progress: 0.4))
+        app.toasts.post(Toast(id: "ui.toast.undo", title: "Page closed", sticky: true,
+                              action: Toast.Action(title: "Undo", shortcutHint: ["⌘", "Z"]) {}))
+        app.toasts.post(Toast(id: "ui.toast.done", title: "Download complete!", text: "Shottr-1.9.3b.dmg", icon: "arrow.down.circle.fill",
+                              iconColorRole: .success, sticky: true, action: Toast.Action(title: "Show in Finder") {}))
+        // At rest even with the pointer resting over the stack (hover only reports changes).
+        app.toasts.isHovered = self == .toastshover
+        try? await Task.sleep(for: .milliseconds(self == .toastshover ? 900 : 600))
       case .find:
         if let t = app.focusedTab {
           t.liveState.findQuery = "lorem"
@@ -686,6 +701,12 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .toasts, .toastshover, .toastsdark:
+        app.toasts.clearAll()
+        if self == .toastsdark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .find:
         app.focusedTab?.liveState.isFinding = false
       case .miniwindow:

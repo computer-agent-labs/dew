@@ -10,6 +10,20 @@ extension View {
   }
 }
 
+// MARK: - Liquid Glass
+
+public extension View {
+  /// Regular Liquid Glass behind the view, in `shape` (macOS 26+; the view alone before).
+  @ViewBuilder
+  func liquidGlass(in shape: some Shape) -> some View {
+    if #available(macOS 26, *) {
+      glassEffect(.regular, in: shape)
+    } else {
+      self
+    }
+  }
+}
+
 // MARK: - Corner radius
 
 private struct CornerRadiusModifier: ViewModifier {
