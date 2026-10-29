@@ -217,6 +217,13 @@ public final class SessionStore {
       if written.insert(row.host).inserted { batch.upsertSites.append(row) }
     }
     batch.deleteSiteHosts = drained.removedSites.subtracting(written).sorted()
+    for id in drained.linkRules {
+      if let rule = library.linkRules.first(where: { $0.id == id }) {
+        batch.upsertLinkRules.append(record(for: rule))
+      } else {
+        batch.deleteLinkRuleIds.append(id.uuidString)
+      }
+    }
     batch.settings = drained.settings.intersection(SettingKey.all).sorted().map { settingRecord($0, library) }
     return batch
   }
@@ -228,6 +235,7 @@ public final class SessionStore {
       profiles: library.profiles.map(record(for:)),
       deletedProfiles: library.deletedProfileIDs.map { DeletedProfileRecord(id: $0.uuidString) },
       sites: siteRecords(library.pagePreferences, default: library.defaultPagePreference),
+      linkRules: library.linkRules.map(record(for:)),
       settings: SettingKey.all.map { settingRecord($0, library) })
   }
 
@@ -240,6 +248,7 @@ public final class SessionStore {
   static func settingRecord(_ key: String, _ library: BrowserLibrary) -> SettingRecord {
     let value: String? = switch key {
     case SettingKey.defaultProfileId: DewStorageMigration.encode(library.defaultProfileID.uuidString)
+    case SettingKey.linkPreviewMode: DewStorageMigration.encode(library.linkPreviewMode.rawValue)
     case SettingKey.globalPinnedExtensionIds:
       library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
     default: nil
@@ -261,6 +270,11 @@ public final class SessionStore {
     ProfileRecord(id: profile.id.uuidString, sortKey: profile.isPersonal ? 0 : profile.sortKey, name: profile.name,
                   color: profile.color.rawValue, createdAt: profile.createdAt,
                   sites: profile.sites.isEmpty ? nil : DewStorageMigration.encode(profile.sites))
+  }
+
+  static func record(for rule: LinkRule) -> LinkRuleRecord {
+    LinkRuleRecord(id: rule.id.uuidString, sortKey: rule.sortKey, match: rule.match.rawValue, text: rule.text,
+                   workspaceId: rule.workspaceID.uuidString)
   }
 
   static func record(for folder: PageFolder, in ws: Workspace, at index: Int) -> FolderRecord {
@@ -354,6 +368,7 @@ public final class SessionStore {
     var profiles: [ProfileRecord]
     var deletedProfiles: [DeletedProfileRecord]
     var sites: [SiteRecord]
+    var linkRules: [LinkRuleRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
 
@@ -366,6 +381,7 @@ public final class SessionStore {
                  profiles: try ProfileRecord.order(Column("sortKey")).fetchAll(db),
                  deletedProfiles: try DeletedProfileRecord.fetchAll(db),
                  sites: try SiteRecord.fetchAll(db),
+                 linkRules: try LinkRuleRecord.order(Column("sortKey")).fetchAll(db),
                  settings: try SettingRecord.fetchAll(db),
                  appState: try AppStateRecord.fetchAll(db))
     }
@@ -467,21 +483,26 @@ public final class SessionStore {
       library.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
       let pageIDs = Set((active + archived).flatMap(\.tabs).map(\.id))
       library.restoreApplets(applets(rows.applets, excluding: pageIDs, owners: Set(library.profiles.map(\.id))))
+      library.restoreLinkRules(rows.linkRules.compactMap(linkRule(from:)),
+                               previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
     }
+    // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
+    library.adoptLegacyLinkRules()
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
     return library
   }
 
   /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages, folders,
   /// profile and place, its flag written back as false. Only the "+" a window was left on goes: open, holding nothing
-  /// but unused New Pages (no Dew Agent report, no subpage), no folder, and no site naming it. A window that showed it
-  /// opens as a new window does. Recorded, so the rows are saved that way.
+  /// but unused New Pages (no Dew Agent report, no subpage), no folder, and no rule or site naming it. A window that
+  /// showed it opens as a new window does. Recorded, so the rows are saved that way.
   static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
     let prefs = library.pagePreferences + [library.defaultPagePreference]
     library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
     for ws in legacy {
       ws.touch()
-      let named = prefs.contains { $0.openInWorkspace == .workspace(workspaceId: ws.id.uuidString) }
+      let named = library.linkRules.contains { $0.workspaceID == ws.id }
+        || prefs.contains { $0.openInWorkspace == .workspace(workspaceId: ws.id.uuidString) }
       guard library.workspaces.contains(ws), ws.tabs.allSatisfy(\.isFreshNewPage), ws.folders.isEmpty, !named else { continue }
       library.removeFromWorkspaces(ws)
       library.promotedLegacyQuickWorkspaces -= 1
@@ -512,6 +533,11 @@ public final class SessionStore {
                                  sites: r.sites.map(decode) ?? [])
     profile.sortKey = r.sortKey
     return profile
+  }
+
+  static func linkRule(from r: LinkRuleRecord) -> LinkRule? {
+    guard let id = UUID(uuidString: r.id), let workspace = UUID(uuidString: r.workspaceId) else { return nil }
+    return LinkRule(id: id, match: LinkRule.Match(rawValue: r.match) ?? .contains, text: r.text, workspaceID: workspace, sortKey: r.sortKey)
   }
 
   /// Applets from their rows, by set, in order. A page that is also in a workspace (a crash between the two writes)

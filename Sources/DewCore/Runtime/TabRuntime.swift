@@ -33,6 +33,8 @@ public protocol TabRuntimeHost: AnyObject {
   func linkHovered(_ url: URL?, in tab: BrowserTab?)
   /// A link from another app redirected before its first page loaded (`TabLiveState.openingFromExternalLink`).
   func externalLinkDidRedirect(_ tab: BrowserTab)
+  /// A click on a page in a mini-window took it to `clicked` (`TabLiveState.miniWindowClickedURL`).
+  func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL)
 }
 
 public extension TabRuntimeHost {
@@ -53,6 +55,7 @@ public extension TabRuntimeHost {
   func downloadUpdated(_ item: any DownloadItem) {}
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}
   func externalLinkDidRedirect(_ tab: BrowserTab) {}
+  func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {}
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -909,7 +912,16 @@ public final class TabRuntime {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
         if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab)) }
-        if live.openingFromExternalLink { live.externalLinkRedirected = true }
+        if live.openingFromExternalLink {
+          live.externalLinkRedirected = true
+        } else if let clicked = live.miniWindowClickedURL, live.miniWindowID != nil {
+          live.miniWindowClickedURL = nil
+          // Deferred like a redirect: the page may move to another workspace.
+          Task { @MainActor [weak self, weak tab] in
+            guard let self, let tab, !tab.liveState.pendingDeletion else { return }
+            self.host?.miniWindowPageDidNavigate(tab, clicked: clicked)
+          }
+        }
       }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
@@ -938,6 +950,7 @@ public final class TabRuntime {
         }
       }
       if wasLoading, case .loaded(nil) = live.loadState { live.openingFromExternalLink = false }
+      if !live.loadState.isLoading { live.miniWindowClickedURL = nil }
     }
     if changed.contains(.navigation) {
       live.canGoBack = state.canGoBack
@@ -1308,6 +1321,10 @@ public final class TabRuntime {
     }
     let policy = userAgentPolicy(browser, request)
     if policy == .allow { signInPageNavigated(browser, request) }
+    // Allowed, or cancelled only to load it again with the site's "Load page as" (no user gesture then).
+    if request.userGesture, !request.isRedirect, let source = tab(for: browser), source.liveState.miniWindowID != nil {
+      source.liveState.miniWindowClickedURL = request.url
+    }
     return policy
   }
 

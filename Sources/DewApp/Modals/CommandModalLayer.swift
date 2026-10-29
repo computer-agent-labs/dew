@@ -245,8 +245,17 @@ struct CommandModalContent: View {
     case .help:
       HelpModalView()
 
+    case .report(let request):
+      ReportSheetView(request: request)
+
+    case .reports(let number):
+      ReportsModalView(number: number)
+
     case .workspaceMoveView(let target):
       WorkspaceMoveModalView(target: target)
+
+    case .moveLinkRules(let workspaceID):
+      if let app = env.context as? AppState { MoveLinkRulesModalView(app: app, workspaceID: workspaceID) }
 
     case .extensionLauncher:
       ExtensionLauncherModalView()

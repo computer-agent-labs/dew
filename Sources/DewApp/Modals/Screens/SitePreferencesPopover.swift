@@ -9,7 +9,7 @@ extension CommandSystem {
                               pageProfile: ProfileKind? = nil, pageURL: URL? = nil) -> some View {
     Group {
       if let editor = sitePreferenceEditor(host: host, privateProfile: privateProfile, pageProfile: pageProfile, pageURL: pageURL) {
-        SitePreferencesView(editor: editor, workspaces: env.context.workspaces, showsWebsiteData: true, env: env)
+        SitePreferencesView(editor: editor, showsWebsiteData: true, env: env)
           .tint(isSideTab ? CommandTheme(nil).accentAlt : nil)
           .frame(width: 350)
       }

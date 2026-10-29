@@ -718,6 +718,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Mini-window: "Open in" for links from other apps; every way out returns the page (UIMiniWindowReturnTests.swift)
       addMiniWindowReturnTests(s)
+
+      // MARK: Air Traffic: "always open in" rules for links from other apps (UIAirTrafficTests.swift)
+      addAirTrafficTests(s)
       addMiniWindowPolishTests(s)
 
       // MARK: Mini-window: D / ⌘W mark its page as done (UIMiniWindowShortcutTests.swift)

@@ -10,9 +10,9 @@ import Foundation
 /// id (`.isolated(id:)`). A workspace that had Separate Profiles got a profile with the workspace's own id, so its
 /// Chromium profile, logins and applets stayed the same (`BrowserLibrary.adoptProfiles`).
 ///
-/// A profile's `sites` always open in it (2026-10-24; Firefox's "Always open in this container"): a link to one
-/// from another app, or a page opened for one from the command bar, goes to a workspace on the profile
-/// (`BrowserActions.workspaceForSiteRule`). A site is in one profile at most.
+/// A profile's `sites` were the sites that always opened in it (2026-10-24 to 10-29). They became "always open in" rules
+/// for the profile's workspace (`LinkRule`, `BrowserLibrary.adoptLegacyLinkRules`): the field stays to read sessions
+/// from before, from this Mac or another one.
 public struct BrowserProfile: Identifiable, Hashable, Sendable, Codable {
   /// Personal, the shared profile (a workspace's `profileID` is nil when it's on it).
   public static let personalID = UUID(uuidString: "0F1E5A57-7E25-4D9A-9C1B-5E15E5A1D00D")!
@@ -22,8 +22,7 @@ public struct BrowserProfile: Identifiable, Hashable, Sendable, Codable {
   public var name: String
   public var color: ProfileColor
   public var createdAt: Date
-  /// Sites that always open in this profile (`site(from:)`: "github.com" is github.com and its subdomains), in the order
-  /// they were added.
+  /// Sites that always opened in this profile, before rules (`site(from:)`); empty once adopted.
   public var sites: [String]
   /// Its place in the list (`BrowserLibrary.profiles`; Personal's is the lowest).
   public var sortKey: Double = 0
@@ -78,12 +77,6 @@ public struct BrowserProfile: Identifiable, Hashable, Sendable, Codable {
     if host.hasPrefix("www.") { host.removeFirst(4) }
     guard host == "localhost" || (host.contains(".") && !host.hasPrefix(".") && !host.contains("..")) else { return nil }
     return host
-  }
-
-  /// The site of `sites` a host is (or is a subdomain of): the most specific one.
-  public func site(matching host: String?) -> String? {
-    guard let host = host.flatMap(SiteMatching.normalizedHost) else { return nil }
-    return sites.filter { host == $0 || host.hasSuffix("." + $0) }.max { $0.count < $1.count }
   }
 
   /// A name no profile in `names` has: `base`, else "base 2", "base 3"…

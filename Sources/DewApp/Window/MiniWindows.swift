@@ -16,9 +16,14 @@ final class MiniWindowRegistry {
   /// The first link from another app shows `MiniWindowExternalTip` (once).
   static let externalTipShownKey = "miniWindowExternalTipShown"
 
-  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false) {
+  /// - Parameters:
+  ///   - frame: where the window goes (the mini-window a new link replaces, `AppEffects.openLinkFromOtherApp`); nil:
+  ///     centred, cascaded by `index`.
+  ///   - alreadyOpen: a link from another app showing the page it found open (2026-10-29): "Open a copy" shows.
+  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, frame: NSRect? = nil, alreadyOpen: Bool = false) {
     guard !app.requiresSignIn else { return }
     if let existing = controllers[tab.id] {
+      existing.state.alreadyOpen = alreadyOpen
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
@@ -32,6 +37,8 @@ final class MiniWindowRegistry {
       tab.liveState.miniWindowID = nil
       app.refreshDisplayedTabs(immediately: true)
     }
+    controller.state.alreadyOpen = alreadyOpen
+    if let frame { controller.window?.setFrame(frame, display: false) }
     controllers[tab.id] = controller
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
     // popped out again).
@@ -57,6 +64,11 @@ final class MiniWindowRegistry {
   }
 
   func isOpen(_ tab: BrowserTab) -> Bool { controllers[tab.id] != nil }
+
+  /// The pages of the open mini-windows of links from other apps ("Keep in <workspace>").
+  var externalTabs: [BrowserTab] { controllers.values.filter(\.state.external).compactMap(\.tab) }
+
+  func isExternal(_ tab: BrowserTab) -> Bool { controllers[tab.id]?.state.external ?? false }
 
 
   /// Tab shown by `window` when it is a pop-out mini-window.
@@ -129,6 +141,9 @@ final class MiniWindowState {
   var looksKey: Bool { isKey || showWorkspaceList }
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
+  /// A link from another app whose page was already open in its workspace shows that page: "Open a copy" offers a new
+  /// one (2026-10-29).
+  var alreadyOpen = false
 
   init(external: Bool) { self.external = external }
 }

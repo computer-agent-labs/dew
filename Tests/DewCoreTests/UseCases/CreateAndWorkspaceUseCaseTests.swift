@@ -332,62 +332,6 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
 }
 
 @MainActor
-final class OpenInWorkspaceUseCaseTests: XCTestCase {
-  private var library: BrowserLibrary!
-  override func setUp() async throws { library = Fixture.library() }
-
-  @discardableResult private func workspace(_ title: String) -> Workspace { Fixture.workspace(title, in: library) }
-  private func tab(_ url: String, in ws: Workspace) -> BrowserTab { Fixture.tab(url, in: ws) }
-
-  private func pagePreference(host: String, openIn: PagePreference.OpenInWorkspace, popOut: PagePreference.PopOutSetting? = nil) {
-    let pref = PagePreference(host: host)
-    pref.openInWorkspace = openIn
-    if let popOut { pref.popOutSetting = popOut }
-    library.addPagePreference(pref)
-  }
-
-  func testNoMatchingPreference_defaultsToSharedWithMe() {
-    let home = workspace("Home")
-    let shared = Fixture.sharedWithMe(in: library)
-    let plan = OpenInWorkspaceUseCase.plan(for: tab("https://example.com", in: home), in: library)
-    XCTAssertEqual(plan.targetWorkspace, shared)
-    XCTAssertFalse(plan.closePopOut)
-  }
-
-  func testPreferenceNamesASpecificWorkspace_targetsIt() {
-    let home = workspace("Home"); let work = workspace("Work")
-    Fixture.sharedWithMe(in: library)
-    let t = tab("https://work.com/dashboard", in: home)
-    pagePreference(host: "work.com", openIn: .workspace(workspaceId: work.id.uuidString))
-    XCTAssertEqual(OpenInWorkspaceUseCase.plan(for: t, in: library).targetWorkspace, work)
-  }
-
-  func testPreferenceMatchesIgnoringWwwPrefix() {
-    let home = workspace("Home"); let work = workspace("Work")
-    let t = tab("https://www.work.com/x", in: home)
-    pagePreference(host: "work.com", openIn: .workspace(workspaceId: work.id.uuidString))
-    XCTAssertEqual(OpenInWorkspaceUseCase.plan(for: t, in: library).targetWorkspace, work)
-  }
-
-  func testPopOutOff_requestsClosingThePopOut() {
-    let home = workspace("Home"); let work = workspace("Work")
-    let t = tab("https://work.com", in: home)
-    pagePreference(host: "work.com", openIn: .workspace(workspaceId: work.id.uuidString), popOut: .off)
-    let plan = OpenInWorkspaceUseCase.plan(for: t, in: library)
-    XCTAssertTrue(plan.closePopOut)
-    XCTAssertEqual(plan.targetWorkspace, work)
-  }
-
-  func testUnknownWorkspaceIdInPreference_fallsBackToSharedWithMe() {
-    let home = workspace("Home")
-    let shared = Fixture.sharedWithMe(in: library)
-    let t = tab("https://work.com", in: home)
-    pagePreference(host: "work.com", openIn: .workspace(workspaceId: UUID().uuidString))
-    XCTAssertEqual(OpenInWorkspaceUseCase.plan(for: t, in: library).targetWorkspace, shared)
-  }
-}
-
-@MainActor
 final class TabModelTests: XCTestCase {
   private var library: BrowserLibrary!
   private var workspace: Workspace!

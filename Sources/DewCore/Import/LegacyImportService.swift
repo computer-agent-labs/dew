@@ -109,6 +109,9 @@ public struct LegacyImportService {
       library.addPagePreference(p)
       summary.pagePreferences += 1
     }
+    // SigmaOS's "Add to workspace" rows become "always open in" rules, and its "Preview links" switch the preview mode.
+    library.adoptLegacyLinkRules()
+    if library.defaultPagePreference.popOutSetting == .off, library.linkPreviewMode == .always { library.linkPreviewMode = .never }
 
     let history = snapshot.history
     let tags = snapshot.tags

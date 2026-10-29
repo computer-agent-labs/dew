@@ -45,6 +45,18 @@ public final class BrowserLibrary {
     didSet { if oldValue != defaultProfileID { changeLog.touchSetting(SettingKey.defaultProfileId) } }
   }
 
+  /// The "always open in" rules (`LinkRule`), in the order they were made (`sortKey`).
+  public private(set) var linkRules: [LinkRule] = []
+  /// Whether links from other apps preview in the mini-window first. The default row's `popOutSetting` follows it (off
+  /// for `.never`), so the saved and synced site settings agree with it.
+  public var linkPreviewMode: LinkPreviewMode = .always {
+    didSet {
+      guard oldValue != linkPreviewMode else { return }
+      defaultPagePreference.popOutSetting = linkPreviewMode == .never ? .off : .on
+      changeLog.touchSetting(SettingKey.linkPreviewMode)
+    }
+  }
+
   /// Applets (request, 2026-09-30): up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace
   /// (`BrowserTab.appletLibrary`).
@@ -175,6 +187,14 @@ public final class BrowserLibrary {
     changeLog.touchProfile(id)
   }
 
+  /// Another Mac's place for a rule (live sync).
+  func setLinkRuleOrder(_ id: UUID, sortKey: Double) {
+    guard let i = linkRules.firstIndex(where: { $0.id == id }), linkRules[i].sortKey != sortKey else { return }
+    linkRules[i].sortKey = sortKey
+    linkRules.sort { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) }
+    changeLog.touchLinkRule(id)
+  }
+
   /// Another Mac's place for an applet in its set (live sync).
   func setAppletOrder(_ tab: BrowserTab, sortKey: Double) {
     guard let scope = tab.appletScope, var set = appletSets[scope], tab.sortKey != sortKey else { return }
@@ -283,18 +303,17 @@ public final class BrowserLibrary {
     return (workspaces + archivedWorkspaces.filter { !workspaces.contains($0) }).filter { $0.profileID == target }
   }
 
-  /// The profile whose sites a host is on (the most specific site wins), nil when no profile has it.
-  public func profile(forHost host: String?) -> BrowserProfile? {
-    profiles.compactMap { p in p.site(matching: host).map { (p, $0.count) } }.max { $0.1 < $1.1 }?.0
-  }
-
   /// Where a page for a profile opens: the current workspace when it's on the profile, else the one on it used last
   /// (open, not incognito, not Dew's own); nil when it has none.
   public func workspaceToOpen(on profile: BrowserProfile) -> Workspace? {
+    Self.workspaceToOpen(on: profile, among: workspaces, current: currentWorkspace)
+  }
+
+  static func workspaceToOpen(on profile: BrowserProfile, among workspaces: [Workspace], current: Workspace?) -> Workspace? {
     let candidates = workspaces.filter {
       !$0.isPrivate && !$0.isSpecial && $0.persistentProfile == profile.engineProfile
     }
-    if let current = currentWorkspace, candidates.contains(current) { return current }
+    if let current, candidates.contains(current) { return current }
     return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
   }
 
@@ -366,6 +385,188 @@ public final class BrowserLibrary {
     changeLog.withoutRecording {
       defaultProfileID = defaultID.flatMap { id in profiles.contains { $0.id == id } ? id : nil } ?? fallback
     }
+  }
+
+  // MARK: Link rules (Air Traffic)
+
+  /// The rule a link from another app follows, with its workspace: the best match (`LinkRule.best`) among the rules whose
+  /// workspace is open. An archived workspace's rules are paused (2026-10-29): its links act as if they had none.
+  public func linkRule(for url: URL?) -> (rule: LinkRule, workspace: Workspace)? {
+    guard let url, let rule = LinkRule.best(for: url, in: linkRules, isActive: isLinkRuleActive),
+          let ws = workspaces.first(where: { $0.id == rule.workspaceID }) else { return nil }
+    return (rule, ws)
+  }
+
+  /// A rule counts while its workspace is open (not archived, not gone).
+  public func isLinkRuleActive(_ rule: LinkRule) -> Bool {
+    workspaces.contains { $0.id == rule.workspaceID }
+  }
+
+  /// Its workspace is archived: the rule waits until the workspace comes back.
+  public func isLinkRulePaused(_ rule: LinkRule) -> Bool {
+    archivedWorkspaces.contains { $0.id == rule.workspaceID }
+  }
+
+  /// Adds a rule, or puts it in the place of the one with the same match and text (a site has one rule; a new one
+  /// replaces a paused one too, 2026-10-29). Returns the rule as saved.
+  @discardableResult
+  public func saveLinkRule(_ rule: LinkRule) -> LinkRule {
+    guard !rule.isEmpty else { return rule }
+    guard let i = linkRules.firstIndex(where: { $0.key == rule.key }) else {
+      var rule = rule
+      rule.sortKey = SortKey.between(linkRules.last?.sortKey, nil) ?? 0
+      linkRules.append(rule)
+      changeLog.touchLinkRule(rule.id)
+      return rule
+    }
+    var replacing = rule
+    replacing.id = linkRules[i].id
+    replacing.sortKey = linkRules[i].sortKey
+    if linkRules[i] != replacing {
+      linkRules[i] = replacing
+      changeLog.touchLinkRule(replacing.id)
+    }
+    return replacing
+  }
+
+  /// Saves an edited rule in its place. Another rule with the same match and text goes: the edited one replaces it.
+  public func updateLinkRule(_ rule: LinkRule) {
+    var rule = rule
+    guard let i = linkRules.firstIndex(where: { $0.id == rule.id }) else { return }
+    rule.sortKey = linkRules[i].sortKey
+    guard linkRules[i] != rule else { return }
+    linkRules[i] = rule
+    changeLog.touchLinkRule(rule.id)
+    if !rule.isEmpty {
+      for other in linkRules where other.id != rule.id && other.key == rule.key { changeLog.touchLinkRule(other.id) }
+      linkRules.removeAll { $0.id != rule.id && $0.key == rule.key }
+    }
+  }
+
+  public func removeLinkRule(id: UUID) {
+    guard let i = linkRules.firstIndex(where: { $0.id == id }) else { return }
+    linkRules.remove(at: i)
+    changeLog.touchLinkRule(id)
+  }
+
+  /// Takes out a workspace's rules (it's being deleted: 2026-10-29, nothing is kept) and returns them with their
+  /// places, for an undo (`insertLinkRules`).
+  @discardableResult
+  public func removeLinkRules(forWorkspace id: UUID) -> [(index: Int, rule: LinkRule)] {
+    let removed = linkRules.enumerated().filter { $0.element.workspaceID == id }.map { (index: $0.offset, rule: $0.element) }
+    guard !removed.isEmpty else { return [] }
+    linkRules.removeAll { $0.workspaceID == id }
+    for (_, rule) in removed { changeLog.touchLinkRule(rule.id) }
+    return removed
+  }
+
+  /// Puts back rules taken out by `removeLinkRules(forWorkspace:)` (undo), at their places, except one whose text has a
+  /// rule again meanwhile.
+  public func insertLinkRules(_ removed: [(index: Int, rule: LinkRule)]) {
+    for (index, rule) in removed.sorted(by: { $0.index < $1.index }) where !linkRules.contains(where: { $0.key == rule.key }) {
+      let i = min(index, linkRules.count)
+      linkRules.insert(rule, at: i)
+      placeLinkRule(at: i)
+      changeLog.touchLinkRule(rule.id)
+    }
+  }
+
+  /// Points rules at another workspace (the group move). Returns each moved rule's workspace before, for an undo
+  /// (`restoreLinkRuleWorkspaces`).
+  @discardableResult
+  public func moveLinkRules(ids: Set<UUID>, to workspaceID: UUID) -> [UUID: UUID] {
+    var before: [UUID: UUID] = [:]
+    for i in linkRules.indices where ids.contains(linkRules[i].id) && linkRules[i].workspaceID != workspaceID {
+      before[linkRules[i].id] = linkRules[i].workspaceID
+      linkRules[i].workspaceID = workspaceID
+      changeLog.touchLinkRule(linkRules[i].id)
+    }
+    return before
+  }
+
+  public func restoreLinkRuleWorkspaces(_ before: [UUID: UUID]) {
+    for i in linkRules.indices {
+      guard let old = before[linkRules[i].id] else { continue }
+      linkRules[i].workspaceID = old
+      changeLog.touchLinkRule(linkRules[i].id)
+    }
+  }
+
+  /// The rule at `index` gets a place between its neighbours (all of them new places when there's no room between them).
+  private func placeLinkRule(at index: Int) {
+    let lower = index > 0 ? linkRules[index - 1].sortKey : nil
+    let upper = index + 1 < linkRules.count ? linkRules[index + 1].sortKey : nil
+    if let key = SortKey.between(lower, upper) {
+      linkRules[index].sortKey = key
+    } else {
+      for (i, key) in zip(linkRules.indices, SortKey.spaced(count: linkRules.count)) {
+        linkRules[i].sortKey = key
+        changeLog.touchLinkRule(linkRules[i].id)
+      }
+    }
+  }
+
+  /// Restores the rules and the preview mode without recording changes (session restore).
+  public func restoreLinkRules(_ rules: [LinkRule], previewMode: LinkPreviewMode? = nil) {
+    var seen = Set<String>()
+    linkRules = rules.filter { !$0.isEmpty && seen.insert($0.key).inserted }
+    changeLog.withoutRecording {
+      linkPreviewMode = previewMode ?? (defaultPagePreference.popOutSetting == .off ? .never : .always)
+    }
+  }
+
+  /// The two older kinds of "always open in" become rules in the one list: a site's "Add to
+  /// workspace" (its row's `openInWorkspace`) and a profile's sites (`BrowserProfile.sites`, then the profile's
+  /// workspace used last) each become "contains <site>"; a site in both keeps its row's workspace, which won before.
+  /// Their old settings are cleared (a profile with no workspace keeps its sites until it has one), and rules whose
+  /// workspace is gone are dropped. Recorded, so it's written with the next flush; records nothing when there's nothing
+  /// to move (`adoptingLegacyLinkRules`).
+  public func adoptLegacyLinkRules() {
+    var adoptedProfiles = profiles
+    guard let adopted = Self.adoptingLegacyLinkRules(linkRules, rows: pagePreferences, profiles: &adoptedProfiles, open: workspaces,
+                                                     archived: archivedWorkspaces, current: currentWorkspace) else { return }
+    linkRules = adopted
+    profiles = adoptedProfiles
+    changeLog.touchLibrary()
+  }
+
+  /// `adoptLegacyLinkRules` on a graph being built (a cloud session's, `SyncSessionReplacer`): clears the rows' "Add to
+  /// workspace" and the profiles' sites, and returns `rules` with theirs added; nil when nothing changed.
+  public static func adoptingLegacyLinkRules(_ rules: [LinkRule], rows: [PagePreference], profiles: inout [BrowserProfile],
+                                             open: [Workspace], archived: [Workspace], current: Workspace?) -> [LinkRule]? {
+    var adopted: [LinkRule] = []
+    var changed = false
+    let known = Set((open + archived).map(\.id)).union([Workspace.sharedWithMeWorkspaceId])
+    for row in rows {
+      guard let openIn = row.openInWorkspace else { continue }
+      row.openInWorkspace = nil
+      changed = true
+      guard let site = PagePreference.normalizedHost(row.host)?.lowercased(), !site.isEmpty else { continue }
+      let id: UUID? = switch openIn {
+      case .sharedWithMe: Workspace.sharedWithMeWorkspaceId
+      case .workspace(let workspaceId): UUID(uuidString: workspaceId)
+      }
+      if let id, known.contains(id) { adopted.append(LinkRule(text: site, workspaceID: id)) }
+    }
+    for i in profiles.indices where !profiles[i].sites.isEmpty {
+      let profile = profiles[i]
+      let onProfile = (open + archived.filter { !open.contains($0) }).filter {
+        !$0.isPrivate && !$0.isSpecial && $0.persistentProfile == profile.engineProfile
+      }
+      // A profile without a workspace keeps its sites until one is put on it (`BrowserActions.setProfile`).
+      guard let ws = workspaceToOpen(on: profile, among: open, current: current) ?? onProfile.first else { continue }
+      profiles[i].sites = []
+      changed = true
+      adopted += profile.sites.map { LinkRule(text: $0, workspaceID: ws.id) }
+    }
+    var result = rules
+    for var rule in adopted where !result.contains(where: { $0.key == rule.key }) {
+      rule.sortKey = SortKey.between(result.last?.sortKey, nil) ?? 0
+      result.append(rule)
+    }
+    let before = result.count
+    result.removeAll { !known.contains($0.workspaceID) }
+    return changed || result.count != before ? result : nil
   }
 
   public func addPagePreference(_ preference: PagePreference) {

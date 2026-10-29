@@ -100,6 +100,17 @@ public struct DeletedProfileRecord: Codable, Sendable, Equatable, FetchableRecor
   public var id: String
 }
 
+/// An "always open in" rule (`LinkRule`), in the list's order (`sortKey`).
+public struct LinkRuleRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "linkRule"
+  public var id: String
+  public var sortKey: Double
+  /// `LinkRule.Match`'s raw value.
+  public var match: String
+  public var text: String
+  public var workspaceId: String
+}
+
 /// A setting the library keeps (`SettingKey`): its value as JSON.
 public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "setting"
@@ -110,8 +121,9 @@ public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, Pers
 /// The settings the library keeps in `setting` (the Mac's own state is in `appState`).
 public enum SettingKey {
   public static let defaultProfileId = "defaultProfileId"
+  public static let linkPreviewMode = "linkPreviewMode"
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
-  public static let all = [defaultProfileId, globalPinnedExtensionIds]
+  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds]
 }
 
 public struct AppStateRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
@@ -232,6 +244,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deletedProfiles: [DeletedProfileRecord] = []
   public var upsertSites: [SiteRecord] = []
   public var deleteSiteHosts: [String] = []
+  public var upsertLinkRules: [LinkRuleRecord] = []
+  public var deleteLinkRuleIds: [String] = []
   public var settings: [SettingRecord] = []
   public var appState: [AppStateRecord] = []
   /// When non-nil, replaces every row the library holds besides the workspaces' (`ModelChangeLog.touchLibrary`).
@@ -244,6 +258,7 @@ public struct ChangeBatch: Sendable, Equatable {
     public var profiles: [ProfileRecord]
     public var deletedProfiles: [DeletedProfileRecord]
     public var sites: [SiteRecord]
+    public var linkRules: [LinkRuleRecord]
     public var settings: [SettingRecord]
 
     public func replace(_ db: Database) throws {
@@ -251,11 +266,13 @@ public struct ChangeBatch: Sendable, Equatable {
       _ = try ProfileRecord.deleteAll(db)
       _ = try DeletedProfileRecord.deleteAll(db)
       _ = try SiteRecord.deleteAll(db)
+      _ = try LinkRuleRecord.deleteAll(db)
       _ = try SettingRecord.deleteAll(db)
       for row in applets { try row.insert(db) }
       for row in profiles { try row.insert(db) }
       for row in deletedProfiles { try row.insert(db) }
       for row in sites { try row.insert(db) }
+      for row in linkRules { try row.insert(db) }
       for row in settings { try row.insert(db) }
     }
   }
@@ -273,6 +290,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteAppletIds { _ = try AppletRecord.deleteOne(db, key: id) }
     for id in deleteProfileIds { _ = try ProfileRecord.deleteOne(db, key: id) }
     for host in deleteSiteHosts { _ = try SiteRecord.deleteOne(db, key: host) }
+    for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
     for folder in upsertFolders { try folder.upsert(db) }
@@ -281,6 +299,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for profile in upsertProfiles { try profile.upsert(db) }
     for profile in deletedProfiles { try profile.upsert(db) }
     for site in upsertSites { try site.upsert(db) }
+    for rule in upsertLinkRules { try rule.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }
     try libraryRows?.replace(db)

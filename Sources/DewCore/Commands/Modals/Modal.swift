@@ -242,11 +242,19 @@ public enum Modal: Equatable {
   case askForName
   case quitting
   case archivedWorkspaces
+  /// Where a saved page goes: Unsorted, a shelf or a folder, a new shelf, or off Shelves.
+  case shelfPicker(ShelfPickerRequest)
   case deleteWorkspace(DeleteWorkspaceSelection)
   /// Sign in to Dew (email link, Apple or Google).
   case signIn
   /// "Add an applet": the user's most-visited sites and the built-in web apps (`AppletPicker`).
   case appletPicker
+  /// The group move: the "always open in" rules of the other workspaces on this one's profile, to tick and move here
+  /// (`BrowserActions.linkRuleGroups(movableTo:)`).
+  case moveLinkRules(workspaceID: UUID)
+  /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
+  /// and apply (`TidyTabs.proposals(for:)`).
+  case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
   /// Help › Your reports: the list, or one report and its thread.
@@ -264,6 +272,10 @@ public enum Modal: Equatable {
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
     case let (.workspaceInvite(a), .workspaceInvite(b)): return a == b
+    case let (.moveLinkRules(a), .moveLinkRules(b)): return a == b
+    case let (.report(a), .report(b)): return a == b
+    case let (.shelfPicker(a), .shelfPicker(b)): return a == b
+    case let (.reports(a), .reports(b)): return a == b
     case let (.modalAlert(a, al), .modalAlert(b, bl)): return a == b && al == bl
     case let (.downloadingUpdateModal(a), .downloadingUpdateModal(b)): return a == b
     case let (.syncBrowserView(a), .syncBrowserView(b)): return a == b
@@ -286,8 +298,6 @@ public enum Modal: Equatable {
     case let (.accountPreferences(a), .accountPreferences(b)): return a == b
     case let (.editLockedUrl(a), .editLockedUrl(b)): return a == b
     case let (.deleteWorkspace(a), .deleteWorkspace(b)): return a == b
-    case let (.report(a), .report(b)): return a == b
-    case let (.reports(a), .reports(b)): return a == b
     default: return false
     }
   }
@@ -299,6 +309,8 @@ public enum Modal: Equatable {
     case .lazySearch: return "Lazy search"
     case .workspaceMoveView: return "Workspace move"
     case .workspaceInvite: return "Workspace invite"
+    case .moveLinkRules: return "Move link rules"
+    case .organizeQuick: return "Organize Quick"
     case .modalAlert: return "Modal alert"
     case .downloadingUpdateModal: return "Downloading update"
     case .changePreferredColorScheme: return "Change preferred color scheme"
@@ -335,6 +347,7 @@ public enum Modal: Equatable {
     case .askForName: return "Ask for name"
     case .quitting: return "Quitting"
     case .archivedWorkspaces: return "Archived workspaces"
+    case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"
     case .appletPicker: return "Add an applet"

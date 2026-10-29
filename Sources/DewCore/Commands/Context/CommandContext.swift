@@ -202,6 +202,15 @@ public protocol CommandContext: AnyObject {
   var appsOpenedWithoutAsking: [String] { get set }
   /// The system's default web browser (Preferences › External links).
   var defaultBrowserStatus: DefaultBrowserStatus { get }
+  /// Preferences › External links: the "always open in" rules (`LinkRule`), in order, and how links from other apps
+  /// preview (`LinkPreviewMode`). Defaults: none, and always.
+  var linkRules: [LinkRule] { get }
+  var linkPreviewMode: LinkPreviewMode { get set }
+  /// Adds a rule, or puts it in the place of the one with the same match and text.
+  func saveLinkRule(_ rule: LinkRule)
+  /// Saves an edited rule in its place.
+  func updateLinkRule(_ rule: LinkRule)
+  func removeLinkRule(id: UUID)
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -296,6 +305,17 @@ public enum BackendAction: String, Sendable {
 
 public extension CommandContext {
   var shelfLibrary: BrowserLibrary? { nil }
+  var linkRules: [LinkRule] { [] }
+  var linkPreviewMode: LinkPreviewMode {
+    get { .always }
+    set {}
+  }
+  func saveLinkRule(_ rule: LinkRule) {}
+  func updateLinkRule(_ rule: LinkRule) {}
+  func removeLinkRule(id: UUID) {}
+}
+
+public extension CommandContext {
   /// New Folder: one holding the selected pages (a divider when they're all in one folder), else an empty one at the end
   /// of Main; its name ready to type.
   func newFolder() {}

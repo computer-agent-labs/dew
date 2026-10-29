@@ -64,6 +64,9 @@ public protocol ActionEffects: AnyObject {
   func workspaceProfileDidChange(_ workspace: Workspace)
   /// A deleted profile's cookies and site data go (`BrowserEngine.deleteProfileData`), once its pages have left it.
   func deleteProfileData(_ profile: ProfileKind)
+  /// A workspace was put on a profile whose other workspaces have "always open in" rules: offer to move them to it
+  /// (`BrowserActions.linkRuleGroups(movableTo:)`).
+  func offerLinkRuleMove(to workspace: Workspace)
   /// Open or close the split-screen side panel (and show the side web view when opening).
   func setSplitScreen(open: Bool)
   /// Show the side panel's home (no side page).
@@ -86,6 +89,7 @@ public extension ActionEffects {
   func unload(_ tab: BrowserTab) {}
   func workspaceProfileDidChange(_ workspace: Workspace) {}
   func deleteProfileData(_ profile: ProfileKind) {}
+  func offerLinkRuleMove(to workspace: Workspace) {}
   func setSplitScreen(open: Bool) {}
   func showSideHome() {}
   func didActivate(_ tab: BrowserTab) {}
@@ -113,6 +117,7 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var activated: [BrowserTab] = []
   public private(set) var miniWindowRequests: [[BrowserTab]] = []
   public private(set) var newPageCommandBarRequests: [Bool] = []
+  public private(set) var linkRuleMoveOffers: [Workspace] = []
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
   public func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
@@ -126,6 +131,7 @@ public final class RecordingEffects: ActionEffects {
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
   public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }
   public func openCommandBarForNewPage(inSide: Bool) { newPageCommandBarRequests.append(inSide) }
+  public func offerLinkRuleMove(to workspace: Workspace) { linkRuleMoveOffers.append(workspace) }
   /// Runs the most recent undo (and chained ones), like ⌘Z.
   public func performUndo() {
     while let last = undoStack.popLast() {

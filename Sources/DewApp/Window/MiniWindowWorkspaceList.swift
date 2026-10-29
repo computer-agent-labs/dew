@@ -397,8 +397,8 @@ private struct OpenInWorkspaceListRoot: View {
 }
 
 /// Old `OpenInSelectorButton` popover: the page's workspace first ("– default"), then every other one; hovering a row
-/// shows "Go" ("Save and Go" with "Remember for <host>" on, which makes it the site's workspace for links from other
-/// apps). Typing filters it; ↩ goes to the first row left (2026-10-28). Laid out at fixed heights
+/// shows "Go" ("Save and Go" with "Remember for <site>" on, which saves a rule "contains <site>": that workspace for the
+/// site's links from other apps). Typing filters it; ↩ goes to the first row left (2026-10-28). Laid out at fixed heights
 /// (`WorkspaceListMetrics`), the rows lazily.
 struct OpenInWorkspaceList: View {
   let tab: BrowserTab
@@ -460,7 +460,8 @@ struct OpenInWorkspaceList: View {
         .frame(height: M.dividerHeight)
       HStack(spacing: 5) {
         Spacer(minLength: 0)
-        (Text("Remember for ").font(.caption) + Text(tab.url?.host() ?? "this website").font(.caption.weight(.medium)))
+        // What a rule saved here matches: the site the page is on, without "www." (`LinkRule.siteText(for:)`).
+        (Text("Remember for ").font(.caption) + Text(LinkRule.siteText(for: tab.url) ?? "this website").font(.caption.weight(.medium)))
           .foregroundStyle(Color.secondary.opacity(0.7))
           .lineLimit(1)
         Toggle("", isOn: $session.remember)

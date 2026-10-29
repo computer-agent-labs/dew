@@ -881,6 +881,8 @@ public final class BrowserActions {
                                                     ownProfile: ownProfile, profileID: profileID, isPrivate: isPrivate,
                                                     closesWhenEmpty: closesWhenEmpty))
     if !tabs.isEmpty { everNavigated.insert(ws.id) }
+    // On a profile whose sites from before rules waited for a workspace: they're its rules now.
+    library.adoptLegacyLinkRules()
     if goTo { goToWorkspace(ws) }
     if editTitle { ws.liveState.editingAttribute = .title }
     return ws
@@ -998,6 +1000,9 @@ public final class BrowserActions {
     if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
     fx.workspaceProfileDidChange(ws)
     unloadUnshownApplets()
+    // A profile's sites from before rules waited for a workspace: they're its rules now (as when one is made on it).
+    library.adoptLegacyLinkRules()
+    offerLinkRuleMoveIfAny(to: ws)
   }
 
   public func moveWorkspace(_ ws: Workspace, to index: Int) {
@@ -1056,6 +1061,8 @@ public final class BrowserActions {
     let wasArchived = ws.archivedTimestamp != nil
     for tab in ws.tabs { fx.unload(tab) }
     WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
+    // Its "always open in" rules go with it (nothing is kept); Undo brings them back.
+    let rules = library.removeLinkRules(forWorkspace: ws.id)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
@@ -1069,6 +1076,7 @@ public final class BrowserActions {
     fx.registerUndo(title: "Workspace deleted", stack: false, undo: { [weak self] in
       guard let self else { return }
       if wasArchived { self.library.addToArchivedWorkspaces(ws) } else { self.restoreDeletedWorkspace(ws, at: originalIndex) }
+      self.library.insertLinkRules(rules)
       self.goToWorkspace(ws)
     }, cleanup: nil)
     if userInitiated {

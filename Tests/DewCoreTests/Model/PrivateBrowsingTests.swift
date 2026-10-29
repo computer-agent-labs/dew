@@ -175,7 +175,10 @@ final class PrivateBrowsingTests: XCTestCase {
     let restored = try SessionStore.loadLibrary(from: db)
     let page = try XCTUnwrap(restored.tab(withID: secret.id))
     XCTAssertTrue(page.isPrivatePage)
-    // Not movable into a normal workspace.
+    // Not synced, not movable into a normal workspace.
+    let records = LiveSyncRecords.all(LiveSyncSources(library: restored))
+    XCTAssertFalse(records.values.contains { $0["url"]?.string == "https://secret.example/" })
+    XCTAssertNil(records[LiveRecordKey(LiveSyncRecords.workspace, incognito.id.uuidString)])
     let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
                                          effects: RecordingEffects())
     XCTAssertFalse(restoredActions.canMove(page, to: try XCTUnwrap(restored.workspace(withID: normal.id))))
@@ -432,6 +435,11 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(try row("faviconURL", of: secret, in: db), .null, "only what reopens its pages")
     XCTAssertEqual(archived.archivedTimestamp, SessionStore.undated, "not when it was archived (no times kept)")
 
+    // Never synced, archived or not.
+    let records = LiveSyncRecords.all(LiveSyncSources(library: restored))
+    XCTAssertNil(records[LiveRecordKey(LiveSyncRecords.workspace, incognito.id.uuidString)])
+    XCTAssertFalse(records.values.contains { $0["url"]?.string == "https://secret.example/" })
+
     // Unarchived: incognito again.
     let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
                                          effects: RecordingEffects())
@@ -456,6 +464,16 @@ final class PrivateBrowsingTests: XCTestCase {
     let browser = try XCTUnwrap(runtime.ensureBrowser(for: page) as? MockBrowserHandle)
     XCTAssertTrue(browser.profile.isIncognito)
     return browser
+  }
+
+  // MARK: Sync
+
+  func testSyncedRecordsLeavePrivateWorkspacesOut() {
+    Fixture.tab("https://page.example", in: normal)
+    Fixture.tab("https://secret.example", in: incognito)
+    let records = LiveSyncRecords.all(LiveSyncSources(library: library))
+    XCTAssertEqual(records.keys.filter { $0.collection == LiveSyncRecords.workspace }.map(\.id), [normal.id.uuidString])
+    XCTAssertEqual(records.filter { $0.key.collection == LiveSyncRecords.page }.compactMap { $0.value["url"]?.string }, ["https://page.example"])
   }
 
   // MARK: Lazy Search's icons in private browsing

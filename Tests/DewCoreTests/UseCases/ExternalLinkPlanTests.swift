@@ -1,53 +1,308 @@
 import XCTest
 @testable import DewCore
 
-/// Preferences › External links + Websites › External links: where a link opened from another app goes.
+/// Air Traffic (2026-10-28/29): where a link opened from another app goes — the rule it follows (Preferences ›
+/// External links), else the preferred workspace — and whether it previews in the mini-window first.
 @MainActor
 final class ExternalLinkPlanTests: XCTestCase {
   private var library: BrowserLibrary!
   private var shared: Workspace!
   private var work: Workspace!
+  private var home: Workspace!
 
   override func setUp() async throws {
     library = Fixture.library()
-    shared = Fixture.sharedWithMe(in: library)
+    home = Fixture.workspace("Home", in: library)
     work = Fixture.workspace("Work", in: library)
+    shared = Fixture.sharedWithMe(in: library)
   }
 
   private func plan(_ url: String) -> OpenInWorkspaceUseCase.Plan {
     OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: url), in: library)
   }
 
-  func testDefaultsMiniWindowInSharedWithMe() {
+  @discardableResult
+  private func rule(_ text: String, _ match: LinkRule.Match = .contains, to ws: Workspace) -> LinkRule {
+    library.saveLinkRule(LinkRule(match: match, text: text, workspaceID: ws.id))
+  }
+
+  func testNoRuleDefaultsToTheMiniWindowInSharedWithMe() {
     let p = plan("https://example.com/a")
     XCTAssertFalse(p.closePopOut)
     XCTAssertTrue(p.targetWorkspace === shared)
+    XCTAssertNil(p.rule)
   }
 
-  func testDefaultRowFromTheExternalLinksTab() {
-    library.defaultPagePreference.popOutSetting = .off
+  func testPreferredWorkspaceAndPreviewModeFromTheExternalLinksTab() {
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: work.id.uuidString)
+    library.linkPreviewMode = .never
+    XCTAssertEqual(library.defaultPagePreference.popOutSetting, .off, "the switch follows")
     let p = plan("https://example.com")
-    XCTAssertTrue(p.closePopOut, "Preview links in mini-window off: main window")
+    XCTAssertTrue(p.closePopOut, "never: main window")
     XCTAssertTrue(p.targetWorkspace === work)
-  }
-
-  func testSiteRowWinsAndFallsBackPerSetting() {
-    library.defaultPagePreference.popOutSetting = .off
-    let site = PagePreference(host: "github.com")
-    site.zoomFactor = 1.25   // a row for another reason: pop-out / workspace inherit
-    library.addPagePreference(site)
-    let inherited = plan("https://www.github.com/x")
-    XCTAssertTrue(inherited.closePopOut, "the site row inherits the default's pop-out setting (the redirect rule didn't)")
-    site.popOutSetting = .on
-    site.openInWorkspace = .workspace(workspaceId: work.id.uuidString)
-    let own = plan("https://github.com")
-    XCTAssertFalse(own.closePopOut)
-    XCTAssertTrue(own.targetWorkspace === work)
-  }
-
-  func testMissingWorkspaceFallsBackToSharedWithMe() {
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: UUID().uuidString)
-    XCTAssertTrue(plan("https://example.com").targetWorkspace === shared)
+    XCTAssertTrue(plan("https://example.com").targetWorkspace === shared, "a workspace that's gone: Shared with me")
+  }
+
+  func testARuleSendsItsLinksToItsWorkspace() {
+    rule("github.com", to: work)
+    let p = plan("https://github.com/dewbrowser/app")
+    XCTAssertTrue(p.targetWorkspace === work)
+    XCTAssertTrue(p.hasSiteRule)
+    XCTAssertFalse(p.closePopOut, "always previews by default")
+  }
+
+  /// "Preview links in the mini-window first": always / links without a rule / never.
+  func testPreviewModes() {
+    rule("github.com", to: work)
+    library.linkPreviewMode = .withoutRule
+    XCTAssertEqual(library.defaultPagePreference.popOutSetting, .on)
+    XCTAssertTrue(plan("https://github.com").closePopOut, "a rule's link goes straight to its workspace")
+    XCTAssertFalse(plan("https://example.com").closePopOut, "a link without one previews")
+    library.linkPreviewMode = .always
+    XCTAssertFalse(plan("https://github.com").closePopOut)
+  }
+
+  /// "contains" catches subdomains and any link with the text; "is exactly" ignores the scheme, www., a trailing "/" and
+  /// the "#…" part, not the "?…" part.
+  func testContainsAndIsExactly() {
+    let contains = LinkRule(text: "GitHub.com", workspaceID: work.id)
+    XCTAssertTrue(contains.matches(URL(string: "https://gist.github.com/sam/abc")!))
+    XCTAssertTrue(contains.matches(URL(string: "https://www.google.com/search?q=github.com")!), "Arc's contains, as decided")
+    XCTAssertFalse(contains.matches(URL(string: "https://gitlab.com")!))
+    XCTAssertFalse(contains.matches(URL(string: "mailto:sam@github.com")!), "web links only")
+    let exactly = LinkRule(match: .exactly, text: "mail.google.com/mail/u/0", workspaceID: home.id)
+    XCTAssertTrue(exactly.matches(URL(string: "https://www.mail.google.com/mail/u/0/#inbox")!))
+    XCTAssertTrue(exactly.matches(URL(string: "http://mail.google.com/mail/u/0")!))
+    XCTAssertFalse(exactly.matches(URL(string: "https://mail.google.com/mail/u/1")!))
+    XCTAssertFalse(exactly.matches(URL(string: "https://mail.google.com/mail/u/0?tab=rm")!), "the ?… part counts")
+    XCTAssertFalse(LinkRule(text: "  ", workspaceID: home.id).matches(URL(string: "https://a.com")!), "an empty rule matches nothing")
+  }
+
+  /// "is exactly" first, then the longest text, then the first in the list.
+  func testTheMostExactRuleWins() {
+    let launch = Fixture.workspace("Launch", in: library)
+    rule("github.com", to: work)
+    rule("github.com/dewbrowser", to: launch)
+    XCTAssertTrue(plan("https://github.com/dewbrowser/app/pull/12").targetWorkspace === launch, "the longest")
+    XCTAssertTrue(plan("https://github.com/torvalds/linux").targetWorkspace === work)
+    rule("github.com/dewbrowser/app", .exactly, to: home)
+    XCTAssertTrue(plan("https://github.com/dewbrowser/app/").targetWorkspace === home, "is exactly beats a longer contains")
+    XCTAssertTrue(plan("https://github.com/dewbrowser/app/pull/1").targetWorkspace === launch)
+  }
+
+  /// An archived workspace's rules are paused: its links act as if they had none, until it comes back.
+  func testArchivingPausesAWorkspacesRules() {
+    let design = Fixture.workspace("Design", in: library)
+    let figma = rule("figma.com", to: design)
+    WorkspaceArchivalUseCase.archive(design, in: library)
+    XCTAssertTrue(library.isLinkRulePaused(figma))
+    XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === shared)
+    XCTAssertNil(plan("https://figma.com/file/x").rule)
+    WorkspaceArchivalUseCase.unarchive(design, in: library)
+    XCTAssertFalse(library.isLinkRulePaused(figma))
+    XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === design)
+  }
+
+  /// One rule per match and text: a new one replaces the old one, a paused one too.
+  func testSavingARuleForTheSameTextReplacesIt() {
+    let design = Fixture.workspace("Design", in: library)
+    let old = rule("figma.com", to: design)
+    WorkspaceArchivalUseCase.archive(design, in: library)
+    let new = rule(" Figma.com ", to: home)
+    XCTAssertEqual(library.linkRules.count, 1)
+    XCTAssertEqual(new.id, old.id, "in its place")
+    XCTAssertEqual(library.linkRules.first?.workspaceID, home.id)
+    rule("figma.com", .exactly, to: work)
+    XCTAssertEqual(library.linkRules.count, 2, "another match is another rule")
+    var edited = library.linkRules[1]
+    edited.match = .contains
+    library.updateLinkRule(edited)
+    XCTAssertEqual(library.linkRules.map(\.workspaceID), [work.id], "an edit that matches another rule replaces it")
+  }
+
+  func testRememberSavesTheSiteYoureOn() {
+    XCTAssertEqual(LinkRule.siteText(for: URL(string: "https://www.GitHub.com/sam/abc")), "github.com")
+    XCTAssertEqual(LinkRule.siteText(for: URL(string: "https://gist.github.com/sam/abc")), "gist.github.com")
+    XCTAssertNil(LinkRule.siteText(for: URL(string: "file:///tmp/a.html")))
+  }
+
+  /// A link whose page is already open where it goes shows that page: same address like "is exactly" compares it.
+  func testTheOpenPageAtALinksAddress() {
+    let issue = Fixture.tab("https://linear.app/acme/issue/ENG-42", in: work)
+    Fixture.tab("https://linear.app/acme/issue/ENG-43?view=board", in: work)
+    XCTAssertTrue(work.openPage(at: URL(string: "https://www.linear.app/acme/issue/ENG-42/#comment-7")!) === issue)
+    XCTAssertNil(work.openPage(at: URL(string: "https://linear.app/acme/issue/ENG-43")!), "the ?… part counts")
+    XCTAssertNil(home.openPage(at: URL(string: "https://linear.app/acme/issue/ENG-42")!), "only the workspace it goes to")
+    issue.liveState.pendingDeletion = true
+    XCTAssertNil(work.openPage(at: URL(string: "https://linear.app/acme/issue/ENG-42")!), "a page being closed doesn't count")
+  }
+
+  /// Sites' "Add to workspace" rows from before rules become "contains <site>" rules; a site a profile also had keeps
+  /// its row's workspace; rules for a workspace that's gone go.
+  func testOldSiteRowsAndProfileSitesBecomeRules() throws {
+    let row = PagePreference(host: "www.GitHub.com")
+    row.openInWorkspace = .workspace(workspaceId: work.id.uuidString)
+    row.zoomFactor = 1.25
+    library.addPagePreference(row)
+    let gone = PagePreference(host: "gone.example")
+    gone.openInWorkspace = .workspace(workspaceId: UUID().uuidString)
+    library.addPagePreference(gone)
+    let teamProfile = BrowserProfile(name: "Team", color: .purple, sites: ["github.com", "linear.app"])
+    library.addProfile(teamProfile)
+    let team = Fixture.workspace("Team", in: library)
+    team.profileID = teamProfile.id
+    library.adoptLegacyLinkRules()
+    XCTAssertEqual(library.linkRules.map(\.text), ["github.com", "linear.app"])
+    XCTAssertEqual(library.linkRules.map(\.workspaceID), [work.id, team.id], "the row won before, and still does")
+    XCTAssertNil(row.openInWorkspace)
+    XCTAssertEqual(row.zoomFactor, 1.25, "the row's other settings stay")
+    XCTAssertEqual(library.profile(withID: teamProfile.id)?.sites, [])
+    _ = library.changeLog.drain()
+    library.adoptLegacyLinkRules()
+    XCTAssertTrue(library.changeLog.isEmpty, "nothing more to move: nothing recorded")
+  }
+
+  func testRulesAndThePreviewModeSurviveARelaunch() throws {
+    let db = try AppDatabase.inMemory()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    rule("github.com/dewbrowser", to: work)
+    rule("mail.google.com/mail/u/0", .exactly, to: home)
+    library.linkPreviewMode = .withoutRule
+    store.flushSynchronously()
+    let loaded = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(loaded.linkRules, library.linkRules)
+    XCTAssertEqual(loaded.linkPreviewMode, .withoutRule)
+    XCTAssertTrue(loaded.changeLog.isEmpty)
+  }
+
+  func testThePreviewSwitchFromBeforeBecomesAMode() throws {
+    let db = try AppDatabase.inMemory()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    library.defaultPagePreference.popOutSetting = .off
+    store.flushSynchronously()
+    try db.writer.write { db in try db.execute(sql: "DELETE FROM setting WHERE key = ?", arguments: [SettingKey.linkPreviewMode]) }
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).linkPreviewMode, .never, "switch off: never")
+  }
+}
+
+/// Rules follow their workspace's life (2026-10-29): deleting it deletes them (Undo brings them back), and the
+/// group move offers a profile's other workspaces' rules to a workspace put on it.
+@MainActor
+final class LinkRuleActionsTests: XCTestCase {
+  private var library: BrowserLibrary!
+  private var effects: RecordingEffects!
+  private var actions: BrowserActions!
+  private var home: Workspace!
+
+  override func setUp() async throws {
+    library = Fixture.library()
+    home = Fixture.workspace("Home", in: library)
+    library.currentWorkspace = home
+    effects = RecordingEffects()
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "link-rules-\(UUID())")!),
+                             effects: effects)
+  }
+
+  func testDeletingAWorkspaceDeletesItsRulesAndUndoBringsThemBack() {
+    let design = Fixture.workspace("Design", in: library)
+    library.saveLinkRule(LinkRule(text: "github.com", workspaceID: home.id))
+    library.saveLinkRule(LinkRule(text: "figma.com", workspaceID: design.id))
+    library.saveLinkRule(LinkRule(text: "dribbble.com", workspaceID: design.id))
+    actions.deleteWorkspace(design)
+    XCTAssertEqual(library.linkRules.map(\.text), ["github.com"])
+    effects.performUndo()
+    XCTAssertTrue(library.contains(design))
+    XCTAssertEqual(library.linkRules.map(\.text), ["github.com", "figma.com", "dribbble.com"], "back in their places")
+  }
+
+  /// A rule may send links to Quick: Quick isn't deleted, and its rule and profile stay as they are.
+  func testARuleNamingQuickKeepsQuickAsItIs() {
+    let quick = actions.ensureQuick()
+    library.saveLinkRule(LinkRule(text: "figma.com", workspaceID: quick.id))
+    XCTAssertNil(quick.profileID, "Personal")
+    actions.deleteWorkspace(quick)
+    XCTAssertTrue(library.contains(quick))
+    XCTAssertEqual(library.linkRules.map(\.text), ["figma.com"])
+  }
+
+  func testArchivingKeepsTheRules() {
+    let design = Fixture.workspace("Design", in: library)
+    library.saveLinkRule(LinkRule(text: "figma.com", workspaceID: design.id))
+    actions.archiveWorkspace(design)
+    XCTAssertEqual(library.linkRules.count, 1)
+  }
+
+  func testTheGroupMoveOffersAProfilesOtherWorkspacesRules() throws {
+    let work = actions.createProfile(name: "Work")
+    let q3 = Fixture.workspace("Q3 Launch", in: library)
+    let client = Fixture.workspace("Client X", in: library)
+    let q4 = Fixture.workspace("Q4 Launch", in: library)
+    actions.setProfile(work.id, for: q3)
+    actions.setProfile(work.id, for: client)
+    library.saveLinkRule(LinkRule(text: "linear.app/acme/q3", workspaceID: q3.id))
+    library.saveLinkRule(LinkRule(text: "figma.com/file/q3-deck", workspaceID: q3.id))
+    library.saveLinkRule(LinkRule(text: "clientx.atlassian.net", workspaceID: client.id))
+    library.saveLinkRule(LinkRule(text: "github.com", workspaceID: home.id))
+    actions.archiveWorkspace(q3)
+    XCTAssertTrue(effects.linkRuleMoveOffers.isEmpty)
+
+    actions.setProfile(work.id, for: q4)
+    XCTAssertEqual(effects.linkRuleMoveOffers.map(\.id), [q4.id], "put on Work, whose other workspaces have rules")
+    let groups = actions.linkRuleGroups(movableTo: q4)
+    XCTAssertEqual(groups.map(\.workspace.title), ["Client X", "Q3 Launch"], "open ones first, then archived ones")
+    XCTAssertEqual(groups.map(\.isArchived), [false, true])
+    let ticked = actions.linkRulesTickedFirst(in: groups)
+    XCTAssertEqual(Set(library.linkRules.filter { ticked.contains($0.id) }.map(\.text)), ["linear.app/acme/q3", "figma.com/file/q3-deck"],
+                   "the archived workspace's, paused anyway")
+
+    actions.moveLinkRules(ticked, to: q4)
+    XCTAssertTrue(library.linkRule(for: URL(string: "https://linear.app/acme/q3/issue/1"))?.workspace === q4, "working again, in Q4")
+    XCTAssertEqual(effects.toasts.last?.title, "Links moved")
+    effects.performUndo()
+    XCTAssertEqual(library.linkRules.filter { $0.workspaceID == q3.id }.count, 2, "one undo puts them back")
+  }
+
+  /// A profile's sites from before rules, with no workspace on it to send them to, wait for one (before rules, a link to
+  /// one made a workspace on the profile).
+  func testAProfilesSitesWaitForAWorkspace() throws {
+    let work = actions.createProfile(name: "Work")
+    var profile = try XCTUnwrap(library.profile(withID: work.id))
+    profile.sites = ["linear.app"]
+    library.updateProfile(profile)
+    library.adoptLegacyLinkRules()
+    XCTAssertEqual(library.profile(withID: work.id)?.sites, ["linear.app"], "kept")
+    XCTAssertTrue(library.linkRules.isEmpty)
+    let office = Fixture.workspace("Office", in: library)
+    actions.setProfile(work.id, for: office)
+    XCTAssertEqual(library.linkRules.map(\.text), ["linear.app"])
+    XCTAssertEqual(library.linkRules.first?.workspaceID, office.id)
+    XCTAssertEqual(library.profile(withID: work.id)?.sites, [])
+  }
+
+  /// …or for one made on it (here the default profile, so new workspaces go on it).
+  func testAProfilesSitesBecomeRulesForAWorkspaceMadeOnIt() throws {
+    let work = actions.createProfile(name: "Work")
+    var profile = try XCTUnwrap(library.profile(withID: work.id))
+    profile.sites = ["linear.app"]
+    library.updateProfile(profile)
+    actions.setDefaultProfile(work.id)
+    let made = actions.createWorkspace(title: "Made", icon: "🧪", goTo: false)
+    XCTAssertEqual(made.profileID, work.id)
+    XCTAssertEqual(library.linkRules.map(\.workspaceID), [made.id])
+    XCTAssertEqual(library.profile(withID: work.id)?.sites, [])
+  }
+
+  func testNoGroupMoveOnTheDefaultProfile() {
+    let other = Fixture.workspace("Other", in: library)
+    library.saveLinkRule(LinkRule(text: "github.com", workspaceID: other.id))
+    XCTAssertTrue(actions.linkRuleGroups(movableTo: home).isEmpty, "Personal is the default: no offer (it would list everything)")
+    let work = actions.createProfile(name: "Work")
+    actions.setDefaultProfile(work.id)
+    actions.setProfile(work.id, for: other)
+    actions.setProfile(work.id, for: home)
+    XCTAssertTrue(effects.linkRuleMoveOffers.isEmpty, "Work is the default now")
   }
 }

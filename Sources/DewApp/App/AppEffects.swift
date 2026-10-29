@@ -218,6 +218,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.runtime.unload(tab)
   }
 
+  /// The group move's offer (2026-10-28/29): how many links the profile's other workspaces have, with "Choose…"
+  /// (`MoveLinkRulesModalView`); it stays until answered or closed. Nothing moves by itself.
+  func offerLinkRuleMove(to workspace: Workspace) {
+    let count = app.actions.linkRuleGroups(movableTo: workspace).reduce(0) { $0 + $1.rules.count }
+    guard count > 0 else { return }
+    let id = workspace.id
+    let profile = app.library.profile(of: workspace).name
+    present(toast: ActionToast(title: "\(count) \("link".pluralize(count: count)) from \(profile)’s other workspaces could open here",
+                               subtitle: workspace.titleWithIcon(), icon: "arrow.triangle.branch", sticky: true, actionTitle: "Choose…",
+                               action: { [weak app] in app?.commandSystem?.env.modals.present(.moveLinkRules(workspaceID: id)) }))
+  }
+
   /// Profile / Incognito changed: the workspace's pages move to the new profile (shown ones reload there now,
   /// mini-windows stay open), then visibility and activation are re-applied to the new browsers. The extensions its
   /// workspace scope adds follow it to its new Chromium profile.
@@ -289,24 +301,87 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     windows.showActiveWindow()
   }
 
-  /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar: the site's
-  /// page preference picks the workspace ("Shared with me" by default; one on the profile whose sites have it; the page
-  /// goes last there, below the current page elsewhere); with pop-outs on (default) the page opens in an
-  /// external mini-window ("Keep in <workspace>"; a redirect before the first load re-applies the final site's rule),
-  /// otherwise it is shown in the main window.
+  /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar (Air
+  /// Traffic, 2026-10-28/29): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
+  /// none: the preferred one, "Shared with me" by default, where the page goes last). A page already open there at that
+  /// address is shown instead of a copy ("Open a copy" offers one). It previews in a link's mini-window ("Keep in
+  /// <workspace>") unless Preferences › External links says otherwise; then it shows in the main window, with a toast to
+  /// change where it went.
   func openLinkFromOtherApp(_ url: URL) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-    let target = plan.targetWorkspace ?? plan.profileWithoutWorkspace.map(app.actions.createWorkspace(onProfile:)) ?? app.actions.ensureSharedWithMe()
-    guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
-    // A redirect before its first load re-applies the rules (in the main window too: a profile's site).
-    tab.liveState.openingFromExternalLink = true
-    if plan.closePopOut {
-      app.actions.goToTab(tab)
-      app.services.windows?.showActiveWindow()
+    let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+    let tab: BrowserTab
+    // Not one popped out from the sidebar: its mini-window isn't a link's.
+    let alreadyOpen = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
+    if let alreadyOpen {
+      tab = alreadyOpen
+      // Another "#…" of the open page: it scrolls there.
+      if url.fragment != nil, alreadyOpen.url != url { app.runtime.navigate(alreadyOpen, to: url) }
     } else {
-      openMiniWindows(for: [tab], external: true)
+      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
+      tab = made
+      // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
+      tab.liveState.openingFromExternalLink = true
+    }
+    if plan.closePopOut {
+      if miniWindows.isOpen(tab) {
+        returnFromMiniWindow(tab)
+      } else {
+        app.actions.goToTab(tab)
+        app.services.windows?.showActiveWindow()
+      }
+      presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
+    } else {
+      openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil)
     }
     if !E2EBackground.enabled { NSApp.activate() }
+  }
+
+  /// Links from other apps share one mini-window (2026-10-29): a new one takes the place of the one open, whose
+  /// page stays where its Keep said, as if it had been closed.
+  private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool) {
+    var frame: NSRect?
+    for other in miniWindows.externalTabs where other !== tab {
+      frame = frame ?? miniWindows.window(for: other.id)?.frame
+      // It stays where it is: a late redirect doesn't take the main window to it.
+      other.liveState.openingFromExternalLink = false
+      closeMiniWindow(other)
+    }
+    miniWindows.open(tab: tab, app: app, index: 0, external: true, frame: frame, alreadyOpen: alreadyOpen)
+    app.refreshDisplayedTabs(immediately: true)
+  }
+
+  /// A link that skipped the mini-window: where it went, and "Change", which shows it in a link's mini-window with its
+  /// "Keep in" list open (Remember included).
+  private func presentOpenedToast(for tab: BrowserTab, alreadyOpen: Bool = false) {
+    guard let ws = tab.workspace else { return }
+    present(toast: ActionToast(title: "Opened in \(ws.titleWithIcon())", icon: "arrow.up.forward.app", primary: !tab.displayInSideView,
+                               actionTitle: "Change", action: { [weak self, weak tab] in
+      guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion else { return }
+      self.openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen)
+      Task { @MainActor [weak self] in self?.miniWindows.toggleWorkspaceList(tabID: tab.id) }
+    }))
+  }
+
+  /// "Open a copy" in a link's mini-window showing a page that was already open: a new page at its address, shown in the
+  /// mini-window instead; the open page stays where it was.
+  func openCopy(of tab: BrowserTab) {
+    guard let ws = tab.workspace, let url = tab.url,
+          let copy = app.actions.createTab(in: ws, url: url, switchToTab: false, createLastTab: ws.isSharedWithMe) else { return }
+    openLinkMiniWindow(for: copy, alreadyOpen: false)
+  }
+
+  /// Moves a link's page to its rule's workspace (no undo: where a link lands isn't an edit). On a workspace with other
+  /// cookies it opens again there, signed in. Returns whether it moved, and whether it opened again.
+  @discardableResult
+  private func move(_ tab: BrowserTab, toRuleWorkspace workspace: Workspace) -> (moved: Bool, reloaded: Bool) {
+    guard workspace !== tab.workspace else { return (false, false) }
+    app.actions.moveTab(tab, to: workspace, canUndo: false)
+    guard let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) else {
+      return (true, false)
+    }
+    app.runtime.reload(tab)
+    return (true, true)
   }
 
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window, Dew brought forward with it.
@@ -330,13 +405,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
   }
 
-  /// "Open in" › a workspace: with "Remember for <host>" on, the
-  /// site's "Add to workspace" becomes that workspace (Preferences › Websites; a row equal to the defaults is dropped);
+  /// "Open in" › a workspace: with "Remember for <site>" on, a rule
+  /// "contains <site>" sends the site's links there from now on (2026-10-29; it replaces one for the same site);
   /// the page moves there and returns to the main window.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
-    // On a private page it's remembered for the session only (`CommandSystem.sitePreferenceEditor`).
-    if remember, let host = tab.url?.host(), let editor = app.commandSystem?.sitePreferenceEditor(host: host, privateProfile: app.privateProfile(of: tab)) {
-      editor.setOpenIn(workspace.isSharedWithMe ? .sharedWithMe : .workspace(workspaceId: workspace.id.uuidString))
+    // Not for a private page: rules are saved, and its site stays private.
+    if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
+      app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
     }
     if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
     tab.liveState.openingFromExternalLink = false
@@ -369,25 +444,30 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     PictureInPictureWindowController.show(browser)
   }
 
-  /// Moves a page to its workspace, with the external-link rules of the URL the link ended on: out of the
-  /// mini-window when that site opens in the main window, then into its workspace (followed there when not in a
-  /// mini-window), in that workspace's profile — only when the site has a rule of its own: a profile's site sending the
-  /// link to a sign-in page (jira → okta) keeps it in that profile.
+  /// A link from another app that redirected before its first load goes as if it
+  /// were a link to where it ended (2026-10-29): to the workspace of that site's rule (none: it stays), and out of
+  /// the mini-window when previews skip links with a rule.
   func externalLinkDidRedirect(_ tab: BrowserTab) {
-    guard tab.workspace != nil else { return }
-    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: tab.url, in: app.library)
-    if plan.closePopOut { returnFromMiniWindow(tab) }
-    guard plan.hasSiteRule else { return }
-    let target = plan.targetWorkspace ?? plan.profileWithoutWorkspace.map(app.actions.createWorkspace(onProfile:)) ?? app.actions.ensureSharedWithMe()
-    guard target !== tab.workspace else { return }
-    app.actions.moveTab(tab, to: target, canUndo: false)
-    // On a profile with other cookies (a profile's site): opened again in it, signed in there, still the link's first
-    // load (a further redirect follows the rules too).
-    if let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) {
-      app.runtime.reload(tab)
-      tab.liveState.openingFromExternalLink = true
+    guard tab.workspace != nil, let match = app.library.linkRule(for: tab.url) else { return }
+    let (moved, reloaded) = move(tab, toRuleWorkspace: match.workspace)
+    // Opened again in the other cookies: still the link's first load, so a further redirect follows the rules too.
+    if reloaded { tab.liveState.openingFromExternalLink = true }
+    if miniWindows.isOpen(tab) {
+      guard !app.library.linkPreviewMode.previews(hasRule: true) else { return }
+      returnFromMiniWindow(tab)
+      presentOpenedToast(for: tab)
+    } else if moved {
+      app.actions.goToTab(tab, userInitiated: false)
+      presentOpenedToast(for: tab)
     }
-    if !miniWindows.isOpen(tab) { app.actions.goToTab(tab, userInitiated: false) }
+  }
+
+  /// A click on a page in a link's mini-window took it to another site: "Keep in" follows the rule of the address
+  /// clicked (2026-10-29), so the page moves to that rule's workspace; one with no rule changes nothing, and the
+  /// mini-window stays open whatever previews say.
+  func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {
+    guard miniWindows.isExternal(tab), tab.workspace?.isPrivate == false, let match = app.library.linkRule(for: clicked) else { return }
+    move(tab, toRuleWorkspace: match.workspace)
   }
 
   /// Asked in the mini-window when it is the key window. Yes: the mini-window closes (the

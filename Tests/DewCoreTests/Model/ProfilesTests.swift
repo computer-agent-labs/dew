@@ -184,67 +184,37 @@ final class ProfilesTests: XCTestCase {
     XCTAssertTrue(effects.deletedProfileData.isEmpty)
   }
 
-  func testSitesAreHostsInOneProfile() {
+  func testATypedSiteIsItsHost() {
     XCTAssertEqual(BrowserProfile.site(from: "https://www.GitHub.com/org/repo"), "github.com")
     XCTAssertEqual(BrowserProfile.site(from: " *.linear.app "), "linear.app")
     XCTAssertEqual(BrowserProfile.site(from: "localhost:3000"), "localhost")
     XCTAssertNil(BrowserProfile.site(from: "github"), "not a site")
     XCTAssertNil(BrowserProfile.site(from: "two words.com"))
-    let work = actions.createProfile(name: "Work")
-    XCTAssertEqual(actions.addSite("github.com/acme", to: work.id), "github.com")
-    actions.addSite("docs.google.com", to: BrowserProfile.personalID)
-    actions.addSite("google.com", to: work.id)
-    XCTAssertEqual(library.profile(forHost: "gist.github.com")?.id, work.id, "a subdomain")
-    XCTAssertEqual(library.profile(forHost: "docs.google.com")?.id, BrowserProfile.personalID, "the most specific site wins")
-    XCTAssertEqual(library.profile(forHost: "mail.google.com")?.id, work.id)
-    XCTAssertNil(library.profile(forHost: "notgithub.com"))
-    actions.addSite("GitHub.com", to: BrowserProfile.personalID)
-    XCTAssertEqual(library.personalProfile.sites, ["docs.google.com", "github.com"], "moved: a site opens in one profile")
-    XCTAssertEqual(library.profile(withID: work.id)?.sites, ["google.com"])
-    actions.removeSite("github.com", from: BrowserProfile.personalID)
-    XCTAssertNil(library.profile(forHost: "github.com"))
   }
 
-  func testASiteOpensInAWorkspaceOnItsProfile() throws {
+  /// Profiles' sites from before rules become "contains <site>" rules for the profile's workspace used last
+  /// (rules are for workspaces only); the profile keeps none.
+  func testAProfilesSitesBecomeRulesForItsWorkspaceUsedLast() throws {
     let work = actions.createProfile(name: "Work")
-    actions.addSite("linear.app", to: work.id)
-    let url = URL(string: "https://linear.app/acme/inbox")!
-    let made = try XCTUnwrap(actions.workspaceForSiteRule(url, from: home), "none on the profile yet: one is made")
-    XCTAssertEqual(made.title, "Work")
-    XCTAssertEqual(made.profileID, work.id)
-    XCTAssertTrue(library.currentWorkspace === home, "not gone to")
     let office = Fixture.workspace("Office", in: library)
+    let lab = Fixture.workspace("Lab", in: library)
     actions.setProfile(work.id, for: office)
-    made.liveState.lastAccessed = Date(timeIntervalSince1970: 100)
+    actions.setProfile(work.id, for: lab)
     office.liveState.lastAccessed = Date(timeIntervalSince1970: 200)
-    XCTAssertTrue(actions.workspaceForSiteRule(url, from: home) === office, "the one used last")
-    XCTAssertNil(actions.workspaceForSiteRule(url, from: made), "already on the profile")
-    XCTAssertNil(actions.workspaceForSiteRule(URL(string: "https://example.com")!, from: home), "no profile has it")
-    let incognito = actions.createPrivateWorkspace(goTo: false)
-    XCTAssertNil(actions.workspaceForSiteRule(url, from: incognito), "incognito pages stay private")
-    library.currentWorkspace = made
-    XCTAssertTrue(library.workspaceToOpen(on: library.profile(withID: work.id)!) === made, "the current one when it's on it")
-  }
-
-  func testLinksFromOtherAppsFollowTheSitesProfile() throws {
-    let work = actions.createProfile(name: "Work")
-    actions.addSite("linear.app", to: work.id)
-    let url = URL(string: "https://linear.app/acme")!
-    let none = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: library)
-    XCTAssertNil(none.targetWorkspace)
-    XCTAssertEqual(none.profileWithoutWorkspace?.id, work.id, "the caller makes a workspace on it")
-    XCTAssertTrue(none.hasSiteRule)
-    XCTAssertFalse(OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://okta.example")!, in: library).hasSiteRule,
-                   "a sign-in page a profile's site redirects to has no rule: the link stays in the profile")
-    let office = Fixture.workspace("Office", in: library)
-    actions.setProfile(work.id, for: office)
-    XCTAssertTrue(OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: library).targetWorkspace === office)
-    XCTAssertNil(OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://example.com")!, in: library).profileWithoutWorkspace)
-    // The site's own "Open in workspace" row wins.
-    let row = PagePreference(host: "linear.app")
-    row.openInWorkspace = .workspace(workspaceId: home.id.uuidString)
-    library.addPagePreference(row)
-    XCTAssertTrue(OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: library).targetWorkspace === home)
+    lab.liveState.lastAccessed = Date(timeIntervalSince1970: 100)
+    var profile = try XCTUnwrap(library.profile(withID: work.id))
+    profile.sites = ["linear.app", "figma.com"]
+    library.updateProfile(profile)
+    _ = library.changeLog.drain()
+    library.adoptLegacyLinkRules()
+    XCTAssertEqual(library.linkRules.map(\.text), ["linear.app", "figma.com"])
+    XCTAssertEqual(Set(library.linkRules.map(\.workspaceID)), [office.id], "the one used last")
+    XCTAssertEqual(library.linkRules.map(\.match), [.contains, .contains])
+    XCTAssertEqual(library.profile(withID: work.id)?.sites, [])
+    XCTAssertFalse(library.changeLog.isEmpty, "written with the next flush")
+    XCTAssertTrue(library.linkRule(for: URL(string: "https://linear.app/acme/inbox"))?.workspace === office)
+    library.currentWorkspace = lab
+    XCTAssertTrue(library.workspaceToOpen(on: library.profile(withID: work.id)!) === lab, "the current one when it's on it")
   }
 
   func testProfilesSavedBeforeSitesHaveNone() throws {
@@ -260,7 +230,6 @@ final class ProfilesTests: XCTestCase {
     let work = actions.createProfile(name: "Work", color: .purple)
     actions.setDefaultProfile(work.id)
     actions.setProfile(work.id, for: home)
-    actions.addSite("linear.app", to: work.id)
     library.insertApplet(BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail"), in: .profile(work.id))
     let gone = actions.createProfile(name: "Gone")
     actions.deleteProfile(gone.id)
@@ -268,7 +237,6 @@ final class ProfilesTests: XCTestCase {
     let loaded = try SessionStore.loadLibrary(from: db)
     XCTAssertEqual(loaded.profiles.map(\.name), ["Personal", "Work"])
     XCTAssertEqual(loaded.profile(withID: work.id)?.color, .purple)
-    XCTAssertEqual(loaded.profile(withID: work.id)?.sites, ["linear.app"])
     XCTAssertEqual(loaded.deletedProfileIDs, [gone.id])
     XCTAssertEqual(loaded.defaultProfileID, work.id)
     XCTAssertEqual(loaded.workspace(withID: home.id)?.profileID, work.id)

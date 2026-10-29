@@ -99,8 +99,9 @@ extension UISuites {
       ctx.checkTree(d, "after marking mini-windows done")
     }
 
-    // `b` saves the mini-window's page, and no sheet opens over it.
-    s.test("mini-window: b saves the popped-out page",
+    // `b` saves the mini-window's page (where `t` tagged it), and `b` again opens the shelf picker over
+    // that page in the mini-window, not in the main window.
+    s.test("mini-window: b saves the popped-out page, b again opens the shelf picker over it there",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -127,7 +128,16 @@ extension UISuites {
       await E2EInput.press(Character("b"), in: mini)
       let saved = await ctx.poll(timeout: 3) { app.library.unsortedPages.contains { $0.url.map(ShelfItem.addressKey) == ShelfItem.addressKey(address) } }
       ctx.expect(saved, "b: the mini-window's page is on Unsorted")
-      ctx.expect(commands.env.modals.modal == nil, "b: no sheet over it")
+      ctx.expect(commands.env.modals.modal == nil, "b: no picker yet")
+
+      await E2EInput.press(Character("b"), in: mini)
+      let picker = await ctx.poll(timeout: 3) {
+        if case .shelfPicker = commands.env.modals.modal { return commands.env.modals.showingInMiniWindowTabID == tabID }
+        return false
+      }
+      ctx.expect(picker, "b again: the shelf picker, in the mini-window",
+                 "modal \(String(describing: commands.env.modals.modal.map(\.screenName))), in \(String(describing: commands.env.modals.showingInMiniWindowTabID))")
+      ctx.capture(mini, "mini-window-shelf-picker")
     }
   }
 }

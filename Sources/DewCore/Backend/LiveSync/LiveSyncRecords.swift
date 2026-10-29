@@ -1,0 +1,349 @@
+import Foundation
+
+/// What live sync's records are made from: the library, and the settings kept outside it.
+@MainActor
+public struct LiveSyncSources {
+  public var library: BrowserLibrary
+  public var preferences: Preferences?
+  public var dewAgent: DewAgentSettings?
+
+  public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil) {
+    self.library = library
+    self.preferences = preferences
+    self.dewAgent = dewAgent
+  }
+}
+
+/// The session as live sync's records, one item at a time: what this Mac
+/// would have on the server for it now, or nil when it has none (gone, or never synced). Every record of a collection has
+/// every field (`.null` for none), so a field missing on one side is never a difference.
+@MainActor
+public enum LiveSyncRecords {
+  public nonisolated static let workspace = "workspace"
+  public nonisolated static let page = "page"
+  public nonisolated static let folder = "folder"
+  public nonisolated static let divider = "divider"
+  public nonisolated static let profile = "profile"
+  public nonisolated static let applet = "applet"
+  public nonisolated static let site = "site"
+  public nonisolated static let rule = "rule"
+  public nonisolated static let settings = "settings"
+  public nonisolated static let visit = "visit"
+  /// A range of history cleared on a Mac (`LiveHistory`).
+  public nonisolated static let historyClear = "historyclear"
+  public nonisolated static let cookies = "cookies"
+
+  /// In the order they're applied: what a record points at comes first.
+  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, settings, visit, historyClear,
+                                               cookies]
+  /// The collections made from the library and the settings (a whole library's records cover these).
+  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, settings]
+
+  /// The default site row's id, and the settings records'.
+  public nonisolated static let defaultSiteID = "default"
+  public nonisolated static let libraryID = "library"
+  public nonisolated static let preferencesID = "preferences"
+  public nonisolated static let dewAgentID = "dewAgent"
+  /// The change log's setting keys for the settings kept outside the library (`ModelChangeLog.touchSetting`).
+  public nonisolated static let preferencesSetting = "live.preferences"
+  public nonisolated static let dewAgentSetting = "live.dewAgent"
+
+  /// Fields that change as pages load (navigations, titles, icons): sent lazily, and never applied to a page that's
+  /// loaded here.
+  public nonisolated static let ambientFields: Set<String> = ["url", "title", "favicon"]
+
+  public nonisolated static func isAmbient(_ key: LiveRecordKey, field: String) -> Bool {
+    switch key.collection {
+    case page, applet: ambientFields.contains(field)
+    // Where an empty folder or divider shows: tidying keeps it up to date on each Mac (`FolderLayout.normalize`), so it
+    // rides along with the next push.
+    case folder, divider: field == "before" || field == "after"
+    case cookies, visit: true
+    default: false
+    }
+  }
+
+  // MARK: Changed items
+
+  /// The records of the items the change log names (each item's, or nil for one that has none any more). A page's
+  /// workspace comes along (whether it's a new workspace's placeholder depends on its pages).
+  public static func records(for drained: ModelChangeLog.Drained, in sources: LiveSyncSources) -> [LiveRecordKey: LiveFields?] {
+    let library = sources.library
+    var out: [LiveRecordKey: LiveFields?] = [:]
+    var workspaces = Set(drained.workspaces.map(ObjectIdentifier.init))
+    var touched = drained.workspaces
+    for tab in drained.tabs {
+      out[LiveRecordKey(page, tab.id.uuidString)] = .some(pageRecord(tab, in: library))
+      if let ws = tab.workspace, workspaces.insert(ObjectIdentifier(ws)).inserted { touched.append(ws) }
+    }
+    for ws in touched { out[LiveRecordKey(workspace, ws.id.uuidString)] = .some(workspaceRecord(ws, in: library)) }
+    for f in drained.folders { out[LiveRecordKey(folder, f.id.uuidString)] = .some(folderRecord(f, in: library)) }
+    for d in drained.dividers { out[LiveRecordKey(divider, d.id.uuidString)] = .some(dividerRecord(d, in: library)) }
+    // (A page unpinned into a workspace has its page record above: its applet record goes.)
+    for tab in drained.applets { out[LiveRecordKey(applet, tab.id.uuidString)] = .some(appletRecord(tab)) }
+    for id in drained.profiles { out[LiveRecordKey(profile, id.uuidString)] = .some(library.profiles.first { $0.id == id }.map(profileRecord)) }
+    for row in drained.sites {
+      if row === library.defaultPagePreference {
+        out[LiveRecordKey(site, defaultSiteID)] = .some(siteFields(row))
+      } else if let id = siteID(row.host), library.pagePreferences.contains(where: { $0 === row }) {
+        out[LiveRecordKey(site, id)] = .some(siteFields(row))
+      }
+    }
+    for key in drained.removedSites {
+      guard let id = siteID(key), out[LiveRecordKey(site, id)] == nil else { continue }
+      out[LiveRecordKey(site, id)] = .some(library.pagePreferences.first { siteID($0.host) == id }.map(siteFields))
+    }
+    for id in drained.linkRules {
+      out[LiveRecordKey(rule, id.uuidString)] = .some(library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) })
+    }
+    if !drained.settings.isDisjoint(with: SettingKey.all) { out[LiveRecordKey(settings, libraryID)] = .some(libraryRecord(library)) }
+    if drained.settings.contains(preferencesSetting), let p = sources.preferences {
+      out[LiveRecordKey(settings, preferencesID)] = .some(preferencesRecord(p))
+    }
+    if drained.settings.contains(dewAgentSetting), let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = .some(dewAgentRecord(a)) }
+    return out
+  }
+
+  /// Every record of the library and the settings (a join, a library swapped in, live sync turned on).
+  public static func all(_ sources: LiveSyncSources) -> [LiveRecordKey: LiveFields] {
+    let library = sources.library
+    var out: [LiveRecordKey: LiveFields] = [:]
+    for ws in syncedWorkspaces(library) {
+      out[LiveRecordKey(workspace, ws.id.uuidString)] = workspaceRecord(ws, in: library)
+      for tab in ws.tabs { if let r = pageRecord(tab, in: library) { out[LiveRecordKey(page, tab.id.uuidString)] = r } }
+      for f in ws.folders {
+        if let r = folderRecord(f, in: library) { out[LiveRecordKey(folder, f.id.uuidString)] = r }
+        for d in f.dividers { if let r = dividerRecord(d, in: library) { out[LiveRecordKey(divider, d.id.uuidString)] = r } }
+      }
+    }
+    for p in library.profiles { out[LiveRecordKey(profile, p.id.uuidString)] = profileRecord(p) }
+    for tab in library.allApplets { if let r = appletRecord(tab) { out[LiveRecordKey(applet, tab.id.uuidString)] = r } }
+    for row in library.pagePreferences { if let id = siteID(row.host) { out[LiveRecordKey(site, id)] = siteFields(row) } }
+    out[LiveRecordKey(site, defaultSiteID)] = siteFields(library.defaultPagePreference)
+    for r in library.linkRules { if let fields = ruleRecord(r, in: library) { out[LiveRecordKey(rule, r.id.uuidString)] = fields } }
+    out[LiveRecordKey(settings, libraryID)] = libraryRecord(library)
+    if let p = sources.preferences { out[LiveRecordKey(settings, preferencesID)] = preferencesRecord(p) }
+    if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
+    return out
+  }
+
+  /// One record by its key, as this Mac has it now (nil: none here).
+  public static func record(for key: LiveRecordKey, in sources: LiveSyncSources) -> LiveFields? {
+    let library = sources.library
+    let id = UUID(uuidString: key.id)
+    let all = library.workspaces + library.archivedWorkspaces
+    switch key.collection {
+    case workspace: return id.flatMap(library.workspace(withID:)).flatMap { workspaceRecord($0, in: library) }
+    case page:
+      return id.flatMap { id in all.lazy.compactMap { $0.tabs.first { $0.id == id } }.first }.flatMap { pageRecord($0, in: library) }
+    case folder: return id.flatMap { id in all.lazy.compactMap { $0.folder(withID: id) }.first }.flatMap { folderRecord($0, in: library) }
+    case divider:
+      return id.flatMap { id in all.lazy.flatMap(\.folders).compactMap { $0.divider(withID: id) }.first }.flatMap { dividerRecord($0, in: library) }
+    case profile: return library.profiles.first { $0.id == id }.map(profileRecord)
+    case applet: return library.allApplets.first { $0.id == id }.flatMap(appletRecord)
+    case site:
+      if key.id == defaultSiteID { return siteFields(library.defaultPagePreference) }
+      return library.pagePreferences.first { siteID($0.host) == key.id }.map(siteFields)
+    case rule: return library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) }
+    case settings:
+      switch key.id {
+      case libraryID: return libraryRecord(library)
+      case preferencesID: return sources.preferences.map(preferencesRecord)
+      case dewAgentID: return sources.dewAgent.map(dewAgentRecord)
+      default: return nil
+      }
+    default: return nil
+    }
+  }
+
+  // MARK: Items
+
+  /// The workspaces live sync carries: open, then archived; never private ones or "Shared with me". Quick is carried: its
+  /// pages are the person's on every Mac, under its one id.
+  public static func syncedWorkspaces(_ library: BrowserLibrary) -> [Workspace] {
+    let archived = library.archivedWorkspaces.filter { !library.workspaces.contains($0) }
+    return (library.workspaces + archived).filter(isSynced)
+  }
+
+  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe }
+
+  static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool { library.contains(ws) && isSynced(ws) }
+
+  static func workspaceRecord(_ ws: Workspace, in library: BrowserLibrary) -> LiveFields? {
+    guard isSynced(ws, in: library) else { return nil }
+    let archived = !library.workspaces.contains(ws)
+    return [
+      "title": LiveValue(ws.title),
+      "icon": LiveValue(ws.icon),
+      "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
+      "profile": LiveValue(ws.profileID),
+      // Kept under its old name for Macs on earlier builds: false for every synced workspace now (only incognito ones close
+      // when emptied, and they never sync), so theirs stop closing too.
+      "autoClosing": .bool(false),
+      "archived": archived ? .number(seconds(ws.archivedTimestamp) ?? 1) : .null,
+      "order": .number(ws.sortKey),
+      "pinnedExtensions": .array(webStoreExtensionIDs(ws.pinnedExtensionIds).map(LiveValue.string)),
+    ]
+  }
+
+  /// A page of a synced workspace, not in the undo window, not a fresh New Page, with an address another Mac can open.
+  static func pageRecord(_ tab: BrowserTab, in library: BrowserLibrary) -> LiveFields? {
+    guard let ws = tab.workspace, isSynced(ws, in: library), ws.tabs.contains(tab), !tab.liveState.pendingDeletion, !tab.isFreshNewPage,
+          let url = urlString(tab) else { return nil }
+    let parent = tab.parent.flatMap { $0.parent == nil && ws.tabs.contains($0) && pageRecordable($0) ? $0 : nil }
+    return [
+      "workspace": .string(ws.id.uuidString),
+      "parent": LiveValue(parent?.id),
+      "order": .number(tab.sortKey),
+      "url": .string(url),
+      "title": LiveValue(tab.title),
+      "favicon": LiveValue(urlString(tab.faviconURL)),
+      "overriddenTitle": LiveValue(tab.overriddenTitle),
+      "side": .bool(tab.displayInSideView),
+      "locked": .bool(tab.locked),
+      "lockedUrl": LiveValue(urlString(tab.lockedURL)),
+      "collapsed": .bool(tab.collapseChildren),
+      // Snooze is gone: kept under its name for Macs on earlier builds, always empty, so a page this Mac
+      // sends is awake there too, and the server's copy loses an old date as its page changes.
+      "snooze": .null,
+      "folder": LiveValue(tab.folderID),
+      "divider": LiveValue(tab.dividerID),
+    ]
+  }
+
+  private static func pageRecordable(_ tab: BrowserTab) -> Bool {
+    !tab.liveState.pendingDeletion && !tab.isFreshNewPage && urlString(tab) != nil
+  }
+
+  static func folderRecord(_ f: PageFolder, in library: BrowserLibrary) -> LiveFields? {
+    guard let ws = f.workspace, isSynced(ws, in: library), ws.folders.contains(f) else { return nil }
+    return [
+      "workspace": .string(ws.id.uuidString),
+      "name": .string(f.name),
+      "icon": LiveValue(f.icon),
+      "collapsed": .bool(f.isCollapsed),
+      "before": LiveValue(f.anchor.before),
+      "after": LiveValue(f.anchor.after),
+    ]
+  }
+
+  /// A divider is its own record: two Macs changing different dividers of a folder don't overwrite each other.
+  static func dividerRecord(_ d: PageDivider, in library: BrowserLibrary) -> LiveFields? {
+    guard let f = d.folder, f.dividers.contains(d), folderRecord(f, in: library) != nil else { return nil }
+    return [
+      "folder": .string(f.id.uuidString),
+      "name": .string(d.name),
+      "icon": LiveValue(d.icon),
+      "collapsed": .bool(d.isCollapsed),
+    ]
+  }
+
+  static func profileRecord(_ p: BrowserProfile) -> LiveFields {
+    ["name": .string(p.name), "color": .string(p.color.rawValue), "order": .number(p.isPersonal ? 0 : p.sortKey)]
+  }
+
+  static func appletRecord(_ tab: BrowserTab) -> LiveFields? {
+    guard tab.isApplet, let scope = tab.appletScope, let url = urlString(tab.url) else { return nil }
+    let origin = tab.appletOrigin
+    return [
+      "scope": LiveValue(scope.storageKey),
+      "order": .number(tab.sortKey),
+      "url": .string(url),
+      "title": LiveValue(tab.title),
+      "overriddenTitle": LiveValue(tab.overriddenTitle),
+      "favicon": LiveValue(urlString(tab.faviconURL)),
+      "locked": .bool(tab.locked),
+      "lockedUrl": LiveValue(urlString(tab.lockedURL)),
+      "originWorkspace": LiveValue(origin?.workspaceID),
+      "originPreviousTab": LiveValue(origin?.previousTabID),
+      "originParentTab": LiveValue(origin?.parentTabID),
+      "originPreviousSibling": LiveValue(origin?.previousSiblingID),
+    ]
+  }
+
+  /// A site row's record id: its host without "www.", lowercased; nil for none.
+  public nonisolated static func siteID(_ host: String?) -> String? {
+    let key = SiteRecord.key(for: host)
+    guard key != SiteRecord.defaultHost, key != defaultSiteID else { return nil }
+    return key
+  }
+
+  /// A site's settings by name, as they're stored (`SiteRecord`).
+  static func siteFields(_ p: PagePreference) -> LiveFields {
+    let r = SessionStore.record(for: p) ?? SiteRecord(host: SiteRecord.defaultHost)
+    return [
+      "camera": LiveValue(r.camera), "microphone": LiveValue(r.microphone), "location": LiveValue(r.location),
+      "notifications": LiveValue(r.notifications), "autoPlay": LiveValue(r.autoPlay), "adBlock": LiveValue(r.adBlock),
+      "popOuts": LiveValue(r.popOuts), "zoom": LiveValue(r.zoomFactor.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }),
+      "userAgent": LiveValue(r.userAgent), "openIn": LiveValue(r.openIn),
+    ]
+  }
+
+  /// A rule, unless it's for an incognito workspace.
+  static func ruleRecord(_ r: LinkRule, in library: BrowserLibrary) -> LiveFields? {
+    guard library.workspace(withID: r.workspaceID)?.isPrivate != true else { return nil }
+    return ["match": .string(r.match.rawValue), "text": .string(r.text), "workspace": .string(r.workspaceID.uuidString),
+            "order": .number(r.sortKey)]
+  }
+
+  static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
+    ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue),
+     "pinnedExtensions": .array(webStoreExtensionIDs(library.globalPinnedExtensionIds).map(LiveValue.string))]
+  }
+
+  /// Preferences, except this Mac's own (`perMacSwitches`, where downloads go, and the apps pages open without asking:
+  /// another Mac has other apps).
+  static func preferencesRecord(_ p: Preferences) -> LiveFields {
+    var out: LiveFields = [
+      "colorScheme": .string(p.colorScheme.rawValue),
+      "notifications": .string(p.notificationSetting.rawValue),
+      "translationLanguage": .string(p.preferredLanguage),
+      "notTranslated": .array(p.languagesWithTranslationDisabled.map(LiveValue.string)),
+    ]
+    for key in syncedSwitches { out[key.rawValue] = .bool(p.bool(key)) }
+    return out
+  }
+
+  /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
+  nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
+                                                                .enableAutoHideTopbar, .preferHardwareVideoOnYouTube]
+  /// The switches that go with the account (`AppPreference` raw values are their fields).
+  nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
+
+  static func dewAgentRecord(_ a: DewAgentSettings) -> LiveFields {
+    ["model": .string(a.modelID), "magicRename": .bool(a.magicRename),
+     "magicPreviews": .bool(a.magicPreviews)]
+  }
+
+  // MARK: Values
+
+  /// A page's address as a record has it (a New Page's is `dew://newpage`); nil for one another Mac can't open.
+  static func urlString(_ tab: BrowserTab) -> String? {
+    guard let url = tab.url else { return BrowserTab.newPageURLPrefix }
+    return urlString(url)
+  }
+
+  static func urlString(_ url: URL?) -> String? {
+    guard let string = url?.absoluteString, !string.isEmpty, string.trimmingCharacters(in: .whitespacesAndNewlines) == string,
+          let parsed = URL(string: string), parsed.scheme?.isEmpty == false else { return nil }
+    return string
+  }
+
+  static func isRemoteImageURL(_ url: URL?) -> Bool {
+    guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil else { return false }
+    return urlString(url) != nil
+  }
+
+  /// A Chrome Web Store extension's id (32 letters a–p): another's (an unpacked one's) means nothing on another Mac.
+  nonisolated static func webStoreExtensionIDs(_ ids: [String]) -> [String] {
+    var seen = Set<String>()
+    return ids.filter { id in
+      id.utf8.count == 32 && id.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") } && seen.insert(id).inserted
+    }
+  }
+
+  nonisolated static func seconds(_ date: Date?) -> Double? {
+    guard let t = date?.timeIntervalSince1970, t.isFinite else { return nil }
+    return t
+  }
+}

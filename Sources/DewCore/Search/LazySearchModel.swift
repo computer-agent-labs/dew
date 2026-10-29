@@ -323,7 +323,7 @@ public final class LazySearchModel {
       if opensInMiniWindow {
         ctx.openInMiniWindow(url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID, followsSiteRules: true))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
       }
       finish()
 
@@ -337,7 +337,7 @@ public final class LazySearchModel {
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
         ctx.navigate(tabID: tabID, to: url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID, followsSiteRules: true))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
       }
       finish()
 
@@ -474,7 +474,7 @@ public final class LazySearchModel {
       ctx.navigate(tabID: tabID, to: url)
     } else {
       ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
-                                                      workspaceID: targetWorkspaceID, followsSiteRules: true))
+                                                      workspaceID: targetWorkspaceID))
     }
   }
 

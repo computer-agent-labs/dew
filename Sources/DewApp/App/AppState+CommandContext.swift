@@ -112,13 +112,9 @@ extension AppState: CommandContext {
 
   @discardableResult
   func createTab(url: URL, options: TabOpenOptions) -> UUID? {
-    var ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
-    // A site a profile always opens in, opened from the command bar: in a workspace on that profile (not a subpage or a
-    // split-screen page, which belong where they were asked for).
-    if options.followsSiteRules, options.workspaceID == nil, options.parentID == nil, !options.inSide,
-       let routed = actions.workspaceForSiteRule(url, from: ws) {
-      ws = routed
-    }
+    // An address typed in Lazy Search opens here, even one with an "always open in" rule: those are for links from other
+    // apps (typed addresses are Lazy Search's to decide).
+    let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, createLastTab: options.createLast) else { return nil }
@@ -128,14 +124,6 @@ extension AppState: CommandContext {
 
   func navigate(tabID: UUID, to url: URL) {
     guard let tab = findTab(tabID) else { return }
-    // A new page given a site a profile always opens in: it goes to a workspace on that profile first, and is shown there.
-    if tab.isFreshNewPage, !tab.displayInSideView, let routed = actions.workspaceForSiteRule(url, from: tab.workspace) {
-      actions.moveTab(tab, to: routed, canUndo: false)
-      runtime.navigate(tab, to: url)
-      actions.goToTab(tab)
-      refreshDisplayedTabs()
-      return
-    }
     runtime.navigate(tab, to: url)
   }
 
@@ -521,6 +509,15 @@ extension AppState: CommandContext {
     get { preferences.appsOpenedWithoutAsking }
     set { preferences.appsOpenedWithoutAsking = newValue }
   }
+
+  var linkRules: [LinkRule] { library.linkRules }
+  var linkPreviewMode: LinkPreviewMode {
+    get { library.linkPreviewMode }
+    set { library.linkPreviewMode = newValue }
+  }
+  func saveLinkRule(_ rule: LinkRule) { library.saveLinkRule(rule) }
+  func updateLinkRule(_ rule: LinkRule) { library.updateLinkRule(rule) }
+  func removeLinkRule(id: UUID) { library.removeLinkRule(id: id) }
 
   func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
 

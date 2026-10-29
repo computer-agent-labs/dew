@@ -86,6 +86,10 @@ public final class TabLiveState {
   public var openingFromExternalLink = false
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
+  /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the
+  /// page to its workspace (`TabRuntimeHost.miniWindowPageDidNavigate`). Where redirects then take it (a sign-in), and the
+  /// page's own navigations, don't count. Cleared when the page gets there or the load ends without it (a download).
+  public var miniWindowClickedURL: URL?
   /// A page-initiated popup presented modally for this (source) tab (window.open with features).
   public var popupBrowserID: BrowserID?
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.

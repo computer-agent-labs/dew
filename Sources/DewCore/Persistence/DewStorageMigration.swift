@@ -3,12 +3,12 @@ import GRDB
 
 /// Migration "v5-dew-storage" (2026-11-02): every kind of item in its own table, one row per item.
 ///
-/// Before it, the profiles, the deleted profiles' ids, the applets and the library's settings were JSON in `appState`,
-/// a workspace's folders and dividers were JSON in its row, and the site settings were rewritten whole on every change,
-/// as the old numbers (pop-outs inverted). It also drops what was kept unused: the pages' shared flag, sender
-/// and receive time, the workspaces' Separate Profiles column (a workspace that had it is on a profile with its own id,
-/// as loading made it), and the "quickSearch" open-in value. History visits get an id that is the same on every Mac
-/// (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
+/// Before it, the profiles, the deleted profiles' ids, the applets, the "always open in" rules and the library's settings
+/// were JSON in `appState`, a workspace's folders and dividers were JSON in its row, and the site settings were rewritten
+/// whole on every change, as numbers (pop-outs inverted). It also drops what is no longer used: the pages'
+/// shared flag, sender and receive time, the workspaces' Separate Profiles column (a workspace that had it is on a
+/// profile with its own id, as loading made it), and the "quickSearch" open-in value. History visits get an id that is
+/// the same on every Mac (`HistoryVisitRecord.uuid`). Workspace and page ids are kept.
 ///
 /// Reads the old JSON with its own types (the app's have moved on), and skips what it can't read, as loading did.
 enum DewStorageMigration {
@@ -69,6 +69,13 @@ enum DewStorageMigration {
       t.column("locked", .boolean).notNull().defaults(to: false)
       t.column("lockedURL", .text)
       t.column("dewAgentReport", .text)
+    }
+    try db.create(table: "linkRule") { t in
+      t.primaryKey("id", .text)
+      t.column("sortKey", .double).notNull()
+      t.column("match", .text).notNull()
+      t.column("text", .text).notNull()
+      t.column("workspaceId", .text).notNull()
     }
     try db.create(table: "site") { t in
       t.primaryKey("host", .text)
@@ -166,7 +173,15 @@ enum DewStorageMigration {
     var dewAgentReport: String?
   }
 
-  static let oldKeys = ["profiles", "defaultProfileId", "deletedProfileIds", "applets", "globalPinnedExtensionIds"]
+  private struct OldLinkRule: Decodable {
+    var id: UUID?
+    var match: String?
+    var text: String
+    var workspaceID: UUID
+  }
+
+  static let oldKeys = ["profiles", "defaultProfileId", "deletedProfileIds", "applets", "linkRules", "linkPreviewMode",
+                        "globalPinnedExtensionIds"]
 
   static func moveAppState(_ db: Database) throws {
     let state = Dictionary(try Row.fetchAll(db, sql: "SELECT key, value FROM appState").map { row -> (String, String?) in
@@ -199,8 +214,19 @@ enum DewStorageMigration {
                        dewAgentReport: a.dewAgentReport).insert(db)
     }
 
+    var ruleIDs = Set<String>()
+    for (i, r) in (value("linkRules").flatMap { decode([OldLinkRule].self, $0) } ?? []).enumerated() {
+      let id = (r.id ?? UUID()).uuidString
+      guard ruleIDs.insert(id).inserted else { continue }
+      let match = r.match.flatMap { ["contains", "exactly"].contains($0) ? $0 : nil } ?? "contains"
+      try LinkRuleRecord(id: id, sortKey: Double(i + 1), match: match, text: r.text, workspaceId: r.workspaceID.uuidString).insert(db)
+    }
+
     if let id = value("defaultProfileId"), UUID(uuidString: id) != nil {
       try SettingRecord(key: SettingKey.defaultProfileId, value: encode(id)).insert(db)
+    }
+    if let mode = value("linkPreviewMode"), ["always", "withoutRule", "never"].contains(mode) {
+      try SettingRecord(key: SettingKey.linkPreviewMode, value: encode(mode)).insert(db)
     }
     if let pinned = value("globalPinnedExtensionIds").flatMap({ decode([String].self, $0) }), !pinned.isEmpty {
       try SettingRecord(key: SettingKey.globalPinnedExtensionIds, value: encode(pinned)).insert(db)

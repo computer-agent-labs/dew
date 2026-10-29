@@ -5,8 +5,8 @@ import GRDB
 ///
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
 /// (fractional `sortKey` ordering, one-level `parentId`), folders and their dividers, profiles (and the deleted ones'
-/// ids), applets, site settings by host and the library's settings. Plus this Mac's own state (`appState`), history
-/// items/visits with an FTS5 index on (title, url), and tags on history items.
+/// ids), applets, site settings by host, "always open in" rules and the library's settings. Plus this Mac's own state
+/// (`appState`), history items/visits with an FTS5 index on (title, url), and tags on history items.
 public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 

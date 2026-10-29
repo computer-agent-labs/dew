@@ -177,6 +177,28 @@ public enum LiveSyncEngine {
     if pending.fields[field]?.value != value { pending.fields[field] = .init(value: value, time: now) }
   }
 
+  /// Whether a pending change should go now rather than with the next lazy push: anything but an open page's URL, title
+  /// or icon.
+  public static func hasUrgent(_ state: LiveSyncState) -> Bool {
+    state.pending.contains { k, pending in
+      guard pending.delete == nil, !pending.create, let key = LiveRecordKey(string: k) else { return true }
+      return pending.fields.keys.contains { !LiveSyncRecords.isAmbient(key, field: $0) }
+    }
+  }
+
+  /// The pending changes as a push sends them (at most `limit`, deletes and records in the order they're applied).
+  public static func changes(_ state: LiveSyncState, limit: Int = 500) -> [LiveChange] {
+    let order = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
+    let keys = state.pending.keys.compactMap(LiveRecordKey.init(string:))
+      .sorted { (order[$0.collection] ?? 99, $0.id) < (order[$1.collection] ?? 99, $1.id) }
+    return keys.prefix(limit).map { key in
+      let pending = state.pending[key.string]!
+      if let delete = pending.delete { return LiveChange(collection: key.collection, id: key.id, delete: delete) }
+      let set = pending.fields.mapValues { [$0.value, .number($0.time)] }
+      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil)
+    }
+  }
+
   /// Takes the server's rows in (in sequence order) and says what to apply to the model. A pending field newer than the
   /// row's stays pending (it goes up next); one the row confirms (same time and value) is done; an older one gives way.
   public static func receive(_ rows: [LiveRow], state: inout LiveSyncState) -> LiveApplyPlan {

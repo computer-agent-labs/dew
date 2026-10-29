@@ -520,7 +520,7 @@ final class BrowserActionsTests: XCTestCase {
     let created = actions.createWorkspace(title: "New", icon: "⭐️", goTo: false)
     XCTAssertEqual(library.workspaces.last, inbox)
     XCTAssertEqual(library.workspaces.firstIndex(of: created), library.workspaces.count - 2)
-    let plan = OpenInWorkspaceUseCase.plan(for: URL(string: "https://example.com"), in: library)
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://example.com"), in: library)
     XCTAssertTrue(plan.targetWorkspace === inbox)
   }
 

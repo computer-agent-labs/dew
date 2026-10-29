@@ -1,8 +1,7 @@
 import Foundation
 
-/// Profiles (2026-10-23; `BrowserProfile`): made, renamed, recoloured, made the default, given the sites that
-/// always open in them and deleted in Preferences › Profiles; a workspace is put on one there and in its settings popover
-/// (`setProfile(_:for:)`).
+/// Profiles (2026-10-23; `BrowserProfile`): made, renamed, recoloured, made the default and deleted in
+/// Preferences › Profiles; a workspace is put on one there and in its settings popover (`setProfile(_:for:)`).
 extension BrowserActions {
   /// A new profile, signed in nowhere yet, with the next free colour. A name another profile has gets a number.
   @discardableResult
@@ -40,44 +39,6 @@ extension BrowserActions {
     guard var profile = library.profile(withID: id), profile.color != color else { return }
     profile.color = color
     library.updateProfile(profile)
-  }
-
-  /// Adds a typed site to a profile's "always open" sites (`BrowserProfile.site(from:)`), taking it out of any other
-  /// profile's. Returns the site as kept, nil when the text isn't a site.
-  @discardableResult
-  public func addSite(_ input: String, to id: UUID) -> String? {
-    guard let site = BrowserProfile.site(from: input), var profile = library.profile(withID: id) else { return nil }
-    for var other in library.profiles where other.id != id && other.sites.contains(site) {
-      other.sites.removeAll { $0 == site }
-      library.updateProfile(other)
-    }
-    guard !profile.sites.contains(site) else { return site }
-    profile.sites.append(site)
-    library.updateProfile(profile)
-    return site
-  }
-
-  public func removeSite(_ site: String, from id: UUID) {
-    guard var profile = library.profile(withID: id), profile.sites.contains(site) else { return }
-    profile.sites.removeAll { $0 == site }
-    library.updateProfile(profile)
-  }
-
-  /// Where a page for `url` opens instead of `workspace` when a profile's sites have it ("always open"): a workspace on
-  /// that profile (`BrowserLibrary.workspaceToOpen(on:)`, a new one named after the profile when it has none). Nil when
-  /// no profile has the site, when `workspace` is on that profile already, and from an incognito workspace (its pages
-  /// stay private).
-  public func workspaceForSiteRule(_ url: URL?, from workspace: Workspace?) -> Workspace? {
-    guard let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
-          let profile = library.profile(forHost: url?.host()), workspace?.isPrivate != true,
-          workspace?.persistentProfile != profile.engineProfile else { return nil }
-    return library.workspaceToOpen(on: profile) ?? createWorkspace(onProfile: profile)
-  }
-
-  /// A workspace on a profile that has none open, named after it.
-  @discardableResult
-  public func createWorkspace(onProfile profile: BrowserProfile) -> Workspace {
-    createWorkspace(title: profile.name, icon: "", profileID: profile.id, goTo: false)
   }
 
   /// The profile new workspaces get. Existing workspaces stay where they are.

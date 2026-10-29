@@ -112,20 +112,19 @@ extension PreferencesCategory.WebsiteSection {
 }
 
 /// Old `PagePreferencesView`: title + Reset, Preferences (Dew Ad Blocker, Zoom), Permissions (Location,
-/// Notifications, Camera, Microphone, Auto-Play), Compatibility ("Load page as"), External links (Add to workspace,
-/// Open in mini-window) and, in the popover, Website data.
+/// Notifications, Camera, Microphone, Auto-Play), Compatibility ("Load page as") and, in the popover, Website data. A
+/// site's "Add to workspace" and "Open in mini-window" went to Preferences › External links (the rules, the preview
+/// mode; 2026-10-29).
 public struct SitePreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let editor: SitePreferenceEditor
-  let workspaces: [WorkspaceSummary]
   var showsWebsiteData = false
   var env: CommandEnvironment?
   @State private var resetHovered = false
 
-  public init(editor: SitePreferenceEditor, workspaces: [WorkspaceSummary], showsWebsiteData: Bool = false, env: CommandEnvironment? = nil) {
+  public init(editor: SitePreferenceEditor, showsWebsiteData: Bool = false, env: CommandEnvironment? = nil) {
     self.editor = editor
-    self.workspaces = workspaces
     self.showsWebsiteData = showsWebsiteData
     self.env = env
   }
@@ -185,21 +184,6 @@ public struct SitePreferencesView: View {
         }
         .pickerStyle(.menu)
         .frame(width: 120)
-      }
-
-      sectionTitle("External links")
-      row(icon: "folder.fill", title: "Add to workspace") {
-        Picker("", selection: Binding(get: { editor.openIn }, set: { editor.setOpenIn($0) })) {
-          ForEach(workspaces.filter { !$0.isSpecial }) { workspace in
-            Text(IconText.titleWithIcon(workspace)).tag(PagePreference.OpenInWorkspace.workspace(workspaceId: workspace.id.uuidString))
-          }
-          Text(workspaces.first(where: \.isSpecial).map { IconText.titleWithIcon($0) } ?? "Shared with me").tag(PagePreference.OpenInWorkspace.sharedWithMe)
-        }
-      }
-      row(icon: "pip", title: "Open in mini-window") {
-        Toggle("", isOn: Binding(get: { editor.popOutOn }, set: { editor.setPopOut($0) }))
-          .toggleStyle(.switch)
-          .scaleEffect(0.8, anchor: .trailing)
       }
 
       if showsWebsiteData, let host = editor.host {
@@ -292,8 +276,8 @@ struct SitePreferencesListView: View {
         ScrollView {
           SitePreferencesView(editor: SitePreferenceEditor(host: selected.isEmpty ? nil : selected, store: SitePreferenceStoreObserver(sites.store) { revision += 1 },
                                                            engine: sites.engine),
-                              workspaces: env.context.workspaces, env: env)
-            .padding(10)
+                              env: env)
+            .padding(.vertical, 4)
         }
         .id(selected)
       } else {

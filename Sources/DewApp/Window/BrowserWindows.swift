@@ -483,6 +483,7 @@ extension BrowserWindows: ActionEffects {
     effects(showing: workspace).workspaceProfileDidChange(workspace)
   }
   func deleteProfileData(_ profile: ProfileKind) { activeEffects.deleteProfileData(profile) }
+  func offerLinkRuleMove(to workspace: Workspace) { activeEffects.offerLinkRuleMove(to: workspace) }
   func setSplitScreen(open: Bool) { (closing?.effects ?? activeEffects).setSplitScreen(open: open) }
   func showSideHome() { (closing?.effects ?? activeEffects).showSideHome() }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
@@ -533,4 +534,5 @@ extension BrowserWindows: TabRuntimeHost {
   func downloadUpdated(_ item: any DownloadItem) { effects(showingDownload: item).downloadUpdated(item) }
   func linkHovered(_ url: URL?, in tab: BrowserTab?) { effects(for: tab).linkHovered(url, in: tab) }
   func externalLinkDidRedirect(_ tab: BrowserTab) { activeEffects.externalLinkDidRedirect(tab) }
+  func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) { activeEffects.miniWindowPageDidNavigate(tab, clicked: clicked) }
 }

@@ -15,15 +15,12 @@ public struct PreferencesModalView: View {
   var passwords: (() -> AnyView)?
   /// Settings › Profiles (the app's `ProfilesPreferencesView`).
   var profiles: (() -> AnyView)?
-  /// The sheet's surface (the app's Liquid Glass panel); nil, the theme colour.
-  var surface: AnyView?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
-              profiles: (() -> AnyView)? = nil, surface: AnyView? = nil) {
+              profiles: (() -> AnyView)? = nil) {
     self.env = env
-    self.surface = surface
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
@@ -60,7 +57,7 @@ public struct PreferencesModalView: View {
     }
     .fixedSize(horizontal: true, vertical: true)
     .padding(15)
-    .background { if let surface { surface } else { theme.background } }
+    .background(theme.background)
     .panelOverlay(showOverlay: true)
   }
 
@@ -300,7 +297,7 @@ public struct CustomizePreferencesView: View {
 // MARK: - Pages & Links
 
 /// Settings › Pages & Links (settings redesign, 2026-10-30; was External links): links that come from other apps (the
-/// preferred workspace, the apps pages open without asking),
+/// mini-window preview, the preferred workspace, the "always open in" rules, the apps pages open without asking),
 /// what hovering and clicking a link does (its address, Peek), and how locked pages sit. The rules need Dew to
 /// receive links: while it isn't the default browser they're greyed, with a pointer to General.
 struct PagesAndLinksPreferencesView: View {
@@ -330,6 +327,12 @@ struct PagesAndLinksPreferencesView: View {
                                            : "Links from other apps skip these settings. Set it in General.",
                           id: "externalLinks.setDefault") { navigate(.general) }
         }
+        SettingsPicker("Preview in the mini-window first", subtitle: "A link that skips it opens in its workspace, with a toast to move it.",
+                       id: "Preview links in the mini-window first",
+                       selection: Binding(get: { ctx.linkPreviewMode }, set: { ctx.linkPreviewMode = $0 })) {
+          ForEach(LinkPreviewMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .settingsUnavailable(!routes)
         SettingsPicker("Preferred workspace", subtitle: "Where links without a rule go.",
                        selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) })) {
           ForEach(ctx.workspaces.filter { !$0.isSpecial }) { workspace in
@@ -340,6 +343,9 @@ struct PagesAndLinksPreferencesView: View {
           }
         }
         .settingsUnavailable(!routes)
+        LinkRulesSection(env: env)
+          .settingsRowPadding()
+          .settingsUnavailable(!routes)
         AppsOpenedWithoutAskingRows(env: env)
           .settingsRowPadding()
       }
