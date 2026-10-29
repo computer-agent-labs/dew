@@ -376,6 +376,51 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after popup")
       }
 
+      // 2026-10-29: Bitwarden's "Log in with passkey?" window, opened during Google's sign-in pop-up, went to the
+      // sidebar under the pop-up's card. The probe extension opens and removes its window the same way
+      // (`chrome.windows.create` popup, `chrome.windows.remove`).
+      s.test("popup: a window an extension opens during a sign-in pop-up shows over it; the pop-up is back once the extension closes it", requires: web) { ctx in
+        let (d, w) = try await ctx.shell()
+        _ = try await ctx.probeExtension()
+        let t = try await ctx.workspace(d, "Extension window", tree: [("site", [])])
+        let (ws, id) = (t.ws, t["site"])
+        try await ctx.clickRow(d, w, id)
+        try await ctx.waitUntil("site displayed", timeout: 3) { ctx.isDisplayed(d, w, id) }
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
+        try await ctx.loadFixture(b, "/popup/opener.html")
+        try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+        let tabsBefore = ctx.order(d, ws)
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
+        try await ctx.waitUntil("sign-in popup presented", timeout: 4) { d.e2ePresentedPopupTabID() != nil }
+        let signIn = d.e2ePresentedPopupTabID()!
+        let signInPopup = try ctx.unwrap(d.e2eBrowser(tabID: signIn), "sign-in popup browser")
+        try await ctx.waitForJS(signInPopup, "window.__ready === true", timeout: 10)
+        ctx.capture(w, "sign-in-popup")
+        let windowURL = try ctx.fixture("/popup/child.html", ["via": "chrome-windows-create"])
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-window', url: '\(windowURL.absoluteString)'}, '*'), true)")
+        try await ctx.waitUntil("the extension's window presented over the sign-in popup", timeout: 15) {
+          d.e2ePresentedPopupTabID().map { $0 != signIn } ?? false
+        }
+        let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID()!), "extension window browser")
+        try await ctx.waitUntil("extension window hosted in the main window", timeout: 5) { ext.view.window === w }
+        ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
+                   ext.state.url?.absoluteString ?? "nil")
+        ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")
+        try await ctx.waitForJS(ext, "document.readyState === 'complete' && document.visibilityState === 'visible'", timeout: 10)
+        try await Task.sleep(for: .milliseconds(300))
+        ctx.capture(w, "extension-window-over-popup")
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'close-window'}, '*'), true)")
+        try await ctx.waitUntil("the sign-in popup is back on top", timeout: 10) { d.e2ePresentedPopupTabID() == signIn }
+        let popup = signInPopup
+        try await ctx.waitForJS(popup, "window.__ready === true", timeout: 10)
+        try await Task.sleep(for: .milliseconds(300))
+        ctx.capture(w, "sign-in-popup-back")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#authorize", handle: popup), in: w)
+        try await ctx.waitForJS(b, "window.__result.pass === true", timeout: 15)
+        try await ctx.waitUntil("sign-in popup dismissed", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
+        ctx.expectEqual(ctx.order(d, ws), tabsBefore, "still no page in the sidebar")
+      }
+
       s.test("tabs: title / favicon / loading state flow into the sidebar model", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let url = try ctx.fixture(ctx.runner.engineIsMock ? "/tab" : "/nav/title-change.html", ["n": "77"])

@@ -435,6 +435,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
+  /// The page whose popup is on top in the key window (this window's, or one of its mini-windows').
+  func pageWithPopupShown() -> BrowserTab? {
+    guard case .popup(_, let sourceID) = app.keyWindowModals.current else { return nil }
+    return app.library.tab(withID: sourceID)
+  }
+
   func popupDidClose(_ popup: any BrowserHandle) {
     app.modals.dismissPopup(popup)
     miniWindows.dismissPopup(popup)

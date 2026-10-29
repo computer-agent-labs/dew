@@ -162,6 +162,22 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     })();
     return true;
   }
+  if (msg.type === 'open-window' && typeof msg.url === 'string') {
+    // chrome.windows.create popup window, like a password manager's passkey / unlock window.
+    chrome.windows.create({url: msg.url, type: 'popup', width: 400, height: 600}).then(function (w) {
+      chrome.storage.local.set({openedWindowId: w.id});
+      sendResponse({windowId: w.id});
+    }, function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'close-window') {
+    // The extension closes the window it opened (chrome.windows.remove, not the page's window.close()).
+    chrome.storage.local.get('openedWindowId').then(function (s) {
+      if (s.openedWindowId === undefined) { sendResponse({error: 'no window'}); return; }
+      return chrome.windows.remove(s.openedWindowId).then(function () { sendResponse({closed: s.openedWindowId}); });
+    }).catch(function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
   if (msg.type === 'probe-request') {
     (async function () {
       const p = await probe();

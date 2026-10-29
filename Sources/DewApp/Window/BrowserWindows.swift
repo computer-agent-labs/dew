@@ -508,6 +508,12 @@ extension BrowserWindows: TabRuntimeHost {
     effects(for: source).confirmSubpage(from: source, decide: decide)
   }
 
+  /// The key mini-window's popup (whichever window it came from), else the active window's.
+  func pageWithPopupShown() -> BrowserTab? {
+    let keyMini = entries.first { $0.app.miniWindowTabID != nil }?.app.effects
+    return (keyMini ?? activeEffects).pageWithPopupShown()
+  }
+
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { effects(for: tab).present(jsDialog: jsDialog, for: tab) }
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { effects(for: tab).present(permission: permission, for: tab) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {

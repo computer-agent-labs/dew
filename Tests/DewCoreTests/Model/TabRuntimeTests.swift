@@ -17,6 +17,8 @@ final class TabRuntimeTests: XCTestCase {
     }
     var redirected: [BrowserTab] = []
     func externalLinkDidRedirect(_ tab: BrowserTab) { redirected.append(tab) }
+    var shownPopupPage: BrowserTab?
+    func pageWithPopupShown() -> BrowserTab? { shownPopupPage }
   }
 
   var engine: MockBrowserEngine!
@@ -866,6 +868,26 @@ final class TabRuntimeTests: XCTestCase {
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
     XCTAssertEqual(ws.tabs.count, 1)
     XCTAssertTrue(ws.tabs[0].liveState.hasBrowser)
+  }
+
+  func testUnparentedBrowserShowsOverTheSignInPopup() async {
+    let source = openTab("https://a.com")
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let signIn = host.popups[0].0 as! MockBrowserHandle
+    host.shownPopupPage = source
+    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!)
+    XCTAssertEqual(ws.tabs.count, 1, "not a page in the sidebar, behind the popup")
+    XCTAssertEqual(host.popups.count, 2)
+    let ext = host.popups[1].0
+    XCTAssertTrue(host.popups[1].1 === source, "over the popup's page")
+    XCTAssertTrue(runtime.popupSource(of: ext) === source)
+    XCTAssertEqual(source.liveState.popupBrowserID, signIn.id, "the page's own popup stays its popup")
+    ext.close(force: true)
+    XCTAssertTrue(host.closedPopups.contains { $0 === ext }, "its card goes when the extension closes its window")
+    XCTAssertEqual(source.liveState.popupBrowserID, signIn.id, "the sign-in popup below comes back")
+    XCTAssertFalse(signIn.isClosed)
   }
 
   func testSuspensionPolicy() {

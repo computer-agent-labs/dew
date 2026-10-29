@@ -650,7 +650,7 @@ extension AppState: CommandContext {
   }
 
   /// The questions of the key window: the key mini-window's (`MiniWindowController.modals`), else the main window's.
-  private var keyWindowModals: ModalPresenter {
+  var keyWindowModals: ModalPresenter {
     miniWindowTabID.flatMap { effects.miniWindows.modals(for: $0) } ?? modals
   }
 

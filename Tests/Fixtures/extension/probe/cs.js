@@ -62,6 +62,10 @@
       chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
       return;
     }
+    if (e.data.what === 'open-window' || e.data.what === 'close-window') {
+      chrome.runtime.sendMessage({type: e.data.what, url: e.data.url}, function (resp) { publish(e.data.what, resp || null); });
+      return;
+    }
     chrome.runtime.sendMessage({type: 'probe-request', what: e.data.what || 'probe'}, function (resp) {
       publish('probe', resp || null);
     });

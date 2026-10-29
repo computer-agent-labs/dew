@@ -16,6 +16,9 @@ public protocol TabRuntimeHost: AnyObject {
   /// Return true when the host asks the user; it then calls `decide(true)` once the
   /// mini-window is closed (open the subpage in the main window) or `decide(false)` (drop it). False: open as usual.
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool
+  /// The page whose popup (a sign-in window, a Peek) is on top in the key window, if any: a page an extension opens
+  /// then shows over that popup (`TabRuntime.unparented`).
+  func pageWithPopupShown() -> BrowserTab?
   /// A page's questions; `tab` is the asking page's (`TabRuntime.askingTab(for:)`: a popup's are its opener's).
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
@@ -42,6 +45,7 @@ public extension TabRuntimeHost {
   func popupDidClose(_ popup: any BrowserHandle) {}
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
+  func pageWithPopupShown() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
@@ -394,7 +398,7 @@ public final class TabRuntime {
     peeks.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
-    findTab(sourceID)?.liveState.popupBrowserID = nil
+    findTab(sourceID)?.liveState.forgetPopup(id)
     popup.close(force: false)
   }
 
@@ -408,7 +412,7 @@ public final class TabRuntime {
     guard let sourceID = popups.removeValue(forKey: id) else { return nil }
     popupHandles[id] = nil
     let source = findTab(sourceID)
-    source?.liveState.popupBrowserID = nil
+    source?.liveState.forgetPopup(id)
     let url = popup.state.url ?? URL(string: "about:blank")!
     // Another workspace is switched to only once the page has the popup's browser (`openChildTab`).
     guard let workspace = destination(forPagesOf: source),
@@ -1277,7 +1281,7 @@ public final class TabRuntime {
     peeks.remove(registered)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
-      findTab(sourceID)?.liveState.popupBrowserID = nil
+      findTab(sourceID)?.liveState.forgetPopup(registered)
       host?.popupDidClose(browser)
     }
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
@@ -1368,6 +1372,17 @@ public final class TabRuntime {
   }
 
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
+    // A window an extension opens while a popup is up (a password manager's passkey or unlock window during a sign-in
+    // popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind it. Its
+    // popup's page is the asker; the popup below comes back once the extension closes its window.
+    if disposition != .newBackgroundTab, let source = host?.pageWithPopupShown(),
+       !source.isPrivatePage || browser.profile.isIncognito {
+      popups[browser.id] = source.id
+      popupHandles[browser.id] = browser
+      browser.delegate = delegateProxy
+      host?.presentPopup(browser, for: source)
+      return
+    }
     let url = browser.state.url ?? URL(string: "about:blank")!
     // A tab Chrome created in a profile other than Personal (its extensions) belongs to a workspace on that profile: the
     // current one if it is, else the most recently used; one created in a private page's context (an extension acting
@@ -1649,6 +1664,12 @@ public final class TabRuntime {
 extension TabLiveState {
   func lastErrorCleared() {
     if loadState.hasError { loadState = .notLoaded }
+  }
+
+  /// `id`'s popup is gone: the page's link to it goes, unless it's another popup's (an extension's window shown over
+  /// the page's sign-in popup isn't the page's own).
+  func forgetPopup(_ id: BrowserID) {
+    if popupBrowserID == id { popupBrowserID = nil }
   }
 }
 
