@@ -19,11 +19,12 @@ final class MiniWindowRegistry {
   /// - Parameters:
   ///   - frame: where the window goes (the mini-window a new link replaces, `AppEffects.openLinkFromOtherApp`); nil:
   ///     centred, cascaded by `index`.
-  ///   - alreadyOpen: a link from another app showing the page it found open (2026-10-29): "Open a copy" shows.
+  ///   - alreadyOpen: a link from another app showing the page it found open (2026-10-29): another workspace
+  ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
   func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, frame: NSRect? = nil, alreadyOpen: Bool = false) {
     guard !app.requiresSignIn else { return }
     if let existing = controllers[tab.id] {
-      existing.state.alreadyOpen = alreadyOpen
+      // The same link again while its page shows here: still the link's own page (or still the one found open).
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
@@ -69,6 +70,9 @@ final class MiniWindowRegistry {
   var externalTabs: [BrowserTab] { controllers.values.filter(\.state.external).compactMap(\.tab) }
 
   func isExternal(_ tab: BrowserTab) -> Bool { controllers[tab.id]?.state.external ?? false }
+
+  /// A link's mini-window showing the page that was already open where the link went (`MiniWindowState.alreadyOpen`).
+  func showsAlreadyOpenPage(_ tab: BrowserTab) -> Bool { controllers[tab.id]?.state.alreadyOpen ?? false }
 
 
   /// Tab shown by `window` when it is a pop-out mini-window.
@@ -141,8 +145,8 @@ final class MiniWindowState {
   var looksKey: Bool { isKey || showWorkspaceList }
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
-  /// A link from another app whose page was already open in its workspace shows that page: "Open a copy" offers a new
-  /// one (2026-10-29).
+  /// A link from another app whose page was already open in its workspace shows that page. It stays there: another
+  /// workspace picked in the ⌄ list gets a copy, and a click inside doesn't move it (2026-10-29).
   var alreadyOpen = false
 
   init(external: Bool) { self.external = external }

@@ -304,9 +304,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar (Air
   /// Traffic, 2026-10-28/29): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
   /// none: the preferred one, "Shared with me" by default, where the page goes last). A page already open there at that
-  /// address is shown instead of a copy ("Open a copy" offers one). It previews in a link's mini-window ("Keep in
-  /// <workspace>") unless Preferences › External links says otherwise; then it shows in the main window, with a toast to
-  /// change where it went.
+  /// address is shown instead of a copy (another workspace picked for it gets one). It previews in a link's mini-window
+  /// ("Keep in <workspace>") unless Preferences › External links says otherwise; then it shows in the main window, with
+  /// a toast to change where it went.
   func openLinkFromOtherApp(_ url: URL) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
@@ -363,14 +363,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }))
   }
 
-  /// "Open a copy" in a link's mini-window showing a page that was already open: a new page at its address, shown in the
-  /// mini-window instead; the open page stays where it was.
-  func openCopy(of tab: BrowserTab) {
-    guard let ws = tab.workspace, let url = tab.url,
-          let copy = app.actions.createTab(in: ws, url: url, switchToTab: false, createLastTab: ws.isSharedWithMe) else { return }
-    openLinkMiniWindow(for: copy, alreadyOpen: false)
-  }
-
   /// Moves a link's page to its rule's workspace (no undo: where a link lands isn't an edit). On a workspace with other
   /// cookies it opens again there, signed in. Returns whether it moved, and whether it opened again.
   @discardableResult
@@ -407,14 +399,23 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
   /// "contains <site>" sends the site's links there from now on (2026-10-29; it replaces one for the same site);
-  /// the page moves there and returns to the main window.
+  /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
+  /// there and shows instead (2026-10-29).
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
     // Not for a private page: rules are saved, and its site stays private.
     if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
     }
-    if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
     tab.liveState.openingFromExternalLink = false
+    if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
+      guard let url = tab.url,
+            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, createLastTab: workspace.isSharedWithMe) else { return }
+      closeMiniWindow(tab)
+      app.actions.goToTab(copy)
+      app.services.windows?.showActiveWindow()
+      return
+    }
+    if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
     returnFromMiniWindow(tab)
   }
 
@@ -466,7 +467,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// clicked (2026-10-29), so the page moves to that rule's workspace; one with no rule changes nothing, and the
   /// mini-window stays open whatever previews say.
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {
-    guard miniWindows.isExternal(tab), tab.workspace?.isPrivate == false, let match = app.library.linkRule(for: clicked) else { return }
+    // A page that was already open isn't the link's to move: a click in it stays, as in the main window.
+    guard miniWindows.isExternal(tab), !miniWindows.showsAlreadyOpenPage(tab), tab.workspace?.isPrivate == false,
+          let match = app.library.linkRule(for: clicked) else { return }
     move(tab, toRuleWorkspace: match.workspace)
   }
 

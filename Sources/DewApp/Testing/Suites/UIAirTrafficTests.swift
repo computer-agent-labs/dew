@@ -2,14 +2,14 @@ import AppKit
 import DewCore
 
 /// Air Traffic (2026-10-28/29): "always open in" rules typed in Preferences › External links send links from other
-/// apps to their workspace (in its profile, after a redirect too); a page already open there is shown, with "Open a
-/// copy"; one link mini-window at a time; previews skipped for rule links with a toast to change it; "Keep in" follows a
-/// click to a site with a rule; an archived workspace's rules are paused.
+/// apps to their workspace (in its profile, after a redirect too); a page already open there is shown, and stays there
+/// when another workspace is picked (a copy goes); one link mini-window at a time; previews skipped for rule links with a
+/// toast to change it; "Keep in" follows a click to a site with a rule; an archived workspace's rules are paused.
 extension UISuites {
   func addAirTrafficTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
 
-    s.test("air traffic: a rule typed in Preferences › External links sends links from other apps to its workspace, in its profile, after a redirect too; the same link again shows the open page, with Open a copy",
+    s.test("air traffic: a rule typed in Settings › Pages & Links sends links from other apps to its workspace, in its profile, after a redirect too; the same link again shows the open page, which stays when another workspace is picked (a copy goes there)",
            timeout: 90, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -49,19 +49,41 @@ extension UISuites {
         app.runtime.browser(for: page)?.profile == profile.engineProfile && page.liveState.loadState == .loaded(nil)
       }
 
-      // The same link again: the open page, not a copy; "Open a copy" makes one.
+      // The same link again before it's kept: still the link's own page (another workspace would move it).
+      delegate.open(url)
+      ctx.expect(app.effects.miniWindows.isOpen(page) && !app.effects.miniWindows.showsAlreadyOpenPage(page), "still the link's own page")
+      app.effects.returnFromMiniWindow(page)
+      try await ctx.waitUntil("kept in the rule's workspace", timeout: 3) { !app.effects.miniWindows.isOpen(page) && page.workspace === rulesWS }
+
+      // Once kept, the same link again: the open page, not a copy.
       delegate.open(url)
       let mini = try await site.preview(d, url, in: rulesWS)
       ctx.expect(mini === page, "the page already open")
       ctx.expectEqual(rulesWS.tabs.filter { $0.url == url }.count, 1, "no copy")
       let window = try ctx.unwrap(d.e2eMiniWindow(tabID: page.id.uuidString), "its mini-window")
-      let copyButton = try await ctx.visibleControl("miniWindow.openCopy.\(page.id.uuidString)", in: window, "Open a copy")
+      let chevron = try await ctx.visibleControl("miniWindow.openIn.list.\(page.id.uuidString)", in: window, "⌄")
       _ = ctx.capture(window, "mini-window-already-open")
-      await E2EInput.click(at: NSPoint(x: copyButton.midX, y: copyButton.midY), in: window)
-      try await ctx.waitUntil("a copy shows in the mini-window instead", timeout: 5) {
-        rulesWS.tabs.filter { $0.url == url }.count == 2 && !app.effects.miniWindows.isOpen(page)
-          && app.effects.miniWindowTabs.contains { $0.url == url && $0 !== page }
+
+      // Another workspace picked in ⌄: the open page stays where it was; a copy goes there and shows.
+      let list = try ctx.unwrap((window.windowController as? MiniWindowController)?.workspaceList, "the link's ⌄ list")
+      await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: window)
+      try await ctx.waitUntil("⌄ opens the list", timeout: 3) { list.phase == .shown }
+      let listWindow = try ctx.unwrap(list.window, "list window")
+      ctx.env.registerOwnWindow(listWindow)
+      try await ctx.waitUntil("its field has the keyboard", timeout: 2) { listWindow.isKeyWindow && listWindow.firstResponder is NSTextView }
+      await E2EInput.type(hereWS.displayTitle, in: listWindow)
+      try await ctx.waitUntil("the workspace typed", timeout: 2) { list.session.query == hereWS.displayTitle }
+      await E2EInput.press(.returnKey, in: listWindow)
+      try await ctx.waitUntil("a copy shows in the picked workspace; the open page stays", timeout: 5) {
+        page.workspace === rulesWS && !app.effects.miniWindows.isOpen(page) && app.currentWorkspace === hereWS
+          && app.mainPaneTab.map { $0 !== page && $0.url == url && $0.workspace === hereWS } == true
       }
+      ctx.expectEqual(rulesWS.tabs.filter { $0.url == url }.count, 1, "the open page still there, once")
+
+      // Once more: still the open page; a new link then takes its mini-window's place.
+      delegate.open(url)
+      let again = try await site.preview(d, url, in: rulesWS)
+      ctx.expect(again === page, "the open page again")
 
       // A link without a rule that redirects to the site: moved to the rule's workspace, one link mini-window still.
       let redirected = try site.url("/nav/a.html", "redirect")

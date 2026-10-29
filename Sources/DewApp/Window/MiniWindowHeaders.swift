@@ -56,7 +56,6 @@ private struct MiniWindowActions: View {
   @State private var hoveringExit = false
   @State private var hoveringKeep = false
   @State private var hoveringChevron = false
-  @State private var hoveringCopy = false
 
   var body: some View {
     HStack(spacing: 0) {
@@ -87,10 +86,6 @@ private struct MiniWindowActions: View {
             .accessibilityIdentifier("miniWindow.openIn.list")
             .e2eFrame("miniWindow.openIn.list.\(tab.id.uuidString)")
         }
-        if window.alreadyOpen {
-          divider(hidden: hoveringChevron || hoveringCopy || window.showWorkspaceList)
-          openCopyButton
-        }
       } else {
         divider(hidden: doneHovered || hoveringExit)
         Button { app.effects.returnFromMiniWindow(tab) } label: {
@@ -116,20 +111,6 @@ private struct MiniWindowActions: View {
       .frame(width: 1, height: 14)
       .opacity(hidden ? 0 : 1)
       .animationWrapper(.easeInOut(duration: 0.1), value: hidden)
-  }
-
-  /// The link's page was already open in its workspace, and this is it: "Open a copy" shows a new page at its address
-  /// here instead (2026-10-29).
-  private var openCopyButton: some View {
-    Button { app.effects.openCopy(of: tab) } label: {
-      Text("Open a copy")
-        .padding(.horizontal, 6)
-        .contentShape(Rectangle())
-    }
-    .tabActionStyle(.text, hovering: $hoveringCopy)
-    .topBarToolTip([TopBarToolTip("This page was already open: open another one")])
-    .accessibilityIdentifier("miniWindow.openCopy")
-    .e2eFrame("miniWindow.openCopy.\(tab.id.uuidString)")
   }
 
   /// "Keep in <workspace icon> <workspace>": the page stays in that workspace and shows in the main window (⌥O).
