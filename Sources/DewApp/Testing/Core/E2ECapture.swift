@@ -37,6 +37,16 @@ enum E2ECapture {
     return fn(rect, onScreenOnly, 0, bestResolution)?.takeRetainedValue()
   }
 
+  /// Captures what's on screen in `rect` (screen points, AppKit's bottom-left origin): every window, child windows
+  /// (tooltips) included.
+  static func screenImage(in rect: NSRect) -> CGImage? {
+    guard let fn = createImage, let primary = NSScreen.screens.first else { return nil }
+    let onScreenOnly: UInt32 = 1 << 0
+    let bestResolution: UInt32 = 1 << 3
+    let flipped = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+    return fn(flipped, onScreenOnly, 0, bestResolution)?.takeRetainedValue()
+  }
+
   static func pngData(_ image: CGImage) -> Data? {
     let data = NSMutableData()
     guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }

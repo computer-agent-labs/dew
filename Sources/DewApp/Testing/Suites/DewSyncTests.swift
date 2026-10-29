@@ -71,7 +71,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         let buttonCenter = NSPoint(x: button.midX, y: button.midY)
         await E2EInput.hover(to: buttonCenter, in: w)
         try await ctx.waitUntil("its tooltip shows", timeout: 3) {
-          NSApp.windows.contains { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+          NSApp.windows.contains { $0 is TopBarToolTipWindow && $0.isVisible }
         }
         ctx.capture(w, "sidebar-last-save")
         ws.addToTabs(BrowserTab(url: try ctx.fixture("/nav/b.html"), title: "Sync prefs 2"))

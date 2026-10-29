@@ -26,11 +26,11 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("sidebar.workspaceTitle", in: w).map { $0.minY > sync.maxY + 40 } ?? false,
                  "the workspace title isn't in the footer any more")
 
-      // Tooltip: an NSPopover window above the button (its frame includes shadow margins, so compare centres).
+      // Tooltip: its own window above the button (compare centres).
       await E2EInput.hover(to: NSPoint(x: sync.midX, y: sync.midY), in: w)
       let syncOnScreen = w.convertToScreen(sync)
       @MainActor func tooltipAbove() -> NSWindow? {
-        NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") && $0.frame.midY > syncOnScreen.maxY }
+        NSApp.windows.first { $0 is TopBarToolTipWindow && $0.isVisible && $0.frame.midY > syncOnScreen.maxY }
       }
       try await ctx.waitUntil("sync's tooltip shows above it", timeout: 3) { tooltipAbove() != nil }
       _ = ctx.capture(w, "footer-sync-tooltip")

@@ -84,7 +84,9 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(700))
         WindowSnapshot.write(window: window, to: dir.appendingPathComponent("\(name).png"))
         // Popovers are windows of their own (Workspace Settings, tooltips): `<name>-popover<i>.png`.
-        let popovers = NSApp.windows.filter { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        let popovers = NSApp.windows.filter {
+          $0 !== window && $0.isVisible && ($0 is TopBarToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
+        }
         for (i, popover) in popovers.enumerated() {
           WindowSnapshot.write(window: popover, to: dir.appendingPathComponent("\(name)-popover\(i).png"))
         }

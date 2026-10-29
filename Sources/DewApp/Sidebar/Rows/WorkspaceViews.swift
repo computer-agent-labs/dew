@@ -338,7 +338,7 @@ struct WorkspaceSettingsPopover: View {
     }
     .buttonStyle(.standard(color: .primary.opacity(editing == .icon ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
                            pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0, clipsLabel: false))
-    .help("Change Icon")
+    .topBarToolTip([TopBarToolTip("Change Icon")])
     .accessibilityIdentifier("workspaceTitle.icon")
     .e2eFrame("workspaceSettings.icon")
   }

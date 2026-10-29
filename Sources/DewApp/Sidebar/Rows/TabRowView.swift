@@ -306,7 +306,9 @@ struct TabRowView: View {
         if showsDone {
           Button { app.actions.removeTab(tab); hoveringDone = false } label: { Image(systemName: "checkmark") }
             .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
-            .help("Mark as done")
+            .topBarToolTip([TopBarToolTip("Mark as done",
+                                          shortcut: tab.displayInSideView ? TopBarShortcut.doneSidePage : TopBarShortcut.doneMainPage)],
+                           placement: .trailing)
             // Gone under the pointer (locked, renamed, the hover moved on): no "exited" may come.
             .onDisappear { hoveringDone = false }
             .zIndex(4)
@@ -593,7 +595,8 @@ struct BackToLockedURLButton: View {
       hovering = false
     } label: { Image(systemName: "arrow.left") }
       .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
-      .help("Go back to locked page")
+      .topBarToolTip([TopBarToolTip("Go back to locked page",
+                                    shortcut: tab.displayInSideView ? TopBarShortcut.goBackToSideLockedURL : TopBarShortcut.goBackToMainLockedURL)])
   }
 }
 
@@ -624,7 +627,7 @@ struct LockToggle: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .help(tab.locked ? "Unlock page" : "Lock page")
+    .topBarToolTip([TopBarToolTip(tab.locked ? "Unlock page" : "Lock page")])
     .accessibilityIdentifier("tabRow.lock")
   }
 }
@@ -640,6 +643,8 @@ struct MiniWindowButton: View {
       Image(systemName: hovering ? "pip.exit" : "pip").scaleEffect(x: -1)
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
-    .help("Close mini-window")
+    .topBarToolTip([TopBarToolTip("Close mini-window",
+                                  shortcut: tab.displayInSideView ? TopBarShortcut.toggleSidePagePopOut : TopBarShortcut.toggleMainPagePopOut)],
+                   placement: .trailing)
   }
 }

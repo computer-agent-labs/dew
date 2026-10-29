@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// Found: closed mini-windows stayed behind as empty, see-through windows in Mission Control. A header button's
-/// tooltip (an `NSPopover`) that was showing when the button closed the window kept the closed window alive; popped out
+/// tooltip (then an `NSPopover`, now its own child window) that was showing when the button closed the window kept the closed window alive; popped out
 /// again, the page then went to that closed window instead of the new one. Controls are clicked through
 /// `E2EViewFrames` (real events delivered to the mini-window).
 extension UISuites {
@@ -109,9 +109,9 @@ extension UISuites {
   }
 }
 
-/// A visible popover (tooltip, list) attached to `window`.
+/// A visible popover (list) or tooltip attached to `window`.
 @MainActor private func popover(of window: NSWindow) -> NSWindow? {
-  window.childWindows?.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+  window.childWindows?.first { $0.isVisible && ($0 is TopBarToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
 }
 
 /// The window server still showing window `number` (on this desktop).

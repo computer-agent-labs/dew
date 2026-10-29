@@ -176,7 +176,8 @@ struct CreatePageButtonView: View {
           .smoothCornerRadius(10)
         }
         .buttonStyle(.plain)
-        .help("or just use \(inSide ? "⇧⌘T" : "⌘T")")
+        .topBarToolTip([TopBarToolTip("or just use", shortcut: inSide ? TopBarShortcut.newPageInSide : TopBarShortcut.newPage)],
+                       placement: .trailing)
         .onHover { hovering = $0 && !app.sidebar.isDragging }
         .padding(.vertical, 2)
         .opacity(app.sidebar.isDragging ? 0 : 1)

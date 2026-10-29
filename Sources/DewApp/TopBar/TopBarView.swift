@@ -596,7 +596,7 @@ struct TitleBarPill: View {
             .foregroundColor(side ? palette.accentAlt : palette.accent)
             .font(.system(size: 15, weight: .semibold))
             .frame(width: iconWidth, height: 30)
-            .help(tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")
+            .topBarToolTip([TopBarToolTip(tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")])
         }
         if showsIncognitoTag {
           IncognitoTag()

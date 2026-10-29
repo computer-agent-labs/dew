@@ -78,7 +78,7 @@ struct ExtensionIconButton: View {
     .buttonStyle(.tabText)
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: 29)
-    .help(info.name)
+    .topBarToolTip([TopBarToolTip(info.name, shortcut: TopBarShortcut.favoriteExtensionsLauncher)])
     // The active window's icons only (more windows: the popup hangs from the window it opened in).
     .modifier(IconFrameReporter(system: system, id: info.id,
                                 enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))

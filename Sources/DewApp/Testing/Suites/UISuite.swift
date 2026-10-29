@@ -788,6 +788,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar footer: title → Workspace Settings, sync, ⌘ → Command Line (UISidebarFooterTests.swift)
       addSidebarFooterTests(s)
+      // MARK: Tooltips draw their own bubble and tip (UIToolTipTests.swift)
+      addToolTipTests(s)
       // MARK: Applets (pinned pages above every shared-profile workspace's pages)
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)

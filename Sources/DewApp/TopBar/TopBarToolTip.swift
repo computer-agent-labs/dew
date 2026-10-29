@@ -3,11 +3,17 @@ import Combine
 import DewCore
 import SwiftUI
 
-// Top-bar tooltips with key-caps. The tooltip is a real `NSPopover` (system chrome and
-// arrow, `.applicationDefined`, animates = "Enable animations") anchored on a non-hit-testable view padded 5 pt
-// around the control. `.top` / `.topTrailing` tips map to `preferredEdge = .minY` on a non-flipped view, i.e. the
-// tip appears BELOW the control with the arrow on top; the sidebar footer's `.bottom` tips
-// appear above it (`placement: .above`). Show delay 0.3 s (1.5 s with "Reduce hints"); hidden while a modal is up.
+// Tooltips and key caps. An `NSPopover` no longer fits them: macOS 26+ draws
+// popovers with near-pill
+// corners and a soft tip that only joins a flat edge, so a 35 pt side tooltip wobbled and a tip pushed to a corner
+// became a blob. The bubble is now our own click-through child window: the update card's continuous corners and
+// a soft tip on the flat part of the edge facing the control (a 35 pt tooltip beside its control just fits one);
+// when the screen edge pushes the tip off that part, the corner itself becomes the tip (the side edge runs straight to
+// the point).
+// Old `.top` tips appear below the control, `.bottom` above, `.leading` on its trailing side (flipping when there's no
+// room); Peek's buttons' above, or on their left with no room above. Show delay 0.3 s (1.5 s with "Reduce hints");
+// hidden while a modal is up, except over a modal's own controls (`overModals`).
+
 
 /// One tooltip row.
 struct TopBarToolTip: Identifiable, Equatable {
@@ -54,7 +60,15 @@ enum TopBarShortcut {
   static let togglePipMainPage = ["o"]
   static let togglePipSidePage = ["shift", "o"]
   static let doneMainPage = ["d"]
+  static let doneSidePage = ["shift", "d"]
   static let toggleMainPagePopOut = ["option", "o"]
+  static let toggleSidePagePopOut = ["shift", "option", "o"]
+  static let goBackToMainLockedURL = ["control", "r"]
+  static let goBackToSideLockedURL = ["shift", "control", "r"]
+  static let newPage = ["command", "t"]
+  static let newPageInSide = ["shift", "command", "t"]
+  static let createWorkspace = ["command", "n"]
+  static let favoriteExtensionsLauncher = ["e"]
 }
 
 extension View {
@@ -63,8 +77,8 @@ extension View {
   ///   - externalHover: hover reported by an AppKit overlay covering the control (replaces SwiftUI hover tracking).
   ///   - showWhen: extra gate replacing the hover state for showing (the title pill shows its tip only while one of
   ///     its hover zones is hovered; its own hover still drives the delay).
-  ///   - placement: below the control (top bar), above it (sidebar footer), or above it with no room there on the left
-  ///     (Peek's buttons: the column's top is by the window's).
+  ///   - placement: below the control (top bar), above it (sidebar footer), beside it (sidebar rows), or above it with
+  ///     no room there on the left (Peek's buttons: the column's top is by the window's).
   ///   - overModals: shown while a modal is up (a control of the modal's own: Peek's buttons).
   func topBarToolTip(_ tooltips: [TopBarToolTip], reversed: Bool = false, externalHover: Bool? = nil, showWhen: Bool? = nil,
                      placement: TopBarToolTipPlacement = .below, overModals: Bool = false) -> some View {
@@ -75,12 +89,11 @@ extension View {
 
 /// Side of the control the tooltip appears on.
 enum TopBarToolTipPlacement {
-  case below, above, aboveElseLeading
-
-  /// `NSPopover` edge on the (non-flipped) anchor view.
-  var preferredEdge: NSRectEdge { self == .below ? .minY : .maxY }
-  /// The edge it goes to when the screen has no room above: the popover would flip below, over the next control.
-  var fallbackEdge: NSRectEdge? { self == .aboveElseLeading ? .minX : nil }
+  case below, above
+  /// Beside the control, on its trailing side.
+  case trailing
+  /// Above the control; on its leading side when the screen has no room above (below would cover the next control).
+  case aboveElseLeading
 }
 
 private struct TopBarToolTipModifier: ViewModifier {
@@ -109,7 +122,7 @@ private struct TopBarToolTipModifier: ViewModifier {
       .padding(5)
       .overlay(
         TopBarToolTipAnchor(isPresented: shouldShow, tooltips: tooltips, palette: app.palette, animates: app.preferences.enableAnimations,
-                            preferredEdge: placement.preferredEdge, fallbackEdge: placement.fallbackEdge)
+                            placement: placement)
           .allowsHitTesting(false)
       )
       .padding(-5)
@@ -124,6 +137,8 @@ private struct TopBarToolTipModifier: ViewModifier {
 
   private var shouldShow: Bool {
     (showWhen ?? hovering) && timeComplete && !tooltips.isEmpty && (overModals || app.modals.current == nil) && sidebarShown
+      // A tile dragged from under the pointer sends no hover change: the tip would ride along beside the ghost.
+      && !app.sidebar.isDragging
       // ⌥⌘N's bar floats over another app: no Dew tip shows with it.
       && app.commandSystem?.env.modals.modal?.isQuickSearch != true
   }
@@ -143,33 +158,34 @@ private struct TopBarToolTipModifier: ViewModifier {
   }
 }
 
-/// Invisible anchor that owns the `NSPopover`.
+/// Invisible anchor (padded 5 pt around the control) that owns the bubble window.
 private struct TopBarToolTipAnchor: NSViewRepresentable {
   let isPresented: Bool
   let tooltips: [TopBarToolTip]
   let palette: Palette
   let animates: Bool
-  let preferredEdge: NSRectEdge
-  let fallbackEdge: NSRectEdge?
+  let placement: TopBarToolTipPlacement
 
   func makeNSView(context: Context) -> TopBarPassthroughView { TopBarPassthroughView() }
 
   func updateNSView(_ view: TopBarPassthroughView, context: Context) {
-    let content = AnyView(TopBarToolTipView(tooltips: tooltips).environment(palette))
-    context.coordinator.update(anchor: view, isPresented: isPresented, content: content, animates: animates, preferredEdge: preferredEdge,
-                               fallbackEdge: fallbackEdge)
+    context.coordinator.update(anchor: view, isPresented: isPresented, tooltips: tooltips, palette: palette, animates: animates,
+                               placement: placement)
   }
 
   static func dismantleNSView(_ view: TopBarPassthroughView, coordinator: Coordinator) {
-    coordinator.close()
+    coordinator.close(animated: false)
   }
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
   @MainActor
   final class Coordinator {
-    private var popover: NSPopover?
-    private var controller: TopBarPopoverController?
+    private var window: TopBarToolTipWindow?
+    private var hosting: NSHostingView<AnyView>?
+    /// Sizes the bubble's body before it is placed.
+    private lazy var measure = NSHostingView(rootView: AnyView(EmptyView()))
+    private var shown: (tooltips: [TopBarToolTip], layout: TopBarToolTipLayout)?
     /// Read once more in `deinit` (nonisolated), which only removes it.
     nonisolated(unsafe) private var windowWillClose: NSObjectProtocol?
 
@@ -177,47 +193,75 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
       if let windowWillClose { NotificationCenter.default.removeObserver(windowWillClose) }
     }
 
-    func update(anchor: NSView, isPresented: Bool, content: AnyView, animates: Bool, preferredEdge: NSRectEdge, fallbackEdge: NSRectEdge? = nil) {
+    func update(anchor: NSView, isPresented: Bool, tooltips: [TopBarToolTip], palette: Palette, animates: Bool,
+                placement: TopBarToolTipPlacement) {
       guard isPresented else {
-        close()
+        close(animated: animates)
         return
       }
-      if let controller {
-        controller.hosting.rootView = content
-        return
+      guard let parent = anchor.window, let screen = parent.screen ?? NSScreen.main else { return }
+      measure.rootView = AnyView(TopBarToolTipView(tooltips: tooltips).environment(palette))
+      let anchorOnScreen = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+      let layout = TopBarToolTipLayout.place(body: measure.fittingSize, anchor: anchorOnScreen, screen: screen.visibleFrame,
+                                             placement: placement)
+      if let shown, shown.tooltips == tooltips, shown.layout == layout, window != nil { return }
+      shown = (tooltips, layout)
+
+      let isNew = window == nil
+      let window = self.window ?? TopBarToolTipWindow()
+      let hosting = self.hosting ?? NSHostingView(rootView: AnyView(EmptyView()))
+      hosting.rootView = AnyView(TopBarToolTipBubble(tooltips: tooltips, layout: layout).environment(palette))
+      // The bubble takes the frame's colour, so its text follows the frame's scheme, not the control's (the top bar
+      // turns light under a light page while a dark frame stays dark).
+      window.appearance = NSAppearance(named: palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+      window.show(layout)
+      if isNew {
+        hosting.sizingOptions = []
+        window.contentView = hosting
+        window.level = parent.level
+        window.alphaValue = animates ? 0 : 1
+        parent.addChildWindow(window, ordered: .above)
+        self.window = window
+        self.hosting = hosting
+        // A shown tooltip keeps its window alive: a mini-window closed by the hovered button (pip.exit, Done) stayed
+        // behind as an empty window in Mission Control, and still claimed its page when it was popped out again.
+        windowWillClose = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
+                                                                 queue: nil) { [weak self] _ in
+          MainActor.assumeIsolated { self?.close(animated: false) }
+        }
       }
-      guard let window = anchor.window else { return }
-      let controller = TopBarPopoverController(content: content)
-      let popover = NSPopover()
-      popover.behavior = .applicationDefined
-      popover.animates = animates
-      popover.contentViewController = controller
-      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
-      // No room above on the screen: AppKit flipped it below, over the next control. Shown on the fallback side instead,
-      // before it's drawn.
-      if let fallbackEdge, let tip = controller.view.window,
-         tip.frame.midY < window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).midY {
-        popover.animates = false
-        popover.close()
-        popover.animates = animates
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: fallbackEdge)
-      }
-      self.popover = popover
-      self.controller = controller
-      // A shown popover keeps its window alive: a mini-window closed by the hovered button (pip.exit, Done) stayed
-      // behind as an empty window in Mission Control, and still claimed its page when it was popped out again.
-      windowWillClose = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                                               queue: nil) { [weak self] _ in
-        MainActor.assumeIsolated { self?.close() }
+      window.displayIfNeeded()
+      // The shadow follows the drawn bubble, which SwiftUI may finish drawing on the next pass.
+      window.invalidateShadow()
+      DispatchQueue.main.async { [weak window] in window?.invalidateShadow() }
+      if isNew, animates {
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0.12
+          window.animator().alphaValue = 1
+        }
       }
     }
 
-    func close() {
-      popover?.close()
-      popover = nil
-      controller = nil
+    func close(animated: Bool) {
       if let windowWillClose { NotificationCenter.default.removeObserver(windowWillClose) }
       windowWillClose = nil
+      shown = nil
+      hosting = nil
+      guard let window else { return }
+      self.window = nil
+      window.parent?.removeChildWindow(window)
+      guard animated else {
+        window.orderOut(nil)
+        return
+      }
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.1
+        window.animator().alphaValue = 0
+      }
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(120))
+        window.orderOut(nil)
+      }
     }
   }
 }
@@ -227,57 +271,167 @@ final class TopBarPassthroughView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// Hosts the tooltip content unclipped so its oversized background paints the popover arrow too.
-private final class TopBarPopoverController: NSViewController {
-  let hosting: NSHostingController<AnyView>
-  private var widthConstraint: NSLayoutConstraint?
-  private var heightConstraint: NSLayoutConstraint?
+/// The tooltip's own window: borderless, see-through, never key, clicks go through to what's under it.
+final class TopBarToolTipWindow: NSPanel {
+  /// Where it is and how its tip is drawn (read by the E2E tests).
+  private(set) var layout: TopBarToolTipLayout?
 
-  init(content: AnyView) {
-    hosting = NSHostingController(rootView: content)
-    super.init(nibName: nil, bundle: nil)
+  func show(_ layout: TopBarToolTipLayout) {
+    self.layout = layout
+    setFrame(layout.frame, display: false)
   }
 
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func loadView() {
-    let container = NSView(frame: .zero)
-    container.wantsLayer = true
-    container.layer?.masksToBounds = false
-    container.clipsToBounds = false
-    addChild(hosting)
-    let hostedView = hosting.view
-    hostedView.wantsLayer = true
-    hostedView.layer?.masksToBounds = false
-    hostedView.clipsToBounds = false
-    hostedView.translatesAutoresizingMaskIntoConstraints = false
-    container.addSubview(hostedView)
-    let width = container.widthAnchor.constraint(equalToConstant: 0)
-    let height = container.heightAnchor.constraint(equalToConstant: 0)
-    NSLayoutConstraint.activate([
-      width, height,
-      hostedView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      hostedView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-    ])
-    widthConstraint = width
-    heightConstraint = height
-    view = container
+  init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = true
+    ignoresMouseEvents = true
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
   }
 
-  override func viewWillLayout() {
-    let size = hosting.view.intrinsicContentSize
-    widthConstraint?.constant = size.width
-    heightConstraint?.constant = size.height
-    super.viewWillLayout()
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
+/// Bubble measurements: the update card's corners (a page row's), the macOS 14 popover tip.
+enum TopBarToolTipMetrics {
+  static let cornerRadius = Metrics.tabRowCornerRadius
+  /// A continuous corner has bent less than half a point this far from the corner (its curve starts at 1.53 radii but
+  /// barely leaves the edge before 0.8), so a tip's foot can stand there: a 35 pt side fits one.
+  static var cornerFlat: CGFloat { cornerRadius * 0.8 }
+  /// From the body's edge to the tip's point.
+  static let tipLength: CGFloat = 7
+  /// Half the tip's base, its soft feet included.
+  static let tipHalfWidth: CGFloat = 9
+  /// Along the edge, from where a corner tail leaves it to the corner (past the corner's curve).
+  static let tailLength: CGFloat = 22
+  /// Room around the bubble for its outline.
+  static let outline: CGFloat = 1
+  /// Closest the bubble comes to the screen's edge.
+  static let screenMargin: CGFloat = 4
+}
+
+/// Where the tip sits on the bubble's edge facing the control.
+enum TopBarToolTipTip: Equatable {
+  /// Soft tip at this distance from the edge's start (its left, or its top).
+  case centered(CGFloat)
+  /// The corner at the edge's end (right / bottom) or start becomes the point.
+  case corner(atEnd: Bool)
+}
+
+/// The bubble's window frame and its tip, for a body of a given size next to an anchor (all in screen points).
+struct TopBarToolTipLayout: Equatable {
+  /// Window frame, outline room included.
+  var frame: CGRect
+  /// The bubble's edge facing the control.
+  var side: Edge
+  var tip: TopBarToolTipTip
+
+  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, placement: TopBarToolTipPlacement) -> Self {
+    let m = TopBarToolTipMetrics.self
+    let margin = m.screenMargin, length = m.tipLength
+    // A soft tip needs the flat part of the edge on both sides of its point; off it, the nearer corner is the tip.
+    func tipAt(_ offset: CGFloat, along edge: CGFloat) -> TopBarToolTipTip {
+      let fits = offset >= m.cornerFlat + m.tipHalfWidth && offset <= edge - m.cornerFlat - m.tipHalfWidth
+      return fits ? .centered(offset) : .corner(atEnd: offset > edge / 2)
+    }
+    let bubble: CGRect, side: Edge, tip: TopBarToolTipTip
+    let fitsBelow = a.minY - length - body.height >= s.minY + margin
+    let fitsAbove = a.maxY + length + body.height <= s.maxY - margin
+    if placement != .trailing && (placement != .aboveElseLeading || fitsAbove) {
+      let below = placement == .below ? fitsBelow || !fitsAbove : !(fitsAbove || !fitsBelow)
+      let x = max(min(a.midX - body.width / 2, s.maxX - margin - body.width), s.minX + margin)
+      tip = tipAt(a.midX - x, along: body.width)
+      bubble = CGRect(x: x, y: below ? a.minY - length - body.height : a.maxY, width: body.width, height: body.height + length)
+      side = below ? .top : .bottom
+    } else {
+      let fitsTrailing = a.maxX + length + body.width <= s.maxX - margin
+      let fitsLeading = a.minX - length - body.width >= s.minX + margin
+      let trailing = placement == .trailing ? fitsTrailing || !fitsLeading : fitsTrailing && !fitsLeading
+      let y = max(min(a.midY - body.height / 2, s.maxY - margin - body.height), s.minY + margin)
+      tip = tipAt(y + body.height - a.midY, along: body.height)
+      bubble = CGRect(x: trailing ? a.maxX : a.minX - body.width - length, y: y, width: body.width + length, height: body.height)
+      side = trailing ? .leading : .trailing
+    }
+    return .init(frame: bubble.insetBy(dx: -m.outline, dy: -m.outline), side: side, tip: tip)
   }
 }
 
-/// Tooltip body: rows share the widest row's width; padding 10 × 2, min height 35; background = frame colour,
-/// expanded outward so the popover body and arrow take the theme colour.
+/// Bubble outline: the update card's and toasts' continuous rounded rectangle, with the tip merged into the edge facing
+/// the control (a soft tip whose feet curve into the edge), or the corner squared off into a tail.
+struct TopBarToolTipShape: Shape {
+  let side: Edge
+  let tip: TopBarToolTipTip
+
+  func path(in rect: CGRect) -> Path {
+    let m = TopBarToolTipMetrics.self
+    let along = side == .top || side == .bottom ? rect.width : rect.height
+    // Drawn as if the tip were on top (`u` along the edge, `v` down from the point), then mapped onto `side`.
+    func p(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+      switch side {
+      case .top: CGPoint(x: rect.minX + u, y: rect.minY + v)
+      case .bottom: CGPoint(x: rect.minX + u, y: rect.maxY - v)
+      case .leading: CGPoint(x: rect.minX + v, y: rect.minY + u)
+      case .trailing: CGPoint(x: rect.maxX - v, y: rect.minY + u)
+      }
+    }
+    let t = m.tipLength
+    let body: CGRect = switch side {
+    case .top: CGRect(x: rect.minX, y: rect.minY + t, width: rect.width, height: rect.height - t)
+    case .bottom: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - t)
+    case .leading: CGRect(x: rect.minX + t, y: rect.minY, width: rect.width - t, height: rect.height)
+    case .trailing: CGRect(x: rect.minX, y: rect.minY, width: rect.width - t, height: rect.height)
+    }
+    let path = Path(roundedRect: body, cornerRadius: m.cornerRadius, style: .continuous)
+    // The tip reaches 2 pt into the body so the two merge without a seam.
+    var extra = Path()
+    switch tip {
+    case .centered(let c):
+      let hw = m.tipHalfWidth
+      extra.move(to: p(c - hw, t + 2))
+      extra.addLine(to: p(c - hw, t))
+      extra.addCurve(to: p(c, 0), control1: p(c - hw * 0.5, t), control2: p(c - hw * 0.35, 0))
+      extra.addCurve(to: p(c + hw, t), control1: p(c + hw * 0.35, 0), control2: p(c + hw * 0.5, t))
+      extra.addLine(to: p(c + hw, t + 2))
+    case .corner(let atEnd):
+      // Squares the corner off (past where it starts to bend) and runs the side edge straight up to the point.
+      let u = { (x: CGFloat) in atEnd ? along - x : x }
+      let tail = m.tailLength, square = m.cornerRadius * 2
+      extra.move(to: p(u(tail), t))
+      extra.addCurve(to: p(u(0), 0), control1: p(u(tail * 0.45), t), control2: p(u(1.5), t * 0.4))
+      extra.addLine(to: p(u(0), t + square))
+      extra.addLine(to: p(u(tail), t + square))
+    }
+    extra.closeSubpath()
+    return path.union(extra)
+  }
+}
+
+/// The tooltip body inside its bubble.
+private struct TopBarToolTipBubble: View {
+  let tooltips: [TopBarToolTip]
+  let layout: TopBarToolTipLayout
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let shape = TopBarToolTipShape(side: layout.side, tip: layout.tip)
+    TopBarToolTipView(tooltips: tooltips)
+      .padding(Edge.Set(layout.side), TopBarToolTipMetrics.tipLength)
+      .background(shape.fill(palette.background))
+      .overlay(shape.stroke(Color.primary.opacity(0.12), lineWidth: 1))
+      .padding(TopBarToolTipMetrics.outline)
+      .environment(\.colorScheme, palette.resolvedColorScheme)
+  }
+}
+
+/// Tooltip body: rows share the widest row's width; padding 10 × 2, min height 35; the bubble behind it takes the
+/// frame colour.
 struct TopBarToolTipView: View {
   let tooltips: [TopBarToolTip]
-  @Environment(Palette.self) private var palette
 
   var body: some View {
     let showSpacer = tooltips.contains { !$0.shortcut.isEmpty }
@@ -309,7 +463,6 @@ struct TopBarToolTipView: View {
     .padding(.horizontal, 10)
     .padding(.vertical, 2)
     .frame(minHeight: 35)
-    .background(palette.background.padding(-80))
   }
 }
 

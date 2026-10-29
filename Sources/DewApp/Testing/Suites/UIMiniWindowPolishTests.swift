@@ -262,7 +262,7 @@ extension UISuites {
         w.makeKeyAndOrderFront(nil)
       }
       // Found (2026-10-29): a title-pill tip shown as another app came forward stayed up next to the bar.
-      @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+      @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && $0 is TopBarToolTipWindow } }
       let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "title pill")
       w.makeKeyAndOrderFront(nil)
       await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)

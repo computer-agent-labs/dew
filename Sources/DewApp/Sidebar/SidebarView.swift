@@ -265,8 +265,9 @@ struct WorkspaceTileButton: View {
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
+    // Inside the padding: the tip sits by the tile.
+    .topBarToolTip([tooltip], placement: .trailing)
     .padding(3)
-    .modifier(OptionalHelp(text: tooltip))
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .background(GeometryReader { g in
       Color.clear
@@ -284,18 +285,8 @@ struct WorkspaceTileButton: View {
     if inScrollingList { app.sidebar.dropFrames.scrollingWorkspaceIDs.insert(workspace.id) }
   }
 
-  private var tooltip: String {
-    var s = workspace.displayTitle
-    if let number { s += "  ⌘\(number)" }
-    return s
-  }
-}
-
-/// `.help` only when there is a text.
-private struct OptionalHelp: ViewModifier {
-  let text: String?
-  func body(content: Content) -> some View {
-    if let text { content.help(text) } else { content }
+  private var tooltip: TopBarToolTip {
+    return TopBarToolTip(workspace.displayTitle, shortcut: number.map { ["command", "\($0)"] } ?? [])
   }
 }
 
@@ -313,8 +304,9 @@ struct NewWorkspaceButton: View {
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
+    .topBarToolTip([TopBarToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: TopBarShortcut.createWorkspace)],
+                   placement: .trailing)
     .padding(3)
-    .help("New workspace ⌘N")
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.newWorkspaceButton = g.frame(in: .global).insetBy(dx: 3, dy: 3) }

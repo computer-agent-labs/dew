@@ -284,7 +284,7 @@ extension UISuites {
       let keep = try ctx.unwrap(E2EViewFrames.frame("peek.keep", in: w), "keep button")
       let hovered = CACurrentMediaTime()
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: w)
-      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is TopBarToolTipWindow } }
       try await ctx.waitUntil("the keep button's tooltip shows", timeout: 3) { tip() != nil }
       let delay = (CACurrentMediaTime() - hovered) * 1000
       ctx.metric("peek.tooltip_ms", delay)
