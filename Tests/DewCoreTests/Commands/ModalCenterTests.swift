@@ -87,6 +87,34 @@ final class ModalCenterTests: XCTestCase {
     }
   }
 
+  /// ⌥⌘N's bar floats over another app: Esc / its × leave the main window's fresh page and workspace alone.
+  func testCancellingQuickSearchLeavesTheMainWindowAlone() {
+    context.workspaces[0].isPrivate = true
+    context.workspaces[0].closesWhenEmpty = true
+    context.tabs.removeAll()
+    let fresh = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions())!
+    env.presentQuickSearch()
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.tabs.contains { $0.id == fresh }, "the main window's fresh page stays")
+    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
+  }
+
+  /// Esc on a mini-window's address bar is the mini-window's: the main window's fresh page and workspace stay.
+  func testCancellingAMiniWindowsAddressBarLeavesTheMainWindowAlone() {
+    context.workspaces[0].isPrivate = true
+    context.workspaces[0].closesWhenEmpty = true
+    context.tabs.removeAll()
+    let fresh = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions())!
+    let mini = UUID()
+    context.miniWindowTabID = mini
+    env.modals.present(.lazySearch(LazySearchRequest(text: "x", modifiers: .here, tabID: mini)))
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.tabs.contains { $0.id == fresh })
+    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
+  }
+
   func testCancellingLazySearchKeepsPermanentOrNonemptyIncognitoWorkspaces() {
     for closesWhenEmpty in [false, true] {
       context = PreviewCommandContext.sample()
@@ -124,6 +152,21 @@ final class ModalCenterTests: XCTestCase {
     context.miniWindowTabID = nil
     env.modals.present(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
     XCTAssertNil(env.modals.showingInMiniWindowTabID, "the main window is key")
+  }
+
+  /// 2026-10-28: the mini-window's address is edited in the mini-window; any other bar shows in the main window.
+  func testEditingAMiniWindowsAddressShowsTheBarThere() {
+    let mini = UUID()
+    context.miniWindowTabID = mini
+    env.modals.present(.lazySearch(LazySearchRequest(text: "x", modifiers: .here, tabID: mini)))
+    XCTAssertEqual(env.modals.showingInMiniWindowTabID, mini, "editing its own page: in the mini-window")
+    env.modals.present(.lazySearch(LazySearchRequest(text: "x", modifiers: .here, tabID: UUID())))
+    XCTAssertNil(env.modals.showingInMiniWindowTabID, "another page's: in the main window")
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    XCTAssertNil(env.modals.showingInMiniWindowTabID, "Lazy Search: in the main window")
+    env.presentQuickSearch()
+    XCTAssertEqual(env.modals.modal?.isQuickSearch, true, "⌥⌘N's bar")
+    XCTAssertNil(env.modals.showingInMiniWindowTabID, "in its own panel, not a mini-window")
   }
 
   func testAMiniWindowClosingTakesItsModalAlongOrHandsItToTheMainWindow() {

@@ -4,11 +4,12 @@ import SwiftUI
 
 /// Found: a link opened from another app showed the internal mini-window header (no "Open in"), and
 /// its close / pip.exit only closed the window — the page vanished into a workspace that wasn't shown. Now
-/// every way out but Done shows the page in the main window, switched to.
-/// Controls are clicked through `E2EViewFrames` (real events delivered to the mini-window).
+/// "Keep in" / pip.exit show the page in the main window, switched to. Since the
+/// current design the close light closes quietly instead (the page stays in its workspace). Controls are
+/// clicked through `E2EViewFrames` (real events delivered to the mini-window).
 extension UISuites {
   func addMiniWindowReturnTests(_ s: E2ESuite) {
-    s.test("mini-window: a link from another app shows \"Open in <workspace>\"; clicking it shows the page there in the main window",
+    s.test("mini-window: a link from another app shows \"Keep in <workspace>\"; clicking it shows the page there in the main window",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -28,32 +29,27 @@ extension UISuites {
                  "the page is in the workspace the site's rule names (Shared with me by default)")
       ctx.expect((mini.windowController as? MiniWindowController)?.state.external == true, "shown as a link from another app")
 
-      try await ctx.waitUntil("\"Open in\" in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini) != nil }
-      ctx.expect(E2EViewFrames.frame("miniWindow.popOutExit.\(id)", in: mini) == nil, "no pip.exit (no window controls)")
-      ctx.expect(E2EViewFrames.frame("miniWindow.trafficLights.close", in: mini) == nil, "no traffic lights")
-      ctx.expect(E2EViewFrames.frame("miniWindow.done.\(id)", in: mini) != nil, "Done")
-
-      // Hovering the left of the header expands the button and shows the workspace list's ⌄.
-      let openIn = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini), "Open in")
+      // design (2026-10-28): the window's lights, the title pill, then ✓ | Keep in <workspace> | ⌄, all shown.
+      try await ctx.waitUntil("\"Keep in\" in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini) != nil }
+      ctx.expect(E2EViewFrames.frame("miniWindow.popOutExit.\(id)", in: mini) == nil, "no pop-in icon (the page isn't in the sidebar yet)")
+      ctx.expect(E2EViewFrames.frame("miniWindow.trafficLights.close", in: mini) != nil, "the window's lights")
+      let done = try ctx.unwrap(E2EViewFrames.frame("miniWindow.done.\(id)", in: mini), "Done")
+      let keep = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini), "Keep in")
+      let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄ without hovering")
+      ctx.expect(done.maxX <= keep.minX + 1 && keep.maxX <= chevron.minX + 1, "✓, then Keep in, then ⌄",
+                 "\(NSStringFromRect(done)) \(NSStringFromRect(keep)) \(NSStringFromRect(chevron))")
       mini.makeKeyAndOrderFront(nil)
-      await E2EInput.hover(to: NSPoint(x: openIn.midX, y: openIn.midY), in: mini)
-      try await ctx.waitUntil("the ⌄ workspace list button appears", timeout: 2) {
-        E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil
-      }
-      // The expansion animates (fastSnap): the probe's frame follows it.
-      let grew = await ctx.poll(timeout: 2) { (E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini)?.width ?? 0) > openIn.width + 40 }
-      let expanded = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini), "Open in (expanded)")
-      ctx.expect(grew, "the button expands to \"Open in <workspace>\"", "\(Int(openIn.width)) → \(Int(expanded.width))")
       await ctx.sleep(0.3)
-      ctx.capture(mini, "external-mini-window-open-in")
+      ctx.capture(mini, "external-mini-window-keep-in")
 
-      await E2EInput.click(at: NSPoint(x: expanded.midX, y: expanded.midY), in: mini)
+      await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: mini)
+      await E2EInput.click(at: NSPoint(x: keep.midX, y: keep.midY), in: mini)
       try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
       try await ctx.waitUntil("the page is shown in the main window", timeout: 3) {
         app.currentWorkspace === tab.workspace && d.e2eActiveTabID() == id
       }
       try await ctx.waitUntil("the main window is key", timeout: 3) { w.isKeyWindow }
-      ctx.checkTree(d, "after Open in")
+      ctx.checkTree(d, "after Keep in")
     }
 
     s.test("mini-window: \"Open in\" ⌄ lists the workspaces (the page's first, \"– default\"); picking one moves the page there and shows it",
@@ -78,11 +74,7 @@ extension UISuites {
       ctx.env.registerOwnWindow(mini)
       ctx.expect(tab.workspace !== target, "the page starts in its rule's workspace, not the target")
       mini.makeKeyAndOrderFront(nil)
-      try await ctx.waitUntil("\"Open in\" in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini) != nil }
-      let openIn = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini), "Open in")
-      await E2EInput.hover(to: NSPoint(x: openIn.midX, y: openIn.midY), in: mini)
-      try await ctx.waitUntil("the ⌄ button appears", timeout: 2) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
-      await ctx.sleep(0.4)   // expansion settles
+      try await ctx.waitUntil("the ⌄ button", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
       let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
       await E2EInput.hover(to: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
       await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
@@ -120,7 +112,7 @@ extension UISuites {
       ctx.checkTree(d, "after Open in ⌄")
     }
 
-    s.test("mini-window: pip.exit and the close light show the page in the main window; toasts show in the key mini-window",
+    s.test("mini-window: pip.exit shows the page in the main window, the close light closes it quietly; toasts show in the key mini-window",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -152,6 +144,13 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: button.midX, y: button.midY), in: mini)
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: mini)
         try await ctx.waitUntil("\(control) closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: popped) == nil }
+        if control == "close light" {
+          // 2026-10-28: closed quietly, the page kept in its workspace; the main window stays on its page.
+          await ctx.sleep(0.4)
+          ctx.expectEqual(d.e2eActiveTabID(), stay, "the close light: the main window stays on its page")
+          ctx.expect(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: popped), "id")) != nil, "the close light: the page is kept")
+          continue
+        }
         try await ctx.waitUntil("\(control): the page is shown in the main window", timeout: 3) { d.e2eActiveTabID() == popped }
         try await ctx.waitUntil("\(control): the main window is key", timeout: 3) { w.isKeyWindow }
         try await ctx.waitUntil("\(control): the page view is back in the main window", timeout: 3) { ctx.isDisplayed(d, w, popped) }

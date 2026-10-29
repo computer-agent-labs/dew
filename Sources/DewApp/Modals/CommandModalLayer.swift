@@ -12,9 +12,10 @@ struct CommandModalLayer: View {
   var miniWindowTabID: UUID?
 
   /// Whether the layer shows a modal: popups are the shell's; a modal presented from a mini-window shows there
-  /// (`ModalCenter.showingInMiniWindowTabID`), the others in the main window.
+  /// (`ModalCenter.showingInMiniWindowTabID`), the others in the main window; ⌥⌘N's bar only in its own panel
+  /// (`QuickSearchPanel`).
   static func showsContent(_ modals: ModalCenter, miniWindowTabID: UUID? = nil) -> Bool {
-    guard let modal = modals.modal, !modal.isPopup else { return false }
+    guard let modal = modals.modal, !modal.isPopup, !modal.isQuickSearch else { return false }
     return modals.showingInMiniWindowTabID == miniWindowTabID
   }
 
@@ -284,8 +285,7 @@ struct CommandModalContent: View {
       }
 
     case .importView(let kind):
-      switch kind {
-      case .passwords:
+      if case .passwords = kind {
         if let passwords = system.passwords {
           ImportPasswordsView(system: passwords)
         } else {

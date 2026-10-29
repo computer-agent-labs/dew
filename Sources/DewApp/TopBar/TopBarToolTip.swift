@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import DewCore
 import SwiftUI
 
@@ -111,10 +112,15 @@ private struct TopBarToolTipModifier: ViewModifier {
         delayTask?.cancel()
         delayTask = nil
       }
+      // Another app came forward under a still pointer: no exit comes, and the tip stayed up over that app
+      // (next to ⌥⌘N's bar).
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in hoverChanged(false) }
   }
 
   private var shouldShow: Bool {
     (showWhen ?? hovering) && timeComplete && !tooltips.isEmpty && app.modals.current == nil && sidebarShown
+      // ⌥⌘N's bar floats over another app: no Dew tip shows with it.
+      && app.commandSystem?.env.modals.modal?.isQuickSearch != true
   }
 
   private func hoverChanged(_ inside: Bool) {

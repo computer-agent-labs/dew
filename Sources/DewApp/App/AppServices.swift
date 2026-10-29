@@ -62,6 +62,8 @@ final class AppServices {
   }
   /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
   @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
+  /// ⌥⌘N's floating bar (`QuickSearchPanel`, owned by the app delegate).
+  @ObservationIgnored var showQuickSearch: (@MainActor () -> Void)?
 
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard) throws {
     self.engine = engine

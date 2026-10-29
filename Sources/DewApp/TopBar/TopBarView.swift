@@ -384,12 +384,10 @@ struct TopBarNavigation: View {
   /// The workspace breadcrumb in the pill (the main row's only).
   var showsWorkspace = true
 
+  /// Back / forward are in the pill, at its left (as in the mini-window).
   var body: some View {
-    HStack(spacing: 10) {
-      BackForwardButtons(tab: tab, side: side)
-      TitleBarPill(tab: tab, side: side, showsWorkspace: showsWorkspace)
-    }
-    .animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)
+    TitleBarPill(tab: tab, side: side, showsWorkspace: showsWorkspace)
+      .animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)
   }
 }
 
@@ -399,6 +397,8 @@ struct BackForwardButtons: View {
   let tab: BrowserTab
   /// The side page's (tooltips and shortcuts "in side").
   let side: Bool
+  /// A mini-window's pill (its own identifiers).
+  var miniWindow = false
   @Environment(AppState.self) private var app
   @State private var hoverBack = false
   @State private var hoverForward = false
@@ -416,8 +416,8 @@ struct BackForwardButtons: View {
             .topBarToolTip([TopBarToolTip(side ? "Go back in side" : "Go back", shortcut: side ? TopBarShortcut.goBackInSide : TopBarShortcut.goBack)],
                            reversed: side, externalHover: hoverBack)
             .transition(.scale.combined(with: .opacity))
-            .accessibilityIdentifier(side ? "topbar.side.back" : "topbar.back")
-            .e2eFrame(side ? "topbar.side.back" : "topbar.back")
+            .accessibilityIdentifier(identifier("back"))
+            .e2eFrame(identifier("back"))
         }
         if canForward {
           Image(systemName: "chevron.left")
@@ -428,12 +428,16 @@ struct BackForwardButtons: View {
             .topBarToolTip([TopBarToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? TopBarShortcut.goForwardInSide : TopBarShortcut.goForward)],
                            reversed: side, externalHover: hoverForward)
             .transition(.scale.combined(with: .opacity))
-            .accessibilityIdentifier(side ? "topbar.side.forward" : "topbar.forward")
-            .e2eFrame(side ? "topbar.side.forward" : "topbar.forward")
+            .accessibilityIdentifier(identifier("forward"))
+            .e2eFrame(identifier("forward"))
         }
       }
       .frame(height: 30)
     }
+  }
+
+  private func identifier(_ button: String) -> String {
+    miniWindow ? "miniWindow.\(button)" : side ? "topbar.side.\(button)" : "topbar.\(button)"
   }
 }
 
@@ -490,7 +494,8 @@ final class HistoryMenuTarget: NSObject {
 }
 
 /// Title bar pill (`TitleBar.swift`): 30 pt, drawn straight on the card's band in its appearance — no fill, no outline
-/// (2026-09-29); centre: [workspace
+/// (2026-09-29); left: back / forward
+/// (in the pill, as in the mini-window); centre: [workspace
 /// breadcrumb when the sidebar floats] + favicon + title (or URL mode); icon buttons
 /// (24 pt, body bold, secondary@50 % → accent@80 %): reload/stop (hover only), PiP (video), copy link; focus
 /// indicator; click → command bar "edit link". An incognito page's pill has the "Incognito" tag at its far left, in the
@@ -502,9 +507,16 @@ struct TitleBarPill: View {
   let side: Bool
   /// The workspace breadcrumb while the sidebar floats (the main row's only: split screen shows one workspace).
   var showsWorkspace = true
+  /// A mini-window's pill (`MiniWindowHeaderView`): the workspace breadcrumb always (`showsWorkspace`), no focus
+  /// indicator, summary or translator (they act on the main window).
+  var miniWindow = false
+  /// The title is struck through (the mini-window's Done hovered).
+  var strikethrough = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hoveringButtons = false
+  /// Back / forward's width at the pill's left (the title keeps clear of them).
+  @State private var navigationWidth: CGFloat = 0
   @State private var hoveringTitle: HoverZone?
   @State private var showingSitePreferences = false
 
@@ -517,7 +529,7 @@ struct TitleBarPill: View {
     if tab.liveState.hasVideo { b.append(.pip) }
     if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
     // `.translator`: while its popover shows, while Dew Agent rewords the page, or on a page in another language.
-    if AppExtras.topBar?.showsTranslator(on: tab, app: app) == true {
+    if !miniWindow, AppExtras.topBar?.showsTranslator(on: tab, app: app) == true {
       b.append(.translator)
     }
     b.append(.copyLink)
@@ -531,9 +543,9 @@ struct TitleBarPill: View {
       HStack(spacing: 5) {
         // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
         Spacer(minLength: CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth
-                 + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0))
+                 + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0) + (showsNavigation ? navigationWidth : 0))
         HStack(spacing: 5) {
-          if showsWorkspace, app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
+          if showsWorkspace, miniWindow || app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
                 // Glyphs in a 20 pt box, images 16 pt with r4.
@@ -549,13 +561,17 @@ struct TitleBarPill: View {
           }
           HStack(spacing: 4) {
             TabFaviconView(tab: tab)
+              .saturation(strikethrough ? 0.2 : 1)
+              .animationWrapper(.easeInOut(duration: 0.2).delay(strikethrough ? 0.2 : 0), value: strikethrough)
             if !app.preferences.showURLInTitleBar, let title = tab.userFacingTitle {
               Text(title)
                 .lineLimit(1)
                 .font(.system(.body).weight(.medium))
                 .foregroundColor(.primary.opacity(hoveringTitle != nil ? 1 : 0.8))
+                .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
             } else {
               URLTitle(url: tab.url, hovering: hoveringTitle == .center)
+                .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
             }
           }
         }
@@ -564,6 +580,8 @@ struct TitleBarPill: View {
       }
       .frame(height: 30)
       HStack(alignment: .top, spacing: 0) {
+        BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoveringTitle = $0 ? .left : nil }
         if showFocusIndicator {
           Image(systemName: tab.liveState.isEditableFocused ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
@@ -618,13 +636,18 @@ struct TitleBarPill: View {
     .onChange(of: tab.url?.host()) { showingSitePreferences = false }
     .onChange(of: tab.id) { showingSitePreferences = false }
     .accessibilityIdentifier("topbar.titleBar")
+    .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
   }
 
   private var showsIncognitoTag: Bool { app.runtime.isPrivate(tab) }
 
+  /// Back or forward shows (`BackForwardButtons`): with neither, it draws nothing and reports no new width, so the last
+  /// measured one would keep the title off centre.
+  private var showsNavigation: Bool { app.runtime.canGoBack(tab) || tab.liveState.canGoForward }
+
   /// On the focused page's pill only (split screen has one per pane).
   private var showFocusIndicator: Bool {
-    guard let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
+    guard !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
     return app.splitScreenShowsSideTab || tab.liveState.isEditableFocused
   }
 

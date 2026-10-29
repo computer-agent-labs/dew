@@ -24,7 +24,7 @@ struct UpdateReadyCard: View {
       }
       .padding(10)
     }
-    .background { CardBackground() }
+    .background { EmbossedCardBackground() }
     .transition(.move(edge: .bottom).combined(with: .opacity))
     .accessibilityIdentifier("sidebar.updateReady")
   }
@@ -70,25 +70,5 @@ struct UpdateReadyCard: View {
     .topBarToolTip([TopBarToolTip("Get version \(version)")], placement: .above)
     .accessibilityIdentifier("sidebar.updateReady.restart")
     .e2eFrame("sidebar.updateReady.restart")
-  }
-}
-
-/// The frame's glass on a glass frame (the new glass design), else the applet tiles' light chip; with
-/// the applets' and selected pages' emboss (`EmbossedEdges`: the soft shadow down and right, the thin light along the top
-/// and right side).
-private struct CardBackground: View {
-  @Environment(Palette.self) private var palette
-  @Environment(\.colorScheme) private var colorScheme
-
-  var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-    Group {
-      if palette.glassFrame {
-        FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
-      } else {
-        shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
-      }
-    }
-    .embossed()
   }
 }

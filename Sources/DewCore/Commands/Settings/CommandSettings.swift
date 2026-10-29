@@ -20,13 +20,15 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var remappedCommands: [String: [Shortcut]] = [:]
   /// Day (yyyy-MM-dd) the "Shortcuts disabled" toast was last shown (at most once per day).
   public var shortcutsDisabledToastDay: String?
+  /// Preferences › Shortcuts "Search from any app": its system-wide hot key (⌥⌘N by default) is registered.
+  public var searchFromAnyApp = true
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
-    case remappedCommands, shortcutsDisabledToastDay
+    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp
   }
 
   public init(from decoder: any Decoder) throws {
@@ -43,6 +45,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     expertMode = (try? c.decodeIfPresent(Bool.self, forKey: .expertMode)) ?? d.expertMode
     remappedCommands = (try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands
     shortcutsDisabledToastDay = try? c.decodeIfPresent(String.self, forKey: .shortcutsDisabledToastDay)
+    searchFromAnyApp = (try? c.decodeIfPresent(Bool.self, forKey: .searchFromAnyApp)) ?? d.searchFromAnyApp
   }
 }
 

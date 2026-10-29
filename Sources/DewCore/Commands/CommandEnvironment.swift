@@ -226,6 +226,11 @@ public final class CommandEnvironment {
     modals.present(.lazySearch(LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: createLastTab)), keyboardShortcut: keyboardShortcut)
   }
 
+  /// ⌥⌘N from another app: Lazy Search alone, opening what's picked in a mini-window (`LazySearchRequest.opensInMiniWindow`).
+  public func presentQuickSearch() {
+    modals.present(.lazySearch(LazySearchRequest(opensInMiniWindow: true)))
+  }
+
   /// Lazy Search prefilled with the URL (or the decoded query of a search on the preferred engine),
   /// Replace locked (+ Split Screen for side tabs); toggles when identical. The request names the page and its workspace:
   /// what's entered goes to that page, wherever it is (a mini-window).

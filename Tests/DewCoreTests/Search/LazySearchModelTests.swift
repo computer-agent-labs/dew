@@ -174,6 +174,40 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(lastAction, "createTab(http://example.com,side:true,last:true)")
   }
 
+  /// ⌥⌘N's bar (as Arc's Little Arc): an address opens in a mini-window as a link from another app;
+  /// an open page shows in a mini-window, not copied and not gone to in the main window.
+  func testQuickSearchOpensInAMiniWindow() {
+    let current = context.currentWorkspaceID
+    var model = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    XCTAssertEqual(model.modifierChips, [], "no Replace / Split Screen")
+    XCTAssertFalse(model.flatOptions.isEmpty, "recent pages")
+    XCTAssertTrue(model.flatOptions.allSatisfy {
+      switch $0.action { case .historyVisit, .historyItem, .tab, .goTo, .search: return true; default: return false }
+    }, "only rows that open a page: \(model.flatOptions.map(\.title))")
+    model.searchText = "example.com"
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "openInMiniWindow(http://example.com)")
+
+    model = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    model.searchText = "swift actors"
+    model.choose(at: model.flatOptions.firstIndex { if case .search = $0.action { return true }; return false }!)
+    XCTAssertEqual(lastAction, "openInMiniWindow(https://www.google.com/search?q=swift%20actors)")
+
+    model = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    model.searchText = "verge"
+    model.choose(at: model.flatOptions.firstIndex { $0.title == "The Verge" }!)
+    XCTAssertEqual(lastAction, "openInMiniWindow(tab: \(context.tabs[4].id))")
+    XCTAssertEqual(context.currentWorkspaceID, current, "the main window stays where it was")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab") }, "\(context.log)")
+
+    // With an incognito workspace in the main window it's still not private: it opens into a link's normal workspace.
+    context.workspaces[0].isPrivate = true
+    model = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    XCTAssertFalse(model.isPrivate)
+    XCTAssertTrue(makeModel().isPrivate, "the main window's bar there is")
+    context.workspaces[0].isPrivate = false
+  }
+
   func testHeldModifiersAndSecondaryAction() {
     let model = makeModel()
     env.keyboard.currentModifiers = [.command]

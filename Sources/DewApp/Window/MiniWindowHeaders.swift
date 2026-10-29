@@ -2,196 +2,145 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// Mini-window headers. The header's background is `TopBarWindowChrome`: dragging it moves the window,
-// a double-click zooms it, a click takes the keyboard focus off the page. Every way out but Done returns the page
-// to the main window (`AppEffects.returnFromMiniWindow`).
+// Mini-window header (design, 2026-10-28): the main window's top bar row in small. The header's
+// background is `TopBarWindowChrome`: dragging it moves the window, a double-click zooms it, a click takes the keyboard
+// focus off the page.
 
-/// Mini-window header: 35 pt with 8 on top (the page card is inset 8 below
-/// it). Left: the window's own traffic lights (hidden in full screen, where the native ones show) and back / forward
-/// (only when possible; holding opens the history menu). Centre: favicon + title (click copies the link); hovering
-/// the header reveals "<workspace icon> <workspace> /". Right: lock (locked page) or Done (strikes the title through
-/// while hovered), then "Close mini-window" (pip.exit).
+/// Left: the window's own traffic lights (always; hidden in full screen, where the native ones show). Centre: the
+/// main window's title pill (`TitleBarPill`, back / forward in it; click edits the address here). Right, one group:
+/// Done (✓, strikes the title through while hovered; the lock on a locked page), then the way back — for a page popped
+/// out from the sidebar, the pop-in icon (it already lives in its workspace); for a link from another app, "Keep in
+/// <workspace>" and ⌄, a list of the workspaces (M).
 struct MiniWindowHeaderView: View {
   let tab: BrowserTab
   let window: MiniWindowState
 
-  @Environment(AppState.self) private var app
   @State private var hoveringDone = false
-  @State private var hoveringLock = false
-  @State private var hoveringExit = false
-  @State private var showWorkspaceTitle = false
 
-  /// 55 for the traffic lights, 35 more per navigation button.
-  private var leftPadding: CGFloat {
-    switch (app.runtime.canGoBack(tab), tab.liveState.canGoForward) {
-    case (false, false): return 55
-    case (true, true): return 115
-    default: return 90
-    }
-  }
+  /// The page card's top (`MiniWindowRootView`): the buttons' 36 pt pill (a page row's) 5 pt down and 5 pt above the card,
+  /// the 30 pt title pill centred on it.
+  static let height: CGFloat = 46
 
   var body: some View {
-    ZStack(alignment: .center) {
-      HStack(spacing: 0) {
-        Spacer(minLength: leftPadding)
-        // A locked page shows the lock instead of ✓, which may have gone under the pointer.
-        MiniWindowTitle(tab: tab, strikethrough: hoveringDone && !tab.locked, workspace: showWorkspaceTitle ? tab.workspace : nil)
-        Spacer(minLength: 50)
+    HStack(spacing: 10) {
+      if !window.isFullScreen {
+        MiniWindowTrafficLights(tab: tab, isKey: window.isKey)
       }
-      .animationWrapper(.easeInOut, value: showWorkspaceTitle)
-
-      HStack(spacing: 10) {
-        if !window.isFullScreen {
-          MiniWindowTrafficLights(tab: tab, isKey: window.isKey)
-        }
-        MiniWindowNavigationButtons(tab: tab)
-        Spacer(minLength: 0)
-        HStack(spacing: 0) {
-          if tab.locked {
-            // The lock icon, overridden with "mark as done": the page's "It's locked!" (Unlock / mark its subpages
-            // done) is asked in the main window, so the page goes back there first.
-            Button {
-              app.effects.returnFromMiniWindow(tab)
-              app.actions.removeTab(tab)
-            } label: {
-              Image(systemName: "lock.fill")
-            }
-            .buttonStyle(TabBindingButtonStyle(hovering: $hoveringLock))
-            .topBarToolTip([TopBarToolTip("Unlock page")])
-            .accessibilityIdentifier("miniWindow.done")
-          } else {
-            MiniWindowDoneButton(tab: tab, hovering: $hoveringDone)
-          }
-          Button { app.effects.returnFromMiniWindow(tab) } label: {
-            Image(systemName: "pip.exit").scaleEffect(x: -1)
-          }
-          .buttonStyle(TabBindingButtonStyle(hovering: $hoveringExit))
-          .topBarToolTip([TopBarToolTip("Close mini-window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
-          .accessibilityIdentifier("miniWindow.popOutExit")
-          .e2eFrame("miniWindow.popOutExit.\(tab.id.uuidString)")
-        }
-      }
+      TitleBarPill(tab: tab, side: false, showsWorkspace: !window.external, miniWindow: true,
+                   strikethrough: hoveringDone && !tab.locked)
+        .frame(minWidth: 0, maxWidth: .infinity)
+      MiniWindowActions(tab: tab, window: window, hoveringDone: $hoveringDone)
     }
-    .padding(.horizontal, 14)
-    .padding(.top, 8)
-    .frame(maxWidth: .infinity, maxHeight: 35)
-    .frame(maxHeight: .infinity, alignment: .top)
-    .background(TopBarWindowChrome(onHover: { showWorkspaceTitle = $0 }, alwaysShowTopBar: true, setAlwaysShowTopBar: nil))
+    .frame(height: Metrics.tabPillHeight)
+    .padding(.horizontal, 12)
+    .padding(.top, 5)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .background(TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: true, setAlwaysShowTopBar: nil))
     .nativeZoomButtonHost()
   }
 }
 
-/// Header of a mini-window opened for a link from another app: 40 pt, no
-/// window controls. Left: "↖ <workspace icon>" — the page's workspace — which expands to "Open in <workspace>" plus a
-/// ⌄ list of every workspace while the left of the header is hovered; clicking it shows the page there in the main
-/// window. Centre: back, favicon + title (click copies the link), forward. Right: Done.
-struct ExternalMiniWindowHeaderView: View {
+/// The header's ways out, one group: ✓ (or the lock), then the pop-in icon, or "Keep in <workspace>" + ⌄. Laid out like
+/// a page row's buttons: 25 pt icons side by side in a 36 pt pill with 5 pt around them, on the update card's embossed
+/// background. A thin divider between two buttons melds into the hover fill of either (2026-10-29).
+private struct MiniWindowActions: View {
   let tab: BrowserTab
+  @Bindable var window: MiniWindowState
+  @Binding var hoveringDone: Bool
 
-  @State private var hoveringDone = false
-  @State private var hoveringLeft = false
-  @State private var openInWidth: CGFloat = 0
+  @Environment(AppState.self) private var app
+  @State private var hoveringLock = false
+  @State private var hoveringExit = false
+  @State private var hoveringKeep = false
+  @State private var hoveringChevron = false
 
   var body: some View {
-    ZStack(alignment: .leading) {
-      HStack(spacing: 5) {
-        // The "Open in" button's room; hovering it (or the button over it) expands the button.
-        Color.clear
-          .frame(minWidth: openInWidth)
-          .layoutPriority(-1)
-          .background(HoverTrackingSurface { hoveringLeft = $0 })
-        if app.runtime.canGoBack(tab) {
-          MiniWindowNavigationButton(tab: tab, forward: false)
-            .padding(.vertical, 8)
+    HStack(spacing: 0) {
+      if tab.locked {
+        // The lock icon is "mark as done": the page's "It's locked!" (Unlock / mark its subpages done)
+        // is asked in the main window, so the page goes back there first.
+        Button {
+          app.effects.returnFromMiniWindow(tab)
+          app.actions.removeTab(tab)
+        } label: {
+          Image(systemName: "lock.fill")
         }
-        MiniWindowTitle(tab: tab, strikethrough: hoveringDone, external: true)
-          .padding(.vertical, 5)
-        if tab.liveState.canGoForward {
-          MiniWindowNavigationButton(tab: tab, forward: true)
-            .padding(.vertical, 8)
-        }
-        Color.clear
-          .frame(minWidth: 30)
-          .layoutPriority(-1)
-      }
-      .lineLimit(1)
-      .font(.body)
-
-      HStack(spacing: 5) {
-        OpenInButton(tab: tab, hoveringLeft: hoveringLeft)
-          .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { openInWidth = $0 }
-        Spacer(minLength: 15)
+        .buttonStyle(TabBindingButtonStyle(hovering: $hoveringLock))
+        .frame(width: Metrics.leftIconWidth)
+        .topBarToolTip([TopBarToolTip("Unlock page")])
+        .accessibilityIdentifier("miniWindow.done")
+        .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
+      } else {
         MiniWindowDoneButton(tab: tab, hovering: $hoveringDone)
-          .padding(8)
       }
-    }
-    .frame(maxWidth: .infinity)
-    .frame(height: 40)
-    .background(TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: true, setAlwaysShowTopBar: nil))
-    .animationWrapper(.fastSnap, value: hoveringLeft)
-    .animationWrapper(.fastSnap, value: openInWidth)
-    .animationWrapper(.fastSnap, value: app.runtime.canGoBack(tab) || tab.liveState.canGoForward)
-  }
-
-  @Environment(AppState.self) private var app
-}
-
-// MARK: - Pieces
-
-/// Favicon + title, struck through while Done is hovered; click copies the link. The internal
-/// header's is primary@80 % with a desaturating favicon and can lead with "<workspace icon> <workspace> /"; the
-/// external header's takes the tab-action text colour.
-private struct MiniWindowTitle: View {
-  let tab: BrowserTab
-  let strikethrough: Bool
-  var external = false
-  var workspace: Workspace?
-
-  @Environment(AppState.self) private var app
-  @State private var hovering = false
-
-  var body: some View {
-    HStack(alignment: .center, spacing: 5) {
-      if let workspace {
-        HStack(spacing: 5) {
-          SidebarIconView(icon: workspace.workspaceIcon, font: .body.weight(.medium), size: workspace.workspaceIcon.isIconLike ? 20 : 16,
-                          imageCornerRadius: 4)
-          Text(workspace.displayTitle).foregroundStyle(.secondary)
-          Text("/").foregroundStyle(Color.secondary.opacity(0.3))
+      let doneHovered = tab.locked ? hoveringLock : hoveringDone
+      if window.external, let workspace = tab.workspace {
+        divider(hidden: doneHovered || hoveringKeep)
+        keepButton(workspace)
+        divider(hidden: hoveringKeep || hoveringChevron || window.showWorkspaceList)
+        Button { window.showWorkspaceList.toggle() } label: { Image(systemName: "chevron.down") }
+          .buttonStyle(TabBindingButtonStyle(hovering: .constant(hoveringChevron || window.showWorkspaceList)))
+          .frame(width: Metrics.leftIconWidth)
+          .onHover { hoveringChevron = $0 }
+          .topBarToolTip([TopBarToolTip("Another workspace", shortcut: ["m"])])
+          .popover(isPresented: $window.showWorkspaceList, arrowEdge: .bottom) {
+            OpenInWorkspaceList(tab: tab) { workspace, remember in
+              window.showWorkspaceList = false
+              app.effects.openInWorkspace(tab, workspace, remember: remember)
+            }
+            .environment(app)
+            .environment(app.palette)
+          }
+          .accessibilityIdentifier("miniWindow.openIn.list")
+          .e2eFrame("miniWindow.openIn.list.\(tab.id.uuidString)")
+      } else {
+        divider(hidden: doneHovered || hoveringExit)
+        Button { app.effects.returnFromMiniWindow(tab) } label: {
+          Image(systemName: "pip.exit").scaleEffect(x: -1)
         }
-        .transition(.offset(x: 20).combined(with: .opacity))
-      }
-      HStack(alignment: .center, spacing: external ? 5 : 8) {
-        TabFaviconView(tab: tab, size: 15)
-          .saturation(external ? 1 : strikethrough ? 0.2 : 1.1)
-          .animationWrapper(.easeInOut(duration: 0.2).delay(strikethrough ? 0.2 : 0), value: strikethrough)
-        Text(tab.titleForTabRow)
-          .foregroundStyle(Color.primary.opacity(external ? (hovering ? 0.6 : 0.4) : 0.8))
-          .truncationMode(.tail)
-          .layoutPriority(-1)
-          .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
+        .buttonStyle(TabBindingButtonStyle(hovering: $hoveringExit))
+        .frame(width: Metrics.leftIconWidth)
+        .topBarToolTip([TopBarToolTip("Back to the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
+        .accessibilityIdentifier("miniWindow.popOutExit")
+        .e2eFrame("miniWindow.popOutExit.\(tab.id.uuidString)")
       }
     }
-    .lineLimit(1)
-    .font(.body.weight(.medium))
-    .padding(.horizontal, external ? 8 : 5)
-    .tabActionStyle(.text, hovering: $hovering)
-    .contentShape(Rectangle())
-    .onTapGesture { copyLink() }
-    .topBarToolTip([TopBarToolTip("Copy link", shortcut: TopBarShortcut.copyLinkMainPage)])
-    .accessibilityIdentifier("miniWindow.title")
-    .e2eFrame("miniWindow.title.\(tab.id.uuidString)")
+    .frame(height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
+    .padding(Metrics.tabPadding)
+    .background { EmbossedCardBackground() }
+    .fixedSize(horizontal: true, vertical: false)
   }
 
-  private func copyLink() {
-    guard let url = tab.url else { return }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    app.toasts.post(Toast(title: "Copied link", text: url.host() ?? url.absoluteString, icon: "link", iconColorRole: .accent))
+  /// A hairline between two buttons, gone while either is hovered (their fills then meet).
+  private func divider(hidden: Bool) -> some View {
+    Rectangle()
+      .fill(Color.primary.opacity(0.12))
+      .frame(width: 1, height: 14)
+      .opacity(hidden ? 0 : 1)
+      .animationWrapper(.easeInOut(duration: 0.1), value: hidden)
+  }
+
+  /// "Keep in <workspace icon> <workspace>": the page stays in that workspace and shows in the main window (⌥O).
+  private func keepButton(_ workspace: Workspace) -> some View {
+    Button { app.effects.returnFromMiniWindow(tab) } label: {
+      HStack(spacing: 4) {
+        Text("Keep in")
+        OpenInWorkspaceIcon(workspace: workspace, size: 13)
+        Text(workspace.displayTitle).lineLimit(1)
+      }
+      .padding(.horizontal, 6)
+      .frame(maxWidth: 240)
+      .contentShape(Rectangle())
+    }
+    // A page row's text action (13 pt, primary 40 % → 60 % hovered, the same hover fill as the icons).
+    .tabActionStyle(.text, hovering: $hoveringKeep)
+    .topBarToolTip([TopBarToolTip("Keep it in the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
+    .accessibilityIdentifier("miniWindow.openIn")
+    .e2eFrame("miniWindow.openIn.\(tab.id.uuidString)")
   }
 }
 
-/// Old `DonePageIcon` (`tipPosition: .top`): marks the page done, which closes the mini-window.
+/// Old `DonePageIcon`: marks the page done, which closes the mini-window.
 private struct MiniWindowDoneButton: View {
   let tab: BrowserTab
   @Binding var hovering: Bool
@@ -205,6 +154,8 @@ private struct MiniWindowDoneButton: View {
       Image(systemName: "checkmark")
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
+    // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
+    .frame(width: Metrics.leftIconWidth)
     .topBarToolTip([TopBarToolTip("Mark as done", shortcut: TopBarShortcut.doneMainPage)])
     .accessibilityIdentifier("miniWindow.done")
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
@@ -213,46 +164,47 @@ private struct MiniWindowDoneButton: View {
   }
 }
 
-/// Back and forward, each only while possible.
-private struct MiniWindowNavigationButtons: View {
+/// A link from another app's first mini-window (once): where links open and the two ways out.
+struct MiniWindowExternalTip: View {
   let tab: BrowserTab
+  let dismiss: () -> Void
   @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
 
   var body: some View {
-    HStack(spacing: 0) {
-      if app.runtime.canGoBack(tab) { MiniWindowNavigationButton(tab: tab, forward: false) }
-      if tab.liveState.canGoForward { MiniWindowNavigationButton(tab: tab, forward: true) }
+    let shortcuts = app.commandSystem?.env.shortcuts
+    let keep = shortcuts?.displayShortcut(for: .toggleMainPagePopOut)?.glyphDescription ?? "⌥O"
+    let done = shortcuts?.displayShortcut(for: .doneMainPage)?.glyphDescription ?? "D"
+    VStack(alignment: .leading, spacing: 2) {
+      Text("Links from other apps open here").font(.body.weight(.semibold))
+      Text("\(keep) keeps it in \(tab.workspace?.displayTitle ?? "its workspace") · \(done) when you're done")
+        .font(.callout)
+        .opacity(0.9)
     }
-    .animationWrapper(.fastSnap, value: app.runtime.canGoBack(tab) || tab.liveState.canGoForward)
+    .foregroundStyle(.white)
+    .padding(.vertical, 9)
+    .padding(.leading, 12)
+    .padding(.trailing, 26)
+    .frame(width: 260, alignment: .leading)
+    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.accent))
+    .overlay(alignment: .topTrailing) {
+      Button(action: dismiss) { Image(systemName: "xmark").font(.caption.weight(.bold)) }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white.opacity(0.8))
+        .padding(8)
+        .accessibilityIdentifier("miniWindow.tip.dismiss")
+        .e2eFrame("miniWindow.tip.dismiss")
+    }
+    .withElevation(.high)
+    .accessibilityIdentifier("miniWindow.tip")
+    .e2eFrame("miniWindow.tip.\(tab.id.uuidString)")
   }
 }
 
-/// A back / forward chevron: click navigates, holding 0.5 s opens the history menu.
-private struct MiniWindowNavigationButton: View {
-  let tab: BrowserTab
-  let forward: Bool
-  @Environment(AppState.self) private var app
-  @State private var hovering = false
-
-  var body: some View {
-    Image(systemName: "chevron.left")
-      .rotationEffect(.degrees(forward ? 180 : 0))
-      .tabActionStyle(.icon, hovering: $hovering)
-      .frame(width: Metrics.leftIconWidth)
-      .overlay(TopBarHistoryButtonSurface(
-        onHover: { hovering = $0 },
-        onClick: { forward ? app.runtime.goForward(tab) : app.runtime.goBack(tab) },
-        onLongPress: { view, event in HistoryMenu.show(tab: tab, forward: forward, app: app, in: view, event: event) }))
-      .topBarToolTip([TopBarToolTip(forward ? "Go forward" : "Go back", shortcut: forward ? TopBarShortcut.goForward : TopBarShortcut.goBack)],
-                     externalHover: hovering)
-      .transition(.scale.combined(with: .opacity))
-      .accessibilityIdentifier(forward ? "miniWindow.forward" : "miniWindow.back")
-  }
-}
-
-/// Traffic lights acting on the mini-window hosting them (old `AppVisibilityButtons(style: .colored, tab:)`): close
-/// returns the page to the main window, minimise, and the system's zoom button (hover = macOS's
-/// window menu, click = full screen, ⌥-click zooms). Grey while the window isn't key, like the main window's.
+/// Traffic lights acting on the mini-window hosting them: close
+/// closes it quietly, the page kept in its workspace (2026-10-28), minimise,
+/// and the system's zoom button (hover = macOS's window menu, click = full screen, ⌥-click zooms). Grey while the window
+/// isn't key, like the main window's.
 private struct MiniWindowTrafficLights: View {
   let tab: BrowserTab
   let isKey: Bool
@@ -261,7 +213,7 @@ private struct MiniWindowTrafficLights: View {
   var body: some View {
     HStack(spacing: Metrics.stoplightSpacing) {
       MiniWindowTrafficLightButton(color: .accentComplement, icon: "multiply", isKey: isKey, identifier: "miniWindow.trafficLights.close") {
-        app.effects.returnFromMiniWindow(tab)
+        app.effects.closeMiniWindow(tab)
       }
       MiniWindowTrafficLightButton(color: .accentMain, icon: "minus", isKey: isKey, identifier: "miniWindow.trafficLights.minimize") {
         app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil)
@@ -317,76 +269,12 @@ private struct MiniWindowTrafficLightButton: View {
   }
 }
 
-// MARK: - Open in
 
-/// Old `OpenInSelectorButton`: "↖ <icon>", expanded to "↖ Open in <workspace> <icon>" + ⌄ while the left of the header
-/// (or the list) is up. The button shows the page in its workspace in the main window; ⌄ lists the workspaces.
-private struct OpenInButton: View {
-  let tab: BrowserTab
-  let hoveringLeft: Bool
-
-  @Environment(AppState.self) private var app
-  @State private var showList = false
-  @State private var hoveringOpenIn = false
-  @State private var hoveringChevron = false
-
-  var body: some View {
-    let expanded = hoveringLeft || showList
-    HStack(spacing: 3) {
-      if let workspace = tab.workspace {
-        Button { app.effects.returnFromMiniWindow(tab) } label: {
-          HStack(alignment: .center, spacing: 0) {
-            Image(systemName: "arrow.up.left")
-              .font(.system(size: 13, weight: .bold))
-              .foregroundStyle(Color.primary.opacity(0.4))
-              .padding(.trailing, expanded ? 5 : 3)
-            if expanded {
-              Text("Open in ") + Text("\(workspace.displayTitle) ").font(.system(size: 13, weight: .medium))
-            }
-            OpenInWorkspaceIcon(workspace: workspace, size: 13)
-          }
-          .lineLimit(1)
-          .foregroundStyle(.secondary)
-          .frame(maxHeight: .infinity)
-          .padding(.leading, 5)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.trailing, 3)
-        .background(Color.secondary.opacity(hoveringOpenIn ? 0.15 : 0))
-        .smoothCornerRadius(5)
-        .onHover { hoveringOpenIn = $0 }
-        .accessibilityIdentifier("miniWindow.openIn")
-        .e2eFrame("miniWindow.openIn.\(tab.id.uuidString)")
-
-        if expanded {
-          Button { showList = true } label: { Image(systemName: "chevron.down").foregroundStyle(.secondary) }
-            .buttonStyle(TabBindingButtonStyle(hovering: .constant(hoveringChevron || showList)))
-            .opacity(hoveringLeft ? 0.7 : 1)
-            .background(Color.secondary.opacity(hoveringChevron ? 0.15 : 0))
-            .smoothCornerRadius(5)
-            .onHover { hoveringChevron = $0 }
-            .popover(isPresented: $showList, arrowEdge: .bottom) {
-              OpenInWorkspaceList(tab: tab) { workspace, remember in
-                showList = false
-                app.effects.openInWorkspace(tab, workspace, remember: remember)
-              }
-              .environment(app)
-              .environment(app.palette)
-            }
-            .accessibilityIdentifier("miniWindow.openIn.list")
-            .e2eFrame("miniWindow.openIn.list.\(tab.id.uuidString)")
-        }
-      }
-    }
-    .frame(height: 24)
-    .padding(8)
-  }
-}
+// MARK: - Workspace list
 
 /// Old `OpenInSelectorButton` popover: the page's workspace first ("– default"), then every other one; hovering a row
 /// shows "Go" ("Save and Go" with "Remember for <host>" on, which makes it the site's workspace for links from other
-/// apps).
+/// apps). Typing filters it; ↩ goes to the first row left (2026-10-28).
 private struct OpenInWorkspaceList: View {
   let tab: BrowserTab
   let go: (Workspace, Bool) -> Void
@@ -394,16 +282,32 @@ private struct OpenInWorkspaceList: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var remember = false
+  @State private var query = ""
+  @FocusState private var queryFocused: Bool
 
   var body: some View {
     let current = tab.workspace
     // Only workspaces the page can move to (none across the private browsing boundary, `BrowserActions.canMove`).
-    let workspaces = (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
+    let all = (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
+    let trimmed = query.trimmingCharacters(in: .whitespaces)
+    let workspaces = trimmed.isEmpty ? all : all.filter { $0.displayTitle.localizedCaseInsensitiveContains(trimmed) }
     VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        TextField("Workspace…", text: $query)
+          .textFieldStyle(.plain)
+          .focused($queryFocused)
+          .onSubmit { if let first = workspaces.first { go(first, remember) } }
+          .accessibilityIdentifier("miniWindow.openIn.filter")
+      }
+      .font(.body)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
       ScrollView(.vertical, showsIndicators: false) {
         VStack(spacing: 0) {
           ForEach(workspaces) { workspace in
-            OpenInWorkspaceRow(workspace: workspace, isDefault: !remember && workspace === current, remember: remember) {
+            OpenInWorkspaceRow(workspace: workspace, isDefault: !remember && workspace === current, remember: remember,
+                               highlighted: !trimmed.isEmpty && workspace === workspaces.first) {
               go(workspace, remember)
             }
           }
@@ -428,7 +332,8 @@ private struct OpenInWorkspaceList: View {
     }
     .padding(5)
     .frame(width: 300)
-    .frame(maxHeight: 250)
+    .frame(maxHeight: 290)
+    .onAppear { queryFocused = true }
     .background(palette.background.padding(-60))
     .accessibilityIdentifier("miniWindow.openIn.popover")
   }
@@ -438,6 +343,8 @@ private struct OpenInWorkspaceRow: View {
   let workspace: Workspace
   let isDefault: Bool
   let remember: Bool
+  /// The row ↩ goes to (the first one a typed filter leaves).
+  var highlighted = false
   let go: () -> Void
 
   @Environment(Palette.self) private var palette
@@ -450,7 +357,7 @@ private struct OpenInWorkspaceRow: View {
           .frame(width: 18)
         HStack(spacing: 0) {
           Text(workspace.displayTitle)
-            .foregroundStyle(isDefault || hovering ? Color.primary : Color.secondary)
+            .foregroundStyle(isDefault || hovering || highlighted ? Color.primary : Color.secondary)
           if isDefault {
             Text(" – default").foregroundStyle(.secondary)
           }
@@ -458,7 +365,7 @@ private struct OpenInWorkspaceRow: View {
         .font(.body.weight(.medium))
         .lineLimit(1)
         Spacer(minLength: 0)
-        if hovering {
+        if hovering || highlighted {
           HStack(spacing: 4) {
             Text(remember ? "Save and Go" : "Go")
               .foregroundStyle(palette.accent.opacity(0.8))
@@ -472,7 +379,7 @@ private struct OpenInWorkspaceRow: View {
       .padding(.vertical, 8)
       .padding(.horizontal, 10)
       .frame(height: 32)
-      .background(palette.accent.opacity(hovering ? 0.1 : 0))
+      .background(palette.accent.opacity(hovering || highlighted ? 0.1 : 0))
       .smoothCornerRadius(6)
       .contentShape(Rectangle())
       .onHover { hovering = $0 }
@@ -495,15 +402,3 @@ private struct OpenInWorkspaceIcon: View {
   }
 }
 
-/// Geometric hover over its frame (an `NSTrackingArea`): not blocked by the controls drawn on
-/// top of it, and click-through.
-private struct HoverTrackingSurface: NSViewRepresentable {
-  var onHover: @MainActor (Bool) -> Void
-
-  func makeNSView(context: Context) -> PassthroughTrackingNSView { PassthroughTrackingNSView() }
-  func updateNSView(_ view: PassthroughTrackingNSView, context: Context) { view.onHover = onHover }
-}
-
-private final class PassthroughTrackingNSView: TopBarTrackingNSView {
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}

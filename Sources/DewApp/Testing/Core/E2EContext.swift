@@ -106,6 +106,18 @@ final class E2EContext {
     return image
   }
 
+  /// Captures the whole of `screen` to a PNG artifact (`E2ECapture.screenImage`: other apps' windows are left out).
+  @discardableResult
+  func captureScreen(_ screen: NSScreen, _ name: String) -> CGImage? {
+    if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures {
+      log("capture \(name) suppressed (private run)")
+      return nil
+    }
+    guard let image = E2ECapture.screenImage(screen) else { log("capture \(name): no image"); return nil }
+    if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
+    return image
+  }
+
   func onCleanup(_ body: @escaping @MainActor () async -> Void) { cleanups.append(body) }
 
   func runCleanups() async {

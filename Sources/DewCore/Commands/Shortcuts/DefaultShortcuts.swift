@@ -228,6 +228,9 @@ public enum DefaultShortcuts {
       (.windowFullscreen, Shortcut("f", [.command, .control])),
       // ⌘N stays New Workspace and ⇧⌘N incognito (2026-10-23).
       (.newWindow, Shortcut("n", [.command, .option])),
+      // The same keys while another app is in front (as Arc's Little Arc): a system-wide hot key,
+      // never matched inside Dew (`systemWide`).
+      (.searchFromAnyApp, Shortcut("n", [.command, .option])),
       (.closeWindow, Shortcut("w", [.command, .shift])),
 
       (.doneMainPage, Shortcut("d", .command)),
@@ -355,6 +358,13 @@ public enum DefaultShortcuts {
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
   ]
 
+  /// Commands whose shortcut is a system-wide hot key, registered while Dew isn't the active app (`QuickSearchHotKey`):
+  /// left out of the dispatched mappings and of the conflicts (⌥⌘N is New Window inside Dew).
+  public static let systemWide: Set<CommandID> = [.searchFromAnyApp]
+  /// Commands whose default keys came after people had remapped theirs: a key the person added to
+  /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict.
+  public static let givingWayToRemaps: [CommandID] = [.savePage, .saveSidePage]
+
   /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands
   /// (⌘W done, ⌘[ / ⌘] back / forward act on the active page, the mini-window's).
   public static let miniWindowCommands: Set<CommandID> = [
@@ -364,5 +374,7 @@ public enum DefaultShortcuts {
     .doneActivePage, .goBackInActive, .goForwardInActive,
     // A new browser window from a mini-window too (2026-10-23).
     .newWindow,
+    // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list (2026-10-28).
+    .editMainPageLink, .editActivePageLink, .moveMainPage,
   ]
 }

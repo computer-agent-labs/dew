@@ -289,6 +289,47 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     windows.showActiveWindow()
   }
 
+  /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar: the site's
+  /// page preference picks the workspace ("Shared with me" by default; one on the profile whose sites have it; the page
+  /// goes last there, below the current page elsewhere); with pop-outs on (default) the page opens in an
+  /// external mini-window ("Keep in <workspace>"; a redirect before the first load re-applies the final site's rule),
+  /// otherwise it is shown in the main window.
+  func openLinkFromOtherApp(_ url: URL) {
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
+    let target = plan.targetWorkspace ?? plan.profileWithoutWorkspace.map(app.actions.createWorkspace(onProfile:)) ?? app.actions.ensureSharedWithMe()
+    guard let tab = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
+    // A redirect before its first load re-applies the rules (in the main window too: a profile's site).
+    tab.liveState.openingFromExternalLink = true
+    if plan.closePopOut {
+      app.actions.goToTab(tab)
+      app.services.windows?.showActiveWindow()
+    } else {
+      openMiniWindows(for: [tab], external: true)
+    }
+    if !E2EBackground.enabled { NSApp.activate() }
+  }
+
+  /// An open page picked in ⌥⌘N's bar: shown in a mini-window, Dew brought forward with it.
+  func openInMiniWindow(_ tab: BrowserTab) {
+    openMiniWindows(for: [tab])
+    if !E2EBackground.enabled { NSApp.activate() }
+    miniWindows.window(for: tab.id)?.makeKeyAndOrderFront(nil)
+  }
+
+  /// The close light (and the native close button in full screen; 2026-10-28): the window closes quietly and the
+  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there. With no
+  /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
+  /// otherwise quit the app.
+  func closeMiniWindow(_ tab: BrowserTab) {
+    guard miniWindows.isOpen(tab) else { return }
+    // Its address bar goes with it (handed to the main window it would edit a page not shown there).
+    if let modals = app.commandSystem?.env.modals, case .lazySearch(let request) = modals.modal, request.tabID == tab.id { modals.dismiss() }
+    let windows = app.services.windows!
+    guard windows.active?.isClosed == false else { return returnFromMiniWindow(tab) }
+    let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
+  }
+
   /// "Open in" › a workspace: with "Remember for <host>" on, the
   /// site's "Add to workspace" becomes that workspace (Preferences › Websites; a row equal to the defaults is dropped);
   /// the page moves there and returns to the main window.

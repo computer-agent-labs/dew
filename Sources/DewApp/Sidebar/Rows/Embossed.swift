@@ -186,3 +186,23 @@ private struct EmbossLightPath: Shape {
     return p
   }
 }
+
+/// The update card's background (2026-10-14), also under a mini-window's buttons: the frame's glass on a glass frame
+/// (the new glass design), else the applet tiles' light chip; with the applets' and selected pages' emboss
+/// (`EmbossedEdges`: the soft shadow down and right, the thin light along the top and right side).
+struct EmbossedCardBackground: View {
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+    Group {
+      if palette.glassFrame {
+        FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+      } else {
+        shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
+      }
+    }
+    .embossed()
+  }
+}

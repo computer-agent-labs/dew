@@ -186,6 +186,8 @@ public extension CommandID {
   static let mutePages: CommandID = "mutePages"
   static let windowFullscreen: CommandID = "windowFullscreen"
   static let newWindow: CommandID = "newWindow"
+  /// ⌥⌘N while another app is in front: Lazy Search floating over it, what's picked in a mini-window.
+  static let searchFromAnyApp: CommandID = "searchFromAnyApp"
   static let closeWindow: CommandID = "closeWindow"
   static let showEmojiPicker: CommandID = "showEmojiPicker"
   static let pasteAndMatchStyle: CommandID = "pasteAndMatchStyle"

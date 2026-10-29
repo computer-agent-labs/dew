@@ -449,7 +449,11 @@ final class KeyboardMonitor {
   }
 
   /// The command bar shows in a browser window (the active one), never in a mini-window (`Modal.canShowInMiniWindow`).
-  private func showsCommandBar(in window: NSWindow) -> Bool { resolver.isBrowserWindow?(window) ?? true }
+  /// A browser window, or the mini-window whose own page's address the bar edits (it shows there).
+  private func showsCommandBar(in window: NSWindow) -> Bool {
+    if let tabID = resolver.miniWindowTabID(window) { return pipeline.env.modals.showingInMiniWindowTabID == tabID }
+    return resolver.isBrowserWindow?(window) ?? true
+  }
 
   /// A key-down is going to the page: if the page passing on it opens the command bar, keys typed until it answers wait.
   private func awaitPageIfOpensCommandBar(_ event: NSEvent, snapshot: KeyboardFocusSnapshot) {

@@ -146,6 +146,11 @@ struct LazySearchView: View {
           }
           .padding(.trailing, 20)
         }
+        if model.opensInMiniWindow {
+          // ⌥⌘N's bar floats alone over another app: an × to close it, as Arc's search has (2026-10-29).
+          CloseBarButton { model.env.modals.clickOut(keyboardShortcut: true) }
+            .padding(.trailing, 16)
+        }
       }
       .padding(.vertical, 3)
       .padding(.leading, -5)
@@ -248,5 +253,28 @@ struct IncognitoSearchBanner: View {
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("lazySearch.incognitoBanner")
     .e2eFrame("lazySearch.incognitoBanner")
+  }
+}
+
+/// The × at the end of ⌥⌘N's bar: closes it with nothing opened (as Esc).
+private struct CloseBarButton: View {
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: "xmark")
+        .font(.system(size: 11, weight: .bold))
+        .foregroundStyle(Color.primary.opacity(hovering ? 0.7 : 0.45))
+        .frame(width: 24, height: 24)
+        .background(RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous)
+          .fill(Color.primary.opacity(hovering ? 0.12 : 0.07)))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .help("Close")
+    .accessibilityIdentifier("lazySearch.close")
+    .e2eFrame("lazySearch.close")
   }
 }

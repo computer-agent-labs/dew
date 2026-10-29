@@ -276,7 +276,8 @@ extension Commands {
                    disabled: env.context.currentWorkspaceID.map { env.context.tabs(inWorkspace: $0).isEmpty } ?? false,
                    category: .lazySearch, keywords: "edit tab change url link", priority: .medium)
       }) { inv in
-        guard let tabID = inv.tabID(.primaryTab) else { return }
+        // In a mini-window, its own page (the bar shows there).
+        guard let tabID = inv.tabID(.miniWindowAndPrimaryTab) else { return }
         inv.env.editTabURL(tabID, keyboardShortcut: inv.keyboardShortcut)
       },
 
@@ -481,6 +482,12 @@ extension Commands {
 
   static var miniWindow: [CommandDefinition] {
     [
+      CommandDefinition(.searchFromAnyApp, row: { _ in
+        CommandRow(title: "Search from any app", subtitle: "while another app is in front; what you pick opens in a mini-window",
+                   icon: .symbol("magnifyingglass"), category: .miniWindow, keywords: "little arc quick search anywhere global hotkey mini window",
+                   priority: .low)
+      }) { inv in inv.context.showQuickSearch() },
+
       CommandDefinition(.toggleMainPagePopOut, row: { env in
         CommandRow(title: "Toggle main page in mini-window", icon: .symbol("pip"), disabled: env.context.primaryTabID == nil, category: .miniWindow,
                    keywords: "open close mini window mini-window", priority: .low)

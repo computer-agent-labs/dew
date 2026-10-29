@@ -97,8 +97,12 @@ public final class ModalCenter {
     case .displayCapturePermissionPrompt(_, _, let deny):
       deny.action()
       dismiss()
-    case .lazySearch:
-      delegate?.modalCenterLazySearchClickOut(keyboardShortcut: keyboardShortcut)
+    case .lazySearch(let request):
+      // ⌥⌘N's bar floats over another app, and a mini-window's address bar is the mini-window's: closing either leaves
+      // the main window's pages and workspace alone.
+      if !request.opensInMiniWindow && showingInMiniWindowTabID == nil {
+        delegate?.modalCenterLazySearchClickOut(keyboardShortcut: keyboardShortcut)
+      }
       dismiss()
     case .none:
       break

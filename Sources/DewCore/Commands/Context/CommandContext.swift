@@ -151,6 +151,14 @@ public protocol CommandContext: AnyObject {
   func closeWindow()
   /// Pop a tab out into / back from a mini-window.
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
+  /// M in a mini-window: its header's workspace list ("Keep in <workspace>" ⌄), for a link from another app.
+  func showMiniWindowWorkspaceList(_ tabID: UUID)
+  /// An address picked in ⌥⌘N's bar: opened as a link from another app (its site's workspace, in a mini-window).
+  func openInMiniWindow(_ url: URL)
+  /// An open page picked in ⌥⌘N's bar: shown in a mini-window (popped out), not copied.
+  func openInMiniWindow(tabID: UUID)
+  /// ⌥⌘N's bar, floating alone (`searchFromAnyApp` run from inside Dew: its command-bar row).
+  func showQuickSearch()
 
   // MARK: - Applets (pages pinned above every shared-profile workspace's pages)
   /// The current workspace's applets can be added and unpinned (any workspace but a private one, which only opens the

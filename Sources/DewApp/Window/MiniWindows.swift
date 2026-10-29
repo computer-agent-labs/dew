@@ -3,15 +3,18 @@ import DewCore
 import SwiftUI
 
 /// Pop-out "mini-windows": 600×600 default (persisted size, min 400×400), borderless with a
-/// header over a frosted background (35 pt with the window controls; 40 pt with "Open in <workspace>" for links from
-/// other apps; Liquid Glass from macOS 26, `MiniWindowBackground`), page card inset 8 (r8), whole window masked to r10
-/// continuous, cascaded from the centre by (+20, −44)·index. The tab's browser view moves into the window (no reload).
+/// header over a frosted background (`MiniWindowHeaderView`, 43 pt; Liquid Glass from macOS 26, `MiniWindowBackground`),
+/// page card inset 8 (r8), whole window masked to r10 continuous, cascaded from the centre by (+20, −44)·index. The tab's
+/// browser view moves into the window (no reload).
 @MainActor
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
   static let sizeKey = "popoutInitialFrameSize"
 
   var tabs: [BrowserTab] { controllers.values.compactMap(\.tab) }
+
+  /// The first link from another app shows `MiniWindowExternalTip` (once).
+  static let externalTipShownKey = "miniWindowExternalTipShown"
 
   func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false) {
     guard !app.requiresSignIn else { return }
@@ -33,7 +36,17 @@ final class MiniWindowRegistry {
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
     // popped out again).
     for modal in app.modals.take(for: tab.id) { controller.modals.present(modal, for: tab.id) }
+    if external, !app.defaults.bool(forKey: Self.externalTipShownKey) {
+      app.defaults.set(true, forKey: Self.externalTipShownKey)
+      controller.state.showsTip = true
+    }
     controller.showWindow(nil)
+  }
+
+  /// M in a mini-window: its "Keep in" ⌄ list (a link from another app's; a popped-out page has none).
+  func toggleWorkspaceList(tabID: UUID) {
+    guard let state = controllers[tabID]?.state, state.external else { return }
+    state.showWorkspaceList.toggle()
   }
 
   /// - Parameter main: the page goes back to the main window: the questions it was asking here show there (else they
@@ -45,6 +58,7 @@ final class MiniWindowRegistry {
   }
 
   func isOpen(_ tab: BrowserTab) -> Bool { controllers[tab.id] != nil }
+
 
   /// Tab shown by `window` when it is a pop-out mini-window.
   func tabID(for window: NSWindow) -> UUID? {
@@ -109,6 +123,10 @@ final class MiniWindowState {
   var isKey = false
   /// macOS full screen: the native traffic lights show instead of the header's own.
   var isFullScreen = false
+  /// The header's workspace list is open (its ⌄, or M).
+  var showWorkspaceList = false
+  /// `MiniWindowExternalTip` shows.
+  var showsTip = false
 
   init(external: Bool) { self.external = external }
 }
@@ -215,11 +233,11 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// The native close button (shown in full screen) is the close light: the page goes back to the main window with its
-  /// questions (`AppEffects.returnFromMiniWindow`). Done, signing out and quitting close the window directly.
+  /// The native close button (shown in full screen) is the close light: the window closes quietly, the page kept in its
+  /// workspace with its questions (`AppEffects.closeMiniWindow`). Done, signing out and quitting close it directly.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard let tab else { return true }
-    app.effects.returnFromMiniWindow(tab)
+    app.effects.closeMiniWindow(tab)
     return false
   }
 
@@ -541,8 +559,7 @@ struct MiniWindowRootView: View {
   var body: some View {
     GeometryReader { proxy in
       let fullscreen = tab.liveState.isFullscreen
-      // The page card is inset 8 below a 35 pt header (40 pt, no gap, for links from other apps).
-      let header: CGFloat = window.external ? 40 : 35 + 8
+      let header = MiniWindowHeaderView.height
       let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
         : CGRect(x: 8, y: header, width: proxy.size.width - 16, height: proxy.size.height - header - 8)
       ZStack(alignment: .topLeading) {
@@ -550,14 +567,8 @@ struct MiniWindowRootView: View {
           Color.black
         } else {
           MiniWindowBackground(cornerRadius: 10)
-          Group {
-            if window.external {
-              ExternalMiniWindowHeaderView(tab: tab)
-            } else {
-              MiniWindowHeaderView(tab: tab, window: window)
-            }
-          }
-          .frame(width: proxy.size.width, height: header)
+          MiniWindowHeaderView(tab: tab, window: window)
+            .frame(width: proxy.size.width, height: header)
         }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size),
                         cornerRadius: fullscreen ? 0 : 8, isMiniWindow: true, browserGeneration: tab.liveState.browserGeneration)
@@ -610,6 +621,13 @@ struct MiniWindowRootView: View {
           .opacity(window.isKey ? 1 : 0)
           .allowsHitTesting(window.isKey)
           .animationWrapper(.easeInOut(duration: 0.2), value: window.isKey)
+        // The first link from another app: under the header's right end, pointing at its ways out.
+        if window.showsTip, !fullscreen, !commandModalShowing, !window.showWorkspaceList {
+          MiniWindowExternalTip(tab: tab) { window.showsTip = false }
+            .frame(width: proxy.size.width - 10, alignment: .trailing)
+            .offset(y: header + 4)
+            .transition(.opacity)
+        }
       }
       .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 10, style: .continuous))
       .onChange(of: fullscreen) { _, on in setFullScreen(on) }

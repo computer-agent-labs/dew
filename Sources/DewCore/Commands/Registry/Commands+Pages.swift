@@ -60,6 +60,11 @@ extension Commands {
         CommandRow(title: "Move page", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("arrow.up.arrow.down"),
                    disabled: noTarget(env, secondary: false), category: .pages, keywords: "tab", priority: .high)
       }) { inv in
+        // In a mini-window: its header's workspace list (a link from another app; nothing for a popped-out page).
+        if let tabID = inv.context.miniWindowTabID {
+          inv.context.showMiniWindowWorkspaceList(tabID)
+          return
+        }
         inv.withSelectionTarget(.primaryTab) { target in inv.modals.present(.workspaceMoveView(target), keyboardShortcut: inv.keyboardShortcut) }
       },
 

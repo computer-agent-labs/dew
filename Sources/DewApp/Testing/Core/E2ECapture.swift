@@ -25,6 +25,18 @@ enum E2ECapture {
     return fn(.null, includingWindow, UInt32(window.windowNumber), boundsIgnoreFraming | bestResolution)?.takeRetainedValue()
   }
 
+  /// Captures what's on `screen` (kCGWindowListOptionOnScreenOnly, best resolution). Without Screen Recording permission
+  /// the window server leaves other apps' windows out: the desktop picture, the menu bar and our own windows show.
+  static func screenImage(_ screen: NSScreen) -> CGImage? {
+    guard let fn = createImage, let primary = NSScreen.screens.first else { return nil }
+    let frame = screen.frame
+    // Window-server coordinates: top-left origin on the primary screen.
+    let rect = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+    let onScreenOnly: UInt32 = 1 << 0
+    let bestResolution: UInt32 = 1 << 3
+    return fn(rect, onScreenOnly, 0, bestResolution)?.takeRetainedValue()
+  }
+
   static func pngData(_ image: CGImage) -> Data? {
     let data = NSMutableData()
     guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }

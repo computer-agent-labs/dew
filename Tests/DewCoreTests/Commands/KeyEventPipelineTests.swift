@@ -882,6 +882,21 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: snapshot), .passThrough, "Lazy Search isn't in the mini-window mapping")
   }
 
+  /// 2026-10-28: ⌥Space edits the mini-window's own address (the bar shows there) and M opens its workspace list.
+  func testMiniWindowEditsItsAddressAndMOpensItsWorkspaceList() {
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))
+    XCTAssertEqual(pipeline.handleKeyDown(down(" ", .option), snapshot: snapshot), .consume)
+    guard case .lazySearch(let request) = env.modals.modal else { return XCTFail("⌥Space opened the bar") }
+    XCTAssertEqual(request.tabID, mini, "the mini-window's page, not the main one")
+    XCTAssertEqual(env.modals.showingInMiniWindowTabID, mini)
+    env.modals.dismiss()
+    XCTAssertEqual(pipeline.handleKeyDown(down("m"), snapshot: snapshot), .consume)
+    XCTAssertTrue(context.log.contains("showMiniWindowWorkspaceList(\(mini))"))
+    XCTAssertNil(env.modals.modal, "not the main window's Move page")
+  }
+
   /// Owner: ⌘W did nothing in a mini-window. Its page gets the key first (layer behind, as in the main window); left
   /// unhandled — also while a field is being typed in — ⌘W marks the mini-window's page done, not the main page.
   func testCommandWInAMiniWindowPageMarksItsPageDone() {

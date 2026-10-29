@@ -57,9 +57,17 @@ public final class ShortcutStore {
 
   public var remappedCount: Int { remappableOrder.filter { settings.settings.remappedCommands[$0.rawValue] != nil }.count }
 
-  /// Shortcuts appearing more than once across the standard mapping (each occurrence listed).
+  /// The system-wide hot key searching from any app (`DefaultShortcuts.systemWide`), unless turned off in Preferences ›
+  /// Shortcuts.
+  public var searchFromAnyAppShortcut: Shortcut? {
+    guard settings.settings.searchFromAnyApp else { return nil }
+    return shortcuts(for: .searchFromAnyApp).first
+  }
+
+  /// Shortcuts appearing more than once across the standard mapping (each occurrence listed). The system-wide ones only
+  /// work outside Dew: they conflict with nothing in it.
   public var conflictingShortcuts: [Shortcut] {
-    let all = standardMapping.entries.flatMap(\.shortcuts)
+    let all = standardMapping.entries.filter { !DefaultShortcuts.systemWide.contains($0.id) }.flatMap(\.shortcuts)
     var seen = Set<Shortcut>()
     var conflicting = Set<Shortcut>()
     for shortcut in all where !seen.insert(shortcut).inserted { conflicting.insert(shortcut) }
@@ -69,7 +77,8 @@ public final class ShortcutStore {
   /// Commands whose shortcuts conflict with another command's.
   public var conflictingCommandIDs: Set<CommandID> {
     let conflicting = Set(conflictingShortcuts)
-    return Set(standardMapping.entries.filter { $0.shortcuts.contains { conflicting.contains($0) } }.map(\.id))
+    return Set(standardMapping.entries.filter { !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains { conflicting.contains($0) } }
+      .map(\.id))
   }
 
   /// Popup-modal mapping: 3 commands borrowing other commands' shortcuts.
@@ -167,10 +176,32 @@ public final class ShortcutStore {
       mapping.remove(id)
       mapping.set(shortcuts.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
     }
+    // Defaults added after people had remapped (`DefaultShortcuts.givingWayToRemaps`: `b` and ⌘S for Save page) give way
+    // to a key the person added to another command: a new Dew never takes a key they already use. Only keys they added,
+    // not the defaults a remap keeps; and only these commands' defaults, so any other clash still shows as a conflict to
+    // resolve (`conflictingShortcuts`).
+    var added = Set<Shortcut>()
+    let builtIn = defaultStandardMapping
+    for (raw, shortcuts) in remaps where !DefaultShortcuts.givingWayToRemaps.contains(CommandID(raw)) {
+      // Only commands this Dew has: a remap synced from a newer Dew, or kept for a command since removed, binds nothing
+      // here and so takes no key either.
+      let id = CommandID(raw)
+      guard remappableIDs.contains(id) else { continue }
+      let own = builtIn[id] ?? []
+      for shortcut in shortcuts where !own.contains(shortcut) { added.insert(Shortcut(shortcut.key, shortcut.modifiers)) }
+    }
+    if !added.isEmpty {
+      for id in DefaultShortcuts.givingWayToRemaps where remaps[id.rawValue] == nil {
+        guard let shortcuts = mapping[id] else { continue }
+        let kept = shortcuts.filter { !added.contains($0) }
+        if kept.count != shortcuts.count { mapping.set(kept, for: id) }
+      }
+    }
     standardMapping = DefaultShortcuts.yieldingLast(mapping)
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)
 
-    var app = standardMapping
+    // System-wide hot keys aren't matched inside Dew.
+    var app = standardMapping.filter { !DefaultShortcuts.systemWide.contains($0.id) }
     if let table = layoutTable {
       app = app.mapShortcuts { shortcut in
         let converted = table.convert(shortcut.key)

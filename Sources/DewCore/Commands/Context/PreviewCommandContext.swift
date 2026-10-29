@@ -287,6 +287,10 @@ public final class PreviewCommandContext: CommandContext {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = poppedOut }
     record("setPoppedOut(\(tabID),\(poppedOut))")
   }
+  public func showMiniWindowWorkspaceList(_ tabID: UUID) { record("showMiniWindowWorkspaceList(\(tabID))") }
+  public func openInMiniWindow(_ url: URL) { record("openInMiniWindow(\(url.absoluteString))") }
+  public func openInMiniWindow(tabID: UUID) { record("openInMiniWindow(tab: \(tabID))") }
+  public func showQuickSearch() { record("showQuickSearch") }
   public func undo() { record("undo") }
   public func showToast(_ toast: ToastRequest) { toasts.append(toast); record("toast:\(toast.title)") }
   public func terminateApp() { terminated = true; record("terminateApp") }

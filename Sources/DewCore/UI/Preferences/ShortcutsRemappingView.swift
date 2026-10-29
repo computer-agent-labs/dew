@@ -130,7 +130,14 @@ struct ShortcutsRemappingView: View {
     }
   }
 
-  @ViewBuilder private var preferences: some View {
+  /// "Search from any app with ⌥⌘N" (its current keys).
+  private var searchFromAnyAppTitle: String {
+    _ = store.revision
+    let keys = store.shortcuts(for: .searchFromAnyApp).first.map { " with \($0.glyphDescription)" } ?? ""
+    return "Search from any app\(keys)"
+  }
+
+  private var preferences: some View {
     let settings = env.settings
     return SettingsGroup {
       SettingsPicker("Shortcut style", subtitle: "Modern is easy to learn and friendly to single keys.", id: "Preferred Shortcut System",
@@ -141,11 +148,15 @@ struct ShortcutsRemappingView: View {
         SettingsToggle("Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.", id: "Allow single key shortcuts",
                        isOn: Binding(get: { settings.settings.enableSingleKeyShortcuts }, set: { settings.settings.enableSingleKeyShortcuts = $0 }))
       }
-      PrefToggleRow(icon: "f.square.fill", title: "Enter and Leave Focus mode with the same shortcut",
-                    isOn: Binding(get: { settings.settings.mergeEnterAndExitFocusMode }, set: { settings.settings.mergeEnterAndExitFocusMode = $0 }))
-      PrefPickerRow(icon: "exclamationmark.circle.fill", title: "If shortcuts conflict…", pickerWidth: 350,
-                    selection: Binding(get: { settings.settings.shortcutPreference }, set: { settings.settings.shortcutPreference = $0 })) {
-        ForEach(ShortcutModePreference.allCases, id: \.self) { Text($0.text) }
+      // 2026-10-29: opt out here; its keys are remapped below ("Search from any app").
+      SettingsToggle(searchFromAnyAppTitle, subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
+                     isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0 }))
+      SettingsToggle("One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
+                     id: "Enter and Leave Focus mode with the same shortcut",
+                     isOn: Binding(get: { settings.settings.mergeEnterAndExitFocusMode }, set: { settings.settings.mergeEnterAndExitFocusMode = $0 }))
+      SettingsPicker("When shortcuts clash", subtitle: "Which wins when a website uses the same keys.", id: "If shortcuts conflict…", width: 260,
+                     selection: Binding(get: { settings.settings.shortcutPreference }, set: { settings.settings.shortcutPreference = $0 })) {
+        ForEach(ShortcutModePreference.allCases, id: \.self) { Text($0.text).tag($0) }
       }
       SettingsToggle("Use Control as the override key",
                      subtitle: settings.settings.overrideModifier == .control ? "Update any shortcuts of yours that use Control."

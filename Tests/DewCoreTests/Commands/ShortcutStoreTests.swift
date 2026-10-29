@@ -187,6 +187,28 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(store.conflictingShortcuts.isEmpty)
   }
 
+  /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. It only works while another app
+  /// is in front: never matched inside Dew (⌥⌘N stays New Window there) and in conflict with nothing.
+  func testSearchFromAnyAppIsASystemWideRemappableShortcut() {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      let (store, _) = makeStore(settings)
+      let keys = Shortcut("n", [.command, .option])
+      XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [keys], "\(mode)")
+      XCTAssertEqual(store.searchFromAnyAppShortcut, keys)
+      XCTAssertNil(store.appMapping[.searchFromAnyApp], "not dispatched inside Dew (\(mode))")
+      XCTAssertEqual(store.appMapping[.newWindow]?.first, keys, "⌥⌘N is New Window inside Dew (\(mode))")
+      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "no conflict with New Window (\(mode))")
+      XCTAssertTrue(store.remappableIDs.contains(.searchFromAnyApp))
+
+      store.update(Shortcut("s", [.command, .control]), replacing: keys, for: .searchFromAnyApp)
+      XCTAssertEqual(store.searchFromAnyAppShortcut, Shortcut("s", [.command, .control]), "remapped")
+      store.settings.settings.searchFromAnyApp = false
+      XCTAssertNil(store.searchFromAnyAppShortcut, "turned off")
+    }
+  }
+
   func testSingleKeyShortcutsDisabledSkipsThemForDisplay() {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional

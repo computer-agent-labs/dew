@@ -83,10 +83,13 @@ public struct LazySearchRequest: Equatable, Sendable {
   /// edit must never navigate the main window's normal page, nor open there). Nil: the main window's page and workspace.
   public var tabID: UUID?
   public var workspaceID: UUID?
+  /// ⌥⌘N from another app (as Arc's Little Arc): the bar floats alone over that app, and an address
+  /// it opens goes into a mini-window, as a link from another app (`CommandContext.openInMiniWindow`).
+  public var opensInMiniWindow: Bool
   public init(text: String? = nil, filter: LazySearchFilter? = nil, modifiers: LazySearchModifiers? = nil, createLastTab: Bool = false,
-              isPrivate: Bool = false, tabID: UUID? = nil, workspaceID: UUID? = nil) {
+              isPrivate: Bool = false, tabID: UUID? = nil, workspaceID: UUID? = nil, opensInMiniWindow: Bool = false) {
     self.text = text; self.filter = filter; self.modifiers = modifiers; self.createLastTab = createLastTab; self.isPrivate = isPrivate
-    self.tabID = tabID; self.workspaceID = workspaceID
+    self.tabID = tabID; self.workspaceID = workspaceID; self.opensInMiniWindow = opensInMiniWindow
   }
 }
 
@@ -203,7 +206,6 @@ public enum Modal: Equatable {
   case lazySearch(LazySearchRequest)
   case workspaceMoveView(ModalTarget)
   case workspaceInvite(workspaceID: UUID)
-  case todoField(todoID: UUID?, url: URL?)
   case modalAlert(ModalContent, large: Bool)
   case downloadingUpdateModal(build: String)
   case changePreferredColorScheme
@@ -262,7 +264,6 @@ public enum Modal: Equatable {
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
     case let (.workspaceInvite(a), .workspaceInvite(b)): return a == b
-    case let (.todoField(a1, a2), .todoField(b1, b2)): return a1 == b1 && a2 == b2
     case let (.modalAlert(a, al), .modalAlert(b, bl)): return a == b && al == bl
     case let (.downloadingUpdateModal(a), .downloadingUpdateModal(b)): return a == b
     case let (.syncBrowserView(a), .syncBrowserView(b)): return a == b
@@ -298,7 +299,6 @@ public enum Modal: Equatable {
     case .lazySearch: return "Lazy search"
     case .workspaceMoveView: return "Workspace move"
     case .workspaceInvite: return "Workspace invite"
-    case .todoField: return "Todo field"
     case .modalAlert: return "Modal alert"
     case .downloadingUpdateModal: return "Downloading update"
     case .changePreferredColorScheme: return "Change preferred color scheme"
@@ -350,6 +350,8 @@ public enum Modal: Equatable {
     switch self {
     case .modalAlert(let content, _):
       return content.icon == .symbol("pip.exit") || content.icon == .symbol("mappin.and.ellipse")
+    // Editing the mini-window's own page (its title pill, ⌥Space / ⌘L there): the bar shows over that page.
+    case .lazySearch(let request): return request.tabID == tabID
     case .popup, .openOtherApp, .viewCredentials, .savePassword, .saveCardDetails, .sensitiveOperation, .extensionPopup, .extensionLauncher,
          .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .spinner:
       return true
@@ -358,5 +360,7 @@ public enum Modal: Equatable {
   }
 
   public var isLazySearch: Bool { if case .lazySearch = self { return true }; return false }
+  /// ⌥⌘N's bar (`LazySearchRequest.opensInMiniWindow`): shown in its own floating panel, never in a window.
+  public var isQuickSearch: Bool { if case .lazySearch(let request) = self { return request.opensInMiniWindow }; return false }
   public var isPopup: Bool { if case .popup = self { return true }; return false }
 }

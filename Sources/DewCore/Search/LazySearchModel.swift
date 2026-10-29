@@ -33,6 +33,8 @@ public final class LazySearchModel {
   /// that page and the pages the bar opens go into that workspace, even while the main window shows another one.
   @ObservationIgnored private let targetTabID: UUID?
   @ObservationIgnored private let targetWorkspaceID: UUID?
+  /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
+  @ObservationIgnored public let opensInMiniWindow: Bool
   public private(set) var text: String
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
@@ -66,6 +68,7 @@ public final class LazySearchModel {
     self.requestIsPrivate = request.isPrivate
     self.targetTabID = request.tabID
     self.targetWorkspaceID = request.workspaceID
+    self.opensInMiniWindow = request.opensInMiniWindow
     if filterValue == .history { loadVisits() }
     recompute()
     scheduleSuggestions()
@@ -152,11 +155,12 @@ public final class LazySearchModel {
   /// this Mac: `LazySearchView` asks `CommandImageCache` offline). Nothing typed is kept either: the bar records no
   /// typed text, searches or picks, and the pages it opens add no history (`TabRuntime.recordHistory`). The bar says so
   /// in its banner (2026-10-12).
-  public var isPrivate: Bool { requestIsPrivate || snapshot.isPrivateWorkspace }
+  /// ⌥⌘N's bar opens into a link's normal workspace, whatever the main window shows: never private.
+  public var isPrivate: Bool { !opensInMiniWindow && (requestIsPrivate || snapshot.isPrivateWorkspace) }
 
   /// Where what the bar opens goes is private: the edited page (`targetTabID`) is, else the current workspace is. A
   /// private page's address never goes into a normal page (it would be saved, synced and added to history there).
-  private var opensIntoPrivate: Bool { targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace }
+  private var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
 
   /// Where what the bar opens goes: the edited page's workspace (a mini-window's, whatever the main window shows), else
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
@@ -203,6 +207,8 @@ public final class LazySearchModel {
 
   /// Modifier chips shown right of the field.
   public var modifierChips: [LazySearchModifiers] {
+    // ⌥⌘N's bar: what's picked always opens in a mini-window (no page to replace, no split screen).
+    if opensInMiniWindow { return [] }
     switch filterValue {
     case .command, .commandCategory, .newDocs: return [.side]
     case .ai: return []
@@ -314,7 +320,11 @@ public final class LazySearchModel {
 
     switch option.action {
     case .historyVisit(let url):
-      ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID, followsSiteRules: true))
+      if opensInMiniWindow {
+        ctx.openInMiniWindow(url)
+      } else {
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID, followsSiteRules: true))
+      }
       finish()
 
     case let .historyItem(url, openTabID, _):
@@ -322,6 +332,8 @@ public final class LazySearchModel {
         performTab(tabID, side: side, here: here, duplicate: duplicate)
       } else if let entry = snapshot.history.first(where: { $0.url == url }), let tab = snapshot.linkedTab(of: entry) {
         performTab(tab.id, side: side, here: here, duplicate: duplicate)
+      } else if opensInMiniWindow {
+        ctx.openInMiniWindow(url)
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
         ctx.navigate(tabID: tabID, to: url)
       } else {
@@ -392,6 +404,15 @@ public final class LazySearchModel {
   private func performTab(_ id: UUID, side: Bool, here: Bool, duplicate: Bool) {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
+    // ⌥⌘N's bar: an open page shows in a mini-window (a closed one opens there by its address).
+    if opensInMiniWindow {
+      if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) {
+        if let url = tab.url, !tab.isPrivate { ctx.openInMiniWindow(url) }
+      } else {
+        ctx.openInMiniWindow(tabID: id)
+      }
+      return
+    }
     let mayOpenAddress = !tab.isPrivate || opensIntoPrivate
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) || opensHere(tab) {
       guard let url = tab.url, mayOpenAddress else { return }
@@ -448,6 +469,7 @@ public final class LazySearchModel {
   private func open(_ string: String, engine: SearchEngine, forceSearch: Bool, here: Bool, side: Bool) {
     guard let url = SearchNavigation.url(for: string, engine: engine, forceSearch: forceSearch) else { return }
     let ctx = env.context
+    if opensInMiniWindow { return ctx.openInMiniWindow(url) }
     if here, let tabID = replacedTabID(side: side) {
       ctx.navigate(tabID: tabID, to: url)
     } else {
@@ -500,7 +522,17 @@ public final class LazySearchModel {
   /// Rebuilds the sections for the current inputs.
   public func recompute() {
     computeCount += 1
-    var built = LazySearchOptionsBuilder(model: self).build().filter { !$0.options.isEmpty }
+    var built = LazySearchOptionsBuilder(model: self).build()
+    // ⌥⌘N's bar floats over another app: only rows that open a page (in a mini-window). Workspaces, commands and the
+    // like would act on the main window, out of sight behind that app.
+    if opensInMiniWindow {
+      built = built.map { section in
+        var section = section
+        section.options = section.options.filter { $0.action.opensPage }
+        return section
+      }
+    }
+    built = built.filter { !$0.options.isEmpty }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
     // The highlighted Search row searches the inline suggestion.
@@ -534,4 +566,14 @@ public final class LazySearchModel {
   var visitInputList: [LazySearchRanking.HistoryVisitInput] { visitInputs }
   var visitList: [HistoryVisitEntry] { visits ?? [] }
   func setHistoryAllFound(_ value: Bool) { if allMatchingHistoryFound != value { allMatchingHistoryFound = value } }
+}
+
+private extension LazySearchAction {
+  /// Opens or shows a page: what ⌥⌘N's bar lists (`LazySearchModel.opensInMiniWindow`).
+  var opensPage: Bool {
+    switch self {
+    case .historyVisit, .historyItem, .tab, .goTo, .search: return true
+    default: return false
+    }
+  }
 }

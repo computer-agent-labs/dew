@@ -446,6 +446,17 @@ extension AppState: CommandContext {
     if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.returnFromMiniWindow(tab) }
   }
 
+  func showMiniWindowWorkspaceList(_ tabID: UUID) { effects.miniWindows.toggleWorkspaceList(tabID: tabID) }
+
+  func openInMiniWindow(_ url: URL) { effects.openLinkFromOtherApp(url) }
+
+  func showQuickSearch() { services.showQuickSearch?() }
+
+  func openInMiniWindow(tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    effects.openInMiniWindow(tab)
+  }
+
   func showToast(_ toast: ToastRequest) {
     let role: Toast.IconColorRole
     switch toast.sentiment {
