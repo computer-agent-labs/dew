@@ -436,12 +436,20 @@ extension AppState: CommandContext {
 
   func showMiniWindowWorkspaceList(_ tabID: UUID) { effects.miniWindows.toggleWorkspaceList(tabID: tabID) }
 
-  func openInMiniWindow(_ url: URL) { effects.openLinkFromOtherApp(url) }
+  /// From ⌥⌘N's bar: Dew asks to become active while the bar still has the keyboard (`requestActivation`), then the
+  /// bar goes, before the mini-window opens (its panel leaving the screen after would hand the keyboard on again).
+  func openInMiniWindow(_ url: URL) {
+    MiniWindowRegistry.requestActivation()
+    services.hideQuickSearch?()
+    effects.openLinkFromOtherApp(url)
+  }
 
   func showQuickSearch() { services.showQuickSearch?() }
 
   func openInMiniWindow(tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
+    MiniWindowRegistry.requestActivation()
+    services.hideQuickSearch?()
     effects.openInMiniWindow(tab)
   }
 

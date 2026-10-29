@@ -17,6 +17,68 @@ import DewCore
   (NSApp.delegate as? AppDelegate)?.appState?.effects.returnFromMiniWindow(tab)
 }
 
+/// A "get URL" Apple event to this app, as another app sends one to open a link in the default browser.
+@MainActor private func sendGetURL(_ url: URL) throws {
+  let event = NSAppleEventDescriptor(eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
+                                     targetDescriptor: NSAppleEventDescriptor(processIdentifier: ProcessInfo.processInfo.processIdentifier),
+                                     returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+  event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: keyDirectObject)
+  _ = try event.sendEvent(options: [.noReply], timeout: 5)
+}
+
+/// What macOS does while a mini-window opens from another app, logged for the diagnosis (2026-10-29): Dew
+/// becoming active (or not), which window takes the keyboard and becomes main, and the window order every 50 ms.
+@MainActor private final class FrontTrace {
+  private let ctx: E2EContext
+  private let label: String
+  private let start = ProcessInfo.processInfo.systemUptime
+  private var observers: [NSObjectProtocol] = []
+  private var sampler: Task<Void, Never>?
+
+  init(_ ctx: E2EContext, _ label: String) {
+    self.ctx = ctx
+    self.label = label
+    let center = NotificationCenter.default
+    let names: [(Notification.Name, String)] = [
+      (NSApplication.didBecomeActiveNotification, "app active"), (NSApplication.didResignActiveNotification, "app inactive"),
+      (NSWindow.didBecomeKeyNotification, "key"), (NSWindow.didBecomeMainNotification, "main"), (NSWindow.didResignKeyNotification, "resign key"),
+    ]
+    for (notification, what) in names {
+      observers.append(center.addObserver(forName: notification, object: nil, queue: .main) { [weak self] note in
+        let window = note.object as? NSWindow
+        MainActor.assumeIsolated { self?.line("\(what) \(Self.name(window))") }
+      })
+    }
+    line("start; front app \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"), key \(Self.name(NSApp.keyWindow))")
+    sampler = Task { @MainActor [weak self] in
+      var last = ""
+      while !Task.isCancelled, self != nil {
+        let order = NSApp.orderedWindows.filter(\.isVisible).prefix(3).map { Self.name($0) }.joined(separator: " > ")
+        let now = "order \(order); active \(NSApp.isActive); key \(Self.name(NSApp.keyWindow))"
+        if now != last { self?.line(now); last = now }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+    }
+  }
+
+  private static func name(_ window: NSWindow?) -> String {
+    guard let window else { return "none" }
+    if window is QuickSearchNSPanel { return "quickSearch" }
+    if window is MiniWindow { return "mini" }
+    return "\(type(of: window))#\(window.windowNumber)"
+  }
+
+  private func line(_ what: String) {
+    ctx.log(String(format: "front[%@] +%.0f ms %@", label, (ProcessInfo.processInfo.systemUptime - start) * 1000, what))
+  }
+
+  func finish() {
+    sampler?.cancel()
+    observers.forEach { NotificationCenter.default.removeObserver($0) }
+    observers = []
+  }
+}
+
 extension UISuites {
   func addMiniWindowPolishTests(_ s: E2ESuite) {
     s.test("mini-window: back and forward sit in the title pill, in the main window and in a mini-window; ✓ then the pop-in icon, no ⌄",
@@ -203,11 +265,18 @@ extension UISuites {
       ctx.metric("quick search: bar ready", (ProcessInfo.processInfo.systemUptime - shownAt) * 1000)
       let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
       ctx.env.registerOwnWindow(panel)
-      // At the screen's top-right corner, as Arc shows its search (2026-10-29).
+      // At the screen's top-right corner, as Arc shows its search (2026-10-29); the panel is the bar's size and
+      // its shadow's (a panel of a fixed size cut the shadow off).
       if let visible = panel.screen?.visibleFrame {
         ctx.expect(abs(visible.maxX - panel.frame.maxX) < 1 && abs(visible.maxY - panel.frame.maxY) < 1,
                    "the bar sits at the screen's top-right corner", "panel \(NSStringFromRect(panel.frame)), screen \(NSStringFromRect(visible))")
       }
+      let field = try ctx.unwrap(E2EViewFrames.frame("lazySearch.close", in: panel), "×")
+      ctx.log("panel \(NSStringFromRect(panel.frame)), content \(NSStringFromRect(panel.contentView?.frame ?? .zero)), × \(NSStringFromRect(field)); bar \(String(describing: delegate.quickSearch.barSize))")
+      let room = QuickSearchPanel.cornerInset + QuickSearchPanel.shadowRoom
+      ctx.expect(abs(panel.frame.width - QuickSearchPanel.barWidth - room) < 1 && panel.frame.height >= QuickSearchPanel.fieldHeight + room
+                   && (panel.contentView.map { $0.bounds.contains(NSPoint(x: field.midX, y: field.midY)) } ?? false),
+                 "the panel is the bar's size and its shadow's", "panel \(NSStringFromRect(panel.frame)), × \(NSStringFromRect(field))")
       ctx.expect(!CommandModalLayer.showsContent(system.env.modals), "not in the main window")
       ctx.expect(app.effects.miniWindowTabs.count == minis, "no mini-window yet")
       await ctx.sleep(0.3)
@@ -219,6 +288,8 @@ extension UISuites {
       // Its × closes it too (2026-10-29).
       delegate.showQuickSearch()
       try await ctx.waitUntil("shown again for the ×", timeout: 3) { barShown() }
+      await ctx.sleep(0.3)
+      ctx.log("again: panel \(NSStringFromRect(panel.frame)), content \(NSStringFromRect(panel.contentView?.frame ?? .zero)); bar \(String(describing: delegate.quickSearch.barSize))")
       let close = try await ctx.visibleControl("lazySearch.close", in: panel, "×")
       await E2EInput.hover(to: NSPoint(x: close.midX, y: close.midY), in: panel)
       await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: panel)
@@ -300,6 +371,139 @@ extension UISuites {
       w.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("another window taking the keyboard closes it", timeout: 3) {
         !delegate.quickSearch.isShown && system.env.modals.modal == nil
+      }
+    }
+
+    s.test("mini-window: one opened from another app comes to the front, Dew with it, over the main window (a link, a pick in ⌥⌘N's bar)",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      // T3 Code in front (an Electron app); Finder where it isn't running.
+      let other = try ctx.unwrap(["com.t3tools.t3code", "com.apple.finder"].lazy
+        .compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first, "another app")
+      ctx.log("in front: \(other.bundleIdentifier ?? "?")")
+      ctx.onCleanup {
+        delegate.quickSearch.hide()
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+      }
+      @MainActor func inFront(_ mini: NSWindow) -> Bool {
+        let order = NSApp.orderedWindows
+        guard let miniAt = order.firstIndex(of: mini) else { return false }
+        return NSApp.isActive && mini.isKeyWindow && order.firstIndex(of: w).map { miniAt < $0 } != false
+          && NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+      }
+      // As when the user goes to it: brought forward by Launch Services, not handed over by Dew.
+      @MainActor func otherAppInFront() async throws {
+        w.makeKeyAndOrderFront(nil)
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = ["-b", other.bundleIdentifier ?? "com.apple.finder"]
+        try open.run()
+        try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == other }
+        await ctx.sleep(1)
+      }
+
+      // A link from another app: the mini-window comes to the front.
+      let link = try ctx.fixture("/theme/blue.html", ["via": "front-link-\(UUID().uuidString.prefix(8))"])
+      if OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library).closePopOut {
+        try ctx.skip("this profile opens links from other apps in the main window")
+      }
+      try await otherAppInFront()
+      // As another app sends it (Dew as the default browser): a "get URL" Apple event, here to this test app itself.
+      var trace = FrontTrace(ctx, "link")
+      try sendGetURL(link)
+      try await ctx.waitUntil("the link's mini-window is open", timeout: 3) { app.effects.miniWindowTabs.contains { $0.url == link } }
+      let linkTab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == link }, "the link's page")
+      ctx.onCleanup { app.actions.removeTab(linkTab, canUndo: false) }
+      let linkMini = try ctx.unwrap(d.e2eMiniWindow(tabID: linkTab.id.uuidString), "the link's mini-window")
+      ctx.env.registerOwnWindow(linkMini)
+      let linkFront = await ctx.poll(timeout: 3) { inFront(linkMini) }
+      // Still there once activation has settled (macOS brought the main window forward over it).
+      await ctx.sleep(0.6)
+      trace.finish()
+      ctx.expect(linkFront && inFront(linkMini), "the link's mini-window comes and stays in front with the keyboard, Dew in front")
+      app.actions.removeTab(linkTab, canUndo: false)
+      try await ctx.waitUntil("the link's mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: linkTab.id.uuidString) == nil }
+
+      // A pick in ⌥⌘N's bar, shown over another app.
+      try await otherAppInFront()
+      delegate.showQuickSearch()
+      try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
+        delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
+      }
+      let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
+      ctx.env.registerOwnWindow(panel)
+      let picked = try ctx.fixture("/theme/blue.html", ["via": "front-bar-\(UUID().uuidString.prefix(8))"])
+      await E2EInput.type(picked.absoluteString, in: panel)
+      trace = FrontTrace(ctx, "pick")
+      await E2EInput.press(.returnKey, in: panel)
+      try await ctx.waitUntil("the address opens in a mini-window", timeout: 5) { app.effects.miniWindowTabs.contains { $0.url == picked } }
+      let pickedTab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == picked }, "the picked page")
+      ctx.onCleanup { app.actions.removeTab(pickedTab, canUndo: false) }
+      let pickedMini = try ctx.unwrap(d.e2eMiniWindow(tabID: pickedTab.id.uuidString), "the picked page's mini-window")
+      ctx.env.registerOwnWindow(pickedMini)
+      let pickedFront = await ctx.poll(timeout: 3) { inFront(pickedMini) }
+      await ctx.sleep(0.6)
+      trace.finish()
+      ctx.expect(pickedFront && inFront(pickedMini), "the picked page's mini-window comes and stays in front with the keyboard, Dew in front")
+      ctx.expect(!delegate.quickSearch.isShown, "the bar is gone")
+    }
+
+    s.test("mini-window: the pointing hand over the title pill and the header's buttons, in a mini-window and the main window",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      // The hardware pointer only moves in a foreground run with Dew active (`E2EInput.hover`); a probe, not proof
+      // of what's drawn: the look is checked by hand.
+      if E2EBackground.enabled { try ctx.skip("the pointer can't be read in a background run") }
+      let (d, w) = try await ctx.shell()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
+      let id = tab.id.uuidString
+      // A second page, so back shows.
+      let next = try ctx.fixture("/theme/red.html", ["via": "pointer-\(UUID().uuidString.prefix(8))"])
+      app.runtime.navigate(tab, to: next)
+      try await ctx.waitUntil("back shows in the mini-window", timeout: 10) {
+        app.runtime.canGoBack(tab) && E2EViewFrames.frame("miniWindow.back", in: mini) != nil
+      }
+      NSApp.activate()
+      try await ctx.waitUntil("Dew is active", timeout: 3) { NSApp.isActive }
+      @MainActor func isHand(_ cursor: NSCursor?) -> Bool {
+        guard let cursor else { return false }
+        return cursor === NSCursor.pointingHand || cursor.image.tiffRepresentation == NSCursor.pointingHand.image.tiffRepresentation
+      }
+      @MainActor func probe(_ control: String, in window: NSWindow, neutral: NSPoint) async throws {
+        let frame = try ctx.unwrap(E2EViewFrames.frame(control, in: window), control)
+        window.makeKeyAndOrderFront(nil)
+        await E2EInput.hover(to: neutral, in: window)
+        await ctx.sleep(0.2)
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: window)
+        await ctx.sleep(0.3)
+        let current = NSCursor.current, system = NSCursor.currentSystem
+        // What's under the pointer: the top window there and the view it hits (what would set the cursor).
+        let point = NSPoint(x: frame.midX, y: frame.midY)
+        let screenPoint = window.convertPoint(toScreen: point)
+        let topNumber = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+        let top = NSApp.windows.first { $0.windowNumber == topNumber }.map { "\(type(of: $0))" } ?? "other app #\(topNumber)"
+        let hit = window.contentView?.superview?.hitTest(point).map { "\(type(of: $0))" } ?? "none"
+        ctx.log("pointer over \(control): current hand \(isHand(current)), system hand \(isHand(system)); top window \(top)"
+                + " (this one: \(topNumber == window.windowNumber)); hit \(hit); key \(window.isKeyWindow); tips \(NSApp.windows.filter { $0.isVisible && $0 is TopBarToolTipWindow }.count)")
+        // Another app's window over the spot (a notification on the test Mac): its cursor, not ours.
+        guard topNumber == window.windowNumber else { return ctx.log("\(control) is covered by another app's window: not checked") }
+        ctx.expect(isHand(current) || isHand(system), "the pointing hand over \(control)")
+      }
+      let header = try ctx.unwrap(E2EViewFrames.frame("miniWindow.done.\(id)", in: mini), "✓")
+      let miniNeutral = NSPoint(x: (mini.contentView?.bounds.maxX ?? header.maxX + 12) - 6, y: header.midY)
+      for control in ["miniWindow.titleBar.\(id)", "miniWindow.back", "miniWindow.done.\(id)", "miniWindow.openIn.\(id)", "miniWindow.openIn.list.\(id)"] {
+        try await probe(control, in: mini, neutral: miniNeutral)
+      }
+      // The main window's pill and back (the same there).
+      let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "main title pill")
+      let mainNeutral = NSPoint(x: pill.minX + 2, y: pill.minY - 6)
+      try await probe("topbar.titleBar", in: w, neutral: mainNeutral)
+      if E2EViewFrames.frame("topbar.back", in: w) != nil {
+        try await probe("topbar.back", in: w, neutral: mainNeutral)
+      } else {
+        ctx.log("the main window's page has no back: not probed")
       }
     }
 

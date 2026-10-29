@@ -90,20 +90,29 @@ private func quickSearchHotKeyHandler(_ call: EventHandlerCallRef?, _ event: Eve
 /// top-right corner (where Arc shows it), over the app in front, Dew's windows left where they are (the panel takes the keyboard without activating the app). What's picked
 /// opens in a mini-window, as a link from another app (`LazySearchRequest.opensInMiniWindow`); Esc, ⌘W or a click
 /// elsewhere closes it with nothing opened.
+///
+/// The panel is the bar's size and its shadow's (`glassPanelShadow`, the one for glass panels), following the bar as
+/// its rows change (the shadow was cut off in a straight line by a panel of a fixed size, too
+/// small for a long list, bigger than the bar otherwise).
 @MainActor
 final class QuickSearchPanel {
-  /// Room for the bar's shadow on its left and below it.
-  static let inset: CGFloat = 24
   /// The bar's width: Arc's Little Arc search is about this wide (2026-10-29), narrower than the main window's.
   static let barWidth: CGFloat = 560
-  /// The bar's distance from the screen's top-right corner (below the menu bar), where Arc shows its search. The panel
-  /// itself is at the corner: macOS keeps a window from going above the screen's top.
+  /// The bar's distance from the screen's top-right corner (below the menu bar), where Arc shows its search.
   static let cornerInset: CGFloat = 12
-  static let size = CGSize(width: inset + barWidth + cornerInset, height: 520)
+  /// The bar's field row: the least it is.
+  static let fieldHeight: CGFloat = 60
+  /// Room for the bar's shadow on its left and below it (above and right, it's at the screen's corner).
+  static var shadowRoom: CGFloat { GlassPanelShadow<Rectangle>.reach }
 
   private var panel: QuickSearchNSPanel?
+  private var hosting: NSView?
   private weak var system: CommandSystem?
   private var observers: [NSObjectProtocol] = []
+  /// Each showing of the bar: a late size or resign-key callback from an earlier one is ignored.
+  private var session = 0
+  /// The bar's size as it last reported it (this showing's).
+  private(set) var barSize: CGSize?
 
   var isShown: Bool { panel?.isVisible == true }
   var window: NSWindow? { panel }
@@ -112,29 +121,57 @@ final class QuickSearchPanel {
   /// bar is presented, laid out and focused before the panel shows, not on a later pass (the "ttp://" loss).
   func show(app: AppState, system: CommandSystem) {
     self.system = system
+    session += 1
+    barSize = nil
+    let current = session
     let panel = self.panel ?? makePanel()
     self.panel = panel
     system.env.presentQuickSearch()
-    let root = QuickSearchPanelView(system: system, size: Self.size) { [weak self] in self?.hide() }
+    let mouse = NSEvent.mouseLocation
+    let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let root = QuickSearchPanelView(system: system, maxHeight: visible.height - 2 * Self.cornerInset,
+                                    resized: { [weak self] size in
+                                      // Also before the panel shows: the bar's first size can come in its first layout.
+                                      guard let self, self.session == current else { return }
+                                      self.barSize = size
+                                      self.fit(size, in: visible)
+                                    },
+                                    closed: { [weak self] in
+                                      guard let self, self.session == current else { return }
+                                      self.hide()
+                                    })
       .environment(app)
       .environment(app.palette)
       .preferredColorScheme(app.palette.resolvedColorScheme)
       .sidebarAnimationPolicy(app)
     let hosting = NSHostingView(rootView: root)
     hosting.sizingOptions = []
-    hosting.frame = NSRect(origin: .zero, size: Self.size)
+    self.hosting = hosting
     panel.contentView = hosting
-    let mouse = NSEvent.mouseLocation
-    let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-    if let frame = screen?.visibleFrame {
-      // At the top-right corner, as Arc's (the bar `cornerInset` in from both edges, `QuickSearchPanelView`).
-      panel.setFrame(NSRect(x: frame.maxX - Self.size.width, y: frame.maxY - Self.size.height, width: Self.size.width, height: Self.size.height),
-                     display: false)
-    }
+    // Laid out before it shows, the bar reports its size (`resized`): the panel opens at it, at the corner. Not reported
+    // yet, the panel opens at the corner with the bar's field row and follows the bar from there.
+    hosting.frame = NSRect(origin: .zero, size: panel.frame.size)
+    hosting.layoutSubtreeIfNeeded()
+    fit(barSize ?? CGSize(width: Self.barWidth, height: Self.fieldHeight), in: visible)
     hosting.layoutSubtreeIfNeeded()
     panel.orderFrontRegardless()
     panel.makeKey()
     if let field = CommandBarFieldRegistry.field, field.window === panel { field.takeKeyboardFocus() }
+  }
+
+  /// The panel takes the bar's size and its shadow's, the bar `cornerInset` in from the screen's top-right corner (below
+  /// the menu bar), no taller than the screen.
+  private func fit(_ bar: CGSize, in visible: NSRect) {
+    guard let panel, let hosting, bar.width > 0, bar.height > 0 else { return }
+    let width = min(bar.width + Self.cornerInset + Self.shadowRoom, visible.width)
+    let height = min(bar.height + Self.cornerInset + Self.shadowRoom, visible.height)
+    let frame = NSRect(x: visible.maxX - width, y: visible.maxY - height, width: width, height: height)
+    // A new bar's view takes the panel's size even when the panel keeps the last one's.
+    hosting.frame = NSRect(origin: .zero, size: frame.size)
+    guard abs(panel.frame.width - frame.width) > 0.5 || abs(panel.frame.height - frame.height) > 0.5
+            || abs(panel.frame.maxX - frame.maxX) > 0.5 || abs(panel.frame.maxY - frame.maxY) > 0.5 else { return }
+    panel.setFrame(frame, display: true)
   }
 
   /// Closes the panel; its bar goes with it.
@@ -145,13 +182,14 @@ final class QuickSearchPanel {
   }
 
   private func makePanel() -> QuickSearchNSPanel {
-    let panel = QuickSearchNSPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel],
-                                   backing: .buffered, defer: false)
+    let panel = QuickSearchNSPanel(contentRect: NSRect(origin: .zero, size: CGSize(width: Self.barWidth, height: Self.fieldHeight)),
+                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.isFloatingPanel = true
     panel.level = .modalPanel
     panel.hidesOnDeactivate = false
     panel.isOpaque = false
     panel.backgroundColor = .clear
+    // The bar draws its own (`glassPanelShadow`).
     panel.hasShadow = false
     panel.isReleasedWhenClosed = false
     panel.onClose = { [weak self] in self?.hide() }
@@ -159,8 +197,16 @@ final class QuickSearchPanel {
     panel.collectionBehavior = E2EBackground.enabled ? [.fullScreenAuxiliary, .transient] : [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     // A click elsewhere (another app, a Dew window) or ⌘W: closed with nothing opened.
     observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
-      // On the next turn: the key can move while the bar is opening what was picked (its view is still at work).
-      Task { @MainActor in self?.hide() }
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let current = self.session
+        // On the next turn: the key can move while the bar is opening what was picked (its view is still at work). Not
+        // if the bar was shown again meanwhile.
+        Task { @MainActor [weak self] in
+          guard let self, self.session == current else { return }
+          self.hide()
+        }
+      }
     })
     return panel
   }
@@ -177,10 +223,13 @@ final class QuickSearchNSPanel: NSPanel {
   }
 }
 
-/// The bar alone, at the panel's top; the panel closes once the bar goes (Esc, a pick).
+/// The bar alone, filling the panel; the panel closes once the bar goes (Esc, a pick). Laid out at its own height
+/// whatever the panel's (so the size it reports doesn't follow the panel's), which the panel then takes.
 private struct QuickSearchPanelView: View {
   let system: CommandSystem
-  let size: CGSize
+  /// The screen's room: on a short screen the bar is cut at the bottom rather than taller than the screen.
+  let maxHeight: CGFloat
+  let resized: @MainActor (CGSize) -> Void
   let closed: @MainActor () -> Void
 
   var body: some View {
@@ -188,16 +237,28 @@ private struct QuickSearchPanelView: View {
     ZStack(alignment: .topTrailing) {
       if let modal = modals.modal, modal.isQuickSearch {
         let dimensions = ModalLayout.dimensions(for: modal)
-        CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: size)
+        CommandModalContent(system: system, modal: modal, modalID: modals.modalID,
+                            windowSize: CGSize(width: QuickSearchPanel.barWidth, height: maxHeight))
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, QuickSearchPanel.barWidth) }, height: dimensions.height)
+          .fixedSize(horizontal: false, vertical: true)
+          // Its size from its first layout on (`onGeometryChange` reported none for the glass bar).
+          .background {
+            GeometryReader { proxy in
+              Color.clear
+                .onAppear { resized(proxy.size) }
+                .onChange(of: proxy.size) { _, size in resized(size) }
+            }
+          }
           .compositingGroup()
           .glassPanelShadow()
           .padding(.top, QuickSearchPanel.cornerInset)
           .padding(.trailing, QuickSearchPanel.cornerInset)
+          .padding(.leading, QuickSearchPanel.shadowRoom)
+          .padding(.bottom, QuickSearchPanel.shadowRoom)
       }
     }
-    .frame(width: size.width, height: size.height, alignment: .topTrailing)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     .environment(\.commandEnvironment, system.env)
     .environment(\.commandImageCache, system.imageCache)
     .ignoresSafeArea()

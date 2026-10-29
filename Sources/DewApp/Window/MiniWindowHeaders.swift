@@ -68,7 +68,7 @@ private struct MiniWindowActions: View {
         } label: {
           Image(systemName: "lock.fill")
         }
-        .buttonStyle(TabBindingButtonStyle(hovering: $hoveringLock))
+        .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringLock))
         .frame(width: Metrics.leftIconWidth)
         .topBarToolTip([TopBarToolTip("Unlock page")])
         .accessibilityIdentifier("miniWindow.done")
@@ -91,7 +91,7 @@ private struct MiniWindowActions: View {
         Button { app.effects.returnFromMiniWindow(tab) } label: {
           Image(systemName: "pip.exit").scaleEffect(x: -1)
         }
-        .buttonStyle(TabBindingButtonStyle(hovering: $hoveringExit))
+        .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringExit))
         .frame(width: Metrics.leftIconWidth)
         .topBarToolTip([TopBarToolTip("Back to the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
         .accessibilityIdentifier("miniWindow.popOutExit")
@@ -126,7 +126,7 @@ private struct MiniWindowActions: View {
       .contentShape(Rectangle())
     }
     // A page row's text action (13 pt, primary 40 % → 60 % hovered, the same hover fill as the icons).
-    .tabActionStyle(.text, hovering: $hoveringKeep)
+    .buttonStyle(MiniWindowActionButtonStyle(style: .text, hovering: $hoveringKeep))
     .topBarToolTip([TopBarToolTip("Keep it in the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
     .accessibilityIdentifier("miniWindow.openIn")
     .e2eFrame("miniWindow.openIn.\(tab.id.uuidString)")
@@ -146,7 +146,7 @@ private struct MiniWindowDoneButton: View {
     } label: {
       Image(systemName: "checkmark")
     }
-    .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
+    .buttonStyle(MiniWindowActionButtonStyle(hovering: $hovering))
     // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
     .frame(width: Metrics.leftIconWidth)
     .topBarToolTip([TopBarToolTip("Mark as done", shortcut: TopBarShortcut.doneMainPage)])
@@ -154,6 +154,24 @@ private struct MiniWindowDoneButton: View {
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
     // Gone under the pointer (the page locked): no "exited" may come.
     .onDisappear { hovering = false }
+  }
+}
+
+/// A header button: a page row's action look (`tabActionStyle`: hover fill, pointing hand), its glyph or words
+/// shrinking while held and springing back.
+struct MiniWindowActionButtonStyle: ButtonStyle {
+  var style: TabActionStyle = .icon
+  @Binding var hovering: Bool
+
+  /// How far the label shrinks while held: words less than a glyph.
+  static func pressedScale(_ style: TabActionStyle) -> CGFloat { style == .icon ? 0.85 : 0.95 }
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .pressShrink(configuration.isPressed, scale: Self.pressedScale(style))
+      .tabActionStyle(style, hovering: $hovering)
+      // The click area stays the button's full size while its label shrinks.
+      .contentShape(Rectangle())
   }
 }
 

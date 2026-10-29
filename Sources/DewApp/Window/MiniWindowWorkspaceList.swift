@@ -315,13 +315,15 @@ struct WorkspaceListChevron: View {
   let open: Bool
   /// The header's, for the divider beside it.
   @Binding var hovering: Bool
+  @State private var pressed = false
 
   var body: some View {
     Image(systemName: "chevron.down")
+      .pressShrink(pressed, scale: MiniWindowActionButtonStyle.pressedScale(.icon))
       .tabActionStyle(.icon, hovering: .constant(hovering || open))
       // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
       .frame(width: Metrics.leftIconWidth)
-      .overlay(WorkspaceListChevronSurface(list: list) { hovering = $0 })
+      .overlay(WorkspaceListChevronSurface(list: list, onHover: { hovering = $0 }, onPress: { pressed = $0 }))
       .topBarToolTip([TopBarToolTip("Another workspace", shortcut: ["m"])], externalHover: hovering)
   }
 }
@@ -329,9 +331,12 @@ struct WorkspaceListChevron: View {
 private struct WorkspaceListChevronSurface: NSViewRepresentable {
   let list: MiniWindowWorkspaceList
   var onHover: @MainActor (Bool) -> Void
+  var onPress: @MainActor (Bool) -> Void
 
   func makeNSView(context: Context) -> WorkspaceListChevronNSView {
     let view = WorkspaceListChevronNSView()
+    // Over the glyph, it hides the glyph's own pointing hand.
+    view.pointer = true
     view.list = list
     list.attach(anchor: view)
     return view
@@ -339,6 +344,7 @@ private struct WorkspaceListChevronSurface: NSViewRepresentable {
 
   func updateNSView(_ view: WorkspaceListChevronNSView, context: Context) {
     view.onHover = onHover
+    view.onPress = onPress
     guard view.list !== list else { return }
     view.list?.detach(anchor: view)
     view.list = list
@@ -346,6 +352,7 @@ private struct WorkspaceListChevronSurface: NSViewRepresentable {
   }
 
   static func dismantleNSView(_ view: WorkspaceListChevronNSView, coordinator: ()) {
+    view.setPressed(false, report: false)
     view.list?.detach(anchor: view)
   }
 }
@@ -362,9 +369,16 @@ final class WorkspaceListChevronNSView: TopBarTrackingNSView {
   override func mouseDown(with event: NSEvent) {
     guard let list else { return }
     pressBeganOpen = list.phase != .hidden || list.wasClosed(by: event)
+    setPressed(true)
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard list != nil else { return }
+    setPressed(contains(event))
   }
 
   override func mouseUp(with event: NSEvent) {
+    setPressed(false)
     guard let list, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     list.mark("mouseUp")
     if pressBeganOpen { list.close() } else { list.show() }

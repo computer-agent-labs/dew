@@ -410,6 +410,8 @@ struct BackForwardButtons: View {
   @Environment(AppState.self) private var app
   @State private var hoverBack = false
   @State private var hoverForward = false
+  @State private var pressBack = false
+  @State private var pressForward = false
 
   var body: some View {
     let canBack = app.runtime.canGoBack(tab)
@@ -418,9 +420,8 @@ struct BackForwardButtons: View {
       HStack(spacing: 0) {
         if canBack {
           Image(systemName: "chevron.left")
-            .modifier(TopBarGlyph(hovering: hoverBack))
-            .overlay(TopBarHistoryButtonSurface(onHover: { hoverBack = $0 }, onClick: { app.runtime.goBack(tab) },
-                                                onLongPress: { view, event in HistoryMenu.show(tab: tab, forward: false, app: app, in: view, event: event) }))
+            .modifier(TopBarGlyph(hovering: hoverBack, pressed: pressBack))
+            .overlay(surface(forward: false))
             .topBarToolTip([TopBarToolTip(side ? "Go back in side" : "Go back", shortcut: side ? TopBarShortcut.goBackInSide : TopBarShortcut.goBack)],
                            reversed: side, externalHover: hoverBack)
             .transition(.scale.combined(with: .opacity))
@@ -430,9 +431,8 @@ struct BackForwardButtons: View {
         if canForward {
           Image(systemName: "chevron.left")
             .rotationEffect(.degrees(180))
-            .modifier(TopBarGlyph(hovering: hoverForward))
-            .overlay(TopBarHistoryButtonSurface(onHover: { hoverForward = $0 }, onClick: { app.runtime.goForward(tab) },
-                                                onLongPress: { view, event in HistoryMenu.show(tab: tab, forward: true, app: app, in: view, event: event) }))
+            .modifier(TopBarGlyph(hovering: hoverForward, pressed: pressForward))
+            .overlay(surface(forward: true))
             .topBarToolTip([TopBarToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? TopBarShortcut.goForwardInSide : TopBarShortcut.goForward)],
                            reversed: side, externalHover: hoverForward)
             .transition(.scale.combined(with: .opacity))
@@ -444,6 +444,17 @@ struct BackForwardButtons: View {
     }
   }
 
+  /// Its clicks, its hold (the history menu), its hover, the pointing hand and its press (in the
+  /// main window and the mini-windows). Over the glyph, outside its scaling.
+  private func surface(forward: Bool) -> TopBarHistoryButtonSurface {
+    let pressed = forward ? $pressForward : $pressBack
+    let hovered = forward ? $hoverForward : $hoverBack
+    return TopBarHistoryButtonSurface(onHover: { hovered.wrappedValue = $0 },
+                                      onClick: { if forward { app.runtime.goForward(tab) } else { app.runtime.goBack(tab) } },
+                                      onLongPress: { view, event in HistoryMenu.show(tab: tab, forward: forward, app: app, in: view, event: event) },
+                                      pointer: true, onPress: { pressed.wrappedValue = $0 })
+  }
+
   private func identifier(_ button: String) -> String {
     miniWindow ? "miniWindow.\(button)" : side ? "topbar.side.\(button)" : "topbar.\(button)"
   }
@@ -452,14 +463,17 @@ struct BackForwardButtons: View {
 /// The TopBarButtonStyle look for glyphs whose clicks are handled by an AppKit overlay.
 struct TopBarGlyph: ViewModifier {
   let hovering: Bool
+  /// Held down: it shrinks under the pointer, springing back when let go.
+  var pressed = false
   func body(content: Content) -> some View {
     content
       .font(.system(size: Metrics.topBarSymbolSize))
       .frame(maxWidth: Metrics.topBarButtonMaxWidth, maxHeight: Metrics.topBarButtonHeight)
       .frame(minWidth: 28)
       .foregroundColor(.secondary)
-      .scaleEffect(hovering ? 1.2 : 1)
+      .scaleEffect(pressed ? 0.9 : hovering ? 1.2 : 1)
       .animationWrapper(.interactiveSpring(), value: hovering)
+      .animationWrapper(pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: pressed)
       .contentShape(Rectangle())
   }
 }
@@ -526,6 +540,8 @@ struct TitleBarPill: View {
   /// Back / forward's width at the pill's left (the title keeps clear of them).
   @State private var navigationWidth: CGFloat = 0
   @State private var hoveringTitle: HoverZone?
+  /// The title held down: it presses in.
+  @State private var pressingTitle = false
   @State private var showingSitePreferences = false
 
   enum HoverZone { case left, center, right }
@@ -564,7 +580,8 @@ struct TitleBarPill: View {
               }
               .foregroundColor(.primary.opacity(hoveringTitle != nil ? 0.7 : 0.5))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressShrinkButtonStyle(scale: 0.95))
+            .dewPointerStyle(.link)
             .frame(height: 30)
           }
           HStack(spacing: 4) {
@@ -582,6 +599,8 @@ struct TitleBarPill: View {
                 .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
             }
           }
+          // Held: the title presses in; the click area over it (`titleClickArea`) stays put.
+          .pressShrink(pressingTitle, scale: 0.97)
         }
         .opacity(0.8)
         Spacer(minLength: CGFloat(rightButtons.count) * iconWidth)
@@ -603,9 +622,7 @@ struct TitleBarPill: View {
             .padding(.leading, IncognitoTag.leading)
             .frame(height: 30)
         }
-        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-          .onHover { hoveringTitle = $0 ? .center : nil }
-          .onTapGesture { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
+        titleClickArea
         ForEach(rightButtons, id: \.self) { button in
           iconButton(button)
         }
@@ -613,6 +630,7 @@ struct TitleBarPill: View {
       }
       .layoutPriority(-1)
     }
+    .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
     .onHover { hoveringButtons = $0 }
     .topBarToolTip([TopBarToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
                                   shortcut: side ? ["shift", "option", "space"] : TopBarShortcut.editMainPageLink)],
@@ -657,6 +675,21 @@ struct TitleBarPill: View {
   private var showFocusIndicator: Bool {
     guard !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
     return app.splitScreenShowsSideTab || tab.liveState.isEditableFocused
+  }
+
+  /// The title: a click edits the address. The pointing hand, and the title presses in while held (
+  /// both windows); a mini-window's pill, its address bar, also fills while hovered (the main window's stays bare,
+  /// 2026-09-29).
+  private var titleClickArea: some View {
+    Button { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) } label: {
+      Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+    }
+    .buttonStyle(PressReportingButtonStyle { pressingTitle = $0 })
+    // Gone while held: no let-go comes.
+    .onDisappear { pressingTitle = false }
+    .accessibilityLabel("Edit address")
+    .onHover { hoveringTitle = $0 ? .center : nil }
+    .dewPointerStyle(.link)
   }
 
   private func iconButton(_ button: TitleButton) -> some View {
@@ -712,8 +745,55 @@ private struct TitleBarIconButton: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(PressShrinkButtonStyle())
+    .dewPointerStyle(.link)
     .onHover { hovering = $0 }
+  }
+}
+
+/// A mini-window's title pill (its address bar) hovered: a quiet fill, a little stronger while held. Nothing on the
+/// main window's.
+private struct MiniWindowPillHover: ViewModifier {
+  let on: Bool
+  let hovering: Bool
+  let pressing: Bool
+
+  func body(content: Content) -> some View {
+    let fill: Double = on && hovering ? (pressing ? 0.1 : 0.06) : 0
+    content.background {
+      Color.primary.opacity(fill)
+        .smoothCornerRadius(Metrics.tabActionCornerRadius)
+        .animationWrapper(.easeInOut(duration: 0.1), value: fill)
+    }
+  }
+}
+
+/// A top-bar button's press (2026-10-29): its label shrinks while held and springs back; the area that takes
+/// the click stays its full size.
+struct PressShrinkButtonStyle: ButtonStyle {
+  var scale: CGFloat = 0.85
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .pressShrink(configuration.isPressed, scale: scale)
+      .contentShape(Rectangle())
+  }
+}
+
+extension View {
+  /// Shrinks to `scale` while `pressed`, springing back when let go (`BouncyButtonStyle`'s springs).
+  func pressShrink(_ pressed: Bool, scale: CGFloat) -> some View {
+    scaleEffect(pressed ? scale : 0.9999)
+      .animationWrapper(pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: pressed)
+  }
+}
+
+/// No look of its own: reports the button held down (true) and let go, for a press drawn elsewhere.
+struct PressReportingButtonStyle: ButtonStyle {
+  let pressed: @MainActor (Bool) -> Void
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.onChange(of: configuration.isPressed) { _, isPressed in pressed(isPressed) }
   }
 }
 

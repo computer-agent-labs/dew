@@ -69,8 +69,30 @@ class TopBarTrackingNSView: NSView {
   /// Final, as nothing overrides it: a non-whole-module build mangled its type without the main actor here and with it in
   /// a subclass's metadata, which then named a getter that doesn't exist (the twin's Debug link failed on it).
   final var onHover: (@MainActor (Bool) -> Void)?
+  /// The pointing hand over it, as a cursor rect. Not in hidden-desktop test runs, which never own the pointer.
+  final var pointer = false {
+    didSet { if pointer != oldValue { window?.invalidateCursorRects(for: self) } }
+  }
+  /// A button's held-down state for its press animation: true on mouse-down, false when let go, dragged out, or
+  /// cancelled.
+  final var onPress: (@MainActor (Bool) -> Void)?
   private var trackingArea: NSTrackingArea?
   private(set) var isHovering = false
+  private(set) final var isPressed = false
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    if pointer, !E2EBackground.enabled { addCursorRect(bounds, cursor: .pointingHand) }
+  }
+
+  final func setPressed(_ pressed: Bool, report: Bool = true) {
+    guard pressed != isPressed else { return }
+    isPressed = pressed
+    if report { onPress?(pressed) }
+  }
+
+  /// Whether `event` is over the view.
+  final func contains(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -82,7 +104,12 @@ class TopBarTrackingNSView: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    guard window != nil else { return }
+    guard window != nil else {
+      // Gone (the window closed, the button removed) while held or hovered: no mouse-up or exit will come.
+      setPressed(false, report: false)
+      isHovering = false
+      return
+    }
     // Deferred: never mutate SwiftUI state from inside a view update.
     Task { @MainActor [weak self] in
       guard let self, let window = self.window else { return }
@@ -108,6 +135,10 @@ struct TopBarHistoryButtonSurface: NSViewRepresentable {
   var onHover: @MainActor (Bool) -> Void
   var onClick: @MainActor () -> Void
   var onLongPress: @MainActor (NSView, NSEvent) -> Void
+  /// The pointing hand over it.
+  var pointer = false
+  /// The button is held down (true) or let go (its press animation).
+  var onPress: (@MainActor (Bool) -> Void)?
 
   func makeNSView(context: Context) -> TopBarHistoryButtonNSView { TopBarHistoryButtonNSView() }
 
@@ -115,6 +146,8 @@ struct TopBarHistoryButtonSurface: NSViewRepresentable {
     view.onHover = onHover
     view.onClick = onClick
     view.onLongPress = onLongPress
+    view.pointer = pointer
+    view.onPress = onPress
   }
 
   static func dismantleNSView(_ view: TopBarHistoryButtonNSView, coordinator: ()) {
@@ -136,27 +169,39 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   override func mouseDown(with event: NSEvent) {
     longPressFired = false
     pressEvent = event
+    setPressed(true)
     pressTask?.cancel()
     pressTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: Self.longPressDuration) } catch { return }
       guard let self, let event = self.pressEvent else { return }
       self.longPressFired = true
       self.pressTask = nil
+      // The history menu takes the mouse from here: no mouse-up comes.
+      self.setPressed(false)
       self.onLongPress?(self, event)
     }
   }
 
-  override func mouseUp(with event: NSEvent) {
-    let wasLongPress = longPressFired
-    cancelPress()
-    guard !wasLongPress else { return }
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+  /// Dragged out: no longer looks held (a release there doesn't click; holding still opens the history menu, as before).
+  override func mouseDragged(with event: NSEvent) {
+    guard pressEvent != nil else { return }
+    setPressed(contains(event) && !longPressFired)
   }
 
+  override func mouseUp(with event: NSEvent) {
+    let wasLongPress = longPressFired
+    setPressed(false)
+    cancelPress()
+    guard !wasLongPress else { return }
+    if contains(event) { onClick?() }
+  }
+
+  /// Also when the button goes away (`dismantleNSView`): its pressed look goes with it, unreported.
   func cancelPress() {
     pressTask?.cancel()
     pressTask = nil
     pressEvent = nil
     longPressFired = false
+    setPressed(false, report: false)
   }
 }

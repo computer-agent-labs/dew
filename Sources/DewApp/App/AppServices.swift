@@ -64,6 +64,8 @@ final class AppServices {
   @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
   /// ⌥⌘N's floating bar (`QuickSearchPanel`, owned by the app delegate).
   @ObservationIgnored var showQuickSearch: (@MainActor () -> Void)?
+  /// Closes ⌥⌘N's bar (`QuickSearchPanel.hide`), before what was picked in it opens.
+  @ObservationIgnored var hideQuickSearch: (@MainActor () -> Void)?
 
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard) throws {
     self.engine = engine

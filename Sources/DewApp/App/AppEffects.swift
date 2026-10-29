@@ -331,10 +331,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         app.services.windows?.showActiveWindow()
       }
       presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
+      if !E2EBackground.enabled { NSApp.activate() }
     } else {
       openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil)
+      miniWindows.bringForward(tabID: tab.id)
     }
-    if !E2EBackground.enabled { NSApp.activate() }
   }
 
   /// Links from other apps share one mini-window (2026-10-29): a new one takes the place of the one open, whose
@@ -379,8 +380,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window, Dew brought forward with it.
   func openInMiniWindow(_ tab: BrowserTab) {
     openMiniWindows(for: [tab])
-    if !E2EBackground.enabled { NSApp.activate() }
-    miniWindows.window(for: tab.id)?.makeKeyAndOrderFront(nil)
+    miniWindows.bringForward(tabID: tab.id)
   }
 
   /// The close light (and the native close button in full screen; 2026-10-28): the window closes quietly and the

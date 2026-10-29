@@ -82,6 +82,97 @@ final class MiniWindowRegistry {
 
   func window(for tabID: UUID) -> NSWindow? { controllers[tabID]?.window }
 
+  /// The pending `bringForward` request: its number (a newer one replaces it), and what ends it.
+  private var frontRequest = 0
+  private var frontCleanup: [() -> Void] = []
+
+  /// A mini-window just opened for something asked from another app (a link, a pick in ⌥⌘N's bar) comes to the front
+  /// with the keyboard, Dew with it (picked in ⌥⌘N's bar over T3 Code, it opened behind it).
+  /// Dew becomes active (`requestActivation`, a moment later): then the mini-window is made key and front again if
+  /// another window took over meanwhile. Not granted within `frontTimeout`, it's shown over the app in front (without the
+  /// keyboard: a click gives it), unless another app came forward meanwhile. Any click or key in Dew, the window closing or a newer request ends
+  /// the wait.
+  func bringForward(tabID: UUID) {
+    guard let window = window(for: tabID) else { return }
+    endBringForward()
+    window.makeKeyAndOrderFront(nil)
+    // Background test runs keep the test app on its own desktop, behind the user's.
+    guard !E2EBackground.enabled, !Self.inFront else { return }
+    frontRequest += 1
+    let request = frontRequest
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let center = NotificationCenter.default
+    let active = center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let window = self.frontWindow(request: request, tabID: tabID) else { return }
+        self.endBringForward()
+        if !window.isKeyWindow || NSApp.orderedWindows.first !== window { window.makeKeyAndOrderFront(nil) }
+      }
+    }
+    let closed = center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.frontRequest == request else { return }
+        self.endBringForward()
+      }
+    }
+    let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+      MainActor.assumeIsolated {
+        if let self, self.frontRequest == request { self.endBringForward() }
+      }
+      return event
+    }
+    frontCleanup = [
+      { center.removeObserver(active) },
+      { center.removeObserver(closed) },
+      { if let input { NSEvent.removeMonitor(input) } },
+    ]
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.frontTimeout) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let window = self.frontWindow(request: request, tabID: tabID) else { return }
+        self.endBringForward()
+        // Still not granted, and the app the user was in is still in front: kept over it.
+        guard !Self.inFront, NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost else { return }
+        window.orderFrontRegardless()
+      }
+    }
+    Self.requestActivation()
+  }
+
+  /// Dew is the app in front for macOS. (`NSApp.isActive` is already true while ⌥⌘N's panel has the keyboard over
+  /// another app.)
+  static var inFront: Bool {
+    NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+  }
+
+  /// Makes Dew the active app, unless it is: only for what the user just asked of it from another app (a link, a
+  /// pick in ⌥⌘N's bar). ⌥⌘N's bar asks before it closes, while it still has the keyboard.
+  ///
+  /// `activate(ignoringOtherApps:)`, deprecated: measured on macOS 27 (2026-10-29) with T3 Code (an Electron app)
+  /// brought forward by the user, `NSApp.activate()` was refused every time (the mini-window stayed behind it) and
+  /// this was granted every time. Should a later macOS refuse it too, `bringForward` still shows the
+  /// mini-window over the app in front.
+  static func requestActivation() {
+    // Background test runs keep the test app behind the user's.
+    guard !E2EBackground.enabled, !inFront else { return }
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  /// How long `bringForward` waits for macOS to make Dew active.
+  static let frontTimeout: TimeInterval = 1
+
+  /// `tabID`'s mini-window while `request` is the pending `bringForward` and it is still open.
+  private func frontWindow(request: Int, tabID: UUID) -> NSWindow? {
+    guard frontRequest == request, let window = window(for: tabID), window.isVisible else { return nil }
+    return window
+  }
+
+  /// Ends the pending `bringForward` request, if any.
+  private func endBringForward() {
+    frontRequest += 1
+    frontCleanup.forEach { $0() }
+    frontCleanup = []
+  }
+
   /// The question shown over the page of `tabID`'s mini-window, if it is open.
   func prompt(for tabID: UUID) -> MiniWindowPrompt? { controllers[tabID]?.prompt }
 
