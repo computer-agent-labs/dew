@@ -106,7 +106,9 @@ struct AppletPickerModalView: View {
       }
     }
     .frame(width: Self.width)
-    .background(theme.background)
+    .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { theme.background }
+    }
     .panelOverlay(showOverlay: true, cornerRadius: 18)
     .onAppear {
       restingPointer = NSEvent.mouseLocation

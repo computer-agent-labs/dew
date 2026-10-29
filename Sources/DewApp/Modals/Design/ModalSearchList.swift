@@ -229,7 +229,7 @@ private struct ModalCardBackground: ViewModifier {
     if style == .popover {
       content.shadow(color: Color(white: 0.1).opacity(0.03), radius: 3, y: 1)
     } else {
-      content.background(ModalGlassSurface()).panelOverlay(showOverlay: true, cornerRadius: 14)
+      content.background(PanelGlass()).panelOverlay(showOverlay: true, cornerRadius: 14)
     }
   }
 }
@@ -405,7 +405,8 @@ struct ModalOptionRow: View {
   }
 }
 
-/// Hint pill shown above a list modal after a delay.
+/// Hint pill shown above a list modal after a delay. The Lazy Search glass from macOS 26
+/// (2026-10-29).
 struct ModalHintPill: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -442,7 +443,7 @@ struct ModalHintPill: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 5)
-    .background(theme.background)
+    .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 8) } else { theme.background } }
     .opacity(showing ? 1 : 0)
     .panelOverlay(showOverlay: true, cornerRadius: 8)
     .offset(y: showing ? 0 : 50)

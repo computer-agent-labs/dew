@@ -140,7 +140,8 @@ struct ExtensionAnchoredPopupLayer: View {
 }
 
 /// Styled like the Workspace Settings popover (palette background, arrow, popover shadow): a slim header (icon, name,
-/// send to side, close) over the extension's page, edge to edge.
+/// send to side, close) over the extension's page, edge to edge. Frosted like the frame from macOS 26, as the popovers
+/// are (2026-10-29).
 struct ExtensionPopoverCard: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -161,8 +162,15 @@ struct ExtensionPopoverCard: View {
     }
     .frame(width: layout.card.width, height: layout.card.height, alignment: .top)
     .background {
-      shape.fill(theme.background)
-        .withElevation(.high)
+      Group {
+        if LiquidGlass.isAvailable {
+          FrameGlass(fill: theme.background, shape: shape,
+                     fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
+        } else {
+          shape.fill(theme.background)
+        }
+      }
+      .withElevation(.high)
     }
     .overlay {
       shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
@@ -295,7 +303,8 @@ struct ExtensionPopoverEventMonitor: NSViewRepresentable {
 }
 
 /// Centered popup card (old `ModalView(style: .extension)`): send-to-side button, icon 30 + name, the popup page at
-/// its content size (min 50×50), padding 20, radius 18. Positioned by itself (the modal layer gives it no offset).
+/// its content size (min 50×50), padding 20, radius 18. Positioned by itself (the modal layer gives it no offset). The
+/// Lazy Search glass from macOS 26, like the dialogs (2026-10-29).
 struct ExtensionPopupCard: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -332,7 +341,7 @@ struct ExtensionPopupCard: View {
       .padding(.vertical, 20)
       .padding(.horizontal, 20)
       .frame(width: size.width + 40)
-      .background(theme.background)
+      .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { theme.background } }
       .panelOverlay(showOverlay: true, cornerRadius: 18)
       .padding(.top, max(0, (windowSize.height - 24 - (size.height + 180)) / 2) + topBarHeight)
     }
@@ -382,7 +391,8 @@ struct ExtensionSidePopupView: View {
       }
       .padding(.vertical, 15)
       .padding(.horizontal, 20)
-      .background(theme.background)
+      // On the side panel's glass from macOS 26: no background of its own.
+      .background { if !LiquidGlass.isAvailable { theme.background } }
       .smoothCornerRadius(8)
     }
   }

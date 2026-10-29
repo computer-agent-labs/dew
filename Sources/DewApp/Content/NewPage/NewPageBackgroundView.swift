@@ -52,13 +52,18 @@ struct NewPageBackgroundView: View {
 
 /// A new page (or an empty workspace) in incognito, "Quiet" (pick, 2026-10-12;
 /// new page B): plain ink with a faint hat and glasses and one line, under Lazy Search, which opens with it (⇧W's
-/// command, New Page). Nothing is loaded for it: no wallpaper, and the palette takes no colours from one.
+/// command, New Page). Nothing is loaded for it: no wallpaper, and the palette takes no colours from one. From macOS 26
+/// the ink is glass, filled like the incognito frame (2026-10-29).
 struct IncognitoNewPageView: View {
   static let text = "Nothing here is saved. Websites and your network can still see what you visit."
 
   var body: some View {
     ZStack {
-      InkGlass.newPage
+      if LiquidGlass.isAvailable {
+        FrameGlass(fill: InkGlass.newPage, shape: Rectangle(), fillOpacity: InkGlass.glassFillOpacity)
+      } else {
+        InkGlass.newPage
+      }
       // The mockup's 200 pt symbol at 7 %, a little above the middle (the 24-point grid's −62 %).
       DewImage.symbol(.incognito)
         .font(.system(size: 194))

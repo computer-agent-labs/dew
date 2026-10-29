@@ -113,13 +113,18 @@ struct SplitHandleView: View {
 /// Drop targets over the side area while dragging a main tab ("hover mode"). Visual only: the drop
 /// frame is registered by `SplitScreenDropTargetOverlay`.
 struct SplitScreenDropTargets: View {
+  var cornerRadius: CGFloat = 0
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
     let hovered = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
     ZStack {
-      VisualEffectBackground()
+      if LiquidGlass.isAvailable {
+        PanelGlass(cornerRadius: cornerRadius)
+      } else {
+        VisualEffectBackground()
+      }
       (hovered ? palette.accentAlt.opacity(0.3) : palette.accentAlt.opacity(0.1))
       Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
         .font(.system(size: 30, weight: .medium))
@@ -140,7 +145,7 @@ struct SplitScreenDropTargetOverlay: View {
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    FadingDropTargetHost(content: AnyView(SplitScreenDropTargets().environment(app).environment(palette)), cornerRadius: cornerRadius)
+    FadingDropTargetHost(content: AnyView(SplitScreenDropTargets(cornerRadius: cornerRadius).environment(app).environment(palette)), cornerRadius: cornerRadius)
       .background(GeometryReader { g in
         Color.clear.onAppear { app.sidebar.dropFrames.splitScreen = g.frame(in: .global) }
           .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.splitScreen = f }

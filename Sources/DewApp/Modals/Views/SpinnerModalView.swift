@@ -1,9 +1,9 @@
 import DewCore
 import SwiftUI
 
-/// `.spinner(reason:)`: a full-window overlay (black 0.2 + a within-window glass blur) with the
-/// reason's emoji, its text with an animated ellipsis (1 s interval), and — after 3 s — "This could take up to a few
-/// minutes.".
+/// `.spinner(reason:)`: a full-window overlay (`PageFrost`; before macOS 26 black 0.2 + a
+/// within-window glass blur) with the reason's emoji, its text with an animated ellipsis (1 s interval), and — after
+/// 3 s — "This could take up to a few minutes.".
 struct SpinnerModalView: View {
   let reason: SpinnerReason
 
@@ -36,8 +36,12 @@ struct SpinnerModalView: View {
     .compositingGroup()
     .background(
       ZStack {
-        Color.black.opacity(0.2)
-        GlassEffect(blendingMode: .withinWindow)
+        if LiquidGlass.isAvailable {
+          PageFrost()
+        } else {
+          Color.black.opacity(0.2)
+          GlassEffect(blendingMode: .withinWindow)
+        }
       }
       .opacity(appeared ? 1 : 0)
       .animationWrapper(.easeInOut(duration: 0.3), value: appeared)

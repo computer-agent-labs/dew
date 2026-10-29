@@ -72,7 +72,8 @@ struct CommandCheatSheetView: View {
       .smoothCornerRadius(7)
 
       ScrollView(.vertical, showsIndicators: false) {
-        LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
+        // On the side panel's glass from macOS 26 the titles have no background, so they scroll with the rows there.
+        LazyVStack(alignment: .leading, spacing: 2, pinnedViews: LiquidGlass.isAvailable ? [] : .sectionHeaders) {
           if includeSplitScreen {
             Section {
               row(title: "Split Screen Action") {
@@ -101,9 +102,11 @@ struct CommandCheatSheetView: View {
         }
         .padding(.bottom, 20)
       }
+      .softTopScrollEdge()
       .padding(.leading, 10)
     }
-    .background(theme.background)
+    // On the side panel's glass from macOS 26: no background of its own.
+    .background { if !LiquidGlass.isAvailable { theme.background } }
     .padding(.horizontal, 10)
     .padding(.top, 5)
   }
@@ -115,7 +118,7 @@ struct CommandCheatSheetView: View {
       .padding(.top, 16)
       .padding(.bottom, 4)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(theme.background)
+      .background { if !LiquidGlass.isAvailable { theme.background } }
   }
 
   private func row<Keys: View>(title: String, @ViewBuilder keys: () -> Keys) -> some View {

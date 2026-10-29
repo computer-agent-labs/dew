@@ -62,9 +62,10 @@ struct ErrorPageView: View {
   }
 }
 
-/// Placeholder shown in the pane while the page lives in a mini-window:
-/// accent (main/side) @30 % over a blurred background; pip / "Page open in
-/// mini-window" swap to pip.exit / "Bring back page" on hover with a soft pulse; click brings the page back. Also while
+/// Placeholder shown in the pane while the page lives in a mini-window: accent (main/side) @30 % on the page's
+/// solid card (no blur, 2026-10-29: a blur only greyed a flat fill; the page's spot stays solid like a page);
+/// pip / "Page open in mini-window" swap to pip.exit / "Bring back page" on hover with a soft pulse; click brings
+/// the page back. Also while
 /// the page is in its HTML fullscreen window: "Playing in full screen", click exits the fullscreen.
 struct PoppedOutPlaceholderView: View {
   let tab: BrowserTab
@@ -86,7 +87,6 @@ struct PoppedOutPlaceholderView: View {
   var body: some View {
     ZStack {
       (tab.displayInSideView ? Color.accentSide : Color.accentMain).opacity(0.3)
-      ContentVisualEffect()
 
       VStack(spacing: 5) {
         Image(systemName: icon)

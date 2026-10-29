@@ -246,7 +246,7 @@ struct WorkspaceTitleView: View {
       workspace.liveState.editingAttribute = nil
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
-        .background(palette.background.padding(-60))
+        .popoverFill(palette.background)
         .onAppear { app.layout.showingLeftPanelPopover = true }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
     }
@@ -465,7 +465,8 @@ struct WorkspaceIconEditor: View {
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 5).fill(palette.background.highlighted(.low)))
         ScrollView {
-          LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1, pinnedViews: [.sectionHeaders]) {
+          LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1,
+                    pinnedViews: LiquidGlass.isAvailable ? [] : [.sectionHeaders]) {
             if tab == 0 {
               ForEach(EmojiCatalog.sections(matching: query), id: \.title) { section in
                 Section {
@@ -480,6 +481,7 @@ struct WorkspaceIconEditor: View {
           }
           .frame(width: 280)
         }
+        .softTopScrollEdge()
       } else {
         customTab
       }
@@ -487,9 +489,12 @@ struct WorkspaceIconEditor: View {
     .e2eFrame("workspaceSettings.iconPicker")
   }
 
+  /// No band on the frosted popover from macOS 26 (it showed up on the glass), so the titles scroll with the emojis there,
+  /// which fade under the top edge (`softTopScrollEdge`); before, they're pinned on the popover's solid colour.
   private func header(_ title: String) -> some View {
     Text(title).font(.subheadline.weight(.medium)).foregroundColor(.secondary)
-      .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3).background(palette.background)
+      .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+      .background { if !LiquidGlass.isAvailable { palette.background } }
   }
 
   private func cell(_ value: String, isEmoji: Bool) -> some View {

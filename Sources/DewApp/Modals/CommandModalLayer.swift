@@ -107,8 +107,9 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   }
 }
 
-/// Backdrop: luminosity tone + darken, or (Preferences › Advanced "Blur Background behind the Lazy Search") a 60 pt
-/// blur that clears while the pointer rests on it (peek), restored on exit. Click → click-out.
+/// Backdrop: luminosity tone + darken, or (Preferences › Advanced "Blur Background behind the Lazy Search") the frame's
+/// frost (`PageFrost`; before macOS 26 a 60 pt blur) that clears while the pointer rests on it (peek), restored on exit.
+/// Click → click-out.
 struct ModalBackdrop: View {
   var blur: Bool
   let tap: () -> Void
@@ -118,7 +119,11 @@ struct ModalBackdrop: View {
 
   var body: some View {
     ZStack {
-      if blur {
+      if blur && LiquidGlass.isAvailable {
+        PageFrost()
+          .opacity(peeking ? 0 : 1)
+          .animationWrapper(peeking ? .slowSmooth : .fastSnap, value: peeking)
+      } else if blur {
         GlassEffect(blendingMode: .withinWindow, toned: false, blurRadius: 60)
           .saturation(1.4)
           .opacity(peeking ? 0 : 1)
@@ -171,7 +176,9 @@ struct CommandModalContent: View {
     case .accountPreferences(let category):
       PreferencesModalView(env: env, selected: category, sites: system.sitePreferences,
                            passwords: system.passwords.map { passwords in { AnyView(passwords.managerView()) } },
-                           profiles: (env.context as? AppState).map { app in { AnyView(ProfilesPreferencesView(app: app, env: env)) } })
+                           profiles: (env.context as? AppState).map { app in { AnyView(ProfilesPreferencesView(app: app, env: env)) } },
+                           // The Lazy Search glass from macOS 26 (2026-10-29).
+                           surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: Metrics.appCornerRadius)) : nil)
 
     case .preferencesList:
       if let sites = system.sitePreferences {

@@ -28,12 +28,15 @@ struct OnboardingView: View {
   var body: some View {
     ZStack {
       if showingPanel {
-        OnboardingGlassPanel()
-          .compositingGroup()
-          .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: UnitPoint(x: 0.5, y: 0.8))))
-          .glassSpecular(cornerRadius: 16, showShadow: true)
-          .layoutPriority(-1)
-          .overlay(alignment: .top) { progressBar }
+        // Liquid Glass like Lazy Search's panel from macOS 26 (2026-10-29), with its rim.
+        Group {
+          if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 16) } else { OnboardingGlassPanel() }
+        }
+        .compositingGroup()
+        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: UnitPoint(x: 0.5, y: 0.8))))
+        .glassSpecular(cornerRadius: 16, showShadow: true, ring: !LiquidGlass.isAvailable)
+        .layoutPriority(-1)
+        .overlay(alignment: .top) { progressBar }
       }
 
       VStack(spacing: 20) {
@@ -277,13 +280,14 @@ private struct OnboardingVisualEffect: NSViewRepresentable {
 }
 
 extension View {
-  /// Old `glassSpecular`: continuous corners, a 1.4 pt specular ring and a soft shadow.
-  func glassSpecular(cornerRadius: CGFloat, showShadow: Bool) -> some View {
+  /// Old `glassSpecular`: continuous corners, a 1.4 pt specular ring (`ring`) and a soft shadow.
+  func glassSpecular(cornerRadius: CGFloat, showShadow: Bool, ring: Bool = true) -> some View {
     self
       .smoothCornerRadius(cornerRadius)
       .overlay(
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
           .strokeBorder(OnboardingGlass.gradient, lineWidth: 1.4)
+          .opacity(ring ? 1 : 0)
           .allowsHitTesting(false))
       .shadow(color: .black.opacity(showShadow ? 0.1 : 0), radius: 4, x: 0, y: 2)
   }

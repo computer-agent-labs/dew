@@ -13,7 +13,9 @@ struct SyncBrowserModalView: View {
       MigrateBrowserView(importer: importer, flow: flow)
     }
     .padding(20)
-    .background(theme.background)
+    .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Metrics.appCornerRadius) } else { theme.background }
+    }
     .panelOverlay(showShadow: false, showOverlay: true)
   }
 }
@@ -215,7 +217,7 @@ struct ImportOptionsView: View {
 
   var body: some View {
     ZStack {
-      theme.background.padding(-60)
+      Color.clear.popoverFill(theme.background)
       VStack(spacing: 10) {
         if flow.profiles.count > 1 {
           HStack(alignment: .center, spacing: 10) {

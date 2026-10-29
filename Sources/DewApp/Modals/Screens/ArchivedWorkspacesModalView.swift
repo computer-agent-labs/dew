@@ -65,15 +65,19 @@ struct ArchivedWorkspacesModalView: View {
         }
         .compositingGroup()
         .blur(radius: archived.isEmpty ? 2 : 0)
+        // On the glass the cards fade out at the sides (a mask); on the solid card, the card's colour over them.
+        .mask { if LiquidGlass.isAvailable { SideFadeMask(width: 45) } else { Color.black } }
 
-        LinearGradient(colors: [background, background.opacity(0)], startPoint: .leading, endPoint: .trailing)
-          .frame(width: 45)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .allowsHitTesting(false)
-        LinearGradient(colors: [background.opacity(0), background], startPoint: .leading, endPoint: .trailing)
-          .frame(width: 45)
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .allowsHitTesting(false)
+        if !LiquidGlass.isAvailable {
+          LinearGradient(colors: [background, background.opacity(0)], startPoint: .leading, endPoint: .trailing)
+            .frame(width: 45)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+          LinearGradient(colors: [background.opacity(0), background], startPoint: .leading, endPoint: .trailing)
+            .frame(width: 45)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .allowsHitTesting(false)
+        }
 
         if archived.isEmpty {
           VStack(spacing: 5) {
@@ -85,8 +89,23 @@ struct ArchivedWorkspacesModalView: View {
       .frame(height: 540)
     }
     .padding(.vertical, 35)
-    .background(background)
+    .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18) } else { background }
+    }
     .panelOverlay(showOverlay: true, cornerRadius: 18)
+  }
+}
+
+/// Opaque in the middle, fading to clear over `width` at the leading and trailing edges.
+struct SideFadeMask: View {
+  let width: CGFloat
+
+  var body: some View {
+    HStack(spacing: 0) {
+      LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: width)
+      Color.black
+      LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: width)
+    }
   }
 }
 

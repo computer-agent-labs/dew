@@ -140,8 +140,8 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     let hosting = NSHostingView(rootView: root)
     // Sized by the popover only: no intrinsic size for AppKit to ask SwiftUI for.
     hosting.sizingOptions = []
-    // Unclipped, as SwiftUI's popover hosted it: the list's background reaches past its bounds to paint the popover's
-    // arrow and edges in the theme's colour (`palette.background.padding(-60)`; `TopBarPopoverController` too).
+    // Unclipped: the list's background reaches past its bounds to paint the popover's arrow and edges in the theme's
+    // colour (`popoverFill`; `TopBarPopoverController` too).
     let container = NSView(frame: NSRect(origin: .zero, size: size))
     for view in [container, hosting] as [NSView] {
       view.wantsLayer = true
@@ -477,7 +477,7 @@ struct OpenInWorkspaceList: View {
     .frame(width: M.width, height: M.height, alignment: .top)
     .onChange(of: session.focusRequest) { queryFocused = true }
     .onExitCommand(perform: cancel)
-    .background(palette.background.padding(-60))
+    .popoverFill(palette.background)
     .accessibilityIdentifier("miniWindow.openIn.popover")
     .e2eFrame("miniWindow.openIn.popover")
   }

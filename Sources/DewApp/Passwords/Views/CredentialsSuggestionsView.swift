@@ -71,7 +71,13 @@ struct CredentialsListView: View {
       }
     }
     .padding(8)
-    .background(OnboardingGlassPanel(overrideBackground: theme.accent))
+    .background {
+      if LiquidGlass.isAvailable {
+        PanelGlass(cornerRadius: 8, fill: theme.accent)
+      } else {
+        OnboardingGlassPanel(overrideBackground: theme.accent)
+      }
+    }
     .smoothCornerRadius(8)
     .environment(\.colorScheme, .dark)
     .frame(maxWidth: 300)

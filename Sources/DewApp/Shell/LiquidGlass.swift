@@ -148,3 +148,69 @@ struct MiniWindowBackground: View {
     }
   }
 }
+
+/// The panel of Lazy Search, the list pickers (`ModalSearchList`), the split-screen drop area (2026-10-28) and
+/// onboarding, Magic Preview and the password list (2026-10-29): Liquid Glass with the frame's fill, so it's as frosted
+/// as the frame (the incognito frame's fill in a private window), and a `GlassRim` for its light. Before macOS 26, a
+/// frosted blur.
+struct PanelGlass: View {
+  var cornerRadius: CGFloat = 14
+  /// Another fill than the theme's (the password list's accent).
+  var fill: Color?
+  @Environment(Palette.self) private var palette: Palette?
+
+  var body: some View {
+    if LiquidGlass.isAvailable {
+      let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      FrameGlass(fill: fill ?? CommandTheme(palette).background, shape: shape,
+                 fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
+        .overlay { GlassRim(cornerRadius: cornerRadius) }
+    } else {
+      ModalGlassSurface()
+    }
+  }
+}
+
+/// The cover over the whole page behind Lazy Search (Preferences › Advanced "Blur background"), the Dew Agent summary and
+/// the spinner (2026-10-29): the frame's frost, so the page fades to soft shapes. macOS 26 only; before it, the
+/// callers keep their blur.
+struct PageFrost: View {
+  @Environment(Palette.self) private var palette: Palette?
+
+  var body: some View {
+    FrameGlass(fill: CommandTheme(palette).background, shape: Rectangle(),
+               fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
+  }
+}
+
+extension View {
+  /// From macOS 26, what scrolls under the top edge fades out (the scroll edge effect), for pinned headers on glass
+  /// that a solid band would show up on.
+  @ViewBuilder func softTopScrollEdge() -> some View {
+    if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
+  }
+}
+
+/// The light along a glass panel's edge. Liquid Glass draws its own on small shapes (chips, rows) but next to none on a
+/// panel, so it's painted: 1 pt of white just inside the edge, brightest along the top, fading down the sides, faint at
+/// the bottom, over a darker hairline at the edge so the light still reads on a light panel (2026-10-28).
+struct GlassRim: View {
+  let cornerRadius: CGFloat
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let peak = dark ? 0.32 : 0.9
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    ZStack {
+      shape.strokeBorder(.black.opacity(dark ? 0.3 : 0.14), lineWidth: 0.75)
+      shape.inset(by: 0.75)
+        .strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(peak), location: 0),
+                                             .init(color: .white.opacity(peak * 0.45), location: 0.25),
+                                             .init(color: .white.opacity(peak * 0.2), location: 0.7),
+                                             .init(color: .white.opacity(peak * 0.35), location: 1)],
+                                     startPoint: .top, endPoint: .bottom), lineWidth: 1)
+    }
+    .allowsHitTesting(false)
+  }
+}

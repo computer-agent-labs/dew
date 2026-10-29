@@ -15,19 +15,21 @@ public struct PreferencesModalView: View {
   var passwords: (() -> AnyView)?
   /// Settings › Profiles (the app's `ProfilesPreferencesView`).
   var profiles: (() -> AnyView)?
+  /// The sheet's surface (the app's Liquid Glass panel); nil, the theme colour.
+  var surface: AnyView?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
-              profiles: (() -> AnyView)? = nil) {
+              profiles: (() -> AnyView)? = nil, surface: AnyView? = nil) {
     self.env = env
+    self.surface = surface
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no AI, no password manager, no profiles) opens General instead.
+    // A tab this build leaves out (no password manager, no profiles) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
-      || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -57,7 +59,7 @@ public struct PreferencesModalView: View {
     }
     .fixedSize(horizontal: true, vertical: true)
     .padding(15)
-    .background(theme.background)
+    .background { if let surface { surface } else { theme.background } }
     .panelOverlay(showOverlay: true)
   }
 

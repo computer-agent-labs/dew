@@ -192,6 +192,8 @@ struct NewExtensionGhost: View {
 
 /// "New extension!" + name + icon, [📌 Pin to left panel] (old pin popover).
 struct NewExtensionPopover: View {
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
   let system: ExtensionsSystem
   let info: ExtensionInfo
   let workspaceID: UUID
@@ -216,7 +218,11 @@ struct NewExtensionPopover: View {
     .padding(.horizontal, 15)
     .padding(.vertical, 17)
     .frame(width: 220)
-    .background(GlassPanelSurface(blendingMode: .behindWindow))
+    .background {
+      // The popover is Liquid Glass itself from macOS 26, frosted like the other popovers (2026-10-29); a blur behind
+      // the window before.
+      if LiquidGlass.isAvailable { Color.clear.popoverFill(theme.background) } else { GlassPanelSurface(blendingMode: .behindWindow) }
+    }
   }
 }
 

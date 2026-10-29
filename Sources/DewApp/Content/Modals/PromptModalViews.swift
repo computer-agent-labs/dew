@@ -35,7 +35,8 @@ struct PromptModalView: View {
 }
 
 /// Floating action bar above the popup modal: done ·
-/// pop-out · send to side, sliding up 40 pt with a 0.5 s ease-in-out on appear.
+/// pop-out · send to side, sliding up 40 pt with a 0.5 s ease-in-out on appear. The Lazy Search glass from macOS 26
+/// (2026-10-29).
 struct PopupActionBar: View {
   let onDone: () -> Void
   let onPopOut: () -> Void
@@ -46,7 +47,11 @@ struct PopupActionBar: View {
 
   var body: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.background)
+      if LiquidGlass.isAvailable {
+        PanelGlass(cornerRadius: 5)
+      } else {
+        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.background)
+      }
       HStack(spacing: 0) {
         button(icon: "checkmark", help: "Mark pop-up as done", id: "popup.done", action: onDone)
         divider

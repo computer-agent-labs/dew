@@ -87,29 +87,6 @@ extension NSEvent {
   }
 }
 
-// MARK: - Visual effect
-
-/// `VisualEffect` with an explicit state (the placeholder uses `.active` even when the window is inactive).
-struct ContentVisualEffect: NSViewRepresentable {
-  var material: NSVisualEffectView.Material = .fullScreenUI
-  var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
-  var state: NSVisualEffectView.State = .active
-
-  func makeNSView(context: Context) -> NSVisualEffectView {
-    let view = NSVisualEffectView()
-    view.material = material
-    view.blendingMode = blendingMode
-    view.state = state
-    return view
-  }
-
-  func updateNSView(_ view: NSVisualEffectView, context: Context) {
-    view.material = material
-    view.blendingMode = blendingMode
-    view.state = state
-  }
-}
-
 // MARK: - Modifiers
 
 /// `Utils/PulsingModifier.swift`: undamped spring "breathing" while enabled.

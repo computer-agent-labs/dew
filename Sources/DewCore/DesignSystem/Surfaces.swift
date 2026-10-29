@@ -364,3 +364,30 @@ public extension View {
     onHover(perform: action).onDisappear { action(false) }
   }
 }
+
+// MARK: - Popover fill
+
+/// A popover's fill, oversized by `bleed` so it also paints the arrow (workspace settings, the translator, Preferences'
+/// help bubbles…). From macOS 26 the popover is Liquid Glass itself, and the fill is the frame's
+/// (`Palette.frameGlassFillOpacity`, the incognito frame's in a private window) so it's as frosted as the frame
+/// (2026-10-29); before, a solid colour.
+private struct PopoverFill: ViewModifier {
+  let color: Color
+  let bleed: CGFloat
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+
+  func body(content: Content) -> some View {
+    if #available(macOS 26, *) {
+      let dark = colorScheme == .dark
+      content.background(color.opacity(palette?.frameGlassFillOpacity(dark: dark) ?? Palette.glassFillOpacity(dark: dark))
+        .padding(-bleed))
+    } else {
+      content.background(color.padding(-bleed))
+    }
+  }
+}
+
+public extension View {
+  func popoverFill(_ color: Color, bleed: CGFloat = 60) -> some View { modifier(PopoverFill(color: color, bleed: bleed)) }
+}

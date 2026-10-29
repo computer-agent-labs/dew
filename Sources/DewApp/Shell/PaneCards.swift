@@ -150,7 +150,8 @@ struct SidePaneCard: View {
       // The band above it is the view's own background.
       .padding(.top, band)
       .frame(width: max(0, card.width), height: max(0, card.height))
-      .background(palette.background)
+      // The Lazy Search glass from macOS 26 (2026-10-29); the views on it draw no background of their own there.
+      .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: cornerRadius) } else { palette.background } }
       .overlay(alignment: .top) {
         // In line with a page card's divider: its band starts inside the card's outline.
         if band > 0 {
@@ -708,7 +709,8 @@ final class BrowserContainerView: NSView {
 
 /// Preferences › Advanced "Preview URL": the hovered link's destination over the page's bottom-left corner, on the
 /// right while the pointer is in that corner; the site's icon once loaded (not on a private page: Google's favicon
-/// service would get the link's site); ⌘ / ⇧ name where it opens.
+/// service would get the link's site); ⌘ / ⇧ name where it opens. The Lazy Search glass from macOS 26
+/// (2026-10-29).
 struct PageLinkPreview: View {
   let link: URL
   let page: URL?
@@ -720,7 +722,8 @@ struct PageLinkPreview: View {
       let frame = geo.frame(in: .global)
       LinkPreviewBubble(link: link, page: page, modifiers: app.commandSystem?.env.keyboard.currentModifiers ?? [],
                         icon: isPrivate ? nil : FaviconURL.forPage(link).flatMap { app.commandSystem?.imageCache.image(for: $0) },
-                        movesRight: LinkPreview.movesRight(pointer: pointer(in: frame), in: frame.size))
+                        movesRight: LinkPreview.movesRight(pointer: pointer(in: frame), in: frame.size),
+                        surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: 6)) : nil)
     }
   }
 

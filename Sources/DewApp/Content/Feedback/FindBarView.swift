@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Find-in-page bar. The shell places
 /// it above the page content and slides it in from the top; this view owns its own `palette.titleBar` background
-/// and the right-aligned field/count/step/Done row.
+/// and the right-aligned field/count/step/Done row. From macOS 26 the background is the frame's glass with that fill,
+/// the page's top blurring through it (2026-10-29).
 struct FindBarView: View {
   let tab: BrowserTab
 
@@ -75,7 +76,14 @@ struct FindBarView: View {
       .padding(.trailing, 10)
       .padding(.vertical, 10)
     }
-    .background(palette.titleBar)
+    .background {
+      if LiquidGlass.isAvailable {
+        FrameGlass(fill: palette.titleBar, shape: Rectangle(),
+                   fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+      } else {
+        palette.titleBar
+      }
+    }
     .onExitCommand(perform: done)
     .onAppear { isFocused = true }
     .accessibilityIdentifier("findBar")

@@ -427,7 +427,7 @@ struct PasswordGeneratorView: View {
     }
     .padding(15)
     .frame(width: 300)
-    .background(theme.background.padding(-60))
+    .popoverFill(theme.background)
     .onAppear(perform: regenerate)
   }
 }

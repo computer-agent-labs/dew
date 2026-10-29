@@ -78,7 +78,7 @@ struct SavePasswordPopoverView: View {
 
   var body: some View {
     ZStack {
-      theme.background.padding(-60)
+      Color.clear.popoverFill(theme.background)
       VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 10) {
           IconGlyph(icon: .symbol("key.fill"), color: theme.accent, font: .system(size: 20), size: 18)

@@ -247,7 +247,7 @@ public struct PrefGridTile: View {
                 .frame(width: 300, alignment: .center)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 10)
-                .background(theme.background.padding(-20))
+                .popoverFill(theme.background, bleed: 20)
             }
         }
       }

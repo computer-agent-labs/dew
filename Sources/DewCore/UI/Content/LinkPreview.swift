@@ -82,13 +82,17 @@ public struct LinkPreviewBubble: View {
   public var modifiers: ShortcutModifiers
   public var icon: NSImage?
   public var movesRight: Bool
+  /// Drawn behind the bubble instead of the theme colour (the app's glass from macOS 26).
+  public var surface: AnyView?
 
-  public init(link: URL, page: URL?, modifiers: ShortcutModifiers = [], icon: NSImage? = nil, movesRight: Bool = false) {
+  public init(link: URL, page: URL?, modifiers: ShortcutModifiers = [], icon: NSImage? = nil, movesRight: Bool = false,
+              surface: AnyView? = nil) {
     self.link = link
     self.page = page
     self.modifiers = modifiers
     self.icon = icon
     self.movesRight = movesRight
+    self.surface = surface
   }
 
   public var body: some View {
@@ -111,7 +115,7 @@ public struct LinkPreviewBubble: View {
         .multilineTextAlignment(.leading)
       }
       .padding(8)
-      .background(theme.background)
+      .background { if let surface { surface } else { theme.background } }
       .cornerRadius(6)
       .shadow(color: Color.heavyShadow.opacity(0.1), radius: 48, x: 0, y: 13)
       .shadow(color: Color.heavyShadow.opacity(0.2), radius: 15, x: 0, y: 8)
