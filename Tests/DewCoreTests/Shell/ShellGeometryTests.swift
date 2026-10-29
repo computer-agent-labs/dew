@@ -15,6 +15,32 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.cornerRadius, 11, "16 pt window − 8 pt inset + 3 (choice)")
   }
 
+  /// Peek: a card over the page hole, in from its left, top and bottom, its buttons on its right.
+  func testPeekCardIsCentredOverThePageWithItsButtonsOnTheRight() {
+    let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
+    let (card, buttons) = g.peek
+    let page = ShellGeometry.peekShrunk(g.mainCard)
+    XCTAssertEqual(page, g.mainCard.insetBy(dx: 8, dy: 8), "the page card behind shrinks by a gutter: the gutter doubles")
+    XCTAssertEqual(card.minY, g.mainCard.minY, "the Peek is flush with the card as it was: a gutter from the window's top")
+    XCTAssertEqual(card.maxY, g.mainCard.maxY, "and from its bottom")
+    XCTAssertEqual(card.minX - page.minX, page.maxX - card.maxX, accuracy: 0.5, "an equal strip of the page on each side (Arc's)")
+    XCTAssertEqual(card.width / page.width, 0.82, accuracy: 0.01, "Arc's ratio to the page card behind it")
+    XCTAssertEqual(buttons.minX, card.maxX + 8)
+    XCTAssertLessThanOrEqual(buttons.maxX, page.maxX, "the column in the strip on the right")
+    XCTAssertEqual(buttons.minY, card.minY + 8)
+    XCTAssertEqual(buttons.height, 4 * 36 + 3 * 8)
+    XCTAssertEqual(g.peekBlurred, [page], "only the page blurs, shrunk with it, not the sidebar")
+    let split = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400))
+    let side = try! XCTUnwrap(split.sideCard)
+    let overSide = split.peek(over: side).card
+    XCTAssertEqual(overSide.midX, side.midX, accuracy: 0.5, "a link from the split screen's page peeks over that page")
+    XCTAssertEqual(overSide.minY, side.minY)
+    let narrow = ShellGeometry(.init(windowSize: CGSize(width: 600, height: 500), sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
+    let narrowPage = ShellGeometry.peekShrunk(narrow.mainCard)
+    XCTAssertGreaterThanOrEqual(narrow.peek.card.minX - narrowPage.minX, 36 + 16, "a narrow page: strips still fit the buttons")
+    XCTAssertLessThanOrEqual(narrow.peek.buttons.maxX, narrowPage.maxX + 0.01)
+  }
+
   func testCardCornersFollowTheWindow() {
     // Apple's rule: inner radius = outer radius − inset. The cards sit 8 pt inside the window.
     func radius(window: CGFloat, edgeToEdge: Bool = false) -> CGFloat {

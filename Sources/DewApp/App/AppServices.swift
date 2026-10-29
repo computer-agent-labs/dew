@@ -85,7 +85,12 @@ final class AppServices {
     windows = BrowserWindows(services: self)
     actions.effects = windows
     runtime.host = windows
-    runtime.onVisitRecorded = { [weak self] result, tabID in self?.historyIndex.noteVisit(result, tabID: tabID) }
+    // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
+    _ = LinkClickModifiers.shared
+    runtime.linkClickModifiers = { LinkClickModifiers.shared.current() }
+    runtime.onVisitRecorded = { [weak self] result, tabID in
+      self?.historyIndex.noteVisit(result, tabID: tabID)
+    }
     // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
     FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
     runtime.onFavicon = { [weak runtime = self.runtime] tab, url, image in

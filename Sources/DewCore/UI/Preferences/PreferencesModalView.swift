@@ -301,7 +301,7 @@ public struct CustomizePreferencesView: View {
 
 /// Settings › Pages & Links (settings redesign, 2026-10-30; was External links): links that come from other apps (the
 /// preferred workspace, the apps pages open without asking),
-/// what hovering a link does (its address), and how locked pages sit. The rules need Dew to
+/// what hovering and clicking a link does (its address, Peek), and how locked pages sit. The rules need Dew to
 /// receive links: while it isn't the default browser they're greyed, with a pointer to General.
 struct PagesAndLinksPreferencesView: View {
   let env: CommandEnvironment
@@ -343,9 +343,13 @@ struct PagesAndLinksPreferencesView: View {
         AppsOpenedWithoutAskingRows(env: env)
           .settingsRowPadding()
       }
-      SettingsGroup("Hover") {
+      SettingsGroup("Hover and peek") {
         SettingsToggle("Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", id: "Preview URL",
                        isOn: pref(.showLinksOnHover))
+        SettingsToggle("Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
+                       isOn: pref(.peekAppletLinks))
+        SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
+                       isOn: pref(.peekLockedPageLinks))
       }
       SettingsGroup("Pages") {
         SettingsToggle("Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.", id: "Auto-order locked pages",

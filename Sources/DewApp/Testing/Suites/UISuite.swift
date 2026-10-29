@@ -710,6 +710,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The list scrolls under a page held on its edge; a page picked up low moves it up (UISidebarDragScrollTests.swift)
       addDragScrollTests(s)
 
+      // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
+      addPeekTests(s)
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

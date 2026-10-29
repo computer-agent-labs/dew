@@ -202,6 +202,38 @@ public struct ShellGeometry: Equatable, Sendable {
   }
 }
 
+public extension ShellGeometry {
+  /// Peek's button column: 36 pt buttons (an icon; its name and key show in a tooltip), 8 pt apart.
+  static let peekButtonSize = CGSize(width: 36, height: 36)
+  static let peekButtonSpacing: CGFloat = 8
+  static let peekButtonCount = 4
+  /// Behind a Peek the page card shrinks by one more gutter on every side, so the gutter around it doubles; the Peek
+  /// stands where the card's top and bottom were, flush with it as it was, a gutter from the window's edges
+  /// (Arc's: "the gutter around the webview container gets doubled, and the distance to the peek from top and
+  /// bottom is the same as the gutter"). It's 82 % of the shrunk card's width, centred, an equal strip each side.
+  static let peekWidthShare: CGFloat = 0.82
+
+  /// `rect`, a page card, as it's cut back behind a Peek: one gutter in on every side (its page stays put).
+  static func peekShrunk(_ rect: CGRect) -> CGRect { rect.insetBy(dx: margin, dy: margin) }
+
+  /// Peek (2026-10-28): the link's page in a card centred over the page card it was opened from, its
+  /// buttons in a column in the strip on its right, at its top. The strips are at least wide enough for the column.
+  var peek: (card: CGRect, buttons: CGRect) { peek(over: mainCard) }
+
+  /// Peek over `pageCard`: the main card, or the split screen's side card when the link came from its page.
+  func peek(over pageCard: CGRect) -> (card: CGRect, buttons: CGRect) {
+    let column = Self.peekButtonSize.width
+    let buttonsHeight = CGFloat(Self.peekButtonCount) * Self.peekButtonSize.height + CGFloat(Self.peekButtonCount - 1) * Self.peekButtonSpacing
+    let page = Self.peekShrunk(pageCard)
+    let strip = max(column + 2 * Self.margin, (page.width * (1 - Self.peekWidthShare) / 2).rounded())
+    let card = CGRect(x: page.minX + strip, y: pageCard.minY, width: max(0, page.width - 2 * strip), height: pageCard.height)
+    return (card, CGRect(x: card.maxX + Self.margin, y: card.minY + Self.margin, width: column, height: buttonsHeight))
+  }
+
+  /// What Peek blurs behind it: the page cards (the split screen's too), shrunk, not the sidebar.
+  var peekBlurred: [CGRect] { ([mainCard] + (sideCard.map { [$0] } ?? [])).map(Self.peekShrunk) }
+}
+
 extension ShellGeometry.Input {
   /// The main window's input from the layout state (`RootView`): sidebar shown when `showLeftPanel` or held open by a
   /// drag / popover; top bar docked unless floating (focus mode / "Always show top bar" off), shown per

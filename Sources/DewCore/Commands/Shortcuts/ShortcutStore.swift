@@ -81,11 +81,16 @@ public final class ShortcutStore {
       .map(\.id))
   }
 
-  /// Popup-modal mapping: 3 commands borrowing other commands' shortcuts.
+  /// Popup-modal mapping: 4 commands borrowing other commands' shortcuts, + a Peek's own keys (`peekShortcuts`) that no
+  /// borrowed one takes.
   public var popupMapping: ShortcutMapping {
     var mapping = ShortcutMapping()
     for (popupCommand, source) in DefaultShortcuts.popupBorrowing {
       if let shortcuts = standardMapping[source] { mapping.set(shortcuts, for: popupCommand) }
+    }
+    for peek in DefaultShortcuts.peekShortcuts where mappingMode == .traditional || !peek.traditionalOnly {
+      guard !mapping.entries.contains(where: { $0.shortcuts.contains(peek.shortcut) }) else { continue }
+      mapping.append(peek.shortcut, for: peek.command)
     }
     return mapping
   }

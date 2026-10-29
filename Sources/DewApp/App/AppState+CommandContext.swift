@@ -597,10 +597,19 @@ extension AppState: CommandContext {
   func handlePopup(_ popupID: UUID, action: PopupAction) {
     let modals = keyWindowModals
     guard case .popup(let handle, let sourceID) = modals.current else { return }
+    let isPeek = runtime.isPeek(handle)
     switch action {
+    case .close where isPeek:
+      modals.dismissPopup(browserID: handle.id)
+      runtime.closePeek(handle)
     case .close:
       runtime.closePopup(handle)
       modals.dismissPopup(browserID: handle.id)
+    case .keepAsPage:
+      guard isPeek else { return }
+      modals.dismissPopup(browserID: handle.id)
+      runtime.keepPeek(handle)
+      refreshDisplayedTabs(immediately: true)
     case .sendToSplitScreen:
       modals.dismissPopup(browserID: handle.id)
       runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
@@ -627,6 +636,12 @@ extension AppState: CommandContext {
     if let commandModals = commandSystem?.env.modals, CommandModalLayer.showsContent(commandModals, miniWindowTabID: miniTabID) { return nil }
     guard case .popup(let handle, _) = keyWindowModals.current else { return nil }
     return Self.popupModalID(handle.id)
+  }
+
+  /// The popup on top (`popupModalTabID`) is a Peek.
+  var popupModalIsPeek: Bool {
+    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current else { return false }
+    return runtime.isPeek(handle)
   }
 
   /// The questions of the key window: the key mini-window's (`MiniWindowController.modals`), else the main window's.

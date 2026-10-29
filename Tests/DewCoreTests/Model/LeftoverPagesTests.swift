@@ -327,6 +327,22 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertFalse(child.liveState.pendingDeletion, "the signed-in page is the only one left")
   }
 
+  func testASignInPeekSentBackClosesAndItsLockedPageReloads() async throws {
+    let source = await openTab("https://app.test/login")
+    source.locked = true
+    source.lockedURL = source.url
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.google.com/o/oauth2/auth?client_id=1")!, disposition: .newForegroundTab)
+    await settle()
+    let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
+    XCTAssertTrue(runtime.isPeek(peek))
+    let reloads = mock(source).reloadCount
+    peek.simulateNavigation(to: URL(string: "https://app.test/auth/callback?code=1")!)
+    await settle(0.2)
+    XCTAssertTrue(host.closedPopups.contains { $0 === peek })
+    XCTAssertEqual(mock(source).reloadCount, reloads + 1)
+    XCTAssertEqual(effects.toasts.last?.title, "Signed in")
+  }
+
   func testSignInPopupSentBackCloses() async throws {
     let source = await openTab("https://app.test/login")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.google.com/o/oauth2/auth?client_id=1")!, disposition: .newPopup)

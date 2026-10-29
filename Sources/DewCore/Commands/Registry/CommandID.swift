@@ -254,6 +254,9 @@ public extension CommandID {
   // MARK: Popup modal
   static let closePopup: CommandID = "closePopup"
   static let sendPopupToSideView: CommandID = "sendPopupToSideView"
+  /// A Peek kept as a page / closed with ⌘W (popup mapping only).
+  static let keepPopupAsPage: CommandID = "keepPopupAsPage"
+  static let closePeek: CommandID = "closePeek"
   static let sendPopupToMiniWindow: CommandID = "sendPopupToMiniWindow"
 
   /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.

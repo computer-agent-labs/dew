@@ -247,12 +247,15 @@ public protocol CommandContext: AnyObject {
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool
   /// The `window.open` popup shown in the UI-track popup modal, if any (the popup mapping applies: D / ⇧→ / ⌥O).
   var popupModalTabID: UUID? { get }
+  /// That popup is a Peek (a link shown over its page): Esc closes it too, and it can be kept as a page.
+  var popupModalIsPeek: Bool { get }
   /// Shelves (`BrowserLibrary+Shelves`): the library whose shelves the Save commands and the
   /// Shelves modal show and change. Default: none.
   var shelfLibrary: BrowserLibrary? { get }
 }
 
-public enum PopupAction: Sendable { case close, sendToSplitScreen, sendToMiniWindow }
+/// `keepAsPage`: a Peek only (⌥→, ⌘O in Traditional), it becomes a subpage of its page.
+public enum PopupAction: Sendable { case close, sendToSplitScreen, sendToMiniWindow, keepAsPage }
 
 /// Suggestions an omnibox extension returned (`suggest(...)` results + `setDefaultSuggestion` description).
 public struct OmniboxResult: Sendable, Hashable {
@@ -343,6 +346,7 @@ public extension CommandContext {
   var isShowingUIModal: Bool { false }
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { false }
   var popupModalTabID: UUID? { nil }
+  var popupModalIsPeek: Bool { false }
 }
 
 public extension CommandContext {

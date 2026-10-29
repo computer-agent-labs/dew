@@ -63,20 +63,24 @@ extension View {
   ///   - externalHover: hover reported by an AppKit overlay covering the control (replaces SwiftUI hover tracking).
   ///   - showWhen: extra gate replacing the hover state for showing (the title pill shows its tip only while one of
   ///     its hover zones is hovered; its own hover still drives the delay).
-  ///   - placement: below the control (top bar) or above it (sidebar footer).
+  ///   - placement: below the control (top bar), above it (sidebar footer), or above it with no room there on the left
+  ///     (Peek's buttons: the column's top is by the window's).
+  ///   - overModals: shown while a modal is up (a control of the modal's own: Peek's buttons).
   func topBarToolTip(_ tooltips: [TopBarToolTip], reversed: Bool = false, externalHover: Bool? = nil, showWhen: Bool? = nil,
-                     placement: TopBarToolTipPlacement = .below) -> some View {
+                     placement: TopBarToolTipPlacement = .below, overModals: Bool = false) -> some View {
     modifier(TopBarToolTipModifier(tooltips: reversed ? tooltips.reversed() : tooltips, externalHover: externalHover, showWhen: showWhen,
-                                   placement: placement))
+                                   placement: placement, overModals: overModals))
   }
 }
 
 /// Side of the control the tooltip appears on.
 enum TopBarToolTipPlacement {
-  case below, above
+  case below, above, aboveElseLeading
 
   /// `NSPopover` edge on the (non-flipped) anchor view.
   var preferredEdge: NSRectEdge { self == .below ? .minY : .maxY }
+  /// The edge it goes to when the screen has no room above: the popover would flip below, over the next control.
+  var fallbackEdge: NSRectEdge? { self == .aboveElseLeading ? .minX : nil }
 }
 
 private struct TopBarToolTipModifier: ViewModifier {
@@ -87,6 +91,7 @@ private struct TopBarToolTipModifier: ViewModifier {
   let externalHover: Bool?
   let showWhen: Bool?
   let placement: TopBarToolTipPlacement
+  let overModals: Bool
 
   @State private var hovering = false
   @State private var timeComplete = false
@@ -104,7 +109,7 @@ private struct TopBarToolTipModifier: ViewModifier {
       .padding(5)
       .overlay(
         TopBarToolTipAnchor(isPresented: shouldShow, tooltips: tooltips, palette: app.palette, animates: app.preferences.enableAnimations,
-                            preferredEdge: placement.preferredEdge)
+                            preferredEdge: placement.preferredEdge, fallbackEdge: placement.fallbackEdge)
           .allowsHitTesting(false)
       )
       .padding(-5)
@@ -118,7 +123,7 @@ private struct TopBarToolTipModifier: ViewModifier {
   }
 
   private var shouldShow: Bool {
-    (showWhen ?? hovering) && timeComplete && !tooltips.isEmpty && app.modals.current == nil && sidebarShown
+    (showWhen ?? hovering) && timeComplete && !tooltips.isEmpty && (overModals || app.modals.current == nil) && sidebarShown
       // ⌥⌘N's bar floats over another app: no Dew tip shows with it.
       && app.commandSystem?.env.modals.modal?.isQuickSearch != true
   }
@@ -145,12 +150,14 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
   let palette: Palette
   let animates: Bool
   let preferredEdge: NSRectEdge
+  let fallbackEdge: NSRectEdge?
 
   func makeNSView(context: Context) -> TopBarPassthroughView { TopBarPassthroughView() }
 
   func updateNSView(_ view: TopBarPassthroughView, context: Context) {
     let content = AnyView(TopBarToolTipView(tooltips: tooltips).environment(palette))
-    context.coordinator.update(anchor: view, isPresented: isPresented, content: content, animates: animates, preferredEdge: preferredEdge)
+    context.coordinator.update(anchor: view, isPresented: isPresented, content: content, animates: animates, preferredEdge: preferredEdge,
+                               fallbackEdge: fallbackEdge)
   }
 
   static func dismantleNSView(_ view: TopBarPassthroughView, coordinator: Coordinator) {
@@ -170,7 +177,7 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
       if let windowWillClose { NotificationCenter.default.removeObserver(windowWillClose) }
     }
 
-    func update(anchor: NSView, isPresented: Bool, content: AnyView, animates: Bool, preferredEdge: NSRectEdge) {
+    func update(anchor: NSView, isPresented: Bool, content: AnyView, animates: Bool, preferredEdge: NSRectEdge, fallbackEdge: NSRectEdge? = nil) {
       guard isPresented else {
         close()
         return
@@ -186,6 +193,15 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
       popover.animates = animates
       popover.contentViewController = controller
       popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
+      // No room above on the screen: AppKit flipped it below, over the next control. Shown on the fallback side instead,
+      // before it's drawn.
+      if let fallbackEdge, let tip = controller.view.window,
+         tip.frame.midY < window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).midY {
+        popover.animates = false
+        popover.close()
+        popover.animates = animates
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: fallbackEdge)
+      }
       self.popover = popover
       self.controller = controller
       // A shown popover keeps its window alive: a mini-window closed by the hovered button (pip.exit, Done) stayed

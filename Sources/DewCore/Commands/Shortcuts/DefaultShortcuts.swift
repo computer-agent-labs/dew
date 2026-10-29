@@ -351,11 +351,20 @@ public enum DefaultShortcuts {
     yieldingLast(mode == .modern ? modern : traditional)
   }
 
-  /// Popup modal: only 3 commands, borrowing other commands' shortcuts.
+  /// Popup modal: only 4 commands, borrowing other commands' shortcuts. Keep as a page is a Peek's (⌥→, as Make
+  /// subpage; Traditional adds ⌘O, `peekShortcuts`).
   public static let popupBorrowing: [(CommandID, CommandID)] = [
     (.closePopup, .doneMainPage),
     (.sendPopupToSideView, .sendToSideView),
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
+    (.keepPopupAsPage, .makeSubpage),
+  ]
+
+  /// A Peek's keys of their own in the popup modal (2026-10-28): ⌘W closes it, as it closes a page (both
+  /// mappings: it's a classic alias in Modern too); Traditional's ⌘O keeps it as a page (Arc's "open as tab").
+  public static let peekShortcuts: [(command: CommandID, shortcut: Shortcut, traditionalOnly: Bool)] = [
+    (.closePeek, Shortcut("w", .command), false),
+    (.keepPopupAsPage, Shortcut("o", .command), true),
   ]
 
   /// Commands whose shortcut is a system-wide hot key, registered while Dew isn't the active app (`QuickSearchHotKey`):

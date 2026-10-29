@@ -40,6 +40,10 @@ struct TopBarView: View {
     let mainTint = PaneToolbarTint.main(app, palette: palette)
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
     let rowTop = Self.rowTop(geometry)
+    // Behind a Peek the page's row hides: its card shrinks and blurs under the Peek, which has its own buttons. The
+    // sidebar's stay. At once, not faded: each frame of a fade had AppKit work out the window's drag regions again,
+    // ~50 ms of dropped frames per Peek on a real profile.
+    let peek = ModalLayer.peekShown(app)
     HStack(spacing: 0) {
       if geometry.showsTopBarLeftSegment {
         // Over a docked sidebar it heads the column, on the frame; without one it sits on the main card's band. Under the
@@ -69,6 +73,8 @@ struct TopBarView: View {
           // than pushing the whole bar past the window's edges, stoplights and right-hand buttons with it.
           .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
           .clipped()
+          .opacity(peek ? 0 : 1)
+          .allowsHitTesting(!peek)
           .transition(.opacity)
         // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
         // title pill (nothing before them over a side view: downloads…).
@@ -97,6 +103,8 @@ struct TopBarView: View {
         .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
         .frame(width: sideWidth)
         .background(chrome)
+        .opacity(peek ? 0 : 1)
+        .allowsHitTesting(!peek)
         .transition(.opacity)
       }
     }

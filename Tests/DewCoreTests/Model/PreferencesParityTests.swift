@@ -34,6 +34,8 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default for now (2026-10-27)")
+    XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default (2026-10-28)")
+    XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
@@ -48,6 +50,7 @@ final class PreferencesParityTests: XCTestCase {
       .orderedLockedTabList: "orderedLockedTabList", .showUrlInTitleBar: "showUrlInTitleBar", .prefer60FPS: "prefer60FPS",
       .enableNudges: "enableNudges", .onlyColorLoadedTabIcons: "onlyColorLoadedTabIcons",
       .glassBackground: "glassBackground", .preferHardwareVideoOnYouTube: "preferHardwareVideoOnYouTube",
+      .peekAppletLinks: "peekAppletLinks", .peekLockedPageLinks: "peekLockedPageLinks",
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     XCTAssertTrue(keys.values.allSatisfy { $0.hasPrefix("dew.preferences.") })

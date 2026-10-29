@@ -114,6 +114,12 @@ public final class KeyEventPipeline {
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }
+      // Esc closes a Peek (as Arc's), but first leaves a field of its page being typed in (below).
+      if context.popupModalIsPeek, let popupID = context.popupModalTabID, flags.isEmpty,
+         !(snapshot.isWebContent && snapshot.editableFocused) {
+        context.handlePopup(popupID, action: .close)
+        return consumed(event)
+      }
       if context.isSelectMode, env.shortcutMode(includePanelOverride: true, snapshot: snapshot) == .preferDew {
         context.selectedTabIDs = []
         return consumed(event)

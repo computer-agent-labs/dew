@@ -45,6 +45,10 @@ public final class Preferences {
   public var preferHardwareVideoOnYouTube: Bool {
     didSet { defaults.set(preferHardwareVideoOnYouTube, forKey: Keys.preferHardwareVideoOnYouTube) }
   }
+  /// Preferences › External links "Peek links from applets" / "… from locked pages" (default on, 2026-10-28): a link
+  /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
+  public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
+  public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
@@ -76,6 +80,8 @@ public final class Preferences {
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
+    peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
+    peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
@@ -111,6 +117,8 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .glassBackground: return glassBackground
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
+    case .peekAppletLinks: return peekAppletLinks
+    case .peekLockedPageLinks: return peekLockedPageLinks
     }
   }
 
@@ -129,6 +137,8 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .glassBackground: glassBackground = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
+    case .peekAppletLinks: peekAppletLinks = value
+    case .peekLockedPageLinks: peekLockedPageLinks = value
     }
   }
 
@@ -149,6 +159,8 @@ public final class Preferences {
       (Keys.notificationSetting, "notificationSetting"),
       (Keys.glassBackground, "glassBackground"),
       (Keys.preferHardwareVideoOnYouTube, "preferHardwareVideoOnYouTube"),
+      (Keys.peekAppletLinks, "peekAppletLinks"),
+      (Keys.peekLockedPageLinks, "peekLockedPageLinks"),
       (Keys.preferredLanguage, "preferredLanguage"),
       (Keys.languagesWithTranslationDisabled, "languagesWithTranslationDisabled"),
       (Keys.appsOpenedWithoutAsking, "appsOpenedWithoutAsking"),
@@ -188,6 +200,8 @@ public final class Preferences {
     public static let notificationSetting = "dew.preferences.webNotifications"
     public static let glassBackground = "dew.preferences.glassBackground"
     public static let preferHardwareVideoOnYouTube = "dew.preferences.hardwareVideoOnYouTube"
+    public static let peekAppletLinks = "dew.preferences.peekAppletLinks"
+    public static let peekLockedPageLinks = "dew.preferences.peekLockedPageLinks"
     public static let preferredLanguage = "dew.preferences.translationLanguage"
     public static let languagesWithTranslationDisabled = "dew.preferences.languagesNotTranslated"
     public static let appsOpenedWithoutAsking = "dew.preferences.appsOpenedWithoutAsking"

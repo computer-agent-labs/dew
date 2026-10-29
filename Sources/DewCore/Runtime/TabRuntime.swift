@@ -99,6 +99,11 @@ public final class TabRuntime {
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:]
+  /// The popups that are Peeks (`opensInPeek`): a link shown over its page instead of in a page of its own.
+  private var peeks: Set<BrowserID> = []
+  /// The modifier keys of the click that opened a link: the app's last mouse-down's (`LinkClickModifiers`), tests set
+  /// them. ⌘⌥-click asks for a Peek; Chromium reads it as its "open in split view" (a new window to us, as ⇧-click).
+  public var linkClickModifiers: @MainActor () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
   /// Engine-created children waiting for the "Open subpage?" answer (mini-window links), by identity.
   private var pendingSubpages: [ObjectIdentifier: any BrowserHandle] = [:]
   /// Pages another page opened (subpages, pop-ups), followed to see whether they went signing in and came back
@@ -383,6 +388,7 @@ public final class TabRuntime {
   public func closePopup(_ popup: any BrowserHandle) {
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
+    peeks.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
     findTab(sourceID)?.liveState.popupBrowserID = nil
@@ -390,10 +396,12 @@ public final class TabRuntime {
   }
 
   /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab (an applet's goes where its links
-  /// do, `destination(forPagesOf:)`, signed in; sent to the side, that workspace is switched to).
+  /// do, `destination(forPagesOf:)`, signed in; sent to the side, that workspace is switched to). `inParentsPane`: in
+  /// `parent`'s pane, the split screen's when it's there (a kept Peek, as its page's links).
   @discardableResult
-  public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
+  public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false) -> BrowserTab? {
     let id = registeredID(of: popup)
+    peeks.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return nil }
     popupHandles[id] = nil
     let source = findTab(sourceID)
@@ -401,13 +409,112 @@ public final class TabRuntime {
     let url = popup.state.url ?? URL(string: "about:blank")!
     // Another workspace is switched to only once the page has the popup's browser (`openChildTab`).
     guard let workspace = destination(forPagesOf: source),
-          let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace, displayInSideView: inSide,
+          let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
+                                      displayInSideView: inSide || inParentsPane && parent?.displayInSideView == true,
                                       parent: inSide ? nil : parent, title: popup.state.title) else {
       popup.close(force: true)
       return nil
     }
     adopt(popup, for: tab)
     if inSide { didOpenPage(tab, from: source, foreground: true) }
+    return tab
+  }
+
+  // MARK: Peek (2026-10-28)
+
+  /// `popup` is a Peek: a link shown over its page (a popup that closes with Undo and can be kept as a page).
+  public func isPeek(_ popup: any BrowserHandle) -> Bool { peeks.contains(registeredID(of: popup)) }
+
+  /// A link the page of `browser` opens in a new page shows in Peek instead: a ⌘⌥-click on any page (Chromium 154 opens
+  /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link an applet or a locked
+  /// page opens in a new page (target=_blank,
+  /// `window.open`), each unless switched off in Preferences › External links. ⌘-click (or ⌘⇧-click) opens a page, on
+  /// purpose. Not from a popup or a mini-window's page (it asks "Open subpage?").
+  private func opensInPeek(_ disposition: OpenDisposition, from browser: any BrowserHandle, source: BrowserTab) -> Bool {
+    guard tab(for: browser) === source, source.liveState.miniWindowID == nil, !source.liveState.pendingDeletion else { return false }
+    let modifiers = linkClickModifiers().intersection([.command, .option, .shift, .control])
+    switch disposition {
+    case .newWindow, .newBackgroundTab:
+      return modifiers == [.command, .option]
+    case .newForegroundTab:
+      guard !modifiers.contains(.command) else { return false }
+      return source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks
+    default:
+      return false
+    }
+  }
+
+  /// A plain click on a link to another site in an applet or a locked page shows it in Peek instead of leaving the page
+  /// (Arc's pinned tabs). A link on the same site, a form, a script's navigation without a click, a modifier key held
+  /// and a sign-in page (the site's own login, often on another domain) navigate as before; so do mini-windows and the
+  /// off switches. A click through the site's own redirect (a search engine's or a forum's link tracker, `/url?q=…`,
+  /// `out.reddit.com`) peeks when the redirect leaves the site: the page hasn't left yet, so it's compared with the
+  /// page as shown.
+  private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
+    guard request.userGesture, request.transition == "link",
+          source.liveState.miniWindowID == nil, !source.liveState.pendingDeletion,
+          source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks,
+          linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
+          let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
+          !SiteMatching.sameSite(from, to) else { return false }
+    return !Self.isSignInPage(request.url, host: to)
+  }
+
+  /// Sign-in and authorisation pages: the ones a signed-in page is known by (`LeftoverPages.isSignInPage`: identity
+  /// services, "/oauth/authorize", "/login", "/sessions", …) and a site's own sign-in host ("accounts.", "login.", …).
+  static func isSignInPage(_ url: URL, host: String) -> Bool {
+    let first = host.split(separator: ".").first.map(String.init) ?? ""
+    return ["accounts", "login", "signin", "auth", "sso", "id", "appleid", "oauth", "secure"].contains(first) || LeftoverPages.isSignInPage(url)
+  }
+
+  /// Shows `child` in Peek over `source` (a popup of `source`'s, shown by the host).
+  private func presentPeek(_ child: any BrowserHandle, for source: BrowserTab) {
+    popups[child.id] = source.id
+    popupHandles[child.id] = child
+    peeks.insert(child.id)
+    child.delegate = delegateProxy
+    source.liveState.popupBrowserID = child.id
+    host?.presentPopup(child, for: source)
+  }
+
+  /// Closes the Peek `popup` (✓, D / ⌘W, Esc, a click beside it; the host dismisses its card). Undo shows its page in
+  /// Peek again.
+  public func closePeek(_ popup: any BrowserHandle) {
+    let source = popupSource(of: popup)
+    let url = popup.state.url
+    closePopup(popup)
+    guard let source, let url else { return }
+    actions.fx.registerUndo(title: "Peek closed", stack: false, undo: { [weak self, weak source] in
+      guard let self, let source else { return }
+      self.showInPeek(url, over: source)
+    }, cleanup: nil)
+    actions.fx.present(toast: ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true))
+  }
+
+  /// `url` in a new browser, in Peek over `source` (a link clicked in it; Undo of a closed Peek). As a page of its own if
+  /// `source` went into a mini-window meanwhile.
+  private func showInPeek(_ url: URL, over source: BrowserTab) {
+    guard !source.liveState.pendingDeletion, source.workspace != nil || source.isApplet else { return }
+    guard source.liveState.miniWindowID == nil else {
+      guard let workspace = destination(forPagesOf: source),
+            let tab = actions.createTab(in: workspace, url: url, switchToTab: false, parent: source.isApplet ? nil : source) else { return }
+      tab.liveState.opener = source
+      return
+    }
+    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source)))
+    handle.load(url)
+    presentPeek(handle, for: source)
+  }
+
+  /// Keep as a page (⌥→, ⌘O in Traditional): the Peek becomes a subpage of the page it was opened from, and is shown
+  /// (an applet's: a page where its links go, `destination(forPagesOf:)`, as before Peek).
+  @discardableResult
+  public func keepPeek(_ popup: any BrowserHandle) -> BrowserTab? {
+    let source = popupSource(of: popup)
+    guard let tab = adoptPopup(popup, inSide: false, asChildOf: source?.isApplet == true ? nil : source, inParentsPane: true) else { return nil }
+    tab.liveState.opener = source
+    actions.goToTab(tab, userInitiated: false)
+    didOpenPage(tab, from: source, foreground: true)
     return tab
   }
 
@@ -1041,6 +1148,12 @@ public final class TabRuntime {
     lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
     let url = child.state.url ?? URL(string: "about:blank")!
+    if let source, opensInPeek(disposition, from: browser, source: source) {
+      // Followed like the page it would have been: one that went signing in closes once back, its page reloaded.
+      followSignIn(child, openedBy: source, isPopup: false)
+      presentPeek(child, for: source)
+      return
+    }
     switch disposition {
     case .newPopup:
       guard let source else { fallthrough }
@@ -1148,6 +1261,7 @@ public final class TabRuntime {
     signInCloses.removeValue(forKey: registered)?.cancel()
     launcherPages.remove(registered)
     leavingPages.remove(registered)
+    peeks.remove(registered)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.popupBrowserID = nil
@@ -1188,6 +1302,10 @@ public final class TabRuntime {
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     if scheme == "dew" || scheme == "sigmaos" { return .cancel }
+    if let source = tab(for: browser), peeksLinkClick(request, in: browser, source: source) {
+      showInPeek(request.url, over: source)
+      return .handledByApp
+    }
     let policy = userAgentPolicy(browser, request)
     if policy == .allow { signInPageNavigated(browser, request) }
     return policy

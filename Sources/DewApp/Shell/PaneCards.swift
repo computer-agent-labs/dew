@@ -20,6 +20,9 @@ struct PaneCard: View {
 
   var body: some View {
     let tab = pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab
+    // Behind a Peek the card is cut back by a gutter on every side as it opens (2026-10-28), on the Peek's spring.
+    // Only its edges go: the page stays where it is, at its size (a scale moved its content around).
+    let peekInset = ModalLayer.peekShown(app) ? ShellGeometry.margin : 0
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let clip = card.insetBy(dx: inset, dy: inset)
     // The content frame in the clip's coordinates, shrunk by the outline inset on each side: exactly the clip when the
@@ -30,7 +33,8 @@ struct PaneCard: View {
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
     ZStack(alignment: .topLeading) {
-      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band)
+      PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band,
+                  peekInset: peekInset)
       if band > 0 {
         // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
         // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
@@ -47,20 +51,25 @@ struct PaneCard: View {
       }
     }
     .frame(width: max(0, clip.width), height: max(0, clip.height), alignment: .topLeading)
-    .clipShape(RoundedRectangle(cornerRadius: contentRadius, style: WindowCorners.style))
-    .overlay {
-      let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab)
-      RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-        .inset(by: typing ? 1 : 0.5)
-        .stroke(typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1)
-        .shadow(color: typing ? palette.accent.opacity(0.12) : .clear, radius: 4)
-        .allowsHitTesting(false)
-    }
-    .background {
-      // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3,
-      // y1), which, cast by this 3 % fill, came out at about 0.1 %.
-      RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-        .fill(Color(white: 0.1).opacity(0.03))
+    .animation(AnimationPolicy.app(PeekModalContainer.openSpring)) { content in
+      content
+        .clipShape(PeekCutBack(inset: peekInset, cornerRadius: contentRadius))
+        .overlay {
+          let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab)
+          RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
+            .inset(by: typing ? 1 : 0.5)
+            .stroke(typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1)
+            .shadow(color: typing ? palette.accent.opacity(0.12) : .clear, radius: 4)
+            .padding(peekInset)
+            .allowsHitTesting(false)
+        }
+        .background {
+          // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3,
+          // y1), which, cast by this 3 % fill, came out at about 0.1 %.
+          RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
+            .fill(Color(white: 0.1).opacity(0.03))
+            .padding(peekInset)
+        }
     }
     .offset(x: clip.minX, y: clip.minY)
   }
@@ -76,6 +85,19 @@ struct PaneCard: View {
   private func isFocusedPane(_ tab: BrowserTab?) -> Bool {
     guard let tab, let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
+  }
+}
+
+/// A card cut back by `inset` on every side, its corners kept (behind a Peek); animatable, so it closes in on the spring.
+struct PeekCutBack: Shape {
+  var inset: CGFloat
+  let cornerRadius: CGFloat
+  var animatableData: CGFloat {
+    get { inset }
+    set { inset = newValue }
+  }
+  func path(in rect: CGRect) -> Path {
+    RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style).path(in: rect.insetBy(dx: inset, dy: inset))
   }
 }
 
@@ -374,6 +396,8 @@ struct PaneContent: View {
   var containerSize: CGSize?
   /// The card's toolbar band: the views drawn here (all but the page) start below it.
   var topInset: CGFloat = 0
+  /// Behind a Peek, how far the card is cut back (`PaneCard`): SwiftUI's clip doesn't reach the page's own view.
+  var peekInset: CGFloat = 0
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -397,7 +421,7 @@ struct PaneContent: View {
       } else {
         ZStack(alignment: .top) {
           BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize,
-                          browserGeneration: tab.liveState.browserGeneration)
+                          cutBack: peekInset, browserGeneration: tab.liveState.browserGeneration)
           if let passwords = app.passwords {
             // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
             passwords.suggestionsOverlay(tabID: tab.id)
@@ -442,6 +466,8 @@ struct BrowserHostView: NSViewRepresentable {
   var isMiniWindow = false
   /// The HTML fullscreen window's host: the only one that shows its page while it is there.
   var isFullscreenWindow = false
+  /// Behind a Peek: the page cut back by this on every side (`BrowserContainerView.cutBack`).
+  var cutBack: CGFloat = 0
   /// `TabLiveState.browserGeneration`: a new browser for the tab (crash reload, workspace profile change) updates the
   /// host even when nothing else about the page changed.
   var browserGeneration = 0
@@ -465,6 +491,7 @@ struct BrowserHostView: NSViewRepresentable {
     coordinator.updateGeneration &+= 1
     let generation = coordinator.updateGeneration
     view.layer?.cornerRadius = cornerRadius
+    view.cutBack(by: cutBack, cornerRadius: cornerRadius)
     // Ownership: a page in its fullscreen window belongs to that window's host, a popped-out page to its mini-window's
     // host, otherwise to the main pane. The other hosts release it (never re-claim), whichever SwiftUI updates first.
     guard !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow) else {
@@ -572,6 +599,43 @@ final class BrowserContainerView: NSView {
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     placePage()
+    if let mask = layer?.mask, cutBackInset > 0 { placeCutBack(mask) }
+  }
+
+  /// How far the page is cut back behind a Peek, on every side (a mask): it stays where it is, at its size.
+  private var cutBackInset: CGFloat = 0
+
+  /// Cuts the page back by `inset` on every side on the Peek's spring (`PeekSpring`), or brings its edges back (0).
+  func cutBack(by inset: CGFloat, cornerRadius: CGFloat) {
+    guard inset != cutBackInset, let layer else { return }
+    let from = layer.mask?.presentation()?.bounds.size
+      ?? CGSize(width: bounds.width - 2 * cutBackInset, height: bounds.height - 2 * cutBackInset)
+    cutBackInset = inset
+    let mask = layer.mask ?? CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    mask.cornerRadius = cornerRadius
+    mask.cornerCurve = WindowCorners.layerCurve
+    placeCutBack(mask)
+    layer.mask = mask
+    guard AnimationPolicy.app.enabled else {
+      if inset == 0 { layer.mask = nil }
+      return
+    }
+    let spring = PeekSpring.animation("bounds", from: NSValue(rect: CGRect(origin: .zero, size: from)), to: NSValue(rect: mask.bounds))
+    mask.add(spring, forKey: "dew.peek.cutBack")
+    guard inset == 0 else { return }
+    // Its edges back: the container's own corners clip it again, and a later resize isn't held to the mask.
+    Task { @MainActor [weak self, weak mask] in
+      try? await Task.sleep(for: .seconds(spring.duration))
+      if let self, self.cutBackInset == 0, let layer = self.layer, layer.mask === mask { layer.mask = nil }
+    }
+  }
+
+  private func placeCutBack(_ mask: CALayer) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    mask.frame = bounds.insetBy(dx: cutBackInset, dy: cutBackInset)
+    CATransaction.commit()
   }
 
   override func viewDidEndLiveResize() {

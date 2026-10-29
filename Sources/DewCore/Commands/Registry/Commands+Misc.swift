@@ -406,6 +406,14 @@ extension Commands {
         if inv.modals.modal?.isPopup == true { inv.modals.dismiss() }
         inv.context.handlePopup(popupID, action: .sendToMiniWindow)
       },
+      CommandDefinition(.keepPopupAsPage) { inv in
+        guard inv.context.popupModalIsPeek, let popupID = inv.context.popupModalTabID else { return }
+        inv.context.handlePopup(popupID, action: .keepAsPage)
+      },
+      CommandDefinition(.closePeek) { inv in
+        guard inv.context.popupModalIsPeek, let popupID = inv.context.popupModalTabID else { return }
+        inv.context.handlePopup(popupID, action: .close)
+      },
     ]
     return list
   }

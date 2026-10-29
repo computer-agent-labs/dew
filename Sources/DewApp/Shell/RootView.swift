@@ -98,6 +98,7 @@ struct RootView: View {
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).
     CardLevitationShadow(cards: shadowCards(geo), style: WindowCorners.style)
+      .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: ModalLayer.peekShown(app))
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
     if let sideCard = geo.sideCard, let sideContent = geo.sideContent {
       SidePaneCard(card: sideCard, band: geo.toolbarBand, content: sideContent, cornerRadius: geo.cornerRadius,
@@ -142,9 +143,12 @@ struct RootView: View {
   }
 
   /// The cards casting the levitation shadow: the main card, and the side card unless it's the drop target.
+  /// The cards' shadows; behind a Peek, of the cards shrunk under it (`PaneCard`).
   private func shadowCards(_ geo: ShellGeometry) -> [CardLevitationShadow.Card] {
-    let main = PaneCard.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)
-    guard let side = geo.sideCard.flatMap({ SidePaneCard.shadowCard(app, card: $0, cornerRadius: geo.cornerRadius) }) else {
+    let peek = ModalLayer.peekShown(app)
+    let main = PaneCard.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)
+    guard let sideCard = geo.sideCard.map({ peek && PaneToolbarTint.sideShowsPage(app) ? ShellGeometry.peekShrunk($0) : $0 }),
+          let side = SidePaneCard.shadowCard(app, card: sideCard, cornerRadius: geo.cornerRadius) else {
       return [main]
     }
     return [main, side]

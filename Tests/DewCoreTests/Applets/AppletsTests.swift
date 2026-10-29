@@ -791,7 +791,9 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.expectedProfile(for: page), .isolated(id: separate.id.uuidString), "an applet keeps its set's profile")
   }
 
+  /// With Peek off for applets (Preferences › External links; on, `testAnAppletsLinkOpensInPeek…`).
   func testAnAppletsLinksOpenAsTopLevelPagesOfTheCurrentWorkspace() async {
+    actions.preferences.peekAppletLinks = false
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: applet)
     mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
@@ -835,6 +837,7 @@ final class AppletRuntimeTests: XCTestCase {
   }
 
   func testAnAppletsLinksInAPrivateWorkspaceOpenSignedInInANormalWorkspace() async throws {
+    actions.preferences.peekAppletLinks = false   // a link's page (Peek kept as a page: `…KeptAsAPage…`)
     let (applet, priv) = appletInAPrivateWorkspace()
     // A link (target=_blank): a page of the normal workspace keeping Chrome's child (the applet's profile, its opener),
     // shown there, as a web app's link brings its browser window forward.
@@ -887,6 +890,7 @@ final class AppletRuntimeTests: XCTestCase {
                                  effects: showing)
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
     showing.runtime = runtime
+    actions.preferences.peekAppletLinks = false
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: applet)
     let priv = actions.createPrivateWorkspace()
@@ -931,6 +935,7 @@ final class AppletRuntimeTests: XCTestCase {
   }
 
   func testAnAppletsLinkFromAPrivateWorkspaceWithNoNormalOneOpensInANewWorkspace() async throws {
+    actions.preferences.peekAppletLinks = false
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: applet)
     actions.editWorkspace(ws, isPrivate: true)
@@ -966,6 +971,65 @@ final class AppletRuntimeTests: XCTestCase {
     await settle()
     host.subpageAsks[1](false)
     XCTAssertFalse(library.workspaces.flatMap(\.tabs).contains { $0.url?.host() == "c.com" })
+  }
+
+  // MARK: Peek (2026-10-28)
+
+  func testAnAppletsLinkOpensInPeekAndKeptAsAPageIsATopLevelPage() async throws {
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await settle()
+    XCTAssertTrue(ws.tabs.isEmpty, "no page: a Peek")
+    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertTrue(library.activeApplet === applet, "the applet stays")
+    let kept = try XCTUnwrap(runtime.keepPeek(peek))
+    XCTAssertTrue(kept.workspace === ws)
+    XCTAssertNil(kept.parent, "an applet's: a top-level page, as its links were")
+    XCTAssertTrue(runtime.browser(for: kept) === peek, "the Peek's browser")
+    XCTAssertTrue(kept.liveState.opener === applet)
+    XCTAssertTrue(ws.primaryTab === kept)
+    XCTAssertNil(library.activeApplet, "the kept page is shown")
+  }
+
+  func testAnAppletsLinkInAPrivateWorkspaceKeptAsAPageGoesSignedInToANormalWorkspace() async throws {
+    let (applet, priv) = appletInAPrivateWorkspace()
+    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await settle()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertEqual(peek.profile, .shared, "the applet's profile")
+    let kept = try XCTUnwrap(runtime.keepPeek(peek))
+    XCTAssertTrue(kept.workspace === ws, "where its links go")
+    XCTAssertTrue(library.currentWorkspace === ws, "switched to")
+    XCTAssertEqual(priv.tabs.count, 1)
+  }
+
+  func testAPlainClickToAnotherSiteInAnAppletPeeksAndTheAppletStays() async throws {
+    let applet = actions.addApplet(url: URL(string: "https://mail.google.com/mail")!)!
+    runtime.ensureBrowser(for: applet)
+    mock(applet).simulateNavigation(to: URL(string: "https://mail.google.com/mail/u/0/#inbox/1")!, userGesture: true, isRedirect: false)
+    XCTAssertNil(runtime.popupHandle(for: applet), "its own site: it navigates")
+    mock(applet).simulateNavigation(to: URL(string: "https://news.example.com/story")!, userGesture: true, isRedirect: false)
+    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertEqual(mock(applet).loadedURLs.last?.host(), "mail.google.com", "the applet stays where it was")
+    XCTAssertTrue(ws.tabs.isEmpty)
+  }
+
+  func testAnAppletsCommandClickStillOpensAPage() async throws {
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    runtime.linkClickModifiers = { .command }
+    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    await settle()
+    XCTAssertNil(runtime.popupHandle(for: applet))
+    XCTAssertEqual(ws.tabs.first?.url?.host(), "c.com", "⌘-click: a page, on purpose")
+    runtime.linkClickModifiers = { [.command, .shift] }
+    mock(applet).simulateWindowOpen(url: URL(string: "https://d.com")!, disposition: .newForegroundTab)
+    await settle()
+    XCTAssertNil(runtime.popupHandle(for: applet), "⌘⇧-click too")
   }
 
   func testSuspensionKeepsApplets() {

@@ -581,6 +581,195 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(popup.isClosed)
   }
 
+  // MARK: Peek (2026-10-28)
+
+  private func lockedTab(_ url: String) -> BrowserTab {
+    let tab = openTab(url)
+    tab.locked = true
+    tab.lockedURL = tab.url
+    return tab
+  }
+
+  func testALockedPagesLinkOpensInPeekAndNothingIsAdded() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    XCTAssertEqual(ws.tabs.count, 1, "no page added")
+    XCTAssertEqual(host.popups.count, 1)
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertTrue(host.popups[0].1 === source)
+    XCTAssertTrue(ws.primaryTab === source, "the locked page stays")
+  }
+
+  func testANormalPagesLinkStillOpensAPageAndASitePopupIsNoPeek() async throws {
+    let source = openTab("https://a.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newForegroundTab)
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    XCTAssertEqual(ws.tabs.count, 2, "target=_blank on a normal page: a subpage, as before")
+    let popup = try XCTUnwrap(runtime.popupHandle(for: source))
+    XCTAssertFalse(runtime.isPeek(popup), "a site's pop-up stays a pop-up")
+  }
+
+  func testCommandOptionClickPeeksOnAnyPageAndCommandClickDoesNot() async throws {
+    let source = openTab("https://a.test")
+    runtime.linkClickModifiers = { [.command, .option] }
+    // Chromium 154 opens a ⌘⌥-click in its split view (a new window to the runtime).
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newWindow)
+    await nextTurn()
+    XCTAssertEqual(ws.tabs.count, 1)
+    XCTAssertTrue(try runtime.isPeek(XCTUnwrap(runtime.popupHandle(for: source))), "⌘⌥-click: Peek")
+    host.popups.removeAll()
+    runtime.closePopup(try XCTUnwrap(runtime.popupHandle(for: source)))
+    runtime.linkClickModifiers = { .command }
+    mock(source).simulateWindowOpen(url: URL(string: "https://c.test")!, disposition: .newBackgroundTab)
+    await nextTurn()
+    XCTAssertTrue(host.popups.isEmpty)
+    XCTAssertEqual(ws.tabs.count, 2, "⌘-click: a background subpage, as before")
+    runtime.linkClickModifiers = { .shift }
+    mock(source).simulateWindowOpen(url: URL(string: "https://d.test")!, disposition: .newWindow)
+    await nextTurn()
+    XCTAssertTrue(host.popups.isEmpty)
+    XCTAssertTrue(ws.secondaryTab?.url?.host() == "d.test", "⇧-click: the split screen, as before")
+  }
+
+  func testAPlainClickToAnotherSiteOnALockedPagePeeksAndTheSameSiteNavigates() async throws {
+    let source = lockedTab("https://roadmap.test/board")
+    let page = mock(source)
+    page.simulateNavigation(to: URL(string: "https://roadmap.test/card/4")!, userGesture: true, isRedirect: false)
+    XCTAssertEqual(page.loadedURLs.last?.path(), "/card/4", "the same site: it navigates, as before")
+    XCTAssertTrue(host.popups.isEmpty)
+    page.simulateNavigation(to: URL(string: "https://figma.test/file")!, userGesture: true, isRedirect: false)
+    XCTAssertEqual(page.loadedURLs.last?.path(), "/card/4", "another site: the locked page stays")
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertEqual((peek as! MockBrowserHandle).loadedURLs.last?.host(), "figma.test")
+    XCTAssertEqual(peek.profile, runtime.expectedProfile(for: source))
+    XCTAssertEqual(ws.tabs.count, 1, "no page added")
+  }
+
+  func testOnlyARealClickWithoutKeysPeeksAndNeverASignInPage() async throws {
+    let source = lockedTab("https://roadmap.test")
+    let page = mock(source)
+    page.simulateNavigation(to: URL(string: "https://b.test/redirected")!)
+    page.simulateNavigation(to: URL(string: "https://b.test/script")!, userGesture: false, isRedirect: false)
+    page.simulateNavigation(to: URL(string: "https://accounts.google.test/o/oauth2")!, userGesture: true, isRedirect: false)
+    page.simulateNavigation(to: URL(string: "https://idp.test/oauth/authorize")!, userGesture: true, isRedirect: false)
+    page.simulateNavigation(to: URL(string: "https://company.okta.com/app/home")!, userGesture: true, isRedirect: false)
+    page.simulateNavigation(to: URL(string: "https://git.test/sessions/two-factor")!, userGesture: true, isRedirect: false)
+    runtime.linkClickModifiers = { .option }
+    page.simulateNavigation(to: URL(string: "https://e.test/option")!, userGesture: true, isRedirect: false)
+    XCTAssertTrue(host.popups.isEmpty, "a redirect, a script, a sign-in page, a key held: they navigate")
+    XCTAssertEqual(page.loadedURLs.last?.path(), "/option")
+    runtime.linkClickModifiers = { [] }
+    actions.preferences.peekLockedPageLinks = false
+    page.simulateNavigation(to: URL(string: "https://c.test")!, userGesture: true, isRedirect: false)
+    XCTAssertTrue(host.popups.isEmpty, "switched off")
+    actions.preferences.peekLockedPageLinks = true
+    let normal = openTab("https://a.test")
+    mock(normal).simulateNavigation(to: URL(string: "https://d.test")!, userGesture: true, isRedirect: false)
+    XCTAssertTrue(host.popups.isEmpty, "a page that isn't locked navigates")
+  }
+
+  func testAClickThroughTheSitesOwnRedirectToAnotherSitePeeks() async throws {
+    let source = lockedTab("https://search.test")
+    let page = mock(source)
+    page.simulateNavigation(to: URL(string: "https://search.test/url?q=https://b.test/post")!, userGesture: true, isRedirect: false)
+    XCTAssertTrue(host.popups.isEmpty, "the site's own tracker: the page goes there")
+    page.simulateNavigation(to: URL(string: "https://b.test/post")!, userGesture: true, isRedirect: true)
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source), "it redirects to another site: Peek")
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertEqual((peek as! MockBrowserHandle).loadedURLs.last?.path(), "/post")
+    XCTAssertEqual(page.loadedURLs.last?.host(), "search.test", "the page stays")
+  }
+
+  func testARedirectToASignInPageNavigates() {
+    let source = lockedTab("https://roadmap.test")
+    let page = mock(source)
+    page.simulateNavigation(to: URL(string: "https://accounts.b.test/signin")!, userGesture: true, isRedirect: true)
+    XCTAssertTrue(host.popups.isEmpty)
+    XCTAssertEqual(page.loadedURLs.last?.host(), "accounts.b.test")
+  }
+
+  func testTheOffSwitchesAndMiniWindowsOpenPages() async {
+    let source = lockedTab("https://roadmap.test")
+    actions.preferences.peekLockedPageLinks = false
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newForegroundTab)
+    await nextTurn()
+    XCTAssertTrue(host.popups.isEmpty, "switched off in Preferences › External links")
+    XCTAssertEqual(ws.tabs.count, 2)
+    actions.preferences.peekLockedPageLinks = true
+    source.liveState.miniWindowID = UUID()
+    mock(source).simulateWindowOpen(url: URL(string: "https://c.test")!, disposition: .newForegroundTab)
+    await nextTurn()
+    XCTAssertTrue(host.popups.isEmpty)
+    XCTAssertEqual(host.subpageAsks.count, 1, "a mini-window's page asks \"Open subpage?\" as before")
+  }
+
+  func testClosingAPeekShowsUndoWhichBringsItBack() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source)) as! MockBrowserHandle
+    runtime.closePeek(peek)
+    XCTAssertTrue(peek.isClosed)
+    XCTAssertNil(source.liveState.popupBrowserID)
+    XCTAssertFalse(runtime.isPeek(peek))
+    XCTAssertEqual(effects.toasts.last?.title, "Peek closed")
+    XCTAssertEqual(effects.toasts.last?.showsUndo, true)
+    XCTAssertEqual(ws.tabs.count, 1, "nothing left behind")
+    effects.performUndo()
+    XCTAssertEqual(host.popups.count, 2, "shown again")
+    let again = try XCTUnwrap(runtime.popupHandle(for: source))
+    XCTAssertTrue(runtime.isPeek(again))
+    XCTAssertEqual((again as! MockBrowserHandle).loadedURLs.last?.host(), "figma.test")
+    XCTAssertEqual(again.profile, runtime.expectedProfile(for: source))
+  }
+
+  func testAKeptPeekIsASubpageOfItsPageAndShown() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    let kept = try XCTUnwrap(runtime.keepPeek(peek))
+    XCTAssertTrue(kept.parent === source, "a subpage of the locked page")
+    XCTAssertTrue(runtime.browser(for: kept) === peek, "the Peek's own browser: nothing reloads")
+    XCTAssertTrue(kept.liveState.opener === source)
+    XCTAssertTrue(ws.primaryTab === kept)
+    XCTAssertFalse(runtime.isPeek(peek))
+    XCTAssertNil(source.liveState.popupBrowserID)
+  }
+
+  func testAKeptPeekFromTheSplitScreensPageStaysInItsPane() async throws {
+    let source = actions.createTab(in: ws, url: URL(string: "https://roadmap.test")!, switchToTab: true, displayInSideView: true)!
+    runtime.ensureBrowser(for: source)
+    source.locked = true
+    source.lockedURL = source.url
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let kept = try XCTUnwrap(runtime.keepPeek(try XCTUnwrap(runtime.popupHandle(for: source))))
+    XCTAssertTrue(kept.parent === source, "a subpage of the side page")
+    XCTAssertTrue(kept.displayInSideView, "in its parent's pane, as its links' pages are")
+  }
+
+  func testAPeekSentToTheSideIsNoLongerAPeekAndClosingItselfDismissesIt() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    let side = try XCTUnwrap(runtime.adoptPopup(peek, inSide: true, asChildOf: nil))
+    XCTAssertTrue(side.displayInSideView)
+    XCTAssertFalse(runtime.isPeek(peek))
+    mock(source).simulateWindowOpen(url: URL(string: "https://c.test")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let second = try XCTUnwrap(runtime.popupHandle(for: source)) as! MockBrowserHandle
+    second.simulateWindowClose()
+    XCTAssertTrue(host.closedPopups.contains { $0 === second }, "window.close() in a Peek dismisses it")
+    XCTAssertFalse(runtime.isPeek(second))
+  }
+
   /// Real engine: a handle's id changes once Chromium's browser is gone, i.e. in the close notifications.
   func testPopupClosedAfterIdentifierChangeStillDismissesAndUnlinks() async {
     let source = openTab("https://a.com")

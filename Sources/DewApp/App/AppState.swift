@@ -459,7 +459,8 @@ final class AppState {
       PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
-         .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground:
+         .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+         .peekLockedPageLinks:
       break
     }
   }

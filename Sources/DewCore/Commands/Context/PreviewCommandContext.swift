@@ -333,6 +333,7 @@ public final class PreviewCommandContext: CommandContext {
   public var promptingMiniWindowTabID: UUID?
   public func isMiniWindowPrompting(_ tabID: UUID) -> Bool { promptingMiniWindowTabID == tabID }
   public var popupModalTabID: UUID?
+  public var popupModalIsPeek = false
 
   public func clearLog() { log = []; toasts = []; scripts = [] }
 }

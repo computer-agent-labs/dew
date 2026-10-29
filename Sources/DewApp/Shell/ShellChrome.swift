@@ -241,14 +241,30 @@ final class FadingDropTargetView: NSView {
 struct VisualEffectBackground: NSViewRepresentable {
   var material: NSVisualEffectView.Material = .fullScreenUI
   var blending: NSVisualEffectView.BlendingMode = .withinWindow
+  /// Rounded corners (a mask image: SwiftUI's clip shapes don't clip a native view).
+  var cornerRadius: CGFloat = 0
   func makeNSView(context: Context) -> NSVisualEffectView {
     let v = NSVisualEffectView()
     v.material = material
     v.blendingMode = blending
     v.state = .followsWindowActiveState
+    if cornerRadius > 0 { v.maskImage = Self.roundedMask(cornerRadius) }
     return v
   }
   func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+
+  /// A stretchable rounded rectangle: only its corners keep their size.
+  static func roundedMask(_ radius: CGFloat) -> NSImage {
+    let edge = radius * 2 + 1
+    let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+      NSColor.black.setFill()
+      NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+      return true
+    }
+    image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+    image.resizingMode = .stretch
+    return image
+  }
 }
 
 /// Modal layer: dim backdrop + the current UI-track modal; popups get the 548×548 container.
@@ -265,22 +281,55 @@ struct ModalLayer: View {
         let size = geometry.input.windowSize
         let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
         let open = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
-        Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
-          .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
-          .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
-        // A popup's card is centred below the top bar.
-        PresentedModalView(modal: modal, presenter: app.modals, popupSize: Metrics.popupModalSize)
-          .offset(y: modal.isPopup ? Metrics.topBarHeight / 2 : 0)
+        if Self.isPeek(modal, app: app) {
+          // Peek: the page behind it blurred and dimmed, only the page cards, not the sidebar. A click anywhere beside
+          // it closes it.
+          Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
+          ForEach(Array(geometry.peekBlurred.enumerated()), id: \.offset) { _, page in
+            PeekBlurView(cornerRadius: geometry.cornerRadius, size: page.size)
+              .frame(width: page.width, height: page.height)
+              .position(x: page.midX, y: page.midY)
+              .allowsHitTesting(false)
+          }
+        } else {
+          Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
+            .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
+            .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
+        }
+        if case .popup(let handle, let sourceID) = modal, app.runtime.isPeek(handle) {
+          let fromSide = app.library.tab(withID: sourceID)?.displayInSideView == true
+          PeekModalContainer(handle: handle, sourceTabID: sourceID, presenter: app.modals,
+                             frames: geometry.peek(over: fromSide ? geometry.sideCard ?? geometry.mainCard : geometry.mainCard))
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        } else {
+          // A popup's card is centred below the top bar.
+          PresentedModalView(modal: modal, presenter: app.modals, popupSize: Metrics.popupModalSize)
+            .offset(y: modal.isPopup ? Metrics.topBarHeight / 2 : 0)
+        }
       }
       .frame(width: geometry.input.windowSize.width, height: geometry.input.windowSize.height)
       .transition(.opacity)
     }
   }
 
-  /// A click beside `presenter`'s modal (the main window's or a mini-window's): no to a prompt; a popup asks "Close
-  /// pop-up?" first, Cancel re-shows the popup.
+  private static func isPeek(_ modal: ModalPresenter.Modal, app: AppState) -> Bool {
+    if case .popup(let handle, _) = modal { return app.runtime.isPeek(handle) }
+    return false
+  }
+
+  /// A Peek is open in `app`'s window: its page cards shrink a little behind it.
+  static func peekShown(_ app: AppState) -> Bool { app.modals.current.map { isPeek($0, app: app) } ?? false }
+
+  /// A click beside `presenter`'s modal (the main window's or a mini-window's): no to a prompt; a Peek closes (with
+  /// Undo); a popup asks "Close pop-up?" first, Cancel re-shows the popup.
   static func backdropTapped(_ modal: ModalPresenter.Modal, in presenter: ModalPresenter, app: AppState) {
-    if case .popup(let handle, _) = modal {
+    if case .popup(let handle, _) = modal, app.runtime.isPeek(handle) {
+      presenter.dismissPopup(browserID: handle.id)
+      app.runtime.closePeek(handle)
+      app.updateMouseShield()
+    } else if case .popup(let handle, _) = modal {
       presenter.present(.confirmation(ConfirmationRequest(
         title: "Close pop-up?", message: "Are you sure you want to close this pop-up?", icon: "macwindow",
         buttons: [
@@ -339,6 +388,288 @@ struct PopupModalContainer: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
         .panelOverlay(showOverlay: true)
         .withElevation(.high)
+    }
+  }
+}
+
+/// Peek (2026-10-28): the link's page in a big card over the page it was opened from, with its
+/// buttons in a column on the right, each naming its key in a tooltip: close (Undo brings it back), keep as a page (a
+/// subpage), split screen, mini-window. The page blurs and dims behind it; a click there closes it. It opens like an eye
+/// (as an eye blinks open): a thin slit across the middle that opens up and down to the full card,
+/// with a little give at the end; the buttons slide in after it.
+struct PeekModalContainer: View {
+  let handle: any BrowserHandle
+  let sourceTabID: UUID
+  let presenter: ModalPresenter
+  let frames: (card: CGRect, buttons: CGRect)
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @State private var opened = false
+
+  /// The eye's spring, in SwiftUI's terms (the card's shadow and outline, the page cards behind) and Core Animation's
+  /// (the Peek's page and the blur): the same spring, so they all move together.
+  static let openResponse: Double = 0.42
+  static let openDamping: Double = 0.8
+  static let openSpring = Animation.spring(response: openResponse, dampingFraction: openDamping)
+  /// The slit it opens from: this share of the card's width, this tall.
+  static let slitWidthShare: CGFloat = 0.94
+  static let slitHeight: CGFloat = 2
+
+  var body: some View {
+    let card = frames.card
+    let radius = Metrics.appCornerRadius
+    let eye = opened ? card.size : CGSize(width: card.width * Self.slitWidthShare, height: Self.slitHeight)
+    ZStack(alignment: .topLeading) {
+      ZStack {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+          .fill(palette.background)
+          .withElevation(.high)
+          .frame(width: eye.width, height: eye.height)
+        PeekBrowserView(handle: handle, presenter: presenter, size: card.size, cornerRadius: radius,
+                        opens: AnimationPolicy.app.enabled)
+          .frame(width: card.width, height: card.height)
+        Color.clear
+          .frame(width: eye.width, height: eye.height)
+          .panelOverlay(showOverlay: true, cornerRadius: radius)
+          .allowsHitTesting(false)
+      }
+      .frame(width: card.width, height: card.height)
+      .offset(x: card.minX, y: card.minY)
+      VStack(spacing: ShellGeometry.peekButtonSpacing) {
+        button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
+        button(icon: "arrow.up.left.and.arrow.down.right", title: "Keep as a page", id: "peek.keep", keys: keepKeys, action: keep)
+        button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send to split screen", id: "peek.sendToSide",
+               keys: keys(.sendPopupToSideView), action: sendToSide)
+        button(icon: "pip.exit", title: "Pop out to mini-window", id: "peek.popOut", keys: keys(.sendPopupToMiniWindow), action: popOut)
+      }
+      .opacity(opened ? 1 : 0)
+      .offset(x: frames.buttons.minX + (opened ? 0 : -12), y: frames.buttons.minY)
+      .animationWrapper(.spring(response: 0.36, dampingFraction: 0.86).delay(0.08), value: opened)
+    }
+    .animationWrapper(Self.openSpring, value: opened)
+    .onAppear { opened = true }
+  }
+
+  private func button(icon: String, title: String, id: String, keys: [String], action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon)
+        .font(.system(size: 14, weight: .semibold))
+        .frame(width: ShellGeometry.peekButtonSize.width, height: ShellGeometry.peekButtonSize.height)
+    }
+    .buttonStyle(PeekButtonStyle())
+    .dewPointerStyle(.link)
+    .topBarToolTip([TopBarToolTip(title, shortcut: keys)], placement: .aboveElseLeading, overModals: true)
+    .accessibilityLabel(title)
+    .accessibilityIdentifier(id)
+    .e2eFrame(id)
+  }
+
+  // MARK: Keys (the popup mapping's, as remapped; single keys left out when they're off)
+
+  private var store: ShortcutStore? { app.commandSystem?.env.shortcuts }
+  private var traditional: Bool { store?.mappingMode == .traditional }
+
+  private func keys(_ id: CommandID, preferring preferred: Shortcut? = nil) -> [String] {
+    guard let store, let shortcuts = store.popupMapping[id]?.filter({ !store.isDisabled($0) }) else { return [] }
+    return (shortcuts.first { $0 == preferred } ?? shortcuts.first)?.strings ?? []
+  }
+
+  /// D in Modern, ⌘W in Traditional.
+  private var closeKeys: [String] { traditional ? keys(.closePeek) : keys(.closePopup) }
+  /// ⌥→ in Modern, ⌘O in Traditional.
+  private var keepKeys: [String] { keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil) }
+
+  // MARK: Actions
+
+  private func close() {
+    presenter.dismissPopup(browserID: handle.id)
+    app.runtime.closePeek(handle)
+    app.updateMouseShield()
+  }
+
+  private func keep() {
+    presenter.dismissPopup(browserID: handle.id)
+    app.runtime.keepPeek(handle)
+    app.refreshDisplayedTabs(immediately: true)
+    app.updateMouseShield()
+  }
+
+  private func sendToSide() {
+    presenter.dismissPopup(browserID: handle.id)
+    app.runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
+    app.refreshDisplayedTabs(immediately: true)
+    app.updateMouseShield()
+  }
+
+  private func popOut() {
+    let source = app.library.tab(withID: sourceTabID)
+    presenter.dismissPopup(browserID: handle.id)
+    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) { app.effects.openMiniWindows(for: [tab]) }
+    app.updateMouseShield()
+  }
+}
+
+/// Peek's page: a popup's browser view whose card opens like an eye the first time it shows (`PeekModalContainer`). A
+/// mask on the card's layer grows from the slit to the full card with Core Animation (SwiftUI can't scale or clip a
+/// native view), on the same spring as SwiftUI's shadow and outline; the page is laid out at its full size from the
+/// start, so it's resized once.
+struct PeekBrowserView: NSViewRepresentable {
+  let handle: any BrowserHandle
+  let presenter: ModalPresenter
+  let size: CGSize
+  let cornerRadius: CGFloat
+  /// Animations are on: open like an eye (else it just shows).
+  let opens: Bool
+
+  func makeNSView(context: Context) -> BrowserContainerView { BrowserContainerView() }
+
+  func updateNSView(_ view: BrowserContainerView, context: Context) {
+    view.layer?.cornerRadius = cornerRadius
+    guard presenter.holds(handle) else { return }
+    handle.setVisible(true)
+    view.show(handle.view, frame: CGRect(origin: .zero, size: size))
+    if opens, !context.coordinator.opened, let layer = view.layer, size.width > 0, size.height > 0 {
+      context.coordinator.opened = true
+      Self.openLikeAnEye(layer, size: size, cornerRadius: cornerRadius)
+    }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  final class Coordinator {
+    var opened = false
+  }
+
+  private static func openLikeAnEye(_ layer: CALayer, size: CGSize, cornerRadius: CGFloat) {
+    let full = CGRect(origin: .zero, size: size)
+    let slit = CGRect(x: 0, y: 0, width: size.width * PeekModalContainer.slitWidthShare, height: PeekModalContainer.slitHeight)
+    let mask = CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    mask.cornerRadius = cornerRadius
+    mask.cornerCurve = .continuous
+    mask.bounds = full
+    mask.position = CGPoint(x: full.midX, y: full.midY)
+    layer.mask = mask
+    let open = PeekSpring.animation("bounds", from: NSValue(rect: slit), to: NSValue(rect: full))
+    mask.add(open, forKey: "dew.peek.open")
+    // Open: the card's own corners clip it again, and a later resize isn't held to the mask.
+    Task { @MainActor [weak layer, weak mask] in
+      try? await Task.sleep(for: .seconds(open.duration))
+      if let layer, layer.mask === mask { layer.mask = nil }
+    }
+  }
+}
+
+/// Peek's spring in Core Animation (`PeekModalContainer.openSpring`), for what's animated on layers: the Peek's page
+/// opening, the blur shrinking with the page.
+enum PeekSpring {
+  /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
+  /// 4π · fraction / response, mass 1.
+  static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
+    let response = PeekModalContainer.openResponse
+    let animation = CASpringAnimation(keyPath: keyPath)
+    animation.mass = 1
+    animation.stiffness = pow(2 * .pi / response, 2)
+    animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
+    animation.fromValue = from
+    animation.toValue = to
+    animation.duration = animation.settlingDuration
+    return animation
+  }
+
+  /// `layer` (a view's, `size` big) scaled to `scale` about its centre: a view's layer turns about its anchor point (its
+  /// corner for AppKit's), so move the centre there, scale, move back.
+  static func transform(scale: CGSize, of layer: CALayer, size: CGSize) -> CATransform3D {
+    guard scale != CGSize(width: 1, height: 1) else { return CATransform3DIdentity }
+    let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)
+    var target = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
+    target = CATransform3DScale(target, scale.width, scale.height, 1)
+    return CATransform3DTranslate(target, -pivot.x, -pivot.y, 0)
+  }
+}
+
+/// The blur and dim over a page card behind a Peek, laid out on the shrunk card (`ShellGeometry.peekBlurred`) and
+/// shrinking onto it from the full card as the Peek opens: only its look is animated (from a gutter bigger), so it
+/// stays on the shrunk card whatever AppKit does to its layer. A light blur, the page still showing through: the
+/// material at `blurStrength` over the page.
+struct PeekBlurView: NSViewRepresentable {
+  let cornerRadius: CGFloat
+  let size: CGSize
+  static let blurStrength: CGFloat = 0.45
+  static let dim: CGFloat = 0.1
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    view.wantsLayer = true
+    let blur = NSVisualEffectView()
+    blur.material = .fullScreenUI
+    blur.blendingMode = .withinWindow
+    blur.state = .followsWindowActiveState
+    blur.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+    blur.alphaValue = Self.blurStrength
+    blur.autoresizingMask = [.width, .height]
+    let dim = NSView()
+    dim.wantsLayer = true
+    dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(Self.dim).cgColor
+    dim.layer?.cornerRadius = cornerRadius   // the mask image rounds the blur only
+    dim.layer?.cornerCurve = .continuous
+    dim.autoresizingMask = [.width, .height]
+    view.addSubview(blur)
+    view.addSubview(dim)
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) {
+    for sub in view.subviews { sub.frame = view.bounds }
+    guard !context.coordinator.shrunk, AnimationPolicy.app.enabled, let layer = view.layer, size.width > 0 else { return }
+    context.coordinator.shrunk = true
+    // From the full card: a gutter more on every side.
+    let gutter = 2 * ShellGeometry.margin
+    let from = PeekSpring.transform(scale: CGSize(width: (size.width + gutter) / size.width, height: (size.height + gutter) / size.height),
+                                    of: layer, size: size)
+    layer.add(PeekSpring.animation("transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: CATransform3DIdentity)),
+              forKey: "dew.peek.scale")
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  final class Coordinator {
+    var shrunk = false
+  }
+}
+
+/// A Peek button: the selected page row's pill (2026-10-29), its tint (`TabRowView.tabColor`) on the frame's
+/// colour, embossed; lighter under the pointer; pressed, it sinks in like the pressed-in glass of a workspace tile.
+private struct PeekButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(.primary)
+      .modifier(Face(pressed: configuration.isPressed))
+      .scaleEffect(configuration.isPressed ? 0.95 : 1)
+      .animationWrapper(.interactiveSpring(), value: configuration.isPressed)
+  }
+
+  private struct Face: ViewModifier {
+    let pressed: Bool
+    @Environment(Palette.self) private var palette
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+      let radius = Metrics.tabRowCornerRadius
+      let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+      let tint = palette.neutralSelection?.page ?? palette.accent.opacity(0.25)
+      content
+        .background {
+          shape.fill(palette.background)
+            .overlay(shape.fill(tint))
+            .embossed(!pressed, cornerRadius: radius)
+        }
+        .overlay {
+          if pressed { PressedInGlass(cornerRadius: radius).allowsHitTesting(false) }
+          else if hovering { shape.fill(Color.primary.opacity(0.06)).allowsHitTesting(false) }
+        }
+        .contentShape(shape)
+        .onHover { hovering = $0 }
     }
   }
 }

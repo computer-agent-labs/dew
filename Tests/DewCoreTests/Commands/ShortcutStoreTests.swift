@@ -227,7 +227,20 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.popupMapping[.closePopup], [Shortcut("d"), Shortcut("d", .command)])
     XCTAssertEqual(store.popupMapping[.sendPopupToSideView], [Shortcut(.rightArrow, .shift)])
     XCTAssertEqual(store.popupMapping[.sendPopupToMiniWindow], [Shortcut("o", .option)])
-    XCTAssertEqual(store.popupMapping.count, 3)
+    XCTAssertEqual(store.popupMapping[.keepPopupAsPage], store.standardMapping[.makeSubpage], "a Peek is kept as Make subpage is")
+    XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.first, Shortcut(.rightArrow, .option))
+    XCTAssertFalse(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)) ?? true, "⌘O is Traditional's")
+    XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes a Peek")
+    XCTAssertEqual(store.popupMapping.count, 5)
+  }
+
+  func testTraditionalPopupMappingKeepsAPeekWithCommandO() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .traditional
+    let (store, _) = makeStore(settings)
+    XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)), true)
+    XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut(.rightArrow, .option)), true, "⌥→ too")
+    XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes it")
   }
 
   func testMiniWindowMappingIsSubset() {
