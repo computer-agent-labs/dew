@@ -165,6 +165,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         let oldOnboarding = app.onboarding
         let oldGate = app.enforcesAccountGate
         defer { app.onboarding = oldOnboarding; app.enforcesAccountGate = oldGate; backend.account.logOut() }
+        // Signed out and setting up, the window is the card; the next test starts once it's back to its frame.
+        if let w = app.services.windows.controller(of: app)?.window { ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) } }
         app.enforcesAccountGate = true
         // A returning account (it exists before this sign-in) skips setup; one the server makes now goes through it.
         for returning in [false, true] {
@@ -302,6 +304,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         let oldGate = app.enforcesAccountGate
         let oldOnboarding = app.onboarding
         let oldScheme = app.preferences.colorScheme
+        // A window still moving (an earlier test's card going away) isn't the frame to come back to.
+        await Self.waitForWindowToSettle(w, ctx)
         let frame = w.frame
         backend.account.logOut()
         app.onboarding = nil
