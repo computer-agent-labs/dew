@@ -64,9 +64,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
-      // First launch: the glass intro plays where the setup card is about to open. Decided before the window's content
-      // is built. Signed out, the sign-in card's intro plays instead (`SignInIntro`).
-      let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && GlassIntro.canPlay
+      // First launch: the glass intro plays where the setup card is about to open, once (a relaunch mid-setup, such as the
+      // import's Quit & Reopen, doesn't play it again). Decided before the window's content is built. Signed out, the
+      // sign-in card's intro plays instead (`SignInIntro`), and counts as the one.
+      let introStore = FirstLaunchIntroStore(defaults: app.defaults)
+      let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      if playsGlassIntro { introStore.markPlayed() }
       let controller = MainWindowController(app: app)
       commands.install()
       services.windows.attach(controller, to: app)

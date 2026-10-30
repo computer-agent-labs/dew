@@ -144,6 +144,9 @@ final class OnboardingSystem {
 
   /// The page changed: what it needs.
   func pageDidAppear() {
+    // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
+    // nothing comes in later behind another page.
+    if model.page != .importData { stopWaitingForSwitch() }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
@@ -457,6 +460,8 @@ final class OnboardingSystem {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
     guard allowsDefaultBrowserChange else { return true }
+    // One ask at a time (Return fires the button too): two would mean two of macOS's prompts.
+    guard !askingForDefault else { return false }
     askingForDefault = true
     defer { askingForDefault = false }
     _ = await DefaultBrowser.makeDewDefault()

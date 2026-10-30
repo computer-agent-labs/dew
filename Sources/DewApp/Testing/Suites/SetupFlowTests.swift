@@ -422,7 +422,7 @@ extension DewAccountSuites {
 
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
     // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
-    s.test("setup: back, or signing out (even signing back in), while it waits for a switch stops the wait; nothing comes in behind",
+    s.test("setup: back, signing out (even signing back in) or going on while it waits for a switch stops the wait; nothing comes in behind",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
       try await E2EDew.resetMock(ctx)
@@ -489,6 +489,14 @@ extension DewAccountSuites {
       await ctx.sleep(1.5)
       ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in by itself", "\(flow.stage)")
       ctx.expectEqual(flow.problem?.kind, .cancelled, "the page says the import was cancelled (Try again brings it)")
+
+      // Leaving the page forwards while it waits stopped nothing either.
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+      setup.retryImport()
+      try await ctx.waitUntil("waiting for the switch again", timeout: 10) { flow.access == .waitingForBrowserData }
+      setup.leaveImport()
+      try await ctx.waitUntil("on the next page", timeout: 5) { setup.model.page != .importData }
+      try await ctx.waitUntil("leaving the page stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
     }
   }
 }

@@ -19,7 +19,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// card through the setup after sign-in (`SetupView`): `Metrics.signInWindowSize`, centred, not resizable, with the
   /// system's stoplights. Signed in and set up, it goes back to `frame` (and full screen) for the browser.
   private struct SignInCard {
-    /// Where the window goes once signed in (`place(_:animated:)` moves it there while the card shows).
+    /// Where the window goes once signed in and set up.
     var frame: NSRect
     var fullScreen: Bool
   }
@@ -107,13 +107,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// Moves the window to `frame`; while it's the sign-in card, that's where it goes once signed in and set up.
+  /// Moves the window to `frame` (animated: the card giving way to the browser).
   func place(_ frame: NSRect, animated: Bool = false) {
     guard let window else { return }
-    if signInCard != nil {
-      signInCard?.frame = frame
-      return
-    }
     guard animated else {
       window.setFrame(frame, display: true)
       return
