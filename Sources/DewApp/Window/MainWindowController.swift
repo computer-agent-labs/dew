@@ -26,6 +26,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   private var signInCard: SignInCard?
   /// Signed out in full screen: the card shows once the window is out of it.
   private var leavingFullScreenForSignIn = false
+  /// Where an animated `place(_:animated:)` is taking the window; a card shown on the way goes back there, not to the
+  /// frame it was passing through (still about the card's size right after the card went away).
+  private var movingTo: NSRect?
   /// The window is the sign-in (or setup) card.
   var showsSignInCard: Bool { signInCard != nil }
 
@@ -115,13 +118,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       window.setFrame(frame, display: true)
       return
     }
+    movingTo = frame
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0.5
       context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       window.animator().setFrame(frame, display: true)
     } completionHandler: { [weak self] in
-      // Signed out again while it was moving: the animation ran on past the card's frame.
-      Task { @MainActor [weak self] in self?.fitSignInCard() }
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if self.movingTo == frame { self.movingTo = nil }
+        // Signed out again while it was moving: the animation ran on past the card's frame.
+        self.fitSignInCard()
+      }
     }
   }
 
@@ -172,7 +180,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   private func showSignInCard(fullScreen: Bool) {
     guard let window = window as? MainWindow else { return }
-    signInCard = SignInCard(frame: window.frame, fullScreen: fullScreen)
+    signInCard = SignInCard(frame: movingTo ?? window.frame, fullScreen: fullScreen)
     // Not resizable and not full-screen capable: the zoom light shows greyed out (`.fullScreenNone` would hide it).
     window.styleMask.remove(.resizable)
     window.collectionBehavior.remove(.fullScreenPrimary)
