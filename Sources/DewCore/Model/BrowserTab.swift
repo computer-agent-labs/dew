@@ -160,7 +160,8 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     return "Page title"
   }
 
-  public var isLoaded: Bool { liveState.hasBrowser }
+  /// The page has a document: a browser that isn't freed in place (`TabLiveState.isDiscarded`).
+  public var isLoaded: Bool { liveState.hasBrowser && !liveState.isDiscarded }
 
   public nonisolated static let newPageURLPrefix = "dew://newpage"
   public nonisolated static let newPageURL = URL(string: "dew://newpage")!

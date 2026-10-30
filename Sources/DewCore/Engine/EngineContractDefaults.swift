@@ -53,6 +53,7 @@ public extension BrowserEngine {
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
+  var canDiscardPages: Bool { false }
 }
 
 public extension ExtensionsController {
@@ -68,4 +69,6 @@ public extension BrowserHandle {
   func rendererProcessIDs() async -> [Int32] { [] }
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
+  func discard() -> Bool { false }
+  func reloadIfDiscarded() {}
 }

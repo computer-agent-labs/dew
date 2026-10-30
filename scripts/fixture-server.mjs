@@ -22,6 +22,9 @@
 //   /__hits?path=P               {"path":P,"count":n} number of requests seen for pathname P
 //   /__hits DELETE               reset hit counters
 //   /__requests?path=P           last 50 requests for P (method, headers, time)
+//   /__next?path=P&delay=ms      the next request for pathname P waits ms first;  &fail=1: its connection is dropped
+//          &fail=1&count=N       instead (a network error); &count=N: the next N requests. Arming again replaces it
+//                                (no delay / fail: cleared). Tests of a page loaded again later.
 //   /api/token?delay=ms&state=s  {"token":..., "state":...} after delay
 //   /api/delay?ms=N              {"delayed":N}
 //   /slow?ms=N                   HTML page delivered after N ms
@@ -233,10 +236,25 @@ function notFound(res, pathname) {
 // ---------- mock Dew backend (/mock-api, /mock-files; scripts/mock-dew) ----------
 const dewMock = createDewMock({send, sendJSON, sendHTML, readBody, log, origin: () => origin});
 
+// One-shot behaviour of the next request for a pathname (/__next): {delay: ms} or {fail: true}.
+const nextRequest = new Map();
+
 // ---------- dynamic routes ----------
 async function route(req, res, url, isAlt) {
   const p = url.pathname;
   const q = url.searchParams;
+  if (p === '/__next') {
+    const next = {delay: clampInt(q.get('delay'), 0, 0, 60000), fail: q.get('fail') === '1', count: clampInt(q.get('count'), 1, 1, 100)};
+    if (next.delay || next.fail) nextRequest.set(q.get('path') || '', next);
+    else nextRequest.delete(q.get('path') || '');
+    return sendJSON(res, 200, {ok: true});
+  }
+  const next = nextRequest.get(p);
+  if (next) {
+    if (--next.count <= 0) nextRequest.delete(p);
+    if (next.delay) await sleep(next.delay);
+    if (next.fail) return res.destroy();
+  }
   if (!isAlt && (p.startsWith('/mock-api/') || p.startsWith('/mock-files/'))) return dewMock(req, res, url);
 
   if (p === '/__config.js') {

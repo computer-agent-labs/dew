@@ -88,7 +88,8 @@ public final class TabRuntime {
   public var onScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool, _ tabID: UUID) -> Void)?
   /// A tab's page started loading a new document (main frame).
   public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
-  /// A tab's browser went away (unloaded, closed by the page or the engine).
+  /// A tab's browser went away (unloaded, closed by the page or the engine), or its page was freed in place
+  /// (`discard`): what belonged to its document is gone.
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
   /// A tab's page finished loading its document (main frame, no error).
   public var onDocumentLoaded: (@MainActor (UUID) -> Void)?
@@ -194,7 +195,8 @@ public final class TabRuntime {
   /// Tabs not (yet/any more) in a workspace list but still owning a browser (popup adoption, limbo).
   private var pendingTabs: [UUID: BrowserTab] = [:]
 
-  public var loadedTabCount: Int { browsers.count }
+  /// Pages with a document (a page freed in place, `discard`, has none).
+  public var loadedTabCount: Int { browsers.keys.filter { findTab($0)?.liveState.isDiscarded != true }.count }
 
   // MARK: Lifecycle
 
@@ -203,7 +205,11 @@ public final class TabRuntime {
   public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false) -> (any BrowserHandle)? {
     // A pane can still reference the page during its display debounce after Done. It must not reload that page.
     guard !tab.liveState.pendingDeletion else { return nil }
-    if let b = browsers[tab.id] { return b }
+    if let b = browsers[tab.id] {
+      // Wanted loaded: a page freed in place loads its current entry again (with its history), shown or not.
+      if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
+      return b
+    }
     guard let url = tab.url, !tab.isNewPage else { return nil }
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
                                startsHidden: startsHidden)
@@ -310,6 +316,7 @@ public final class TabRuntime {
     handle.close(force: true)
     let live = tab.liveState
     live.hasBrowser = false
+    live.isDiscarded = false
     live.loadState = .notLoaded
     live.mainContentLoadedAt = nil
     live.navigationPendingSince = nil
@@ -326,6 +333,63 @@ public final class TabRuntime {
     live.isFinding = false
     live.openingFromExternalLink = false
     live.externalLinkRedirected = false
+  }
+
+  /// Frees hidden pages in place when the engine can (`BrowserEngine.canDiscardPages`, Chromium patch 0009). Off: the
+  /// automatic passes close pages' browsers, as on an engine without the patch (tests of that path).
+  public var discardsPages = true
+  /// The automatic passes free a page keeping its history and page state (it reloads where it was when shown).
+  public var keepsHistoryWhenFreeing: Bool { discardsPages && engine.canDiscardPages }
+  /// Pages freed in place since launch (diagnostics).
+  public private(set) var discardedCount = 0
+
+  /// Frees `tab`'s hidden page in place (`BrowserHandle.discard`): its document goes, and its renderer once nothing else
+  /// uses it; its browser keeps the back/forward history, the scroll position and typed form fields of each entry, and
+  /// loads it again when the page is shown (or `ensureBrowser` wants it). False when the engine can't, the page is shown
+  /// or loading, or the engine refuses (a navigation about to commit): nothing changed. Unlike `unload` this doesn't ask
+  /// whether the page should go (`SuspensionPolicy` does).
+  @discardableResult
+  public func discard(_ tab: BrowserTab) -> Bool {
+    guard keepsHistoryWhenFreeing, let handle = browsers[tab.id], !visibleTabIDs.contains(tab.id) else { return false }
+    if tab.liveState.isDiscarded { return true }
+    // A navigation in flight would be cut off (content reloads only the entry it was on). A crashed page has no renderer
+    // to free and is reloaded when shown (`renderProcessTerminated`): recovered, never also discarded.
+    guard !handle.state.isLoading, !tab.liveState.isCrashed, !crashedWhileHidden.contains(tab.id), handle.discard() else {
+      return false
+    }
+    discardedCount += 1
+    // Its reload when shown is the discard's, not a crash reload's (`CrashReload` follows only those).
+    crashReloads[tab.id] = nil
+    editableTabs.remove(tab.id)
+    typedTabs.remove(tab.id)
+    hiddenSince[tab.id] = nil
+    toolbarHolds[tab.id] = nil
+    onBrowserGone?(tab.id)
+    let live = tab.liveState
+    live.isDiscarded = true
+    live.loadState = .notLoaded
+    live.mainContentLoadedAt = nil
+    live.navigationPendingSince = nil
+    live.isAudible = false
+    live.hasVideo = false
+    live.isInPictureInPicture = false
+    live.isEditableFocused = false
+    live.isFullscreen = false
+    live.fullscreenExitPending = false
+    live.startedFirstLoad = false
+    live.findResult = nil
+    live.isFinding = false
+    return true
+  }
+
+  /// Frees a hidden page for an automatic pass (suspension, memory pressure, closed windows): in place when the engine
+  /// can (`discard`), else, when `orClose`, by closing its browser (it reopens at its URL only). True when freed.
+  @discardableResult
+  private func free(_ tab: BrowserTab, orClose: Bool) -> Bool {
+    if discard(tab) { return true }
+    guard orClose else { return false }
+    unload(tab)
+    return true
   }
 
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
@@ -548,18 +612,22 @@ public final class TabRuntime {
 
   // MARK: Suspension
 
-  /// Drops browsers that are hidden and either idle > 12 h or not among the 10 most recently accessed. Applets keep
-  /// theirs (they run like desktop apps).
+  /// Frees pages that are hidden and either idle > 12 h or not among the 10 most recently accessed: in place when the
+  /// engine can, keeping their history (`discard`), else by closing their browser. Applets keep theirs (they run like
+  /// desktop apps).
   public func runSuspensionPass(now: Date = Date()) {
     guard preferences.enableAutomaticPageSuspension else { return }
     for id in SuspensionPolicy.tabsToSuspend(suspensionCandidates, now: now) {
-      if let tab = findTab(id) { unload(tab) }
+      guard let tab = findTab(id) else { continue }
+      // The policy let a page with back/forward history go only to be freed in place: it never loses it here.
+      free(tab, orClose: !tab.liveState.canGoBack && !tab.liveState.canGoForward)
     }
   }
 
-  /// Read-only policy snapshot for diagnostics; it contains identities and protection flags, never page content.
+  /// Read-only policy snapshot for diagnostics; it contains identities and protection flags, never page content. Pages
+  /// already freed in place aren't candidates.
   public var suspensionCandidates: [SuspensionPolicy.Candidate] {
-    browsers.keys.compactMap(findTab).filter { !$0.isApplet }.map(candidate(for:))
+    browsers.keys.compactMap(findTab).filter { !$0.isApplet && !$0.liveState.isDiscarded }.map(candidate(for:))
   }
 
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
@@ -568,7 +636,9 @@ public final class TabRuntime {
                                isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
                                hasPopup: tab.liveState.popupBrowserID != nil,
-                               hasNonRestorableState: editableTabs.contains(tab.id) || tab.liveState.canGoBack || tab.liveState.canGoForward,
+                               hasNonRestorableState: editableTabs.contains(tab.id),
+                               hasHistory: tab.liveState.canGoBack || tab.liveState.canGoForward,
+                               keepsHistoryWhenFreed: keepsHistoryWhenFreeing,
                                isInPictureInPicture: tab.liveState.isInPictureInPicture,
                                hasActiveDownload: activeDownloads.values.contains {
                                  $0.originatingBrowser == nil || $0.originatingBrowser == browsers[tab.id]?.id
@@ -606,12 +676,13 @@ public final class TabRuntime {
   /// Every page freed because its window closed, since launch.
   public private(set) var closedWindowFreedCount = 0
 
-  /// A browser window closed and no other window shows `workspace`: after the grace period its pages' browsers close
-  /// (their renderers go with them), unless a window shows it again first. Unlike automatic suspension this doesn't wait
-  /// for the preference, the 10 most recent pages or 12 hours, and a page's back/forward history doesn't keep it: it
-  /// reloads at its URL when it's opened again. What the user still sees or would lose work in stays, not sound: it
-  /// stops with its window, as in Chrome (`SuspensionPolicy.closedWindowKeepReason`). Its title, icon, URL and place in
-  /// the sidebar stay.
+  /// A browser window closed and no other window shows `workspace`: after the grace period its pages are freed (their
+  /// renderers go with them), unless a window shows it again first: in place when the engine can (`discard`: opened
+  /// again, a page comes back with its history, scroll position and typed form fields), else by closing their browser
+  /// (it reloads at its URL). Unlike automatic suspension this doesn't wait for the preference, the 10 most recent pages
+  /// or 12 hours, and a page's back/forward history doesn't keep it. What the user still sees or would lose work in
+  /// stays, not sound: it stops with its window (`SuspensionPolicy.closedWindowKeepReason`). Its title,
+  /// icon, URL and place in the sidebar stay.
   public func releasePagesOfClosedWindow(showing workspace: Workspace) {
     guard !isShown(workspace) else { return }
     closedWorkspaceGeneration += 1
@@ -686,17 +757,17 @@ public final class TabRuntime {
     for (id, generation) in due {
       guard let workspace = library.workspaces.first(where: { $0.id == id }) else { closedWorkspaces[id] = nil; continue }
       var kept = false
-      for tab in workspace.tabs where browsers[tab.id] != nil {
+      for tab in workspace.tabs where browsers[tab.id] != nil && !tab.liveState.isDiscarded {
         // Anything may have changed while the previous page closed: the workspace back in a window (and maybe closed
         // again: a new grace period), the page shown, deleted (waiting for Undo).
         guard closedWorkspaces[id]?.generation == generation, !isShown(workspace), browsers[tab.id] != nil, tab.workspace === workspace,
-              !tab.liveState.pendingDeletion else { continue }
+              !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded else { continue }
         if let reason = SuspensionPolicy.closedWindowKeepReason(candidate(for: tab)) {
           pass.kept[reason, default: 0] += 1
           kept = true
           continue
         }
-        unload(tab)
+        free(tab, orClose: true)
         pass.freed += 1
         closedWindowFreedCount += 1
         try? await Task.sleep(for: closedWindowReleaseSpacing)
@@ -721,15 +792,22 @@ public final class TabRuntime {
   /// its own passes turns it off).
   public var automaticPressureRelief = true
   private var relievingPressure = false
+  /// A pressure pass is running (tests).
+  var isRelievingPressure: Bool { relievingPressure }
   /// macOS's warning or critical that came while a pass was running (macOS says it once): the strongest runs next.
   private var pendingPressureLevel: PressureRelief.Level?
+  /// The census that pass takes when it starts (tests give their own).
+  var pressureCensus: @Sendable () -> ProcessCensus = { ProcessCensus.current() }
+  /// Pressure passes that ran to the end (tests wait on it).
+  private(set) var pressurePassesFinished = 0
   /// The last pass that freed pages, or found it needed to (counts and sizes only).
   public private(set) var lastPressureRelief: PressureRelief.Result?
 
   /// The renderer processes each loaded page (applets included) lives in. All pages are asked at once (each answers
   /// within half a second).
   public func rendererProcessIDsByPage() async -> [UUID: Set<Int32>] {
-    let asked = browsers.map { id, handle in (id, Task { @MainActor in await handle.rendererProcessIDs() }) }
+    let asked = browsers.filter { findTab($0.key)?.liveState.isDiscarded != true }
+      .map { id, handle in (id, Task { @MainActor in await handle.rendererProcessIDs() }) }
     var out: [UUID: Set<Int32>] = [:]
     for (id, answer) in asked { out[id] = Set(await answer.value) }
     return out
@@ -743,7 +821,8 @@ public final class TabRuntime {
     let renderers = census.renderers
     let now = Date()
     return browsers.keys.compactMap(findTab).compactMap { tab -> PressureRelief.Page? in
-      guard !tab.isApplet, !tab.liveState.pendingDeletion, SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { return nil }
+      guard !tab.isApplet, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
+            SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { return nil }
       if level != .critical, now.timeIntervalSince(hiddenSince[tab.id] ?? now) < pressureMinimumHidden { return nil }
       let own = (pids[tab.id] ?? []).filter { users[$0] == 1 && renderers[$0] != nil }
       return PressureRelief.Page(id: tab.id, reclaimableBytes: own.reduce(0) { $0 + (renderers[$1] ?? 0) }, ownRenderers: own.count,
@@ -752,7 +831,8 @@ public final class TabRuntime {
   }
 
   /// Frees hidden pages until the app is under `budget`'s target (`PressureRelief`): the ones whose own renderers hold
-  /// the most first, one per run-loop turn, each checked again right before its browser closes. Applets stay.
+  /// the most first, one per run-loop turn, each checked again right before it's freed (in place when the engine can,
+  /// `discard`, else its browser closes). Applets stay.
   @discardableResult
   public func relieveMemoryPressure(_ level: PressureRelief.Level, census: ProcessCensus,
                                     budget: UInt64 = PressureRelief.budgetBytes) async -> PressureRelief.Result {
@@ -766,10 +846,12 @@ public final class TabRuntime {
     relievingPressure = true
     defer {
       relievingPressure = false
+      pressurePassesFinished += 1
       if let next = pendingPressureLevel {
         pendingPressureLevel = nil
+        let takeCensus = pressureCensus
         Task { @MainActor [weak self] in
-          let census = await Task.detached(priority: .utility) { ProcessCensus.current() }.value
+          let census = await Task.detached(priority: .utility) { takeCensus() }.value
           await self?.relieveMemoryPressure(next, census: census, budget: budget)
         }
       }
@@ -782,10 +864,10 @@ public final class TabRuntime {
     let byID = Dictionary(uniqueKeysWithValues: pages.map { ($0.id, $0) })
     for id in PressureRelief.pagesToFree(pages, excessBytes: excess) {
       // Checked again after the previous page's turn: shown, an applet, deleted, kept for a reason, or shown moments ago.
-      guard let tab = findTab(id), browsers[id] != nil, !tab.isApplet, !tab.liveState.pendingDeletion,
+      guard let tab = findTab(id), browsers[id] != nil, !tab.isApplet, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
             SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil,
             level == .critical || Date().timeIntervalSince(hiddenSince[id] ?? Date()) >= pressureMinimumHidden else { continue }
-      unload(tab)
+      free(tab, orClose: true)
       result.freed.append(id)
       result.estimatedBytes += byID[id]?.reclaimableBytes ?? 0
       result.renderers += byID[id]?.ownRenderers ?? 0
@@ -950,7 +1032,10 @@ public final class TabRuntime {
       }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
-    if changed.contains(.loading) {
+    if changed.contains(.discard), live.isDiscarded != state.isDiscarded { live.isDiscarded = state.isDiscarded }
+    if changed.contains(.loading), state.isDiscarded {
+      live.loadState = .notLoaded  // no document: no load ended, nothing recorded
+    } else if changed.contains(.loading) {
       let wasLoading = live.loadState.isLoading
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if let error = state.lastError, error.code != -3 {
@@ -1329,7 +1414,7 @@ public final class TabRuntime {
       onBrowserGone?(id)
     }
     if let tab = findTab(id) {
-      tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
+      tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
     }
     pendingTabs[id] = nil
@@ -1382,11 +1467,14 @@ public final class TabRuntime {
   private var crashedWhileHidden: Set<UUID> = []
 
   /// The page's renderer crashed (or was killed by something other than Dew: Dew frees a page by closing its
-  /// browser, which never comes here). On screen, it's recreated now, every time, as before (until the crash
-  /// screen). Hidden, it's reloaded when next shown, unless it crashed again within `crashRetryWindow` of a crash reload:
-  /// then it's left crashed.
+  /// browser, or in place, `discard`, whose renderer ends normally; neither comes here). On screen, it's recreated now,
+  /// every time, as before (until there's a crash screen). Hidden, it's reloaded when next shown, unless it crashed
+  /// again within `crashRetryWindow` of a crash reload: then it's left crashed.
   fileprivate func renderProcessTerminated(_ browser: any BrowserHandle, reason: String) {
     guard let tab = tab(for: browser) else { return }
+    // A page freed in place has no document to lose (a renderer it shared with another page crashed): not a page crash,
+    // it loads again when shown, with its history. The engine doesn't report it either (`DewBrowser`).
+    guard !tab.liveState.isDiscarded else { return }
     tab.liveState.isCrashed = true
     onPageCrash?()
     if visibleTabIDs.contains(tab.id) {
@@ -1779,9 +1867,10 @@ extension TabLiveState {
   }
 }
 
-/// Automatic page suspension: a hidden page is dropped when idle for more than 12 h or when it
+/// Automatic page suspension: a hidden page is freed when idle for more than 12 h or when it
 /// is not among the 10 most recently accessed; never while audible, capturing, in a mini-window, holding a popup,
-/// or when its site may always show notifications.
+/// or when its site may always show notifications. A page with back/forward history goes only when the engine frees it
+/// in place, keeping that history (`TabRuntime.discard`).
 public enum SuspensionPolicy {
   public struct Candidate: Sendable {
     public var id: UUID
@@ -1792,7 +1881,12 @@ public enum SuspensionPolicy {
     public var isCapturingMedia: Bool
     public var notificationsAlwaysAllowed: Bool
     public var hasPopup: Bool
+    /// A field of the page was focused: what's in it may not come back.
     public var hasNonRestorableState: Bool
+    /// Back / forward history, which a page freed by closing its browser loses.
+    public var hasHistory: Bool
+    /// The engine frees the page in place, keeping its history (`BrowserEngine.canDiscardPages`).
+    public var keepsHistoryWhenFreed: Bool
     public var isInPictureInPicture: Bool
     public var hasActiveDownload: Bool
     /// The user typed into a field of the page (`TabRuntime.noteKeyReachingPage`).
@@ -1801,12 +1895,14 @@ public enum SuspensionPolicy {
     public var inFullscreenWindow: Bool
     public init(id: UUID, lastAccessed: Date?, isVisible: Bool, isPlayingAudio: Bool = false, inMiniWindow: Bool = false,
                 isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false, hasPopup: Bool = false,
-                hasNonRestorableState: Bool = false, isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false,
+                hasNonRestorableState: Bool = false, hasHistory: Bool = false, keepsHistoryWhenFreed: Bool = false,
+                isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false,
                 hasEdits: Bool = false, inFullscreenWindow: Bool = false) {
       self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.isPlayingAudio = isPlayingAudio
       self.inMiniWindow = inMiniWindow; self.isCapturingMedia = isCapturingMedia
       self.notificationsAlwaysAllowed = notificationsAlwaysAllowed; self.hasPopup = hasPopup
       self.hasNonRestorableState = hasNonRestorableState
+      self.hasHistory = hasHistory; self.keepsHistoryWhenFreed = keepsHistoryWhenFreed
       self.isInPictureInPicture = isInPictureInPicture; self.hasActiveDownload = hasActiveDownload
       self.hasEdits = hasEdits; self.inFullscreenWindow = inFullscreenWindow
     }
@@ -1860,7 +1956,11 @@ public enum SuspensionPolicy {
     let recent = Set(ranked.prefix(keepRecent).map(\.id))
     return candidates.filter { c in
       guard !c.isVisible, !c.isPlayingAudio, !c.inMiniWindow, !c.isCapturingMedia, !c.notificationsAlwaysAllowed, !c.hasPopup else { return false }
-      guard !c.hasNonRestorableState, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
+      // Typed into (a key in a field, or a trusted input: a checkbox, a slider, a paste): a page restores only some of
+      // that (not `autocomplete=off` fields, not its own editors), so it stays, as on the other two paths.
+      guard !c.hasNonRestorableState, !c.hasEdits, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
+      // Closing the browser would lose the page's history; freed in place it keeps it.
+      guard !c.hasHistory || c.keepsHistoryWhenFreed else { return false }
       let idle = now.timeIntervalSince(c.lastAccessed ?? .distantPast) > maxIdle
       return idle || !recent.contains(c.id)
     }.map(\.id)

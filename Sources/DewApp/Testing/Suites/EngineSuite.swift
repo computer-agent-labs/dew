@@ -1161,6 +1161,9 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("browserDidClose", timeout: 5) { br.probe.closed == 1 }
       }
 
+      // MARK: Pages freed in place (Chromium patch 0009)
+      EngineSuites.addDiscardTests(s, web: web)
+
     }]
   }
 }

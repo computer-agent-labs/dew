@@ -56,6 +56,15 @@ NSURL* _Nullable ToURL(const CefString& s);
 double NowMs();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
+// Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
+// `discard` needs WebContentsDiscard, which the engine enables when it finds them). UI thread only.
+struct PageDiscardExports {
+  bool (*supported)() = nullptr;           // WebContentsDiscard is on
+  int (*discard)(int browserID) = nullptr;  // 1 discarded, 0 refused, -1 unknown browser
+  int (*wasDiscarded)(int browserID) = nullptr;
+  bool (*loadIfNecessary)(int browserID) = nullptr;
+};
+const PageDiscardExports& PageDiscard();
 // A browser whose request context is off the record (a private page's, or one Chrome created in it): the engine log
 // leaves out its URLs, origins, console text and downloads' files (DewClient.mm).
 bool IsOffTheRecord(DewBrowser* _Nullable b, CefRefPtr<CefBrowser> browser);

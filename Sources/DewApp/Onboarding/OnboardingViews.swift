@@ -16,8 +16,8 @@ struct OnboardingView: View {
 
   init(system: OnboardingSystem) {
     self.system = system
-    _backgroundVisible = State(initialValue: system.skipsIntro)
-    _showPanel = State(initialValue: system.skipsIntro)
+    _backgroundVisible = State(initialValue: system.skipsIntro || system.followsGlassIntro)
+    _showPanel = State(initialValue: system.skipsIntro || system.followsGlassIntro)
   }
 
   private var model: OnboardingModel { system.model }
@@ -103,6 +103,7 @@ struct OnboardingView: View {
     .task {
       if system.skipsIntro { return }
       if system.wallpaper == nil { await system.loadWallpaper() }
+      if system.followsGlassIntro { return }
       // Old: the photo fades in from black (0.8 s, then 1 s), then the panel appears.
       try? await Task.sleep(nanoseconds: system.wallpaper == nil ? 200_000_000 : 800_000_000)
       withAppAnimation(.easeIn(duration: 1)) { backgroundVisible = true }

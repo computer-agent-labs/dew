@@ -354,6 +354,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
         command_line->AppendSwitch(ToStd(key));
       }
     }
+    // Chromium patch 0009: a hidden page is freed in place, keeping its history and page state (content's
+    // WebContentsDiscard, on by default only on Android). DEW_ENGINE_NO_PAGE_DISCARD=1 leaves it off: pages are then
+    // freed by closing their browser, as on an engine without the patch. Either way only Dew discards a page:
+    // Chrome's own discards (an extension's chrome.tabs.discard, urgent discarding) would free one it shows or reads.
+    if (PageDiscard().discard) {
+      command_line->AppendSwitch("embedder-page-discards");
+      if (!getenv("DEW_ENGINE_NO_PAGE_DISCARD")) {
+        enabled += std::string(enabled.empty() ? "" : ",") + "WebContentsDiscard";
+      }
+    }
     command_line->AppendSwitchWithValue("disable-features", disabled);
     command_line->AppendSwitchWithValue("disable-blink-features", blinkDisabled);
     if (!enabled.empty()) {
@@ -696,6 +706,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   if (!dew::DownloadDangerSupported()) {
     dew::Log("download warnings: no patch 0007 exports; Chrome's download bubble shows them unless patch 0008 hides it");
   }
+  if (!dew::PageDiscard().discard) {
+    dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");
+  }
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
@@ -741,6 +754,11 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
 - (BOOL)isShutDown {
   return _shutDown;
+}
+
+- (BOOL)canDiscardPages {
+  const dew::PageDiscardExports& e = dew::PageDiscard();
+  return !_shutDown && e.supported && e.supported();
 }
 
 - (NSInteger)nextHandleIdentifier {
@@ -2047,6 +2065,7 @@ static NSInteger DewFileDescriptorLimit() {
   return @{
     @"browsers" : @(_browsers.count),
     @"chromiumPatches" : dew::ChromiumPatches(),
+    @"canDiscardPages" : @(self.canDiscardPages),
     @"ghostWindows" : @(ghosts),
     @"appWindows" : @(NSApp.windows.count),
     @"pumpWorkCount" : @(dew::PumpWorkCount()),

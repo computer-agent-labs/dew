@@ -34,6 +34,9 @@ final class OnboardingSystem {
   @ObservationIgnored var allowsDefaultBrowserChange = true
   /// Snapshots: show the panel at once (no fade-in from black).
   @ObservationIgnored var skipsIntro = false
+  /// The glass intro (`GlassIntro`) played before the window showed: the panel is there at once, with no fade-in from
+  /// black; the photo still loads. Set before the window's content is built.
+  @ObservationIgnored var followsGlassIntro = false
   @ObservationIgnored private var startsWalkthroughOnCompletion = true
 
   var env: CommandEnvironment { commands.env }

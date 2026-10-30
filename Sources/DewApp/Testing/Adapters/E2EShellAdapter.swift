@@ -124,7 +124,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eLiveBrowserCount() -> Int? {
     guard let library else { return nil }
-    return library.allTabs.filter { app?.runtime.browser(for: $0) != nil }.count
+    return library.allTabs.filter(\.isLoaded).count
   }
 
   func e2eOpenMiniWindow(tabID: String) async {

@@ -52,6 +52,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.pageBackgroundIsDefault = core.pageBackgroundIsDefault
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed
+    s.isDiscarded = core.isDiscarded
     if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL)
     }
@@ -167,6 +168,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func captureSnapshot() async -> NSImage? {
     await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }
   }
+
+  func discard() -> Bool { core.discard() }
+  func reloadIfDiscarded() { core.reloadIfDiscarded() }
 
   func close(force: Bool) { core.close(force) }
 

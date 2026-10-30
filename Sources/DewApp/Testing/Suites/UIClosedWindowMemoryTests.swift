@@ -205,7 +205,7 @@ enum ClosedWindowMemory {
     await ctx.sleep(5)
     sample(ctx, app, "before")
     let closedSpaces = Array(spaces.dropFirst())
-    let closedPages = closedSpaces.flatMap(\.tabs).filter { app.runtime.browser(for: $0) != nil }
+    let closedPages = closedSpaces.flatMap(\.tabs).filter(\.isLoaded)
     let pidsBefore = await rendererPIDs(app, closedPages)
     ctx.metric("before.closed_workspaces_loaded_pages", Double(closedPages.count), unit: "count")
     ctx.metric("before.closed_workspaces_renderers", Double(pidsBefore.values.reduce(into: Set<Int32>()) { $0.formUnion($1) }.count), unit: "count")
@@ -221,7 +221,7 @@ enum ClosedWindowMemory {
     let closedAt = Date()
     try await ctx.env.ensureForeground(w)
     ctx.expect(windows.open.count == 1 && windows.active === app, "one window left, the first")
-    ctx.expect(closedPages.allSatisfy { app.runtime.browser(for: $0) != nil || $0.liveState.pendingDeletion },
+    ctx.expect(closedPages.allSatisfy { $0.isLoaded || $0.liveState.pendingDeletion },
                "right after closing, the pages are still loaded (grace period)")
 
     var renderersAfter = renderersBefore
@@ -234,10 +234,10 @@ enum ClosedWindowMemory {
     // period later.
     @MainActor func unexplained() -> Int {
       let reasons = Dictionary(uniqueKeysWithValues: app.runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.closedWindowKeepReason($0)) })
-      return closedPages.filter { app.runtime.browser(for: $0) != nil && reasons[$0.id].flatMap { $0 } == nil }.count
+      return closedPages.filter { $0.isLoaded && reasons[$0.id].flatMap { $0 } == nil }.count
     }
     if expectFreed { _ = await ctx.poll(timeout: max(0, 30 - Date().timeIntervalSince(closedAt)), interval: 0.25) { unexplained() == 0 } }
-    let remaining = closedPages.filter { app.runtime.browser(for: $0) != nil }
+    let remaining = closedPages.filter(\.isLoaded)
     let keepReasons = Dictionary(uniqueKeysWithValues: app.runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.closedWindowKeepReason($0)) })
     let freed = closedPages.count - remaining.count
     ctx.metric("after.closed_workspaces_freed", Double(freed), unit: "count")
@@ -246,7 +246,7 @@ enum ClosedWindowMemory {
       ctx.metric("after.kept.\(reason.rawValue)", Double(remaining.filter { keepReasons[$0.id] == reason }.count), unit: "count")
     }
     let live = await liveRendererPIDs(app)
-    let freedPIDs = closedPages.filter { app.runtime.browser(for: $0) == nil }.compactMap { pidsBefore[$0.id] }
+    let freedPIDs = closedPages.filter { !$0.isLoaded }.compactMap { pidsBefore[$0.id] }
       .reduce(into: Set<Int32>()) { $0.formUnion($1) }.subtracting(live)
     // A renderer can outlive its page for a while (a service worker of its site finishing); none stays.
     let exitStart = Date()
@@ -260,7 +260,7 @@ enum ClosedWindowMemory {
       return running.isEmpty
     }
     // Before anything else is freed: the open window's pages are all there.
-    let openWindowKept = warmed[0].allSatisfy { app.runtime.browser(for: $0) != nil || $0.liveState.pendingDeletion }
+    let openWindowKept = warmed[0].allSatisfy { $0.isLoaded || $0.liveState.pendingDeletion }
     if !expectFreed, !running.isEmpty {
       // Measuring: how long a straggler lives (a service worker of its site can keep its renderer for a while), up to
       // 5 min after the close, and what it is if it's still there.
@@ -286,7 +286,7 @@ enum ClosedWindowMemory {
       // Freeing that site's other pages must let it go; otherwise it's a leak.
       let siteOf = { (tab: BrowserTab) -> String? in tab.url?.host()?.split(separator: ".").suffix(2).joined(separator: ".") }
       let stragglerSites = Set(closedPages.filter { (pidsBefore[$0.id] ?? []).contains(where: running.contains) }.compactMap(siteOf))
-      let loaded = (app.library.workspaces.flatMap(\.tabs) + app.library.allApplets).filter { app.runtime.browser(for: $0) != nil }
+      let loaded = (app.library.workspaces.flatMap(\.tabs) + app.library.allApplets).filter(\.isLoaded)
       let sameSite = loaded.filter { siteOf($0).map(stragglerSites.contains) ?? false }
       ctx.metric("after.stragglers", Double(running.count), unit: "count")
       ctx.metric("after.stragglers_same_site_loaded_pages", Double(sameSite.count), unit: "count")
@@ -304,9 +304,9 @@ enum ClosedWindowMemory {
     ctx.metric("after.zombies", Double(helpers().zombies), unit: "count")
     ctx.metric("after.pressure_passes_freed", Double(app.runtime.lastPressureRelief?.freed.count ?? 0), unit: "count")
 
-    ctx.expect(!audio.liveState.hasBrowser && !audio.liveState.isPlayingAudio, "the page playing sound stopped with its window, as in Chrome")
-    ctx.expect(form.liveState.hasBrowser, "the typed-in page stays")
-    ctx.expect(mini.liveState.hasBrowser && mini.liveState.miniWindowID != nil, "the mini-window's page stays")
+    ctx.expect(!audio.isLoaded && !audio.liveState.isPlayingAudio, "the page playing sound stopped with its window, as in Chrome")
+    ctx.expect(form.isLoaded, "the typed-in page stays")
+    ctx.expect(mini.isLoaded && mini.liveState.miniWindowID != nil, "the mini-window's page stays")
     await expectNoZombie(ctx, "closed windows")
     guard expectFreed else { return }
     ctx.expect(remaining.allSatisfy { keepReasons[$0.id].flatMap { $0 } != nil },
@@ -317,16 +317,20 @@ enum ClosedWindowMemory {
     ctx.expect(renderersAfter < renderersBefore, "fewer renderers", "\(renderersBefore) → \(renderersAfter)")
     ctx.expect(openWindowKept, "the open window's pages stay")
 
-    // A closed workspace shown again: its freed page loads at its URL.
+    // A closed workspace shown again: its freed page loads again, where it was (an engine that frees pages in place,
+    // patch 0009, keeps its history too), else at its URL.
     let reopened = try ctx.unwrap(closedPages.first { page in
-      app.runtime.browser(for: page) == nil && closedSpaces.contains { warmable($0).contains { $0 === page } }
+      !page.isLoaded && closedSpaces.contains { warmable($0).contains { $0 === page } }
     }, "a freed page")
     let url = reopened.url
+    let freedInPlace = reopened.liveState.isDiscarded
+    ctx.metric("after.freed_in_place", Double(closedPages.filter { $0.liveState.isDiscarded }.count), unit: "count")
+    ctx.expect(freedInPlace == app.runtime.keepsHistoryWhenFreeing, "freed in place exactly when the engine can")
     let workspace = try ctx.unwrap(reopened.workspace, "its workspace")
     await d.e2eSelectWorkspace(id: workspace.id.uuidString)
     app.actions.goToTab(reopened)
     try await ctx.waitUntil("the freed page loads again", timeout: 20) {
-      app.runtime.browser(for: reopened).map { $0.view.window === w && $0.state.url != nil } ?? false
+      reopened.isLoaded && app.runtime.browser(for: reopened).map { $0.view.window === w && $0.state.url != nil } ?? false
     }
     ctx.expect(reopened.url?.host() == url?.host(), "at its URL")
   }
@@ -392,8 +396,8 @@ enum ClosedWindowMemory {
     // Its window closes: after the grace period the page with the draft stays, the other page goes.
     windows.close(second)
     try await ctx.waitUntil("the second window closes", timeout: 5) { second.isClosed }
-    try await ctx.waitUntil("the other page is freed", timeout: 25) { app.runtime.browser(for: other) == nil }
-    ctx.expect(app.runtime.browser(for: editor) != nil, "the page with the pasted draft keeps its browser")
+    try await ctx.waitUntil("the other page is freed", timeout: 25) { !other.isLoaded }
+    ctx.expect(editor.isLoaded, "the page with the pasted draft keeps its browser")
     ctx.expect((try? await ctx.js(browser, "\(field).value"))?.string == "pasted draft", "and its draft")
   }
 
@@ -452,7 +456,7 @@ enum ClosedWindowMemory {
     let other = try await ctx.workspace(d, "Zombie B", tree: [("zc", [])], urls: [try ctx.fixture("/nav/c.html")])
     await d.e2eSelectTab(id: other["zc"])
     _ = try await ctx.readyBrowser(d, w, other["zc"])
-    ctx.expect(app.runtime.browser(for: pageA) != nil && pidsA.allSatisfy(isRunning), "switch: the page left behind keeps its renderer")
+    ctx.expect(pageA.isLoaded && pidsA.allSatisfy(isRunning), "switch: the page left behind keeps its renderer")
     await expectNoZombie(ctx, "switch")
 
     // A second window on A closes: after the grace period A's page and its renderer go. A new window on A loads it again.
@@ -463,13 +467,13 @@ enum ClosedWindowMemory {
     try await ctx.env.ensureForeground(w2)
     await E2EInput.press("w", modifiers: [.command, .shift], in: w2)
     try await ctx.waitUntil("⇧⌘W closes it", timeout: 5) { second.isClosed }
-    try await ctx.waitUntil("A's page is freed after the grace period", timeout: 20) { app.runtime.browser(for: pageA) == nil }
+    try await ctx.waitUntil("A's page is freed after the grace period", timeout: 20) { !pageA.isLoaded }
     await expectGone("window-close", pidsA)
     let third = windows.openWindow(showing: app.library.workspaces.first { $0.id.uuidString == a.ws }, frame: nil)
     let w3 = try ctx.unwrap(third.window, "new window")
     ctx.onCleanup { if !third.isClosed { w3.close() } }
     try await ctx.waitUntil("the new window loads A's page again", timeout: 15) {
-      app.runtime.browser(for: pageA).map { $0.view.window === w3 && !$0.state.isLoading } ?? false
+      app.runtime.browser(for: pageA).map { $0.view.window === w3 && !$0.state.isLoading && pageA.isLoaded } ?? false
     }
     let pidsReopened = await pids(pageA)
     ctx.expect(!pidsReopened.isEmpty && pidsReopened.allSatisfy(isRunning), "reopened: a running renderer")
@@ -586,7 +590,7 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
       try await clickTile(ctx, state, spaces[i])
       await settle(state)
       if i == 1, let shown = state.mainPaneTab,
-         let other = ClosedWindowMemory.warmable(spaces[1]).first(where: { $0 !== shown && app.runtime.browser(for: $0) == nil }) {
+         let other = ClosedWindowMemory.warmable(spaces[1]).first(where: { $0 !== shown && !$0.isLoaded }) {
         // A second page seen in window 2 (setup), then back to the first: a page to open again once freed.
         state.actions.goToTab(other)
         await settle(state)
@@ -629,7 +633,7 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
       }
       ctx.capture(window, "0\(i + 1) window \(i + 1)")
     }
-    let closedPages = spaces.dropFirst().flatMap(\.tabs).filter { app.runtime.browser(for: $0) != nil }
+    let closedPages = spaces.dropFirst().flatMap(\.tabs).filter(\.isLoaded)
     ClosedWindowMemory.sample(ctx, app, "walk.before")
 
     // 5. ⇧⌘W in windows 4, 3, 2.
@@ -646,9 +650,9 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
     ClosedWindowMemory.sample(ctx, app, "walk.closed15")
     _ = await ctx.poll(timeout: 15, interval: 0.25) {
       let reasons = Dictionary(uniqueKeysWithValues: app.runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.closedWindowKeepReason($0)) })
-      return closedPages.allSatisfy { app.runtime.browser(for: $0) == nil || reasons[$0.id].flatMap { $0 } != nil }
+      return closedPages.allSatisfy { !$0.isLoaded || reasons[$0.id].flatMap { $0 } != nil }
     }
-    let kept = closedPages.filter { app.runtime.browser(for: $0) != nil }
+    let kept = closedPages.filter(\.isLoaded)
     ctx.metric("walk.closed_pages", Double(closedPages.count), unit: "count")
     ctx.metric("walk.kept_pages", Double(kept.count), unit: "count")
     let reasons = Dictionary(uniqueKeysWithValues: app.runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.closedWindowKeepReason($0)) })
@@ -659,21 +663,23 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
     ctx.capture(w, "06 after 15 s")
     if let page = added.miniWindows.first, let mini = app.services.miniWindows.window(for: page.id) { ctx.capture(mini, "06b mini-window still open") }
     if let video = added.tabs.first {
-      ctx.expect(!video.liveState.hasBrowser && !video.liveState.isPlayingAudio, "the video stopped with its window, as in Chrome")
+      ctx.expect(!video.isLoaded && !video.liveState.isPlayingAudio, "the video stopped with its window, as in Chrome")
     }
 
     // 6. Window 1 goes to window 2's workspace (a click on its tile), then to a page of it that was freed: it loads again.
     try await clickTile(ctx, app, spaces[1])
-    let freed = closedPages.filter { app.runtime.browser(for: $0) == nil }
+    let freed = closedPages.filter { !$0.isLoaded }
     ctx.metric("walk.freed_pages", Double(freed.count), unit: "count")
     let reopened = try ctx.unwrap(secondPage.flatMap { page in freed.contains { $0 === page } ? page : nil } ?? freed.first, "a freed page")
-    ctx.expect(app.runtime.browser(for: reopened) == nil, "the page was freed")
+    ctx.expect(!reopened.isLoaded, "the page was freed")
     app.actions.goToTab(reopened)
     try await ctx.waitUntil("the window shows it, loading again", timeout: 10) {
       app.displayedPrimaryTab === reopened && app.runtime.browser(for: reopened)?.view.window === w
     }
     ctx.capture(w, "07 freed page opened again")
-    try await ctx.waitUntil("it loads again", timeout: 20) { app.runtime.browser(for: reopened).map { !$0.state.isLoading } ?? false }
+    try await ctx.waitUntil("it loads again", timeout: 20) {
+      reopened.isLoaded && app.runtime.browser(for: reopened).map { !$0.state.isLoading } ?? false
+    }
     await ctx.sleep(1)
     ctx.capture(w, "08 loaded again")
     try await clickTile(ctx, app, spaces[0])

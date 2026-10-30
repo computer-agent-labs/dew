@@ -108,7 +108,10 @@ enum MemoryPressureE2E {
     ctx.metric("pressure.budget_freed", Double(first.freed.count), unit: "count")
     ctx.metric("pressure.budget_own_renderers", Double(first.renderers), unit: "count")
     ctx.expectEqual(first.freed.first, top.id, "the page whose own renderers hold the most goes first")
-    ctx.expect(runtime.browser(for: shown) != nil && runtime.browser(for: typed) != nil, "the shown and the typed-in page stay")
+    ctx.expect(shown.isLoaded && typed.isLoaded, "the shown and the typed-in page stay")
+    let freedTop = try ctx.unwrap(app.library.tab(withID: top.id), "the freed page")
+    ctx.expect(!freedTop.isLoaded, "the top page is freed")
+    ctx.expect(freedTop.liveState.isDiscarded == runtime.keepsHistoryWhenFreeing, "freed in place exactly when the engine can")
     let freedAt = Date()
     let live = await ClosedWindowMemory.liveRendererPIDs(app)
     let own = (pidsByPage[top.id] ?? []).subtracting(live)
@@ -129,7 +132,7 @@ enum MemoryPressureE2E {
       // Still running: another loaded page of its site may hold it (a worker of the site). Freeing those must let it go.
       let site = { (tab: BrowserTab) -> String? in tab.url?.host()?.split(separator: ".").suffix(2).joined(separator: ".") }
       let sameSite = (app.library.workspaces.flatMap(\.tabs) + app.library.allApplets)
-        .filter { runtime.browser(for: $0) != nil && site($0) != nil && site($0) == site(page) }
+        .filter { $0.isLoaded && site($0) != nil && site($0) == site(page) }
       ctx.metric("pressure.top_stragglers_same_site_loaded_pages", Double(sameSite.count), unit: "count")
       for tab in sameSite { runtime.unload(tab) }
       _ = await ctx.poll(timeout: 60, interval: 0.5) { running.allSatisfy { !ClosedWindowMemory.isRunning($0) } }
@@ -142,8 +145,8 @@ enum MemoryPressureE2E {
     let critical = await runtime.relieveMemoryPressure(.critical, census: ProcessCensus.current())
     ctx.metric("pressure.critical_freed", Double(critical.freed.count), unit: "count")
     ctx.metric("pressure.critical_own_renderers", Double(critical.renderers), unit: "count")
-    ctx.expect(runtime.browser(for: shown) != nil && runtime.browser(for: typed) != nil, "critical: the shown and the typed-in page stay")
-    let remaining = hidden.filter { runtime.browser(for: $0) != nil }
+    ctx.expect(shown.isLoaded && typed.isLoaded, "critical: the shown and the typed-in page stay")
+    let remaining = hidden.filter(\.isLoaded)
     let reasons = Dictionary(uniqueKeysWithValues: runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.pressureKeepReason($0)) })
     ctx.expect(remaining.allSatisfy { reasons[$0.id].flatMap { $0 } != nil }, "critical: every hidden page is freed but those kept for a reason",
                "\(remaining.count) left")
@@ -151,11 +154,13 @@ enum MemoryPressureE2E {
     ClosedWindowMemory.sample(ctx, app, "pressure.after15")
     await ClosedWindowMemory.expectNoZombie(ctx, "pressure")
 
-    // A freed page opened again loads at its URL.
+    // A freed page opened again loads again (where it was when freed in place, else at its URL).
     if let page = app.library.tab(withID: top.id), let workspace = page.workspace {
       await d.e2eSelectWorkspace(id: workspace.id.uuidString)
       app.actions.goToTab(page)
-      try await ctx.waitUntil("the freed page loads again", timeout: 20) { runtime.browser(for: page).map { $0.view.window === w } ?? false }
+      try await ctx.waitUntil("the freed page loads again", timeout: 20) {
+        page.isLoaded && runtime.browser(for: page).map { $0.view.window === w } ?? false
+      }
     }
   }
 }

@@ -155,6 +155,9 @@ public struct BrowserState: Equatable, Sendable {
   /// Chromium zoom level (0 == 100%, each step ≈ 20%).
   public var zoomLevel: Double = 0
   public var isCrashed: Bool = false
+  /// The page was freed in place (`BrowserHandle.discard`) and hasn't started loading again: no document, its history
+  /// kept.
+  public var isDiscarded: Bool = false
   public var lastError: LoadError?
   /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
   /// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
@@ -198,6 +201,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
     public static let content = Fields(rawValue: 1 << 14)   // mainContentLoadedAt / navigationPendingSince
+    public static let discard = Fields(rawValue: 1 << 15)   // isDiscarded
     public static let all = Fields(rawValue: ~0)
   }
 }
@@ -451,6 +455,14 @@ public enum ActivationReason: Sendable, Equatable {
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
 
+  /// Frees the hidden page in place (`BrowserEngine.canDiscardPages`): its document and, when nothing else uses it,
+  /// its renderer go; the browser keeps its history and each entry's page state (scroll position, typed form fields)
+  /// and reloads its current entry when shown or when `reloadIfDiscarded` is called (`state.isDiscarded` meanwhile).
+  /// False when the engine can't or the page refuses (shown, a navigation about to commit): nothing changed.
+  func discard() -> Bool
+  /// A discarded page starts loading again now, shown or not. Nothing for a page that isn't discarded.
+  func reloadIfDiscarded()
+
   /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
   func close(force: Bool)
 }
@@ -641,6 +653,9 @@ public enum BrowserColorScheme: Sendable {
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
+  /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
+  /// closing its browser and reopens at its URL only.
+  var canDiscardPages: Bool { get }
   /// e.g. "Chromium 154.0.8037.58 (CEF 154.0.28)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
