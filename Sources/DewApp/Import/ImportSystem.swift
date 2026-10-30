@@ -574,7 +574,8 @@ final class ImportSystem {
     }
     flow.stage = .finished
     close(flow)
-    showToast(for: summary, problem: ImportProblem(summary: summary))
+    // The setup's page says what came in itself.
+    if !flow.inline { showToast(for: summary, problem: ImportProblem(summary: summary)) }
   }
 
   /// The flow is still on screen (its modal, or the page hosting it): a permission step that ends after the user closed

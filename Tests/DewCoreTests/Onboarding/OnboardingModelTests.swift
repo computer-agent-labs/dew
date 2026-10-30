@@ -58,11 +58,13 @@ final class OnboardingModelTests: XCTestCase {
   func testBack() {
     let model = OnboardingModel()
     XCTAssertFalse(model.canGoBack, "nothing before the browsers (sign-in is done)")
+    XCTAssertFalse(model.showsBack, "no chevron on the first step")
     model.back()
     XCTAssertEqual(model.page, .importData)
 
     model.importStage = .what
     XCTAssertTrue(model.canGoBack)
+    XCTAssertTrue(model.showsBack)
     model.back()
     XCTAssertEqual(model.importStage, .pick, "back from what comes over: the browsers")
 

@@ -286,9 +286,9 @@ struct PreviewWindow: View {
                   PreviewFavicon(icon, size: 18)
                 }
               } else if spec.dashedEmpty {
-                RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-                  .strokeBorder(t.text.opacity(0.3), style: StrokeStyle(lineWidth: 1.6, dash: [5, 4]))
-                  .overlay { Image(systemName: "plus").font(.system(size: 16, weight: .medium)).foregroundStyle(t.muted) }
+                // A free spot: its well with a "+".
+                PreviewCarvedCard(fill: t.folderCard, dark: t.dark, cornerRadius: Metrics.tabRowCornerRadius)
+                  .overlay { Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(t.muted) }
               } else {
                 PreviewCarvedCard(fill: t.folderCard, dark: t.dark, cornerRadius: Metrics.tabRowCornerRadius)
               }
@@ -384,7 +384,10 @@ struct PreviewWindow: View {
           .frame(width: width, height: height - bar, alignment: .top)
           .clipped()
       case .newPage:
-        PreviewNewPage(theme: t).frame(width: width, height: height - bar)
+        PreviewNewPage(theme: t)
+          .frame(width: width, height: height - bar)
+          // Light only: the page quieter (its search bar too), so the step's ring reads first.
+          .overlay { if spec.pageVeil > 0 && !t.dark { Color.white.opacity(spec.pageVeil) } }
       }
     }
     .frame(width: width, height: height, alignment: .top)
@@ -422,29 +425,32 @@ struct PreviewWindow: View {
         .offset(x: rect.minX, y: rect.minY)
       if spec.badges {
         let center = highlight.badgeCenter
+        let size = SetupPreviewSpec.Highlight.badgeSize
         Image(systemName: highlight.badge)
-          .font(.system(size: 15, weight: .heavy))
+          .font(.system(size: 13.5, weight: .heavy))
           .foregroundStyle(.white)
-          .frame(width: 30, height: 30)
+          .frame(width: size, height: size)
           .background(Circle().fill(spec.checkBadges ? AnyShapeStyle(Color.green) : AnyShapeStyle(SetupColors.badgeGradient)))
           .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2))
           .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
-          .offset(x: center.x - 15, y: center.y - 15)
+          .offset(x: center.x - size / 2, y: center.y - size / 2)
       }
     }
   }
 }
 
-/// The ring around what a setup step sets up: a soft glow and a light 1.5 pt line, the brand's mandarin (green once it
-/// landed).
+/// The ring around what a setup step sets up: a soft glow and a 1.5 pt line, the brand's mandarin (green once it
+/// landed). In dark, brighter and solid: at 65 % the orange went amber-brown and the green olive on the dark sidebar.
 private struct PreviewHighlightRing: View {
   var cornerRadius: CGFloat = 14
   var done = false
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    let color = done ? Color.green : SignInCardColors.mandarin
-    shape.strokeBorder(color.opacity(done ? 0.55 : 0.65), lineWidth: 1.5)
+    let dark = colorScheme == .dark
+    let color = done ? Color(red: 0.2, green: 0.78, blue: 0.35) : dark ? Color(red: 1, green: 0.54, blue: 0.36) : SignInCardColors.mandarin
+    shape.strokeBorder(color.opacity(dark ? 1 : 0.65), lineWidth: 1.5)
       .shadow(color: color.opacity(0.3), radius: 6)
       .allowsHitTesting(false)
   }

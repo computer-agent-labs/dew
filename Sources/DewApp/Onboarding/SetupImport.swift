@@ -23,9 +23,14 @@ struct SetupImportRow: Identifiable, Equatable {
 
 @MainActor
 enum SetupImport {
-  /// The browsers to offer: the system default first, then those with something to bring, then the rest installed.
+  /// The browsers to offer: the system default first, then those with data found, then Safari (always there, its data
+  /// unknown until macOS lets Dew look), then the rest installed.
   static func sources(_ flow: ImportFlow) -> [ImportBrowserOption] {
-    let order = { (option: ImportBrowserOption) -> Int in option.isDefault && option.hasData ? 0 : option.hasData ? 1 : 2 }
+    let order = { (option: ImportBrowserOption) -> Int in
+      if option.isDefault && option.hasData { return 0 }
+      if option.browser == .safari { return 2 }
+      return option.hasData ? 1 : 3
+    }
     return flow.browsers.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
   }
 

@@ -53,24 +53,29 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     /// Where it is in the app window (`SetupPreviewSpec.windowSize`).
     public var rect: CGRect {
       switch self {
-      case .applets: return CGRect(x: 58, y: 41, width: 254, height: 102)
+      // Its top a little under the toolbar's icons, so its badge clears them.
+      case .applets: return CGRect(x: 58, y: 44, width: 254, height: 99)
       case let .workspaces(count):
         let tiles = CGFloat(max(1, count))
         return CGRect(x: 4, y: 44, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
-      case let .locked(rows): return CGRect(x: 56, y: 200, width: 256, height: CGFloat(rows) * 40 - 2)
-      case let .folder(at, pages): return CGRect(x: 56, y: 208 + CGFloat(at) * 40, width: 256, height: 40 + CGFloat(pages) * 40 + 6)
+      // 4 pt clear of the pills and the folder's card on the right, 5 pt short of the page; the folder's ring hugs its card.
+      case let .locked(rows): return CGRect(x: 56, y: 200, width: 255, height: CGFloat(rows) * 40 - 2)
+      case let .folder(at, pages): return CGRect(x: 56, y: 208 + CGFloat(at) * 40, width: 255, height: 40 + CGFloat(pages) * 40 + 2)
       }
     }
 
-    /// The badge's centre, always touching its own ring: the applets' on the top edge, the workspaces' hanging from the
-    /// rail's foot (in the "+"'s place), the rest on their left edge, level with the ring's middle.
+    /// The badge's centre, on its own ring's line: the applets' on the top edge, the workspaces' hanging from the rail's
+    /// foot (in the "+"'s place), the rest on their left edge, level with the ring's middle.
     public var badgeCenter: CGPoint {
       switch self {
-      case .applets: return CGPoint(x: rect.midX, y: rect.minY - 5)
+      case .applets: return CGPoint(x: rect.midX, y: rect.minY)
       case .workspaces: return CGPoint(x: rect.midX, y: rect.maxY + 13)
-      default: return CGPoint(x: rect.minX - 4, y: rect.midY)
+      default: return CGPoint(x: rect.minX - 8, y: rect.midY)
       }
     }
+
+    /// The badge's diameter, in the window's points.
+    public static let badgeSize: CGFloat = 27
   }
 
   /// Over the page.
@@ -110,8 +115,10 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var badges = false
   /// The rings and badges in green (it landed), keeping their symbols.
   public var checkBadges = false
-  /// Empty applet places as dashed outlines with a "+" (waiting for a pick) instead of carved wells.
+  /// Empty applet places show a "+" in their well (a free spot, waiting for a pick).
   public var dashedEmpty = false
+  /// A white veil over the new page in light (0…1), so the step's ring reads first.
+  public var pageVeil: Double = 0
   public var overlay: Overlay?
   /// The selected page's pill and the lit workspace (taken from the page), light and dark; nil: the example's rose.
   public var accent: Color?

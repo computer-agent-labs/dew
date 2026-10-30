@@ -31,6 +31,8 @@ enum SetupSnapshots {
     system.allowsDockChange = false
     system.dock = NoDock()
     system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date)
+    system.defaultBrowserForSnapshots = SetupImport.appURL(.arc, in: importer)
+    system.refreshDefaultBrowser()
     return system
   }
 
@@ -129,6 +131,17 @@ enum SetupFixtureHome {
     try fm.copyItem(at: chrome.appendingPathComponent("History"), to: arc.appendingPathComponent("History"))
     try fm.copyItem(at: chrome.appendingPathComponent("Extensions"), to: arc.appendingPathComponent("Extensions"))
     try FixtureChromeHome.addSecrets(profile: arc)
+    // Chrome's bookmarks bar as people keep it (its pages land in a Favorites workspace).
+    func mark(_ name: String, _ url: String) -> [String: Any] { ["type": "url", "name": name, "url": url] }
+    try JSONSerialization.data(withJSONObject: ["roots": [
+      "bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
+        mark("My Drive – Google Drive", "https://drive.google.com/"), mark("Google Maps", "https://maps.google.com/"),
+        mark("Pinterest", "https://www.pinterest.com/"), mark("The Verge", "https://www.theverge.com/"),
+        mark("NYT Cooking", "https://cooking.nytimes.com/"), mark("Wikipedia", "https://www.wikipedia.org/"),
+      ]],
+      "other": ["type": "folder", "name": "Other", "children": [mark("LinkedIn", "https://www.linkedin.com/")]],
+      "synced": ["type": "folder", "name": "Mobile", "children": [] as [Any]],
+    ]]).write(to: chrome.appendingPathComponent("Bookmarks"))
 
     var items: [Any] = []
     func tab(_ id: String, _ url: String, _ title: String) {

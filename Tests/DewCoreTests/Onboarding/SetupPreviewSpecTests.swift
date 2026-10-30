@@ -118,9 +118,11 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(rail.rect.height, 3 * 38 + 2 * 6 + 10, "the three spaces only, not the rail's +")
     XCTAssertEqual(rail.badgeCenter.y, rail.rect.maxY + 13, "hanging from the rail's foot")
     let applets = SetupPreviewSpec.Highlight.applets
-    XCTAssertEqual(applets.badgeCenter, CGPoint(x: applets.rect.midX, y: applets.rect.minY - 5), "on the applets' top edge")
+    XCTAssertEqual(applets.badgeCenter, CGPoint(x: applets.rect.midX, y: applets.rect.minY), "on the applets' top edge")
     let locked = SetupPreviewSpec.Highlight.locked(rows: 3)
-    XCTAssertEqual(locked.badgeCenter, CGPoint(x: locked.rect.minX - 4, y: locked.rect.midY), "on its left edge, at its middle")
+    XCTAssertEqual(locked.badgeCenter, CGPoint(x: locked.rect.minX - 8, y: locked.rect.midY), "on its left edge, at its middle")
+    let folder = SetupPreviewSpec.Highlight.folder(at: 3, pages: 2)
+    XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's ring hugs its card")
   }
 
   func testLongListsFitTheWindow() {

@@ -38,6 +38,8 @@ struct SetupStepHeader: View {
 
   var body: some View {
     HStack(spacing: 12) {
+      // Without a way back the chevron goes and the dots sit on the title's edge.
+      if showsBack {
       Button(action: back) {
         Image(systemName: "chevron.left")
           .font(.system(size: 13, weight: .semibold))
@@ -48,10 +50,9 @@ struct SetupStepHeader: View {
       }
       .buttonStyle(SignInPressStyle())
       .disabled(!canGoBack)
-      .opacity(showsBack ? 1 : 0)
-      .accessibilityHidden(!showsBack)
       .accessibilityLabel(Text("Back"))
-      .e2eFrame(showsBack ? "setup.back" : "setup.backHidden")
+      .e2eFrame("setup.back")
+      }
       HStack(spacing: 5) {
         ForEach(1...max(1, count), id: \.self) { index in
           Capsule()
@@ -182,11 +183,12 @@ struct SetupSelectableCard: View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     if selected {
       PreviewEmbossed(fill: dark ? .white.opacity(0.13) : .white.opacity(0.85), cornerRadius: cornerRadius)
+        .overlay { if dark { shape.fill(SetupColors.mandarin.opacity(0.1)) } }
         .overlay { shape.strokeBorder(SetupColors.mandarin, lineWidth: 1.5) }
     } else {
-      // White at 55 % with a hairline in light, so it holds on the glass.
-      shape.fill(dark ? Color.white.opacity(0.05) : Color.white.opacity(0.55))
-        .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07), lineWidth: 0.5) }
+      // White at 55 % with a hairline in light, so it holds on the glass; 8 % with a white one in dark.
+      shape.fill(dark ? Color.white.opacity(0.08) : Color.white.opacity(0.55))
+        .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.1) : Color.black.opacity(0.07), lineWidth: 0.5) }
     }
   }
 }
@@ -210,7 +212,7 @@ struct SetupChoiceRow<Leading: View, Trailing: View>: View {
       trailing
     }
     .padding(.horizontal, 10)
-    .frame(height: 52)
+    .frame(height: 56)
     .background { SetupSelectableCard(selected: selected, cornerRadius: 12) }
     .contentShape(Rectangle())
   }
@@ -236,7 +238,7 @@ struct SetupRadio: View {
 /// A multiple-choice tick: a rounded square, so it never reads as the rows' symbol discs.
 struct SetupCheckbox: View {
   let on: Bool
-  var size: CGFloat = 16
+  var size: CGFloat = 14
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
@@ -245,7 +247,8 @@ struct SetupCheckbox: View {
         shape.fill(SetupColors.badgeGradient)
         Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy)).foregroundStyle(.white)
       } else {
-        shape.strokeBorder(Color.primary.opacity(0.28), lineWidth: 1.5)
+        // Strong enough to hold in a dimmed row.
+        shape.strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.5)
       }
     }
     .frame(width: size, height: size)
@@ -267,8 +270,8 @@ struct SetupSwitch: View {
   }
 }
 
-/// A row's symbol on an 18 pt disc. Orange: the same badge marks its part of the app on the right; green once it
-/// landed.
+/// A row's symbol on an 18 pt disc. Orange: the same badge marks its part of the app on the right; once it landed, a
+/// green tint with a green symbol.
 struct SetupRowBadge: View {
   let symbol: String
   var done = false
@@ -276,9 +279,9 @@ struct SetupRowBadge: View {
   var body: some View {
     Image(systemName: symbol)
       .font(.system(size: 9.5, weight: .semibold))
-      .foregroundStyle(.white)
+      .foregroundStyle(done ? Color.green : Color.white)
       .frame(width: 18, height: 18)
-      .background(Circle().fill(done ? AnyShapeStyle(Color.green) : AnyShapeStyle(SetupColors.badgeGradient)))
+      .background(Circle().fill(done ? AnyShapeStyle(Color.green.opacity(0.18)) : AnyShapeStyle(SetupColors.badgeGradient)))
   }
 }
 
@@ -304,9 +307,9 @@ struct SetupPromptCallout: View {
     let dark = colorScheme == .dark
     let tint = done ? Color.green : SetupColors.mandarin
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    HStack(alignment: .center, spacing: 11) {
+    HStack(alignment: .center, spacing: 7) {
       Image(systemName: icon)
-        .font(.system(size: 11, weight: .bold))
+        .font(.system(size: 12, weight: .bold))
         .foregroundStyle(.white)
         .frame(width: 22, height: 22)
         .background(Circle().fill(done ? AnyShapeStyle(Color.green) : AnyShapeStyle(SetupColors.badgeGradient)))
@@ -328,12 +331,14 @@ struct SetupPromptCallout: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 11)
+    // The disc and the text on the lists' columns (disc centre 19 pt in, text 37 pt in).
+    .padding(.leading, 8)
+    .padding(.trailing, 11)
     .padding(.vertical, 9)
     .background {
       // The list's own neutral glass, only its edge tinted: the colour is the disc's.
       shape.fill(dark ? Color.white.opacity(0.06) : Color.white.opacity(0.55))
-        .overlay { shape.strokeBorder(tint.opacity(dark ? 0.4 : 0.35), lineWidth: dark ? 1 : 0.5) }
+        .overlay { shape.strokeBorder(tint.opacity(0.35), lineWidth: 1) }
     }
   }
 }
@@ -344,6 +349,7 @@ struct SetupAppIcon: View {
   let image: NSImage?
   var size: CGFloat = 28
   var fallback = "globe"
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     if let image {
@@ -352,7 +358,8 @@ struct SetupAppIcon: View {
         .interpolation(.high)
         .frame(width: size, height: size)
         .background {
-          RoundedRectangle(cornerRadius: size * 0.8 * 0.225, style: .continuous).fill(.white).frame(width: size * 0.8, height: size * 0.8)
+          RoundedRectangle(cornerRadius: size * 0.8 * 0.225, style: .continuous).fill(.white.opacity(colorScheme == .dark ? 0.92 : 1))
+            .frame(width: size * 0.8, height: size * 0.8)
         }
         // A soft edge, so a white plate still holds on a white row.
         .shadow(color: .black.opacity(0.14), radius: size / 40 + 0.6, y: size / 60 + 0.3)
@@ -379,11 +386,12 @@ struct SetupAppIcon: View {
 struct SetupIconGrid: View {
   let images: [NSImage?]
   var size: CGFloat = 32
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let plate = size * 0.8
-    let cell = plate * 0.44
-    RoundedRectangle(cornerRadius: plate * 0.225, style: .continuous).fill(.white)
+    let cell = plate * 0.47
+    RoundedRectangle(cornerRadius: plate * 0.225, style: .continuous).fill(.white.opacity(colorScheme == .dark ? 0.92 : 1))
       .frame(width: plate, height: plate)
       .overlay {
         VStack(spacing: plate * 0.02) {
@@ -393,7 +401,8 @@ struct SetupIconGrid: View {
                 let index = row * 2 + column
                 Group {
                   if index < images.count, let image = images[index] {
-                    Image(nsImage: image).resizable().interpolation(.high).frame(width: cell * 1.15, height: cell * 1.15)
+                    // The browsers' own icons, full colour, filling their cells (their art is 80 % of the canvas).
+                    Image(nsImage: image).resizable().interpolation(.high).frame(width: cell * 1.24, height: cell * 1.24)
                   } else {
                     Color.clear
                   }

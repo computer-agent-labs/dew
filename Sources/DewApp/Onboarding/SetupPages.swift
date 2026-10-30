@@ -83,7 +83,7 @@ private struct ImportPickColumn: View {
           VStack(spacing: 10) { ForEach(sources) { row($0) } }.padding(1)
         }
         .scrollIndicators(.automatic)
-        .frame(maxHeight: 4 * 52 + 3 * 10 + 2)
+        .frame(maxHeight: 4 * 56 + 3 * 10 + 2)
       } else {
         VStack(spacing: 10) {
           ForEach(sources.prefix(Self.shownBeforeMore)) { row($0) }
@@ -111,8 +111,18 @@ private struct ImportPickColumn: View {
     .e2eFrame("setup.source.\(source.browser.rawValue)")
   }
 
+  /// "Zen, Brave, Firefox, Dia and 4 more": as many names as fit the row's line.
+  static func moreCaption(_ names: [String]) -> String {
+    for shown in stride(from: min(4, names.count), through: 1, by: -1) {
+      let rest = names.count - shown
+      let caption = names.prefix(shown).joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "")
+      if caption.count <= 34 { return caption }
+    }
+    return "\(names.count) more"
+  }
+
   private func moreRow(_ rest: [ImportBrowserOption]) -> some View {
-    let names = rest.prefix(4).map(\.browser.displayName).joined(separator: ", ") + (rest.count > 4 ? " +\(rest.count - 4)" : "")
+    let names = Self.moreCaption(rest.map(\.browser.displayName))
     return Button { withAppAnimation(.easeInOut(duration: 0.25)) { system.showsAllSources = true } } label: {
       SetupChoiceRow(title: "More browsers", detail: names) {
         // The first four, in the caption's order.
@@ -154,7 +164,7 @@ private struct ImportWhatColumn: View {
   var body: some View {
     let rows = system.importRows
     SetupColumn(header: header, title: done ? "All moved in" : "What comes over",
-                subtitle: done ? "Right where \(sourceName) had it." : "Untick anything you’d rather leave in \(sourceName).",
+                subtitle: done ? "Right where you had it." : "Untick anything you’d rather leave in \(sourceName).",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
         list(rows)
@@ -208,16 +218,16 @@ private struct ImportWhatColumn: View {
         if done ? landed : row.target != nil {
           SetupRowBadge(symbol: row.symbol, done: done)
         } else {
-          Image(systemName: row.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
+          Image(systemName: Self.outline(row.symbol)).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).frame(width: 18)
         }
         if done {
-          Text(verbatim: row.landsAs ?? row.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+          Text(verbatim: row.landsAs ?? row.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
         } else {
           HStack(spacing: 5) {
-            Text(verbatim: row.title).font(.system(size: 13, weight: .semibold))
+            Text(verbatim: row.title).font(.system(size: 12.5, weight: .semibold))
             if let landsAs = row.landsAs {
               Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
-              Text(verbatim: landsAs).font(.system(size: 13)).foregroundStyle(.secondary)
+              Text(verbatim: landsAs).font(.system(size: 12.5)).foregroundStyle(.secondary)
             }
           }
           .lineLimit(1)
@@ -226,7 +236,7 @@ private struct ImportWhatColumn: View {
         trailing(row, on: on, landed: landed, failed: failed)
       }
       .foregroundStyle(.primary)
-      .opacity(lit ? 1 : 0.45)
+      .opacity(lit ? 1 : 0.55)
       .padding(.horizontal, 10)
       .frame(height: 25)
       .contentShape(Rectangle())
@@ -235,21 +245,27 @@ private struct ImportWhatColumn: View {
       }
     }
     .buttonStyle(.plain)
-    .disabled(stage != .what)
+    // Not `.disabled`: that dims what landed.
+    .allowsHitTesting(stage == .what)
     .e2eFrame("setup.importItem.\(row.id)")
+  }
+
+  /// A plain row's symbol, in outline (the discs keep the filled ones).
+  static func outline(_ symbol: String) -> String {
+    symbol == "key.fill" ? "key.horizontal" : symbol.replacingOccurrences(of: ".fill", with: "")
   }
 
   @ViewBuilder private func trailing(_ row: SetupImportRow, on: Bool, landed: Bool, failed: Bool) -> some View {
     if done {
       if failed {
-        Text("Didn’t come over").font(.system(size: 12)).foregroundStyle(.secondary)
+        Text("Didn’t come over").font(.system(size: 11.5)).foregroundStyle(.secondary)
       } else if !landed {
-        Text("Skipped").font(.system(size: 12)).foregroundStyle(.secondary)
+        Text(verbatim: "Left in \(sourceName)").font(.system(size: 11.5)).foregroundStyle(.secondary)
       } else if let count = row.count {
-        Text(verbatim: count).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+        Text(verbatim: count).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.secondary)
       }
     } else {
-      if let count = row.count { Text(verbatim: count).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary) }
+      if let count = row.count { Text(verbatim: count).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.secondary) }
       Group {
         let progress = flow?.progress
         if stage == .importing, on, let progress, row.types.isSubset(of: Set(progress.done)) {
@@ -260,7 +276,7 @@ private struct ImportWhatColumn: View {
           SetupCheckbox(on: on)
         }
       }
-      .frame(width: 16, height: 16)
+      .frame(width: 14, height: 14)
       .padding(.leading, 2)
     }
   }
@@ -285,7 +301,7 @@ private struct ImportWhatColumn: View {
                            actions: waitActions(flow, settings: .fullDiskAccess))
           .e2eFrame("setup.importWaiting")
       } else if done {
-        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was moved or deleted",
+        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was changed or deleted.",
                            done: true)
       } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
         switch prompt {
@@ -337,7 +353,7 @@ private struct PickAppsColumn: View {
   var body: some View {
     let picked = system.pickedApps.count
     SetupColumn(header: header, title: "Pick your apps", subtitle: "One click away, at the top of your sidebar.",
-                primary: SetupPrimaryButton(title: picked == 0 ? "Continue" : "Pin \(picked) app\(picked == 1 ? "" : "s")") {
+                primary: SetupPrimaryButton(title: picked == 0 ? "Continue" : "Add \(picked) app\(picked == 1 ? "" : "s")") {
                   Task { await system.model.next() }
                 },
                 secondary: SetupSecondaryButton(title: "Not now", id: "setup.skipApps") { system.skipApps() }) {
@@ -345,7 +361,7 @@ private struct PickAppsColumn: View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(70), spacing: 10), count: 4), spacing: 10) {
           ForEach(OnboardingSystem.appChoices) { choice in tile(choice) }
         }
-        Text(verbatim: countText).font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        Text(verbatim: countText).font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
           .e2eFrame("setup.appsCount")
       }
     }
@@ -354,8 +370,8 @@ private struct PickAppsColumn: View {
   private var countText: String {
     let picked = system.pickedApps.count
     let left = system.appletPlaces - picked
-    if picked == 0 { return system.appletPlaces == 0 ? "Your applets are full" : "Pick up to \(system.appletPlaces)" }
-    return left > 0 ? "\(picked) picked · \(left) spot\(left == 1 ? "" : "s") left" : "\(picked) picked · that’s all of them"
+    if picked == 0 { return system.appletPlaces == 0 ? "Your applets are full" : "Room for \(system.appletPlaces) apps" }
+    return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
   }
 
   private func tile(_ choice: OnboardingSystem.AppChoice) -> some View {
@@ -363,14 +379,14 @@ private struct PickAppsColumn: View {
     return Button { system.togglePick(choice.id) } label: {
       VStack(spacing: 5) {
         // Every logo on the same white tile, like an app icon, so they read as one set.
-        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white)
-          .overlay { PreviewFavicon(name: choice.icon, size: 17).environment(\.colorScheme, .light) }
-          .frame(width: 26, height: 26)
+        RoundedRectangle(cornerRadius: 7.5, style: .continuous).fill(.white)
+          .overlay { PreviewFavicon(name: choice.icon, size: 18).environment(\.colorScheme, .light) }
+          .frame(width: 28, height: 28)
           .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
-        Text(verbatim: choice.name).font(.system(size: 11.5, weight: on ? .semibold : .regular)).foregroundStyle(.primary.opacity(on ? 1 : 0.85))
+        Text(verbatim: choice.name).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(on ? 1 : 0.85))
           .lineLimit(1)
       }
-      .frame(width: 70, height: 62)
+      .frame(width: 70, height: 66)
       .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
       // Clear of the icon: 14 pt, 5 pt in.
       .overlay(alignment: .topTrailing) { if on { SetupRadio(on: true, size: 14).padding(5) } }
@@ -392,11 +408,11 @@ private struct LookColumn: View {
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(spacing: 10) {
         HStack(spacing: 10) {
-          tile(.magic, "Colors from each site")
-          tile(.light, "Bright and clean")
+          tile(.magic, "Tinted by each site")
+          tile(.light, "Always light")
         }
         HStack(spacing: 10) {
-          tile(.dark, "Easy on the eyes")
+          tile(.dark, "Always dark")
           tile(.system, "Follows your Mac")
         }
       }
@@ -419,7 +435,7 @@ private struct LookColumn: View {
         Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
       }
       .padding(10)
-      .frame(width: 150, height: 120)
+      .frame(width: 150, height: 125)
       .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
       .contentShape(Rectangle())
     }
@@ -436,7 +452,7 @@ private struct BasicsColumn: View {
 
   var body: some View {
     let settings = system.settings
-    SetupColumn(header: header, title: "The basics", subtitle: "Good to go as is. Change any of these later.",
+    SetupColumn(header: header, title: "The basics", subtitle: "Good to go as is. Change them in Settings.",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(spacing: 10) {
         HStack(spacing: 10) {
@@ -444,18 +460,19 @@ private struct BasicsColumn: View {
             SetupBasicsValue(text: settings.preferredSearchEngine.displayTitle, icon: OnboardingSystem.icon(for: settings.preferredSearchEngine))
           }
         }
+        // The two switches share a row.
         HStack(spacing: 10) {
-          passwordsTile
           adBlockerTile
-        }
-        HStack(spacing: 10) {
           SetupBasicsTile(id: "ai", label: "AI", detail: "Tab names, previews", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
             SetupBasicsValue(text: system.aiOn ? "On" : "Off", symbol: "sparkles", color: system.aiOn ? SetupColors.grape : .secondary)
           }
+        }
+        HStack(spacing: 10) {
+          passwordsTile
           SetupBasicsTile(id: "shortcuts", label: "Shortcuts",
-                          detail: settings.shortcutMappingMode == .modern ? "One key per action" : "The ones you know",
+                          detail: settings.shortcutMappingMode == .modern ? "Single keys, no ⌘" : "⌘ keys, as in other browsers",
                           choices: shortcutChoices) {
-            SetupBasicsValue(text: settings.shortcutMappingMode.title, symbol: "keyboard", color: .secondary)
+            SetupBasicsValue(text: settings.shortcutMappingMode.title, symbol: "keyboard", color: .primary)
           }
         }
       }
@@ -515,10 +532,10 @@ private struct BasicsColumn: View {
   }
 
   private func shortcutChoices() -> [SetupMenuChoice] {
-    [SetupMenuChoice(title: "Modern: one key per action", selected: system.settings.shortcutMappingMode == .modern) {
+    [SetupMenuChoice(title: "Modern: single keys, no ⌘", selected: system.settings.shortcutMappingMode == .modern) {
       system.setShortcutMode(.modern)
     },
-     SetupMenuChoice(title: "Traditional: the ones you know", selected: system.settings.shortcutMappingMode == .traditional) {
+     SetupMenuChoice(title: "Traditional: ⌘ keys, as in other browsers", selected: system.settings.shortcutMappingMode == .traditional) {
        system.setShortcutMode(.traditional)
      }]
   }
@@ -534,10 +551,11 @@ private struct SetupBasicsValue: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      if let icon { PreviewFavicon(icon, size: 16) }
+      // A solid square mark (Perplexity) inset a little, so it weighs the same as the airy ones.
+      if let icon { PreviewFavicon(icon, size: icon == .asset("perplexity") ? 14 : 16).frame(width: 16, height: 16) }
       if let symbol { Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).frame(width: 16) }
       if logo { DewImage.logoIcon.resizable().scaledToFit().frame(width: 16, height: 16) }
-      Text(verbatim: text).font(.system(size: 16.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+      Text(verbatim: text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
     }
   }
 }
@@ -572,7 +590,7 @@ private struct SetupBasicsTile<Value: View>: View {
         }
         .frame(height: 24)
         .background { SetupMenuAnchor(box: anchor) }
-        Text(detail).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 9)
@@ -663,30 +681,29 @@ private struct DefaultBrowserColumn: View {
                 },
                 secondary: already ? nil : SetupSecondaryButton(title: "Not now", id: "setup.notNow") { system.model.advance() }) {
       VStack(alignment: .leading, spacing: 0) {
-        // The switch, on the same neutral glass as the other steps' lists: today's browser to Dew.
+        // The switch, on the same neutral glass as the other steps' lists: today's browser to Dew, down to the callout.
         HStack(spacing: 22) {
           if !already, let name = system.defaultBrowserName {
             VStack(spacing: 8) {
-              SetupAppIcon(image: SetupIconCache.image(at: system.defaultBrowserURL), size: 72)
-              Text(verbatim: name).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+              SetupAppIcon(image: SetupIconCache.image(at: system.defaultBrowserURL), size: 80)
+              Text(verbatim: name).font(.system(size: 13.5)).foregroundStyle(.secondary).lineLimit(1)
             }
             .e2eFrame("setup.currentDefault")
-            Image(systemName: "arrow.right").font(.system(size: 20, weight: .semibold)).foregroundStyle(.tertiary).padding(.bottom, 22)
+            Image(systemName: "arrow.right").font(.system(size: 19, weight: .semibold)).foregroundStyle(.secondary).padding(.bottom, 25)
           }
           VStack(spacing: 8) {
-            SetupAppIcon(image: SetupAppIcon.dew, size: 72)
+            SetupAppIcon(image: SetupAppIcon.dew, size: 80)
               .overlay(alignment: .bottomTrailing) {
                 if already {
                   Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(.white, Color.green).offset(x: 4, y: 4)
                 }
               }
-            Text(verbatim: "Dew").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
+            Text(verbatim: "Dew").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
           }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 150)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SetupSelectableCard(selected: false, cornerRadius: 12) }
-        Spacer(minLength: 0)
+        .padding(.bottom, 14)
         // 15 pt above the button, as on the import's step.
         if system.defaultDeclined && !already {
           SetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",

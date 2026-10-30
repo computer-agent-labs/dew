@@ -107,6 +107,16 @@ extension DewAccountSuites {
     }
   }
 
+  /// The window became the 940 × 560 card and SwiftUI laid the setup out at its size.
+  @MainActor
+  static func waitForSetupCard(_ w: NSWindow, _ app: AppState, _ ctx: E2EContext) async throws {
+    let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+    try await ctx.waitUntil("the window is the 940 × 560 card, laid out", timeout: 5) {
+      controller.showsSignInCard && w.contentView?.bounds.size == Metrics.signInWindowSize
+        && E2EViewFrames.frame("setup.card", in: w)?.size == Metrics.signInWindowSize
+    }
+  }
+
   @MainActor
   static func click(_ id: String, _ what: String, in w: NSWindow, _ ctx: E2EContext) async throws {
     let frame = try await ctx.visibleControl(id, in: w, what)
@@ -125,6 +135,7 @@ extension DewAccountSuites {
       let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
       try await E2EDew.signIn(ctx, email: "setup-arc@example.com", name: "Setup Tester")
       let restore = SetupRestore(app: app)
+      let appletsBefore = app.library.applets(for: app.currentWorkspace).count
       let frame = w.frame
       let dock = RecordingDock()
       let keychain = E2EScriptedKeychain(answers: [FixtureChromeHome.safeStoragePassword])
@@ -147,10 +158,12 @@ extension DewAccountSuites {
       }
       ctx.expect(!w.styleMask.contains(.resizable), "the setup card isn't resizable")
       _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
       try await Self.pick(.arc, setup, in: w, ctx)
       let arcRow = try ctx.unwrap(setup.sources.first { $0.browser == .arc }, "Arc among the browsers")
       ctx.expect(arcRow.hasData && arcRow.summary?.contains("3 spaces") == true, "Arc's summary counted", arcRow.summary ?? "nil")
       ctx.expectEqual(setup.model.stepCount, 5, "Arc brings its favorites as applets: five steps, no Pick your apps")
+      ctx.expect(E2EViewFrames.frame("setup.back", in: w) == nil, "no chevron on the first step")
       ctx.capture(w, "setup-import-pick")
       let continueFrame = try await ctx.visibleControl("setup.primary", in: w, "Continue with Arc")
       await E2EInput.click(at: NSPoint(x: continueFrame.midX, y: continueFrame.midY), in: w)
@@ -176,10 +189,14 @@ extension DewAccountSuites {
       ctx.expect(flow.problem == nil, "nothing left out", flow.problem?.message ?? "")
       _ = try await ctx.visibleControl("setup.importItem.favorites", in: w, "Applets, landed")
       let applets = summary.applets
-      ctx.expectEqual(setup.model.stepCount, applets > 0 ? 5 : 6, "Pick your apps comes only when no applets came over")
+      // Pick your apps comes only when no applets came over and the profile has none (a real profile may be full).
+      let showsApps = applets == 0 && appletsBefore == 0
+      ctx.expectEqual(setup.model.stepCount, showsApps ? 6 : 5, "Pick your apps comes only when no applets came over")
       ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
                  "the preview shows the user's library, its rings and badges green")
-      ctx.expect(!setup.model.canGoBack && E2EViewFrames.frame("setup.back", in: w) == nil, "no way back from a finished import")
+      ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
+      // The page before fades out with its chevron.
+      try await ctx.waitUntil("the chevron goes once it's done", timeout: 3) { E2EViewFrames.frame("setup.back", in: w) == nil }
       ctx.capture(w, "setup-import-done")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
@@ -217,7 +234,7 @@ extension DewAccountSuites {
 
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
-      ctx.expectEqual(setup.model.step, applets > 0 ? 4 : 5, "Default browser's step: after Look and The basics")
+      ctx.expectEqual(setup.model.step, showsApps ? 5 : 4, "Default browser's step: after Look and The basics")
       if setup.dewIsDefault {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
       } else {
@@ -260,15 +277,27 @@ extension DewAccountSuites {
       try await ctx.env.ensureForeground(w)
       app.onboarding = setup
       _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
       ctx.expectEqual(setup.model.stepCount, 6, "no import: Pick your apps is on the path, six steps")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
       ctx.capture(w, "setup-apps")
-      guard setup.appletPlaces >= 2, app.currentWorkspace?.editableAppletScope != nil else {
-        try ctx.skip("this profile's applets are full (or its workspace is private): nothing to pick")
+      guard let scope = app.currentWorkspace?.editableAppletScope else {
+        try ctx.skip("this profile's current workspace is private: nothing to pick")
       }
+      // A full set (a real profile's): two places made on the clone for the picks, put back afterwards.
+      let set = app.library.applets(in: scope)
+      let freed = setup.appletPlaces >= 2 ? [] : Array(set.suffix(2 - setup.appletPlaces).reversed())
+      let freedAt = freed.map { tab in set.firstIndex { $0 === tab } ?? set.count }
+      for tab in freed { app.library.removeApplet(tab) }
+      ctx.onCleanup {
+        // The picks off first (this runs before the restore), then the freed ones back in their places.
+        for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) }
+        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertApplet(tab, in: scope, at: index) }
+      }
+      try ctx.require(setup.appletPlaces >= 2, "two places for the picks", "\(setup.appletPlaces)")
       let before = Set(app.library.applets(for: app.currentWorkspace).map(\.id))
       let active = app.library.activeApplet
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
@@ -314,6 +343,7 @@ extension DewAccountSuites {
       try await ctx.env.ensureForeground(w)
       app.onboarding = setup
       _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
       try await Self.pick(.arc, setup, in: w, ctx)
       try await Self.click("setup.primary", "Continue with Arc", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.import.what", in: w, "what comes over")
@@ -354,6 +384,7 @@ extension DewAccountSuites {
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
+      let appletsBefore = app.library.applets(for: app.currentWorkspace).count
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { opened.append($0) }
       let chrome = importer.locator.dataDirectory(for: .chrome)
@@ -362,6 +393,7 @@ extension DewAccountSuites {
       try await ctx.env.ensureForeground(w)
       app.onboarding = setup
       _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
       try await ctx.waitUntil("the browsers found", timeout: 5) { !setup.sources.isEmpty }
       setup.chooseSource(.chrome)
       let flow = try ctx.unwrap(setup.importFlow, "flow")
@@ -376,14 +408,14 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.importWaiting", in: w, "what to do while it waits")
       _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
       _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
-      ctx.expectEqual(setup.model.importStage, .what, "the page waits on what comes over")
+      try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
       ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "Files & Folders opened", "\(opened)")
       ctx.capture(w, "setup-chrome-waiting")
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
-      ctx.expectEqual(setup.model.stepCount, 6, "Chrome brings no applets: Pick your apps is on the path")
+      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 6 : 5, "Chrome brings no applets: Pick your apps unless the profile has some")
     }
   }
 }

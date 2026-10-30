@@ -28,7 +28,7 @@ struct RootView: View {
           }
           .environment(\.commandEnvironment, app.commandSystem?.env)
           .frame(width: proxy.size.width, height: proxy.size.height)
-          .transition(.opacity)
+          // No removal transition: a card fading out after sign-in kept its fields (and their e2e frames) around.
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
@@ -50,13 +50,10 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        // Not over the sign-in and setup card: it says what happened itself (an import's result, a sign-in).
-        if !app.showsWelcomeCard {
-          ToastStackView()
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-            .opacity(app.isKeyWindow ? 1 : 0)
-            .allowsHitTesting(true)
-        }
+        ToastStackView()
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+          .opacity(app.isKeyWindow ? 1 : 0)
+          .allowsHitTesting(true)
         if !app.isKeyWindow {
           Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
         }

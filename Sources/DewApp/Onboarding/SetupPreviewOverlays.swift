@@ -33,14 +33,14 @@ struct PreviewLazySearch: View {
         }
         .padding(8)
       }
-      .frame(width: 520)
+      .frame(width: 508)
       .background {
-        shape.fill((theme.dark ? SetupColors.ink : SetupColors.paper).opacity(theme.dark ? 0.86 : 0.74))
+        shape.fill((theme.dark ? SetupColors.ink : SetupColors.paper).opacity(theme.dark ? 0.92 : 0.9))
           .liquidGlass(in: shape)
           .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
       }
-      // Right under the page's top bar, over the site's masthead.
-      .padding(.top, 52)
+      // Floating 20 pt under the page's top bar.
+      .padding(.top, 60)
     }
   }
 
@@ -54,7 +54,7 @@ struct PreviewLazySearch: View {
       }
       Text(verbatim: title).font(.system(size: 14)).foregroundStyle(theme.text).lineLimit(1)
       Spacer()
-      Text(verbatim: hint).font(.system(size: 12)).foregroundStyle(theme.muted)
+      Text(verbatim: hint).font(.system(size: 14)).foregroundStyle(theme.text.opacity(0.6))
     }
     .padding(.horizontal, 10)
     .frame(height: 38)
@@ -77,7 +77,8 @@ struct DefaultBrowserAlert: View {
       VStack(spacing: 14) {
         SetupAppIcon(image: SetupAppIcon.dew, size: 64)
         Text(verbatim: "Do you want to change your default web browser to “Dew” or keep using “\(current)”?")
-          .font(.system(size: 15, weight: .semibold))
+          .font(.system(size: 15, weight: .bold))
+          .foregroundStyle(.primary)
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
         VStack(spacing: 8) {
@@ -117,8 +118,8 @@ struct DefaultBrowserAlert: View {
   }
 }
 
-/// The app, small and real, in one look (Look's tiles): the preview at about a quarter of its size, mostly its sidebar
-/// (what the look changes) and the page's left edge.
+/// The app, small and real, in one look (Look's tiles): the preview at about a quarter of its size, its sidebar (what the
+/// look changes) with its applets and title, the page's top and its search bar; no rows, so nothing is cut in half.
 struct SetupLookThumbnail: View {
   let look: ColorSchemeSetting
   let spec: SetupPreviewSpec
@@ -145,17 +146,19 @@ struct SetupLookThumbnail: View {
   }
 
   private func window(dark: Bool, tint: Color?) -> some View {
-    let scale: CGFloat = 0.288
+    let scale: CGFloat = 0.29
     let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
     var spec = spec
     spec.frameTint = tint
     spec.highlights = []
     spec.overlay = nil
     spec.toast = nil
+    spec.items = []
+    spec.pageVeil = 0
     return PreviewWindow(spec: spec)
       .environment(\.colorScheme, dark ? .dark : .light)
       .scaleEffect(scale, anchor: .topLeading)
-      .frame(width: 130, height: 64, alignment: .topLeading)
+      .frame(width: 130, height: 69, alignment: .topLeading)
       .clipped()
       .background {
         ZStack {
@@ -164,7 +167,7 @@ struct SetupLookThumbnail: View {
         }
       }
       .clipShape(shape)
-      .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.1), lineWidth: 0.5) }
-      .shadow(color: .black.opacity(0.12), radius: 3, y: 1.5)
+      .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.1), lineWidth: 1) }
+      .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
   }
 }

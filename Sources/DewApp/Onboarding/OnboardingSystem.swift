@@ -85,6 +85,8 @@ final class OnboardingSystem {
   @ObservationIgnored var allowsDockChange = true
   /// Tests: the Dock as it would be.
   @ObservationIgnored var dock: any SetupDock = SystemDock()
+  /// Snapshots: the app taken as the system's default browser (the test Mac's may be Dew itself).
+  @ObservationIgnored var defaultBrowserForSnapshots: URL?
   /// Snapshots: the account the welcome card names (none is signed in there).
   @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?)?
   /// Completing starts the walkthrough (off for a returning account, and in tests).
@@ -116,7 +118,7 @@ final class OnboardingSystem {
     self.app = app
     onFinished = { [weak app] in
       guard let app else { return }
-      withAppAnimation(.slowSmooth) { app.onboarding = nil }
+      app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
     }
   }
@@ -404,7 +406,7 @@ final class OnboardingSystem {
   // MARK: Default browser
 
   func refreshDefaultBrowser() {
-    let appURL = DefaultBrowser.systemDefaultBrowser()
+    let appURL = defaultBrowserForSnapshots ?? DefaultBrowser.systemDefaultBrowser()
     dewIsDefault = appURL.flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
     defaultBrowserURL = appURL
     defaultBrowserName = appURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
@@ -476,6 +478,8 @@ final class OnboardingSystem {
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
       spec.dashedEmpty = true
       spec.highlights = [.applets]
+      // The page quieter, so the applets' ring reads first.
+      spec.pageVeil = 0.2
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }
@@ -488,7 +492,8 @@ final class OnboardingSystem {
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
     }
-    if model.page == .defaultBrowser {
+    // macOS's prompt, until Dew is the default (then there's nothing to confirm).
+    if model.page == .defaultBrowser, !dewIsDefault {
       spec.overlay = .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
     return spec

@@ -57,8 +57,9 @@ public final class OnboardingModel {
     return true
   }
 
-  /// The header shows the chevron: everywhere but on what landed (no way back from a finished import).
-  public var showsBack: Bool { !(page == .importData && importStage == .done) }
+  /// The header shows the chevron: everywhere but the first step's browsers (nothing before them) and what landed (no way
+  /// back from a finished import); there the step dots take its place.
+  public var showsBack: Bool { !(page == .importData && (importStage == .pick || importStage == .done)) }
 
   /// Continue: the page's gate, then the next page (or completion on the last).
   public func next() async {
