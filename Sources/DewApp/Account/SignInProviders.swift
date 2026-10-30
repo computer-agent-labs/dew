@@ -216,7 +216,7 @@ final class WebAuthenticationReply {
         else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
           finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled.")))
         } else {
-          finish(.failure(DewAPIError.invalidInput("Google sign-in failed: \(error?.localizedDescription ?? "no answer").")))
+          finish(.failure(DewAPIError.invalidInput("Google sign-in didn't finish. Please try again.")))
         }
       }
     }

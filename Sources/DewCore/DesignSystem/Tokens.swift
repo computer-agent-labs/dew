@@ -88,6 +88,8 @@ public enum Metrics {
   public static let smallWindowThreshold: CGFloat = 1000
   public static let windowMinSize = CGSize(width: 700, height: 400)
   public static let onboardingWindowMinSize = CGSize(width: 1000, height: 750)
+  /// The signed-out window: the sign-in card, not resizable.
+  public static let signInWindowSize = CGSize(width: 940, height: 560)
   public static let miniWindowDefault = CGSize(width: 600, height: 600)
   public static let miniWindowMin = CGSize(width: 400, height: 400)
   public static let miniWindowCornerRadius: CGFloat = 10

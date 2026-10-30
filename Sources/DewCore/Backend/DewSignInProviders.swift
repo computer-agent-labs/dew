@@ -102,7 +102,7 @@ public struct GoogleSignIn: Sendable {
     }
     let items = components.queryItems ?? []
     if let error = items.first(where: { $0.name == "error" })?.value {
-      throw DewAPIError.invalidInput(error == "access_denied" ? "Google sign-in was cancelled." : "Google sign-in failed (\(error)).")
+      throw DewAPIError.invalidInput(error == "access_denied" ? "Google sign-in was cancelled." : "Google sign-in didn't work. Please try again.")
     }
     guard items.first(where: { $0.name == "state" })?.value == state,
           let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
