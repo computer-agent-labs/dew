@@ -14,6 +14,10 @@ import Sparkle
 /// quietly; those download without asking too. Every ready update shows as the Update ready card under the pages, and
 /// a download that finishes shows only the card.
 ///
+/// A ready update keeps Sparkle's session open until it installs, so Sparkle checks nothing meanwhile. While one waits,
+/// the app reads the feed itself every hour, and again when Restart or Check for updates is chosen: a newer build stops
+/// the ready one's installer and downloads instead (`replaceReady`), so one restart brings the newest build.
+///
 /// Published builds only: the update publisher sets the feed URL and the public EdDSA key (Info.plist `SUFeedURL`,
 /// `SUPublicEDKey`, from `DEW_UPDATE_FEED_URL` / `DEW_UPDATE_PUBLIC_KEY`). Local builds leave both empty and never
 /// check. The feed and every archive must be signed with that key (`SURequireSignedFeed`,
@@ -48,11 +52,19 @@ final class AppUpdater: NSObject {
   /// without clicking.
   static let checkAtLaunch = !LaunchOptions.isProductionIdentity && ProcessInfo.processInfo.arguments.contains("--update-check")
 
+  /// How often the feed is read while an update waits for the restart (`watchForNewer`): hourly, like Sparkle's checks.
+  /// Test copies take `--update-newer-every=<seconds>`, to see a newer build replace the ready one without waiting.
+  static let newerInterval: Duration = {
+    let prefix = "--update-newer-every="
+    guard !LaunchOptions.isProductionIdentity,
+          let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }),
+          let seconds = Int(arg.dropFirst(prefix.count)), seconds > 0 else { return .seconds(60 * 60) }
+    return .seconds(seconds)
+  }()
+
   private var updater: SPUUpdater?
-  /// Check for updates' answer is in the Update ready card: bring it into sight (`UpdateCardReveal`).
+  /// Check for updates' answer is in the card: bring it into sight (`UpdateCardReveal`).
   var revealCard: () -> Void = {}
-  /// The card's answers to Restart and Check for updates (`ReadyUpdateFlow`).
-  private var flow = ReadyUpdateFlow()
   private var installNow: (() -> Void)?
   /// Sparkle's way to send the quit again after Restart's was cancelled (`showInstallingUpdate`).
   private var retryQuit: (() -> Void)?
@@ -64,15 +76,33 @@ final class AppUpdater: NSObject {
   private var dismissedUnseenBuilds: Set<String> = []
   /// The downloaded update waiting for a restart ("0.0.4"), if any.
   private(set) var readyVersion: String?
+  /// Its build (`CFBundleVersion`), compared with the feed's newest (`replacedByNewer`).
+  private var readyBuild: Int?
+  /// Ends the session of an update prepared before this launch (`showUpdateFound` at the installing stage).
+  private var dismissPrepared: (() -> Void)?
+  /// Reads the feed every hour while an update waits (`watchForNewer`).
+  private var newerWatch: Task<Void, Never>?
+  /// The feed is being read (`replacedByNewer`).
+  private var lookingForNewer = false
+  /// Restart or Check for updates chosen while an update waits: answered once the feed has been read, including a read
+  /// that was already under way (the hourly one), so no tap is lost.
+  private typealias Asked = ReadyUpdateFlow.Asked
+  private var asked: Asked?
+  /// The card's answers to Restart and Check for updates: its state, and whether to restart once a newer build is ready.
+  private var flow = ReadyUpdateFlow()
+  /// The version the card was shown for while a newer build replacing it downloads (`ReadyUpdateFlow.keepsCard`).
+  private var keptCardVersion: String?
+  /// Takes the card back to Restart when the quit it sent didn't come (`ReadyUpdateFlow.quitDidNotCome`).
+  private var quitWatch: Task<Void, Never>?
+  /// How long after the quit was sent the card offers Restart again, with Dew still here.
+  private static let quitGrace: Duration = .seconds(15)
   /// Called once per downloaded update with its version (the Update ready card under the pages, `UpdateReadyCard`).
   var onUpdateReady: ((String) -> Void)?
   /// The ready update can't be installed any more (its installer stopped): take back its Restart offer.
   var onUpdateLost: (() -> Void)?
   var onCardState: ((UpdateCardState) -> Void)?
-  /// What the Update ready card shows (`ReadyUpdateFlow`).
   var cardState: UpdateCardState { flow.card }
-  /// The version the card is shown for: the ready update's.
-  var cardVersion: String? { readyVersion }
+  var cardVersion: String? { readyVersion ?? keptCardVersion }
   /// Someone chose Check for updates and waits for the answer: it comes in the card.
   private var userWaiting = false
   /// The update Sparkle found and is downloading or preparing (it can't start another check meanwhile).
@@ -102,32 +132,69 @@ final class AppUpdater: NSObject {
   /// Check for Updates…: answered in the card, brought into sight: "Checking…", then the downloaded update's Restart
   /// offer, the download under way, "You're up to date" or "Couldn't check".
   func checkForUpdates() {
-    revealCard()
-    if readyVersion != nil { revealReady(); return }
     flow.checkAsked()
     publishCard()
+    revealCard()
+    if readyVersion != nil {
+      if asked == nil { asked = .check }
+      if !lookingForNewer { Task { await replacedByNewer(timeout: .seconds(10)) } }
+      return
+    }
     userWaiting = true
-    if let pendingItem { showDownloading(pendingItem); return }
-    guard let updater else { userWaiting = false; checkFailed(); return }
+    if let pendingItem { flow.found(pendingItem.displayVersionString); publishCard(); return }
+    guard let updater else {
+      userWaiting = false
+      _ = flow.cycleEnded(.failed, currentVersion: Self.currentVersion)
+      publishCard()
+      return
+    }
     // While a quiet check is still reading the feed Sparkle ignores this; that check's end answers instead.
     updater.checkForUpdates()
   }
 
-  /// Installs the downloaded update and relaunches.
-  func restartToUpdate() { installNow?() }
+  /// Installs the downloaded update and relaunches. A newer build in the feed replaces it first; the app restarts once
+  /// that one is downloaded (`ReadyUpdateFlow.restartWhenReady`), with the card showing it downloading. A feed that can't be read within
+  /// 5 seconds doesn't hold Restart up.
+  func restartToUpdate() {
+    guard installNow != nil else { return }
+    // The quit was sent and the app didn't quit: send it again.
+    if retryQuit != nil { installNow?(); return }
+    asked = .restart
+    flow.restartAsked()
+    publishCard()
+    if !lookingForNewer { Task { await replacedByNewer(timeout: .seconds(5)) } }
+  }
 
-  /// Try again on the card's "Couldn't check" (or "Couldn't download"): checks again.
+  /// Try again on the card: "Couldn't download" downloads again (a check someone started; the restart once it's ready
+  /// if it was for one), "Couldn't check" checks again.
   func tryAgain() {
     switch flow.tryAgain() {
-    case .none: return
-    case .download, .check: checkForUpdates()
+    case .none:
+      return
+    case .download:
+      publishCard()
+      Self.log.notice("try again: downloading the newer build")
+      userWaiting = true
+      retryNow()
+    case .check:
+      checkForUpdates()
     }
   }
 
   /// "You're up to date" or "Couldn't check" had its time: the card goes back to what it showed.
   func answerSeen() {
+    let was = flow.card
     flow.answerSeen()
-    publishCard()
+    guard flow.card != was else { return }
+    // Nothing ready behind it (Check for updates' download replaced the ready one and failed): the card goes, rather than
+    // offering a Restart with no installer.
+    if readyVersion == nil && !flow.keepsCard { dropCard() } else { publishCard() }
+  }
+
+  private func publishCard() { onCardState?(flow.card) }
+
+  private static var currentVersion: String {
+    AppVersion.value("CFBundleShortVersionString", in: Bundle.main.infoDictionary) ?? ""
   }
 
   // MARK: Ready
@@ -142,7 +209,11 @@ final class AppUpdater: NSObject {
       let now = ContinuousClock.now
       if let lastAttempt, now - lastAttempt < .seconds(3) { return }
       lastAttempt = now
+      self?.quitSent()
       self?.stopWatchingInstaller()
+      // From here the installer must stay: a newer build found now would stop it while the quit is held.
+      self?.newerWatch?.cancel()
+      self?.newerWatch = nil
       if let retryQuit = self?.retryQuit {
         Self.log.notice("restart to update: sending the quit again")
         retryQuit()
@@ -152,33 +223,75 @@ final class AppUpdater: NSObject {
     }
     retryQuit = nil
     let version = item?.displayVersionString ?? ""
-    let isNew = readyVersion != version
+    let isNew = cardVersion != version
     readyVersion = version
+    keptCardVersion = nil
+    readyBuild = item.flatMap { Int($0.versionString) }
+    if !prepared { dismissPrepared = nil }
     pendingItem = nil
     retry.succeeded()
     cancelRetry()
     Self.log.notice("update \(version, privacy: .public) (\(item?.versionString ?? "?", privacy: .public)) ready")
     if isNew { onUpdateReady?(version) }
+    let restart = flow.ready()
+    publishCard()
     let asked = userWaiting
     userWaiting = false
-    _ = flow.ready()
-    publishCard()
+    if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) }; return }
+    if restart {
+      Self.log.notice("restart to update: the newer build is ready")
+      installNow?()
+      return
+    }
     // A download someone waited for: the card, Update ready, in sight.
     if asked { revealCard() }
-    if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) } }
+    // Sparkle read the feed just now for an update it downloaded; one prepared before this launch may be old already.
+    watchForNewer(checkNow: prepared)
   }
 
   /// A ready update's session lasts until it installs (quit or Restart). When it ends anyway, its installer stopped and
   /// Restart would do nothing: forget it, so the next check starts over.
-  private func forgetReady() {
-    Self.log.notice("update \(self.readyVersion ?? "", privacy: .public) no longer ready")
+  /// `keepCard`: a newer build replaces it for Restart, and the card stays to show that one downloading.
+  private func forgetReady(keepCard: Bool = false) {
+    Self.log.notice("update \(self.readyVersion ?? "", privacy: .public) no longer ready\(keepCard ? " (the card stays)" : "", privacy: .public)")
+    let version = readyVersion
     readyVersion = nil
+    readyBuild = nil
     installNow = nil
     retryQuit = nil
+    dismissPrepared = nil
+    newerWatch?.cancel()
+    newerWatch = nil
+    quitWatch?.cancel()
+    quitWatch = nil
     stopWatchingInstaller()
+    if keepCard {
+      keptCardVersion = version
+      return
+    }
+    dropCard()
+  }
+
+  /// The card goes: no update is ready, and none it shows is downloading.
+  private func dropCard() {
+    keptCardVersion = nil
     flow.forgotten()
     publishCard()
     onUpdateLost?()
+  }
+
+  /// The quit was sent: the card says it's restarting, and offers Restart again if Dew is still here a while later.
+  private func quitSent() {
+    flow.quitSent()
+    publishCard()
+    quitWatch?.cancel()
+    quitWatch = Task { [weak self] in
+      try? await Task.sleep(for: Self.quitGrace)
+      guard !Task.isCancelled, let self else { return }
+      Self.log.notice("restart to update: still here \(Self.quitGrace.components.seconds) s after the quit")
+      self.flow.quitDidNotCome()
+      self.publishCard()
+    }
   }
 
   /// An update Sparkle prepared before this launch has no connection to its installer until Restart, so nothing says
@@ -221,6 +334,131 @@ final class AppUpdater: NSObject {
     installerWatch = nil
   }
 
+  // MARK: Newer while ready
+
+  /// Every hour while the update waits (`newerInterval`), and at once when `checkNow`.
+  private func watchForNewer(checkNow: Bool) {
+    newerWatch?.cancel()
+    newerWatch = Task { [weak self] in
+      var wait = checkNow ? Duration.zero : Self.newerInterval
+      while !Task.isCancelled {
+        try? await Task.sleep(for: wait)
+        wait = Self.newerInterval
+        guard !Task.isCancelled, let self else { return }
+        if !self.lookingForNewer, await self.replacedByNewer(timeout: .seconds(30)) != nil { return }
+      }
+    }
+  }
+
+  /// The feed's newest release when it's newer than the ready update, after replacing the ready one with it; nil when
+  /// it isn't newer, the feed can't be read in time, or the ready update's installer can't be stopped. Then answers
+  /// whoever chose Restart or Check for updates meanwhile (`asked`).
+  @discardableResult
+  private func replacedByNewer(timeout: Duration) async -> AppcastFeed.Release? {
+    lookingForNewer = true
+    let newer = await readFeedAndReplace(timeout: timeout)
+    lookingForNewer = false
+    answerAsked(newer)
+    return newer
+  }
+
+  private func answerAsked(_ newer: AppcastFeed.Release?) {
+    guard let asked else { return }
+    self.asked = nil
+    let effect = flow.readEnded(asked: asked, newer: newer?.version, stillReady: readyVersion != nil)
+    // A newer build downloads for someone waiting: its end answers in the card (Update ready, or Couldn't download).
+    if newer != nil { userWaiting = true }
+    publishCard()
+    switch effect {
+    case .install: installNow?()
+    case .check: checkForUpdates()
+    case nil: break
+    }
+  }
+
+  private func readFeedAndReplace(timeout: Duration) async -> AppcastFeed.Release? {
+    guard let readyBuild, let feedURL = updater?.feedURL else { return nil }
+    let request = URLRequest(url: feedURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                             timeoutInterval: TimeInterval(timeout.components.seconds))
+    guard let (data, response) = try? await Self.feedSession.data(for: request),
+          (response as? HTTPURLResponse)?.statusCode == 200,
+          let newest = AppcastFeed.newestRelease(in: data), newest.build > readyBuild,
+          self.readyBuild == readyBuild else { return nil }
+    // Restart's and Check for updates' replacement keeps the card to show the newer build downloading; the quiet hourly
+    // read's takes it away until that one is ready.
+    return await replaceReady(with: newest, keepCard: asked != nil) ? newest : nil
+  }
+
+  private static let feedSession = URLSession(configuration: .ephemeral)
+
+  /// Stops the ready update's installer (quitting then installs nothing) and forgets it; a new check starts once its
+  /// session ends (`checkAfterCycle`) and downloads the newer build. The installer's launchd job is removed the way
+  /// Sparkle removes a leftover one before it starts an installer (`SUInstallerLauncher`), and its files with it
+  /// (`removeInstallerFiles`). An update that needs an administrator (its job in the system domain) is kept.
+  private func replaceReady(with newer: AppcastFeed.Release, keepCard: Bool) async -> Bool {
+    Self.log.notice("build \(newer.build) (\(newer.version, privacy: .public)) replaces the ready update \(self.readyVersion ?? "", privacy: .public)")
+    let bundleID = Bundle.main.bundleIdentifier ?? ""
+    // Set first: removing the job ends a session this launch started, with an error, maybe before the removal returns.
+    // Reset only if it was this call's: the prepared installer's watch may have set it meanwhile.
+    let setHere = !checkAfterCycle
+    checkAfterCycle = true
+    let failure = await Task.detached { () -> String? in
+      if let failure = Self.removeInstallerJob(bundleID: bundleID) { return failure }
+      Self.removeInstallerFiles(bundleID: bundleID)
+      return nil
+    }.value
+    if let failure {
+      Self.log.notice("the ready update's installer couldn't be stopped (\(failure, privacy: .public)); keeping it")
+      if setHere { checkAfterCycle = false }
+      return false
+    }
+    let dismiss = dismissPrepared
+    // (`asked` is read again: Restart may have come while the installer was being stopped.)
+    if readyVersion != nil { forgetReady(keepCard: keepCard || asked != nil) }
+    // An update prepared before this launch has no connection to its installer: its session ends only when dismissed.
+    dismiss?()
+    return true
+  }
+
+  /// A check's cycle ended with no update ready: the card answers (Couldn't download, You're up to date, Couldn't
+  /// check), or goes (a download it showed found nothing).
+  private func cycleEndedForCard(_ end: ReadyUpdateFlow.CycleEnd) {
+    let was = flow.card
+    let shows = flow.cycleEnded(end, currentVersion: Self.currentVersion)
+    guard flow.card != was else { return }
+    Self.log.notice("the card: \(String(describing: self.flow.card), privacy: .public)")
+    if shows || readyVersion != nil {
+      publishCard()
+      // A download someone waited for failed: Couldn't download, in sight like its Update ready would be.
+      if userWaiting, case .failed = flow.card { revealCard() }
+    } else {
+      dropCard()
+    }
+  }
+
+  /// The stopped installer's folders (`~/Library/Caches/<bundle id>/org.sparkle-project.Sparkle/Installation/<uuid>`: the
+  /// archive and the unpacked app). An installer that's told to stop exits without clearing them, and Sparkle deletes
+  /// them only once they're 10 days old (`SPULocalCacheDirectory`), so each replaced build would stay on disk that long.
+  /// No installer runs now; the next one makes a folder of its own.
+  nonisolated static func removeInstallerFiles(bundleID: String) {
+    let files = FileManager.default
+    guard let caches = files.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+    let installation = caches.appending(path: "\(bundleID)/org.sparkle-project.Sparkle/Installation", directoryHint: .isDirectory)
+    for folder in (try? files.contentsOfDirectory(at: installation, includingPropertiesForKeys: nil)) ?? [] {
+      try? files.removeItem(at: folder)
+    }
+  }
+
+  /// Nil once the job is gone, or why it isn't.
+  nonisolated static func removeInstallerJob(bundleID: String) -> String? {
+    var auth: AuthorizationRef?
+    guard AuthorizationCreate(nil, nil, [], &auth) == errAuthorizationSuccess, let auth else { return "no authorization" }
+    defer { AuthorizationFree(auth, []) }
+    var error: Unmanaged<CFError>?
+    if SMJobRemove(kSMDomainUserLaunchd, "\(bundleID)-sparkle-updater" as CFString, auth, true, &error) { return nil }
+    return error.map { String(describing: $0.takeRetainedValue()) } ?? "not removed"
+  }
+
   /// Sparkle runs its installer as the launchd job "<bundle id>-sparkle-updater" (`SUInstallerLauncher`), in the user's
   /// domain or, for an update that needs an administrator, the system's; the job has a PID while it runs.
   nonisolated static func installerRunning(bundleID: String) -> Bool {
@@ -229,51 +467,6 @@ final class AppUpdater: NSObject {
       let job = SMJobCopyDictionary(domain, label)?.takeRetainedValue() as? [String: Any]
       return job?["PID"] != nil
     }
-  }
-
-  // MARK: The card
-
-  private func publishCard() { onCardState?(flow.card) }
-
-  private static var currentVersion: String {
-    AppVersion.value("CFBundleShortVersionString", in: Bundle.main.infoDictionary) ?? ""
-  }
-
-  /// Check for updates while the update waits for the restart: the card, Update ready, brought into sight.
-  private func revealReady() {
-    userWaiting = false
-    guard readyVersion != nil else { return }
-    revealCard()
-  }
-
-  /// The download someone waits for, in the card: Downloading….
-  private func showDownloading(_ item: SUAppcastItem) {
-    flow.found(item.displayVersionString)
-    publishCard()
-  }
-
-  /// No updater to ask: the card says "Couldn't check".
-  private func checkFailed() {
-    _ = flow.cycleEnded(.failed, currentVersion: Self.currentVersion)
-    publishCard()
-  }
-
-  /// The end of the check someone waits for, without an update to install: the card answers (You're up to date,
-  /// Couldn't check), or goes back to what it showed.
-  private func answer(_ error: Error?) {
-    userWaiting = false
-    let code = (error as NSError?)?.code
-    let end: ReadyUpdateFlow.CycleEnd
-    if code == Int(SUError.installationCanceledError.rawValue) || code == Int(SUError.installationAuthorizeLaterError.rawValue) {
-      end = .cancelled
-    } else if error == nil || code == Int(SUError.noUpdateError.rawValue) {
-      end = .nothingNew
-    } else {
-      end = .failed
-    }
-    _ = flow.cycleEnded(end, currentVersion: Self.currentVersion)
-    publishCard()
-    if case .failed = flow.card { revealCard() }
   }
 
   // MARK: Retry
@@ -327,7 +520,7 @@ extension AppUpdater: SPUUpdaterDelegate {
 
   func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
     pendingItem = item
-    if userWaiting { showDownloading(item) }
+    if userWaiting { flow.found(item.displayVersionString); publishCard() }
   }
 
   func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
@@ -353,14 +546,17 @@ extension AppUpdater: SPUUpdaterDelegate {
       retry.succeeded()
       retryLater(after: .seconds(5))
     } else if failed {
+      cycleEndedForCard(.failed)
       let delay = retry.failed()
       Self.log.notice("update check failed \(self.retry.failures) time(s); next try in \(delay.components.seconds) s")
       retryLater(after: delay)
     } else {
+      let cancelled = [SUError.installationCanceledError, .installationAuthorizeLaterError].contains { code == Int($0.rawValue) }
+      cycleEndedForCard(cancelled ? .cancelled : .nothingNew)
       retry.succeeded()
       cancelRetry()
     }
-    if userWaiting && !recovering { answer(error) }
+    if !recovering { userWaiting = false }
     if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) } }
   }
 }
@@ -381,12 +577,13 @@ extension AppUpdater: SPUUserDriver {
     if appcastItem.isInformationOnlyUpdate { reply(.dismiss); return }
     if state.stage == .installing {
       // Prepared earlier: installs on quit, or now (Restart).
+      dismissPrepared = { reply(.dismiss) }
       ready(appcastItem, prepared: true, install: { reply(.install) })
       watchPreparedInstaller(build: appcastItem.versionString, dismiss: { reply(.dismiss) })
       return
     }
     pendingItem = appcastItem
-    if userWaiting { showDownloading(appcastItem) }
+    if userWaiting { flow.found(appcastItem.displayVersionString); publishCard() }
     reply(.install)
   }
 
@@ -423,10 +620,12 @@ extension AppUpdater: SPUUserDriver {
   /// Check for updates while Sparkle shows an update (never asks Sparkle again: it would call this again).
   func showUpdateInFocus() {
     if readyVersion != nil {
-      revealReady()
+      revealCard()
     } else if let pendingItem {
       userWaiting = true
-      showDownloading(pendingItem)
+      flow.found(pendingItem.displayVersionString)
+      publishCard()
+      revealCard()
     }
   }
 
