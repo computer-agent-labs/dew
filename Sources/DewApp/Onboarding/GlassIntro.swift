@@ -105,11 +105,17 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   }
 
   private nonisolated static func makePipeline(_ device: MTLDevice) async throws -> MTLComputePipelineState {
-    let options = MTLCompileOptions()
-    options.mathMode = .fast
-    let library = try await device.makeLibrary(source: GlassIntroShader.source, options: options)
+    let library = try compileLibrary(device)
     guard let function = library.makeFunction(name: "glassIntro") else { throw MTLLibraryError(.functionNotFound) }
     return try await device.makeComputePipelineState(function: function)
+  }
+
+  /// The blocking compile (run off the main actor): it throws only without a library, where the async one also throws
+  /// on mere compiler warnings, which would turn the intro off on a macOS whose compiler warns.
+  private nonisolated static func compileLibrary(_ device: MTLDevice) throws -> MTLLibrary {
+    let options = MTLCompileOptions()
+    options.mathMode = .fast
+    return try device.makeLibrary(source: GlassIntroShader.source, options: options)
   }
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
