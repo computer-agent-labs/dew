@@ -25,6 +25,20 @@ struct SignInIntroScope<Content: View>: View {
   }
 }
 
+/// The card's shadow in the intro (`GlassPanelShadow`, as the mock's `GlassShadow`), coming in with its glass.
+private struct SignInIntroShadow: View {
+  let model: SignInIntroModel
+  let size: CGSize
+  let cornerRadius: CGFloat
+
+  var body: some View {
+    GlassPanelShadow(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      .frame(width: size.width, height: size.height)
+      .opacity(model.reveal.frame.glass)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
 /// The card at rest (the intro over, or none), for E2E.
 struct SignInWelcomeReady: View {
   @Environment(\.signInReveal) private var reveal
@@ -47,8 +61,11 @@ struct SignInWelcomeReady: View {
 @MainActor
 final class SignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
-  /// The card over the glass (whose window is at `.screenSaver`), for the intro only.
-  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+  /// The card over its shadow over the glass (whose window is at `.screenSaver`), for the intro only.
+  private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+  /// The room around the card for its shadow.
+  private static let shadowRoom: CGFloat = 48
 
   private let app: AppState
   private let window: NSWindow
@@ -56,12 +73,13 @@ final class SignInIntro: NSObject {
   private var clock = FirstLaunchIntroClock()
   /// Held until it's gone (its fade can outlast the card's intro).
   private var glass: GlassIntro?
+  /// The card's shadow while it plays (`SignInIntroShadow`).
+  private var shadow: NSWindow?
   /// Host time of the glass's first frame on screen: the card's clock once the glass is gone runs on from it.
   private var origin: CFTimeInterval?
   private var lastRippleTime = -Double.infinity
   private var link: CADisplayLink?
   private var observers: [NSObjectProtocol] = []
-  private var lastGlass = 0.0
   private var frames = 0
   private var intervals: [Double] = []
   private var lastFrameAt: CFTimeInterval = 0
@@ -147,9 +165,11 @@ final class SignInIntro: NSObject {
     model.reveal = SignInCardReveal(frame: .hidden)
     app.signInIntro = model
     setStoplights(0)
-    // The window's shadow follows its pixels: on while the type is alone on the glass, it traced faint rings around the
-    // letters. It comes on with the card's glass.
+    // The window's own shadow follows its pixels (on while the type is alone on the glass, it traced faint rings around
+    // the letters) and switching it on made the card's edge tick: its shadow comes in with its glass, drawn in a window
+    // with room around it.
     window.hasShadow = false
+    shadow = makeShadowWindow()
     window.level = Self.cardLevel
     (NSApp as? DewApplication)?.interceptsEvent = { [weak self] event in self?.intercept(event) ?? false }
     let center = NotificationCenter.default
@@ -214,11 +234,6 @@ final class SignInIntro: NSObject {
       model.reveal = SignInCardReveal(frame: frame)
       setStoplights(IntroTiming.current.stoplights(at: frame.signTime))
     }
-    // The window's shadow, drawn from what the window shows: on once the card's glass is in sight, following it in.
-    let shadow = frame.glass > 0.05
-    if window.hasShadow != shadow { window.hasShadow = shadow }
-    if shadow, lastGlass < 1 { window.invalidateShadow() }
-    lastGlass = frame.glass
     frames += 1
   }
 
@@ -249,6 +264,8 @@ final class SignInIntro: NSObject {
     app.signInIntro = nil
     setStoplights(1)
     window.hasShadow = true
+    shadow?.orderOut(nil)
+    shadow = nil
     window.level = .normal
     (NSApp as? DewApplication)?.interceptsEvent = nil
     for observer in observers {
@@ -266,6 +283,30 @@ final class SignInIntro: NSObject {
   private func finished() {
     guard isFinished, glass == nil else { return }
     onFinished()
+  }
+
+  /// The card's shadow in a window just under it, with room around it, in the card's appearance (`RootView`'s for the
+  /// sign-in card: the theme's when Light or Dark, else the Mac's).
+  private func makeShadowWindow() -> NSWindow {
+    let room = Self.shadowRoom
+    let shadow = NSWindow(contentRect: window.frame.insetBy(dx: -room, dy: -room), styleMask: .borderless, backing: .buffered,
+                          defer: false)
+    shadow.isOpaque = false
+    shadow.backgroundColor = .clear
+    shadow.hasShadow = false
+    shadow.ignoresMouseEvents = true
+    shadow.isReleasedWhenClosed = false
+    shadow.animationBehavior = .none
+    shadow.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenAuxiliary]
+    let palette = app.palette
+    let dark = palette.setting == .dark || (palette.setting != .light && palette.systemIsDark)
+    let host = NSHostingView(rootView: SignInIntroShadow(model: model, size: window.frame.size, cornerRadius: app.layout.windowCornerRadius)
+      .environment(\.colorScheme, dark ? .dark : .light))
+    host.sizingOptions = []
+    shadow.contentView = host
+    shadow.level = Self.shadowLevel
+    shadow.orderFrontRegardless()
+    return shadow
   }
 
   private func setStoplights(_ alpha: Double) {

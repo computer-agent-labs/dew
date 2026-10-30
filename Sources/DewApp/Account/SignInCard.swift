@@ -42,8 +42,9 @@ private struct SignInIntroInkShadow: ViewModifier {
   @Environment(\.signInReveal) private var reveal
 
   func body(content: Content) -> some View {
-    if !reveal.isComplete, let ink = reveal.frame.ink {
-      content.shadow(color: .black.opacity(0.2 * (1 - ink)), radius: 3, y: 1)
+    if !reveal.isComplete {
+      let timing = IntroTiming.current
+      content.shadow(color: .black.opacity(timing.inkShadowOpacity * timing.inkShadow(at: reveal.frame.rippleTime)), radius: 3, y: 1)
     } else {
       content
     }
@@ -127,6 +128,8 @@ struct SignInCard<Middle: View, Slot: View>: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .coordinateSpace(.named(SignInCardMetrics.space))
     .background { SignInIntroGlass(cornerRadius: cornerRadius) }
+    // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
   }
 }
 
@@ -178,9 +181,14 @@ struct SignInIntroGlass: View {
             }
             .opacity(min(1, frame.glass * 2.5))
         } else if dark, timing.glassBlurLeadDark > 0, frame.glass < 1, LiquidGlass.isAvailable {
-          // Both fading in together left the desktop showing through a grey card.
+          // Both fading in together left the desktop showing through a grey card. The tint on its own ramp, passing
+          // through a smoky violet (a neutral grey at half strength went olive over a violet desktop) to the ink.
+          let tint = timing.darkTint(at: frame.rippleTime, glass: frame.glass), w = tint * tint
+          let violet = (r: 0.26, g: 0.2, b: 0.45), ink = (r: 21.0 / 255, g: 23.0 / 255, b: 30.0 / 255)
           shape.fill(Color.clear).liquidGlass(in: shape).opacity(frame.frost)
-          shape.fill(Color.staticBackground.opacity(Palette.glassFillOpacity(dark: true))).opacity(frame.glass)
+          shape.fill(Color(red: violet.r + (ink.r - violet.r) * w, green: violet.g + (ink.g - violet.g) * w,
+                           blue: violet.b + (ink.b - violet.b) * w).opacity(Palette.glassFillOpacity(dark: true)))
+            .opacity(tint)
           GlassRim(cornerRadius: cornerRadius).opacity(frame.glass)
         } else {
           SignInGlass(cornerRadius: cornerRadius).opacity(frame.glass)
@@ -229,16 +237,26 @@ struct SignInLogo: View {
         let t = reveal.frame.signTime
         let mark = timing.mark(at: t)
         let word = timing.word(at: t)
-        let ink = SignInIntroInk.color(reveal.frame.ink, dark: colorScheme == .dark) ?? .primary
         DewImage.logoIcon.resizable().scaledToFit().frame(height: size)
           .rotationEffect(.degrees(mark.rotation))
           .scaleEffect(mark.scale)
           .opacity(mark.opacity)
-        Text(verbatim: "Dew").font(DewFont.display(size * 0.82, weight: .semibold)).foregroundStyle(ink)
+        Text(inked).font(DewFont.display(size * 0.82, weight: .semibold))
           .modifier(SignInIntroWordReveal(word: word))
       }
     }
     .accessibilityElement(children: .combine)
+  }
+
+  /// "Dew", each letter in its own ink (glyphs 1–7 of the wipe; the mark is 0).
+  private var inked: AttributedString {
+    var text = AttributedString()
+    for (i, letter) in "Dew".enumerated() {
+      var glyph = AttributedString(String(letter))
+      glyph.foregroundColor = SignInIntroInk.glyph(1 + i, reveal.frame, dark: colorScheme == .dark) ?? .primary
+      text += glyph
+    }
+    return text
   }
 }
 
@@ -267,11 +285,17 @@ private struct SignInIntroWordReveal: ViewModifier {
 }
 
 /// The words' ink in the intro: white on the ripple's glass, turning to the card's text colour as its glass comes in
-/// (light: white → black at the label's 85 %); dark keeps it white.
+/// (light: white → black at the label's 85 %, glyph by glyph); dark keeps it white.
 enum SignInIntroInk {
   static func color(_ ink: Double?, dark: Bool) -> Color? {
     guard let k = ink else { return nil }
     return dark ? Color.white.opacity(0.92) : Color(red: 1 - k, green: 1 - k, blue: 1 - k).opacity(1 - 0.15 * k)
+  }
+
+  /// Glyph `i`'s ink at `frame` (`IntroTiming.inkGlyph`); nil at rest: the text colour.
+  static func glyph(_ i: Int, _ frame: IntroFrame, dark: Bool) -> Color? {
+    guard frame.ink != nil else { return nil }
+    return color(dark ? 0 : IntroTiming.current.inkGlyph(i, at: frame.rippleTime), dark: dark)
   }
 }
 
@@ -313,16 +337,16 @@ struct SignInWelcomeTitle: View {
     }
   }
 
-  /// Each letter in the ink, at its own fade.
+  /// Each letter in its own ink (glyphs 8–18 of the wipe), at its own fade.
   private var typed: AttributedString {
     let timing = IntroTiming.current
-    let ink = SignInIntroInk.color(reveal.frame.ink, dark: colorScheme == .dark) ?? .primary
     var text = AttributedString()
     var index = 0
     for (line, word) in ["welcome", "home"].enumerated() {
       if line > 0 { text += AttributedString("\n") }
       for letter in word {
         var typed = AttributedString(String(letter))
+        let ink = SignInIntroInk.glyph(8 + index, reveal.frame, dark: colorScheme == .dark) ?? .primary
         typed.foregroundColor = ink.opacity(timing.letterOpacity(at: reveal.frame.signTime, index: index, line: line))
         text += typed
         index += 1

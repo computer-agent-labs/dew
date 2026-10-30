@@ -7,21 +7,26 @@ final class FirstLaunchIntroTests: XCTestCase {
 
   // MARK: The table
 
-  func testChosenTimingIsTheMocksL() throws {
+  func testChosenTimingIsTheMocksFinal() throws {
     let parsed = try IntroTiming(json: IntroTiming.chosen)
     XCTAssertEqual(parsed, timing)
     XCTAssertEqual(timing.signStart, 6)
-    XCTAssertEqual(timing.glassStart, 8.1)
+    XCTAssertEqual(timing.glassStart, 8.22)
     XCTAssertEqual(timing.glassDur, 0.85)
     XCTAssertEqual(timing.nameScale, 2)
     XCTAssertEqual(timing.nameX, 465)
     XCTAssertEqual(timing.nameY, 196)
-    XCTAssertEqual(timing.inkFrom, 0.12)
-    XCTAssertEqual(timing.inkTo, 0.38)
-    XCTAssertEqual(timing.lights, timing.window, "the stoplights come with the preview")
-    XCTAssertEqual(timing.glassBlurLeadDark, 0.25)
-    XCTAssertEqual(timing.end, 6.4)
-    // Not in L: the mock's defaults.
+    XCTAssertEqual(timing.inkWipeStart, 8.4)
+    XCTAssertEqual(timing.inkShadowOpacity, 0.28)
+    XCTAssertEqual(timing.glassBlurLeadDark, 0.35)
+    XCTAssertEqual(timing.darkTintDur, 0.8)
+    // The build, on the ripple's clock: buttons 9.68, stoplights 9.70, preview 9.80, rows 9.83, page 9.90, footer 9.92.
+    for (beat, at) in [(timing.buttons, 9.68), (timing.lights, 9.7), (timing.window, 9.8), (timing.rowStart, 9.83),
+                       (timing.page, 9.9), (timing.footer, 9.92)] {
+      XCTAssertEqual(beat + timing.signStart, at, accuracy: 1e-9)
+    }
+    XCTAssertEqual(timing.end, 6.6)
+    // Not in FINAL: the mock's defaults.
     XCTAssertEqual(timing.titleScale, 1.12)
     XCTAssertEqual(timing.titleY, 312)
   }
@@ -65,10 +70,11 @@ final class FirstLaunchIntroTests: XCTestCase {
   // MARK: The glass, the ink and the ripple's sheet
 
   func testGlassComesInWithTheRipplesLift() {
+    // 8.22 → 9.07 on a smoothstep, as the ripple's lift (`undimMid`, `undimEnd` in the sign-in look).
     XCTAssertEqual(timing.glass(at: 8.0), 0)
-    XCTAssertEqual(timing.glass(at: 8.1), 0)
-    XCTAssertEqual(timing.glass(at: 8.1 + 0.425), 0.5, accuracy: 1e-9, "smoothstep's midpoint")
-    XCTAssertEqual(timing.glass(at: 8.95), 1, accuracy: 1e-9)
+    XCTAssertEqual(timing.glass(at: 8.22), 0)
+    XCTAssertEqual(timing.glass(at: 8.22 + 0.425), 0.5, accuracy: 1e-9, "smoothstep's midpoint")
+    XCTAssertEqual(timing.glass(at: 9.07), 1, accuracy: 1e-9)
     XCTAssertEqual(timing.glass(at: 12), 1)
   }
 
@@ -76,7 +82,7 @@ final class FirstLaunchIntroTests: XCTestCase {
     for tr in stride(from: 7.0, through: 10, by: 0.05) {
       XCTAssertEqual(timing.sheet(at: tr), 1 - timing.glass(at: tr), accuracy: 1e-12)
     }
-    XCTAssertEqual(timing.rippleEnd, 8.95, accuracy: 1e-9)
+    XCTAssertEqual(timing.rippleEnd, 9.07, accuracy: 1e-9)
     var own = timing
     own.rippleFadeStart = 11.4
     XCTAssertEqual(own.sheet(at: 11), 1)
@@ -88,9 +94,9 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(timing.ink(at: 8.0), 0, "white on the ripple's glass")
     // Halfway between inkFrom and inkTo of the glass.
     let mid = (timing.inkFrom + timing.inkTo) / 2
-    let halfway = stride(from: 8.1, through: 8.95, by: 0.0005).min { abs(timing.glass(at: $0) - mid) < abs(timing.glass(at: $1) - mid) }!
+    let halfway = stride(from: 8.22, through: 9.07, by: 0.0005).min { abs(timing.glass(at: $0) - mid) < abs(timing.glass(at: $1) - mid) }!
     XCTAssertEqual(timing.ink(at: halfway), 0.5, accuracy: 0.01)
-    XCTAssertEqual(timing.ink(at: 9.0), 1, "the card's text colour once the glass is in")
+    XCTAssertEqual(timing.ink(at: 9.07), 1, "the card's text colour once the glass is in")
   }
 
   func testDarkFrostLeadsTheTint() {
@@ -103,18 +109,59 @@ final class FirstLaunchIntroTests: XCTestCase {
     let band = try XCTUnwrap(timing.band(at: 8.6, dark: false))
     XCTAssertEqual(band.position, 0.5, accuracy: 1e-9, "linear travel")
     XCTAssertEqual(band.width, 188)
-    XCTAssertEqual(band.strength, 0.18)
-    XCTAssertEqual(try XCTUnwrap(timing.band(at: 8.6, dark: true)).strength, 0.06)
+    XCTAssertEqual(band.strength, 0.15)
+    XCTAssertEqual(try XCTUnwrap(timing.band(at: 8.6, dark: true)).strength, 0.1)
     XCTAssertNil(timing.band(at: 9.01, dark: false))
-    // The glow peaks as the glass settles and is gone by its end.
-    XCTAssertEqual(timing.sunGlow(at: 8.95, dark: false, glass: 1).strength, 0.35, accuracy: 1e-9)
-    XCTAssertEqual(timing.sunGlow(at: 9.4, dark: false, glass: 1).strength, 0)
-    let dark = timing.sunGlow(at: 8.95, dark: true, glass: 1)
+    // The glow holds with the glass until 8.62, then fades on a smoothstep, gone by 9.12 (dark's by 8.92).
+    XCTAssertEqual(timing.sunGlow(at: 8.62, dark: false, glass: 1).strength, 0.35, accuracy: 1e-9)
+    XCTAssertEqual(timing.sunGlow(at: 8.87, dark: false, glass: 1).strength, 0.35 / 2, accuracy: 1e-9)
+    XCTAssertEqual(timing.sunGlow(at: 9.12, dark: false, glass: 1).strength, 0, accuracy: 1e-12)
+    let dark = timing.sunGlow(at: 8.62, dark: true, glass: 1)
     XCTAssertEqual(dark.strength, 0.08, accuracy: 1e-9)
     XCTAssertTrue(dark.dark)
-    XCTAssertEqual(timing.sunGlow(at: 9.0, dark: true, glass: 1).strength, 0, "dark's is gone sooner")
-    XCTAssertGreaterThan(timing.sunGlow(at: 9.0, dark: false, glass: 1).strength, 0.1)
+    XCTAssertEqual(timing.sunGlow(at: 8.92, dark: true, glass: 1).strength, 0, accuracy: 1e-12, "dark's is gone sooner")
+    XCTAssertGreaterThan(timing.sunGlow(at: 8.92, dark: false, glass: 1).strength, 0)
     XCTAssertEqual(timing.sunGlow(at: 8.5, dark: false, glass: 0).strength, 0, "none without the card's glass")
+  }
+
+  func testInkWipesGlyphByGlyphTheLinesSideBySide() {
+    // Lines start 0.03 apart from 8.40, glyphs 0.018 apart within a line.
+    XCTAssertEqual(timing.inkGlyphStart(0), 8.4, accuracy: 1e-12, "the mark (no ink) leads its line")
+    XCTAssertEqual(timing.inkGlyphStart(1), 8.418, accuracy: 1e-12, "S")
+    XCTAssertEqual(timing.inkGlyphStart(8), 8.43, accuracy: 1e-12, "w, the second line")
+    XCTAssertEqual(timing.inkGlyphStart(15), 8.46, accuracy: 1e-12, "h, the third line")
+    XCTAssertEqual(timing.inkGlyphStart(18), 8.46 + 3 * 0.018, accuracy: 1e-12)
+    for i in 0..<19 {
+      let start = timing.inkGlyphStart(i)
+      XCTAssertEqual(timing.inkGlyph(i, at: start), 0)
+      XCTAssertEqual(timing.inkGlyph(i, at: start + timing.inkWipeDur / 2), 0.5, accuracy: 1e-9, "ease in-out cubic")
+      XCTAssertEqual(timing.inkGlyph(i, at: start + timing.inkWipeDur), 1, accuracy: 1e-9)
+    }
+    XCTAssertGreaterThan(timing.inkGlyph(1, at: 8.45), timing.inkGlyph(7, at: 8.45), "left to right")
+    XCTAssertEqual(timing.inkWipe(at: 8.4), 0)
+    XCTAssertEqual(timing.inkWipe(at: timing.inkGlyphStart(14) + timing.inkWipeDur), 1, accuracy: 1e-9,
+                   "\"welcome\" turns last (its 7 letters)")
+    var whole = timing
+    whole.inkWipeStart = -1
+    XCTAssertEqual(whole.inkGlyph(9, at: 8.7), whole.ink(at: 8.7), "no wipe: one ink, with the glass")
+  }
+
+  func testTheWhiteTypesShadowHoldsUntilTheWipeIsMostlyDone() {
+    XCTAssertEqual(timing.inkShadow(at: 7), 1)
+    let end = timing.inkGlyphStart(14) + timing.inkWipeDur
+    let at80 = timing.inkWipeStart + 0.8 * (end - timing.inkWipeStart)
+    XCTAssertEqual(timing.inkShadow(at: at80 - 0.001), 1)
+    XCTAssertEqual(timing.inkShadow(at: timing.inkWipeStart + 0.9 * (end - timing.inkWipeStart)), 0.5, accuracy: 1e-6)
+    XCTAssertEqual(timing.inkShadow(at: end), 0, accuracy: 1e-9)
+  }
+
+  func testDarkTintRunsOnItsOwnRamp() {
+    XCTAssertEqual(timing.darkTint(at: timing.glassStart, glass: 0), 0)
+    XCTAssertEqual(timing.darkTint(at: timing.glassStart + 0.4, glass: 0.6), 0.5, accuracy: 1e-9, "smoothstep over 0.8 s")
+    XCTAssertEqual(timing.darkTint(at: timing.glassStart + 0.8, glass: 0.9), 1, accuracy: 1e-9, "ahead of the glass")
+    var withGlass = timing
+    withGlass.darkTintDur = 0
+    XCTAssertEqual(withGlass.darkTint(at: 8.5, glass: 0.3), 0.3)
   }
 
   // MARK: The card's parts
@@ -147,7 +194,7 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertGreaterThan(state.blur, 0)
   }
 
-  func testStoplightsComeWithThePreview() {
+  func testStoplightsComeWithTheBuild() {
     XCTAssertEqual(timing.stoplights(at: timing.lights), 0)
     XCTAssertEqual(timing.stoplights(at: timing.lights + timing.footerDur), 1)
   }
@@ -158,7 +205,7 @@ final class FirstLaunchIntroTests: XCTestCase {
     let mark = timing.mark(at: timing.name + 0.6)
     XCTAssertEqual(mark.rotation, 0, accuracy: 1e-12)
     XCTAssertEqual(mark.scale, 1, accuracy: 1e-12)
-    XCTAssertNil(timing.word(at: 0).mask, "L blurs the name in rather than wiping it")
+    XCTAssertNil(timing.word(at: 0).mask, "the name blurs in rather than wiping in")
     XCTAssertEqual(timing.word(at: timing.name + timing.wordDelay + timing.wordDur).opacity, 1, accuracy: 1e-9)
     // "home" waits for the line's pause.
     let firstOfHome = timing.type + 7 * timing.perChar + timing.linePause
@@ -189,7 +236,7 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(atSix.signTime, 0.5, accuracy: 1e-9)
     XCTAssertEqual(atSix.ink, 0)
     XCTAssertEqual(atSix.sheet, 1)
-    let glassIn = clock.frame(rippleTime: 9)
+    let glassIn = clock.frame(rippleTime: 9.1)
     XCTAssertEqual(glassIn.glass, 1)
     XCTAssertEqual(glassIn.sheet, 0)
     XCTAssertFalse(glassIn.showsRipple, "the glass goes once its sheet has left")

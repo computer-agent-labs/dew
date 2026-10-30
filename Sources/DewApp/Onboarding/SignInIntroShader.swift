@@ -22,9 +22,9 @@ using namespace metal;
 #define P_undimStart 6.0f
 #define P_undimDur 3.1f
 #define P_vignette 0.4f
-#define P_undimMid 8.1f
+#define P_undimMid 8.22f
 #define P_undimMidLevel 0.45f
-#define P_undimEnd 8.95f
+#define P_undimEnd 9.07f
 #define P_paneHalfX P[0]
 #define P_paneHalfY P[1]
 #define P_paneRadius P[4]

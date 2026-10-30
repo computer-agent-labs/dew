@@ -11,9 +11,9 @@ import Foundation
 ///
 /// To retune: paste the mock's final JSON over `chosen`. A name missing from it keeps its default here.
 public struct IntroTiming: Sendable, Equatable {
-  /// The picked timing (the mock's L.json).
+  /// The picked timing (the mock's FINAL.json).
   public static let chosen = #"""
-  {"signStart": 6.0, "name": 0.3, "wordDelay": 0.08, "wordDur": 0.4, "wordMask": 0, "type": 1.0, "perChar": 0.05, "charFade": 0.16, "linePause": 0.1, "spark": 2.62, "sparkStep": 0.05, "sparkDur": 0.14, "sparkFromScale": 0.5, "sparkBack": 0.9, "sparkOpacityDur": 0.06, "glassStart": 8.1, "glassDur": 0.85, "glassCurve": 2, "rippleFadeStart": -1, "glassSweep": 0.18, "glassSweepDark": 0.06, "sweepStart": 8.2, "sweepDur": 0.8, "sweepLinear": 1, "inkStartT": -1, "inkFrom": 0.12, "inkTo": 0.38, "sunGlow": 0.35, "sunGlowEnd": 9.4, "sunGlowDark": 0.08, "sunGlowEndDark": 8.8, "nameScale": 2.0, "nameY": 196, "move": 2.88, "moveDur": 0.95, "moveCurve": 1, "window": 3.58, "windowDur": 0.6, "windowOpacityDur": 0.3, "windowBlur": 6, "windowBlurDur": 0.35, "windowDx": 20, "windowScale": 0.98, "rail": 3.61, "applets": 3.61, "title": 3.61, "rowStart": 3.61, "rowStep": 0.025, "page": 3.68, "pageDur": 0.35, "pageBlur": 4, "buttons": 3.45, "buttonStep": 0.06, "buttonDur": 0.32, "buttonOpacityDur": 0.24, "footer": 3.69, "footerDur": 0.26, "lights": 3.58, "end": 6.4, "buttonBlur": 2, "buttonBlurDur": 0.2, "buttonRise": 6, "glassBlurLeadDark": 0.25, "nameX": 465}
+  {"signStart": 6.0, "name": 0.3, "wordDelay": 0.08, "wordDur": 0.4, "wordMask": 0, "type": 1.0, "perChar": 0.05, "charFade": 0.16, "linePause": 0.1, "spark": 2.56, "sparkStep": 0.05, "sparkDur": 0.14, "sparkFromScale": 0.5, "sparkBack": 0.9, "sparkOpacityDur": 0.06, "glassStart": 8.22, "glassDur": 0.85, "glassCurve": 2, "rippleFadeStart": -1, "glassSweep": 0.15, "glassSweepDark": 0.1, "sweepStart": 8.2, "sweepDur": 0.8, "sweepLinear": 1, "inkStartT": -1, "inkFrom": 0.12, "inkTo": 0.38, "sunGlow": 0.35, "sunGlowEnd": 9.12, "sunGlowDark": 0.08, "sunGlowEndDark": 8.92, "nameScale": 2.0, "nameY": 196, "move": 3.0, "moveDur": 0.85, "moveCurve": 1, "window": 3.8, "windowDur": 0.5, "windowOpacityDur": 0.3, "windowBlur": 4, "windowBlurDur": 0.28, "windowDx": 20, "windowScale": 0.98, "rail": 3.83, "applets": 3.83, "title": 3.83, "rowStart": 3.83, "rowStep": 0.025, "page": 3.9, "pageDur": 0.35, "pageBlur": 4, "buttons": 3.68, "buttonStep": 0.06, "buttonDur": 0.32, "buttonOpacityDur": 0.24, "footer": 3.92, "footerDur": 0.26, "lights": 3.7, "end": 6.6, "buttonBlur": 2, "buttonBlurDur": 0.2, "buttonRise": 6, "glassBlurLeadDark": 0.35, "nameX": 465, "inkWipeStart": 8.4, "inkWipeStagger": 0.018, "inkWipeDur": 0.06, "darkTintDur": 0.8, "sunGlowStart": 8.62, "inkWipeLineStep": 0.03, "darkTintCurve": 1, "inkWipeCurve": 1, "inkShadowOpacity": 0.28}
   """#
 
   public static let current: IntroTiming = {
@@ -35,8 +35,12 @@ public struct IntroTiming: Sendable, Equatable {
   public var glassCurve = 0.0
   /// The card's glass condenses from the words outward (1) instead of fading in evenly (0).
   public var glassRadial = 0.0
-  /// Dark: the frost arrives this much before the dark tint, so the desktop is frosted out before it darkens.
+  /// Dark: the frost arrives this much before the dark tint, so the desktop is frosted out before it darkens; the tint's
+  /// own ramp from `glassStart` (0: with the glass) and its curve (0 ease-out, 1 smoothstep), passing through a smoky
+  /// violet.
   public var glassBlurLeadDark = 0.0
+  public var darkTintDur = 0.0
+  public var darkTintCurve = 0.0
   /// The ripple's sheet: negative, it leaves as the card's glass arrives (1 − glass); else it fades from this time.
   public var rippleFadeStart = 11.4
   public var rippleFadeDur = 0.6
@@ -46,6 +50,16 @@ public struct IntroTiming: Sendable, Equatable {
   public var inkTo = 1.0
   public var inkStartT = -1.0
   public var inkDurT = 0.22
+  /// Light: the ink turns glyph by glyph (`inkGlyphStart`) from this ripple time (negative: all at once, with the glass),
+  /// each over `inkWipeDur`, `inkWipeStagger` apart in a line, the lines `inkWipeLineStep` apart (0: one run in writing
+  /// order), on a curve (0 cubic-bezier(0.4, 0, 0.2, 1), 1 ease in-out cubic). Dark keeps one white ink.
+  public var inkWipeStart = -1.0
+  public var inkWipeStagger = 0.012
+  public var inkWipeDur = 0.09
+  public var inkWipeLineStep = 0.0
+  public var inkWipeCurve = 0.0
+  /// The white type's soft shadow on the ripple's glass (black at this opacity, at full strength).
+  public var inkShadowOpacity = 0.2
   /// One band of light across the card's glass as it arrives: its strength (0: none; dark's, negative: as light), when
   /// (negative: with the glass), how long, and its travel (0 ease in-out, 1 linear).
   public var glassSweep = 0.0
@@ -53,9 +67,10 @@ public struct IntroTiming: Sendable, Equatable {
   public var sweepStart = -1.0
   public var sweepDur = 0.72
   public var sweepLinear = 0.0
-  /// A warm glow kept low in the card as the ripple's sheet leaves (the sunrise's light): its peak and when it's gone;
-  /// dark's own (negative: as light).
+  /// A warm glow kept low in the card as the ripple's sheet leaves (the sunrise's light): its peak, when it starts to
+  /// fade (negative: as the glass settles) and when it's gone; dark's own (negative: as light).
   public var sunGlow = 0.0
+  public var sunGlowStart = -1.0
   public var sunGlowEnd = 9.55
   public var sunGlowDark = -1.0
   public var sunGlowEndDark = -1.0
@@ -148,6 +163,9 @@ public struct IntroTiming: Sendable, Equatable {
     [
       "signStart": \.signStart, "glassStart": \.glassStart, "glassDur": \.glassDur,
       "glassCurve": \.glassCurve, "glassRadial": \.glassRadial, "glassBlurLeadDark": \.glassBlurLeadDark,
+      "darkTintDur": \.darkTintDur, "darkTintCurve": \.darkTintCurve, "inkWipeStart": \.inkWipeStart,
+      "inkWipeStagger": \.inkWipeStagger, "inkWipeDur": \.inkWipeDur, "inkWipeLineStep": \.inkWipeLineStep,
+      "inkWipeCurve": \.inkWipeCurve, "inkShadowOpacity": \.inkShadowOpacity, "sunGlowStart": \.sunGlowStart,
       "rippleFadeStart": \.rippleFadeStart, "rippleFadeDur": \.rippleFadeDur, "inkFrom": \.inkFrom, "inkTo": \.inkTo,
       "inkStartT": \.inkStartT, "inkDurT": \.inkDurT, "glassSweep": \.glassSweep, "glassSweepDark": \.glassSweepDark,
       "sweepStart": \.sweepStart, "sweepDur": \.sweepDur, "sweepLinear": \.sweepLinear, "sunGlow": \.sunGlow,

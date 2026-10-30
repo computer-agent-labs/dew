@@ -243,6 +243,45 @@ public extension IntroTiming {
     return IntroEase.easeInOutCubic(IntroEase.progress(glass(at: tr), inkFrom, max(0.01, inkTo - inkFrom)))
   }
 
+  /// Light's ink wipe: when glyph `i` starts turning (0 the mark, 1–7 "Dew", 8–14 "welcome", 15–18 "home"; the
+  /// three lines side by side, left to right, so no line waits white on brightening glass).
+  func inkGlyphStart(_ i: Int) -> Double {
+    guard inkWipeLineStep > 0 else { return inkWipeStart + Double(i) * inkWipeStagger }
+    let (line, place) = i < 8 ? (0, i) : i < 15 ? (1, i - 8) : (2, i - 15)
+    return inkWipeStart + Double(line) * inkWipeLineStep + Double(place) * inkWipeStagger
+  }
+
+  /// Glyph `i`'s ink at ripple time `tr` (light): white (0) → the text colour (1); the whole word's ink without a wipe.
+  func inkGlyph(_ i: Int, at tr: Double) -> Double {
+    guard inkWipeStart >= 0 else { return ink(at: tr) }
+    let p = IntroEase.progress(tr, inkGlyphStart(i), inkWipeDur)
+    return inkWipeCurve > 0 ? IntroEase.easeInOutCubic(p) : IntroEase.bezier(0.4, 0, 0.2, 1, p)
+  }
+
+  /// The glyphs of the ink's wipe.
+  static let inkGlyphs = 19
+
+  /// The whole wipe's progress at ripple time `tr` (the ink's, without a wipe).
+  func inkWipe(at tr: Double) -> Double {
+    guard inkWipeStart >= 0 else { return ink(at: tr) }
+    let end = (0..<Self.inkGlyphs).map(inkGlyphStart).max()! + inkWipeDur
+    return IntroEase.progress(tr, inkWipeStart, end - inkWipeStart)
+  }
+
+  /// The white type's shadow (0…1 of `inkShadowOpacity`) at ripple time `tr`: full until the ink has mostly turned (it
+  /// keeps the outline through the crossover), then gone with it.
+  func inkShadow(at tr: Double) -> Double {
+    let wipe = inkWipe(at: tr)
+    return wipe < 0.8 ? 1 : (1 - wipe) / 0.2
+  }
+
+  /// Dark's tint at ripple time `tr` with the card's glass at `glass` (0…1): on its own ramp, or with the glass.
+  func darkTint(at tr: Double, glass: Double) -> Double {
+    guard darkTintDur > 0 else { return glass }
+    let p = IntroEase.progress(tr, glassStart, darkTintDur)
+    return darkTintCurve > 0 ? IntroEase.smoothstep(p) : IntroEase.easeOutCubic(p)
+  }
+
   /// The ripple's sheet (and its darkening) at ripple time `tr`: it leaves as the card's glass arrives.
   func sheet(at tr: Double) -> Double {
     if rippleFadeStart < 0 { return 1 - glass(at: tr) }
@@ -263,11 +302,12 @@ public extension IntroTiming {
   /// The sunrise's glow low in the card at ripple time `tr` (with the card's glass at `glass`), and whether it's dark's.
   func sunGlow(at tr: Double, dark: Bool, glass: Double) -> (strength: Double, dark: Bool) {
     guard sunGlow > 0 else { return (0, false) }
-    let settled = glassStart + glassDur
     let darkGlow = dark && sunGlowDark >= 0
     let peak = darkGlow ? sunGlowDark : sunGlow
     let end = darkGlow && sunGlowEndDark >= 0 ? sunGlowEndDark : sunGlowEnd
-    let fade = IntroEase.bezier(0.42, 0, 0.58, 1, IntroEase.progress(tr, settled, max(0.05, end - settled)))
+    let from = sunGlowStart >= 0 ? sunGlowStart : glassStart + glassDur
+    let p = IntroEase.progress(tr, from, max(0.05, end - from))
+    let fade = sunGlowStart >= 0 ? IntroEase.smoothstep(p) : IntroEase.bezier(0.42, 0, 0.58, 1, p)
     return (peak * glass * (1 - fade), darkGlow)
   }
 
@@ -280,7 +320,8 @@ public extension IntroTiming {
   func settled(rows: Int = 9, applets appletCount: Int = 6, workspaces: Int = 3) -> Double {
     let ripple = [rippleEnd, sunGlowDark >= 0 && sunGlowEndDark >= 0 ? max(sunGlowEnd, sunGlowEndDark) : sunGlowEnd,
                   sweepStart >= 0 ? sweepStart + sweepDur : glassStart + glassDur * 1.6,
-                  inkStartT >= 0 ? inkStartT + inkDurT : glassStart + glassDur].map { $0 - signStart }
+                  inkStartT >= 0 ? inkStartT + inkDurT : glassStart + glassDur, glassStart + darkTintDur,
+                  inkWipeStart >= 0 ? (0..<Self.inkGlyphs).map(inkGlyphStart).max()! + inkWipeDur : 0].map { $0 - signStart }
     let sign = [
       name + 0.6, name + wordDelay + wordDur, type + 10 * perChar + linePause + charFade,
       spark + 2 * sparkStep + max(sparkDur, sparkOpacityDur), move + moveDur,
