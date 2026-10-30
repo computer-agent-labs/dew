@@ -664,8 +664,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case moves(NSTableView, changed: IndexSet, origins: [SidebarRow.RowID: CGFloat], heightsChanged: Bool, rows: [SidebarRow])
     /// A visible row goes away: it fades out in place (only NSTableView can keep its view around for that).
     case fade(NSTableView, removals: IndexSet, insertions: IndexSet)
-    /// Insertions and removals nobody sees: the final layout at once, the row layers slide / fade in.
-    case layout(NSTableView, removals: IndexSet, insertions: IndexSet, origins: [SidebarRow.RowID: CGFloat], rows: [SidebarRow])
+    /// Insertions and removals nobody sees: the final layout at once, the row layers slide / fade in. `fadeIn`: kept rows
+    /// that fade in where they now are instead of sliding there.
+    case layout(NSTableView, removals: IndexSet, insertions: IndexSet, fadeIn: IndexSet, origins: [SidebarRow.RowID: CGFloat],
+                rows: [SidebarRow])
   }
 
   private func plan(_ table: NSTableView, from old: [SidebarRow], to newRows: [SidebarRow], animate: Bool) -> TableChange {
@@ -695,7 +697,31 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         insertions.insert(offset)
       }
     }
-    if animate, visibleRowGoesAway { return .fade(table, removals: removals, insertions: insertions) }
+    // A fresh New Page left (Esc, a click out): ⌘T made it in its section's New Page row's place (`createLastTab`) and
+    // the button went at once, so the page's row goes at once and the button fades in where it was, as ⌘T swapped them.
+    // The fade, with the button's row sliding up under it, read as a second New Page row coming up. Only a fresh one:
+    // the button was hidden while it was there (a New Page with a report or subpages left it shown). Not during a drag,
+    // whose projection takes rows away without closing anything.
+    var swapped = IndexSet()
+    if app.sidebar.tabDrag == nil {
+      for i in removals {
+        guard case .tab(let tab, let section) = old[i].kind, tab.isFreshNewPage, !newIDSet.contains(old[i].id),
+              i + 1 < old.count, case .createPage(let next) = old[i + 1].kind, next == section else { continue }
+        swapped.insert(i)
+      }
+    }
+    let swappedButtons = Set(swapped.map { old[$0 + 1].id })
+    // Every other row going away in sight is the section's button giving way to the empty workspace's one.
+    let swapsBack = !swapped.isEmpty && removals.allSatisfy { i in
+      guard !newIDSet.contains(old[i].id), NSLocationInRange(i, visible), !swapped.contains(i) else { return true }
+      if case .createPage = old[i].kind { return true }
+      return false
+    }
+    let fadeIn = !swapsBack ? IndexSet() : IndexSet(newRows.indices.filter { i in
+      guard case .createPage = newRows[i].kind else { return false }
+      return swappedButtons.contains(newRows[i].id) || insertions.contains(i)
+    })
+    if animate, visibleRowGoesAway, !swapsBack { return .fade(table, removals: removals, insertions: insertions) }
     // The table's own animation moved the row views frame by frame on the main thread, and every frame laid each moving
     // row out again and recomputed the window's drag margins and cursor.
     var around = IndexSet()
@@ -704,8 +730,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       around.insert(integersIn: max(0, visible.location - margin)..<min(old.count, visible.location + visible.length + margin))
     }
     around.formUnion(removals)
-    let origins = animate ? rowOrigins(of: old, at: around, in: table) : [:]
-    return .layout(table, removals: removals, insertions: insertions, origins: origins, rows: newRows)
+    var origins = animate ? rowOrigins(of: old, at: around, in: table) : [:]
+    for i in fadeIn { origins[newRows[i].id] = nil }
+    return .layout(table, removals: removals, insertions: insertions, fadeIn: fadeIn, origins: origins, rows: newRows)
   }
 
   private func perform(_ change: TableChange, animate: Bool) {
@@ -738,7 +765,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         if !insertions.isEmpty { table.insertRows(at: insertions, withAnimation: [.effectFade]) }
         table.endUpdates()
       }
-    case .layout(let table, let removals, let insertions, let origins, let newRows):
+    case .layout(let table, let removals, let insertions, let fadeIn, let origins, let newRows):
       NSAnimationContext.runAnimationGroup { ctx in
         ctx.duration = 0
         ctx.allowsImplicitAnimation = false
@@ -747,7 +774,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         if !insertions.isEmpty { table.insertRows(at: insertions, withAnimation: []) }
         table.endUpdates()
       }
-      if animate { animateRowLayers(newRows, from: origins, only: nil, inserted: insertions, in: table) }
+      if animate { animateRowLayers(newRows, from: origins, only: nil, inserted: insertions.union(fadeIn), in: table) }
     }
   }
 
