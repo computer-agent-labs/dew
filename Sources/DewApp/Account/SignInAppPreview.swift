@@ -442,9 +442,9 @@ struct PreviewWindow: View {
         let size = SetupPreviewSpec.Highlight.badgeSize
         Image(systemName: highlight.badge)
           .font(.system(size: 13.5, weight: .heavy))
-          .foregroundStyle(.white)
+          .foregroundStyle(spec.checkBadges ? Color.white : SetupColors.onAccent)
           .frame(width: size, height: size)
-          .background(Circle().fill(spec.checkBadges ? AnyShapeStyle(Color.green) : AnyShapeStyle(SetupColors.badgeGradient)))
+          .background(Circle().fill(spec.checkBadges ? Color.green : SetupColors.accent))
           .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2))
           .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
           .offset(x: center.x - size / 2, y: center.y - size / 2)
@@ -463,7 +463,7 @@ private struct PreviewHighlightRing: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     let dark = colorScheme == .dark
-    let color = done ? Color(red: 0.2, green: 0.78, blue: 0.35) : dark ? Color(red: 1, green: 0.54, blue: 0.36) : SignInCardColors.mandarin
+    let color = done ? Color(red: 0.2, green: 0.78, blue: 0.35) : SetupColors.accent
     shape.strokeBorder(color.opacity(dark ? 1 : 0.65), lineWidth: 1.5)
       .shadow(color: color.opacity(0.3), radius: 6)
       .allowsHitTesting(false)

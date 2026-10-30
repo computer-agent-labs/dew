@@ -6,12 +6,15 @@ import SwiftUI
 /// Customize's theme and engines and the look rows Advanced held.
 struct GeneralPreferencesView: View {
   let env: CommandEnvironment
+  /// The app's picture of each look for the theme's cards (`ThemePickerRow.thumbnail`).
+  var lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
   @State private var status: DefaultBrowserStatus
   @State private var downloadsFolder: URL?
   @State private var revision = 0
 
-  init(env: CommandEnvironment) {
+  init(env: CommandEnvironment, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil) {
     self.env = env
+    self.lookThumbnail = lookThumbnail
     _status = State(initialValue: env.context.defaultBrowserStatus)
     _downloadsFolder = State(initialValue: env.context.downloadsFolder)
   }
@@ -55,7 +58,8 @@ struct GeneralPreferencesView: View {
       }
 
       SettingsGroup("Look") {
-        ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }))
+        ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }),
+                       thumbnail: lookThumbnail)
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
         SettingsToggle("Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.enableAutoHideTopbar) },
@@ -67,63 +71,111 @@ struct GeneralPreferencesView: View {
   }
 }
 
-/// The theme as 4 picture tiles in one row: a swatch of each look and its name, the chosen one outlined in the accent.
+/// The theme as the setup's Look cards, bigger, 4 across (2026-10-30): a picture of the app in each look, its name
+/// and a line on what it does, the chosen one raised with the accent's ring and a check. The pictures are the app's
+/// (`thumbnail`, the setup's `SetupLookThumbnail`); without them (tests, previews) a flat swatch of each look.
 struct ThemePickerRow: View {
   @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
   @Binding var selection: ColorSchemeSetting
+  /// The app's picture of a look, `width` wide.
+  var thumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
   @State private var hovered: ColorSchemeSetting?
 
+  /// The setup's order: Magic first.
+  static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system]
+  /// 4 across the card's 716 pt (the 744 pt page less the row's insets), 10 pt apart.
+  static let tileWidth: CGFloat = 171
+  static let tilePadding: CGFloat = 9
+  static var pictureWidth: CGFloat { tileWidth - 2 * tilePadding }
+
   var body: some View {
-    let accent = CommandTheme(palette).accent
-    VStack(alignment: .leading, spacing: 10) {
-      SettingsRowText(title: "Theme", subtitle: Self.subtitle(selection))
+    VStack(alignment: .leading, spacing: 12) {
+      SettingsRowText(title: "Theme", subtitle: "How the window around your pages looks.")
       HStack(spacing: 10) {
-        ForEach(ColorSchemeSetting.allCases, id: \.self) { scheme in
-          Button { selection = scheme } label: {
-            VStack(spacing: 6) {
-              RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Self.swatch(scheme))
-                .frame(height: 52)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .strokeBorder(selection == scheme ? accent : Color.primary.opacity(hovered == scheme ? 0.3 : 0.12),
-                                lineWidth: selection == scheme ? 2 : 1))
-              Text(scheme.title)
-                .font(.system(size: 12, weight: selection == scheme ? .semibold : .regular))
-                .foregroundColor(selection == scheme ? accent : .secondary)
-            }
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .cmdHover { hovered = $0 ? scheme : nil }
-          .accessibilityLabel("\(scheme.title) theme")
-          .accessibilityIdentifier("preferences.theme.\(scheme.rawValue)")
-          .e2eFrame("preferences.theme.\(scheme.rawValue)")
+        ForEach(Self.looks, id: \.self) { scheme in
+          Button { selection = scheme } label: { tile(scheme) }
+            .buttonStyle(.plain)
+            .cmdHover { hovered = $0 ? scheme : nil }
+            .accessibilityLabel("\(scheme.title) theme")
+            .accessibilityAddTraits(selection == scheme ? .isSelected : [])
+            .accessibilityIdentifier("preferences.theme.\(scheme.rawValue)")
+            .e2eFrame("preferences.theme.\(scheme.rawValue)")
         }
       }
     }
     .settingsRowPadding()
   }
 
-  static func subtitle(_ scheme: ColorSchemeSetting) -> String {
-    switch scheme {
-    case .light: return "Always light."
-    case .dark: return "Always dark."
-    case .system: return "Follows your Mac's Light or Dark setting."
-    case .magic: return "Takes its colours from the page you're on."
+  private func tile(_ scheme: ColorSchemeSetting) -> some View {
+    let on = selection == scheme
+    let dark = colorScheme == .dark
+    let accent = CommandTheme(palette).accent
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    return VStack(alignment: .leading, spacing: 2) {
+      picture(scheme)
+      HStack(spacing: 0) {
+        Text(scheme.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+        Spacer(minLength: 0)
+        if on { check(accent) }
+      }
+      .frame(height: 18)
+      .padding(.top, 5)
+      Text(Self.detail(scheme)).font(SettingsMetrics.subtitleFont).foregroundStyle(SettingsMetrics.secondaryText).lineLimit(1)
+    }
+    .padding(Self.tilePadding)
+    .frame(width: Self.tileWidth)
+    .background {
+      // As the setup's cards: faint when not picked, raised with the accent's ring when picked.
+      if on {
+        shape.fill(dark ? Color.white.opacity(0.13) : Color.white.opacity(0.85))
+          .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 4, y: 1)
+          .overlay { shape.strokeBorder(accent, lineWidth: 1.5) }
+      } else {
+        shape.fill(dark ? Color.white.opacity(hovered == scheme ? 0.1 : 0.06) : Color.white.opacity(hovered == scheme ? 0.75 : 0.55))
+          .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.1) : Color.black.opacity(0.07), lineWidth: 0.5) }
+      }
+    }
+    .contentShape(shape)
+  }
+
+  /// The accent's disc with a check in the window's background.
+  private func check(_ accent: Color) -> some View {
+    Image(systemName: "checkmark")
+      .font(.system(size: 8, weight: .heavy))
+      .foregroundStyle(CommandTheme(palette).background)
+      .frame(width: 16, height: 16)
+      .background(Circle().fill(accent))
+  }
+
+  @ViewBuilder private func picture(_ scheme: ColorSchemeSetting) -> some View {
+    let width = Self.pictureWidth
+    if let thumbnail {
+      thumbnail(scheme, width)
+    } else {
+      let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+      let light = Color(red: 0.95, green: 0.95, blue: 0.94), dark = Color(red: 0.13, green: 0.14, blue: 0.15)
+      Group {
+        switch scheme {
+        case .light: light
+        case .dark: dark
+        case .system: HStack(spacing: 0) { light; dark }
+        case .magic: CommandTheme(palette).accent.opacity(0.35)
+        }
+      }
+      .frame(width: width, height: width * 69 / 130)
+      .clipShape(shape)
+      .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
     }
   }
 
-  static func swatch(_ scheme: ColorSchemeSetting) -> LinearGradient {
-    let light = Color(red: 0.95, green: 0.95, blue: 0.94), dark = Color(red: 0.13, green: 0.14, blue: 0.15)
+  /// The setup's lines.
+  static func detail(_ scheme: ColorSchemeSetting) -> String {
     switch scheme {
-    case .light: return LinearGradient(colors: [light, Color(red: 0.86, green: 0.86, blue: 0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
-    case .dark: return LinearGradient(colors: [Color(red: 0.2, green: 0.21, blue: 0.22), dark], startPoint: .topLeading, endPoint: .bottomTrailing)
-    case .system:
-      return LinearGradient(stops: [.init(color: light, location: 0), .init(color: light, location: 0.5), .init(color: dark, location: 0.5),
-                                    .init(color: dark, location: 1)], startPoint: .leading, endPoint: .trailing)
-    case .magic:
-      return LinearGradient(colors: [Color(red: 0.42, green: 0.35, blue: 0.8), Color(red: 0.18, green: 0.71, blue: 0.79), Color(red: 0.94, green: 0.64, blue: 0.37)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing)
+    case .magic: return "Tinted by each site"
+    case .light: return "Always light"
+    case .dark: return "Always dark"
+    case .system: return "Follows your Mac"
     }
   }
 }

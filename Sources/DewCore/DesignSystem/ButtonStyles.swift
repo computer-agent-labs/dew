@@ -160,7 +160,6 @@ public struct StandardButtonStyle: ButtonStyle {
   public var font: Font
   public var hollow: Bool
   public var animateHover: Bool
-  public var gradient: [Color]
   public var defaultOpacity: CGFloat
   public var hoveredOpacity: CGFloat
   public var horizontalPadding: CGFloat
@@ -185,7 +184,6 @@ public struct StandardButtonStyle: ButtonStyle {
     font: Font = .headline.weight(.medium),
     hollow: Bool = false,
     animateHover: Bool = true,
-    gradient: [Color] = [],
     defaultOpacity: CGFloat = 1,
     hoveredOpacity: CGFloat = 1,
     horizontalPadding: CGFloat = 10,
@@ -207,7 +205,6 @@ public struct StandardButtonStyle: ButtonStyle {
     self.font = font
     self.hollow = hollow
     self.animateHover = animateHover
-    self.gradient = gradient
     self.defaultOpacity = defaultOpacity
     self.hoveredOpacity = hoveredOpacity
     self.horizontalPadding = horizontalPadding
@@ -270,12 +267,7 @@ private struct StandardButtonBody: View {
       }
       .applyIf(style.fillContainer) { $0.frame(maxWidth: .infinity, maxHeight: .infinity) }
       .applyIf(style.scaleStyle == .content) { $0.scaleEffect(scale) }
-      .applyIf(!style.hollow && style.gradient.isEmpty) { $0.background { backgroundShape(fill) } }
-      .applyIf(!style.hollow && !style.gradient.isEmpty) {
-        $0.background {
-          backgroundShape(LinearGradient(colors: style.gradient, startPoint: UnitPoint(x: 0.1, y: 0.5), endPoint: UnitPoint(x: 0.9, y: 0.5)))
-        }
-      }
+      .applyIf(!style.hollow) { $0.background { backgroundShape(fill) } }
       .contentShape(Rectangle())
       .applyIf(style.clipsLabel) { $0.smoothCornerRadius(style.radius) }
       .applyIf(style.borderLineWidth != 0) {
@@ -291,7 +283,7 @@ private struct StandardButtonBody: View {
         guard !style.disabled else { return }
         hovered = hovering
       }
-      .applyIf(style.animateHover && style.gradient.isEmpty) { $0.animationWrapper(.interactiveSpring(), value: hovered) }
+      .applyIf(style.animateHover) { $0.animationWrapper(.interactiveSpring(), value: hovered) }
       .animationWrapper(animatableIsPressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: animatableIsPressed)
   }
 }

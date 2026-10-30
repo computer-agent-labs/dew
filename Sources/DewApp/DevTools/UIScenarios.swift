@@ -135,6 +135,19 @@ enum UIScenarios {
     }
   }
 
+  /// Scrolls every Settings page under `view` (a scroll view the page's height) to its end.
+  @MainActor
+  static func scrollToBottom(in view: NSView?) {
+    guard let view else { return }
+    if let scroll = view as? NSScrollView, abs(scroll.contentView.bounds.height - SettingsMetrics.pageHeight) < 2,
+       let document = scroll.documentView {
+      let end = document.isFlipped ? max(0, document.bounds.height - scroll.contentView.bounds.height) : 0
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+      scroll.reflectScrolledClipView(scroll.contentView)
+    }
+    view.subviews.forEach { scrollToBottom(in: $0) }
+  }
+
   /// Posts a key down/up pair through `NSApp` (seen by the local monitors like real input).
   @MainActor
   static func postKey(_ characters: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) {
@@ -163,7 +176,8 @@ enum UIScenarios {
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
-      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced
+      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
+      prefslook, prefslookdark
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -387,6 +401,14 @@ enum UIScenarios {
         }
         app.commandSystem?.env.modals.present(.accountPreferences(category))
         try? await Task.sleep(for: .milliseconds(500))
+      case .prefslook, .prefslookdark:
+        // Settings › General scrolled to Look: the theme's cards, in the Light (or Dark) theme.
+        app.preferences.colorScheme = self == .prefslookdark ? .dark : .light
+        app.updatePalette()
+        app.commandSystem?.env.modals.present(.accountPreferences(.general))
+        try? await Task.sleep(for: .milliseconds(500))
+        UIScenarios.scrollToBottom(in: window.contentView)
+        try? await Task.sleep(for: .milliseconds(300))
       case .privatecommand:
         // ⌘K, "incog": the command that makes an incognito workspace, its symbol and ⇧W.
         UIScenarios.postKey("k", modifiers: .command, window: window)
@@ -728,6 +750,10 @@ enum UIScenarios {
       case .privatecommand, .syncprefs, .autosyncprefs, .prefslinks, .prefsdewagent, .prefsaccount, .prefsshortcuts, .prefswebsites, .prefswebdata,
            .prefsprofiles, .prefspasswords, .prefsadvanced:
         app.commandSystem?.env.modals.dismiss()
+      case .prefslook, .prefslookdark:
+        app.commandSystem?.env.modals.dismiss()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .privatehistory:
         app.commandSystem?.env.modals.dismiss()
         app.commandSystem?.env.syntheticHistory = []

@@ -111,13 +111,18 @@ enum SignInCardMetrics {
   static let space = "signInCard"
 }
 
-/// The card's colours: the brand's, fixed in both appearances (as the approved images).
+/// The card's colours. The spark's strokes are the brand's, fixed in both appearances (as the approved images); the
+/// actions are flat mandarin (no gradients on buttons and actions), the design system's own, so
+/// deeper in light and softer in dark like the rest of the app.
 enum SignInCardColors {
   static let mandarin = Color(red: 1, green: 0.588, blue: 0.220)
   static let raspberry = Color(red: 1, green: 0.300, blue: 0.439)
   static let grape = Color(red: 0.56, green: 0.42, blue: 1)
-  /// The send button's and the main action's fill.
-  static let gradient = LinearGradient(colors: [mandarin, raspberry], startPoint: .leading, endPoint: .trailing)
+  /// The arrow's, the main actions' and the setup's controls' fill (the radios, checks, switches, step and badges).
+  static let accent = BrandColor.mandarin.color
+  /// What sits on `accent` (labels, the arrow, checks): the window's background (2026-10-30): paper in light, ink on
+  /// dark's softer mandarin.
+  static let onAccent = Color.staticBackground
 }
 
 /// The card's layout: the left column (logo at the top, `middle` between, the footer at the bottom) and `slot` on the
@@ -409,9 +414,9 @@ struct SignInStepTitle: View {
   }
 }
 
-/// The column's buttons, full width: Google's light glass, Apple's black (white in dark), the brand's gradient for a
-/// step's main action, and a quiet one for the rest. Setup's steps: `action`, the step's main action (40 pt, semibold,
-/// a light rim and the gradient's glow; never faded), and `quiet`, plain text under it ("Start fresh", "Not now").
+/// The column's buttons, full width: Google's light glass, Apple's black (white in dark), flat mandarin with an ink label
+/// for a step's main action, and a quiet one for the rest. Setup's steps: `action`, the step's main action (40 pt,
+/// semibold, a soft mandarin shadow; never faded), and `quiet`, plain text under it ("Start fresh", "Not now").
 struct SignInCardButtonStyle: ButtonStyle {
   enum Kind { case google, apple, primary, secondary, action, quiet }
   let kind: Kind
@@ -444,7 +449,7 @@ struct SignInCardButtonStyle: ButtonStyle {
         case .apple:
           shape.fill(dark ? Color.white : Color.black)
         case .primary:
-          shape.fill(SignInCardColors.gradient)
+          shape.fill(SignInCardColors.accent)
         default:
           shape.fill(Color.white.opacity(dark ? 0.1 : 0.75))
             .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
@@ -459,14 +464,13 @@ struct SignInCardButtonStyle: ButtonStyle {
     let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
     return configuration.label
       .font(.system(size: 14, weight: .semibold))
-      .foregroundStyle(.white)
+      .foregroundStyle(SignInCardColors.onAccent)
       .lineLimit(1)
       .frame(maxWidth: .infinity)
       .frame(height: 40)
       .background {
-        shape.fill(SignInCardColors.gradient)
-          .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 1) }
-          .shadow(color: SignInCardColors.raspberry.opacity(0.25), radius: 8, y: 3)
+        shape.fill(SignInCardColors.accent)
+          .shadow(color: SignInCardColors.accent.opacity(0.3), radius: 8, y: 3)
       }
       .contentShape(shape)
       .opacity(configuration.isPressed ? 0.85 : 1)
@@ -488,7 +492,7 @@ struct SignInCardButtonStyle: ButtonStyle {
     switch kind {
     case .google, .secondary, .quiet: return .primary
     case .apple: return dark ? .black : .white
-    case .primary, .action: return .white
+    case .primary, .action: return SignInCardColors.onAccent
     }
   }
 }
@@ -526,9 +530,9 @@ struct SignInFieldRow<Field: View>: View {
       Button(action: submit) {
         Image(systemName: "arrow.right")
           .font(.system(size: 14, weight: .semibold))
-          .foregroundStyle(.white)
+          .foregroundStyle(SignInCardColors.onAccent)
           .frame(width: 40, height: 38)
-          .background { shape.fill(SignInCardColors.gradient) }
+          .background { shape.fill(SignInCardColors.accent) }
           .contentShape(shape)
       }
       .buttonStyle(SignInPressStyle())

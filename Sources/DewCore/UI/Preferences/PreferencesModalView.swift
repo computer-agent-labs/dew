@@ -17,13 +17,16 @@ public struct PreferencesModalView: View {
   var profiles: (() -> AnyView)?
   /// The sheet's surface (the app's Liquid Glass panel); nil, the theme colour.
   var surface: AnyView?
+  /// General › Theme's pictures of each look (the setup's Look thumbnails), `width` wide; nil, flat swatches.
+  var lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
-              profiles: (() -> AnyView)? = nil, surface: AnyView? = nil) {
+              profiles: (() -> AnyView)? = nil, surface: AnyView? = nil, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil) {
     self.env = env
     self.surface = surface
+    self.lookThumbnail = lookThumbnail
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
@@ -101,7 +104,7 @@ public struct PreferencesModalView: View {
 
   @ViewBuilder private var content: some View {
     switch selected {
-    case .general: GeneralPreferencesView(env: env)
+    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail)
     // A build without AI has no AI tab: Advanced.
     case .dewAgent: AdvancedPreferencesView(env: env)
     case .pagesAndLinks: PagesAndLinksPreferencesView(env: env, sites: sites) { selected = $0 }

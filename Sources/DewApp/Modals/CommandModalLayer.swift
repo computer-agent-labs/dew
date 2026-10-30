@@ -179,7 +179,11 @@ struct CommandModalContent: View {
                            passwords: system.passwords.map { passwords in { AnyView(passwords.managerView()) } },
                            profiles: (env.context as? AppState).map { app in { AnyView(ProfilesPreferencesView(app: app, env: env)) } },
                            // The Lazy Search glass from macOS 26 (2026-10-29).
-                           surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: Metrics.appCornerRadius, rimInset: 1)) : nil)
+                           surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: Metrics.appCornerRadius, rimInset: 1)) : nil,
+                           // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
+                           lookThumbnail: { look, width in
+                             AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {

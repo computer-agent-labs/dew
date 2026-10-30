@@ -423,7 +423,7 @@ final class OnboardingSystem {
   }
 
   /// Magic's tint: the page's colour (the new page's wallpaper), else a violet.
-  var magicTint: Color { wallpaperAccent ?? Color(red: 0.36, green: 0.13, blue: 1.0) }
+  var magicTint: Color { wallpaperAccent ?? SetupLookThumbnail.defaultMagicTint }
 
   // MARK: Basics
 

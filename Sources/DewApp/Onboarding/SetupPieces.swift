@@ -6,13 +6,13 @@ import SwiftUI
 // title, content, then the actions at the bottom) and the app as glass on the right. The look is the sign-in card's
 // (`SignInCard.swift`): its glass, type, colours and button style.
 
-/// The setup's colours beyond the card's: the badges' gradient, the glass fills' ink and paper.
+/// The setup's colours beyond the card's: the accent and what sits on it, the glass fills' ink and paper.
 enum SetupColors {
-  static let mandarin = SignInCardColors.mandarin
-  static let raspberry = SignInCardColors.raspberry
   static let grape = SignInCardColors.grape
-  /// A badge's, a radio's and a check's fill.
-  static let badgeGradient = LinearGradient(colors: [mandarin, raspberry], startPoint: .topLeading, endPoint: .bottomTrailing)
+  /// A badge's, a radio's, a check's, a switch's and the current step's fill; the picked card's ring.
+  static let accent = SignInCardColors.accent
+  /// A badge's symbol, a radio's and a check's tick.
+  static let onAccent = SignInCardColors.onAccent
   /// The card's static backgrounds (`Palette`), for glass filled like the frame.
   static let paper = Color(red: 1, green: 252 / 255, blue: 250 / 255)
   static let ink = Color(red: 21 / 255, green: 23 / 255, blue: 30 / 255)
@@ -27,7 +27,7 @@ enum SetupMetrics {
   static let secondaryRoom: CGFloat = 34
 }
 
-/// Back, then the steps as dots (the current one a short bar, the gradient's), where the sign-in has its logo.
+/// Back, then the steps as dots (the current one a short mandarin bar), where the sign-in has its logo.
 struct SetupStepHeader: View {
   let step: Int
   let count: Int
@@ -56,7 +56,7 @@ struct SetupStepHeader: View {
       HStack(spacing: 5) {
         ForEach(1...max(1, count), id: \.self) { index in
           Capsule()
-            .fill(index == step ? AnyShapeStyle(SignInCardColors.gradient) : AnyShapeStyle(Color.primary.opacity(index < step ? 0.35 : 0.14)))
+            .fill(index == step ? SetupColors.accent : Color.primary.opacity(index < step ? 0.35 : 0.14))
             .frame(width: index == step ? 18 : 6, height: 6)
         }
       }
@@ -83,7 +83,7 @@ struct SetupTitle: View {
   }
 }
 
-/// The step's main action: the brand's gradient, full width, never faded; while something runs, its progress fills it
+/// The step's main action: flat mandarin, full width, never faded; while something runs, its progress fills it
 /// from the left.
 struct SetupPrimaryButton: View {
   let title: String
@@ -183,8 +183,8 @@ struct SetupSelectableCard: View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     if selected {
       PreviewEmbossed(fill: dark ? .white.opacity(0.13) : .white.opacity(0.85), cornerRadius: cornerRadius)
-        .overlay { if dark { shape.fill(SetupColors.mandarin.opacity(0.1)) } }
-        .overlay { shape.strokeBorder(SetupColors.mandarin, lineWidth: 1.5) }
+        .overlay { if dark { shape.fill(SetupColors.accent.opacity(0.1)) } }
+        .overlay { shape.strokeBorder(SetupColors.accent, lineWidth: 1.5) }
     } else {
       // White at 55 % with a hairline in light, so it holds on the glass; 8 % with a white one in dark.
       shape.fill(dark ? Color.white.opacity(0.08) : Color.white.opacity(0.55))
@@ -218,7 +218,7 @@ struct SetupChoiceRow<Leading: View, Trailing: View>: View {
   }
 }
 
-/// A single choice. On: the gradient's disc with a check; off: an empty ring.
+/// A single choice. On: a mandarin disc with an ink check; off: an empty ring.
 struct SetupRadio: View {
   let on: Bool
   var size: CGFloat = 18
@@ -227,8 +227,8 @@ struct SetupRadio: View {
     ZStack {
       Circle().strokeBorder(Color.primary.opacity(on ? 0 : 0.22), lineWidth: 1.5)
       if on {
-        Circle().fill(SetupColors.badgeGradient)
-        Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(.white)
+        Circle().fill(SetupColors.accent)
+        Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(SetupColors.onAccent)
       }
     }
     .frame(width: size, height: size)
@@ -244,8 +244,8 @@ struct SetupCheckbox: View {
     let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
     ZStack {
       if on {
-        shape.fill(SetupColors.badgeGradient)
-        Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy)).foregroundStyle(.white)
+        shape.fill(SetupColors.accent)
+        Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy)).foregroundStyle(SetupColors.onAccent)
       } else {
         // Strong enough to hold in a dimmed row.
         shape.strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.5)
@@ -255,13 +255,13 @@ struct SetupCheckbox: View {
   }
 }
 
-/// A switch: macOS's shape, on in the brand's gradient.
+/// A switch: macOS's shape, on in mandarin with the white knob (as Settings' switches).
 struct SetupSwitch: View {
   let on: Bool
 
   var body: some View {
     Capsule()
-      .fill(on ? AnyShapeStyle(SignInCardColors.gradient) : AnyShapeStyle(Color.primary.opacity(0.18)))
+      .fill(on ? SetupColors.accent : Color.primary.opacity(0.18))
       .frame(width: 30, height: 18)
       .overlay(alignment: on ? .trailing : .leading) {
         Circle().fill(.white).frame(width: 14, height: 14).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).padding(.horizontal, 2)
@@ -279,9 +279,9 @@ struct SetupRowBadge: View {
   var body: some View {
     Image(systemName: symbol)
       .font(.system(size: 9.5, weight: .semibold))
-      .foregroundStyle(done ? Color.green : Color.white)
+      .foregroundStyle(done ? Color.green : SetupColors.onAccent)
       .frame(width: 18, height: 18)
-      .background(Circle().fill(done ? AnyShapeStyle(Color.green.opacity(0.18)) : AnyShapeStyle(SetupColors.badgeGradient)))
+      .background(Circle().fill(done ? Color.green.opacity(0.18) : SetupColors.accent))
   }
 }
 
@@ -305,14 +305,14 @@ struct SetupPromptCallout: View {
 
   var body: some View {
     let dark = colorScheme == .dark
-    let tint = done ? Color.green : SetupColors.mandarin
+    let tint = done ? Color.green : SetupColors.accent
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
     HStack(alignment: .center, spacing: 7) {
       Image(systemName: icon)
         .font(.system(size: 12, weight: .bold))
-        .foregroundStyle(.white)
+        .foregroundStyle(done ? Color.white : SetupColors.onAccent)
         .frame(width: 22, height: 22)
-        .background(Circle().fill(done ? AnyShapeStyle(Color.green) : AnyShapeStyle(SetupColors.badgeGradient)))
+        .background(Circle().fill(done ? Color.green : SetupColors.accent))
       VStack(alignment: .leading, spacing: 1) {
         Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
         Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -322,7 +322,7 @@ struct SetupPromptCallout: View {
               Button(action.title, action: action.run)
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(SetupColors.mandarin)
+                .foregroundStyle(SetupColors.accent)
                 .e2eFrame("setup.callout.\(action.id)")
             }
           }

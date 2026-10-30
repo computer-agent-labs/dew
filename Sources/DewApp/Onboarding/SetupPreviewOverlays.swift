@@ -118,14 +118,20 @@ struct DefaultBrowserAlert: View {
   }
 }
 
-/// The app, small and real, in one look (Look's tiles): the preview at about a quarter of its size, its sidebar (what the
-/// look changes) with its applets and title, the page's top and its search bar; no rows, so nothing is cut in half.
+/// The app, small and real, in one look (Look's tiles, and Settings › General › Theme's): the preview at about a quarter
+/// of its size, its sidebar (what the look changes) with its applets and title, the page's top and its search bar; no
+/// rows, so nothing is cut in half.
 struct SetupLookThumbnail: View {
   let look: ColorSchemeSetting
   let spec: SetupPreviewSpec
   /// Magic's tint (the page's colour).
   let magicTint: Color
+  /// The picture's width (the setup's tiles: 130 pt); the height and the app's scale follow.
+  var width: CGFloat = 130
   @Environment(\.colorScheme) private var colorScheme
+
+  /// Magic's tint when there's no page colour to take (the setup before the wallpaper is read, Settings): a violet.
+  static let defaultMagicTint = Color(red: 0.36, green: 0.13, blue: 1.0)
 
   var body: some View {
     switch look {
@@ -146,8 +152,8 @@ struct SetupLookThumbnail: View {
   }
 
   private func window(dark: Bool, tint: Color?) -> some View {
-    let scale: CGFloat = 0.29
-    let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    let scale: CGFloat = 0.29 * width / 130
+    let shape = RoundedRectangle(cornerRadius: 6 * width / 130, style: .continuous)
     var spec = spec
     spec.frameTint = tint
     spec.highlights = []
@@ -158,7 +164,7 @@ struct SetupLookThumbnail: View {
     return PreviewWindow(spec: spec)
       .environment(\.colorScheme, dark ? .dark : .light)
       .scaleEffect(scale, anchor: .topLeading)
-      .frame(width: 130, height: 69, alignment: .topLeading)
+      .frame(width: width, height: width * 69 / 130, alignment: .topLeading)
       .clipped()
       .background {
         ZStack {
