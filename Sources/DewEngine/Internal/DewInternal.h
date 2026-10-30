@@ -37,6 +37,7 @@
 #define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]
 #define DEW_MSG_EDITED "dew.edited"         // [] the user changed a field of the frame (trusted input event)
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
+#define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation] once that document reached DOMContentLoaded
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -47,12 +48,23 @@ DewTopEdge* DewMeasureTopEdge(const uint8_t* rgba, size_t width, size_t height, 
 namespace dew {
 
 void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// Tests: dew-engine.log rotates past `bytes` (0: back to the default 10 MB).
+void SetLogLimitForTesting(off_t bytes);
 std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
 double NowMs();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
+// Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
+// `discard` needs WebContentsDiscard, which the engine enables when it finds them). UI thread only.
+struct PageDiscardExports {
+  bool (*supported)() = nullptr;           // WebContentsDiscard is on
+  int (*discard)(int browserID) = nullptr;  // 1 discarded, 0 refused, -1 unknown browser
+  int (*wasDiscarded)(int browserID) = nullptr;
+  bool (*loadIfNecessary)(int browserID) = nullptr;
+};
+const PageDiscardExports& PageDiscard();
 // A browser whose request context is off the record (a private page's, or one Chrome created in it): the engine log
 // leaves out its URLs, origins, console text and downloads' files (DewClient.mm).
 bool IsOffTheRecord(DewBrowser* _Nullable b, CefRefPtr<CefBrowser> browser);
@@ -283,7 +295,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward;
 - (void)onLoadStartMainFrame:(nullable NSURL*)documentURL;
 - (void)onLoadEndMainFrame:(int)httpStatus;
+- (void)onMainFrameLoadEnded:(CefRefPtr<CefFrame>)frame;
+- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect;
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
+- (void)onMainFrameNavigationAborted:(NSURL* _Nullable)url;
+- (void)onMainFrameNavigationCancelled;
 - (void)onRenderProcessTerminated:(int)status;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
 - (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
@@ -304,6 +320,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onTakeFocus:(BOOL)next;
 - (BOOL)onChromeCommand:(int)commandId;
 - (BOOL)onJSDialog:(DewJSDialogRequest*)request;
+- (void)cancelPendingJSDialog;
 - (void)onPermissionRequest:(DewPermissionRequest*)request;
 - (void)onDismissPermissionPrompt:(uint64_t)promptId;
 - (void)onDevToolsResult:(int)messageId success:(BOOL)success json:(const std::string&)json;
@@ -402,6 +419,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
                defaultPrompt:(NSString*)defaultPrompt
                     callback:(CefRefPtr<CefJSDialogCallback>)callback;
 - (void)cancelFromEngine;
+- (void)dismissFromEngine;
 @end
 
 typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, DewDownloadRefreshChanged, DewDownloadRefreshGone };

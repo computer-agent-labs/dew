@@ -137,6 +137,13 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     sendResponse({tabId: sender.tab && sender.tab.id, windowId: sender.tab && sender.tab.windowId});
     return false;
   }
+  if (msg.type === 'discard-tab') {
+    // chrome.tabs.discard on the asking page's own tab: Dew alone frees pages (patch 0009), so Chrome refuses.
+    const tabId = sender.tab && sender.tab.id;
+    chrome.tabs.discard(tabId).then(function (t) { sendResponse({tabId: tabId, discarded: !!(t && t.discarded)}); },
+                                    function (e) { sendResponse({tabId: tabId, error: e.message}); });
+    return true;
+  }
   if (msg.type === 'open-tab' && typeof msg.url === 'string') {
     // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs).
     chrome.tabs.create({url: msg.url}).then(function (t) { sendResponse({tabId: t.id}); }, function (e) { sendResponse({error: e.message}); });

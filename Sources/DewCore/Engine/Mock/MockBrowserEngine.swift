@@ -21,6 +21,9 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var contentSettings: [String: ContentSettingValue] = [:]
   private var downloads: [MockDownloadItem] = []
 
+  /// Pages are freed in place, keeping their history (an engine with patch 0009); off by default, like a stock engine.
+  public var canDiscardPages = false
+
   public init(loadDuration: Duration = .milliseconds(350)) {
     self.loadDuration = loadDuration
   }
@@ -197,11 +200,27 @@ public final class MockBrowserHandle: BrowserHandle {
     loadedURLs.append(url)
     history = Array(history.prefix(index + 1)) + [(url, MockPage.title(for: url))]
     index = history.count - 1
+    if !request.isRedirect || state.navigationPendingSince == nil {
+      state.navigationPendingSince = Date()
+      notify(.content)
+    }
+    if url.host() == "pending.test" {
+      // The server never answers: loading, nothing committed.
+      loadTask?.cancel()
+      state.isLoading = true
+      state.progress = 0.1
+      notify(.loading)
+      return
+    }
     startLoad(url)
   }
 
   private func startLoad(_ url: URL) {
     loadTask?.cancel()
+    if state.isDiscarded {
+      state.isDiscarded = false
+      notify(.discard)
+    }
     // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it, and the previous page's are
     // cleared before the new document is announced.
     state.documentURL = url
@@ -220,9 +239,24 @@ public final class MockBrowserHandle: BrowserHandle {
     state.isLoading = true
     state.progress = 0.1
     state.lastError = nil
+    // As the CEF engine: a load in a crashed page's browser says it's no longer crashed.
+    let wasCrashed = state.isCrashed
     state.isCrashed = false
     state.url = url
-    notify([.loading, .url])
+    // Committed: nothing pending; the new document's main content comes in as it loads.
+    state.navigationPendingSince = nil
+    state.mainContentLoadedAt = nil
+    notify(wasCrashed ? [.loading, .url, .crash, .content] : [.loading, .url, .content])
+    if url.host() == "stalled.test" {
+      // Its HTML is in, and one of its resources never finishes: loading for ever.
+      state.title = MockPage.title(for: url)
+      state.mainContentLoadedAt = Date()
+      notify([.title, .content])
+      return
+    }
+    if url.host() == "nocontent.test" {
+      return  // committed, and its HTML never finishes arriving: loading for ever, no main content
+    }
     let duration = url.host() == "slow.test" ? Duration.seconds(2) : (engine?.loadDuration ?? .zero)
     if duration == .zero {
       finishLoad(url)
@@ -233,7 +267,12 @@ public final class MockBrowserHandle: BrowserHandle {
         do { try await Task.sleep(for: duration / 4) } catch { return }
         guard let self else { return }
         self.state.progress = p
-        self.notify(.loading)
+        if p >= 0.55, self.state.mainContentLoadedAt == nil, MockPage.errorCode(for: url) == nil {
+          self.state.mainContentLoadedAt = Date()
+          self.notify([.loading, .content])
+        } else {
+          self.notify(.loading)
+        }
       }
       do { try await Task.sleep(for: duration / 4) } catch { return }
       self?.finishLoad(url)
@@ -251,7 +290,8 @@ public final class MockBrowserHandle: BrowserHandle {
     if let code = MockPage.errorCode(for: url) {
       state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
       state.title = ""
-      notify([.url, .title, .navigation, .loading])
+      state.mainContentLoadedAt = nil
+      notify([.url, .title, .navigation, .loading, .content])
       (view as? MockPageView)?.render(title: "", url: url, error: code)
       return
     }
@@ -269,8 +309,9 @@ public final class MockBrowserHandle: BrowserHandle {
     }
     state.isAudible = url.path.contains("audio")
     state.hasVideo = url.path.contains("video")
+    state.mainContentLoadedAt = state.mainContentLoadedAt ?? Date()
     (view as? MockPageView)?.render(title: entry.title, url: url, error: nil)
-    notify([.url, .title, .navigation, .loading, .favicon, .colors, .audio, .media])
+    notify([.url, .title, .navigation, .loading, .favicon, .colors, .audio, .media, .content])
     delegate?.browser(self, didUpdateFavicon: MockPage.favicon(for: url))
   }
 
@@ -298,7 +339,8 @@ public final class MockBrowserHandle: BrowserHandle {
     if state.isLoading {
       state.isLoading = false
       state.progress = 1
-      notify(.loading)
+      state.navigationPendingSince = nil
+      notify([.loading, .content])
     }
   }
 
@@ -307,6 +349,38 @@ public final class MockBrowserHandle: BrowserHandle {
   public func setVisible(_ visible: Bool) {
     isVisible = visible
     view.isHidden = !visible
+    // Like content's NavigationController::SetActive: a discarded page reloads its current entry once shown.
+    if visible { reloadIfDiscarded() }
+  }
+
+  // MARK: Discard (patch 0009)
+
+  /// Times the page was discarded; a discard the page refuses (shown, `refusesDiscard`) doesn't count.
+  public private(set) var discardCount = 0
+  /// The next discard is refused, as content refuses one while a navigation is about to commit.
+  public var refusesDiscard = false
+  public func discard() -> Bool {
+    guard engine?.canDiscardPages == true, !isClosed else { return false }
+    if state.isDiscarded { return true }
+    guard !isVisible, !refusesDiscard, !state.isCrashed else { return false }
+    loadTask?.cancel()
+    discardCount += 1
+    state.isDiscarded = true
+    state.isLoading = false
+    state.isAudible = false
+    state.hasVideo = false
+    state.isInPictureInPicture = false
+    state.isEditableFocused = false
+    state.mainContentLoadedAt = nil
+    state.navigationPendingSince = nil
+    notify([.discard, .loading, .audio, .media, .focus, .content])
+    return true
+  }
+  public func reloadIfDiscarded() {
+    guard state.isDiscarded, let url = history[safe: index]?.url else { return }
+    state.isDiscarded = false
+    notify(.discard)
+    startLoad(url)
   }
   public func activate() {
     isActive = true
@@ -353,6 +427,16 @@ public final class MockBrowserHandle: BrowserHandle {
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
+    if scriptBusyMainThread > 0 {
+      let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
+      while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile
+    }
+    if scriptDelay > .zero { try? await Task.sleep(for: scriptDelay) }
+    if scriptAnswerBusyMainThread > 0 {
+      let busyUntil = Date().addingTimeInterval(scriptAnswerBusyMainThread)
+      while Date() < busyUntil {}
+    }
+    if let scriptResult, let result = scriptResult(script) { return result }
     if script.contains("document.title") { return "\"\(state.title)\"" }
     if script.contains("location.href") { return "\"\(state.url?.absoluteString ?? "")\"" }
     return nil
@@ -405,6 +489,14 @@ public final class MockBrowserHandle: BrowserHandle {
   public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }
   /// False: a finished load reports only the page's background, and the top is sampled later (`simulateColors`).
   public var samplesTopOnLoad = true
+  /// What a script evaluates to (JSON), when not nil (else the built-in answers).
+  public var scriptResult: (@MainActor (String) -> String?)?
+  /// How long a script takes to answer (a busy renderer, a script held behind a navigation).
+  public var scriptDelay: Duration = .zero
+  /// How long a script keeps the main thread busy as it starts (a busy app).
+  public var scriptBusyMainThread: TimeInterval = 0
+  /// How long a script keeps the main thread busy as it answers (after `scriptDelay`).
+  public var scriptAnswerBusyMainThread: TimeInterval = 0
   /// A colour report: the renderer's theme colour / background, or an analysed top capture (`sampled`).
   /// `page`: the URL the sample was taken on (default: the document's; a same-document navigation can change it).
   /// `deliver: false` holds the notification back (the engine coalesces notifications until its run loop turn ends).
@@ -478,7 +570,7 @@ public final class MockBrowserHandle: BrowserHandle {
 
   /// The renderer processes the page reports (`rendererProcessIDs`).
   public var simulatedRendererPIDs: [Int32] = []
-  public func rendererProcessIDs() async -> [Int32] { simulatedRendererPIDs }
+  public func rendererProcessIDs() async -> [Int32] { state.isDiscarded ? [] : simulatedRendererPIDs }
 
   /// The page uses the camera, the microphone or shares the screen (or stops).
   public func simulateCapture(camera: Bool = false, microphone: Bool = false, screen: Bool = false) {
@@ -506,7 +598,12 @@ public final class MockBrowserHandle: BrowserHandle {
     notify(.focus)
   }
 
+  /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
+  public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
+
   public func simulateCrash() {
+    // Like DewBrowser: a page freed in place has no document to lose, its renderer going isn't reported.
+    guard !state.isDiscarded else { return }
     state.isCrashed = true
     notify(.crash)
     delegate?.browser(self, renderProcessTerminated: "crashed")
@@ -702,6 +799,7 @@ public final class MockJSDialogRequest: JSDialogRequest {
   public let message: String
   public let defaultPrompt: String
   public private(set) var response: (accept: Bool, text: String?)?
+  public var onEngineCancel: (@MainActor () -> Void)?
   init(kind: JSDialogKind, origin: URL?, message: String, defaultPrompt: String) {
     self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt
   }

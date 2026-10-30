@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <libproc.h>
+#include <os/lock.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 
@@ -29,29 +30,60 @@ class DownloadCancelBarrier final : public CefTask {
 
 static bool g_verbose = getenv("DEW_ENGINE_VERBOSE") != nullptr;
 
+// dew-engine.log: past this size it becomes dew-engine.previous.log (replacing the one before) and a new one starts,
+// so it never takes more than about twice this. Each line is written before Log returns (one write(2), about 2 µs): the
+// lines right before a crash are on disk even when the process dies.
+static off_t g_logLimit = 10 << 20;
+static os_unfair_lock g_logLock = OS_UNFAIR_LOCK_INIT;
+static FILE* g_logFile = nullptr;
+static off_t g_logSize = 0;
+static std::string g_logPath;
+
+static void OpenLog() {
+  struct stat st;
+  if (stat(g_logPath.c_str(), &st) == 0 && st.st_size >= g_logLimit) {
+    rename(g_logPath.c_str(), (g_logPath.substr(0, g_logPath.size() - 4) + ".previous.log").c_str());
+  }
+  g_logFile = fopen(g_logPath.c_str(), "a");
+  g_logSize = g_logFile && fstat(fileno(g_logFile), &st) == 0 ? st.st_size : 0;
+}
+
 void Log(const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   char buf[4096];
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
-  static NSString* path = nil;
-  static FILE* file = nullptr;
-  if (!file) {
-    DewEngineCore* engine = [DewEngineCore current];
-    if (engine) {
-      path = [engine.userDataDirectory.path stringByAppendingPathComponent:@"dew-engine.log"];
-      file = fopen(path.fileSystemRepresentation, "a");
+  double t = CFAbsoluteTimeGetCurrent();
+  os_unfair_lock_lock(&g_logLock);
+  if (!g_logFile && g_logPath.empty()) {
+    if (DewEngineCore* engine = [DewEngineCore current]) {
+      g_logPath = ToStd([engine.userDataDirectory.path stringByAppendingPathComponent:@"dew-engine.log"]);
     }
   }
-  double t = CFAbsoluteTimeGetCurrent();
-  if (file) {
-    fprintf(file, "[%.3f] %s\n", t, buf);
-    fflush(file);
+  if (!g_logFile && !g_logPath.empty()) {
+    OpenLog();
   }
+  if (g_logFile) {
+    int n = fprintf(g_logFile, "[%.3f] %s\n", t, buf);
+    fflush(g_logFile);
+    g_logSize += n > 0 ? n : 0;
+    if (g_logSize >= g_logLimit) {
+      fclose(g_logFile);
+      g_logFile = nullptr;
+      OpenLog();
+    }
+  }
+  os_unfair_lock_unlock(&g_logLock);
   if (g_verbose) {
     fprintf(stderr, "[dew-engine %.3f] %s\n", t, buf);
   }
+}
+
+void SetLogLimitForTesting(off_t bytes) {
+  os_unfair_lock_lock(&g_logLock);
+  g_logLimit = bytes > 0 ? bytes : (10 << 20);
+  os_unfair_lock_unlock(&g_logLock);
 }
 
 std::string ToStd(NSString* s) {
@@ -322,6 +354,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
         command_line->AppendSwitch(ToStd(key));
       }
     }
+    // Chromium patch 0009: a hidden page is freed in place, keeping its history and page state (content's
+    // WebContentsDiscard, on by default only on Android). DEW_ENGINE_NO_PAGE_DISCARD=1 leaves it off: pages are then
+    // freed by closing their browser, as on an engine without the patch. Either way only Dew discards a page:
+    // Chrome's own discards (an extension's chrome.tabs.discard, urgent discarding) would free one it shows or reads.
+    if (PageDiscard().discard) {
+      command_line->AppendSwitch("embedder-page-discards");
+      if (!getenv("DEW_ENGINE_NO_PAGE_DISCARD")) {
+        enabled += std::string(enabled.empty() ? "" : ",") + "WebContentsDiscard";
+      }
+    }
     command_line->AppendSwitchWithValue("disable-features", disabled);
     command_line->AppendSwitchWithValue("disable-blink-features", blinkDisabled);
     if (!enabled.empty()) {
@@ -550,6 +592,14 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::g_pipCornersContinuous = continuous;
 }
 
++ (void)setLogSizeLimitForTesting:(NSInteger)bytes {
+  dew::SetLogLimitForTesting((off_t)bytes);
+}
+
++ (void)logLineForTesting:(NSString*)line {
+  dew::Log("%s", line.UTF8String ?: "");
+}
+
 + (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
   NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
   if (g_engine) {
@@ -569,9 +619,14 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   if (getenv("DEW_ENGINE_TOOLBAR")) {
     settings.chromeToolbar = YES;
   }
+#if DEBUG
   if (getenv("DEW_ENGINE_NO_SANDBOX")) {
     settings.sandboxed = NO;
   }
+#else
+  // Release builds always run pages in Chromium's sandbox (EngineWiring drops the switches that turn it off).
+  settings.sandboxed = YES;
+#endif
   DewEngineCore* engine = [[DewEngineCore alloc] initWithSettings:settings];
   g_engine = engine;
 
@@ -640,11 +695,19 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::InstallOneTimeCodeAnchorFix();
   dew::RemoveDeletedProfileFolders(root);
   dew::DropChromiumSessions(root);
+  // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last
+  // run's is kept as chromium.previous.log, so the log of a run that crashed is still there after the relaunch. (A second
+  // copy on the profile never gets here: main.swift, ProfileLock.)
+  rename([root stringByAppendingPathComponent:@"chromium.log"].fileSystemRepresentation,
+         [root stringByAppendingPathComponent:@"chromium.previous.log"].fileSystemRepresentation);
   NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String
                                                                       : "none (stock CEF: a second Chrome-created tab can crash)");
   if (!dew::DownloadDangerSupported()) {
     dew::Log("download warnings: no patch 0007 exports; Chrome's download bubble shows them unless patch 0008 hides it");
+  }
+  if (!dew::PageDiscard().discard) {
+    dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");
   }
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
@@ -691,6 +754,11 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
 - (BOOL)isShutDown {
   return _shutDown;
+}
+
+- (BOOL)canDiscardPages {
+  const dew::PageDiscardExports& e = dew::PageDiscard();
+  return !_shutDown && e.supported && e.supported();
 }
 
 - (NSInteger)nextHandleIdentifier {
@@ -1997,6 +2065,7 @@ static NSInteger DewFileDescriptorLimit() {
   return @{
     @"browsers" : @(_browsers.count),
     @"chromiumPatches" : dew::ChromiumPatches(),
+    @"canDiscardPages" : @(self.canDiscardPages),
     @"ghostWindows" : @(ghosts),
     @"appWindows" : @(NSApp.windows.count),
     @"pumpWorkCount" : @(dew::PumpWorkCount()),

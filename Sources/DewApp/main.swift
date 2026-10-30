@@ -42,11 +42,26 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
-  if launchOptions.resetState, launchOptions.userDataDirectory != nil {
-    try? FileManager.default.removeItem(at: launchOptions.resolvedUserDataDirectory)
+  let profile = launchOptions.resolvedUserDataDirectory
+  try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+  // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open
+  // -n`, another copy of the app) starts nothing: no engine, no clean-up, no logs, no run record. It shows the copy that
+  // owns the profile and quits (links and files reach a running Dew through Apple Events, never a second process). A
+  // lock that can't be taken at all isn't another copy: the app runs as it did before the lock, without it.
+  switch ProfileLock.holdForLifetime(in: profile) {
+  case .owned: break
+  case .heldElsewhere(let pid): SecondCopy.showOwnerAndQuit(ownerPID: pid)
+  case .unavailable(let code): NSLog("Dew: the profile lock couldn't be taken (errno %d: %s); running without it", code, strerror(code))
   }
-  try? FileManager.default.createDirectory(at: launchOptions.resolvedUserDataDirectory, withIntermediateDirectories: true)
-
+  if launchOptions.resetState, launchOptions.userDataDirectory != nil {
+    // Everything but the lock this copy holds.
+    for item in (try? FileManager.default.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil)) ?? []
+    where item.lastPathComponent != ProfileLock.fileName {
+      try? FileManager.default.removeItem(at: item)
+    }
+  }
+  // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
+  if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
   let engine = EngineWiring.makeEngine(launchOptions)
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)

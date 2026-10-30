@@ -178,6 +178,154 @@ final class EngineSuites: E2ESuiteProvider {
         }
       }
 
+      // A failed load commits Chromium's error page with `OnLoadError` alone (no `OnLoadStart`); the error stays until a
+      // document commits. Chromium retries an error page on its own (auto-reload at +1 s, +5 s, 30 s… while visible).
+      s.test("errors: a page that failed while its server was down loads on Chromium's own retry; its error clears", requires: web) { ctx in
+        let f = ctx.fixtures!
+        let origin = try ctx.unwrap(f.comebackOrigin, "comeback origin")
+        await f.setComeback(up: false)
+        ctx.onCleanup { await f.setComeback(up: false) }
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        // Its picture never arrives (the server holds it): once the page commits it never finishes loading, so an error
+        // that goes before then went at the commit.
+        let url = origin.appending(path: "engine/main-content.html")
+        ctx.onCleanup { br.handle.stopLoading() }
+        let starts = br.probe.mainDocumentStarts
+        br.handle.load(url)
+        try await ctx.waitUntil("server down → ERR_CONNECTION_REFUSED", timeout: 15) { br.state.lastError?.code == -102 && !br.state.isLoading }
+        ctx.expectEqual(br.probe.mainDocumentStarts, starts, "the error page's commit isn't a document (no OnLoadStart)")
+        ctx.expect(br.state.mainContentLoadedAt == nil, "an error page is no main content")
+        let up = await f.setComeback(up: true)
+        ctx.expect(up, "the server is back")
+        let start = Date()
+        try await ctx.waitUntil("Chromium's retry committed the page and the error cleared", timeout: 20) { br.state.lastError == nil }
+        ctx.metric("errors.comeback.clear_after_server_back", Date().timeIntervalSince(start) * 1000)
+        ctx.expect(br.state.isLoading, "cleared while the retry is still loading (at its commit, not its load end)")
+        ctx.expectEqual(br.state.documentURL?.absoluteString, url.absoluteString, "the failed address itself committed")
+        ctx.expect(br.probe.mainDocumentStarts > starts, "the retry committed a document")
+        try await ctx.waitUntil("its main content is in", timeout: 10) { br.state.mainContentLoadedAt != nil && br.state.title == "Main content" }
+        await ctx.sleep(1)
+        ctx.expect(br.state.isLoading && br.state.lastError == nil, "still loading (its picture never comes), and no error")
+      }
+
+      s.test("errors: a real failure keeps its error while Chromium retries; another page clears it", requires: web) { ctx in
+        let f = ctx.fixtures!
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        let cases: [(String, URL, Int, TimeInterval)] = [
+          ("connection refused", try ctx.unwrap(f.refusedOrigin, "refused origin").appending(path: "nav/b.html"), -102, 7),
+          ("DNS failure", f.invalidHostURL ?? URL(string: "http://dew-e2e-does-not-exist.invalid/")!, -105, 7),
+        ]
+        for (name, url, code, watch) in cases {
+          try await ctx.step(name) {
+            br.handle.load(url)
+            try await ctx.waitUntil("\(name) → \(code)", timeout: 15) { br.state.lastError?.code == code && !br.state.isLoading }
+            let starts = br.probe.mainDocumentStarts
+            let events = br.probe.stateEvents.count
+            // Chromium retries at +1 s and +5 s (the page is visible); each retry fails again.
+            var kept = true
+            let until = Date().addingTimeInterval(watch)
+            while Date() < until {
+              if br.state.lastError?.code != code { kept = false }
+              await ctx.sleep(0.05)
+            }
+            let retries = zip(br.probe.stateEvents.dropFirst(events), br.probe.stateEvents.dropFirst(events + 1)).filter { !$0.0.state.isLoading && $0.1.state.isLoading }.count
+            ctx.log("\(name): \(retries) retries seen while watching \(Int(watch)) s")
+            ctx.expect(kept, "the error stayed through Chromium's retries")
+            ctx.expectEqual(br.probe.mainDocumentStarts, starts, "nothing committed")
+            ctx.expect(br.state.mainContentLoadedAt == nil, "no main content")
+          }
+        }
+        try await ctx.step("another page clears it") {
+          let other = f.url("/nav/c.html")
+          br.handle.load(other)
+          try await ctx.waitForLoad(br, url: other)
+          ctx.expect(br.state.lastError == nil, "error cleared", "\(String(describing: br.state.lastError))")
+          ctx.expect(br.state.mainContentLoadedAt != nil, "its main content is in")
+        }
+      }
+
+      s.test("load: main content in at DOMContentLoaded (a fake one doesn't count), reset by each commit; pending navigations", requires: web) { ctx in
+        let f = ctx.fixtures!
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        ctx.expect(br.state.mainContentLoadedAt != nil, "a loaded page's main content is in")
+        ctx.expect(br.state.navigationPendingSince == nil, "nothing pending")
+        try await ctx.step("a page whose picture never arrives: main content in, still loading") {
+          let url = f.url("/engine/main-content.html")
+          br.handle.load(url)
+          try await ctx.waitUntil("main content in", timeout: 10) { br.state.documentURL?.path == url.path && br.state.mainContentLoadedAt != nil }
+          await ctx.sleep(1)
+          ctx.expect(br.state.isLoading, "still loading (isLoading unchanged by the signal)")
+          ctx.expect(br.state.navigationPendingSince == nil, "committed")
+        }
+        try await ctx.step("a streamed page: in once its HTML is, not at its commit") {
+          let url = f.url("/slow-body", ["ms": "2000", "chunks": "4"])
+          br.handle.load(url)
+          try await ctx.waitUntil("committed", timeout: 10) { br.state.documentURL?.path == "/slow-body" }
+          let committed = Date()
+          ctx.expect(br.state.mainContentLoadedAt == nil, "reset at the commit: the previous page's doesn't count")
+          await ctx.sleep(0.6)
+          ctx.expect(br.state.mainContentLoadedAt == nil, "not before DOMContentLoaded")
+          try await ctx.waitUntil("main content in", timeout: 10) { br.state.mainContentLoadedAt != nil }
+          ctx.metric("load.slow_body.main_content_after_commit", Date().timeIntervalSince(committed) * 1000)
+        }
+        try await ctx.step("a page firing its own DOMContentLoaded early: only the browser's counts") {
+          // Its parser waits on a script the server holds until the gate opens: the real DOMContentLoaded can't come before.
+          await f.setGate("early-dcl", closed: true)
+          ctx.onCleanup { await f.setGate("early-dcl", closed: false) }
+          let url = f.url("/engine/early-dcl.html")
+          br.handle.load(url)
+          try await ctx.waitUntil("committed", timeout: 10) { br.state.documentURL?.path == url.path }
+          try await ctx.waitUntil("the page fired its own DOMContentLoaded", timeout: 10) {
+            (try? await ctx.js(br.handle, "window.__early !== undefined"))?.bool == true
+          }
+          await ctx.sleep(0.3)
+          ctx.expect(br.state.mainContentLoadedAt == nil, "the page's own events didn't count (its parser is still held)")
+          let opened = Date()
+          await f.setGate("early-dcl", closed: false)
+          try await ctx.waitUntil("main content in", timeout: 10) { br.state.mainContentLoadedAt != nil }
+          ctx.expect((br.state.mainContentLoadedAt ?? .distantPast) >= opened, "it came once the parser was let go")
+        }
+        try await ctx.step("the same address reloaded: a new document, signal again") {
+          let before = try ctx.unwrap(br.state.mainContentLoadedAt, "main content time")
+          let starts = br.probe.mainDocumentStarts
+          br.handle.reload(ignoringCache: false)
+          try await ctx.waitUntil("reloaded", timeout: 10) { br.probe.mainDocumentStarts > starts && !br.state.isLoading }
+          let after = try ctx.unwrap(br.state.mainContentLoadedAt, "main content time after the reload")
+          ctx.expect(after > before, "a later document's time")
+        }
+        try await ctx.step("a slow server behind a redirect: pending until the commit, since its start") {
+          let url = f.url("/redirect", ["to": "/slow?ms=1500"])
+          br.handle.load(url)
+          try await ctx.waitUntil("pending", timeout: 5) { br.state.navigationPendingSince != nil }
+          let since = br.state.navigationPendingSince
+          var same = true
+          try await ctx.waitUntil("committed", timeout: 10) {
+            if let s = br.state.navigationPendingSince, s != since { same = false }
+            return br.state.documentURL?.path == "/slow"
+          }
+          ctx.expect(same, "the redirect kept the time")
+          ctx.expect(br.state.navigationPendingSince == nil, "not pending once committed")
+        }
+        try await ctx.step("a new browser's first page from a slow server: the about:blank it starts with doesn't end the wait") {
+          let fresh = try await ctx.openBrowser(f.url("/slow", ["ms": "1500"]), waitForLoad: false)
+          try await ctx.waitUntil("pending", timeout: 5) { fresh.state.navigationPendingSince != nil }
+          await ctx.sleep(0.8)
+          ctx.expect(fresh.state.navigationPendingSince != nil && fresh.state.documentURL?.path != "/slow",
+                     "still pending while the server hasn't answered", "document \(fresh.state.documentURL?.absoluteString ?? "nil")")
+          try await ctx.waitUntil("committed", timeout: 10) { fresh.state.documentURL?.path == "/slow" }
+          ctx.expect(fresh.state.navigationPendingSince == nil, "not pending once committed")
+          try await ctx.waitUntil("main content in", timeout: 10) { fresh.state.mainContentLoadedAt != nil }
+        }
+        try await ctx.step("a server that never answers, stopped: not pending any more") {
+          br.handle.load(f.url("/hang"))
+          try await ctx.waitUntil("pending", timeout: 5) { br.state.navigationPendingSince != nil }
+          await ctx.sleep(0.5)
+          ctx.expect(br.state.navigationPendingSince != nil, "still pending")
+          br.handle.stopLoading()
+          try await ctx.waitUntil("not pending", timeout: 5) { br.state.navigationPendingSince == nil }
+        }
+      }
+
       s.test("auth: HTTP Basic credentials via requestsHTTPAuth", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
         br.probe.httpAuthCredentials = ("dew", "os")
@@ -586,6 +734,79 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("closed after accepting", timeout: 8) { br.probe.closed == 1 }
       }
 
+      s.test("dialogs: a dialog still up when its page goes to another site, or closes, is answered cancel and taken down", requires: web) { ctx in
+        final class Count { var n = 0 }
+        let cancels = Count()
+        let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+        br.probe.holdsDialogs = true
+        _ = try await ctx.js(br.handle, "(setTimeout(function () { document.getElementById('confirm').click(); }, 0), true)")
+        try await ctx.waitUntil("confirm() is up", timeout: 5) { br.probe.heldDialogs.count == 1 }
+        let first = br.probe.heldDialogs[0]
+        first.onEngineCancel = { cancels.n += 1 }
+        // Another site: the page commits in another process, and CEF resets the dialog state (OnResetDialogState).
+        var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/nav/b.html"), resolvingAgainstBaseURL: false), "fixture URL")
+        other.host = "localhost"
+        let otherURL = try ctx.unwrap(other.url, "the other site")
+        br.handle.load(otherURL)
+        try await ctx.waitUntil("taken down when the page went to another site", timeout: 10) { cancels.n == 1 }
+        try await ctx.waitForLoad(br, url: otherURL)
+        ctx.expectEqual(br.state.title, "Nav B", "the other site loaded")
+        first.respond(accept: true, text: nil)
+        ctx.expectEqual(cancels.n, 1, "an answer after that changes nothing")
+
+        let closing = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+        closing.probe.holdsDialogs = true
+        _ = try await ctx.js(closing.handle, "(setTimeout(function () { document.getElementById('alert').click(); }, 0), true)")
+        try await ctx.waitUntil("alert() is up", timeout: 5) { closing.probe.heldDialogs.count == 1 }
+        closing.probe.heldDialogs[0].onEngineCancel = { cancels.n += 1 }
+        closing.handle.close(force: true)
+        try await ctx.waitUntil("closed", timeout: 8) { closing.probe.closed == 1 }
+        try await ctx.waitUntil("taken down when the page closed", timeout: 5) { cancels.n == 2 }
+      }
+
+      // MARK: Sandbox
+      s.test("sandbox: pages run in Chromium's sandbox; a published build ignores --no-sandbox", requires: web) { ctx in
+        _ = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        let renderers = E2EProcess.children(of: getpid()).map(ProcessCensus.arguments(of:)).filter { $0.contains("--type=renderer") }
+        ctx.expect(!renderers.isEmpty, "renderer processes found")
+        let unsandboxed = renderers.filter { args in args.contains("--no-sandbox") || !args.contains { $0.hasPrefix("--seatbelt-client=") } }
+        let asked = ctx.runner.options.passthroughSwitches["no-sandbox"] != nil
+        ctx.log("launched with --no-sandbox: \(asked); renderers: \(renderers.count), unsandboxed: \(unsandboxed.count)")
+        #if DEBUG
+        ctx.expectEqual(unsandboxed.count, asked ? renderers.count : 0, "a development build turns the sandbox off only when asked")
+        #else
+        ctx.expectEqual(unsandboxed.count, 0, "every renderer is sandboxed")
+        #endif
+      }
+
+      // MARK: Engine log
+      s.test("engine log: dew-engine.log rotates past its size limit, keeping one previous file; a page's console only in development builds",
+             requires: web) { ctx in
+        let dir = ctx.runner.options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+        let log = dir.appendingPathComponent("dew-engine.log"), previous = dir.appendingPathComponent("dew-engine.previous.log")
+        @MainActor func text(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        @MainActor func size(_ url: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? -1 }
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        let marker = "e2e-console-\(UUID().uuidString)"
+        _ = try await ctx.js(br.handle, "(console.log(\(ctx.jsString(marker))), true)")
+        await ctx.sleep(0.5)
+        #if DEBUG
+        ctx.expect(text(log).contains(marker), "a development build logs the page's console")
+        #else
+        ctx.expect(!text(log).contains(marker), "a published build never logs a page's console")
+        #endif
+
+        let limit = 64 << 10
+        DewEngineBootstrap.setEngineLogSizeLimitForTesting(limit)
+        defer { DewEngineBootstrap.setEngineLogSizeLimitForTesting(0) }
+        let filler = String(repeating: "x", count: 200)
+        for i in 0..<800 { DewEngineBootstrap.engineLogForTesting("e2e rotation \(i) \(filler)") }   // ~180 KB: rotates twice
+        ctx.expect(size(log) < limit, "the current file stays under the limit", "\(size(log)) bytes")
+        ctx.expect(size(previous) >= limit - 300 && size(previous) < limit + 300, "one previous file of about the limit", "\(size(previous)) bytes")
+        ctx.expect(text(log).contains("e2e rotation 799 "), "the newest line is in the current file")
+        ctx.expect(!text(previous).contains("e2e rotation 0 "), "only one previous file is kept: the oldest lines are gone")
+      }
+
       // MARK: Find, zoom, focus, keys
       s.test("find: counts, ordinals, case sensitivity, >1000 matches", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/find/"))
@@ -939,6 +1160,9 @@ final class EngineSuites: E2ESuiteProvider {
         br.handle.close(force: true)
         try await ctx.waitUntil("browserDidClose", timeout: 5) { br.probe.closed == 1 }
       }
+
+      // MARK: Pages freed in place (Chromium patch 0009)
+      EngineSuites.addDiscardTests(s, web: web)
 
     }]
   }

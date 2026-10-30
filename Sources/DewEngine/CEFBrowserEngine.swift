@@ -18,6 +18,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   var versionDescription: String { core.versionDescription }
+  var canDiscardPages: Bool { core.canDiscardPages }
 
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
     let (kind, profileID) = Self.coreProfile(config.profile)

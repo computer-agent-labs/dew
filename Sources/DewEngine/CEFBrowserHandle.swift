@@ -52,9 +52,12 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.pageBackgroundIsDefault = core.pageBackgroundIsDefault
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed
+    s.isDiscarded = core.isDiscarded
     if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL)
     }
+    s.mainContentLoadedAt = core.mainContentLoadedAt
+    s.navigationPendingSince = core.navigationPendingSince
     s.hasVideo = core.hasVideo
     s.isInPictureInPicture = core.isInPictureInPicture
     s.isSecure = core.isSecure
@@ -166,12 +169,18 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }
   }
 
+  func discard() -> Bool { core.discard() }
+  func reloadIfDiscarded() { core.reloadIfDiscarded() }
+
   func close(force: Bool) { core.close(force) }
 
   // MARK: DewBrowserDelegate
 
   func browserDidStartMainDocument(_ browser: DewBrowser) {
     delegate?.browserDidStartMainDocument(self)
+  }
+  func browserDidCancelMainFrameNavigation(_ browser: DewBrowser) {
+    delegate?.browserDidCancelMainFrameNavigation(self)
   }
 
   func browser(_ browser: DewBrowser, didChangeState fields: DewStateFields) {

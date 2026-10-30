@@ -854,6 +854,166 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(tab.liveState.hasBrowser)
   }
 
+  func testAPageThatCrashedWhileHiddenReloadsWhenShown() {
+    let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    runtime.setVisibleTabs([shown])
+    let crashed = runtime.browser(for: hidden)!.id
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(runtime.browser(for: hidden)?.id, crashed, "hidden: not reloaded yet")
+    XCTAssertTrue(hidden.liveState.isCrashed)
+    runtime.setVisibleTabs([hidden])
+    XCTAssertNotEqual(runtime.browser(for: hidden)?.id, crashed, "reloaded as it's shown")
+    XCTAssertFalse(hidden.liveState.isCrashed)
+    XCTAssertTrue(mock(hidden).isVisible)
+    let reloaded = runtime.browser(for: hidden)!.id
+    runtime.setVisibleTabs([shown])
+    runtime.setVisibleTabs([hidden])
+    XCTAssertEqual(runtime.browser(for: hidden)?.id, reloaded, "once")
+  }
+
+  /// A clock the crash window is measured on, moved by hand.
+  private final class TestClock {
+    var now = ContinuousClock.now
+    func advance(_ d: Duration) { now += d }
+  }
+
+  /// `tab` crashes while hidden and is shown: reloaded (or not); then hidden again. Returns whether it was reloaded.
+  @discardableResult
+  private func crashWhileHiddenThenShow(_ tab: BrowserTab, besides shown: BrowserTab) -> Bool {
+    runtime.setVisibleTabs([shown])
+    let before = runtime.browser(for: tab)!.id
+    mock(tab).simulateCrash()
+    runtime.setVisibleTabs([tab])
+    let reloaded = runtime.browser(for: tab)?.id != before
+    runtime.setVisibleTabs([shown])
+    return reloaded
+  }
+
+  func testAPageOnScreenIsRecreatedOnEveryCrashAsBefore() {
+    let tab = openTab("https://a.com")
+    runtime.setVisibleTabs([tab])
+    var ids = [runtime.browser(for: tab)!.id]
+    for _ in 0..<3 {
+      mock(tab).simulateCrash()
+      runtime.setVisibleTabs([tab])   // the window shows the new browser (`BrowserWindows.syncVisibility`)
+      ids.append(runtime.browser(for: tab)!.id)
+      XCTAssertFalse(tab.liveState.isCrashed)
+    }
+    XCTAssertEqual(Set(ids).count, 4, "recreated each time, however soon")
+  }
+
+  func testAHiddenPageThatCrashesAgainSoonAfterItsCrashReloadIsLeftCrashed() {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let shown = openTab("https://a.com"), tab = openTab("https://b.com")
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    clock.advance(.seconds(29))
+    XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown), "crashed again 29 s after its crash reload: left crashed")
+    XCTAssertTrue(tab.liveState.isCrashed)
+    // On screen it's still recreated on a crash, as before.
+    runtime.setVisibleTabs([tab])
+    let crashed = runtime.browser(for: tab)!.id
+    mock(tab).simulateCrash()
+    XCTAssertNotEqual(runtime.browser(for: tab)?.id, crashed)
+    // The window is measured on the crash clock, not the wall clock: 31 s on it is past the window.
+    clock.advance(.seconds(31))
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown), "31 s later it's a new crash")
+  }
+
+  func testGoingToAnotherPageOrReloadingByHandStartsTheCrashWindowAfresh() throws {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let shown = openTab("https://a.com"), tab = openTab("https://b.com")
+    // The user goes to another address (the address bar): its first crash is a new one.
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    runtime.navigate(tab, to: URL(string: "https://c.com")!)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    // A link in the page (a new document the page started): the same.
+    mock(tab).load(URL(string: "https://d.com")!)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    // A reload by hand: the same.
+    runtime.reload(tab)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    // Nothing in between: the crash reload's own document doesn't start it afresh.
+    XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown))
+  }
+
+  func testACrashReloadsNavigationIsFollowedFromItsPlaceholderToItsPage() {
+    typealias Reload = TabRuntime.CrashReload
+    let reload = Reload(at: .now, host: "b.com")
+    // The new browser's own empty first document isn't a page; a later about:blank is.
+    let placeholder = reload.afterDocument(at: URL(string: "about:blank"))
+    XCTAssertNotNil(placeholder)
+    XCTAssertEqual(placeholder?.started, false)
+    XCTAssertNil(placeholder?.afterDocument(at: URL(string: "about:blank")))
+    XCTAssertEqual(placeholder?.afterLoad(failed: false)?.loaded, false, "the placeholder's load isn't the reload's")
+    // The reload's page: then any other document is another page; an error after it loaded is another load's.
+    let started = reload.afterDocument(at: URL(string: "https://b.com/x"))
+    XCTAssertEqual(started?.started, true)
+    XCTAssertNil(started?.afterDocument(at: URL(string: "https://b.com/x")))
+    let loaded = started?.afterLoad(failed: false)
+    XCTAssertEqual(loaded?.loaded, true)
+    XCTAssertEqual(loaded?.afterLoad(failed: true), loaded)
+    // Another site before the reload's document (an extension opened it, say): not the reload.
+    XCTAssertNil(reload.afterDocument(at: URL(string: "https://c.com")))
+    // Failed or cancelled, before or after its document started: forgotten.
+    XCTAssertNil(reload.afterLoad(failed: true))
+    XCTAssertNil(started?.afterLoad(failed: true))
+  }
+
+  func testAFailedCrashReloadIsForgottenAndALaterAboutBlankIsAPage() {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let shown = openTab("https://a.com"), failing = openTab("https://error.test/-105"), tab = openTab("https://b.com")
+    // The reload fails (no network): the next crash is a new one, reloaded when shown.
+    XCTAssertTrue(crashWhileHiddenThenShow(failing, besides: shown))
+    XCTAssertTrue(crashWhileHiddenThenShow(failing, besides: shown))
+    // about:blank after the reload's own page is a navigation like any other.
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    mock(tab).load(URL(string: "about:blank")!)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown), "nothing in between: left crashed")
+  }
+
+  func testACrashReloadTheEngineCancelsIsForgotten() {
+    let shown = openTab("https://a.com"), tab = openTab("https://slow.test/page")
+    runtime.setVisibleTabs([shown])
+    mock(tab).simulateCrash()
+    runtime.setVisibleTabs([tab])   // reloaded as it's shown: the slow page is still loading
+    XCTAssertTrue(runtime.isFollowingCrashReload(of: tab))
+    mock(tab).simulateNavigationCancelled()   // stopped, or replaced by another navigation, before it loaded
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: tab))
+    XCTAssertNil(tab.liveState.loadState.error, "no error shown for it")
+  }
+
+  func testEveryPageCrashIsCountedOnScreenOrHidden() {
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    runtime.setVisibleTabs([shown])
+    mock(shown).simulateCrash()
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(crashes, 2)
+    runtime.unload(shown)
+    XCTAssertEqual(crashes, 2, "Dew freeing a page isn't a crash")
+  }
+
+  func testAHiddenCrashedPageThatRecoveredOrWasFreedIsntReloadedAgainWhenShown() {
+    let shown = openTab("https://a.com"), reloadedByHand = openTab("https://b.com"), freed = openTab("https://c.com")
+    runtime.setVisibleTabs([shown])
+    mock(reloadedByHand).simulateCrash()
+    mock(freed).simulateCrash()
+    runtime.reload(reloadedByHand)
+    let recovered = runtime.browser(for: reloadedByHand)!.id
+    runtime.unload(freed)
+    // As `BrowserWindows.syncVisibility`: the shown pages' browsers first, then which are visible.
+    let fresh = runtime.ensureBrowser(for: freed)?.id
+    runtime.setVisibleTabs([reloadedByHand, freed])
+    XCTAssertEqual(runtime.browser(for: reloadedByHand)?.id, recovered, "reloaded in place already")
+    XCTAssertNotNil(fresh)
+    XCTAssertEqual(runtime.browser(for: freed)?.id, fresh, "a freed page loads once, when shown")
+  }
+
   func testVisibilityAndActivation() {
     let a = openTab("https://a.com"), b = openTab("https://b.com")
     runtime.setVisibleTabs([a])
@@ -979,6 +1139,25 @@ final class TabRuntimeTests: XCTestCase {
     // Shown, it's a recent page like any other.
     runtime.activate(child)
     XCTAssertNotNil(child.lastAccessed)
+  }
+
+  func testAPageOpenedInTheBackgroundIsRankedByWhenItOpenedWhenPagesAreFreedInPlace() async throws {
+    engine.canDiscardPages = true
+    let source = openTab("https://a.com")
+    runtime.setVisibleTabs([source])
+    mock(source).simulateWindowOpen(url: URL(string: "https://c.com/one")!, disposition: .newBackgroundTab)
+    await nextTurn()
+    let child = try XCTUnwrap(ws.tabs.first { $0 !== source })
+    mock(child).load(URL(string: "https://c.com/two")!)   // history: it can go only freed in place
+    XCTAssertTrue(child.liveState.canGoBack)
+    let opened = try XCTUnwrap(runtime.suspensionCandidates.first { $0.id == child.id }?.lastAccessed)
+    runtime.setVisibleTabs([source])
+    runtime.runSuspensionPass()
+    XCTAssertFalse(child.liveState.isDiscarded, "just opened: not freed")
+    runtime.runSuspensionPass(now: opened.addingTimeInterval(SuspensionPolicy.maxIdle + 60))
+    XCTAssertTrue(child.liveState.isDiscarded, "unused for more than 12 h: freed in place")
+    XCTAssertTrue(child.liveState.canGoBack, "with its history")
+    XCTAssertNil(child.lastAccessed, "still not a recent page")
   }
 
   func testLoadingALongUnusedPageInTheBackgroundDoesntMakeItRecent() {
@@ -1218,6 +1397,362 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: other), "the hidden page of a shown workspace is the suspension timer's")
   }
 
+  // MARK: Freeing in place, keeping the history (Chromium patch 0009)
+
+  func testAPageWithHistoryIsSuspendedOnlyWhenItIsFreedInPlace() {
+    let now = Date()
+    let old = now.addingTimeInterval(-13 * 3600)
+    let history = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, hasHistory: true)
+    let kept = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, hasHistory: true, keepsHistoryWhenFreed: true)
+    let focused = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, hasNonRestorableState: true,
+                                             hasHistory: true, keepsHistoryWhenFreed: true)
+    let pip = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, keepsHistoryWhenFreed: true, isInPictureInPicture: true)
+    let audio = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false, isPlayingAudio: true, keepsHistoryWhenFreed: true)
+    let suspended = Set(SuspensionPolicy.tabsToSuspend([history, kept, focused, pip, audio], now: now))
+    XCTAssertFalse(suspended.contains(history.id), "closing the browser would lose its history")
+    XCTAssertTrue(suspended.contains(kept.id), "freed in place it keeps its history")
+    XCTAssertFalse(suspended.contains(focused.id), "a focused field still keeps the page")
+    XCTAssertFalse(suspended.contains(pip.id))
+    XCTAssertFalse(suspended.contains(audio.id))
+  }
+
+  func testATypedIntoPageWithHistoryIsNeverSuspendedEvenWhenItIsFreedInPlace() {
+    // A changed checkbox or slider is an edit (the page's trusted input) without a focused text field.
+    let now = Date()
+    let edited = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-13 * 3600), isVisible: false,
+                                            hasNonRestorableState: false, hasHistory: true, keepsHistoryWhenFreed: true,
+                                            hasEdits: true)
+    XCTAssertTrue(SuspensionPolicy.tabsToSuspend([edited], now: now).isEmpty)
+    XCTAssertEqual(SuspensionPolicy.closedWindowKeepReason(edited), .edits)
+    XCTAssertEqual(SuspensionPolicy.pressureKeepReason(edited), .edits)
+  }
+
+  func testAPageWithAChangedCheckboxAndHistoryStaysThroughEveryPass() async {
+    engine.canDiscardPages = true
+    let page = openTab("https://form.test/one")
+    mock(page).load(URL(string: "https://form.test/two")!)
+    mock(page).simulateUserEdit()   // the page's trusted input event: a checkbox ticked, no text field focused
+    page.lastAccessed = Date(timeIntervalSince1970: 1)
+    runtime.setVisibleTabs([])
+    runtime.runSuspensionPass()
+    XCTAssertFalse(page.liveState.isDiscarded, "suspension keeps it")
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .zero
+    mock(page).simulatedRendererPIDs = [2]
+    let pass = await runtime.relieveMemoryPressure(.critical, census: census([2]))
+    XCTAssertTrue(pass.freed.isEmpty, "memory pressure keeps it")
+    XCTAssertTrue(page.isLoaded)
+  }
+
+  func testSuspensionFreesPagesInPlaceKeepingTheirHistoryAndKeepsWhatItAlwaysKept() async {
+    engine.canDiscardPages = true
+    XCTAssertTrue(runtime.keepsHistoryWhenFreeing)
+    let history = openTab("https://history.test/one")
+    let control = openTab("https://control.test/")
+    let form = openTab("https://form.test/")
+    let pip = openTab("https://video.test/video")
+    let downloading = openTab("https://download.test/")
+    let music = openTab("https://music.test/audio")
+    mock(history).load(URL(string: "https://history.test/two")!)
+    mock(form).simulateEditableFocus(true)
+    mock(form).simulateEditableFocus(false)
+    mock(pip).togglePictureInPicture()
+    let download = engine.simulateDownload(filename: "test.bin", duration: .seconds(600), from: mock(downloading).id)
+    download.pause()
+    let tabs = [history, control, form, pip, downloading, music]
+    for tab in tabs { tab.lastAccessed = Date(timeIntervalSince1970: 1) }
+    let handles = tabs.map(mock)
+    runtime.setVisibleTabs([])
+    runtime.runSuspensionPass()
+
+    for tab in [history, control] {
+      XCTAssertTrue(tab.liveState.isDiscarded, "freed in place: \(tab.url!)")
+      XCTAssertEqual(tab.liveState.loadState, .notLoaded)
+      XCTAssertTrue(tab.liveState.hasBrowser)
+      XCTAssertFalse(mock(tab).isClosed, "same browser")
+    }
+    XCTAssertTrue(history.liveState.canGoBack, "its history stays")
+    for tab in [form, pip, downloading, music] {
+      XCTAssertFalse(tab.liveState.isDiscarded, "kept: \(tab.url!)")
+      XCTAssertEqual(mock(tab).discardCount, 0)
+    }
+    XCTAssertTrue(zip(tabs, handles).allSatisfy { runtime.browser(for: $0.0) === $0.1 }, "no browser closed")
+    XCTAssertEqual(runtime.discardedCount, 2)
+    XCTAssertFalse(runtime.suspensionCandidates.contains { $0.id == history.id || $0.id == control.id }, "freed pages aren't candidates again")
+    XCTAssertEqual(runtime.loadedTabCount, 4)
+
+    runtime.runSuspensionPass()
+    XCTAssertEqual(mock(history).discardCount, 1, "not freed twice")
+    download.cancel()
+  }
+
+  func testAFreedPageComesBackWithItsHistoryWhenShown() async {
+    engine.canDiscardPages = true
+    let page = openTab("https://history.test/one")
+    mock(page).load(URL(string: "https://history.test/two")!)
+    let other = openTab("https://other.test/")
+    runtime.setVisibleTabs([other])
+    let handle = mock(page)
+    XCTAssertTrue(runtime.discard(page))
+    XCTAssertTrue(page.liveState.isDiscarded)
+    XCTAssertEqual(page.url, URL(string: "https://history.test/two")!)
+
+    runtime.setVisibleTabs([page])
+    await nextTurn()
+    XCTAssertTrue(runtime.browser(for: page) === handle, "the same browser loads it again")
+    XCTAssertFalse(page.liveState.isDiscarded)
+    XCTAssertEqual(page.liveState.loadState, .loaded(nil))
+    XCTAssertEqual(handle.state.url, URL(string: "https://history.test/two")!, "where it was")
+    XCTAssertTrue(page.liveState.canGoBack)
+    runtime.goBack(page)
+    XCTAssertEqual(handle.state.url, URL(string: "https://history.test/one")!, "Back works")
+
+    // Freed and shown again, several times.
+    for _ in 0..<3 {
+      runtime.setVisibleTabs([other])
+      XCTAssertTrue(runtime.discard(page))
+      runtime.setVisibleTabs([page])
+      XCTAssertFalse(page.liveState.isDiscarded)
+    }
+    XCTAssertEqual(handle.discardCount, 4)
+    XCTAssertTrue(page.liveState.canGoForward)
+  }
+
+  func testAShownOrLoadingPageIsNeverFreedInPlace() async {
+    engine.canDiscardPages = true
+    let shown = openTab("https://shown.test/")
+    runtime.setVisibleTabs([shown])
+    XCTAssertFalse(runtime.discard(shown))
+    engine.loadDuration = .seconds(2)
+    let loading = openTab("https://loading.test/")
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(mock(loading).state.isLoading)
+    XCTAssertFalse(runtime.discard(loading), "a navigation in flight would be cut off")
+    XCTAssertFalse(loading.liveState.isDiscarded)
+    engine.canDiscardPages = false
+    engine.loadDuration = .zero
+    let page = openTab("https://page.test/")
+    runtime.setVisibleTabs([shown])
+    XCTAssertFalse(runtime.discard(page), "an engine without patch 0009")
+  }
+
+  func testAPageTheEngineWontFreeInPlaceIsClosedOnlyWhenItHasNoHistory() async {
+    engine.canDiscardPages = true
+    let history = openTab("https://history.test/one")
+    mock(history).load(URL(string: "https://history.test/two")!)
+    let plain = openTab("https://plain.test/")
+    for tab in [history, plain] {
+      tab.lastAccessed = Date(timeIntervalSince1970: 1)
+      mock(tab).refusesDiscard = true
+    }
+    runtime.setVisibleTabs([])
+    runtime.runSuspensionPass()
+    XCTAssertNotNil(runtime.browser(for: history), "its history stays: tried again at the next pass")
+    XCTAssertFalse(history.liveState.isDiscarded)
+    XCTAssertNil(runtime.browser(for: plain), "nothing to lose: closed, as before")
+
+    // A closed window's page goes anyway (history never kept those): closed.
+    let (closed, tabs) = closedWindowWorkspace(["https://refusing.test/one"])
+    mock(tabs[0]).load(URL(string: "https://refusing.test/two")!)
+    mock(tabs[0]).refusesDiscard = true
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertNil(runtime.browser(for: tabs[0]))
+  }
+
+  func testAClosedWindowsPagesAreFreedInPlaceAndComeBackWithTheirHistory() async {
+    engine.canDiscardPages = true
+    let (closed, tabs) = closedWindowWorkspace(["https://a.test/", "https://b.test/one", "https://form.test/"])
+    mock(tabs[1]).load(URL(string: "https://b.test/two")!)
+    mock(tabs[2]).simulateEditableFocus(true)
+    mock(tabs[2]).simulateKeyDown("h")
+    let handles = tabs.map(mock)
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertTrue(tabs[0].liveState.isDiscarded && tabs[1].liveState.isDiscarded)
+    XCTAssertFalse(tabs[2].liveState.isDiscarded, "typed into: kept")
+    XCTAssertEqual(runtime.closedWindowFreedCount, 2)
+    XCTAssertEqual(runtime.lastClosedWindowRelease.kept, [.edits: 1])
+    XCTAssertFalse(handles.contains { $0.isClosed })
+    XCTAssertEqual(runtime.closedWorkspaceIDs, [closed.id], "the typed-in page is looked at again")
+
+    runtime.activate(tabs[1])
+    runtime.setVisibleTabs([tabs[1]])
+    XCTAssertTrue(runtime.browser(for: tabs[1]) === handles[1])
+    XCTAssertEqual(handles[1].state.url, URL(string: "https://b.test/two")!)
+    XCTAssertTrue(tabs[1].liveState.canGoBack)
+  }
+
+  func testMemoryPressureFreesPagesInPlace() async {
+    engine.canDiscardPages = true
+    let shown = openTab("https://shown.test/")
+    let heavy = openTab("https://heavy.test/one")
+    mock(heavy).load(URL(string: "https://heavy.test/two")!)
+    mock(shown).simulatedRendererPIDs = [1]
+    mock(heavy).simulatedRendererPIDs = [2, 3]
+    runtime.setVisibleTabs([shown])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .zero
+    let pass = await runtime.relieveMemoryPressure(.critical, census: census([1, 2, 3]))
+    XCTAssertEqual(pass.freed, [heavy.id])
+    XCTAssertEqual(pass.renderers, 2)
+    XCTAssertTrue(heavy.liveState.isDiscarded && heavy.liveState.canGoBack)
+    XCTAssertFalse(mock(heavy).isClosed)
+    let again = await runtime.relieveMemoryPressure(.critical, census: census([1]))
+    XCTAssertTrue(again.freed.isEmpty, "a page freed in place isn't freed again")
+    let pids = await runtime.rendererProcessIDsByPage()
+    XCTAssertNil(pids[heavy.id], "a freed page has no renderer to ask")
+  }
+
+  func testReadingAFreedPageLoadsItAgainHidden() async {
+    engine.canDiscardPages = true
+    let page = openTab("https://read.test/")
+    runtime.setVisibleTabs([])
+    XCTAssertTrue(runtime.discard(page))
+    XCTAssertTrue(runtime.ensureBrowser(for: page, startsHidden: true) === mock(page))
+    XCTAssertFalse(page.liveState.isDiscarded)
+    XCTAssertEqual(page.liveState.loadState, .loaded(nil))
+    XCTAssertFalse(mock(page).isVisible)
+  }
+
+  func testClosingOrUnloadingAFreedPageClosesItsBrowser() async {
+    engine.canDiscardPages = true
+    let page = openTab("https://gone.test/")
+    runtime.setVisibleTabs([])
+    XCTAssertTrue(runtime.discard(page))
+    let handle = mock(page)
+    runtime.unload(page)
+    XCTAssertTrue(handle.isClosed)
+    XCTAssertFalse(page.liveState.isDiscarded)
+    XCTAssertFalse(page.liveState.hasBrowser)
+  }
+
+  func testWithoutFreeingInPlaceTheOldPathStays() async {
+    engine.canDiscardPages = true
+    runtime.discardsPages = false
+    XCTAssertFalse(runtime.keepsHistoryWhenFreeing)
+    let history = openTab("https://history.test/one")
+    mock(history).load(URL(string: "https://history.test/two")!)
+    history.lastAccessed = Date(timeIntervalSince1970: 1)
+    runtime.setVisibleTabs([])
+    runtime.runSuspensionPass()
+    XCTAssertNotNil(runtime.browser(for: history), "history protects it again")
+    XCTAssertEqual(mock(history).discardCount, 0)
+  }
+
+  // MARK: Freed in place vs crashed while hidden
+
+  func testAFreedPageIsNeverCountedAsCrashed() {
+    engine.canDiscardPages = true
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    let shown = openTab("https://a.com")
+    let page = openTab("https://freed.test/one")
+    mock(page).load(URL(string: "https://freed.test/two")!)
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(runtime.discard(page))
+    let handle = mock(page)
+    handle.simulateCrash()   // a renderer it shared with another page went: the engine doesn't report it (DewBrowser)
+    XCTAssertFalse(page.liveState.isCrashed, "not shown as crashed")
+    XCTAssertEqual(crashes, 0, "not a page crash")
+    runtime.setVisibleTabs([page])
+    XCTAssertTrue(runtime.browser(for: page) === handle, "loaded again in place, not recreated as a crashed page")
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: page))
+    XCTAssertTrue(page.liveState.canGoBack, "with its history")
+  }
+
+  func testAHiddenCrashedPageIsRecoveredWhenShownNeverAlsoFreedInPlace() {
+    engine.canDiscardPages = true
+    let shown = openTab("https://a.com")
+    let page = openTab("https://crashed.test/one")
+    mock(page).load(URL(string: "https://crashed.test/two")!)
+    runtime.setVisibleTabs([shown])
+    let crashed = runtime.browser(for: page)!.id
+    mock(page).simulateCrash()
+    XCTAssertFalse(runtime.discard(page), "no renderer to free: it's reloaded when shown")
+    page.lastAccessed = Date(timeIntervalSince1970: 1)
+    runtime.runSuspensionPass()
+    XCTAssertFalse(page.liveState.isDiscarded)
+    XCTAssertEqual(runtime.browser(for: page)?.id, crashed, "kept: its history keeps it from being closed")
+    runtime.setVisibleTabs([page])
+    XCTAssertNotEqual(runtime.browser(for: page)?.id, crashed, "recovered as it's shown")
+    XCTAssertTrue(runtime.isFollowingCrashReload(of: page))
+    XCTAssertFalse(page.liveState.isDiscarded)
+    XCTAssertEqual(mock(page).discardCount, 0)
+  }
+
+  func testMemoryPressureClosesAHiddenCrashedPageInsteadOfFreeingItInPlace() async {
+    engine.canDiscardPages = true
+    let shown = openTab("https://a.com")
+    let page = openTab("https://crashed.test/")
+    runtime.setVisibleTabs([shown])
+    runtime.pressureMinimumHidden = 0
+    runtime.closedWindowReleaseSpacing = .zero
+    mock(page).simulateCrash()
+    let pass = await runtime.relieveMemoryPressure(.critical, census: census([]))
+    XCTAssertEqual(pass.freed, [page.id])
+    XCTAssertNil(runtime.browser(for: page), "closed, as before: never left blank")
+    XCTAssertFalse(page.liveState.isDiscarded)
+    let fresh = runtime.ensureBrowser(for: page)?.id
+    runtime.setVisibleTabs([page])
+    XCTAssertEqual(runtime.browser(for: page)?.id, fresh, "opens once, not as a crash reload")
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: page))
+  }
+
+  func testAFreedPagesReloadIsntTakenForACrashReloadNorTheOtherWayRound() {
+    engine.canDiscardPages = true
+    let other = openTab("https://a.com")
+    let page = openTab("https://b.test/")
+    runtime.setVisibleTabs([page])
+    mock(page).simulateCrash()   // on screen: recreated now, its crash reload followed
+    XCTAssertTrue(runtime.isFollowingCrashReload(of: page))
+    XCTAssertFalse(page.liveState.isDiscarded, "a crash reload isn't a discard's")
+    XCTAssertEqual(mock(page).discardCount, 0)
+    runtime.setVisibleTabs([other])
+    XCTAssertTrue(runtime.discard(page))
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: page), "its reload when shown is the discard's")
+    runtime.setVisibleTabs([page])
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: page))
+    // Crashing again while hidden, within the crash window of the old crash reload: a new crash, reloaded when shown.
+    runtime.setVisibleTabs([other])
+    let before = runtime.browser(for: page)!.id
+    mock(page).simulateCrash()
+    runtime.setVisibleTabs([page])
+    XCTAssertNotEqual(runtime.browser(for: page)?.id, before, "reloaded as it's shown, not left crashed")
+  }
+
+  func testAFreedPageHasNoMainContentUntilItLoadsAgain() {
+    engine.canDiscardPages = true
+    let shown = openTab("https://a.com"), page = openTab("https://read.test/")
+    XCTAssertNotNil(page.liveState.mainContentLoadedAt)
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(runtime.discard(page))
+    XCTAssertNil(page.liveState.mainContentLoadedAt, "its document is gone")
+    XCTAssertNil(page.liveState.navigationPendingSince)
+    runtime.ensureBrowser(for: page, startsHidden: true)
+    XCTAssertFalse(page.liveState.isDiscarded)
+    XCTAssertNotNil(page.liveState.mainContentLoadedAt, "loaded again")
+  }
+
+  func testUnloadingClearsAFreedAndACrashedPagesState() {
+    engine.canDiscardPages = true
+    let shown = openTab("https://a.com"), freed = openTab("https://f.test/"), crashed = openTab("https://c.test/")
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(runtime.discard(freed))
+    mock(crashed).simulateCrash()
+    runtime.unload(freed)
+    runtime.unload(crashed)
+    XCTAssertFalse(freed.liveState.isDiscarded)
+    XCTAssertFalse(freed.liveState.hasBrowser)
+    let fresh = runtime.ensureBrowser(for: crashed)?.id
+    let freedFresh = runtime.ensureBrowser(for: freed)?.id
+    runtime.setVisibleTabs([freed, crashed])
+    XCTAssertEqual(runtime.browser(for: crashed)?.id, fresh, "not reloaded again as crashed")
+    XCTAssertEqual(runtime.browser(for: freed)?.id, freedFresh)
+    XCTAssertFalse(freed.liveState.isDiscarded)
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: crashed))
+  }
+
   // MARK: Memory pressure (proposal B)
 
   private func census(_ renderers: [Int32], mbEach: UInt64 = 100, mainMB: UInt64 = 500) -> ProcessCensus {
@@ -1301,13 +1836,17 @@ final class TabRuntimeTests: XCTestCase {
     runtime.pressureMinimumHidden = 0
     runtime.closedWindowReleaseSpacing = .milliseconds(50)
     // A budget pass that frees two pages (1,000 MB over a 950 MB budget, each page 100 MB of its own); macOS says
-    // critical meanwhile.
-    let budget = Task { await self.runtime.relieveMemoryPressure(.budget, census: self.census([1, 10, 11, 12, 13]), budget: 950 << 20) }
-    try? await Task.sleep(for: .milliseconds(10))
-    let dropped = await runtime.relieveMemoryPressure(.critical, census: census([1, 10, 11, 12, 13]))
+    // critical meanwhile. The pass after it takes this census, not the test process's.
+    let snapshot = census([1, 10, 11, 12, 13])
+    runtime.pressureCensus = { snapshot }
+    let budget = Task { await self.runtime.relieveMemoryPressure(.budget, census: snapshot, budget: 950 << 20) }
+    let started = await pollUntil(timeout: 5) { self.runtime.isRelievingPressure }
+    XCTAssertTrue(started, "the budget pass started")
+    let dropped = await runtime.relieveMemoryPressure(.critical, census: snapshot)
     XCTAssertTrue(dropped.freed.isEmpty, "a pass is running")
     _ = await budget.value
-    try? await Task.sleep(for: .milliseconds(1_000))
+    let ranAfter = await pollUntil(timeout: 5) { self.runtime.pressurePassesFinished >= 2 }
+    XCTAssertTrue(ranAfter, "a second pass ran")
     XCTAssertTrue(pages.allSatisfy { runtime.browser(for: $0) == nil }, "critical ran after it")
     XCTAssertNotNil(runtime.browser(for: shown))
   }

@@ -51,6 +51,11 @@ final class ModalPresenter {
     stack.append(modal)
     askers = askers.filter { id, _ in stack.contains { $0.id == id } }
     askers[modal.id] = tabID
+    // A dialog its page no longer waits for (it went to another site or closed) goes, from wherever it shows now.
+    if case .jsDialog(let request, _) = modal {
+      let id = modal.id
+      request.onEngineCancel = { [weak self] in self?.remove(id: id) }
+    }
   }
 
   func dismiss() {

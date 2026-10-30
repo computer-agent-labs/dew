@@ -155,7 +155,17 @@ public struct BrowserState: Equatable, Sendable {
   /// Chromium zoom level (0 == 100%, each step ≈ 20%).
   public var zoomLevel: Double = 0
   public var isCrashed: Bool = false
+  /// The page was freed in place (`BrowserHandle.discard`) and hasn't started loading again: no document, its history
+  /// kept.
+  public var isDiscarded: Bool = false
   public var lastError: LoadError?
+  /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
+  /// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
+  /// Additive: `isLoading` / `progress` keep their meaning (the page can go on loading long after).
+  public var mainContentLoadedAt: Date?
+  /// A main-frame navigation started and nothing has committed (nor failed, nor been aborted, nor stopped) since: when it started (its
+  /// redirects keep the time). nil otherwise.
+  public var navigationPendingSince: Date?
   public var hasVideo: Bool = false
   public var isInPictureInPicture: Bool = false
   public var isSecure: Bool = false
@@ -190,6 +200,8 @@ public struct BrowserState: Equatable, Sendable {
     public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
+    public static let content = Fields(rawValue: 1 << 14)   // mainContentLoadedAt / navigationPendingSince
+    public static let discard = Fields(rawValue: 1 << 15)   // isDiscarded
     public static let all = Fields(rawValue: ~0)
   }
 }
@@ -278,6 +290,9 @@ public enum JSDialogKind: Sendable { case alert, confirm, prompt, beforeUnload }
   var origin: URL? { get }
   var message: String { get }
   var defaultPrompt: String { get }
+  /// Set by whoever shows the dialog: called when the engine ended it before it was answered (the page went to another
+  /// site or closed; CEF's `OnResetDialogState`). It was answered "cancel"; the dialog is taken down.
+  var onEngineCancel: (@MainActor () -> Void)? { get set }
   func respond(accept: Bool, text: String?)
 }
 
@@ -440,6 +455,14 @@ public enum ActivationReason: Sendable, Equatable {
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
 
+  /// Frees the hidden page in place (`BrowserEngine.canDiscardPages`): its document and, when nothing else uses it,
+  /// its renderer go; the browser keeps its history and each entry's page state (scroll position, typed form fields)
+  /// and reloads its current entry when shown or when `reloadIfDiscarded` is called (`state.isDiscarded` meanwhile).
+  /// False when the engine can't or the page refuses (shown, a navigation about to commit): nothing changed.
+  func discard() -> Bool
+  /// A discarded page starts loading again now, shown or not. Nothing for a page that isn't discarded.
+  func reloadIfDiscarded()
+
   /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
   func close(force: Bool)
 }
@@ -449,6 +472,8 @@ public enum ActivationReason: Sendable, Equatable {
   /// A new main document committed, including a same-URL reload. Subframe loads and same-document URL changes
   /// must not invalidate document-bound state such as password field tokens.
   func browserDidStartMainDocument(_ browser: any BrowserHandle)
+  /// A main-frame navigation was cancelled before it committed (stopped, replaced, a download). Not an error.
+  func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle)
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?)
 
   /// Called before any new browser is created by the page. Return `.allow` to let the engine create a
@@ -628,6 +653,9 @@ public enum BrowserColorScheme: Sendable {
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
+  /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
+  /// closing its browser and reopens at its URL only.
+  var canDiscardPages: Bool { get }
   /// e.g. "Chromium 154.0.8037.58 (CEF 154.0.28)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle

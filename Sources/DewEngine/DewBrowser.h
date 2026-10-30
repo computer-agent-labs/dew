@@ -11,6 +11,9 @@ NS_SWIFT_UI_ACTOR
 @protocol DewBrowserDelegate <NSObject>
 - (void)browser:(DewBrowser*)browser didChangeState:(DewStateFields)fields;
 - (void)browserDidStartMainDocument:(DewBrowser*)browser;
+/// A main-frame navigation was cancelled before it committed (ERR_ABORTED: stopped, replaced by another navigation, or a
+/// download). Not an error for the page: nothing is shown for it.
+- (void)browserDidCancelMainFrameNavigation:(DewBrowser*)browser;
 - (void)browser:(DewBrowser*)browser didUpdateFavicon:(nullable NSImage*)image;
 - (DewOpenDecision)browser:(DewBrowser*)browser
               willOpenURL:(nullable NSURL*)url
@@ -109,9 +112,17 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;
 @property(nonatomic, readonly) BOOL isCrashed;
+/// Freed in place (Chromium patch 0009, -discard) and not loading again yet: no document, its history kept.
+@property(nonatomic, readonly) BOOL isDiscarded;
 @property(nonatomic, readonly) NSInteger errorCode;  // 0 == no error
 @property(nonatomic, readonly, copy, nullable) NSString* errorDescription;
 @property(nonatomic, readonly, copy, nullable) NSURL* failedURL;
+/// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
+/// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
+@property(nonatomic, readonly, copy, nullable) NSDate* mainContentLoadedAt;
+/// A main-frame navigation started and nothing has committed (nor failed, nor been aborted, nor stopped) since: when it started (its
+/// redirects keep the time); nil otherwise.
+@property(nonatomic, readonly, copy, nullable) NSDate* navigationPendingSince;
 @property(nonatomic, readonly) BOOL hasVideo;
 @property(nonatomic, readonly) BOOL isInPictureInPicture;
 @property(nonatomic, readonly) BOOL isSecure;
@@ -168,6 +179,10 @@ NS_SWIFT_UI_ACTOR
 - (void)togglePictureInPicture;
 - (void)exitFullscreen;
 - (void)captureSnapshotWithCompletion:(void (^)(NSImage* _Nullable image))completion;
+/// Frees the hidden page in place, keeping its history and each entry's page state; it loads again once shown or on
+/// -reloadIfDiscarded. NO when the framework lacks patch 0009 or the page refuses (shown, a navigation about to commit).
+- (BOOL)discard;
+- (void)reloadIfDiscarded;
 - (void)close:(BOOL)force;
 
 /// Test hook: the next context menu is not shown; the item titled `title` is chosen instead

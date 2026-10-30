@@ -7,14 +7,17 @@
 // - editable-focus tracking via CefRenderProcessHandler::OnFocusedNodeChanged (unspoofable) → "dew.focus"
 // - media (audible / video / PiP) and page colours (theme-color, background, MIME type) → "dew.media" / "dew.colors".
 //   The reporting functions are captured in closures and never exposed on window.
+// - the main frame's document reached DOMContentLoaded, asked by the engine at each commit → "dew.content".
 #include "helper_app.h"
 
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "include/cef_load_handler.h"
 #include "include/cef_render_process_handler.h"
 #include "include/cef_v8.h"
 
@@ -29,6 +32,7 @@ constexpr char kMsgScripts[] = "dew.scripts";
 constexpr char kMsgPopupTarget[] = "dew.popuptarget";
 constexpr char kMsgProcess[] = "dew.pid";
 constexpr char kMsgEdited[] = "dew.edited";
+constexpr char kMsgContent[] = "dew.content";
 
 struct UserScript {
   std::string name;
@@ -235,6 +239,40 @@ class Bridge : public CefV8Handler {
  private:
   IMPLEMENT_REFCOUNTING(Bridge);
 };
+
+// Runs `report` with the calling context's frame (`kContentObserver`).
+class FrameReport : public CefV8Handler {
+ public:
+  explicit FrameReport(std::function<void(CefRefPtr<CefFrame>)> report) : report_(std::move(report)) {}
+  bool Execute(const CefString& name,
+               CefRefPtr<CefV8Value> object,
+               const CefV8ValueList& arguments,
+               CefRefPtr<CefV8Value>& retval,
+               CefString& exception) override {
+    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
+    if (CefRefPtr<CefFrame> frame = ctx ? ctx->GetFrame() : nullptr) {
+      report_(frame);
+    }
+    retval = CefV8Value::CreateUndefined();
+    return true;
+  }
+
+ private:
+  std::function<void(CefRefPtr<CefFrame>)> report_;
+  IMPLEMENT_REFCOUNTING(FrameReport);
+};
+
+// The document reached DOMContentLoaded (or had, for a context created after it). Only the browser's own event counts
+// (a page can dispatch one), heard first: on the window, capturing, from before the page's scripts run.
+const char kContentObserver[] = R"JS((function (report) {
+  if (document.readyState !== 'loading') { report(); return; }
+  let done = false;
+  addEventListener('DOMContentLoaded', e => {
+    if (done || !e.isTrusted) return;
+    done = true;
+    report();
+  }, true);
+}))JS";
 
 // The user changed a field: a trusted `input` event (typing, paste from any menu, drop, dictation, emoji, autofill) in
 // an input, textarea, select or editable element of this frame (shadow roots included). Reported once per document;
@@ -1102,9 +1140,24 @@ const char kPopupShim[] = R"JS((function (T) {
   install();
 }))JS";
 
-class HelperApp : public CefApp, public CefRenderProcessHandler {
+class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+  // A main frame committed a document in this renderer (before the engine hears of the commit and asks about it,
+  // DEW_MSG_CONTENT): the document of the moment, not loaded yet. One per page: its earlier main frame here is
+  // forgotten (a document that replaced another in a new frame, one left in the back-forward cache: the engine takes the
+  // load end of a page that comes back from it, whose DOMContentLoaded doesn't come again).
+  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) override {
+    if (!browser || !frame || !frame->IsMain()) {
+      return;
+    }
+    std::string& current = main_frames_[browser->GetIdentifier()];
+    content_.erase(current);
+    current = frame->GetIdentifier().ToString();
+    content_[current] = MainContent();
+  }
 
   // CEF makes a browser object here per page view, so a page can have two for a moment (a navigation's new view, with
   // the same browser id): its data is the page's, kept until the last of them goes.
@@ -1138,6 +1191,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     }
     browser_objects_.erase(id);
     browsers_.erase(id);
+    auto frame = main_frames_.find(id);
+    if (frame != main_frames_.end()) {
+      content_.erase(frame->second);
+      main_frames_.erase(frame);
+    }
   }
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
@@ -1170,6 +1228,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       if (is_main) {
         RunWithFunction(context, kColorObserver, CefV8Value::CreateFunction("colors", bridge));
       }
+    }
+    if (is_main) {
+      const std::string key = frame->GetIdentifier().ToString();
+      CefRefPtr<FrameReport> report = new FrameReport([this, key](CefRefPtr<CefFrame> f) { MainContentLoaded(key, f); });
+      RunWithFunction(context, kContentObserver, CefV8Value::CreateFunction("contentLoaded", report));
     }
 
     auto it = browsers_.find(browser->GetIdentifier());
@@ -1255,6 +1318,19 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       d.popup_target_window = message->GetArgumentList()->GetInt(1);
       return true;
     }
+    if (name == kMsgContent && frame) {
+      // The engine asks, for its generation of the main frame's document, to hear once that document has reached
+      // DOMContentLoaded: now if it has, else when it does. A frame this renderer didn't see commit isn't answered.
+      auto it = content_.find(frame->GetIdentifier().ToString());
+      if (it != content_.end()) {
+        if (it->second.loaded) {
+          SendMainContent(frame, message->GetArgumentList()->GetInt(0));
+        } else {
+          it->second.waiting = message->GetArgumentList()->GetInt(0);
+        }
+      }
+      return true;
+    }
     if (name == kMsgProcess && frame) {
       // Which renderer process this frame lives in (the browser counts a page's processes: its iframes' too).
       CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgProcess);
@@ -1276,6 +1352,24 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     }
     CefRefPtr<CefV8Context> main = frame->GetV8Context();
     return main && main->IsValid() && main->IsSame(context);
+  }
+
+  void MainContentLoaded(const std::string& frame_key, CefRefPtr<CefFrame> frame) {
+    auto it = content_.find(frame_key);
+    if (it == content_.end() || it->second.loaded) {
+      return;
+    }
+    it->second.loaded = true;
+    if (it->second.waiting >= 0) {
+      SendMainContent(frame, it->second.waiting);
+      it->second.waiting = -1;
+    }
+  }
+
+  static void SendMainContent(CefRefPtr<CefFrame> frame, int generation) {
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgContent);
+    msg->GetArgumentList()->SetInt(0, generation);
+    frame->SendProcessMessage(PID_BROWSER, msg);
   }
 
   static bool IsWeb(const std::string& url) {
@@ -1305,8 +1399,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     }
   }
 
+  // By main frame id, the document of the moment there (`OnLoadStart`; one per page, `main_frames_`): reached
+  // DOMContentLoaded, and the engine's generation waiting to hear it (-1: none). Kept by frame: the engine asks a frame.
+  struct MainContent {
+    bool loaded = false;
+    int waiting = -1;
+  };
   std::map<int, BrowserData> browsers_;
-  std::map<int, int> browser_objects_;  // browser id → its live browser objects here
+  std::map<std::string, MainContent> content_;
+  std::map<int, std::string> main_frames_;  // browser id → its main frame here
+  std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)
   std::map<std::string, bool> focus_;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };

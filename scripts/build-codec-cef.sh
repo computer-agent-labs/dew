@@ -5,40 +5,134 @@
 # applied patches under DewChromiumPatches — the engine logs them at startup).
 # Needs: ~100 GB disk, Xcode + Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), several hours.
 # NOTE: the app must run Chromium with --disable-field-trial-config.
+#
+# --official: the same Chromium, codecs and patches built the way Chrome releases are (is_official_build=true: PGO with
+#   the branch's Chrome profile, ThinLTO, symbol_level=1), in its own out dir (out/Official_GN_arm64) and dist
+#   ThirdParty/cef/<dist>_codecs_patched_official, with the crash symbols (dSYMs) in the dist's symbols/ folder, outside
+#   the framework, so never in the app. It never repoints ThirdParty/cef/current: dev builds and releases keep the dist
+#   above. First downloads the PGO profiles Chrome's official build uses: the Chrome profile named in the tracked
+#   chrome/build/mac-arm.pgo.txt and V8's builtins profiles, into the gitignored chrome/build/pgo_profiles/ and
+#   v8/tools/builtins-pgo/profiles/. +~60 GB disk.
+#   It builds from what the dev build set up (the CEF checkout, the stock dist) and stops if either is missing: it never
+#   runs the checkout bootstrap (automate-git also regenerates the dev out dirs) or bootstrap-cef.sh (which repoints
+#   ThirdParty/cef/current).
+# Every dist records the exact source state it was built from (scripts/engine-source-state.py, 8–10 s):
+# SOURCE-STATE.diff in the dist (HEAD of chromium/src and every nested repository, and their full diffs), its SHA-256 as
+# DewSourceStateSHA256 in the framework's Info.plist. A listed patch that isn't in the tree stops the build; a
+# changed file that no listed patch or CEF patch touches is a warning, and stops --official builds (a release engine
+# must be fully accounted for). Dev builds take it once, after the build. --official also takes it before the build and
+# stops if the tree changed meanwhile, and records every file the build compiled, git-ignored and generated ones
+# included (scripts/engine-source-inputs.py, 31–34 s): SOURCE-INPUTS.sha256 in the dist, DewSourceInputsSHA256.
+# Packaging an already-built official tree takes about 75 s in all (M4 Pro, 2026-10-30).
+# CEF_BUILD_JOBS=N limits the build to N parallel jobs (autoninja -j N), e.g. 10 to keep a Mac in use responsive.
 set -euo pipefail
 ROOT="${0:A:h:h}"
+OFFICIAL=0
+case "${1:-}" in
+  --official) OFFICIAL=1 ;;
+  "") ;;
+  *) echo "usage: ${0:t} [--official]" >&2; exit 2 ;;
+esac
 WORK="${CEF_SOURCE_BUILD_DIR:-$HOME/Developer/cef-chromium-build}"
+SRC="$WORK/src/chromium/src"
 STOCK="$ROOT/ThirdParty/cef/cef_binary_154.0.28+g564dd6c+chromium-154.0.8037.58_macosarm64"
 DEST="${STOCK}_codecs_patched"
-mkdir -p "$WORK"
-[[ -f "$WORK/automate-git.py" ]] || curl -fsSL -o "$WORK/automate-git.py" https://raw.githubusercontent.com/chromiumembedded/cef/8037/tools/automate/automate-git.py
-export GN_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
-if [[ ! -d "$WORK/src/chromium/src/out/Release_GN_arm64" ]]; then
-  (cd "$WORK" && nice -n 15 python3 automate-git.py --download-dir="$WORK/src" --branch=8037 --arm64-build --no-debug-build \
-     --build-target=cefsimple --no-chromium-history --no-distrib-docs --no-distrib-symbols --no-distrib-archive --build-log-file) || true
+OUT=out/Release_GN_arm64
+if (( OFFICIAL )); then DEST="${DEST}_official"; OUT=out/Official_GN_arm64; fi
+if (( OFFICIAL )); then
+  for need in "$SRC/cef/tools/gn_args.py" "$WORK/src/depot_tools/autoninja" "$STOCK/include/cef_app.h" \
+              "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a"; do
+    [[ -e "$need" ]] || { echo "--official needs $need; run ${0:t} without --official (the dev build) first" >&2; exit 2; }
+  done
+else
+  mkdir -p "$WORK"
+  [[ -f "$WORK/automate-git.py" ]] || curl -fsSL -o "$WORK/automate-git.py" https://raw.githubusercontent.com/chromiumembedded/cef/8037/tools/automate/automate-git.py
+  export GN_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
+  if [[ ! -d "$SRC/out/Release_GN_arm64" ]]; then
+    (cd "$WORK" && nice -n 15 python3 automate-git.py --download-dir="$WORK/src" --branch=8037 --arm64-build --no-debug-build \
+       --build-target=cefsimple --no-chromium-history --no-distrib-docs --no-distrib-symbols --no-distrib-archive --build-log-file) || true
+  fi
 fi
 export PATH="$WORK/src/depot_tools:$PATH"
 PATCHES=()
 for p in "$ROOT"/docs/engine-cef-patches/*.patch(N); do
-  if (cd "$WORK/src/chromium/src" && git apply --check -p1 "$p" 2>/dev/null); then
-    (cd "$WORK/src/chromium/src" && git apply -p1 "$p") && echo "applied ${p:t}"
-  elif (cd "$WORK/src/chromium/src" && git apply --check --reverse -p1 "$p" 2>/dev/null); then
+  if (cd "$SRC" && git apply --check -p1 "$p" 2>/dev/null); then
+    (cd "$SRC" && git apply -p1 "$p") && echo "applied ${p:t}"
+  elif (cd "$SRC" && git apply --check --reverse -p1 "$p" 2>/dev/null); then
     echo "already applied ${p:t}"
   else
     echo "patch does not apply: $p" >&2; exit 3
   fi
   PATCHES+=("${${p:t}%.patch}")
 done
-(cd "$WORK/src/chromium/src" && nice -n 15 autoninja -C out/Release_GN_arm64 cefsimple)
-[[ -d "$STOCK" ]] || "$ROOT/scripts/bootstrap-cef.sh" --dist "$STOCK"
+STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
+trap 'rm -rf "$STATE"' EXIT
+MODE=(); (( OFFICIAL )) && MODE=(--official)
+source_state() {   # $1: record file
+  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "$ROOT"/docs/engine-cef-patches/*.patch(N)
+}
+if (( OFFICIAL )); then
+  source_state "$STATE/before.diff" || { echo "not building: the source tree isn't accounted for (above)" >&2; exit 3; }
+fi
+if (( OFFICIAL )); then
+  # The profiles gclient's checkout_pgo_profiles hooks would fetch, for this platform only. A profile missing for the
+  # branch fails here (official builds need it).
+  (cd "$SRC" && python3 tools/update_pgo_profiles.py --target=mac-arm update --gs-url-base=chromium-optimization-profiles/pgo_profiles)
+  (cd "$SRC" && python3 v8/tools/builtins-pgo/download_profiles.py download --depot-tools third_party/depot_tools --check-v8-revision --quiet)
+  # CEF's own args for a Release build (cef/tools/gn_args.py; for official builds it adds
+  # disable_fieldtrial_testing_config, a no-op for Dew, which passes --disable-field-trial-config) with the dev
+  # build's codecs. symbol_level=1: function names and line tables, inlined frames included, enough to symbolicate crashes.
+  ARGS="$(cd "$SRC/cef/tools" && GN_OUT_CONFIGS=Release_GN_arm64 CEF_ENABLE_ARM64=1 \
+    GN_DEFINES="is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false" \
+    python3 -c 'import gn_args; print(gn_args.GetConfigFileContents(gn_args.GetAllPlatformConfigs({}, quiet=True)["Release_GN_arm64"]))')"
+  if [[ "$(grep -v '^#' "$SRC/$OUT/args.gn" 2>/dev/null)" != "$ARGS" ]]; then
+    mkdir -p "$SRC/$OUT" && print -r -- "$ARGS" > "$SRC/$OUT/args.gn"
+    (cd "$SRC" && gn gen "$OUT")
+  fi
+fi
+(cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" cefsimple)
+source_state "$STATE/after.diff" || { echo "not packaging: the source tree isn't accounted for (above)" >&2; exit 3; }
+if (( OFFICIAL )); then
+  cmp -s "$STATE/before.diff" "$STATE/after.diff" || { echo "not packaging: the source tree changed during the build" >&2; exit 3; }
+  python3 "$ROOT/scripts/engine-source-inputs.py" "$SRC" "$OUT" "Chromium Embedded Framework.framework" \
+    --record "$STATE/inputs.sha256" --official || { echo "not packaging: couldn't record what the build compiled" >&2; exit 3; }
+fi
+(( OFFICIAL )) || [[ -d "$STOCK" ]] || "$ROOT/scripts/bootstrap-cef.sh" --dist "$STOCK"   # official: checked above
 rm -rf "$DEST"; mkdir -p "$DEST/Release/Chromium Embedded Framework.framework" "$DEST/build/libcef_dll_wrapper"
 rsync -a --exclude build --exclude Release --exclude Debug --exclude tests/rpspike "$STOCK/" "$DEST/"
-rsync -a "$WORK/src/chromium/src/out/Release_GN_arm64/Chromium Embedded Framework.framework/Versions/A/" "$DEST/Release/Chromium Embedded Framework.framework/"
-strip -x "$DEST/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+rsync -a "$SRC/$OUT/Chromium Embedded Framework.framework/Versions/A/" "$DEST/Release/Chromium Embedded Framework.framework/"
+FRAMEWORK="$DEST/Release/Chromium Embedded Framework.framework"
+strip -x "$FRAMEWORK/Chromium Embedded Framework"
+if (( OFFICIAL )); then
+  # The official link writes each binary's dSYM (dsymutil on the unstripped link) before it strips the binary
+  # (enable_dsyms / enable_stripping). Keep the ones for what the app embeds, checked against the shipped binaries.
+  mkdir -p "$DEST/symbols"
+  for bin in "$FRAMEWORK/Chromium Embedded Framework" "$FRAMEWORK"/Libraries/*.dylib(N); do
+    dsym="$SRC/$OUT/${bin:t}.dSYM"
+    [[ -d "$dsym" ]] || { echo "no dSYM for ${bin:t} in $OUT" >&2; exit 4; }
+    [[ "$(dwarfdump --uuid "$bin" | awk '{print $2}')" == "$(dwarfdump --uuid "$dsym" | awk '{print $2}')" ]] || {
+      echo "the dSYM in $OUT isn't ${bin:t}'s (UUIDs differ)" >&2; exit 4; }
+    rsync -a "$dsym" "$DEST/symbols/"
+  done
+fi
 cp "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a" "$DEST/build/libcef_dll_wrapper/"
-PLIST="$DEST/Release/Chromium Embedded Framework.framework/Resources/Info.plist"
+PLIST="$FRAMEWORK/Resources/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :DewChromiumPatches" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :DewChromiumPatches array" "$PLIST"
 for i in {1..${#PATCHES}}; do /usr/libexec/PlistBuddy -c "Add :DewChromiumPatches:$((i - 1)) string ${PATCHES[$i]}" "$PLIST"; done
+cp "$STATE/after.diff" "$DEST/SOURCE-STATE.diff"
+/usr/libexec/PlistBuddy -c "Delete :DewSourceStateSHA256" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :DewSourceStateSHA256 string $(shasum -a 256 "$DEST/SOURCE-STATE.diff" | cut -d' ' -f1)" "$PLIST"
+if (( OFFICIAL )); then
+  cp "$STATE/inputs.sha256" "$DEST/SOURCE-INPUTS.sha256"
+  /usr/libexec/PlistBuddy -c "Add :DewSourceInputsSHA256 string $(shasum -a 256 "$DEST/SOURCE-INPUTS.sha256" | cut -d' ' -f1)" "$PLIST"
+fi
+if (( OFFICIAL )); then
+  /usr/libexec/PlistBuddy -c "Add :DewEngineBuild string official" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Add :DewPGOProfile string $(<"$SRC/chrome/build/mac-arm.pgo.txt")" "$PLIST"
+  echo "Official codec CEF ready (patches: ${PATCHES[*]:-none}): $DEST, crash symbols in $DEST/symbols"
+  echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
+  exit 0
+fi
 ln -sfn "$DEST" "$ROOT/ThirdParty/cef/current"
 echo "Codec CEF ready (patches: ${PATCHES[*]:-none}): $DEST"

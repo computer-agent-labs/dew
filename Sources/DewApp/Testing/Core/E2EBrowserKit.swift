@@ -70,6 +70,8 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var keyEvents: [KeyRecord] = []
   private(set) var focusChanges: [Bool] = []
   private(set) var scriptMessages: [(name: String, body: String, origin: URL?, isMainFrame: Bool)] = []
+  /// Main documents committed (`browserDidStartMainDocument`: CEF's `OnLoadStart`; never an error page's).
+  private(set) var mainDocumentStarts = 0
 
   // Policies (tests tweak these).
   var openDecision: (OpenRequest) -> OpenDecision = { _ in .allow }
@@ -79,6 +81,9 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   var permissionDecision: (Set<PermissionKind>) -> PermissionDecision = { _ in .deny }
   var mediaDecision: (Set<MediaCaptureKind>) -> Set<MediaCaptureKind> = { _ in [] }
   var dialogResponse: (Dialog) -> (accept: Bool, text: String?)? = { d in (true, d.kind == .prompt ? "typed by Dew E2E" : nil) }
+  /// On: dialogs are taken and left unanswered (`heldDialogs`), as a modal still on screen.
+  var holdsDialogs = false
+  private(set) var heldDialogs: [any JSDialogRequest] = []
   var httpAuthCredentials: (username: String, password: String)?
   var certificateProceed = false
   var handleKeys: (KeyRecord) -> Bool = { _ in false }
@@ -95,6 +100,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
     if stateEvents.count > 20_000 { stateEvents.removeFirst(5_000) }
   }
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) { faviconUpdates += 1; lastFavicon = image }
+  func browserDidStartMainDocument(_ browser: any BrowserHandle) { mainDocumentStarts += 1 }
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
     let r = OpenRequest(url: url, disposition: disposition, features: features, userGesture: userGesture)
     openRequests.append(r)
@@ -141,6 +147,10 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
     let d = Dialog(kind: request.kind, message: request.message, defaultPrompt: request.defaultPrompt, origin: request.origin)
     dialogs.append(d)
+    if holdsDialogs {
+      heldDialogs.append(request)
+      return true
+    }
     guard let answer = dialogResponse(d) else { return false }
     // Answer on the next turn, like a real modal would.
     Task { @MainActor in request.respond(accept: answer.accept, text: answer.text) }

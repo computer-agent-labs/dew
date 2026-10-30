@@ -96,6 +96,11 @@ public enum DewEngineBootstrap {
     (engine as? CEFBrowserEngine)?.shutdownNow()
   }
 
+  /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB).
+  @MainActor public static func setEngineLogSizeLimitForTesting(_ bytes: Int) { DewEngineCore.setLogSizeLimitForTesting(bytes) }
+  /// Tests: writes `line` to dew-engine.log.
+  @MainActor public static func engineLogForTesting(_ line: String) { DewEngineCore.logLine(forTesting: line) }
+
   /// Engine diagnostics (browser/ghost window counts, pump, pipe) for tests and perf runs.
   @MainActor public static func diagnostics(_ engine: any BrowserEngine) -> [String: Any] {
     guard let e = engine as? CEFBrowserEngine else { return [:] }

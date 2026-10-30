@@ -53,6 +53,9 @@ final class CEFJSDialogRequest: JSDialogRequest {
   var origin: URL? { core.origin }
   var message: String { core.message }
   var defaultPrompt: String { core.defaultPrompt }
+  var onEngineCancel: (@MainActor () -> Void)? {
+    didSet { core.onEngineCancel = onEngineCancel.map { cancel in { cancel() } } }
+  }
   func respond(accept: Bool, text: String?) { core.respondAccept(accept, text: text) }
 }
 

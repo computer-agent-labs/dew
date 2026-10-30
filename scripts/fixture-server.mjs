@@ -11,13 +11,20 @@
 // and (with --port-file) writes the same JSON to that file.
 //
 // Dynamic routes (all no-store):
-//   /__config.js                 window.FIXTURE = {origin, altOrigin, refusedOrigin, invalidHostURL}
+//   /__config.js                 window.FIXTURE = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL}
+//   /gate?key=K                  an empty script, held while gate K is closed (default: open)
+//   /__gate?key=K&state=closed|open   closes / opens gate K (opening answers every request it held)
+//   /__comeback?state=up|down    starts / stops the "comeback" server (comebackOrigin, down at first): the same pages
+//                                as alt, for a page that failed while its server was down and loads once it's back
 //   /__health                    "ok"
 //   /__report?key=K   POST       store a JSON/text body under K (pages call F.post)
 //   /__report?key=K   GET        stored value or 404;  /__reports GET all;  /__reports DELETE clears
 //   /__hits?path=P               {"path":P,"count":n} number of requests seen for pathname P
 //   /__hits DELETE               reset hit counters
 //   /__requests?path=P           last 50 requests for P (method, headers, time)
+//   /__next?path=P&delay=ms      the next request for pathname P waits ms first;  &fail=1: its connection is dropped
+//          &fail=1&count=N       instead (a network error); &count=N: the next N requests. Arming again replaces it
+//                                (no delay / fail: cleared). Tests of a page loaded again later.
 //   /api/token?delay=ms&state=s  {"token":..., "state":...} after delay
 //   /api/delay?ms=N              {"delayed":N}
 //   /slow?ms=N                   HTML page delivered after N ms
@@ -75,7 +82,9 @@ const reports = new Map();
 const hits = new Map();
 const requestLog = new Map();
 const hanging = new Set();
-let origin = '', altOrigin = '', refusedOrigin = '';
+let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '';
+let comebackPort = 0, comeback = null;
+const gates = new Map();  // key → requests held while the gate is closed
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -227,17 +236,64 @@ function notFound(res, pathname) {
 // ---------- mock Dew backend (/mock-api, /mock-files; scripts/mock-dew) ----------
 const dewMock = createDewMock({send, sendJSON, sendHTML, readBody, log, origin: () => origin});
 
+// One-shot behaviour of the next request for a pathname (/__next): {delay: ms} or {fail: true}.
+const nextRequest = new Map();
+
 // ---------- dynamic routes ----------
 async function route(req, res, url, isAlt) {
   const p = url.pathname;
   const q = url.searchParams;
+  if (p === '/__next') {
+    const next = {delay: clampInt(q.get('delay'), 0, 0, 60000), fail: q.get('fail') === '1', count: clampInt(q.get('count'), 1, 1, 100)};
+    if (next.delay || next.fail) nextRequest.set(q.get('path') || '', next);
+    else nextRequest.delete(q.get('path') || '');
+    return sendJSON(res, 200, {ok: true});
+  }
+  const next = nextRequest.get(p);
+  if (next) {
+    if (--next.count <= 0) nextRequest.delete(p);
+    if (next.delay) await sleep(next.delay);
+    if (next.fail) return res.destroy();
+  }
   if (!isAlt && (p.startsWith('/mock-api/') || p.startsWith('/mock-files/'))) return dewMock(req, res, url);
 
   if (p === '/__config.js') {
-    const cfg = {origin, altOrigin, refusedOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', servedFrom: isAlt ? 'alt' : 'primary'};
+    const cfg = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', servedFrom: isAlt ? 'alt' : 'primary'};
     return send(res, 200, `window.FIXTURE = ${JSON.stringify(cfg)};\n`, {'Content-Type': 'text/javascript; charset=utf-8'});
   }
   if (p === '/__health') return send(res, 200, 'ok', {'Content-Type': 'text/plain'});
+  if (p === '/gate') {
+    const key = q.get('key') || '';
+    const answer = (r) => send(r, 200, ';', {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store'});
+    const held = gates.get(key);
+    if (!held) return answer(res);
+    held.push(res);
+    res.on('close', () => { const i = held.indexOf(res); if (i >= 0) held.splice(i, 1); });
+    return;
+  }
+  if (p === '/__gate') {
+    const key = q.get('key') || '';
+    if (q.get('state') === 'closed') { if (!gates.has(key)) gates.set(key, []); }
+    else if (q.get('state') === 'open') {
+      const held = gates.get(key) || [];
+      gates.delete(key);
+      for (const r of held) if (!r.destroyed) send(r, 200, ';', {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store'});
+    }
+    return sendJSON(res, 200, {key, closed: gates.has(key), held: gates.get(key)?.length ?? 0});
+  }
+  if (p === '/__comeback') {
+    if (q.get('state') === 'up' && !comeback) {
+      const server = http.createServer(handler(true));
+      await listen(server, comebackPort);
+      comeback = server;
+    } else if (q.get('state') === 'down' && comeback) {
+      const server = comeback;
+      comeback = null;
+      server.closeAllConnections?.();
+      await new Promise((r) => server.close(r));
+    }
+    return sendJSON(res, 200, {up: !!comeback, origin: comebackOrigin});
+  }
   if (p === '/__report') {
     const key = q.get('key') || '';
     if (req.method === 'OPTIONS') return send(res, 204, '', {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,DELETE', 'Access-Control-Allow-Headers': '*'});
@@ -480,15 +536,19 @@ for (const s of [primary, alt]) { s.keepAliveTimeout = 5000; s.headersTimeout = 
 const port = await listen(primary, clampInt(args.port, 0, 0, 65535));
 const altPort = await listen(alt, clampInt(args['alt-port'], 0, 0, 65535));
 const refusedPort = await reservedClosedPort();
+comebackPort = await reservedClosedPort();
 origin = `http://${host}:${port}`;
 altOrigin = `http://${host}:${altPort}`;
 refusedOrigin = `http://${host}:${refusedPort}`;
+comebackOrigin = `http://${host}:${comebackPort}`;
 const info = {ready: true, url: origin, altURL: altOrigin, refusedURL: refusedOrigin, port, altPort, root, pid: process.pid};
 if (args['port-file']) fs.writeFileSync(args['port-file'], JSON.stringify(info) + '\n');
 process.stdout.write(JSON.stringify(info) + '\n');
 
 function shutdown() {
   for (const r of hanging) r.destroy();
+  comeback?.closeAllConnections?.();
+  comeback?.close();
   primary.close(); alt.close();
   primary.closeAllConnections?.(); alt.closeAllConnections?.();
   setTimeout(() => process.exit(0), 200).unref();

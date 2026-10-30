@@ -687,11 +687,24 @@ struct ProcessQuery {
   NSString* _colorDocument;
   double _zoomLevel;
   BOOL _isCrashed;
+  // Freed in place (patch 0009, -discard) and not loading again yet: no document, the history kept.
+  BOOL _discarded;
+  // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
+  // what's on screen is the empty document content left there, so nothing is measured or taken from it.
+  BOOL _awaitingDocument;
   NSInteger _errorCode;
   NSString* _errorDescription;
   NSURL* _failedURL;
+  /// The main frame's document of the moment for the main-content signal: bumped at every main-frame commit, failure
+  /// and renderer exit, so a renderer's reply about an earlier document (DEW_MSG_CONTENT) is dropped.
+  NSUInteger _contentGeneration;
+  NSDate* _mainContentLoadedAt;
+  NSDate* _navigationPendingSince;
+  NSURL* _pendingNavigationURL;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
+  // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
+  __weak DewJSDialogRequest* _pendingJSDialog;
   // Camera / microphone requests not answered yet (the person, or macOS after them): refused when the page closes.
   // CEF's callback holds the browser, which holds its request context — a private page's profile.
   NSHashTable<DewPromptRequest*>* _pendingMediaPrompts;
@@ -875,6 +888,9 @@ struct ProcessQuery {
 - (BOOL)isCrashed {
   return _isCrashed;
 }
+- (BOOL)isDiscarded {
+  return _discarded;
+}
 - (NSInteger)errorCode {
   return _errorCode;
 }
@@ -883,6 +899,12 @@ struct ProcessQuery {
 }
 - (NSURL*)failedURL {
   return _failedURL;
+}
+- (NSDate*)mainContentLoadedAt {
+  return _mainContentLoadedAt;
+}
+- (NSDate*)navigationPendingSince {
+  return _navigationPendingSince;
 }
 - (BOOL)hasVideo {
   return _hasVideo;
@@ -1521,6 +1543,13 @@ static void ScheduleChromiumOcclusionUpdate() {
     _wantsFocus = NO;
   }
   [self updateGhostVisibility];
+  if (visible && !_discarded && [self discardedElsewhere]) {
+    Log("browser %ld: shown discarded by Chromium; loading it again", (long)_handleIdentifier);
+    [self markDiscarded];
+  }
+  if (visible && _discarded) {
+    [self reloadIfDiscarded];
+  }
   if (visible) {
     // Shown again: measured once it has painted, unless the accepted measurement still stands (or one is due anyway).
     if (_topSampleWanted || ![self acceptedMeasurementStands]) {
@@ -1819,6 +1848,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [r dismissFromEngine];
   }
   [_pendingPermissions removeAllObjects];
+  [self cancelPendingJSDialog];
   for (DewPromptRequest* r in _pendingMediaPrompts.allObjects) {
     [r cancel];
   }
@@ -1884,6 +1914,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _url = url;
   [self clearError];
+  [self endDiscard];
   __weak DewBrowser* weakSelf = self;
   [self whenCreated:^{
     DewBrowser* s = weakSelf;
@@ -1895,6 +1926,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)goBack {
   [self clearError];
+  [self endDiscard];
   if (_cefBrowser) {
     _cefBrowser->GoBack();
   }
@@ -1902,6 +1934,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)goForward {
   [self clearError];
+  [self endDiscard];
   if (_cefBrowser) {
     _cefBrowser->GoForward();
   }
@@ -1939,6 +1972,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
                      }
                      NSString* params = [NSString stringWithFormat:@"{\"entryId\":%@}", entries[target][@"id"]];
                      [s clearError];
+                     [s endDiscard];
                      [s executeDevToolsMethod:@"Page.navigateToHistoryEntry"
                                    paramsJSON:params
                                    completion:^(NSString*, NSString*){
@@ -1948,7 +1982,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>*))completion {
   std::vector<CefString> ids;
-  if (_cefBrowser) {
+  if (_cefBrowser && !_discarded) {
     _cefBrowser->GetFrameIdentifiers(ids);
   }
   if (ids.empty()) {
@@ -2035,6 +2069,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
   [self clearError];
+  [self endDiscard];
   if (_isCrashed) {
     _isCrashed = NO;
     [self notify:DewStateFieldCrash];
@@ -2360,6 +2395,13 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward {
   DewStateFields f = 0;
+  if (loading && _discarded) {
+    // The page's old error goes first, while it still reads as freed (a report of it never looks like a load that
+    // ended), then it's loading.
+    [self clearError];  // an error the page had before it was freed isn't this load's
+    _discarded = NO;
+    f |= DewStateFieldDiscard;
+  }
   if (_isLoading != loading) {
     _isLoading = loading;
     if (!loading && _topEdgeProvisional) {
@@ -2368,6 +2410,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     f |= DewStateFieldLoading;
     if (!loading) {
       _progress = 1.0;
+      // A navigation that ended without committing or failing (stopped, a download, a 204) is over too.
+      f |= [self endPendingNavigation];
       [self refreshZoomLevel];
       [self syncCommittedURL];
       if (!_faviconURLFetched && _url && ([_url.scheme isEqualToString:@"http"] || [_url.scheme isEqualToString:@"https"])) {
@@ -2392,6 +2436,15 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadStartMainFrame:(NSURL*)documentURL {
+  [self endDiscard];
+  _awaitingDocument = NO;
+  // A document committed: an error shown for this page is over. Chromium's own retry of an error page (auto-reload) and
+  // any later load of the failed address commit without Dew asking, and `onAddressChange` clears only for another
+  // address. CEF never reports an error page's commit here (`OnLoadError` alone); chrome-error:// is never taken for one.
+  if (![documentURL.scheme.lowercaseString isEqualToString:@"chrome-error"]) {
+    [self clearError];
+  }
+  [self mainDocumentCommitted:documentURL];
   ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
   ++_topSamplePump;  // a pending deadline belongs to the previous document
   ++_topSampleRefresh;
@@ -2441,6 +2494,93 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+// MARK: Main content (additive: none of this touches isLoading, progress, the error or the top-colour sampling)
+
+/// Ends a pending main-frame navigation; returns DewStateFieldContent if there was one.
+- (DewStateFields)endPendingNavigation {
+  if (!_navigationPendingSince) {
+    return 0;
+  }
+  _navigationPendingSince = nil;
+  _pendingNavigationURL = nil;
+  return DewStateFieldContent;
+}
+
+/// A new document generation without its main content yet (a commit, a failure, a renderer exit), ending a pending
+/// navigation unless `keepPending`; returns DewStateFieldContent if anything changed.
+- (DewStateFields)resetMainContentKeepingPending:(BOOL)keepPending {
+  ++_contentGeneration;
+  DewStateFields f = keepPending ? 0 : [self endPendingNavigation];
+  if (_mainContentLoadedAt) {
+    _mainContentLoadedAt = nil;
+    f |= DewStateFieldContent;
+  }
+  return f;
+}
+
+- (DewStateFields)resetMainContent {
+  return [self resetMainContentKeepingPending:NO];
+}
+
+/// A main-frame document committed: asks its renderer to say when the document current there now reaches
+/// DOMContentLoaded (the helper answers at once if it already has). The commit's generation goes with the question and
+/// comes back with the answer, so a late answer about the previous document is dropped (`DEW_MSG_CONTENT`). A new
+/// browser's about:blank commits while its first real navigation is already under way: that one stays pending (else
+/// the blank page would count as the page's content).
+- (void)mainDocumentCommitted:(NSURL*)documentURL {
+  const BOOL blankBeforePending = [documentURL.absoluteString hasPrefix:@"about:blank"] && _pendingNavigationURL &&
+                                  ![_pendingNavigationURL.absoluteString hasPrefix:@"about:blank"];
+  if (DewStateFields f = [self resetMainContentKeepingPending:blankBeforePending]) {
+    [self notify:f];
+  }
+  CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+  if (main) {
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_CONTENT);
+    msg->GetArgumentList()->SetInt(0, (int)_contentGeneration);
+    main->SendProcessMessage(PID_RENDERER, msg);
+  }
+}
+
+- (void)mainContentLoaded {
+  if (_mainContentLoadedAt || _errorCode != 0) {
+    return;
+  }
+  _mainContentLoadedAt = [NSDate date];
+  [self notify:DewStateFieldContent];
+}
+
+- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect {
+  _pendingNavigationURL = url;
+  if (_navigationPendingSince && redirect) {
+    return;  // the same navigation, redirected
+  }
+  _navigationPendingSince = [NSDate date];
+  [self notify:DewStateFieldContent];
+}
+
+/// A main-frame navigation ended with ERR_ABORTED (it became a download, `OnBeforeBrowse` cancelled its redirect, another
+/// navigation replaced it): no error and no commit, so it's no longer pending, unless the abort is an older navigation's
+/// (a replaced one's abort can come after its replacement started: that one stays pending).
+- (void)onMainFrameNavigationAborted:(NSURL*)url {
+  if (url && _pendingNavigationURL && [url isEqual:_pendingNavigationURL]) {
+    if (DewStateFields f = [self endPendingNavigation]) {
+      [self notify:f];
+    }
+  }
+}
+
+/// The current main frame's document finished loading: its DOMContentLoaded is behind it (a document without the
+/// helper's script, one back from the back-forward cache). Never an error page's load: its `OnLoadError` came first and
+/// the error stays until the next commit (`mainContentLoaded`); its frame can report the failed address.
+- (void)onMainFrameLoadEnded:(CefRefPtr<CefFrame>)frame {
+  CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!frame || !main || frame->GetIdentifier().ToString() != main->GetIdentifier().ToString() ||
+      [ToURL(main->GetURL()).scheme.lowercaseString isEqualToString:@"chrome-error"]) {
+    return;
+  }
+  [self mainContentLoaded];
+}
+
 - (void)onLoadEndMainFrame:(int)httpStatus {
   [self observeContentFrames];  // a cross-process navigation brings a new RWHV
   [self scheduleContentFill];
@@ -2473,6 +2613,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL*)url {
+  _awaitingDocument = NO;  // the error page is what's shown now
   _errorCode = code;
   NSString* desc = text;
   if ([desc hasPrefix:@"net::"]) {
@@ -2480,10 +2621,19 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _errorDescription = desc;
   _failedURL = url;
-  [self notify:DewStateFieldLoading];
+  [self notify:DewStateFieldLoading | [self resetMainContent]];
+}
+
+- (void)onMainFrameNavigationCancelled {
+  [self.delegate browserDidCancelMainFrameNavigation:self];
 }
 
 - (void)onRenderProcessTerminated:(int)status {
+  if (_discarded) {
+    // Freed in place: no document to lose (the renderer it shared with another page went); it loads again when shown.
+    Log("browser %ld: renderer gone while freed in place (status %d): not a crash", (long)_handleIdentifier, status);
+    return;
+  }
   static NSString* const names[] = {@"abnormal", @"killed", @"crashed", @"oom", @"launch-failed", @"integrity-failure"};
   NSString* reason = (status >= 0 && status < 6) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
   _isCrashed = YES;
@@ -2500,7 +2650,72 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _mediaFrames.clear();
   _isAudible = NO;
   _isEditableFocused = NO;
-  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus];
+  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus | [self resetMainContent]];
+}
+
+// MARK: Discard (Chromium patch 0009)
+
+// Frees the hidden page in place: content drops its frames (and its renderer, once nothing else uses it) and keeps the
+// history with each entry's page state (scroll position, form fields). The page loads its current entry again once
+// shown (content's NavigationController::SetActive) or on -reloadIfDiscarded.
+- (BOOL)discard {
+  const dew::PageDiscardExports& e = dew::PageDiscard();
+  if (_closed || !_cefBrowser || !e.discard || _active || _isCrashed) {
+    return NO;  // a crashed page has no renderer to free; it's reloaded when shown
+  }
+  if (_discarded) {
+    return YES;
+  }
+  const int result = e.discard(_cefBrowser->GetIdentifier());
+  if (result != 1) {
+    Log("browser %ld: discard refused (%d)", (long)_handleIdentifier, result);
+    return NO;
+  }
+  Log("browser %ld: discarded, history kept", (long)_handleIdentifier);
+  [self markDiscarded];
+  return YES;
+}
+
+// The page has no document until it loads again: per-document state goes, nothing is measured meanwhile.
+- (void)markDiscarded {
+  _discarded = YES;
+  _awaitingDocument = YES;
+  ++_documentGeneration;  // a capture of the freed document never lands on the page
+  ++_topSamplePump;
+  _topSampleWanted = NO;
+  _isLoading = NO;
+  _editableFrames.clear();
+  _mediaFrames.clear();
+  _isAudible = NO;
+  _hasVideo = NO;
+  _isInPictureInPicture = NO;
+  _isEditableFocused = NO;
+  _capCamera = _capMic = _capScreen = NO;
+  // No main content either (a later answer about the freed document is dropped: its generation is gone).
+  [self notify:DewStateFieldDiscard | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldMedia | DewStateFieldFocus |
+               DewStateFieldCapture | [self resetMainContent]];
+}
+
+// Discarded without -discard (Chromium patch 0009 turns Chrome's own discards off: a safety net).
+- (BOOL)discardedElsewhere {
+  const dew::PageDiscardExports& e = dew::PageDiscard();
+  return _cefBrowser && !_closed && e.wasDiscarded && e.wasDiscarded(_cefBrowser->GetIdentifier()) == 1;
+}
+
+- (void)reloadIfDiscarded {
+  const dew::PageDiscardExports& e = dew::PageDiscard();
+  if (_discarded && _cefBrowser && !_closed && e.loadIfNecessary) {
+    [self clearError];  // an error the page had before it was freed isn't this load's
+    e.loadIfNecessary(_cefBrowser->GetIdentifier());
+  }
+}
+
+// A navigation or a load started: the page has (or is getting) a document again.
+- (void)endDiscard {
+  if (_discarded) {
+    _discarded = NO;
+    [self notify:DewStateFieldDiscard];
+  }
 }
 
 - (void)onMediaAccessVideo:(BOOL)video audio:(BOOL)audio {
@@ -2636,6 +2851,15 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == DEW_MSG_EDITED) {
     [self.delegate browserUserDidEdit:self];
+  } else if (name == DEW_MSG_CONTENT) {
+    // The main frame's document that was current when its commit's generation reached the renderer has reached
+    // DOMContentLoaded: taken only from the current main frame, for the current generation, with no error shown.
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (!args || args->GetSize() < 1 || !frame || !main || _awaitingDocument ||
+        frame->GetIdentifier().ToString() != main->GetIdentifier().ToString() || args->GetInt(0) != (int)_contentGeneration) {
+      return;  // (freed in place, no document committed since: the empty document's never counts)
+    }
+    [self mainContentLoaded];
   } else if (name == DEW_MSG_PROCESS) {
     if (!args || args->GetSize() < 2) {
       return;
@@ -2655,7 +2879,8 @@ static NSColor* ParseCSSColor(NSString* s) {
     _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2)};
     [self recomputeMedia];
   } else if (name == DEW_MSG_COLORS) {
-    if (!args || args->GetSize() < 2 || (frame && !frame->IsMain())) {
+    // A freed page's empty document (still in a renderer another page uses) reports too: never its colours.
+    if (!args || args->GetSize() < 2 || (frame && !frame->IsMain()) || _awaitingDocument) {
       return;
     }
     // Only the current main frame's, and of one document: the first report taken since the main frame's load start
@@ -2903,7 +3128,8 @@ static NSColor* ParseCSSColor(NSString* s) {
 // Takes the due measurement if everything allows it now; otherwise arms the one deadline at which the time-based
 // conditions clear (scrolling, the top's state and the page being shown re-run this when they change).
 - (void)pumpTopSample {
-  if (!_topSampleWanted || _closed || !_active || !_ghostVisible || _topSampleInFlight || ![self topSamplingAllowed]) {
+  if (!_topSampleWanted || _closed || _awaitingDocument || !_active || !_ghostVisible || _topSampleInFlight ||
+      ![self topSamplingAllowed]) {
     return;
   }
   const NSTimeInterval now = DewUptime();
@@ -2953,7 +3179,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
-  if (!_cefBrowser || !_active || !_ghostVisible || _closed || ![self topSamplingAllowed]) {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed || _awaitingDocument || ![self topSamplingAllowed]) {
     _topSampleWanted = YES;  // still due: taken when the page is shown / back at its top
     return;
   }
@@ -3408,7 +3634,17 @@ static NSColor* ParseCSSColor(NSString* s) {
   if (!d) {
     return NO;
   }
-  return [d browser:self requestsJSDialog:request];
+  BOOL handled = [d browser:self requestsJSDialog:request];
+  if (handled) {
+    _pendingJSDialog = request;
+  }
+  return handled;
+}
+
+- (void)cancelPendingJSDialog {
+  DewJSDialogRequest* request = _pendingJSDialog;
+  _pendingJSDialog = nil;
+  [request dismissFromEngine];
 }
 
 - (void)onPermissionRequest:(DewPermissionRequest*)request {
@@ -3587,6 +3823,10 @@ static NSColor* ParseCSSColor(NSString* s) {
 - (void)evaluateJavaScript:(NSString*)script
                userGesture:(BOOL)userGesture
                 completion:(void (^)(NSString*, NSString*))completion {
+  if (_discarded) {
+    completion(nil, @"the page is discarded");  // no document to run in until it loads again
+    return;
+  }
   NSDictionary* params = @{
     @"expression" : script ?: @"",
     @"returnByValue" : @YES,
@@ -3708,6 +3948,10 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)captureSnapshotWithCompletion:(void (^)(NSImage*))completion {
+  if (_awaitingDocument) {
+    completion(nil);
+    return;
+  }
   __block BOOL done = NO;
   void (^finish)(NSImage*) = ^(NSImage* img) {
     if (done) {
@@ -4154,6 +4398,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
 - (NSDictionary<NSString*, id>*)debugInfo {
   NSMutableDictionary* d = [NSMutableDictionary dictionary];
   d[@"handle"] = @(_handleIdentifier);
+  d[@"discarded"] = @(_discarded);
+  d[@"awaitingDocument"] = @(_awaitingDocument);
   d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);

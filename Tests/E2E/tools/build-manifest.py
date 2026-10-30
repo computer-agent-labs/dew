@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Record build identity without browsing/profile data."""
+"""Record build identity without browsing/profile data.
+
+The engine and executable hashes are the app's. sourceRevision / sourceTreeSHA256 / trackedDiffSHA256 describe `root`
+as it is when this runs, so they describe the app only when it runs right after building from `root`. To show two
+apps differ only in their engine, compare the apps (compare-app-builds.py)."""
 import hashlib
 import json
 from pathlib import Path
@@ -25,12 +29,14 @@ for name in sorted(set(filter(None, paths))):
 
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
 fw = app / 'Contents/Frameworks/Chromium Embedded Framework.framework'
+engine = plistlib.loads((fw / 'Resources/Info.plist').read_bytes())
 data = {'app': str(app.resolve()), 'sourceRevision': command('git', '-C', str(root), 'rev-parse', 'HEAD'),
         'sourceTreeSHA256': source_hash.hexdigest(),
         'trackedDiffSHA256': hashlib.sha256(subprocess.check_output(['git', '-C', str(root), 'diff', 'HEAD', '--', 'Sources', 'Tests', 'Config', 'project.yml'])).hexdigest(),
         'executableSHA256': sha(app / 'Contents/MacOS' / info['CFBundleExecutable']),
         'engineSHA256': sha(fw / 'Chromium Embedded Framework'),
-        'patches': plistlib.loads((fw / 'Resources/Info.plist').read_bytes()).get('DewChromiumPatches', []),
+        'patches': engine.get('DewChromiumPatches', []), 'engineBuild': engine.get('DewEngineBuild', 'dev'),
+        'engineSourceStateSHA256': engine.get('DewSourceStateSHA256'),
         'version': info['CFBundleShortVersionString'], 'build': info['CFBundleVersion'],
         'os': command('sw_vers', '-productVersion'), 'osBuild': command('sw_vers', '-buildVersion'),
         'architecture': command('uname', '-m')}

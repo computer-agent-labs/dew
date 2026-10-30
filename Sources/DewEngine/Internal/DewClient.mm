@@ -382,9 +382,12 @@ bool Client::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
                               const CefString& message,
                               const CefString& source,
                               int line) {
+#if DEBUG
+  // Development builds only: a page's console text stays out of a published build's log (privacy).
   if (!IsOffTheRecord(Resolve(browser), browser)) {
     Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), source.ToString().c_str(), line);
   }
+#endif
   return false;
 }
 
@@ -439,6 +442,7 @@ void Client::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
   }
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadEndMainFrame:httpStatusCode];
+    [b onMainFrameLoadEnded:frame];
   }
 }
 
@@ -453,7 +457,13 @@ void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
   Log("OnLoadError %d %s %s", errorCode, errorText.ToString().c_str(),
       Loggable(IsOffTheRecord(Resolve(browser), browser), failedUrl).c_str());
   if (errorCode == ERR_ABORTED) {
-    return;  // Navigations replaced by another navigation / downloads.
+    // Navigations replaced by another navigation / downloads: no error for the page, only the
+    // news that it was cancelled (a crash reload that never loads is forgotten, TabRuntime).
+    if (DewBrowser* b = Resolve(browser)) {
+      [b onMainFrameNavigationAborted:ToURL(failedUrl)];
+      [b onMainFrameNavigationCancelled];
+    }
+    return;
   }
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadError:errorCode text:ToNS(errorText) url:ToURL(failedUrl)];
@@ -505,6 +515,10 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     return false;
   }
   const bool main = frame->IsMain();
+  if (main && is_redirect) {
+    // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
+    [b onMainFrameNavigationStarted:url redirect:YES];
+  }
   DewNavigationPolicy policy = [b decidePolicyForURL:url
                                         isMainFrame:main
                                         userGesture:user_gesture
@@ -534,6 +548,9 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
       [b onPrompt:req];
     });
     return true;
+  }
+  if (main && !is_redirect) {
+    [b onMainFrameNavigationStarted:url redirect:NO];
   }
   return false;
 }
@@ -789,7 +806,14 @@ bool Client::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser,
   return true;
 }
 
-void Client::OnResetDialogState(CefRefPtr<CefBrowser> browser) {}
+// CEF's JavaScriptDialogManager says a pending dialog is over (the page committed in another process, the page is going
+// away; also right after every answered dialog): it forgets it, and the client dismisses it (Chrome's own dialogs close
+// and answer "cancel" then, TabModalDialogManager::CancelDialogs).
+void Client::OnResetDialogState(CefRefPtr<CefBrowser> browser) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b cancelPendingJSDialog];
+  }
+}
 
 // MARK: Keyboard
 

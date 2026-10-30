@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// UI-level E2E of the real Dew shell. Everything a test verifies as user behaviour is driven with posted NSEvents
 /// on the real window (row clicks, 120 Hz real-time drags, menu shortcuts); the shell driver (E2EDrivers.shell — the
@@ -802,9 +803,13 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
+      addDiscardTests(s)
 
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
+
+      // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
+      addErrorCardTests(s)
 
       // MARK: Liquid Glass frame and sidebar (UILiquidGlassTests.swift)
       addLiquidGlassTests(s)
@@ -860,6 +865,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)
+      addStabilityTests(s)
       // MARK: Page switch, tile click and resize lag (UILagTests.swift)
       addLagTests(s)
     }
@@ -944,6 +951,21 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.localStorage === '\(token)' && window.__result.cookie === '\(token)'", timeout: 5)
         try ctx.persistExpected(["engineToken": String(token)])
       }
+      s.test("engine: a page's renderer crashes on purpose (counted for the next launch's crash summary)", requires: [.realEngine]) { ctx in
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        // A page already loaded: crashing it changes nothing that's saved (it reloads at its address).
+        let tab = try ctx.unwrap(app.library.allTabs.first { app.runtime.browser(for: $0) != nil && !app.runtime.isPrivate($0) }, "a loaded page")
+        let handle = try ctx.unwrap(app.runtime.browser(for: tab), "its browser")
+        let before = CrashReports.lastRun(in: app.defaults)?.pageCrashes ?? 0
+        let crashStart = Date().addingTimeInterval(-1)
+        // Intended: its report (written up to ~20 s later) isn't a finding. Nothing is deleted.
+        ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
+        Task { @MainActor in _ = await DewEngineBootstrap.devTools(handle, method: "Page.crash", params: nil) }
+        try await ctx.waitUntil("the crash is counted for this run", timeout: 10) {
+          (CrashReports.lastRun(in: app.defaults)?.pageCrashes ?? 0) == before + 1
+        }
+        try ctx.persistExpected(["pageCrashes": String(before + 1)])
+      }
     }
   }
 
@@ -1017,6 +1039,18 @@ final class UISuites: E2ESuiteProvider {
         let r = try await ctx.pageResult(br.handle)
         ctx.expectEqual(r["localStorage"].string, token, "localStorage persisted")
         ctx.expectEqual(r["cookie"].string, token, "cookie persisted")
+      }
+      s.test("relaunch: the previous run's crash summary has the page crash it counted, and Dew itself didn't crash",
+             timeout: 60, requires: [.realEngine]) { ctx in
+        let expected = try ctx.unwrap(ctx.persistedExpected()["pageCrashes"].flatMap { Int($0) }, "phase-1 crash (did persist-write run?)")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        // The app looks 10 s after launch (for Dew's own crash report).
+        try await ctx.waitUntil("the previous run's summary", timeout: 40, poll: 1) { CrashReports.previousRunSummary(in: app.defaults) != nil }
+        let summary = try ctx.unwrap(CrashReports.previousRunSummary(in: app.defaults), "summary")
+        ctx.log("previous run: page crashes \(summary.pageCrashes), Dew crashed \(summary.appCrashed)")
+        ctx.expectEqual(summary.pageCrashes, expected, "the page crash counted by that run")
+        ctx.expect(!summary.appCrashed, "the app itself didn't crash")
+        ctx.expectEqual(CrashReports.lastRun(in: app.defaults)?.pid, ProcessInfo.processInfo.processIdentifier, "this launch is on record now")
       }
       // Last: it closes the restored second window.
       addWindowsPersistVerifyTest(s)

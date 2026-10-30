@@ -1,0 +1,59 @@
+{"app_name": "Dew", "timestamp": "2026-10-29 02:10:00.00 -0700", "app_version": "0.0.4", "slice_uuid": "00000000-0000-0000-0000-000000000000", "build_version": "5", "platform": 1, "bundleID": "com.dewbrowser.macos", "share_with_app_devs": 0, "is_first_party": 0, "bug_type": "309", "os_version": "macOS 27.0.1 (26A434)", "roots_installed": 0, "name": "Dew", "incident_id": "00000000-0000-0000-0000-000000000000"}
+{
+  "uptime": 1000,
+  "procRole": "Foreground",
+  "version": 2,
+  "userID": 501,
+  "deployVersion": 210,
+  "modelCode": "Mac00,0",
+  "coalitionID": 119000,
+  "osVersion": {
+    "train": "macOS 27.0.1",
+    "build": "26A434",
+    "releaseType": "User"
+  },
+  "captureTime": "2026-10-29 02:09:58.0000 -0700",
+  "codeSigningMonitor": 1,
+  "incident": "00000000-0000-0000-0000-000000000000",
+  "pid": 5667,
+  "translated": false,
+  "cpuType": "ARM-64",
+  "procLaunch": "2026-10-29 02:00:00.0000 -0700",
+  "procStartAbsTime": 1,
+  "procExitAbsTime": 2,
+  "procName": "Dew",
+  "procPath": "/Users/USER/*/Dew.app/Contents/MacOS/Dew",
+  "bundleInfo": {
+    "CFBundleShortVersionString": "0.0.4",
+    "CFBundleVersion": "5",
+    "CFBundleIdentifier": "com.dewbrowser.macos"
+  },
+  "parentProc": "launchd",
+  "parentPid": 1,
+  "coalitionName": "com.dewbrowser.macos",
+  "crashReporterKey": "00000000-0000-0000-0000-000000000000",
+  "bootSessionUUID": "11111111-AAAA-4BBB-8CCC-DDDDDDDDDDDD",
+  "exception": {
+    "codes": "0x0000000000000001, 0x0000000000000000",
+    "rawCodes": [
+      1,
+      0
+    ],
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV",
+    "subtype": "KERN_INVALID_ADDRESS at 0x0000000000000000"
+  },
+  "faultingThread": 0,
+  "threads": [
+    {
+      "triggered": true,
+      "id": 1,
+      "frames": [
+        {
+          "imageOffset": 0,
+          "imageIndex": 0
+        }
+      ]
+    }
+  ]
+}
