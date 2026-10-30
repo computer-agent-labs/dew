@@ -8,7 +8,7 @@ import DewCore
 /// exactly where the window is about to open; a sunrise lights it from below and a drop's ring clears the dew on it;
 /// then the dimming lifts and the window takes the glass's place.
 /// `GlassIntroShader` draws it into a transparent window above everything, whose alpha darkens the real desktop (no
-/// screenshot or screen-recording permission). Any key or click skips it.
+/// screenshot or screen-recording permission). Any key (but ⌘ shortcuts) or mouse button skips it.
 @MainActor
 final class GlassIntro: NSObject, MTKViewDelegate {
   /// The look's length: the drop lands at 2.4 s, the desktop is back by 6 s.
@@ -78,7 +78,6 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     super.init()
     view.delegate = self
     overlay.contentView = view
-    overlay.onSkip = { [weak self] in self?.reveal(fading: 0.3) }
   }
 
   /// Compiles the shader (off the main thread, with macOS's Metal compiler), then plays; if it doesn't compile, shows
@@ -96,6 +95,15 @@ final class GlassIntro: NSObject, MTKViewDelegate {
       self.pipeline = pipeline
       overlay.makeKeyAndOrderFront(nil)
       view.isPaused = false
+      Self.log.info("Glass intro: on screen (app active: \(NSApp.isActive, privacy: .public))")
+      // At the app's event entry, before any window: while the app isn't frontmost, a window takes a click only as the
+      // one that brings the app forward.
+      (NSApp as? DewApplication)?.takesPress = { [weak self] event in
+        guard let self, !(event.type == .keyDown && event.modifierFlags.contains(.command)) else { return false }
+        Self.log.info("Glass intro: skipped (event type \(event.type.rawValue, privacy: .public))")
+        reveal(fading: 0.3)
+        return true
+      }
       // Never outstay the intro, even if no frames come (an asleep display draws none).
       Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(Self.duration + 2))
@@ -146,7 +154,8 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private func reveal(fading duration: CFTimeInterval) {
     guard !revealed else { return }
     revealed = true
-    // From here clicks reach the window under the fading glass.
+    // From here presses and clicks reach the window under the fading glass.
+    (NSApp as? DewApplication)?.takesPress = nil
     overlay.ignoresMouseEvents = true
     Self.log.info("Glass intro: showing the window")
     onReveal?()
@@ -172,18 +181,12 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     view.isPaused = true
     view.delegate = nil
     overlay.orderOut(nil)
-    overlay.onSkip = nil
     onDone?()
     onDone = nil
   }
 }
 
-/// Borderless, above everything, and able to take keys: any key or click skips the intro.
+/// Borderless and above everything, yet able to be the key window, so keys come to the app while it shows.
 private final class IntroWindow: NSWindow {
-  var onSkip: (() -> Void)?
   override var canBecomeKey: Bool { true }
-  override func keyDown(with event: NSEvent) { onSkip?() }
-  override func mouseDown(with event: NSEvent) { onSkip?() }
-  override func rightMouseDown(with event: NSEvent) { onSkip?() }
-  override func otherMouseDown(with event: NSEvent) { onSkip?() }
 }
