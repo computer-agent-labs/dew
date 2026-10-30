@@ -38,7 +38,9 @@ extension UISuites {
       }
       app.runtime.runSuspensionPass()
       ctx.expect(d.e2eBrowser(tabID: tree["form"]) === form, "the typed page retains its exact browser")
-      ctx.expect(d.e2eBrowser(tabID: tree["control"]) == nil, "the independent eligible page really unloaded")
+      let control = try ctx.unwrap(UUID(uuidString: tree["control"]).flatMap(app.findTab), "control page")
+      ctx.expect(!control.isLoaded, "the independent eligible page really unloaded")
+      ctx.expect(control.liveState.isDiscarded == app.runtime.keepsHistoryWhenFreeing, "freed in place exactly when the engine can")
       try await ctx.clickRow(d, w, tree["form"])
       try await ctx.waitForJS(form, "window.__suspensionToken === 'same-document' && document.querySelector('#plain').value === 'unsaved draft'", timeout: 3)
     }

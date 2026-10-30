@@ -122,7 +122,8 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2eCloseTabs(ids: [String]) async
   /// Optional: delete a workspace created by a test (keeps profiles comparable across perf runs).
   func e2eDeleteWorkspace(id: String) async
-  /// Optional: number of live engine browsers the shell currently keeps (suspension policy visibility).
+  /// Optional: number of live engine browsers the shell currently keeps (suspension policy visibility); a page freed in
+  /// place (`TabLiveState.isDiscarded`) doesn't count.
   func e2eLiveBrowserCount() -> Int?
   /// Optional (setup): pop a tab out into a mini-window.
   func e2eOpenMiniWindow(tabID: String) async

@@ -112,6 +112,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;
 @property(nonatomic, readonly) BOOL isCrashed;
+/// Freed in place (Chromium patch 0009, -discard) and not loading again yet: no document, its history kept.
+@property(nonatomic, readonly) BOOL isDiscarded;
 @property(nonatomic, readonly) NSInteger errorCode;  // 0 == no error
 @property(nonatomic, readonly, copy, nullable) NSString* errorDescription;
 @property(nonatomic, readonly, copy, nullable) NSURL* failedURL;
@@ -177,6 +179,10 @@ NS_SWIFT_UI_ACTOR
 - (void)togglePictureInPicture;
 - (void)exitFullscreen;
 - (void)captureSnapshotWithCompletion:(void (^)(NSImage* _Nullable image))completion;
+/// Frees the hidden page in place, keeping its history and each entry's page state; it loads again once shown or on
+/// -reloadIfDiscarded. NO when the framework lacks patch 0009 or the page refuses (shown, a navigation about to commit).
+- (BOOL)discard;
+- (void)reloadIfDiscarded;
 - (void)close:(BOOL)force;
 
 /// Test hook: the next context menu is not shown; the item titled `title` is chosen instead

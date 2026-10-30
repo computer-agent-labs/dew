@@ -153,6 +153,8 @@ NS_SWIFT_UI_ACTOR
 - (void)shutdownWithCompletion:(void (^)(void))completion;
 /// Startup self-check of the private Chromium view classes it depends on (empty == OK).
 @property(nonatomic, readonly, copy) NSArray<NSString*>* selfCheckFailures;
+/// Hidden pages can be freed in place, keeping their history (Chromium patch 0009 with WebContentsDiscard on).
+@property(nonatomic, readonly) BOOL canDiscardPages;
 
 // MARK: Browser-level DevTools (in-process pipe)
 @property(nonatomic, readonly) BOOL hasBrowserPipe;

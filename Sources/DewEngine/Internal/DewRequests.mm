@@ -21,22 +21,29 @@ struct DownloadDangerExports {
   bool (*info)(const char* guid, int64_t out[6]) = nullptr;
 };
 
-const DownloadDangerExports& DangerExports() {
-  static const DownloadDangerExports exports = [] {
-    DownloadDangerExports e;
+// The loaded CEF framework's image, for the Dew patches' exports (nil if it isn't loaded).
+void* FrameworkHandle() {
+  static void* const handle = [] () -> void* {
     // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by.
     for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
       const char* name = _dyld_get_image_name(i);
-      if (!name || !strstr(name, "/Chromium Embedded Framework.framework/")) {
-        continue;
+      if (name && strstr(name, "/Chromium Embedded Framework.framework/")) {
+        return dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
       }
-      if (void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD)) {
-        e.guid = (bool (*)(int, uint32_t, char*, size_t))dlsym(handle, "dew_download_guid");
-        e.dangerType = (int (*)(const char*))dlsym(handle, "dew_download_danger_type");
-        e.keep = (bool (*)(const char*))dlsym(handle, "dew_download_keep_dangerous");
-        e.info = (bool (*)(const char*, int64_t*))dlsym(handle, "dew_download_info");
-      }
-      break;
+    }
+    return nullptr;
+  }();
+  return handle;
+}
+
+const DownloadDangerExports& DangerExports() {
+  static const DownloadDangerExports exports = [] {
+    DownloadDangerExports e;
+    if (void* handle = FrameworkHandle()) {
+      e.guid = (bool (*)(int, uint32_t, char*, size_t))dlsym(handle, "dew_download_guid");
+      e.dangerType = (int (*)(const char*))dlsym(handle, "dew_download_danger_type");
+      e.keep = (bool (*)(const char*))dlsym(handle, "dew_download_keep_dangerous");
+      e.info = (bool (*)(const char*, int64_t*))dlsym(handle, "dew_download_info");
     }
     return e;
   }();
@@ -48,6 +55,25 @@ const DownloadDangerExports& DangerExports() {
 namespace dew {
 bool DownloadDangerSupported() {
   return DangerExports().guid && DangerExports().dangerType && DangerExports().keep && DangerExports().info;
+}
+
+const PageDiscardExports& PageDiscard() {
+  static const PageDiscardExports exports = [] {
+    PageDiscardExports e;
+    void* handle = FrameworkHandle();
+    if (!handle) {
+      return e;
+    }
+    e.supported = (bool (*)())dlsym(handle, "dew_page_discard_supported");
+    e.discard = (int (*)(int))dlsym(handle, "dew_page_discard");
+    e.wasDiscarded = (int (*)(int))dlsym(handle, "dew_page_was_discarded");
+    e.loadIfNecessary = (bool (*)(int))dlsym(handle, "dew_page_load_if_necessary");
+    if (!e.supported || !e.discard || !e.wasDiscarded || !e.loadIfNecessary) {
+      e = PageDiscardExports();
+    }
+    return e;
+  }();
+  return exports;
 }
 }  // namespace dew
 

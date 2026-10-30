@@ -20,7 +20,8 @@ final class RealWorldSuites: E2ESuiteProvider {
   /// Real-profile mode, decided at launch (test names depend on it).
   static let realProfileMode = ProcessInfo.processInfo.arguments.contains { $0 == "--rw-real-profile" || $0.hasPrefix("--rw-real-profile=") }
 
-  /// Check actual unloaded browser handles while accounting for state that URL-only suspension cannot restore.
+  /// Check actual unloaded browser handles while accounting for state that URL-only suspension cannot restore (a page
+  /// freed in place keeps its history, `TabRuntime.discard`).
   @MainActor static func checkSuspension(_ ctx: E2EContext, _ app: AppState, prefix: String) async {
     let runtime = app.runtime
     let candidates = runtime.suspensionCandidates
@@ -29,7 +30,7 @@ final class RealWorldSuites: E2ESuiteProvider {
     let before = runtime.loadedTabCount
     let protected = candidates.filter {
       $0.isVisible || $0.isPlayingAudio || $0.inMiniWindow || $0.isCapturingMedia ||
-      $0.notificationsAlwaysAllowed || $0.hasPopup || $0.hasNonRestorableState ||
+      $0.notificationsAlwaysAllowed || $0.hasPopup || $0.hasNonRestorableState || ($0.hasHistory && !$0.keepsHistoryWhenFreed) ||
       $0.isInPictureInPicture || $0.hasActiveDownload
     }
     runtime.runSuspensionPass(now: now)

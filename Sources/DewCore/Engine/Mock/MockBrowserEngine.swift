@@ -21,6 +21,9 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var contentSettings: [String: ContentSettingValue] = [:]
   private var downloads: [MockDownloadItem] = []
 
+  /// Pages are freed in place, keeping their history (an engine with patch 0009); off by default, like a stock engine.
+  public var canDiscardPages = false
+
   public init(loadDuration: Duration = .milliseconds(350)) {
     self.loadDuration = loadDuration
   }
@@ -214,6 +217,10 @@ public final class MockBrowserHandle: BrowserHandle {
 
   private func startLoad(_ url: URL) {
     loadTask?.cancel()
+    if state.isDiscarded {
+      state.isDiscarded = false
+      notify(.discard)
+    }
     // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it, and the previous page's are
     // cleared before the new document is announced.
     state.documentURL = url
@@ -342,6 +349,38 @@ public final class MockBrowserHandle: BrowserHandle {
   public func setVisible(_ visible: Bool) {
     isVisible = visible
     view.isHidden = !visible
+    // Like content's NavigationController::SetActive: a discarded page reloads its current entry once shown.
+    if visible { reloadIfDiscarded() }
+  }
+
+  // MARK: Discard (patch 0009)
+
+  /// Times the page was discarded; a discard the page refuses (shown, `refusesDiscard`) doesn't count.
+  public private(set) var discardCount = 0
+  /// The next discard is refused, as content refuses one while a navigation is about to commit.
+  public var refusesDiscard = false
+  public func discard() -> Bool {
+    guard engine?.canDiscardPages == true, !isClosed else { return false }
+    if state.isDiscarded { return true }
+    guard !isVisible, !refusesDiscard, !state.isCrashed else { return false }
+    loadTask?.cancel()
+    discardCount += 1
+    state.isDiscarded = true
+    state.isLoading = false
+    state.isAudible = false
+    state.hasVideo = false
+    state.isInPictureInPicture = false
+    state.isEditableFocused = false
+    state.mainContentLoadedAt = nil
+    state.navigationPendingSince = nil
+    notify([.discard, .loading, .audio, .media, .focus, .content])
+    return true
+  }
+  public func reloadIfDiscarded() {
+    guard state.isDiscarded, let url = history[safe: index]?.url else { return }
+    state.isDiscarded = false
+    notify(.discard)
+    startLoad(url)
   }
   public func activate() {
     isActive = true
@@ -531,7 +570,7 @@ public final class MockBrowserHandle: BrowserHandle {
 
   /// The renderer processes the page reports (`rendererProcessIDs`).
   public var simulatedRendererPIDs: [Int32] = []
-  public func rendererProcessIDs() async -> [Int32] { simulatedRendererPIDs }
+  public func rendererProcessIDs() async -> [Int32] { state.isDiscarded ? [] : simulatedRendererPIDs }
 
   /// The page uses the camera, the microphone or shares the screen (or stops).
   public func simulateCapture(camera: Bool = false, microphone: Bool = false, screen: Bool = false) {
@@ -563,6 +602,8 @@ public final class MockBrowserHandle: BrowserHandle {
   public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
 
   public func simulateCrash() {
+    // Like DewBrowser: a page freed in place has no document to lose, its renderer going isn't reported.
+    guard !state.isDiscarded else { return }
     state.isCrashed = true
     notify(.crash)
     delegate?.browser(self, renderProcessTerminated: "crashed")

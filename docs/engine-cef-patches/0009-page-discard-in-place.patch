@@ -1,0 +1,165 @@
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+index c9f84e503..7050035d0 100644
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <tuple>
+ 
++#include "base/feature_list.h"
+ #include "base/logging.h"
+ #include "cef/libcef/browser/browser_guest_util.h"
+ #include "cef/libcef/browser/browser_info_manager.h"
+@@ -19,6 +20,8 @@
+ #include "cef/libcef/common/frame_util.h"
+ #include "cef/libcef/common/net/url_util.h"
+ #include "chrome/browser/platform_util.h"
++#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom-shared.h"
++#include "chrome/browser/resource_coordinator/utils.h"
+ #include "chrome/browser/spellchecker/spellcheck_factory.h"
+ #include "chrome/browser/spellchecker/spellcheck_service.h"
+ #include "chrome/browser/ui/browser_commands.h"
+@@ -28,14 +31,19 @@
+ #include "components/spellcheck/common/spellcheck_features.h"
+ #include "components/zoom/page_zoom.h"
+ #include "components/zoom/zoom_controller.h"
++#include "content/browser/renderer_host/frame_tree_node.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
++#include "content/browser/renderer_host/render_frame_host_manager.h"
++#include "content/browser/web_contents/web_contents_impl.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/download_manager.h"
+ #include "content/public/browser/download_request_utils.h"
+ #include "content/public/browser/file_select_listener.h"
++#include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/render_view_host.h"
+ #include "content/public/browser/render_widget_host.h"
++#include "content/public/common/content_features.h"
+ #include "ui/base/resource/resource_scale_factor.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/shell_dialogs/select_file_policy.h"
+@@ -1677,3 +1685,91 @@ bool CefBrowserHostBase::EnsureFileDialogManager() {
+   }
+   return true;
+ }
++
++// Dew: a hidden page unloaded in place, keeping its history. Dew picks
++// which hidden page to free; Chrome desktop discards a tab by swapping in a new
++// WebContents, which a CefBrowser can't follow (it owns one WebContents). With
++// WebContentsDiscard on (the app enables it when it finds these exports),
++// content discards a page in place instead: its frames go, its renderer exits
++// once nothing else uses it, and its navigation controller keeps the history
++// and every entry's page state (scroll position, form fields). The page
++// reloads its current entry when it's shown again
++// (NavigationControllerImpl::SetActive -> LoadIfNecessary). Chrome's own tab
++// discards are off (--embedder-page-discards, tab_lifecycle_unit.cc). The app
++// looks these up with dlsym (UI thread only).
++namespace {
++
++content::WebContents* DewPageContents(int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return browser ? browser->GetWebContents() : nullptr;
++}
++
++}  // namespace
++
++// True when pages can be discarded in place (WebContentsDiscard is on).
++extern "C" __attribute__((visibility("default"))) bool
++dew_page_discard_supported() {
++  return base::FeatureList::IsEnabled(features::kWebContentsDiscard);
++}
++
++// Discards the hidden page |browser_id| in place, as Chrome's discards do with
++// WebContentsDiscard (page_discarder.cc on Android): its renderer is shut down
++// first when it hosts only this page. 1 = discarded, 0 = refused
++// (WebContentsDiscard off, the page shown or loading, a navigation about to
++// commit), -1 = unknown browser.
++extern "C" __attribute__((visibility("default"))) int dew_page_discard(
++    int browser_id) {
++  content::WebContents* contents = DewPageContents(browser_id);
++  if (!contents) {
++    return -1;
++  }
++  if (!base::FeatureList::IsEnabled(features::kWebContentsDiscard) ||
++      contents->GetVisibility() == content::Visibility::VISIBLE) {
++    return 0;
++  }
++  if (!contents->WasDiscarded()) {
++    // FrameTree::Discard refuses while a navigation is about to commit: then
++    // the renderer must not have been shut down first (the page would be left
++    // with none, neither discarded nor crashed, and nothing to reload it).
++    const auto* speculative = static_cast<content::WebContentsImpl*>(contents)
++                                  ->GetPrimaryFrameTree()
++                                  .root()
++                                  ->render_manager()
++                                  ->speculative_frame_host();
++    if (contents->IsLoading() ||
++        (speculative && speculative->HasPendingCommitNavigation())) {
++      return 0;
++    }
++    resource_coordinator::AttemptFastKillForDiscard(
++        contents, ::mojom::LifecycleUnitDiscardReason::EXTERNAL);
++    contents->Discard(base::NullCallback());
++  }
++  return contents->WasDiscarded() ? 1 : 0;
++}
++
++// 1 while the page |browser_id| is discarded and hasn't started loading again,
++// 0 otherwise, -1 = unknown browser.
++extern "C" __attribute__((visibility("default"))) int
++dew_page_was_discarded(int browser_id) {
++  content::WebContents* contents = DewPageContents(browser_id);
++  if (!contents) {
++    return -1;
++  }
++  return contents->WasDiscarded() ? 1 : 0;
++}
++
++// Reloads a discarded page now, shown or not (its current entry, with its page
++// state); content also does it when the page is shown. A page not discarded or
++// already reloading is left alone. False = unknown browser.
++extern "C" __attribute__((visibility("default"))) bool
++dew_page_load_if_necessary(int browser_id) {
++  content::WebContents* contents = DewPageContents(browser_id);
++  if (!contents) {
++    return false;
++  }
++  contents->GetController().LoadIfNecessary();
++  return true;
++}
+diff --git a/chrome/browser/resource_coordinator/tab_lifecycle_unit.cc b/chrome/browser/resource_coordinator/tab_lifecycle_unit.cc
+index e7810acca9..e025da4d03 100644
+--- a/chrome/browser/resource_coordinator/tab_lifecycle_unit.cc
++++ b/chrome/browser/resource_coordinator/tab_lifecycle_unit.cc
+@@ -9,6 +9,7 @@
+ #include <utility>
+ 
+ #include "base/byte_size.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+@@ -359,6 +360,19 @@ void TabLifecycleUnitSource::TabLifecycleUnit::
+ bool TabLifecycleUnitSource::TabLifecycleUnit::Discard(
+     LifecycleUnitDiscardReason reason,
+     uint64_t tab_memory_footprint_estimate) {
++  // Dew: with --embedder-page-discards (the app passes it) only the
++  // embedder discards a page (dew_page_discard in
++  // cef/libcef/browser/browser_host_base.cc, which goes to content directly).
++  // Chrome's own discards (chrome.tabs.discard, urgent discarding, a renderer
++  // killed for memory) would free a page the app shows or reads behind its
++  // back, or swap the WebContents a CefBrowser owns.
++  static const bool embedder_page_discards =
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "embedder-page-discards");
++  if (embedder_page_discards) {
++    return false;
++  }
++
+   if (IsDiscardBlockedByFeature(reason)) {
+     return false;
+   }

@@ -58,6 +58,10 @@
       chrome.runtime.sendMessage({type: 'native-request', host: e.data.host}, function (resp) { publish('native', resp || null); });
       return;
     }
+    if (e.data.what === 'discard-tab') {
+      chrome.runtime.sendMessage({type: 'discard-tab'}, function (resp) { publish('discard', resp || null); });
+      return;
+    }
     if (e.data.what === 'open-tab') {
       chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
       return;
