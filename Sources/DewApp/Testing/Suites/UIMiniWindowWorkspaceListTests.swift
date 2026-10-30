@@ -116,5 +116,50 @@ extension UISuites {
       ctx.expect(listWindow?.isVisible != true, "no list left on screen")
       ctx.expect(!list.isPrepared, "the list was let go")
     }
+
+    // Found (2026-10-30): ⌄'s "Another workspace" tip stayed up behind the list it opened.
+    s.test("mini-window: ⌄'s tip goes when it's clicked and stays away until the pointer leaves ⌄",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
+      let id = tab.id.uuidString
+      let list = try ctx.unwrap((mini.windowController as? MiniWindowController)?.workspaceList, "the link's ⌄ list")
+      try await ctx.waitUntil("⌄ in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
+      let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
+      let at = NSPoint(x: chevron.midX, y: chevron.midY)
+      @MainActor func tipShown() -> Bool {
+        mini.childWindows?.contains { $0 is TopBarToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } == true
+      }
+      ctx.onCleanup { list.close() }
+
+      mini.makeKeyAndOrderFront(nil)
+      await E2EInput.hover(to: at, in: mini)
+      try await ctx.waitUntil("hovering ⌄ shows its tip", timeout: 3) { tipShown() }
+      await E2EInput.click(at: at, in: mini)
+      try await ctx.waitUntil("⌄ opens the list", timeout: 3) { list.phase == .shown }
+      ctx.expect(!tipShown(), "the tip went with the click")
+      await ctx.sleep(0.6)
+      ctx.expect(!tipShown(), "and doesn't come back while the list shows")
+      if let screen = mini.screen { ctx.captureScreen(screen, "chevron-list-open-no-tip") }
+      // Off ⌄ and back while the list shows.
+      let away = NSPoint(x: mini.frame.width / 2, y: mini.frame.height / 3)
+      await E2EInput.hover(to: away, in: mini)
+      await ctx.sleep(0.3)
+      await E2EInput.hover(to: at, in: mini)
+      await ctx.sleep(0.6)
+      ctx.expect(list.phase == .shown && !tipShown(), "back on ⌄ while the list shows: still no tip")
+
+      // Closed with the pointer still on ⌄: no tip yet.
+      if let window = list.window { await E2EInput.press(.escape, in: window) }
+      try await ctx.waitUntil("Esc closes it", timeout: 3) { list.phase == .hidden }
+      await ctx.sleep(0.6)
+      ctx.expect(!tipShown(), "closing the list with the pointer still on ⌄ doesn't bring the tip back")
+
+      // Away and back: it shows again.
+      await E2EInput.hover(to: away, in: mini)
+      await ctx.sleep(0.3)
+      await E2EInput.hover(to: at, in: mini)
+      try await ctx.waitUntil("leaving ⌄ and coming back shows the tip again", timeout: 3) { tipShown() }
+    }
   }
 }

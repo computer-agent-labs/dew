@@ -316,6 +316,9 @@ struct WorkspaceListChevron: View {
   /// The header's, for the divider beside it.
   @Binding var hovering: Bool
   @State private var pressed = false
+  /// Pressed, or the list opened: the tip stays away until the pointer leaves ⌄ (it stayed up
+  /// behind the open list).
+  @State private var tipDismissed = false
 
   var body: some View {
     Image(systemName: "chevron.down")
@@ -324,7 +327,12 @@ struct WorkspaceListChevron: View {
       // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
       .frame(width: Metrics.leftIconWidth)
       .overlay(WorkspaceListChevronSurface(list: list, onHover: { hovering = $0 }, onPress: { pressed = $0 }))
-      .topBarToolTip([TopBarToolTip("Another workspace", shortcut: ["m"])], externalHover: hovering)
+      .topBarToolTip([TopBarToolTip("Another workspace", shortcut: ["m"])], externalHover: hovering,
+                     showWhen: hovering && !open && !tipDismissed)
+      .onChange(of: pressed) { _, pressed in if pressed { tipDismissed = true } }
+      .onChange(of: open, initial: true) { _, open in if open { tipDismissed = true } }
+      // Back on ⌄ while the list shows: still dismissed, or closing the list would bring it up under the pointer.
+      .onChange(of: hovering) { _, hovering in tipDismissed = hovering && open }
   }
 }
 
