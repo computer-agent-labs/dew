@@ -26,13 +26,15 @@ endif
 build: gen
 	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet build
 
-# Default profile (~/Library/Application Support/Dew).
+# The build's default profile, on the real backend: ~/Library/Application Support/Dew (com.dewbrowser.macos.dev) for a
+# Debug build, or "Dew (<bundle id>)" for the id Config/identity.local.xcconfig gives it; a Release build opens the
+# installed app's, ~/Library/Application Support/Dew.
 run: build
 	open -n "$(APP)" --args --use-mock-keychain
 
-# Throwaway profile in /tmp (delete the folder, or add --reset-state, to start over).
+# This checkout's own instance: its profile in /tmp, a mock backend, signed in to a demo account (scripts/dev-app.sh).
 try: build
-	open -n "$(APP)" --args --use-mock-keychain --user-data-dir=/tmp/dew-try
+	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release)
 
 test: gen
 	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet test

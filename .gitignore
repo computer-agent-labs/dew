@@ -12,4 +12,6 @@ experiments/**/node_modules/
 Config/signing.local
 # Local backend secrets (Config/Backend.xcconfig includes it when present)
 Config/backend.local.xcconfig
+# Local bundle id for this checkout's builds (Config/App.xcconfig; HACKING.md says how to set one)
+Config/identity.local.xcconfig
 __pycache__/

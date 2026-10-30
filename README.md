@@ -23,7 +23,7 @@ The app lands at `build/DerivedData/Build/Products/Debug/Dew.app`. `make CONFIG=
 
 **Name and signing:**
 - The app is called **Dew** in the menu bar, the Dock and macOS privacy lists. Change it in one place: `DEW_APP_NAME` in `project.yml`.
-- The bundle id `com.dewbrowser.macos` and the executable name `Dew` stay fixed; CEF finds its helpers by the executable's name.
+- The bundle id is `com.dewbrowser.macos` and the executable name `Dew`; CEF finds its helpers by the executable's name. A checkout can give its builds another bundle id in the git-ignored `Config/identity.local.xcconfig` (`DEW_BUNDLE_ID = com.dewbrowser.macos.dev`). Such a copy has its own data folder, settings, macOS permissions and saved windows, never uses the Keychain and never updates (`Config/App.xcconfig` lists what changes).
 - Local builds are signed ad hoc unless `Config/signing.local` (not committed) names a code-signing identity (`security find-identity -v -p codesigning`). With a stable identity, macOS keeps camera, microphone, screen-recording and local-network permissions across rebuilds.
 
 **Patched, codec-enabled CEF.** `scripts/build-codec-cef.sh` rebuilds CEF 154 from source (about 4 h the first time):
@@ -31,6 +31,16 @@ The app lands at `build/DerivedData/Build/Products/Debug/Dew.app`. `make CONFIG=
 - with the patches in `docs/engine-cef-patches/`.
 
 Without the patch, a second tab that Chrome itself creates while an earlier one is open (e.g. an extension's `chrome.tabs.create`) crashes the app. The engine logs a warning at startup when the patch is missing.
+
+**An isolated dev instance.** `scripts/dev-app.sh` (or `make try`) launches this checkout's build with its own profile
+in `/tmp/dew-dev/<checkout>` and its own mock Dew backend on a free port, signed in to a demo account
+(`demo@example.com`, Pro). Each checkout gets its own instance, so they never share data, sessions or
+ports, and nothing reaches the production backend:
+- `--name N` starts another instance of the same checkout, with its own profile and mock;
+- `--signed-out` starts without a session; `--reset` starts from an empty profile;
+- `scripts/dev-app.sh stop [--all] [--purge]`, `status` and `list` manage them.
+
+The mock keeps its data in memory, so each start is a fresh demo account with an empty sync.
 
 **Launching by hand.** Always launch through LaunchServices (`open -n`), or Chromium treats the window as occluded:
 
@@ -40,7 +50,8 @@ open -n "build/DerivedData/Build/Products/Debug/Dew.app" --args --use-mock-keych
 
 The flags:
 - `--use-mock-keychain` avoids the Keychain prompt for Chromium's cookie encryption. Unsigned dev builds need it.
-- Without `--user-data-dir`, data lives in `~/Library/Application Support/Dew`.
+- Without `--user-data-dir`, data lives in `~/Library/Application Support/Dew`, the installed app's data
+  (`Dew (<bundle id>)` for a build with another bundle id).
 - Other flags are in `Sources/DewApp/Boot/LaunchOptions.swift`:
   - `--reset-state`;
   - `--load-extension=<dir>`;

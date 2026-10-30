@@ -116,8 +116,8 @@ targets:
     type: application
     platform: macOS
     configFiles:
-      Debug: Config/Backend.xcconfig
-      Release: Config/Backend.xcconfig
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
     sources:
       - path: Sources/DewApp
       # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.
@@ -145,7 +145,7 @@ targets:
         PRODUCT_NAME: $(DEW_APP_NAME)
         EXECUTABLE_NAME: Dew
         PRODUCT_MODULE_NAME: Dew
-        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos
+        PRODUCT_BUNDLE_IDENTIFIER: $(DEW_BUNDLE_ID)
         INFOPLIST_FILE: Config/App-Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Config/Dew.entitlements
