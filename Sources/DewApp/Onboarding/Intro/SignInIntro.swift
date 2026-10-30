@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import Metal
 import Observation
 import os
 import DewCore
@@ -33,57 +34,60 @@ struct SignInWelcomeReady: View {
   }
 }
 
-/// The first-launch intro on the main window's sign-in card (`FirstLaunchIntro`, `IntroTiming`): the glass ripple plays
-/// over the desktop in an overlay window just under the card (`GlassRippleOverlay`), at 6 s the name and "welcome home"
-/// write themselves on the ripple's sheet, the card's glass takes over as they glide into place, then the sign-in
-/// builds. One clock drives both: the card's display link, which also draws the ripple.
+/// The first-launch intro on the main window's sign-in card (`FirstLaunchIntro`, `IntroTiming`): the glass intro
+/// (`GlassIntro`, the sign-in look `SignInIntroShader`) plays over the desktop just under the card, at 6 s the name and
+/// "welcome home" write themselves on its sheet, the card's glass takes over as they glide into place (the sheet at 1 −
+/// the card's glass), then the sign-in builds. One clock: the glass's frames drive the card, and once the glass is gone
+/// the card's display link runs on from the same start.
 ///
-/// Once per profile, signed out, never under automation; Reduce Motion fades the card in instead (`--intro-reduce-motion`
-/// forces that, to check it). A click or a key skips to the end, and so does leaving the app or the Space. The card takes
-/// clicks and keys again once it's at rest.
+/// Once per profile, signed out, never under automation; as the glass intro, not with animations off; Reduce Motion fades
+/// the card in instead (`--intro-reduce-motion` forces that, to check it). A click or a key skips to the end (the glass
+/// fades off as the glass intro's skip does), and so does leaving the app or the Space. The card takes clicks and keys
+/// again once it's at rest.
 @MainActor
 final class SignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
-  /// The card and the ripple over the desktop's other windows, the menu bar and the Dock, for the intro only.
-  private static let rippleLevel = NSWindow.Level.screenSaver
+  /// The card over the glass (whose window is at `.screenSaver`), for the intro only.
   private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
 
   private let app: AppState
   private let window: NSWindow
-  private let renderer: GlassRippleRenderer
   private let model = SignInIntroModel()
   private var clock = FirstLaunchIntroClock()
-  private var overlay: GlassRippleOverlay?
-  private var parameters: [Float] = []
-  private let fadeIndex = GlassRippleParameters.index["fade"] ?? 0
+  /// Held until it's gone (its fade can outlast the card's intro).
+  private var glass: GlassIntro?
+  /// Host time of the glass's first frame on screen: the card's clock once the glass is gone runs on from it.
+  private var origin: CFTimeInterval?
+  private var lastRippleTime = -Double.infinity
   private var link: CADisplayLink?
   private var observers: [NSObjectProtocol] = []
   private var lastGlass = 0.0
   private var frames = 0
   private var intervals: [Double] = []
-  private var lastTimestamp: CFTimeInterval = 0
+  private var lastFrameAt: CFTimeInterval = 0
   /// Frame-stepped stills or a frame sequence (`--intro-frames=<dir>`), instead of playing in real time.
   private let capture: SignInIntroCapture?
+  private var captureStarted = false
   private(set) var isFinished = false
-  /// Called once at rest.
+  /// Called once the card is at rest and the glass gone.
   var onFinished: () -> Void = {}
 
-  /// Plays the intro if this launch is one for it, before the window first shows: the ripple (returned, to keep while it
-  /// plays), Reduce Motion's fade, or nothing.
+  /// Plays the intro if this launch is one for it, before the window first shows: the glass with the card building on
+  /// it (returned, to keep while it plays), Reduce Motion's fade, or nothing.
   static func start(app: AppState, window: NSWindow?, userDataDirectory: URL,
                     arguments: [String] = ProcessInfo.processInfo.arguments) -> SignInIntro? {
     guard let window else { return nil }
     let store = FirstLaunchIntroStore(defaults: app.defaults)
     let capture = SignInIntroCapture(arguments: arguments)
     let setupCompleted = OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
-    let renderer = GlassRippleRenderer()
     let mode = FirstLaunchIntro.mode(
       signedOut: app.requiresSignIn,
       firstLaunch: capture != nil || store.isFirstLaunch(setupCompleted: setupCompleted),
       automated: FirstLaunchIntro.isAutomated(arguments: arguments) || AppDelegate.isAutomatedRun
         || AppUpdater.runsTestSuite(arguments: arguments),
+      animationsAllowed: AnimationPolicy.app.enabled,
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || arguments.contains("--intro-reduce-motion"),
-      canDrawRipple: renderer != nil)
+      canDrawRipple: MTLCreateSystemDefaultDevice() != nil)
     log.notice("first-launch intro: \(String(describing: mode), privacy: .public)")
     switch mode {
     case .none:
@@ -93,10 +97,12 @@ final class SignInIntro: NSObject {
       fadeIn(window)
       return nil
     case .ripple:
-      guard let renderer else { return nil }
       store.markPlayed()
-      let intro = SignInIntro(app: app, window: window, renderer: renderer, capture: capture)
-      intro.begin()
+      let intro = SignInIntro(app: app, window: window, capture: capture)
+      guard intro.begin() else {
+        fadeIn(window)
+        return nil
+      }
       intro.skipAfter(arguments: arguments)
       return intro
     }
@@ -125,21 +131,23 @@ final class SignInIntro: NSObject {
     }
   }
 
-  private init(app: AppState, window: NSWindow, renderer: GlassRippleRenderer, capture: SignInIntroCapture?) {
+  private init(app: AppState, window: NSWindow, capture: SignInIntroCapture?) {
     self.app = app
     self.window = window
-    self.renderer = renderer
     self.capture = capture
     super.init()
   }
 
-  /// The card hidden from its first frame, raised over the desktop; the ripple's shader compiles, and the clock starts
-  /// at its first frame.
-  private func begin() {
+  /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
+  /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
+  private func begin() -> Bool {
+    guard let glass = GlassIntro(over: window, shader: SignInIntroShader.source, reveal: {},
+                                 done: { [weak self] in self?.glassDone() }) else { return false }
+    self.glass = glass
     model.reveal = SignInCardReveal(frame: .hidden)
     app.signInIntro = model
     setStoplights(0)
-    // The window's shadow follows its pixels: on while the type is alone on the ripple, it traced faint rings around the
+    // The window's shadow follows its pixels: on while the type is alone on the glass, it traced faint rings around the
     // letters. It comes on with the card's glass.
     window.hasShadow = false
     window.level = Self.cardLevel
@@ -152,31 +160,34 @@ final class SignInIntro: NSObject {
                                                                        queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.skip() }
     })
-    let started = CACurrentMediaTime()
-    renderer.compile { [weak self] compiled in
-      Self.log.notice("ripple shader \(compiled ? "ready" : "failed", privacy: .public) in \(Int((CACurrentMediaTime() - started) * 1000)) ms")
-      self?.play(compiled)
-    }
+    glass.play(limit: IntroTiming.current.rippleEnd + 4) { [weak self] t in self?.glassFrame(t) ?? 0 }
+    return true
   }
 
-  private func play(_ compiled: Bool) {
-    guard !isFinished else { return }
-    guard compiled, let screen = window.screen ?? NSScreen.main else {
-      finish()
-      Self.fadeIn(window)
-      return
-    }
-    let sheet = GlassRippleSheet(card: window.frame, screen: screen.frame, cornerRadius: app.layout.windowCornerRadius)
-    guard let values = try? GlassRippleParameters.values(sheet: sheet) else { return finish() }
-    parameters = values
-    let overlay = GlassRippleOverlay(screen: screen, device: renderer.device)
-    overlay.show(level: Self.rippleLevel)
-    self.overlay = overlay
-    if let capture {
+  /// A frame of the glass at `t` (its clock): the card at the same moment; gives the glass's opacity.
+  private func glassFrame(_ t: CFTimeInterval) -> Double {
+    if let capture, !captureStarted {
+      captureStarted = true
       capture.run(self)
-      return
     }
-    guard let view = window.contentView else { return finish() }
+    if capture == nil {
+      let now = CACurrentMediaTime()
+      if origin == nil { origin = now - t }
+      noteFrame(at: now)
+    }
+    lastRippleTime = t
+    let frame = clock.frame(rippleTime: t)
+    show(frame)
+    return isFinished ? 0 : frame.sheet
+  }
+
+  /// The glass is gone: at its end, the card's clock runs on to its rest; before it (no frames came, or a click on it),
+  /// straight to the end.
+  private func glassDone() {
+    glass = nil
+    guard !isFinished else { return finished() }
+    guard capture == nil else { return }
+    guard lastRippleTime >= IntroTiming.current.rippleEnd - 0.1, origin != nil, let view = window.contentView else { return skip() }
     let link = view.displayLink(target: self, selector: #selector(tick(_:)))
     link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
     link.add(to: .main, forMode: .common)
@@ -184,24 +195,24 @@ final class SignInIntro: NSObject {
   }
 
   @objc private func tick(_ link: CADisplayLink) {
-    if lastTimestamp > 0 { intervals.append(link.timestamp - lastTimestamp) }
-    lastTimestamp = link.timestamp
-    show(clock.frame(at: link.targetTimestamp))
+    guard let origin else { return }
+    let now = CACurrentMediaTime()
+    noteFrame(at: now)
+    show(clock.frame(rippleTime: now - origin))
   }
 
-  /// `frame` on the card and the ripple's overlay.
+  private func noteFrame(at now: CFTimeInterval) {
+    if lastFrameAt > 0 { intervals.append(now - lastFrameAt) }
+    lastFrameAt = now
+  }
+
+  /// `frame` on the card.
   fileprivate func show(_ frame: IntroFrame) {
     guard !frame.isFinished, app.requiresSignIn else { return finish() }
     // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
     if frame.signTime >= 0 || frame.glass > 0 || capture != nil {
       model.reveal = SignInCardReveal(frame: frame)
       setStoplights(IntroTiming.current.stoplights(at: frame.signTime))
-    }
-    if frame.showsRipple, let overlay {
-      parameters[fadeIndex] = Float(frame.sheet)
-      renderer.draw(into: overlay.layer, time: max(0, frame.rippleTime), parameters: parameters, frame: frames)
-    } else if overlay != nil {
-      closeOverlay()
     }
     // The window's shadow, drawn from what the window shows: on once the card's glass is in sight, following it in.
     let shadow = frame.glass > 0.05
@@ -213,6 +224,7 @@ final class SignInIntro: NSObject {
 
   fileprivate var clockForCapture: FirstLaunchIntroClock { clock }
   fileprivate var cardWindow: NSWindow { window }
+  fileprivate var glassForCapture: GlassIntro? { glass }
 
   /// A click or a key, while it plays: straight to the end, and it goes no further.
   private func intercept(_ event: NSEvent) -> Bool {
@@ -228,13 +240,12 @@ final class SignInIntro: NSObject {
     finish()
   }
 
-  /// At rest: the card as it is, at its usual level, taking clicks and keys.
+  /// At rest: the card as it is, at its usual level, taking clicks and keys; the glass, if still there, fades off.
   fileprivate func finish() {
     guard !isFinished else { return }
     isFinished = true
     link?.invalidate()
     link = nil
-    closeOverlay()
     app.signInIntro = nil
     setStoplights(1)
     window.hasShadow = true
@@ -247,12 +258,14 @@ final class SignInIntro: NSObject {
     observers = []
     DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
-    onFinished()
+    glass?.skip()
+    finished()
   }
 
-  private func closeOverlay() {
-    overlay?.close()
-    overlay = nil
+  /// Once the card is at rest and the glass gone.
+  private func finished() {
+    guard isFinished, glass == nil else { return }
+    onFinished()
   }
 
   private func setStoplights(_ alpha: Double) {
@@ -263,15 +276,10 @@ final class SignInIntro: NSObject {
 
   private func logFrameTimes() {
     guard !intervals.isEmpty else { return }
-    func ms(_ values: [Double], _ q: Double) -> Double {
-      let sorted = values.sorted()
-      return sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * q)] * 1000
-    }
+    func ms(_ q: Double) -> Double { intervals.sorted()[Int(Double(intervals.count - 1) * q)] * 1000 }
     let fps = Double(intervals.count) / max(intervals.reduce(0, +), 1e-6)
     let late = intervals.filter { $0 > 1.5 / 60 }.count
-    let summary = String(format: "%d frames, %.1f fps, frame p50 %.1f / p95 %.1f ms, %d late; ripple GPU p50 %.1f / p95 %.1f ms, "
-                           + "drawable wait p95 %.1f ms", frames, fps, ms(intervals, 0.5), ms(intervals, 0.95), late,
-                         ms(renderer.gpuTimes, 0.5), ms(renderer.gpuTimes, 0.95), ms(renderer.drawableWaits, 0.95))
+    let summary = String(format: "%d frames, %.1f fps, frame p50 %.1f / p95 %.1f ms, %d late", frames, fps, ms(0.5), ms(0.95), late)
     Self.log.notice("played \(summary, privacy: .public)")
   }
 }
@@ -316,6 +324,7 @@ final class SignInIntroCapture {
       // Laid out once with everything in place (the glide reads the words' places), then the frames.
       try? await Task.sleep(for: .seconds(2))
       for (n, time) in times.enumerated() {
+        intro.glassForCapture?.step(to: time)
         intro.show(intro.clockForCapture.frame(rippleTime: time))
         try? await Task.sleep(for: .milliseconds(sequence ? 60 : 250))
         let name = sequence ? String(format: "f%04d.jpg", n) : String(format: "t%05.2f.png", time)

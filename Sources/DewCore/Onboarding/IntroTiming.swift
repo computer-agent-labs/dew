@@ -5,7 +5,7 @@ import Foundation
 /// then the sign-in builds (buttons, the app preview, the footer and the stoplights). Hill-climbed in the setup mock
 /// (`IntroTiming` and `Beat` there); the names are the mock's, so its JSON drops in as it is.
 ///
-/// Two clocks: the ripple's (`tr`, seconds since the ripple's first frame less `lead`) and the sign-in's (`t`, seconds
+/// Two clocks: the ripple's (`tr`, seconds since the glass intro's first frame on screen) and the sign-in's (`t`, seconds
 /// since `signStart` on the ripple's). The beats (`name` … `end`) are on the sign-in's; the glass, the band, the glow and
 /// the ink on the ripple's.
 ///
@@ -25,8 +25,6 @@ public struct IntroTiming: Sendable, Equatable {
 
   // MARK: The ripple's clock
 
-  /// The desktop alone before the ripple's clock starts (the study's live lead).
-  public var lead = 0.4
   /// When the sign-in's clock starts (the name).
   public var signStart = 6.0
   /// The card's own glass comes in over the ripple's sheet: when, for how long, and its curve (0 ease in-out cubic,
@@ -148,7 +146,7 @@ public struct IntroTiming: Sendable, Equatable {
   /// Every knob by its name in the mock's JSON.
   public static var fields: [String: WritableKeyPath<IntroTiming, Double>] {
     [
-      "lead": \.lead, "signStart": \.signStart, "glassStart": \.glassStart, "glassDur": \.glassDur,
+      "signStart": \.signStart, "glassStart": \.glassStart, "glassDur": \.glassDur,
       "glassCurve": \.glassCurve, "glassRadial": \.glassRadial, "glassBlurLeadDark": \.glassBlurLeadDark,
       "rippleFadeStart": \.rippleFadeStart, "rippleFadeDur": \.rippleFadeDur, "inkFrom": \.inkFrom, "inkTo": \.inkTo,
       "inkStartT": \.inkStartT, "inkDurT": \.inkDurT, "glassSweep": \.glassSweep, "glassSweepDark": \.glassSweepDark,

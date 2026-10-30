@@ -22,6 +22,9 @@ using namespace metal;
 #define P_undimStart 3.8f
 #define P_undimDur 2.2f
 #define P_vignette 0.4f
+#define P_undimMid 0.0f
+#define P_undimMidLevel 0.45f
+#define P_undimEnd 8.95f
 #define P_paneHalfX P[0]
 #define P_paneHalfY P[1]
 #define P_paneRadius P[4]
@@ -558,7 +561,14 @@ static float3 desktop(texture2d<float> desk, float2 q, float W, float H, float l
 /// 0 → 1 as the screen darkens at the start, and back to 0 as the darkening lifts at the end, while the ripple's last
 /// bounces die out.
 static float darkLevel(float t, constant float* P) {
-  return ease((t - V(darkStart)) / V(darkDur)) * (1.0 - ease((t - V(undimStart)) / V(undimDur)));
+  // A two-stage lift when undimMid is set: linearly to undimMidLevel by undimMid, then the rest eased by undimEnd.
+  float lift = ease((t - V(undimStart)) / V(undimDur));
+  if (V(undimMid) > 0.0) {
+    float a = saturate((t - V(undimStart)) / max(0.01, V(undimMid) - V(undimStart))) * V(undimMidLevel);
+    float b = ease((t - V(undimMid)) / max(0.01, V(undimEnd) - V(undimMid))) * (1.0 - V(undimMidLevel));
+    lift = a + b;
+  }
+  return ease((t - V(darkStart)) / V(darkDur)) * (1.0 - lift);
 }
 
 static float desktopDarkening(float t, constant float* P) {

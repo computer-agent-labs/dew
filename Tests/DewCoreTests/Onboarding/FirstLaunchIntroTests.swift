@@ -24,7 +24,6 @@ final class FirstLaunchIntroTests: XCTestCase {
     // Not in L: the mock's defaults.
     XCTAssertEqual(timing.titleScale, 1.12)
     XCTAssertEqual(timing.titleY, 312)
-    XCTAssertEqual(timing.lead, 0.4)
   }
 
   func testEveryNameInTheJSONIsKnown() throws {
@@ -179,29 +178,30 @@ final class FirstLaunchIntroTests: XCTestCase {
 
   // MARK: The clock
 
-  func testClockStartsAtTheFirstFrameAfterTheLead() {
-    var clock = FirstLaunchIntroClock(timing: timing)
-    let first = clock.frame(at: 100)
-    XCTAssertEqual(first.rippleTime, -timing.lead, accuracy: 1e-12)
+  func testClockFollowsTheGlass() {
+    let clock = FirstLaunchIntroClock(timing: timing)
+    let first = clock.frame(rippleTime: 0)
     XCTAssertEqual(first.glass, 0)
     XCTAssertTrue(first.showsRipple)
     XCTAssertFalse(first.isFinished)
-    let atSix = clock.frame(at: 100 + timing.lead + 6.5)
+    XCTAssertLessThan(first.signTime, 0, "the card waits for the name")
+    let atSix = clock.frame(rippleTime: 6.5)
     XCTAssertEqual(atSix.signTime, 0.5, accuracy: 1e-9)
     XCTAssertEqual(atSix.ink, 0)
     XCTAssertEqual(atSix.sheet, 1)
-    let glassIn = clock.frame(at: 100 + timing.lead + 9)
+    let glassIn = clock.frame(rippleTime: 9)
     XCTAssertEqual(glassIn.glass, 1)
-    XCTAssertFalse(glassIn.showsRipple, "the overlay goes once the sheet has left")
-    XCTAssertEqual(clock.frame(at: 100 + timing.lead + timing.signStart + clock.settledAt + 0.001), .settled)
+    XCTAssertEqual(glassIn.sheet, 0)
+    XCTAssertFalse(glassIn.showsRipple, "the glass goes once its sheet has left")
+    XCTAssertFalse(clock.frame(rippleTime: timing.signStart + clock.settledAt - 0.01).isFinished)
+    XCTAssertEqual(clock.frame(rippleTime: timing.signStart + clock.settledAt + 0.001), .settled)
   }
 
   func testSkipGoesStraightToTheEnd() {
     var clock = FirstLaunchIntroClock(timing: timing)
-    _ = clock.frame(at: 0)
-    XCTAssertFalse(clock.frame(at: 3).isFinished)
+    XCTAssertFalse(clock.frame(rippleTime: 3).isFinished)
     clock.skip()
-    XCTAssertEqual(clock.frame(at: 3.1), .settled)
+    XCTAssertEqual(clock.frame(rippleTime: 3.1), .settled)
     XCTAssertEqual(clock.frame(rippleTime: 7), .settled)
     XCTAssertTrue(IntroFrame.settled.isFinished)
     XCTAssertNil(IntroFrame.settled.ink, "the card's own text colour")
@@ -235,6 +235,12 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: true, reduceMotion: true), .none)
   }
 
+  func testNotWithTheAppsAnimationsOff() {
+    // As the glass intro (`GlassIntro.canPlay`): the app's Allow Animations off shows the card as it is, no fade either.
+    XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, animationsAllowed: false, reduceMotion: false), .none)
+    XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, animationsAllowed: false, reduceMotion: true), .none)
+  }
+
   func testReduceMotionFadesTheCardIn() {
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, reduceMotion: true), .fade)
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: false, firstLaunch: true, automated: false, reduceMotion: true), .none)
@@ -264,47 +270,5 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertTrue(store.hasPlayed)
     XCTAssertFalse(store.isFirstLaunch(setupCompleted: false))
     XCTAssertTrue(FirstLaunchIntroStore(defaults: defaults).hasPlayed, "kept in the profile's defaults")
-  }
-
-  // MARK: The ripple's sheet
-
-  func testSheetLiesUnderTheCardOnAnyScreen() {
-    // a development Mac's 1710 × 1112 points, the card in the middle: the mock's own numbers.
-    let screen = CGRect(x: 0, y: 0, width: 1710, height: 1112)
-    let card = CGRect(x: (1710 - 940) / 2, y: (1112 - 560) / 2, width: 940, height: 560)
-    let sheet = GlassRippleSheet(card: card, screen: screen, cornerRadius: 16)
-    XCTAssertEqual(sheet.halfSize.width, 470 / 1112, accuracy: 1e-12)
-    XCTAssertEqual(sheet.halfSize.height, 280 / 1112, accuracy: 1e-12)
-    XCTAssertEqual(sheet.cornerRadius, 16 / 1112, accuracy: 1e-12)
-    XCTAssertEqual(sheet.center, .zero)
-    // A bigger screen to the right of the main one, the card centred on its visible frame (under the menu bar).
-    let big = CGRect(x: 1710, y: -200, width: 2560, height: 1440)
-    let placed = CGRect(x: 1710 + 810, y: -200 + 420, width: 940, height: 560)
-    let other = GlassRippleSheet(card: placed, screen: big, cornerRadius: 26)
-    XCTAssertEqual(other.halfSize.width, 470 / 1440, accuracy: 1e-12)
-    XCTAssertEqual(other.cornerRadius, 26 / 1440, accuracy: 1e-12)
-    XCTAssertEqual(other.center.x, 0, accuracy: 1e-12)
-    XCTAssertEqual(other.center.y, (420 + 280 - 720) / 1440, accuracy: 1e-12, "y up, from the screen's centre")
-  }
-
-  func testRippleParametersTakeTheSigninVariantAndTheSheet() throws {
-    let sheet = GlassRippleSheet(card: CGRect(x: 0, y: 0, width: 940, height: 560), screen: CGRect(x: -385.5, y: -276, width: 1710, height: 1112),
-                                 cornerRadius: 16)
-    let values = try GlassRippleParameters.values(sheet: sheet, fade: 0.25)
-    let index = GlassRippleParameters.index
-    XCTAssertEqual(values.count, GlassRippleParameters.defaults.count)
-    XCTAssertEqual(Set(GlassRippleParameters.defaults.map(\.name)).count, values.count, "every name once")
-    XCTAssertEqual(values[index["horizonY"]!], -0.305, accuracy: 1e-6)
-    XCTAssertEqual(values[index["sunFromY"]!], -0.45, accuracy: 1e-6)
-    XCTAssertEqual(values[index["roseColB"]!], 0.7201, accuracy: 1e-6)
-    XCTAssertEqual(values[index["undimMid"]!], 8.1, accuracy: 1e-6)
-    XCTAssertEqual(values[index["dew"]!], 1, "the study's base")
-    XCTAssertEqual(values[index["paneHalfX"]!], Float(470.0 / 1112), accuracy: 1e-6)
-    XCTAssertEqual(values[index["paneRadius"]!], Float(16.0 / 1112), accuracy: 1e-6)
-    XCTAssertEqual(values[index["originX"]!], Float(0.5 / 1112), accuracy: 1e-6)
-    XCTAssertEqual(values[index["fade"]!], 0.25)
-    XCTAssertEqual(values[index["overlay"]!], 1)
-    XCTAssertEqual(values[index["supersample"]!], 1, "one sample per pixel, live")
-    XCTAssertThrowsError(try GlassRippleParameters.values(variant: #"{"horizonZ": 1}"#, sheet: sheet))
   }
 }

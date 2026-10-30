@@ -1,16 +1,15 @@
 import AppKit
-import CoreGraphics
 import Foundation
 
-/// The first-launch intro (way 3; `IntroTiming`): when it plays, its clock, and where every part of the sign-in card is
-/// at a moment of it. The app draws it (`SignInIntro`, the ripple's overlay, the card's views); the math is here so
-/// it's tested.
+/// The sign-in card's first-launch intro (way 3; `IntroTiming`): when it plays, its clock, and where every part of the
+/// card is at a moment of it. The app draws it (`SignInIntro` on the glass intro, the card's views); the math is here
+/// so it's tested.
 public enum FirstLaunchIntro {
   /// How the signed-out window first shows.
   public enum Mode: Equatable, Sendable {
     /// The glass ripple over the desktop, then the card building on it.
     case ripple
-    /// Reduce Motion (or no GPU for the ripple): the card fades in.
+    /// Reduce Motion (or no GPU for the glass): the card fades in.
     case fade
     /// The card as it is.
     case none
@@ -19,11 +18,11 @@ public enum FirstLaunchIntro {
   /// Reduce Motion's fade-in of the card.
   public static let fadeDuration = 0.3
 
-  /// Only the first launch of a profile, signed out, never under automation: the ripple, or the fade with Reduce Motion
-  /// (or when the ripple can't be drawn).
-  public static func mode(signedOut: Bool, firstLaunch: Bool, automated: Bool, reduceMotion: Bool,
-                          canDrawRipple: Bool = true) -> Mode {
-    guard signedOut, firstLaunch, !automated else { return .none }
+  /// Only the first launch of a profile, signed out, never under automation, and (as the glass intro) not with the app's
+  /// animations off: the ripple, or the fade with Reduce Motion (or when the ripple can't be drawn).
+  public static func mode(signedOut: Bool, firstLaunch: Bool, automated: Bool, animationsAllowed: Bool = true,
+                          reduceMotion: Bool, canDrawRipple: Bool = true) -> Mode {
+    guard signedOut, firstLaunch, !automated, animationsAllowed else { return .none }
     return reduceMotion || !canDrawRipple ? .fade : .ripple
   }
 
@@ -336,14 +335,12 @@ public struct IntroFrame: Equatable, Sendable {
                                         showsRipple: true, isFinished: false)
 }
 
-/// One clock for the ripple and the card: it starts at the ripple's first frame (plus `IntroTiming.lead`), and a click or
-/// a key skips it to the end.
+/// The card's side of the one clock: the glass intro's (seconds since its first frame on screen) gives each frame, and a
+/// click or a key skips it to the end.
 public struct FirstLaunchIntroClock: Sendable {
   public let timing: IntroTiming
   /// Sign-in time when the card is at rest (`IntroTiming.settled`).
   public let settledAt: Double
-  /// Host time (seconds) of the first frame.
-  public private(set) var startedAt: Double?
   public private(set) var skipped = false
 
   public init(timing: IntroTiming = .current, settledAt: Double? = nil) {
@@ -351,14 +348,7 @@ public struct FirstLaunchIntroClock: Sendable {
     self.settledAt = settledAt ?? timing.settled()
   }
 
-  /// The frame shown at host time `now` (the first call starts the clock).
-  public mutating func frame(at now: Double) -> IntroFrame {
-    guard !skipped else { return .settled }
-    if startedAt == nil { startedAt = now }
-    return frame(rippleTime: now - (startedAt ?? now) - timing.lead)
-  }
-
-  /// The frame at ripple time `tr` (frame-stepped captures).
+  /// The frame at the glass's time `tr`.
   public func frame(rippleTime tr: Double) -> IntroFrame {
     let t = tr - timing.signStart
     guard !skipped, t < settledAt else { return .settled }
@@ -369,24 +359,4 @@ public struct FirstLaunchIntroClock: Sendable {
 
   /// Straight to the end state.
   public mutating func skip() { skipped = true }
-}
-
-// MARK: The ripple's sheet under the card
-
-/// Where the ripple's sheet goes so it lies exactly under the card, in the study's units: the screen's height is 1, the
-/// origin its centre, y up (`GlassRippleParameters`: `paneHalf`, `paneRadius`, `origin`).
-public struct GlassRippleSheet: Equatable, Sendable {
-  public var halfSize: CGSize
-  public var cornerRadius: Double
-  /// The card's centre from the screen's: the whole scene moves with it, so the sunrise sits behind the card as it did
-  /// in the mock (card in the middle of the screen).
-  public var center: CGPoint
-
-  /// `card` and `screen` in the same points (AppKit's, y up); `cornerRadius`: the card's, in points.
-  public init(card: CGRect, screen: CGRect, cornerRadius: CGFloat) {
-    let h = max(1, screen.height)
-    halfSize = CGSize(width: card.width / 2 / h, height: card.height / 2 / h)
-    self.cornerRadius = cornerRadius / h
-    center = CGPoint(x: (card.midX - screen.midX) / h, y: (card.midY - screen.midY) / h)
-  }
 }

@@ -1,26 +1,225 @@
-import Foundation
+// Generated from the glass intro study (look "signin", 10 s) by its
+// shader export script. Don't edit here: change the study and export again.
 
-// The glass ripple's shader: the glass intro study's GlassIntro.metal (with the two-stage lift of the darkening),
-// compiled at run time (`GlassRippleRenderer`): the
-// Metal toolchain isn't part of every Xcode install, and the parameter list is prepended from `GlassRippleParameters`.
-// Only the card's centre (`origin`) and the overlay's `fade` are new.
-enum GlassRippleShader {
+/// The first-launch intro's Metal source (`GlassIntro`), compiled when it plays.
+enum SignInIntroShader {
   static let source = #"""
-// First-launch intro study: the screen darkens, a flat glass sheet comes up, and light from a sunrise far behind the
-// glass comes up over the horizon and lights it from within (the sun's disc can show too, but the picked look keeps it
-// below the horizon). A single drop then lands in the middle: a lens-like dome that opens into one clear ring (and a
-// faint follower) running out to the edges, as in Apple Music's "Made by Sound" film. Dew beads can sit on the glass.
-//
-// The app prepends `#define P_<name> <index>` for every parameter (`GlassRippleParameters`), so the parameter list
-// lives in one place. Units: screen height = 1, origin at the card's centre (`origin`: from the screen's), y up. Times
-// are seconds since the intro started.
+// The look's settings are constants; P holds what the app passes for the window about to open, in order:
+// paneHalfX, paneHalfY, paneCenterX, paneCenterY, paneRadius.
 
 #include <metal_stdlib>
 using namespace metal;
 
-#define V(name) P[P_##name]
-#define V2(name) float2(P[P_##name##X], P[P_##name##Y])
-#define V3(name) float3(P[P_##name##R], P[P_##name##G], P[P_##name##B])
+#define P_exposure 0.7381f
+#define P_roomFromR 0.2f
+#define P_roomFromG 0.2f
+#define P_roomFromB 0.21f
+#define P_roomToR 0.004f
+#define P_roomToG 0.004f
+#define P_roomToB 0.005f
+#define P_darkStart 0.15f
+#define P_darkDur 1.3f
+#define P_undimStart 6.0f
+#define P_undimDur 3.1f
+#define P_vignette 0.4f
+#define P_undimMid 8.1f
+#define P_undimMidLevel 0.45f
+#define P_undimEnd 8.95f
+#define P_paneHalfX P[0]
+#define P_paneHalfY P[1]
+#define P_paneRadius P[4]
+#define P_paneCenterX P[2]
+#define P_paneCenterY P[3]
+#define P_paneStart 0.6f
+#define P_paneFade 0.9f
+#define P_paneOmega 7.0f
+#define P_paneZeta 0.75f
+#define P_paneScaleFrom 0.94f
+#define P_paneRiseFrom -0.04f
+#define P_dawnStart 1.0f
+#define P_dawnDur 2.6f
+#define P_sunRiseStart 1.2f
+#define P_sunRiseDur 5.0f
+#define P_sunFromX 0.0f
+#define P_sunFromY -0.45f
+#define P_sunToX 0.0f
+#define P_sunToY -0.317f
+#define P_horizonY -0.305f
+#define P_horizonSoft 0.02f
+#define P_groundFade 0.03f
+#define P_groundDark 0.85f
+#define P_groundBlock 0.92f
+#define P_skyHeight 1.2f
+#define P_skyTopR 0.025f
+#define P_skyTopG 0.035f
+#define P_skyTopB 0.12f
+#define P_skyHorizonR 0.24f
+#define P_skyHorizonG 0.11f
+#define P_skyHorizonB 0.15f
+#define P_skyI 0.85f
+#define P_skyCurve 0.1652f
+#define P_bandWidth 0.3576f
+#define P_bandHeight 0.1234f
+#define P_bandI 2.2754f
+#define P_glowLowR 1.0359f
+#define P_glowLowG 0.2502f
+#define P_glowLowB 0.1552f
+#define P_glowHighR 1.0f
+#define P_glowHighG 0.62f
+#define P_glowHighB 0.3f
+#define P_sunR 0.04f
+#define P_sunEdge 2.0f
+#define P_sunI 7.4735f
+#define P_sunLowR 1.0f
+#define P_sunLowG 0.6858f
+#define P_sunLowB 0.0616f
+#define P_sunHighR 1.0f
+#define P_sunHighG 0.9f
+#define P_sunHighB 0.72f
+#define P_sunLowI 1.4984f
+#define P_sunHighY 0.25f
+#define P_sunSquash 0.55f
+#define P_haloR 0.1037f
+#define P_haloI 1.8291f
+#define P_bloomR 0.1256f
+#define P_bloomI 0.2234f
+#define P_roseI 0.0075f
+#define P_roseR 0.5f
+#define P_roseColR 1.1298f
+#define P_roseColG 0.4537f
+#define P_roseColB 0.7201f
+#define P_scatterI 0.1409f
+#define P_scatterR 0.5f
+#define P_discWhite 0.0f
+#define P_horizonDark 0.0f
+#define P_horizonDarkH 0.08f
+#define P_horizonDarkW 0.3f
+#define P_swellI 0.0f
+#define P_swellStart 5.5f
+#define P_swellDur 4.0f
+#define P_hillX 0.12f
+#define P_hillW 0.32f
+#define P_hillH 0.0f
+#define P_hill2X -0.3f
+#define P_hill2W 0.25f
+#define P_hill2H 0.0f
+#define P_crestI 0.0f
+#define P_crestW 0.012f
+#define P_crestReach 0.22f
+#define P_beamsI 0.0f
+#define P_beamsSharp 2.5f
+#define P_beamsReach 0.35f
+#define P_sweepSoft 0.0f
+#define P_sweepFrom -0.45f
+#define P_sweepTo 0.6f
+#define P_sweepDur 5.0f
+#define P_waviness 0.005f
+#define P_wavinessScale 20.0f
+#define P_transmit 0.5f
+#define P_glassTintR 0.97f
+#define P_glassTintG 0.98f
+#define P_glassTintB 1.0f
+#define P_glassBaseR 0.006f
+#define P_glassBaseG 0.006f
+#define P_glassBaseB 0.008f
+#define P_haze 0.3898f
+#define P_hazeTintR 1.0f
+#define P_hazeTintG 0.95f
+#define P_hazeTintB 0.9f
+#define P_refract 0.9f
+#define P_dispersion 0.4f
+#define P_caustic 0.05f
+#define P_causticDark 1.0f
+#define P_glint 1.2f
+#define P_glintTilt 0.06f
+#define P_glintPower 3000.0f
+#define P_glintReach 0.25f
+#define P_glintFloor 0.02f
+#define P_reflDistort 0.6f
+#define P_reflColorR 0.75f
+#define P_reflColorG 0.85f
+#define P_reflColorB 1.0f
+#define P_sheen 0.0f
+#define P_sheenDirX 1.0f
+#define P_sheenDirY 0.6f
+#define P_sheenOffset 0.1f
+#define P_sheenWidth 0.05f
+#define P_topBox 0.02f
+#define P_topBoxLow 0.15f
+#define P_topBoxHigh 0.5f
+#define P_rim 0.8f
+#define P_rimWidth 0.0018f
+#define P_rimColorR 1.0f
+#define P_rimColorG 0.85f
+#define P_rimColorB 0.65f
+#define P_bevelWidth 0.008f
+#define P_bevelSlope 0.08f
+#define P_edgeDark 0.0f
+#define P_edgeFade 0.006f
+#define P_spill 0.06f
+#define P_spillWidth 0.05f
+#define P_edgeGlow 0.0f
+#define P_edgeGlowWidth 0.01f
+#define P_dropTime 3.8f
+#define P_dropX 0.0f
+#define P_dropY 0.0f
+#define P_domeAmp 0.006f
+#define P_domeR 0.05f
+#define P_domeRise 0.12f
+#define P_domeDecay 0.35f
+#define P_ringAmp 0.0016f
+#define P_ringSpeed 0.22f
+#define P_ringLength 0.075f
+#define P_ringSpread 0.15f
+#define P_ringFront 0.014f
+#define P_ringFollow 0.9f
+#define P_ringDecay 2.6f
+#define P_ringFalloff 0.12f
+#define P_reflect 0.12f
+#define P_dew 1.0f
+#define P_dewCell 0.0055f
+#define P_dewCellGrow 1.8f
+#define P_dewDensity 0.6f
+#define P_dewDensityBig 0.12f
+#define P_dewSize 0.42f
+#define P_dewSizeMin 0.2f
+#define P_dewSag 0.08f
+#define P_dewSteep 0.6f
+#define P_dewEdge 0.6f
+#define P_dewPatch 0.5f
+#define P_dewPatchScale 9.0f
+#define P_dewLow 0.0f
+#define P_dewLowFrom -0.25f
+#define P_dewLowTo 0.2f
+#define P_dewLens 0.35f
+#define P_dewClear 0.5f
+#define P_dewTransmit 0.6f
+#define P_dewSparkle 0.25f
+#define P_dewRim 0.0f
+#define P_dewRimStart 0.68f
+#define P_dewGlint 0.0f
+#define P_dewGlintTilt 0.15f
+#define P_dewShake 0.05f
+#define P_dewStart 0.0f
+#define P_dewGrow 0.0f
+#define P_dewSpread 0.0f
+#define P_dewWipe 1.0f
+#define P_dewWipeSoft 0.06f
+#define P_dewWipeClear 0.5f
+#define P_dewWipeBig 1.0f
+#define P_desktop 0.0f
+#define P_desktopDim 0.93f
+#define P_desktopThrough 0.45f
+#define P_desktopBlur 6.0f
+#define P_desktopRefract 0.6f
+#define P_overlay 1.0f
+#define P_tonemapHue 0.6468f
+#define P_tonemapSoft 0.0f
+#define P_supersample 1.0f
+
+#define V(name) (P_##name)
+#define V2(name) float2(P_##name##X, P_##name##Y)
+#define V3(name) float3(P_##name##R, P_##name##G, P_##name##B)
 
 // MARK: Helpers
 
@@ -345,7 +544,7 @@ static PaneState paneState(float t, constant float* P) {
   float k = spring(t - V(paneStart), V(paneOmega), V(paneZeta));
   PaneState s;
   s.scale = mix(V(paneScaleFrom), 1.0, k);
-  s.center = float2(0.0, mix(V(paneRiseFrom), 0.0, k));
+  s.center = V2(paneCenter) + float2(0.0, mix(V(paneRiseFrom), 0.0, k));
   s.alpha = ease((t - V(paneStart)) / V(paneFade));
   return s;
 }
@@ -353,9 +552,8 @@ static PaneState paneState(float t, constant float* P) {
 // MARK: The desktop (live demo)
 
 /// The real desktop behind the intro (a screenshot taken just before it starts), in linear light. `lod` blurs it.
-static float3 desktop(texture2d<float> desk, float2 q, float W, float H, float lod, constant float* P) {
+static float3 desktop(texture2d<float> desk, float2 q, float W, float H, float lod) {
   constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
-  q += V2(origin);
   float2 uv = float2(q.x * H + 0.5 * W, 0.5 * H - q.y * H) / float2(W, H);
   return pow(desk.sample(s, uv, level(lod)).rgb, float3(2.2));
 }
@@ -445,9 +643,9 @@ static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, co
   if (V(desktop) > 0.0) {
     float2 doff = off * V(desktopRefract);
     float lod = V(desktopBlur) * (1.0 - clear);
-    base = float3(desktop(desk, q + doff * (1.0 - disp), W, H, lod, P).r,
-                  desktop(desk, q + doff, W, H, lod, P).g,
-                  desktop(desk, q + doff * (1.0 + disp), W, H, lod, P).b);
+    base = float3(desktop(desk, q + doff * (1.0 - disp), W, H, lod).r,
+                  desktop(desk, q + doff, W, H, lod).g,
+                  desktop(desk, q + doff * (1.0 + disp), W, H, lod).b);
     base *= desktopDarkening(t, P) * V(desktopThrough) * clamp(1.0 - V(caustic) * lap, 0.25, 3.0);
   }
 
@@ -496,7 +694,7 @@ static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, co
 /// overlay, which lets the real desktop show through instead of drawing a screenshot of it).
 static float3 shade(float2 pix, float W, float H, float t, constant float* P, texture2d<float> desk,
                     thread float3& base, thread float& keep) {
-  float2 q = float2(pix.x - 0.5 * W, 0.5 * H - pix.y) / H - V2(origin);
+  float2 q = float2(pix.x - 0.5 * W, 0.5 * H - pix.y) / H;
   float px = 1.0 / H;
 
   PaneState ps = paneState(t, P);
@@ -504,7 +702,7 @@ static float3 shade(float2 pix, float W, float H, float t, constant float* P, te
   float d = sdRoundRect(pl, V2(paneHalf), V(paneRadius));
 
   bool live = V(desktop) > 0.0 || V(overlay) > 0.0;
-  float3 roomBase = V(desktop) > 0.0 ? desktop(desk, q, W, H, 0.0, P) * desktopDarkening(t, P) : 0.0;
+  float3 roomBase = V(desktop) > 0.0 ? desktop(desk, q, W, H, 0.0) * desktopDarkening(t, P) : 0.0;
   float3 roomLight = live ? 0.0 : roomColor(q, t, P);
 
   float3 outside = roomLight + spillColor(pl, d, t, ps, P);
@@ -550,8 +748,8 @@ kernel void glassIntro(texture2d<float, access::write> out [[texture(0)]],
   c += n / 255.0;
   if (V(overlay) > 0.0) {
     // Premultiplied over the real desktop: it stays at `keep` (darkened, as it would be in gamma space) and the light
-    // adds on top. `fade`: the whole overlay leaving as the card's glass comes in.
-    out.write(float4(saturate(c), 1.0 - pow(keep / samples, 1.0 / 2.2)) * V(fade), gid);
+    // adds on top.
+    out.write(float4(saturate(c), 1.0 - pow(keep / samples, 1.0 / 2.2)), gid);
     return;
   }
   out.write(float4(saturate(c), 1.0), gid);
