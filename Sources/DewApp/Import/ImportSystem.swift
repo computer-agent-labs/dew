@@ -580,7 +580,7 @@ final class ImportSystem {
 
   /// The flow is still on screen (its modal, or the page hosting it): a permission step that ends after the user closed
   /// the import doesn't go on by itself.
-  private func isLive(_ flow: ImportFlow) -> Bool { flow.inline || isShowing(flow) }
+  private func isLive(_ flow: ImportFlow) -> Bool { flow.inline ? flow.isHostShowing() : isShowing(flow) }
 
   /// The import's panel closed (Esc, a click out, another modal): an import still waiting for a System Settings switch
   /// stops, and says so (an import already reading goes on and reports when done).
@@ -786,6 +786,9 @@ final class ImportFlow {
   /// Hosted in a page (onboarding "Magic import") instead of the modal: no alerts, errors shown inline, `onFinished`
   /// called when done.
   var inline = false
+  /// An inline flow's page is on screen (setup's card, not the sign-in it gives way to on signing out): a permission
+  /// step that ends while it isn't doesn't go on by itself.
+  @ObservationIgnored var isHostShowing: () -> Bool = { true }
   /// Types selected when a browser is picked (default: all it supports; onboarding: logins, passwords, history).
   var initialTypes: [ImportDataType]?
   @ObservationIgnored var onFinished: (() -> Void)?

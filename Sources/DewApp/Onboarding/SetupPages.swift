@@ -42,7 +42,7 @@ struct SetupView: View {
   }
 
   private var header: SetupStepHeader {
-    SetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack, showsBack: model.showsBack) { model.back() }
+    SetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack, showsBack: model.showsBack) { system.goBack() }
   }
 
   @ViewBuilder private var column: some View {

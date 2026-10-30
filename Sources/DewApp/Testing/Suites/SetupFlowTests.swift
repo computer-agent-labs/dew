@@ -417,5 +417,66 @@ extension DewAccountSuites {
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
       ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 6 : 5, "Chrome brings no applets: Pick your apps unless the profile has some")
     }
+
+    // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
+    // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
+    s.test("setup: back, or signing out, while it waits for a switch stops the wait; nothing comes in behind",
+           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
+      try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester")
+      let restore = SetupRestore(app: app)
+      let opener = importer.openSystemSettings
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        importer.openSystemSettings = opener
+        importer.treatsFixtureHomeAsProtected = false
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      importer.treatsFixtureHomeAsProtected = true
+      importer.openSystemSettings = { _ in }
+      let chrome = importer.locator.dataDirectory(for: .chrome)
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+      ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await ctx.waitUntil("the browsers found", timeout: 5) { !setup.sources.isEmpty }
+      setup.chooseSource(.chrome)
+      let flow = try ctx.unwrap(setup.importFlow, "flow")
+      await setup.showWhatComesOver()
+      if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
+      @MainActor func bringItOverAndWait() async throws {
+        try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+        try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
+        try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
+      }
+      try await bringItOverAndWait()
+
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers again")
+      await ctx.sleep(0.5)
+      ctx.expectEqual(setup.model.importStage, .pick, "the browsers stay (the page doesn't follow the flow back)")
+      ctx.expect(flow.access != .waitingForBrowserData, "the wait stopped", "\(flow.access)")
+
+      await setup.showWhatComesOver()
+      try await bringItOverAndWait()
+      backend.account.logOut()
+      try await ctx.waitUntil("signed out: the sign-in card", timeout: 5) { app.requiresSignIn }
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+      try await ctx.waitUntil("the wait ends", timeout: 5) { flow.access != .waitingForBrowserData && flow.access != .checking }
+      await ctx.sleep(1)
+      ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in behind the sign-in card", "\(flow.stage)")
+    }
   }
 }

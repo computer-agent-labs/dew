@@ -116,6 +116,10 @@ final class OnboardingSystem {
   /// Runs in `app`'s window: its library, and when it's done the card gives way to the browser there.
   func attach(to app: AppState) {
     self.app = app
+    importFlow?.isHostShowing = { [weak self, weak app] in
+      guard let self, let app else { return false }
+      return app.onboarding === self && !app.requiresSignIn
+    }
     onFinished = { [weak app] in
       guard let app else { return }
       app.onboarding = nil
@@ -242,6 +246,8 @@ final class OnboardingSystem {
   /// the flow: bringing it over, waiting for a switch in System Settings, a problem with what to do, or what landed.
   func bringItOver() {
     guard let importer, let flow = importFlow, flow.browser != nil, flow.stage != .importing else { return }
+    // Back from Start fresh to an import: what it brings decides Pick your apps.
+    startedFresh = false
     model.importStage = .importing
     importer.startImport(flow)
     followImport()
@@ -308,6 +314,19 @@ final class OnboardingSystem {
     importFollower?.cancel()
     updatePath()
     model.advance()
+  }
+
+  /// The chevron. From what comes over back to the browsers, the page stops following the import, and a wait for a System
+  /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
+  func goBack() {
+    if model.page == .importData, model.importStage == .what {
+      importFollower?.cancel()
+      if let importer, let flow = importFlow, flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
+        importer.cancelImport(flow)
+        flow.problem = nil
+      }
+    }
+    model.back()
   }
 
   func openSettings(for permission: ImportPermission) { importer?.openSettings(for: permission) }
