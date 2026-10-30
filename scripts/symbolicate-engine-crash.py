@@ -1,22 +1,38 @@
 #!/usr/bin/env python3
 """Symbolicates the engine frames of a macOS crash report (.ips) with an official engine's saved dSYMs.
 
-Usage: scripts/symbolicate-engine-crash.py <report.ips> <dist>/symbols [--all-threads]
+Usage: scripts/symbolicate-engine-crash.py <report.ips> <symbols folder> [--all-threads]
 
-For every image in the report that has a dSYM with the same UUID in the symbols folder (the framework, libEGL, …),
+The symbols folder is a dist's symbols/, or the publisher's archive of every release engine
+(its engine-symbols folder, one folder per framework UUID): every dSYM under
+it is matched by UUID. For every image in the report that has a dSYM with the same UUID (the framework, libvulkan, …),
 runs atos on that image's frames and prints the crashed thread (or every thread) with the names filled in. Images
 without a matching dSYM keep what the report says. The dSYMs come from scripts/build-codec-cef.sh --official."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 
+def dsym_paths(symbols):
+    """Every *.dSYM under the folder, following links (an archive may link an engine's symbols in). Skips the
+    publisher's <UUID>.partial folders: copies it was interrupted making."""
+    for root, dirs, _ in os.walk(symbols, followlinks=True):
+        dirs[:] = [d for d in dirs if not d.endswith(".partial")]
+        for name in [d for d in dirs if d.endswith(".dSYM")]:
+            dirs.remove(name)
+            yield Path(root) / name
+
+
 def dsym_uuids(symbols):
     found = {}
-    for dsym in Path(symbols).glob("*.dSYM"):
-        out = subprocess.run(["dwarfdump", "--uuid", str(dsym)], check=True, capture_output=True, text=True).stdout
-        for line in out.splitlines():   # UUID: 4C4C4465-… (arm64) <path to the DWARF file>
+    for dsym in dsym_paths(symbols):
+        result = subprocess.run(["dwarfdump", "--uuid", str(dsym)], capture_output=True, text=True)
+        if result.returncode != 0:   # a damaged dSYM doesn't stop the others
+            print(f"skipped {dsym}: {(result.stderr.strip().splitlines() or ['dwarfdump failed'])[-1]}", file=sys.stderr)
+            continue
+        for line in result.stdout.splitlines():   # UUID: 4C4C4465-… (arm64) <path to the DWARF file>
             parts = line.split(" ", 3)
             if len(parts) == 4 and parts[0] == "UUID:":
                 found[parts[1].lower()] = parts[3]
@@ -45,9 +61,13 @@ def main():
     names = {}
     for index, offsets in wanted.items():
         image, offsets = images[index], sorted(offsets)
-        out = subprocess.run(["atos", "-i", "-arch", image.get("arch", "arm64"), "-o", dwarf[image["uuid"].lower()],
-                              "-l", hex(image["base"])] + [hex(image["base"] + o) for o in offsets],
-                             check=True, capture_output=True, text=True).stdout
+        result = subprocess.run(["atos", "-i", "-arch", image.get("arch", "arm64"), "-o", dwarf[image["uuid"].lower()],
+                                 "-l", hex(image["base"])] + [hex(image["base"] + o) for o in offsets],
+                                capture_output=True, text=True)
+        if result.returncode != 0:   # that image keeps the report's names; the others still resolve
+            print(f"skipped {image.get('name', '?')}: atos failed", file=sys.stderr)
+            continue
+        out = result.stdout
         chains = [chain.splitlines() for chain in out.strip("\n").split("\n\n")]
         if len(chains) == len(offsets):
             names.update({(index, o): chain for o, chain in zip(offsets, chains)})
