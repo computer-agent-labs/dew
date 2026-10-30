@@ -256,6 +256,27 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.mainHole.minY, 78)
   }
 
+  /// A docked top bar under a full-screen menu bar takes the sidebar and the cards down with it, their sizes kept: the page
+  /// doesn't resize each time the menu bar shows (report, 2026-10-30: the menu bar covered the docked bar).
+  func testMenuBarShift_dockedBarSlidesEverythingDownUnresized() {
+    for sidebarDocked in [true, false] {
+      let input = ShellGeometry.Input(windowSize: size, sidebarWidth: 315, sidebarDocked: sidebarDocked, sidebarVisible: true,
+                                      rightPanelWidth: 400)
+      var shiftedInput = input
+      shiftedInput.topBarShift = 30
+      let still = ShellGeometry(input), shifted = ShellGeometry(shiftedInput)
+      let pairs: [(String, CGRect?, CGRect?)] = [
+        ("main card", still.mainCard, shifted.mainCard), ("main content", still.mainContent, shifted.mainContent),
+        ("main hole", still.mainHole, shifted.mainHole), ("side card", still.sideCard, shifted.sideCard),
+        ("side content", still.sideContent, shifted.sideContent), ("sidebar", still.sidebar, shifted.sidebar),
+        ("sidebar panel", still.sidebarPanel, shifted.sidebarPanel), ("handle", still.handle, shifted.handle),
+      ]
+      for (name, a, b) in pairs {
+        XCTAssertEqual(a?.offsetBy(dx: 0, dy: 30), b, "\(name), sidebar docked \(sidebarDocked)")
+      }
+    }
+  }
+
   func testSideCardNeverCoversTheDockedSidebar() {
     // A width that doesn't fit (an 810 pt panel in a 1020 pt window): the side card stops at the main card's edge.
     let window = CGSize(width: 1020, height: 879)

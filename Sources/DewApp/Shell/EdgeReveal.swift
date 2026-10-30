@@ -127,10 +127,12 @@ final class EdgeRevealController {
 
   private var shiftTask: Task<Void, Never>?
 
-  /// Full screen: when the pointer reaches the menu-bar zone and the top bar floats, push the bar down 30 pt (notch) /
-  /// 52 pt; un-shift at ≥ 28 / ≥ 98 pt below the top (immediately at ≥ 180).
+  /// Full screen: when the pointer reaches the menu-bar zone, push the bar down 30 pt (notch) / 52 pt; un-shift at ≥ 28 /
+  /// ≥ 98 pt below the top (immediately at ≥ 180). A docked bar moves too, not just a floating one,
+  /// or it would be left under the menu bar and the title bar macOS slides down with it (report, 2026-10-30); it
+  /// takes the sidebar and the pages with it (`ShellGeometry`).
   private func handleMenuBarShift(yFromTop: CGFloat, hasNotch: Bool) {
-    guard app.isFullScreen, layout.topBarFloating else {
+    guard app.isFullScreen else {
       if layout.shiftTopBar { layout.shiftTopBar = false }
       return
     }
@@ -141,6 +143,8 @@ final class EdgeRevealController {
         } else if shiftTask == nil {
           shiftTask = delayed(.milliseconds(50)) { [weak self] in
             self?.shiftTask = nil
+            // Out of full screen meanwhile (⌃⌘F at the top): a docked layout would stay shifted.
+            guard self?.app.isFullScreen == true else { return }
             withAppAnimation(.linear(duration: 0.1)) { self?.layout.shiftTopBar = true }
           }
         }

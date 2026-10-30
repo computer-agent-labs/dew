@@ -156,20 +156,24 @@ public struct ShellGeometry: Equatable, Sendable {
     showsTopBarLeftSegment = topBarShown || dockedSidebarShown
     topBarOverlaysPage = !input.topBarDocked && input.topBarVisible
 
+    // A docked top bar takes everything under it down with it below a full-screen menu bar, at the same size: the bottom
+    // runs past the window's edge until the menu bar goes, rather than the pages resizing each time it shows. A floating
+    // bar moves alone over the page.
+    let windowBottom = h + (input.topBarDocked ? input.topBarShift : 0)
     let sidebarW = input.sidebarWidth
     let sidebarTop = topBar.maxY
-    dockedSidebarColumn = CGRect(x: 0, y: sidebarTop, width: sidebarW, height: max(0, h - sidebarTop))
+    dockedSidebarColumn = CGRect(x: 0, y: sidebarTop, width: sidebarW, height: max(0, windowBottom - sidebarTop))
     // Below a full-screen menu bar's shift like the strip; its header row stays in line with the top bar's.
     let inset = Self.floatingSidebarInset
     floatingSidebarPanel = CGRect(x: inset, y: topBar.minY + inset, width: Self.floatingSidebarPanelMaxX(sidebarWidth: sidebarW) - inset,
-                                  height: max(0, h - topBar.minY - 2 * inset))
+                                  height: max(0, windowBottom - topBar.minY - 2 * inset))
     floatingSidebarColumn = CGRect(x: inset, y: sidebarTop, width: sidebarW, height: max(0, floatingSidebarPanel.maxY - sidebarTop))
     sidebarPanel = input.sidebarDocked ? nil : floatingSidebarPanel
     sidebar = input.sidebarDocked ? dockedSidebarColumn : floatingSidebarColumn
 
     // Only a docked sidebar moves the page card; the floating one's panel lies over it.
     let holeLeft: CGFloat = dockedSidebarShown ? sidebarW : m
-    let bottom = h - m
+    let bottom = windowBottom - m
 
     // The cards start at the top margin under a shown top bar; the band fills the strip's height below that margin.
     let cardTop: CGFloat = topBarShown ? topBar.minY + m : holeTop

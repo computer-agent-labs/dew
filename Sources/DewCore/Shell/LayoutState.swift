@@ -283,7 +283,8 @@ public final class LayoutState {
     }
   }
 
-  /// Full-screen menu bar is revealed: a floating top bar shifts down by `shiftTopBarAmount(hasNotch:)`.
+  /// Full-screen menu bar is revealed: the top bar shifts down by `shiftTopBarAmount(hasNotch:)` (a docked one with
+  /// everything under it, `ShellGeometry`).
   public var shiftTopBar: Bool = false
 
   /// 30 pt on notched screens, 52 pt otherwise, 0 when not shifted.

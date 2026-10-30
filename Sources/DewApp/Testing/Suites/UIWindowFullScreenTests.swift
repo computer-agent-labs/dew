@@ -454,6 +454,84 @@ extension UISuites {
       ctx.expect(!w.styleMask.contains(.fullScreen), "the browser window stays out of full screen")
       ctx.expect(failures.isEmpty, "a window chosen while the mini-window leaves full screen stays key", failures.joined(separator: "; "))
     }
+
+    // report (a screenshot on a development Mac): in full screen the menu bar, and the title bar macOS slides down
+    // under it, covered the docked top bar (only a floating bar moved down); and that title bar had no green
+    // button to leave full screen with: AppKit hid it again on the way in. The pointer goes to the screen's top for real
+    // (`E2EInput.hover`).
+    s.test("window full screen: the menu bar showing takes a docked top bar below the title bar, which has the green button",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      let autoHide = layout.autoHideTopBar, focusMode = app.focus.focusMode
+      if focusMode { app.setFocusMode(false) }
+      layout.autoHideTopBar = false
+      ctx.onCleanup {
+        layout.autoHideTopBar = autoHide
+        if focusMode { app.setFocusMode(true) }
+        if w.styleMask.contains(.fullScreen) {
+          w.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1)
+        }
+      }
+      try await ctx.env.ensureForeground(w)
+      if !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+      try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+      await ctx.sleep(1.5)
+      let screen = try ctx.unwrap(w.screen, "the window's screen")
+      let content = try ctx.unwrap(w.contentView, "content view")
+
+      @MainActor func screenRect(_ view: NSView) -> NSRect? { view.window?.convertToScreen(view.convert(view.bounds, to: nil)) }
+      @MainActor func describe(_ kind: NSWindow.ButtonType) -> String {
+        guard let b = w.standardWindowButton(kind) else { return "none" }
+        let chain = sequence(first: b as NSView, next: \.superview).filter(\.isHidden).map { String(describing: type(of: $0)) }
+        return "hidden \(b.isHidden) (hidden in chain: \(chain)) alpha \(b.alphaValue) enabled \(b.isEnabled) "
+          + "window \(b.window.map { String(describing: type(of: $0)) } ?? "nil") on screen \(screenRect(b).map { NSStringFromRect($0) } ?? "nil")"
+      }
+      @MainActor func logButtons(_ when: String) {
+        for (name, kind) in [("close", NSWindow.ButtonType.closeButton), ("minimize", .miniaturizeButton), ("zoom", .zoomButton)] {
+          ctx.log("\(when): \(name) \(describe(kind))")
+        }
+      }
+      logButtons("full screen, menu bar hidden")
+      ctx.expect(!layout.shiftTopBar, "nothing shifted before the pointer reaches the top")
+      let barBefore = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
+
+      // The pointer at the screen's very top (above the window on a notched screen, whose window starts below the notch).
+      let top = w.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1))
+      await E2EInput.hover(to: top, in: w)
+      try await ctx.waitUntil("the top bar shifts for the menu bar", timeout: 3) { layout.shiftTopBar }
+      await ctx.sleep(1.2)
+      logButtons("menu bar shown")
+      ctx.captureScreen(screen, "menu bar shown")
+      let bar = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
+      let hasNotch = screen.safeAreaInsets.top > 0
+      let shift = layout.shiftTopBarAmount(hasNotch: hasNotch)
+      ctx.log("notch \(hasNotch), shift \(shift); split-screen button \(NSStringFromRect(barBefore)) → \(NSStringFromRect(bar)) (content height \(content.bounds.height))")
+      ctx.expect(abs((barBefore.minY - bar.minY) - shift) < 1, "the docked top bar moved down by the shift",
+                 "moved \(barBefore.minY - bar.minY), shift \(shift)")
+      if let close = w.standardWindowButton(.closeButton), let titleBar = close.superview, let titleBarOnScreen = screenRect(titleBar),
+         titleBar.window?.isVisible == true, !close.isHiddenOrHasHiddenAncestor {
+        let barOnScreen = w.convertToScreen(bar)
+        ctx.log("title bar on screen \(NSStringFromRect(titleBarOnScreen)), split-screen button on screen \(NSStringFromRect(barOnScreen))")
+        ctx.expect(barOnScreen.maxY <= titleBarOnScreen.minY + 1, "the top bar's buttons are below the title bar macOS shows",
+                   "button top \(barOnScreen.maxY), title bar bottom \(titleBarOnScreen.minY)")
+      } else {
+        ctx.log("macOS showed no title bar with the stoplights")
+      }
+      let zoom = w.standardWindowButton(.zoomButton)
+      ctx.expect(zoom.map { !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 && $0.isEnabled } ?? false,
+                 "the title bar has the green button, to leave full screen with", describe(.zoomButton))
+
+      // Back down the page: the menu bar goes, and the bar with it.
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+      try await ctx.waitUntil("the shift ends away from the top", timeout: 3) { !layout.shiftTopBar }
+      await ctx.sleep(0.5)
+      let barAfter = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
+      ctx.expect(abs(barAfter.minY - barBefore.minY) < 1, "the top bar is back at the top")
+    }
   }
 }
 

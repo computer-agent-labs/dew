@@ -257,7 +257,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidFailToEnterFullScreen(_ window: NSWindow) {
     (window as? MainWindow)?.setStandardButtonsHidden(true)
     app.isFullScreen = false
+    app.layout.shiftTopBar = false
     if app.isActiveWindow { app.defaults.set(false, forKey: Self.fullScreenKey) }
+  }
+
+  /// The system's green button again: AppKit hides it again on the way in (report, 2026-10-30: the title bar
+  /// macOS slides down in full screen had only the red and the grey one, so nothing there left full screen).
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    (window as? MainWindow)?.setStandardButtonsHidden(false)
   }
 
   func windowWillExitFullScreen(_ notification: Notification) {
@@ -267,6 +274,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidExitFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(true)
     app.isFullScreen = false
+    // Shifted during the exit's animation (the pointer still at the top): a docked layout would stay down.
+    app.layout.shiftTopBar = false
     // Left for the sign-in card: the next launch still opens in full screen once signed in.
     if app.isActiveWindow, !leavingFullScreenForSignIn { app.defaults.set(false, forKey: Self.fullScreenKey) }
     if leavingFullScreenForSignIn { updateSignInCard() }
