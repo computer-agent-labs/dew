@@ -19,10 +19,16 @@ async function report(key, value) {
   try { await fetch(fixtureOrigin + '/__report?key=ext.' + key, {method: 'POST', body: JSON.stringify(value)}); } catch (e) {}
 }
 
-chrome.runtime.onInstalled.addListener(function () {
+chrome.runtime.onInstalled.addListener(function (details) {
   chrome.contextMenus.create({id: 'dewprobe-report', title: 'DewProbe: report "%s"', contexts: ['selection']});
   chrome.contextMenus.create({id: 'dewprobe-page', title: 'DewProbe: report page', contexts: ['page', 'link']});
-  rec({ev: 'onInstalled'});
+  rec({ev: 'onInstalled', reason: details.reason});
+  // A first run that takes a moment, like Bitwarden's (it turns its inline menu on after awaiting its settings): a
+  // reload of the extension in between loses it for good, onInstalled "install" never comes again.
+  if (details.reason === 'install') {
+    chrome.storage.local.remove('firstRun');
+    setTimeout(function () { chrome.storage.local.set({firstRun: 'done'}); }, 1500);
+  }
 });
 
 chrome.contextMenus.onClicked.addListener(function (info, tab) {
@@ -30,6 +36,20 @@ chrome.contextMenus.onClicked.addListener(function (info, tab) {
   chrome.storage.local.set({contextMenuClick: v});
   report('contextMenu', v);
   rec({ev: 'contextMenu', id: info.menuItemId});
+});
+
+// The inline menu's frame connects; like Bitwarden, the service worker answers on the port with the menu's position.
+const menuPorts = {};  // tab id → the menu frame's port
+function positionMenu(port) {
+  port.postMessage({tabId: port.sender && port.sender.tab ? port.sender.tab.id : null,
+                    position: {top: '120px', left: '24px', width: '240px', height: '60px'}});
+}
+chrome.runtime.onConnect.addListener(function (port) {
+  if (port.name !== 'dewprobe-menu') return;
+  const tabId = port.sender && port.sender.tab ? port.sender.tab.id : null;
+  menuPorts[tabId] = port;
+  port.onDisconnect.addListener(function () { if (menuPorts[tabId] === port) delete menuPorts[tabId]; });
+  positionMenu(port);
 });
 
 chrome.tabs.onCreated.addListener(function (t) { rec({ev: 'onCreated', id: t.id, windowId: t.windowId}); });
@@ -120,6 +140,26 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (msg.type === 'open-tab' && typeof msg.url === 'string') {
     // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs).
     chrome.tabs.create({url: msg.url}).then(function (t) { sendResponse({tabId: t.id}); }, function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'menu-open') {
+    // Bitwarden's inline menu: the focused field's tab must be the active tab of the "current window"
+    // (tabs.query({active, windowId: WINDOW_ID_CURRENT}), its ciphers are loaded for that tab only), the frame is looked
+    // up with webNavigation, and the top frame is told to add the menu's extension iframe.
+    (async function () {
+      const tabId = sender.tab && sender.tab.id;
+      const current = await withTimeout(chrome.tabs.query({active: true, windowId: chrome.windows.WINDOW_ID_CURRENT}), 2000, []);
+      const lastFocused = await withTimeout(chrome.tabs.query({active: true, lastFocusedWindow: true}), 2000, []);
+      let frame = null;
+      try { frame = await withTimeout(chrome.webNavigation.getFrame({tabId: tabId, frameId: sender.frameId || 0}), 2000, TIMEOUT); } catch (e) { frame = 'ERR ' + e.message; }
+      let appended = null;
+      try { appended = await withTimeout(chrome.tabs.sendMessage(tabId, {type: 'menu-append'}, {frameId: 0}), 3000, TIMEOUT); } catch (e) { appended = 'ERR ' + e.message; }
+      if (appended === 'present' && menuPorts[tabId]) positionMenu(menuPorts[tabId]);
+      const r = {senderTabId: tabId, currentTabId: current[0] ? current[0].id : null, lastFocusedTabId: lastFocused[0] ? lastFocused[0].id : null,
+                 frame: frame && frame.url ? {parentFrameId: frame.parentFrameId} : frame, appended: appended};
+      report('menu', r);
+      sendResponse(r);
+    })();
     return true;
   }
   if (msg.type === 'probe-request') {

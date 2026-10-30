@@ -1,0 +1,32 @@
+<!doctype html>
+<html data-fixture="extension.login">
+<head>
+<meta charset="utf-8">
+<title>Extension login page</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Sign in</h1>
+<p>The probe extension's inline menu (like Bitwarden's) opens under these fields when one is focused.</p>
+<form onsubmit="event.preventDefault()">
+  <input id="u" name="username" autocomplete="username" placeholder="Username">
+  <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">
+</form>
+<script>
+(function () {
+  const root = document.documentElement;
+  function readAttr(name) { const v = root.getAttribute('data-dewprobe-' + name); try { return v ? JSON.parse(v) : null; } catch (e) { return v; } }
+  function refresh() {
+    F.report('csRan', root.getAttribute('data-dewprobe') === 'cs-ran');
+    ['menufocus', 'menuopen', 'menu'].forEach(function (k) { const v = readAttr(k); if (v) F.report(k, v); });
+  }
+  window.addEventListener('message', function (e) { if (e.data && e.data.source === 'dewprobe') refresh(); });
+  setInterval(refresh, 300);
+  refresh();
+  F.ready();
+})();
+</script>
+</body>
+</html>

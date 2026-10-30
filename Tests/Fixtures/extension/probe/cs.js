@@ -10,9 +10,43 @@
   chrome.runtime.sendMessage({type: 'cs-hello', url: location.href, origin: location.origin}, function (resp) {
     publish('resp', resp || null);
   });
+  chrome.storage.local.get('firstRun', function (s) { publish('firstrun', s.firstRun || null); });
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (msg.type === 'ping-cs') sendResponse({pong: location.href});
+    if (msg.type === 'menu-append') sendResponse(appendMenu());
   });
+
+  // An inline menu like Bitwarden's on /extension/login.html: focusing a field asks the service worker, which adds an
+  // extension iframe in a closed shadow root; the frame's position (from the service worker, over a port) is applied
+  // only while document.hasFocus(), as Bitwarden's updateIframePosition does.
+  const menuPage = /\/extension\/login\.html$/.test(location.pathname);
+  let menuFrame = null;
+  function appendMenu() {
+    if (menuFrame) return 'present';
+    const host = document.createElement('dewprobe-menu');
+    const shadow = host.attachShadow({mode: 'closed'});
+    menuFrame = document.createElement('iframe');
+    menuFrame.src = chrome.runtime.getURL('menu.html');
+    menuFrame.style.cssText = 'position: fixed; border: 0; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647;';
+    shadow.appendChild(menuFrame);
+    document.documentElement.appendChild(host);
+    return 'appended';
+  }
+  if (menuPage) {
+    document.addEventListener('focusin', function (e) {
+      if (!e.target || e.target.tagName !== 'INPUT') return;
+      publish('menufocus', {field: e.target.id, hasFocus: document.hasFocus(), vis: document.visibilityState});
+      chrome.runtime.sendMessage({type: 'menu-open'}, function (resp) { publish('menuopen', resp || null); });
+    }, true);
+    window.addEventListener('message', function (e) {
+      if (!menuFrame || e.source !== menuFrame.contentWindow || !e.data || !e.data.dewprobeMenu) return;
+      const m = e.data.dewprobeMenu;
+      const hasFocus = document.hasFocus();
+      if (hasFocus) Object.assign(menuFrame.style, m.position);
+      const r = menuFrame.getBoundingClientRect();
+      publish('menu', {portTabId: m.tabId, hasFocus: hasFocus, vis: document.visibilityState, width: Math.round(r.width), height: Math.round(r.height)});
+    });
+  }
   chrome.storage.onChanged.addListener(function (changes) {
     if (changes.popupResult) publish('popup', changes.popupResult.newValue);
     if (changes.contextMenuClick) publish('contextmenu', changes.contextMenuClick.newValue);

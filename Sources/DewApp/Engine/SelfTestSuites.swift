@@ -3227,30 +3227,38 @@ extension SelfTestRunner {
             && incognitoContextCount() == baseline + 2,
           "opened=\(opened ?? "nil") child=\(child.map { "\($0.profile)" } ?? "none") cookie=\(childCookie) opener=\(hasOpener) contexts=\(incognitoContextCount())")
 
-    // 3. The shared profile's extensions run in private pages ("Allow in Incognito" set by the engine after the install;
-    //    Chrome reloads the extension once).
+    // 3. Extensions in private pages: off until the user opens one there (its popup, as Chrome's own "Allow in
+    //    Incognito"); then the engine allows it (Chrome reloads the extension) and loads the page again. A new
+    //    install keeps its first run: nothing reloads it (Bitwarden lost its inline menu to a reload 0.4 s after its
+    //    install, when every extension was allowed at once).
     let ext = engine.extensions
     var probeID: String?
     do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
     if let probeID {
+      let page = harness.newTab(url: fixture("basic.html?firstrun=1"), select: false)
+      _ = await waitLoaded(page.handle)
+      await sleepSeconds(2.5)   // the probe's first run finishes 1.5 s after onInstalled
+      page.handle.reload(ignoringCache: false)
+      _ = await waitLoaded(page.handle)
+      let done = await evalWait(page.handle, "document.documentElement.getAttribute('data-dewprobe-firstrun') === '\"done\"'", equals: "true", timeout: 8)
+      let firstRun = await eval(page.handle, "document.documentElement.getAttribute('data-dewprobe-firstrun')") ?? "nil"
+      check("new-extension-first-run-not-interrupted", done == "true", "firstRun=\(firstRun)")
+      page.handle.close(force: true)
       let idC = UUID().uuidString
       let c = harness.newTab(url: fixture("basic.html?inc=ext"), profile: .incognito(id: idC))
       _ = await waitLoaded(c.handle)
-      var cs: String?
+      await sleepSeconds(1.5)
+      let before = await eval(c.handle, "document.documentElement.getAttribute('data-dewprobe')") ?? "nil"
+      check("incognito-extension-off-until-opened-there", before == "null", "cs=\(before)")
       let t0 = Date()
-      while Date().timeIntervalSince(t0) < 20 {
-        cs = await eval(c.handle, "document.documentElement.getAttribute('data-dewprobe')")
-        if cs == "\"cs-ran\"" { break }
-        await sleepSeconds(1)
-        c.handle.reload(ignoringCache: false)
-        _ = await waitLoaded(c.handle)
-      }
+      let popup = try? await ext.openAction(probeID, for: c.handle, presentation: .hosted)
+      let cs = await evalWait(c.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 15)
       let resp = await evalWait(c.handle, "!!document.documentElement.getAttribute('data-dewprobe-resp')", equals: "true", timeout: 8)
-      check("incognito-extension-content-script", cs == "\"cs-ran\"" && resp == "true",
+      check("incognito-extension-content-script-after-opened-there", cs == "\"cs-ran\"" && resp == "true",
             "cs=\(cs ?? "nil") resp=\(resp ?? "nil") after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
       var popupDetail = "no popup"
       var popupOK = false
-      if let p = try? await ext.openAction(probeID, for: c.handle, presentation: .hosted) {
+      if let p = popup {
         let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         pw.isReleasedWhenClosed = false
         p.view.frame = pw.contentView!.bounds
