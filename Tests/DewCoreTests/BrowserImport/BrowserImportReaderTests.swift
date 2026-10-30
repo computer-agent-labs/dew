@@ -145,34 +145,92 @@ final class BrowserImportReaderTests: XCTestCase {
 
   // MARK: Arc
 
+  /// Arc one to one: each space a workspace (name, icon), pinned tabs locked, Today tabs after them, favorites as
+  /// applets (not a "Favorites (Arc)" workspace), folders as paths, the last tab of a split view to the side.
   func testArcSpacesFavoritesFoldersAndSplitViews() throws {
     try fixture.makeArc()
     let payload = importer().read(browser: .arc, profile: nil, types: [.session], now: now)
     XCTAssertEqual(payload.succeeded, [.session], "\(payload.failures)")
-    XCTAssertEqual(payload.session.map(\.title), ["Favorites (Arc)", "Work"])
-    XCTAssertEqual(payload.session.map(\.icon), ["⭐️", "💼"])
+    XCTAssertEqual(payload.session.map(\.title), ["Work", "Empty"], "an empty space still lands")
+    XCTAssertEqual(payload.session.map(\.icon), ["💼", "🏠"], "emoji_v2, else the emoji's code point")
 
-    let favorites = payload.session[0].tabs
-    XCTAssertEqual(favorites.map(\.url.absoluteString), ["https://calendar.example.com/"])
-    XCTAssertEqual(favorites.map(\.locked), [true])
+    XCTAssertEqual(payload.applets.map(\.url.absoluteString), ["https://calendar.example.com/", "https://mail.example.com/"])
+    XCTAssertEqual(payload.applets.map(\.overriddenTitle), [nil, "Mail"])
+    XCTAssertTrue(payload.applets.allSatisfy { $0.folders.isEmpty && !$0.displayInSideView })
 
-    let work = payload.session[1].tabs
+    let work = payload.session[0].tabs
     XCTAssertEqual(work.map(\.url.absoluteString), ["https://docs.example.com/roadmap", "https://docs.example.com/old", "https://left.example.com/",
                                                    "https://right.example.com/", "https://arc.net/e/E1"])
-    XCTAssertEqual(work.map(\.folderPath), ["Projects", "Projects/Archive", nil, nil, nil])
+    XCTAssertEqual(work.map(\.folders), [["Projects"], ["Projects", "Archive"], [], [], []])
     XCTAssertEqual(work.map(\.locked), [true, true, false, false, false])
     XCTAssertEqual(work.map(\.displayInSideView), [false, false, false, true, false])
     XCTAssertEqual(work[0].overriddenTitle, "Roadmap")
     XCTAssertEqual(work[4].overriddenTitle, "Board")
-    XCTAssertEqual(ImportBrowser.arc.supportedTypes, [.history, .cookies, .session, .extensions])
+    XCTAssertEqual(ImportBrowser.arc.supportedTypes, [.session, .history, .cookies, .passwords, .extensions])
   }
 
   func testArcOtherProfileGetsItsOwnSpaces() throws {
     try fixture.makeArc()
     let data = try Data(contentsOf: fixture.locator.arcSidebarFile)
-    let spaces = try XCTUnwrap(ArcSidebarParser.workspaces(from: data, profileDirectoryName: "Profile 1"))
-    XCTAssertEqual(spaces.map(\.title), ["Other profile"])
-    XCTAssertEqual(spaces.first?.icon, "1.circle.fill")
+    let sidebar = try XCTUnwrap(ArcSidebarParser.sidebar(from: data, profileDirectoryName: "Profile 1"))
+    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Other profile"])
+    XCTAssertEqual(sidebar.workspaces.first?.icon, "1.circle.fill")
+    XCTAssertTrue(sidebar.applets.isEmpty, "favorites are per profile")
+  }
+
+  func testArcScanSummary() throws {
+    try fixture.makeArc()
+    let scan = importer().scan(browser: .arc)
+    XCTAssertEqual(scan.summary, "2 spaces · 2 pinned · 2 favorites")
+    XCTAssertEqual(importer().scan(browser: .arc, counting: false).summary, "2 spaces · 2 pinned · 2 favorites", "the light scan reads the sidebar too")
+  }
+
+  // MARK: Zen
+
+  /// Zen one to one: spaces in their order with names and icons, essentials → applets, pinned → locked (first), folders
+  /// as paths, the second tab of a split to the side; empty tabs and `about:` pages skipped.
+  func testZenSpacesEssentialsPinnedFoldersAndSplits() throws {
+    try fixture.makeZen()
+    XCTAssertEqual(fixture.locator.profiles(for: .zen).map(\.name), ["Default (release)"])
+    let payload = importer().read(browser: .zen, profile: nil, types: [.session], now: now)
+    XCTAssertEqual(payload.succeeded, [.session], "\(payload.failures)")
+    XCTAssertEqual(payload.session.map(\.title), ["Work", "Personal"], "by position")
+    XCTAssertEqual(payload.session.map(\.icon), ["💼", "heart.fill"], "Zen's own icons map to SF Symbols")
+    XCTAssertEqual(payload.applets.map(\.url.host), ["mail.example.com", "calendar.example.com"])
+    XCTAssertEqual(payload.applets.map(\.overriddenTitle), [nil, "Cal"])
+
+    let work = payload.session[0].tabs
+    XCTAssertEqual(work.map { $0.url.host ?? "" }, ["docs.example.com", "docs.example.com", "linear.example.com", "left.example.com", "right.example.com"])
+    XCTAssertEqual(work.map(\.locked), [true, true, true, false, false])
+    XCTAssertEqual(work.map(\.folders), [["Projects"], ["Projects", "Archive"], [], [], []])
+    XCTAssertEqual(work.map(\.displayInSideView), [false, false, false, false, true])
+    XCTAssertEqual(work[0].overriddenTitle, "Roadmap")
+    XCTAssertEqual(payload.session[1].tabs.map(\.url.host), ["bank.example.com", "news.example.com"], "pinned first")
+    XCTAssertEqual(importer().scan(browser: .zen).summary, "2 spaces · 4 pinned · 2 essentials")
+  }
+
+  /// Zen builds before `zen-sessions.jsonlz4` kept the same keys on the session file's window.
+  func testZenFromAnOlderSessionFile() throws {
+    try fixture.makeZen(sidebarFile: false)
+    let payload = importer().read(browser: .zen, profile: nil, types: [.session], now: now)
+    XCTAssertEqual(payload.session.map(\.title), ["Work", "Personal"], "\(payload.failures)")
+    XCTAssertEqual(payload.applets.count, 2)
+  }
+
+  // MARK: Orion
+
+  func testOrionHistoryBookmarksAndTabs() throws {
+    try fixture.makeOrion()
+    XCTAssertEqual(fixture.locator.profiles(for: .orion).map(\.name), ["Default"])
+    let payload = importer().read(browser: .orion, profile: nil, types: [.history, .bookmarks, .session], now: now)
+    XCTAssertEqual(payload.succeeded, [.history, .bookmarks, .session], "\(payload.failures)")
+    XCTAssertEqual(payload.history.map(\.url), ["https://kagi.example.com/", "https://kagi.example.com/"])
+    XCTAssertEqual(payload.history.first?.date, ISO8601DateFormatter().date(from: "2026-05-27T11:30:00Z"))
+    let bookmarks = try XCTUnwrap(payload.bookmarks)
+    XCTAssertEqual(bookmarks.bar.flatMap { $0.flattened() }.map(\.bookmark.url), ["https://kagi.example.com/"])
+    XCTAssertEqual(bookmarks.other.flatMap { $0.flattened() }.map(\.folders), [["Reading"]])
+    XCTAssertEqual(payload.session.map { $0.tabs.map(\.url.host) }, [["kagi.example.com", "news.example.com"]], "private windows skipped")
+    XCTAssertEqual(payload.session.first?.tabs.map(\.locked), [true, false])
   }
 
   // MARK: Safari
@@ -281,22 +339,132 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertNil(MozLz4.decode(Data("not lz4 at all".utf8)))
   }
 
-  // MARK: Keychain
+  // MARK: Passwords & Keychain
 
-  func testKeychainIsOnlyAskedForCookies() throws {
+  /// `Login Data` + `Login Data For Account`: never-save entries skipped, the first of a (site, user) kept, another key's
+  /// value counted as undecryptable.
+  func testChromiumPasswords() throws {
+    try fixture.makeChrome()
+    let payload = importer().read(browser: .chrome, profile: nil, types: [.passwords], now: now)
+    XCTAssertEqual(payload.succeeded, [.passwords], "\(payload.failures)")
+    XCTAssertEqual(payload.passwords.map(\.host), ["accounts.example.com", "github.com"])
+    XCTAssertEqual(payload.passwords.map(\.username), ["ana@example.com", "octocat"])
+    XCTAssertEqual(payload.passwords.map(\.password), ["hunter2", "s3cret"])
+    XCTAssertEqual(payload.undecryptablePasswords, 1)
+    XCTAssertEqual(try ChromiumImportReader.passwordCount(profile: fixture.url("Library/Application Support/Google/Chrome/Default")), 4)
+  }
+
+  func testKeychainIsAskedOnceForCookiesAndPasswords() throws {
     try fixture.makeChrome()
     let keys = CountingKeyProvider()
     _ = importer(keys).read(browser: .chrome, profile: nil, types: [.history, .bookmarks, .session, .extensions], now: now)
-    XCTAssertEqual(keys.count, 0)
-    _ = importer(keys).read(browser: .chrome, profile: nil, types: [.cookies], now: now)
+    XCTAssertEqual(keys.count, 0, "nothing but cookies and passwords asks")
+    let events = EventLog()
+    let payload = importer(keys).read(browser: .chrome, profile: nil, types: [.cookies, .passwords, .history], now: now, onEvent: { events.append($0) })
+    XCTAssertEqual(keys.count, 1, "one prompt for both")
+    XCTAssertEqual(payload.succeeded, [.cookies, .passwords, .history])
+    XCTAssertEqual(events.all.filter { $0 == .askingKeychain }.count, 1)
+    XCTAssertEqual(events.all.first, .reading(.history), "the kinds that never ask come first")
+    XCTAssertEqual(events.all.filter { if case .reading = $0 { return true } else { return false } },
+                   [.reading(.history), .reading(.cookies), .reading(.passwords)])
+  }
+
+  /// A "no" fails cookies and passwords (and only them), without asking twice.
+  func testKeychainDenialOnlyFailsCookiesAndPasswordsAndAsksOnce() throws {
+    try fixture.makeChrome()
+    let keys = DenyingKeyProvider()
+    let payload = importer(keys).read(browser: .chrome, profile: nil, types: [.history, .cookies, .passwords], now: now)
+    XCTAssertEqual(payload.succeeded, [.history])
+    XCTAssertEqual(payload.failures[.cookies], .keychainDenied)
+    XCTAssertEqual(payload.failures[.passwords], .keychainDenied)
+    XCTAssertEqual(payload.declined, [.cookies, .passwords])
     XCTAssertEqual(keys.count, 1)
   }
 
-  func testKeychainDenialOnlyFailsCookies() throws {
+  /// A cookie store without encrypted values (or only expired ones) never brings the prompt up.
+  func testNoKeychainPromptWithoutEncryptedValues() throws {
     try fixture.makeChrome()
-    let payload = importer(DenyingKeyProvider()).read(browser: .chrome, profile: nil, types: [.history, .cookies], now: now)
-    XCTAssertEqual(payload.succeeded, [.history])
-    XCTAssertEqual(payload.failures[.cookies], .keychainDenied)
+    try fixture.database("Library/Application Support/Google/Chrome/Default/Network/Cookies") { db in
+      try db.execute(sql: "DELETE FROM cookies WHERE length(encrypted_value) > 0 AND (expires_utc > ? OR is_persistent = 0)",
+                     arguments: [BrowserImportFixtureHome.chromeTime(now)])
+    }
+    let keys = CountingKeyProvider()
+    let payload = importer(keys).read(browser: .chrome, profile: nil, types: [.cookies], now: now)
+    XCTAssertEqual(payload.cookies.map(\.name), ["unencrypted"], "\(payload.failures)")
+    XCTAssertEqual(keys.count, 0)
+  }
+
+  func testCancelStopsBetweenKinds() throws {
+    try fixture.makeChrome()
+    let payload = importer().read(browser: .chrome, profile: nil, types: [.history, .bookmarks], now: now, isCancelled: { true })
+    XCTAssertTrue(payload.succeeded.isEmpty)
+    XCTAssertEqual(payload.failures, [.history: .cancelled, .bookmarks: .cancelled])
+  }
+
+  // MARK: Browsers, profiles, permissions
+
+  func testNewChromiumBrowsers() {
+    XCTAssertEqual(ImportBrowser.dia.safeStorageService, "Dia Safe Storage")
+    XCTAssertEqual(ImportBrowser.comet.safeStorageService, "Comet Safe Storage")
+    XCTAssertNil(ImportBrowser.atlas.safeStorageService, "Atlas keeps its key in OpenAI's own Keychain group")
+    XCTAssertFalse(ImportBrowser.atlas.supportedTypes.contains(.cookies))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("company.thebrowser.dia"), .dia)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("ai.perplexity.comet"), .comet)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.openai.atlas"), .atlas)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("app.zen-browser.zen"), .zen)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS"), .orion)
+    XCTAssertEqual(ImportBrowser.zen.family, .firefox)
+  }
+
+  /// Dia's sign-in profile ("Embedded_SSO_Temp") isn't offered.
+  func testDiaSkipsItsSignInProfile() throws {
+    try fixture.makeDia()
+    XCTAssertEqual(fixture.locator.profiles(for: .dia).map(\.name), ["Work"])
+    let payload = importer().read(browser: .dia, profile: nil, types: [.history], now: now)
+    XCTAssertEqual(payload.history.map(\.url), ["https://dia.example.com/"])
+  }
+
+  /// Atlas's real profile is `user-…`, the last used: listed first; profiles `Local State` names but that aren't on disk
+  /// are skipped.
+  func testAtlasProfilesComeFromLocalState() throws {
+    try fixture.makeAtlas()
+    let profiles = fixture.locator.profiles(for: .atlas)
+    XCTAssertEqual(profiles.map(\.name), ["Person 1", "Your ChatGPT Atlas"])
+    XCTAssertTrue(profiles[0].directory.lastPathComponent.hasPrefix("user-"))
+    let payload = importer().read(browser: .atlas, profile: nil, types: [.history], now: now)
+    XCTAssertEqual(payload.history.map(\.url), ["https://openai.com/", "https://chatgpt.com/"])
+  }
+
+  /// macOS 27 guards Chrome, Brave, Edge and Firefox: every kind needs the "access data from …" OK first, then the
+  /// Keychain for cookies and passwords. Safari needs Full Disk Access; Arc and Zen nothing but the Keychain (Arc).
+  func testPermissionsPerBrowserAndKind() {
+    let saved = ImportBrowser.macOSProtectsBrowserData
+    defer { ImportBrowser.macOSProtectsBrowserData = saved }
+    ImportBrowser.macOSProtectsBrowserData = true
+    XCTAssertEqual(ImportBrowser.chrome.permissions(for: .history), [.browserData])
+    XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.browserData, .keychain])
+    XCTAssertEqual(ImportBrowser.chrome.permissions(for: [.passwords, .cookies, .history]), [.browserData, .keychain])
+    XCTAssertEqual(ImportBrowser.firefox.permissions(for: .cookies), [.browserData], "Firefox cookies aren't encrypted")
+    XCTAssertEqual(ImportBrowser.arc.permissions(for: .session), [])
+    XCTAssertEqual(ImportBrowser.arc.permissions(for: .passwords), [.keychain])
+    XCTAssertEqual(ImportBrowser.zen.permissions(for: [.session, .cookies]), [])
+    XCTAssertEqual(ImportBrowser.atlas.permissions(for: [.session, .history]), [])
+    XCTAssertEqual(ImportBrowser.safari.permissions(for: [.history, .bookmarks]), [.fullDiskAccess])
+    ImportBrowser.macOSProtectsBrowserData = false
+    XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.keychain])
+    XCTAssertFalse(ImportBrowser.chrome.dataFolderIsProtected)
+  }
+
+  func testChromeScanSummaryAndCounts() throws {
+    try fixture.makeChrome()
+    let scan = importer(CountingKeyProvider()).scan(browser: .chrome)
+    XCTAssertEqual(scan.summary, "2 profiles · passwords · open tabs")
+    XCTAssertEqual(scan.counts[.history], 2)
+    XCTAssertEqual(scan.counts[.bookmarks], 5, "pages Dew can open")
+    XCTAssertEqual(scan.counts[.passwords], 4)
+    XCTAssertEqual(scan.counts[.cookies], 6, "sites with cookies, counted without the Keychain")
+    XCTAssertEqual(scan.counts[.extensions], 1)
+    XCTAssertFalse(scan.blocked)
   }
 
   func testMissingBrowserFailsEverything() {
@@ -306,8 +474,17 @@ final class BrowserImportReaderTests: XCTestCase {
   }
 
   func testDefaultBrowserMapping() {
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.google.Chrome"), .chrome)
     XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac"), .edge)
     XCTAssertEqual(ImportBrowser.forBundleIdentifier("COMPANY.thebrowser.Browser"), .arc)
     XCTAssertNil(ImportBrowser.forBundleIdentifier("com.sigmaos.sigmaos.macos"))
   }
+}
+
+/// Collects importer events (they're reported on the reading thread).
+final class EventLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var events: [BrowserImportEvent] = []
+  var all: [BrowserImportEvent] { lock.withLock { events } }
+  func append(_ event: BrowserImportEvent) { lock.withLock { events.append(event) } }
 }

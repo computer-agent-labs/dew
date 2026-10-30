@@ -158,7 +158,7 @@ extension UISuites {
       ctx.checkTree(d, "after a folder was dragged")
 
       // 2. Between the other folder's two pages: one level of folders, so it's a divider there, and its row shows there
-      // while it's dragged; the page under it goes under it.
+      // while it's dragged; the page under it stays loose (2026-10-30).
       try await ctx.dragFolder(d, w, second, onto: { d.e2eSidebarRowFrame(tabID: o[1]) }, fromTop: 0.25) {
         d.e2eDragProjection().map { $0.anchorTabID == o[1] && $0.above } ?? false
       }
@@ -166,7 +166,7 @@ extension UISuites {
       ctx.expectEqual(first.dividers.map(\.name), ["Second"], "named after the folder")
       ctx.expectEqual(FolderLayout.pages(in: first).map(\.id), [pages[0].id, pages[2].id, pages[1].id], "right there")
       ctx.expectEqual(FolderLayout.divider(of: pages[2])?.name, "Second", "its page under it")
-      ctx.expectEqual(FolderLayout.divider(of: pages[1])?.name, "Second", "and the page under it")
+      ctx.expect(FolderLayout.divider(of: pages[1]) == nil, "not the page under it")
       await ctx.sleep(0.5)
       ctx.capture(w, "folders-folder-into-folder")
       await d.e2eUndo()
@@ -174,7 +174,7 @@ extension UISuites {
       ctx.checkTree(d, "after a folder became a divider and back")
     }
 
-    s.test("folders: a divider dragged by its row moves with its pages, right where it's dropped; out of its folder it becomes a folder",
+    s.test("folders: a divider dragged by its row moves with its pages, right where it's dropped, taking none; out of its folder it becomes a folder",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -183,19 +183,21 @@ extension UISuites {
       let o = t.order
       let pages = try o.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
       guard case .folder(let folder)? = app.actions.group([pages[0], pages[1], pages[2]]) else { try ctx.fail("a folder") }
-      let divider = try ctx.unwrap(app.actions.createDivider(above: pages[2]), "a divider")
+      let divider = try ctx.unwrap(app.actions.createDivider(with: [pages[2]], in: folder), "a divider")
       divider.name = "Later"
       try await ctx.waitUntil("the divider's row", timeout: 3) { E2EViewFrames.frame("dividerRow.\(divider.id.uuidString)", in: w) != nil }
 
-      // 1. By its row, between the folder's two pages: right there, with its page; the page under it goes under it.
+      // 1. By its row, between the folder's two pages: right there, with its page; the page under it stays loose
+      // (a divider doesn't take the pages under it).
       try await ctx.dragRow(d, w, tagged: "dividerRow.\(divider.id.uuidString)", onto: { d.e2eSidebarRowFrame(tabID: o[1]) },
                             fromTop: 0.25) {
         d.e2eDragProjection().map { $0.anchorTabID == o[1] && $0.above } ?? false
       }
       try await ctx.waitUntil("the divider between the two pages", timeout: 3) {
-        FolderLayout.pages(under: divider).map(\.id) == [pages[2].id, pages[1].id]
+        FolderLayout.pages(in: folder).map(\.id) == [pages[0].id, pages[2].id, pages[1].id]
       }
-      ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[0].id, pages[2].id, pages[1].id], "its page with it")
+      ctx.expectEqual(FolderLayout.pages(under: divider).map(\.id), [pages[2].id], "only its own page")
+      ctx.expect(FolderLayout.divider(of: pages[1]) == nil, "b stays loose")
       await ctx.sleep(0.5)
       ctx.capture(w, "folders-divider-moved")
       ctx.checkTree(d, "after a divider was dragged")
@@ -208,14 +210,52 @@ extension UISuites {
       try await ctx.waitUntil("a folder of its own", timeout: 3) { workspace.folders.count == 2 }
       let made = try ctx.unwrap(workspace.folders.first { $0 !== folder }, "the new folder")
       ctx.expectEqual(made.name, "Later", "named after the divider")
-      ctx.expectEqual(FolderLayout.pages(in: made).map(\.id), [pages[2].id, pages[1].id], "with its pages")
+      ctx.expectEqual(FolderLayout.pages(in: made).map(\.id), [pages[2].id], "with its page")
       ctx.expect(folder.dividers.isEmpty, "gone from the folder")
-      ctx.expectEqual(ctx.order(d, t.ws), [o[0], o[3], o[2], o[1]], "below the last page")
+      ctx.expectEqual(ctx.order(d, t.ws), [o[0], o[1], o[3], o[2]], "below the last page")
       await ctx.sleep(0.5)
       ctx.capture(w, "folders-divider-to-folder")
       await d.e2eUndo()
       try await ctx.waitUntil("Undo makes it a divider again", timeout: 3) { workspace.folders == [folder] && folder.dividers == [divider] }
       ctx.checkTree(d, "after a divider became a folder and back")
+    }
+
+    // A divider's faint box (2026-10-30), and the dashed drop outline while a page or a divider is dragged in a
+    // folder; a divider moved above another takes none of its pages.
+    s.test("folders: a divider's box, and the drop outline while dragging in a folder", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Divider looks", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", []), ("g", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let o = t.order
+      let pages = try o.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      // Names to tell them apart in the screenshots.
+      for (page, name) in zip(pages, ["Inbox", "Article", "Paper", "Notes", "Spec", "Trip ideas", "Calendar"]) { page.overriddenTitle = name }
+      guard case .folder(let folder)? = app.actions.group(pages) else { try ctx.fail("a folder") }
+      folder.name = "Work"
+      let reading = try ctx.unwrap(app.actions.createDivider(with: [pages[1], pages[2]], in: folder), "Reading")
+      reading.name = "Reading"
+      let later = try ctx.unwrap(app.actions.createDivider(with: [pages[5]], in: folder), "Later")
+      later.name = "Later"
+      try await ctx.waitUntil("the dividers' rows", timeout: 3) {
+        E2EViewFrames.frame("dividerRow.\(later.id.uuidString)", in: w) != nil
+      }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "divider-box")
+
+      // A page dragged between Reading's two pages: the dashed outline where it lands.
+      try await ctx.dragOnto(d, w, o[4], onto: { d.e2eSidebarRowFrame(tabID: o[2]) }, label: "c's upper half", fromTop: 0.25,
+                             lighting: nil, midDrag: { await ctx.sleep(0.4); ctx.capture(w, "drag-page-into-divider") })
+      try await ctx.waitUntil("Spec in Reading", timeout: 3) { FolderLayout.membership(of: pages[4])?.dividerID == reading.id }
+      // Later dragged right above Reading: its row dashed where it lands.
+      try await ctx.dragRow(d, w, tagged: "dividerRow.\(later.id.uuidString)", onto: { E2EViewFrames.frame("dividerRow.\(reading.id.uuidString)", in: w) },
+                            fromTop: 0.2, until: { d.e2eDragProjection()?.anchorTabID == o[1] },
+                            midDrag: { await ctx.sleep(0.4); ctx.capture(w, "drag-divider-above-divider") })
+      try await ctx.waitUntil("Later above Reading", timeout: 3) { folder.dividers == [later, reading] }
+      ctx.expectEqual(pages.map { FolderLayout.membership(of: $0)?.dividerID }, [nil, reading.id, reading.id, nil, reading.id, later.id, nil],
+                      "each divider keeps only its own pages")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "divider-moved-above")
     }
 
     s.test("folders: a page back from the split screen joins its folder where the folder is now", requires: shell) { ctx in
@@ -285,7 +325,7 @@ extension E2EContext {
   /// The same onto the frame `frame` gives (window coordinates), `label` naming it in the log.
   @discardableResult
   func dragOnto(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String, onto frame: @MainActor () -> NSRect?, label tag: String,
-                fromTop: CGFloat = 0.5, lighting target: String?) async throws -> E2EDragResult {
+                fromTop: CGFloat = 0.5, lighting target: String?, midDrag: (@MainActor () async -> Void)? = nil) async throws -> E2EDragResult {
     try await env.ensureForeground(w)
     let before = d.e2eWorkspaces()
     let src = try unwrap(await rowFrame(d, id), "source row frame")
@@ -310,6 +350,7 @@ extension E2EContext {
       }
     }
     let projection = d.e2eDragProjection()
+    if matched { await midDrag?() }
     await g.release()
     _ = await poll(timeout: 1.5, interval: 0.01) { d.e2eDragProjection() == nil }
     await E2EInput.settle(0.05)
@@ -329,7 +370,7 @@ extension E2EContext {
 
   /// The same for the row tagged `tag` (a folder's or a divider's).
   func dragRow(_ d: any E2EShellDriving, _ w: NSWindow, tagged tag: String, onto target: @MainActor () -> NSRect?,
-               fromTop: CGFloat, until shows: @MainActor () -> Bool) async throws {
+               fromTop: CGFloat, until shows: @MainActor () -> Bool, midDrag: (@MainActor () async -> Void)? = nil) async throws {
     try await env.ensureForeground(w)
     let row = try unwrap(E2EViewFrames.frame(tag, in: w), "the row \(tag)")
     let g = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.6, y: row.midY), in: w)
@@ -346,6 +387,7 @@ extension E2EContext {
       await g.hover(0.08)
       if shows() { matched = true; break }
     }
+    if matched { await midDrag?() }
     await g.release()
     _ = await poll(timeout: 1.5, interval: 0.01) { d.e2eDragProjection() == nil }
     await E2EInput.settle(0.05)

@@ -9,26 +9,84 @@ import SwiftUI
 enum FolderMetrics {
   /// The pages' indent on a folder's card: a subpage's (`Metrics.subTabIndent`).
   static let indent = Metrics.subTabIndent
-  /// The card's room around the pills on it.
-  static let cardInset: CGFloat = 3
+  /// The card's room around the pills on it, on every side, as much as the pills' gap between each other: beside them,
+  /// and above its first row and under its last (the rows' own 2 pt, plus `cardEdgePadding`). Its corners follow the
+  /// pills' corners.
+  static let cardInset: CGFloat = 4
   static let cardCornerRadius = Metrics.tabRowCornerRadius + cardInset
+  static let cardEdgePadding = cardInset - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
   /// A divider's row, lower than a page's.
   static let dividerRowHeight: CGFloat = 32
 }
 
+extension SidebarRow.CardEdges {
+  /// The card's room added above its first row (`FolderMetrics.cardEdgePadding`); none without its tint.
+  var paddingTop: CGFloat { top && tinted ? FolderMetrics.cardEdgePadding : 0 }
+  /// The card's room added under its last row.
+  var paddingBottom: CGFloat { bottom && tinted ? FolderMetrics.cardEdgePadding : 0 }
+}
+
 /// The tinted card behind a folder's pages, dividers and drop area: each of its rows draws its part
-/// (`SidebarRow.CardEdges`), from just before the indented pills to the row's right edge.
+/// (`SidebarRow.CardEdges`), from just before the indented pills to the row's right edge. None under a closed folder's
+/// page peeking out. A divider's rows draw their part of its box (`DividerBoxMark`).
+///
+/// Very slightly carved in (2026-10-30), the pills' emboss turned inside out: a soft shadow just inside its top
+/// and left edges, and a thin light just inside its bottom edge. A row draws only the card's own edges in its part: the
+/// outline it carves along runs past the row's open ends, out of its mask.
 struct FolderCardSlice: View {
+  let edges: SidebarRow.CardEdges
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let r = FolderMetrics.cardCornerRadius
+    let shape = UnevenRoundedRectangle(topLeadingRadius: edges.top ? r : 0, bottomLeadingRadius: edges.bottom ? r : 0,
+                                       bottomTrailingRadius: edges.bottom ? r : 0, topTrailingRadius: edges.top ? r : 0,
+                                       style: .continuous)
+    let dark = colorScheme == .dark
+    let open: CGFloat = -8
+    shape
+      .fill(palette.frameHighlight.opacity(edges.tinted ? 0.6 : 0))
+      .overlay {
+        if edges.tinted {
+          shape.stroke(Color.black.opacity(dark ? 0.55 : 0.13), lineWidth: 3)
+            .padding(.top, edges.top ? 0 : open)
+            .padding(.bottom, edges.bottom ? 0 : open)
+            .blur(radius: 1.6)
+            .offset(x: 0.6, y: 1.1)
+            .mask(shape)
+          if edges.bottom {
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0), .white.opacity(dark ? 0.09 : 0.6)],
+                                              startPoint: .center, endPoint: .bottom), lineWidth: 0.75)
+              .padding(.top, edges.top ? 0 : open)
+              .mask(shape)
+          }
+        }
+      }
+      .padding(.leading, FolderMetrics.indent - FolderMetrics.cardInset)
+      .overlay { if edges.inDivider && edges.tinted { DividerBoxMark(edges: edges) } }
+      .allowsHitTesting(false)
+  }
+}
+
+/// A divider's box (dividers hold only their pages; the faint box picked from screenshots): a faint
+/// accent fill behind the divider and its pages, rounded at the box's first row and its last. A row's part of it, in
+/// the card slice's frame (the whole row).
+struct DividerBoxMark: View {
   let edges: SidebarRow.CardEdges
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    let r = FolderMetrics.cardCornerRadius
-    UnevenRoundedRectangle(topLeadingRadius: edges.top ? r : 0, bottomLeadingRadius: edges.bottom ? r : 0,
-                           bottomTrailingRadius: edges.bottom ? r : 0, topTrailingRadius: edges.top ? r : 0, style: .continuous)
-      .fill(palette.frameHighlight.opacity(0.6))
-      .padding(.leading, FolderMetrics.indent - FolderMetrics.cardInset)
-      .allowsHitTesting(false)
+    let r = Metrics.tabRowCornerRadius
+    UnevenRoundedRectangle(topLeadingRadius: edges.dividerStart ? r : 0, bottomLeadingRadius: edges.dividerEnd ? r : 0,
+                           bottomTrailingRadius: edges.dividerEnd ? r : 0, topTrailingRadius: edges.dividerStart ? r : 0,
+                           style: .continuous)
+      .fill(palette.accent.opacity(0.08))
+      .padding(.leading, FolderMetrics.indent - 1)
+      // 1 pt around its pills, wherever they sit on the card.
+      .padding(.trailing, FolderMetrics.cardInset - 1)
+      .padding(.top, (edges.dividerStart ? 1 : 0) + edges.paddingTop)
+      .padding(.bottom, (edges.dividerEnd ? 1 : 0) + edges.paddingBottom)
   }
 }
 
@@ -94,13 +152,15 @@ struct FolderRowView: View {
             .allowsHitTesting(false)
         }
       }
+      .frame(height: Metrics.tabRowPitch)
       .padding(.leading, card != nil ? FolderMetrics.indent : 0)
       .padding(.trailing, card != nil ? FolderMetrics.cardInset : 0)
+      .padding(.top, card?.paddingTop ?? 0)
+      .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = folder.id })
       .contextMenu { FolderMenuContent(folder: folder) }
       .dewPointerStyle(.link)
-      .frame(height: Metrics.tabRowPitch)
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: folder.icon) { app.actions.setIcon($0, for: folder) }
       }
@@ -238,6 +298,8 @@ struct DividerRowView: View {
       .padding(.leading, card != nil ? FolderMetrics.indent : 0)
       .padding(.trailing, card != nil ? FolderMetrics.cardInset : 0)
       .frame(height: FolderMetrics.dividerRowHeight)
+      .padding(.top, card?.paddingTop ?? 0)
+      .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
@@ -326,6 +388,8 @@ struct FolderDropAreaRowView: View {
       .padding(.leading, FolderMetrics.indent)
       .padding(.trailing, FolderMetrics.cardInset)
       .frame(height: Metrics.tabRowPitch)
+      .padding(.top, card.paddingTop)
+      .padding(.bottom, card.paddingBottom)
       .background { FolderCardSlice(edges: card) }
       .contextMenu { FolderMenuContent(folder: folder) }
       .accessibilityIdentifier("folderDropArea.\(folder.id.uuidString)")
@@ -367,6 +431,11 @@ struct FolderMenuContent: View {
       let divider = app.actions.createDivider(in: folder)
       app.sidebar.renamingFolderItemID = divider.id
     } label: { Label("New Divider", systemImage: "minus") }
+    if let workspace = folder.workspace {
+      MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== folder }, asDividerTitle: "As a Divider",
+                       asPages: { app.actions.mergeFolder(folder, into: $0, asDivider: false) },
+                       asDivider: { app.actions.mergeFolder(folder, into: $0) })
+    }
     Divider()
     Button { app.sidebar.renamingFolderItemID = folder.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
     Button { app.sidebar.iconPickerItemID = folder.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
@@ -390,6 +459,13 @@ struct DividerMenuContent: View {
     Button { app.actions.newPage(in: divider.folder ?? folder, divider: divider) } label: {
       Label("New Page Under Divider", systemImage: "plus")
     }
+    if let workspace = folder.workspace {
+      let own = divider.folder ?? folder
+      MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== own }, asDividerTitle: "As a Divider",
+                       asPages: { app.actions.moveDivider(divider, into: $0, asDivider: false) },
+                       asDivider: { app.actions.moveDivider(divider, into: $0) })
+      Button { app.actions.makeFolder(of: divider) } label: { Label("Turn into Folder", systemImage: "folder.badge.plus") }
+    }
     Divider()
     Button { app.sidebar.renamingFolderItemID = divider.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
     Button { app.sidebar.iconPickerItemID = divider.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
@@ -401,8 +477,9 @@ struct DividerMenuContent: View {
   }
 }
 
-/// The folder items of a Main page's menu: group it (or the selection) in a new folder, or a new divider inside its
-/// folder; move it into a folder; take it out of one.
+/// The folder items of a Main page's menu (one clear item, no second "New Folder"): turn it (or the
+/// selection) into a folder, or into a divider when they're all in one folder; move them to another folder, as pages or
+/// as a new divider, at its end; take them out of their folder.
 struct FolderPageMenuItems: View {
   let tab: BrowserTab
   /// The page, or the selection.
@@ -414,61 +491,51 @@ struct FolderPageMenuItems: View {
     if let workspace = tab.workspace, !workspace.isSharedWithMe, FolderLayout.isMain(tab) {
       let roots = pages.filter { $0.parent.map { !pages.contains($0) } ?? true }.filter(FolderLayout.isMain)
       let shared = app.actions.sharedFolder(of: roots)
-      let current = FolderLayout.folder(of: tab)
       Divider()
-      if roots.count > 1 {
-        Button { group(roots) } label: {
-          Label(shared != nil ? "New Divider with \(roots.count) Pages" : "New Folder with \(roots.count) Pages",
-                systemImage: shared != nil ? "minus" : "folder.badge.plus")
-        }
-      } else if current != nil {
-        Button {
-          if let divider = app.actions.createDivider(above: tab) { app.sidebar.renamingFolderItemID = divider.id }
-        } label: { Label("New Divider Above", systemImage: "minus") }
-      } else {
-        Button { group(roots) } label: { Label("Move to New Folder", systemImage: "folder.badge.plus") }
+      Button { group(roots) } label: {
+        Label(shared != nil ? "Turn into Divider" : "Turn into Folder", systemImage: shared != nil ? "minus" : "folder.badge.plus")
       }
-      Menu {
-        ForEach(shownFolders(workspace), id: \.id) { folder in
-          if folder.dividers.isEmpty {
-            Button(folder.displayName) { app.actions.move(roots, into: folder) }
-          } else {
-            Menu(folder.displayName) {
-              Button("Top of Folder") { app.actions.move(roots, into: folder) }
-              ForEach(folder.dividers, id: \.id) { divider in
-                Button(divider.name.isEmpty ? "Divider" : divider.name) { app.actions.move(roots, into: folder, divider: divider) }
-              }
-            }
-          }
-        }
-        if !workspace.folders.isEmpty { Divider() }
-        Button("New Folder") { group(roots) }
-      } label: {
-        Label("Move to Folder", systemImage: "folder")
-      }
+      MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }, asDividerTitle: "As a New Divider",
+                       asPages: { app.actions.move(roots, into: $0) },
+                       asDivider: { folder in
+                         if let divider = app.actions.moveAsDivider(roots, into: folder) { app.sidebar.renamingFolderItemID = divider.id }
+                       })
       if roots.contains(where: { FolderLayout.folder(of: $0) != nil }) {
         Button { app.actions.takeOutOfFolder(roots) } label: { Label("Take Out of Folder", systemImage: "folder.badge.minus") }
       }
     }
   }
 
-  private func shownFolders(_ workspace: Workspace) -> [PageFolder] {
-    FolderLayout.entries(of: workspace).compactMap(\.folder)
-  }
-
-  /// A new folder (a divider inside one folder) holding the pages, its name ready to type.
+  /// A new folder (a divider when they're all in one folder) holding the pages, its name ready to type.
   private func group(_ roots: [BrowserTab]) {
-    var grouping: BrowserActions.FolderGrouping?
-    if roots.count == 1, FolderLayout.folder(of: roots[0]) != nil {
-      // "New Folder" for one page already in a folder: a divider above it there.
-      grouping = app.actions.createDivider(above: roots[0]).map(BrowserActions.FolderGrouping.divider)
-    } else {
-      grouping = app.actions.group(roots)
-    }
-    switch grouping {
+    switch app.actions.group(roots) {
     case .folder(let folder)?: app.sidebar.renamingFolderItemID = folder.id
     case .divider(let divider)?: app.sidebar.renamingFolderItemID = divider.id
     case nil: break
+    }
+  }
+}
+
+/// "Move to Folder ▸ <folder> ▸ As Pages / As a (New) Divider" (the same small menu for every folder,
+/// landing at its end), for pages, a folder or a divider. Nothing without another folder.
+struct MoveToFolderMenu: View {
+  let folders: [PageFolder]
+  let asDividerTitle: String
+  let asPages: (PageFolder) -> Void
+  let asDivider: (PageFolder) -> Void
+
+  var body: some View {
+    if !folders.isEmpty {
+      Menu {
+        ForEach(folders, id: \.id) { folder in
+          Menu(folder.displayName) {
+            Button("As Pages") { asPages(folder) }
+            Button(asDividerTitle) { asDivider(folder) }
+          }
+        }
+      } label: {
+        Label("Move to Folder", systemImage: "folder")
+      }
     }
   }
 }

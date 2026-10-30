@@ -104,6 +104,12 @@ public enum DewEngineBootstrap {
     return d
   }
 
+  /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
+  /// the previous read, so one reader at a time.
+  @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {
+    (engine as? CEFBrowserEngine)?.core.pumpStats() ?? [:]
+  }
+
   /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
   @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
     guard let e = engine as? CEFBrowserEngine else { return nil }

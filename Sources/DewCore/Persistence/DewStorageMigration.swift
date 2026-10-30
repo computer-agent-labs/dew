@@ -40,6 +40,8 @@ enum DewStorageMigration {
       t.column("name", .text).notNull()
       t.column("icon", .text)
       t.column("collapsed", .boolean).notNull().defaults(to: false)
+      t.column("anchorBefore", .text)
+      t.column("anchorAfter", .text)
     }
     try db.create(table: "profile") { t in
       t.primaryKey("id", .text)
@@ -129,8 +131,8 @@ enum DewStorageMigration {
         try FolderRecord(id: folder.id, workspaceId: workspaceID, sortKey: Double(index + 1), name: folder.name, icon: folder.icon, collapsed: folder.collapsed ?? false,
                          anchorBefore: folder.before, anchorAfter: folder.after).insert(db)
         for (i, d) in (folder.dividers ?? []).enumerated() where UUID(uuidString: d.id) != nil && seen.insert(d.id).inserted {
-          try DividerRecord(id: d.id, folderId: folder.id, sortKey: Double(i + 1), name: d.name, icon: d.icon,
-                            collapsed: d.collapsed ?? false).insert(db)
+          try DividerRecord(id: d.id, folderId: folder.id, sortKey: Double(i + 1), name: d.name, icon: d.icon, collapsed: d.collapsed ?? false,
+                            anchorBefore: d.before, anchorAfter: d.after).insert(db)
         }
       }
     }

@@ -54,7 +54,8 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     } else {
       model.expectInstall(id, scope: .global)
       pendingDefaultIDs.insert(id)
-      context.createTab(url: URL(string: "https://chromewebstore.google.com/detail/\(id)")!, options: TabOpenOptions())
+      // Picking it again (onboarding, Preferences, an import's offer) shows the store page already open, not another.
+      context.openWebStorePage(id)
     }
   }
 
@@ -129,5 +130,24 @@ struct ExtensionDefaultChooserView: View {
           if kind == .passwordManager { system.setDefaultPasswordManager(choice.id) } else { system.setDefaultAdBlocker(choice.id) }
         }
       })
+  }
+}
+
+extension CommandContext {
+  /// The open Chrome Web Store page of `extensionID`, if any.
+  func webStoreTabID(for extensionID: String) -> UUID? {
+    tabs.first { tab in
+      guard let url = tab.url, let host = url.host?.lowercased(), host == "chromewebstore.google.com" || host == "chrome.google.com" else { return false }
+      return url.path.contains(extensionID)
+    }?.id
+  }
+
+  /// The extension's Chrome Web Store page: the open one if there is one (shown when `switchToTab`), else a new page.
+  func openWebStorePage(_ extensionID: String, switchToTab: Bool = true) {
+    if let existing = webStoreTabID(for: extensionID) {
+      if switchToTab { goToTab(existing) }
+      return
+    }
+    createTab(url: URL(string: "https://chromewebstore.google.com/detail/\(extensionID)")!, options: TabOpenOptions(switchToTab: switchToTab))
   }
 }

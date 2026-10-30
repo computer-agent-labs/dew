@@ -263,7 +263,7 @@ public final class SessionStore {
                  originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString,
                  originParentTabId: tab.appletOrigin?.parentTabID?.uuidString,
                  originPreviousSiblingId: tab.appletOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
-                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON)
+                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.pageReport?.persistenceJSON())
   }
 
   static func record(for profile: BrowserProfile) -> ProfileRecord {
@@ -284,7 +284,8 @@ public final class SessionStore {
 
   static func record(for divider: PageDivider, in folder: PageFolder, at index: Int) -> DividerRecord {
     DividerRecord(id: divider.id.uuidString, folderId: folder.id.uuidString, sortKey: Double(index + 1), name: divider.name,
-                  icon: divider.icon, collapsed: divider.isCollapsed)
+                  icon: divider.icon, collapsed: divider.isCollapsed, anchorBefore: divider.anchor.before?.uuidString,
+                  anchorAfter: divider.anchor.after?.uuidString)
   }
 
   /// The creation date written for an incognito workspace and its pages: none of their times are kept.
@@ -303,16 +304,16 @@ public final class SessionStore {
                            createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString)
   }
 
-  /// An incognito workspace's page keeps only what reopens it in place (2026-10-12): its address, its title (and the
-  /// name it was given) and its position (order, parent, side, collapsed, folder). No icon, lock, times or Dew Agent
-  /// report; its back/forward list, cookies and site data are never on disk.
+  /// An incognito workspace's page keeps only what reopens it in place (2026-10-12): its address, its title (and
+  /// the name it was given) and its position (order, parent, side, collapsed). No icon, lock, sender, times or
+  /// Dew Agent report; its back/forward list, cookies and site data are never on disk.
   static func record(for tab: BrowserTab, in ws: Workspace) -> TabRecord {
     guard !ws.isPrivate else {
       return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                        url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle, faviconURL: nil,
                        displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
-                       collapseChildren: tab.collapseChildren, lastAccessed: nil, createdAt: undated, dewAgentReport: nil,
-                       folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
+                       collapseChildren: tab.collapseChildren, lastAccessed: nil,
+                       createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
@@ -492,10 +493,10 @@ public final class SessionStore {
     return library
   }
 
-  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its pages, folders,
-  /// profile and place, its flag written back as false. Only the "+" a window was left on goes: open, holding nothing
-  /// but unused New Pages (no Dew Agent report, no subpage), no folder, and no rule or site naming it. A window that
-  /// showed it opens as a new window does. Recorded, so the rows are saved that way.
+  /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its
+  /// pages, folders, profile and place, its flag written back as false. Only the "+" a window was left on goes: open, holding
+  /// nothing but unused New Pages (no Dew Agent report, no subpage), no folder, and no rule or site naming it. A window that
+  /// showed it opens as a new window does (`BrowserWindows`). Recorded, so the rows are saved that way.
   static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
     let prefs = library.pagePreferences + [library.defaultPagePreference]
     library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
@@ -521,7 +522,9 @@ public final class SessionStore {
       folder.anchor = FolderAnchor(before: r.anchorBefore.flatMap(UUID.init(uuidString:)), after: r.anchorAfter.flatMap(UUID.init(uuidString:)))
       folder.restoreDividers((dividers[r.id] ?? []).compactMap { d in
         guard let id = UUID(uuidString: d.id), seen.insert(id).inserted else { return nil }
-        return PageDivider(id: id, name: d.name, icon: d.icon, isCollapsed: d.collapsed)
+        return PageDivider(id: id, name: d.name, icon: d.icon, isCollapsed: d.collapsed,
+                           anchor: FolderAnchor(before: d.anchorBefore.flatMap(UUID.init(uuidString:)),
+                                                after: d.anchorAfter.flatMap(UUID.init(uuidString:))))
       })
       return folder
     }

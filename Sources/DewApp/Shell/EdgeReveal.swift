@@ -3,7 +3,8 @@ import DewCore
 import SwiftUI
 
 /// Hover-reveal of the floating sidebar and the floating top bar, driven by one local
-/// `mouseMoved` monitor on the main window (positions come from the events, never `NSEvent.mouseLocation`).
+/// `mouseMoved` monitor on the main window (positions come from the events; `NSEvent.mouseLocation` only for the
+/// sidebar's `mouseExited`, see `livePointer`).
 ///
 /// Sidebar: pointer within 1 pt of the left edge → reveal after it rests 50 ms (re-armed on every move) or 0.5 s at
 /// most (the panel over the page, `SidebarContainer`); leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
@@ -20,6 +21,20 @@ final class EdgeRevealController {
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
   private(set) var revealedByHover = false
+  /// Where the pointer is now, in `window`'s coordinates, for a `mouseExited` while the sidebar reveal is pending or
+  /// the hover owns the panel. A tracking area's exit can be handled after a later move and carry an older position (a
+  /// trace of quick out-and-backs: about one exit in ten, up to 170 pt off). Taken as is, one away from the edge would
+  /// cancel a pending reveal with the pointer already resting at the edge, or one over the panel the hide with the
+  /// pointer already past it, and nothing moves afterwards to put it right (the sidebar stayed in: 69 of 200 quick
+  /// out-and-backs for a robot on the real cursor). Exits still count: going straight from the panel onto another app's
+  /// window or the menu bar sends no move. E2E launches post moves without moving the hardware cursor (`E2EInput`), so
+  /// they use the last move instead (nil).
+  private func livePointer(in window: NSWindow) -> NSPoint? {
+    Self.syntheticInput ? nil : window.convertPoint(fromScreen: NSEvent.mouseLocation)
+  }
+  private static let syntheticInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
+  /// The last `mouseMoved` in the window, in its coordinates.
+  private var lastMove: NSPoint?
 
   init(app: AppState) { self.app = app }
 
@@ -47,7 +62,14 @@ final class EdgeRevealController {
     guard event.window === window else { return }
     let p = event.locationInWindow
     let size = window.frame.size
-    handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)
+    if event.type == .mouseExited {
+      if restTask != nil || maxTask != nil || revealedByHover, let now = livePointer(in: window) ?? lastMove {
+        handleSidebar(x: now.x, yFromTop: size.height - now.y, size: size)
+      }
+    } else {
+      lastMove = p
+      handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)
+    }
     handleTopBar(yFromTop: size.height - p.y, size: size)
   }
 

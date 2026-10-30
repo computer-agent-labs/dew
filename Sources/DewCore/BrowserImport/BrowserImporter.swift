@@ -1,8 +1,9 @@
 import Foundation
+import GRDB
 
 /// Reads everything selected from one browser profile into a `BrowserImportPayload` (the "export" half of the old
-/// migrators). Nonisolated and synchronous: call `read` from a background task. Each type succeeds or fails on its
-/// own; nothing is written here (see `BrowserImportApplier`).
+/// migrators). Nonisolated and synchronous: call `read` / `scan` from a background task. Each type succeeds or fails on
+/// its own; nothing is written here (see `BrowserImportApplier`).
 public struct BrowserImporter: Sendable {
   /// Most recent visits imported (Chrome keeps ~90 days, Safari a year).
   public static let historyVisitLimit = 100_000
@@ -22,6 +23,10 @@ public struct BrowserImporter: Sendable {
     return lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("file://")
   }
 
+  /// The order kinds are read in: the ones that never prompt first, so the Keychain prompt (cookies, passwords) comes
+  /// last, once, while the rest is already in.
+  public static let readOrder: [ImportDataType] = [.session, .bookmarks, .history, .extensions, .cookies, .passwords]
+
   /// The files a Safari import needs, for the types selected (to ask for folder access up front).
   public func safariLocations(for types: Set<ImportDataType>) -> [URL] {
     var urls: [URL] = []
@@ -37,17 +42,31 @@ public struct BrowserImporter: Sendable {
     return urls
   }
 
-  public func read(browser: ImportBrowser, profile: ImportProfile?, types: Set<ImportDataType>, now: Date = Date()) -> BrowserImportPayload {
+  // MARK: Read
+
+  /// Reads `types` from `profile` (the browser's first profile when nil). The Keychain is asked at most once, at the
+  /// first encrypted cookie or password; a "no" fails both kinds without asking again. `isCancelled` is checked
+  /// between kinds; `onEvent` reports progress (on this thread).
+  public func read(browser: ImportBrowser, profile: ImportProfile?, types: Set<ImportDataType>, now: Date = Date(),
+                   isCancelled: @Sendable () -> Bool = { false },
+                   onEvent: @Sendable (BrowserImportEvent) -> Void = { _ in }) -> BrowserImportPayload {
     var payload = BrowserImportPayload(browser: browser)
     let profile = profile ?? locator.profiles(for: browser).first
-    for type in ImportDataType.allCases where types.contains(type) {
+    let keys = KeyCache(browser: browser, provider: keyProvider)
+    for type in Self.readOrder where types.contains(type) {
       guard browser.supportedTypes.contains(type) else {
         payload.failures[type] = .unsupported
         continue
       }
+      if isCancelled() {
+        payload.failures[type] = .cancelled
+        continue
+      }
+      onEvent(.reading(type))
       do {
-        try read(type, browser: browser, profile: profile, into: &payload, now: now)
+        try read(type, browser: browser, profile: profile, into: &payload, keys: { try keys.decryptor(onEvent: onEvent) }, now: now)
         payload.succeeded.insert(type)
+        onEvent(.read(type, count: payload.count(of: type)))
       } catch let error as BrowserImportError {
         payload.failures[type] = error
       } catch {
@@ -57,8 +76,35 @@ public struct BrowserImporter: Sendable {
     return payload
   }
 
+  /// The "Safe Storage" key, fetched once per read.
+  final class KeyCache {
+    let browser: ImportBrowser
+    let provider: any SafeStorageKeyProvider
+    private var result: Result<ChromiumCookieDecryptor, BrowserImportError>?
+
+    init(browser: ImportBrowser, provider: any SafeStorageKeyProvider) {
+      self.browser = browser
+      self.provider = provider
+    }
+
+    func decryptor(onEvent: (BrowserImportEvent) -> Void) throws(BrowserImportError) -> ChromiumCookieDecryptor {
+      if let result { return try result.get() }
+      onEvent(.askingKeychain)
+      do {
+        let decryptor = ChromiumCookieDecryptor(password: try provider.safeStoragePassword(for: browser))
+        result = .success(decryptor)
+        onEvent(.keychainAnswered(granted: true))
+        return decryptor
+      } catch {
+        result = .failure(error)
+        onEvent(.keychainAnswered(granted: false))
+        throw error
+      }
+    }
+  }
+
   private func read(_ type: ImportDataType, browser: ImportBrowser, profile: ImportProfile?, into payload: inout BrowserImportPayload,
-                    now: Date) throws {
+                    keys: () throws -> ChromiumCookieDecryptor, now: Date) throws {
     switch browser.family {
     case .safari:
       let library = locator.dataDirectory(for: .safari)
@@ -69,33 +115,39 @@ public struct BrowserImporter: Sendable {
       case .session:
         let windows = try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase)
         payload.session = Self.windowWorkspaces(browser: browser, windows: windows.map { $0.map { ($0.url, $0.title, false) } })
-      case .extensions: throw BrowserImportError.unsupported
+      case .passwords, .extensions: throw BrowserImportError.unsupported
       }
 
     case .chromium:
-      guard let profile else { throw BrowserImportError.notFound(locator.dataDirectory(for: browser).path) }
+      guard let profile else { throw ImportFileAccess.missingFileError(locator.dataDirectory(for: browser).appendingPathComponent("Default")) }
       switch type {
       case .history: payload.history = try ChromiumImportReader.history(profile: profile.directory)
       case .bookmarks: payload.bookmarks = try ChromiumImportReader.bookmarks(profile: profile.directory)
       case .extensions: payload.extensions = try ChromiumImportReader.extensions(profile: profile.directory)
       case .cookies:
         let cookieDatabase = BrowserImportLocator.chromiumCookieDatabase(in: profile.directory)
-        guard FileManager.default.fileExists(atPath: cookieDatabase.path) else { throw BrowserImportError.notFound(cookieDatabase.path) }
-        // Keychain prompt: only reached after the user started a cookie import.
-        let password = try keyProvider.safeStoragePassword(for: browser)
-        let result = try ChromiumImportReader.cookies(profile: profile.directory, decryptor: ChromiumCookieDecryptor(password: password), now: now)
+        guard FileManager.default.fileExists(atPath: cookieDatabase.path) else { throw ImportFileAccess.missingFileError(cookieDatabase) }
+        let result = try ChromiumImportReader.cookies(profile: profile.directory, makeDecryptor: keys, now: now)
         if result.cookies.isEmpty, result.undecryptable > 0 {
           throw BrowserImportError.unreadable("None of the \(result.undecryptable) cookies could be decrypted")
         }
         payload.cookies = result.cookies
         payload.undecryptableCookies = result.undecryptable
+      case .passwords:
+        let result = try ChromiumImportReader.passwords(profile: profile.directory, makeDecryptor: keys)
+        if result.passwords.isEmpty, result.undecryptable > 0 {
+          throw BrowserImportError.unreadable("None of the \(result.undecryptable) passwords could be decrypted")
+        }
+        payload.passwords = result.passwords
+        payload.undecryptablePasswords = result.undecryptable
       case .session:
         if browser == .arc {
           let data = try ImportFileAccess.readData(locator.arcSidebarFile)
-          guard let workspaces = ArcSidebarParser.workspaces(from: data, profileDirectoryName: profile.directory.lastPathComponent) else {
+          guard let sidebar = ArcSidebarParser.sidebar(from: data, profileDirectoryName: profile.directory.lastPathComponent) else {
             throw BrowserImportError.unreadable("Unrecognized Arc sidebar file")
           }
-          payload.session = workspaces.filter { !$0.tabs.isEmpty }
+          payload.session = sidebar.workspaces
+          payload.applets = sidebar.applets
         } else {
           guard let file = ChromeSessionParser.latestSessionFile(profile: profile.directory) else {
             throw BrowserImportError.notFound(profile.directory.appendingPathComponent("Sessions").path)
@@ -108,18 +160,33 @@ public struct BrowserImporter: Sendable {
       }
 
     case .firefox:
-      guard let profile else { throw BrowserImportError.notFound(locator.dataDirectory(for: .firefox).path) }
+      guard let profile else { throw ImportFileAccess.missingFileError(locator.dataDirectory(for: browser).appendingPathComponent("profiles.ini")) }
       switch type {
       case .history: payload.history = try FirefoxImportReader.history(profile: profile.directory)
       case .bookmarks: payload.bookmarks = try FirefoxImportReader.bookmarks(profile: profile.directory)
       case .cookies: payload.cookies = try FirefoxImportReader.cookies(profile: profile.directory, now: now)
       case .session:
+        if browser == .zen, let sidebar = try ZenSessionParser.sidebar(profile: profile.directory) {
+          payload.session = sidebar.workspaces
+          payload.applets = sidebar.applets
+          return
+        }
         guard let file = FirefoxImportReader.sessionFile(profile: profile.directory) else {
           throw BrowserImportError.notFound(profile.directory.appendingPathComponent("sessionstore.jsonlz4").path)
         }
         let windows = try FirefoxImportReader.session(data: try ImportFileAccess.readData(file))
         payload.session = Self.windowWorkspaces(browser: browser, windows: windows)
-      case .extensions: throw BrowserImportError.unsupported
+      case .passwords, .extensions: throw BrowserImportError.unsupported
+      }
+
+    case .orion:
+      guard let profile else { throw BrowserImportError.notFound(locator.dataDirectory(for: browser).path) }
+      switch type {
+      case .history: payload.history = try OrionImportReader.history(profile: profile.directory)
+      case .bookmarks: payload.bookmarks = try OrionImportReader.bookmarks(profile: profile.directory)
+      case .session:
+        payload.session = Self.windowWorkspaces(browser: browser, windows: try OrionImportReader.session(profile: profile.directory))
+      case .cookies, .passwords, .extensions: throw BrowserImportError.unsupported
       }
     }
   }
@@ -138,5 +205,156 @@ public struct BrowserImporter: Sendable {
       result.append(ImportedSessionWorkspace(title: "\(browser.displayName) window \(number)", icon: "\(min(number, 50)).circle.fill", tabs: tabs))
     }
     return result
+  }
+
+  // MARK: Scan
+
+  /// What a profile holds, counted without decrypting anything (no Keychain prompt) and without changing anything. For
+  /// a browser macOS 27 protects, this (like `read`) is what brings up the "access data from …" prompt.
+  /// `counting: false` only checks which kinds have data (count 1 each; Arc / Zen sidebars are still read): cheap enough
+  /// for every browser of the grid.
+  public func scan(browser: ImportBrowser, profile: ImportProfile? = nil, counting: Bool = true) -> BrowserImportScan {
+    let profiles = locator.profiles(for: browser)
+    var scan = BrowserImportScan(browser: browser, profiles: profiles)
+    guard let profile = profile ?? profiles.first else {
+      if browser.family == .safari || browser.dataFolderIsProtected, !ImportFileAccess.canList(locator.dataDirectory(for: browser)) {
+        scan.blocked = true
+      }
+      return scan
+    }
+    scan.profile = profile
+    for type in browser.supportedTypes {
+      do {
+        if !counting, type != .session || !browser.importsSpaces {
+          if hasFile(type, browser: browser, profile: profile) { scan.counts[type] = 1 }
+          continue
+        }
+        if let count = try count(type, browser: browser, profile: profile, scan: &scan) { scan.counts[type] = count }
+      } catch let error as BrowserImportError {
+        if case .permissionDenied = error { scan.blocked = true }
+      } catch {}
+    }
+    return scan
+  }
+
+  /// Whether the file `type` comes from is there (no reading).
+  private func hasFile(_ type: ImportDataType, browser: ImportBrowser, profile: ImportProfile) -> Bool {
+    let fm = FileManager.default
+    func exists(_ path: String) -> Bool { fm.fileExists(atPath: profile.directory.appendingPathComponent(path).path) }
+    switch (browser.family, type) {
+    case (.chromium, .history): return exists("History")
+    case (.chromium, .bookmarks): return exists("Bookmarks")
+    case (.chromium, .cookies): return exists("Cookies") || exists("Network/Cookies")
+    case (.chromium, .passwords): return exists("Login Data") || exists("Login Data For Account")
+    case (.chromium, .extensions): return exists("Extensions")
+    case (.chromium, .session): return ChromeSessionParser.latestSessionFile(profile: profile.directory) != nil
+    case (.firefox, .history), (.firefox, .bookmarks): return exists("places.sqlite")
+    case (.firefox, .cookies): return exists("cookies.sqlite")
+    case (.firefox, .session): return FirefoxImportReader.sessionFile(profile: profile.directory) != nil
+    case (.orion, .history): return exists("history")
+    case (.orion, .bookmarks): return exists("favourites.plist")
+    case (.orion, .session): return exists("browser_state.plist")
+    case (.safari, .history): return exists("History.db")
+    case (.safari, .bookmarks): return exists("Bookmarks.plist")
+    case (.safari, .cookies): return locator.safariCookieFiles.contains { fm.fileExists(atPath: $0.path) }
+    case (.safari, .session): return fm.fileExists(atPath: locator.safariTabsDatabase.path)
+    default: return false
+    }
+  }
+
+  private func count(_ type: ImportDataType, browser: ImportBrowser, profile: ImportProfile, scan: inout BrowserImportScan) throws -> Int? {
+    let directory = profile.directory
+    switch (browser.family, type) {
+    case (.chromium, .history): return try ChromiumImportReader.historyCount(profile: directory)
+    case (.chromium, .bookmarks): return try ChromiumImportReader.bookmarks(profile: directory).importableCount
+    case (.chromium, .cookies): return try ChromiumImportReader.cookieSiteCount(profile: directory)
+    case (.chromium, .passwords): return try ChromiumImportReader.passwordCount(profile: directory)
+    case (.chromium, .extensions): return try ChromiumImportReader.extensions(profile: directory).count
+    case (.chromium, .session) where browser == .arc:
+      guard let sidebar = ArcSidebarParser.sidebar(from: try ImportFileAccess.readData(locator.arcSidebarFile),
+                                                  profileDirectoryName: directory.lastPathComponent) else { return nil }
+      scan.spaces = sidebar
+      return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+    case (.chromium, .session):
+      guard let file = ChromeSessionParser.latestSessionFile(profile: directory),
+            let windows = ChromeSessionParser.parse(try ImportFileAccess.readData(file)) else { return nil }
+      return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+    case (.firefox, .session) where browser == .zen:
+      if let sidebar = try ZenSessionParser.sidebar(profile: directory) {
+        scan.spaces = sidebar
+        return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+      }
+      fallthrough
+    case (.firefox, .session):
+      guard let file = FirefoxImportReader.sessionFile(profile: directory) else { return nil }
+      return try FirefoxImportReader.session(data: try ImportFileAccess.readData(file)).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+    case (.firefox, .history):
+      return try ImportFileAccess.withDatabaseCopy(of: directory.appendingPathComponent("places.sqlite")) { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM moz_places WHERE url LIKE 'http%' AND last_visit_date IS NOT NULL") ?? 0
+      }
+    case (.firefox, .bookmarks): return try FirefoxImportReader.bookmarks(profile: directory).importableCount
+    case (.firefox, .cookies): return Set(try FirefoxImportReader.cookies(profile: directory).map(\.domain)).count
+    case (.safari, .history):
+      return try ImportFileAccess.withDatabaseCopy(of: locator.dataDirectory(for: .safari).appendingPathComponent("History.db")) { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM history_items") ?? 0
+      }
+    case (.safari, .bookmarks): return try SafariImportReader.bookmarks(libraryDirectory: locator.dataDirectory(for: .safari)).importableCount
+    case (.safari, .cookies): return Set(try SafariImportReader.cookies(files: locator.safariCookieFiles).map(\.domain)).count
+    case (.safari, .session): return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase).reduce(0) { $0 + $1.count }
+    case (.orion, .history): return try OrionImportReader.historyCount(profile: directory)
+    case (.orion, .bookmarks): return try OrionImportReader.bookmarks(profile: directory).importableCount
+    case (.orion, .session): return try OrionImportReader.session(profile: directory).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+    default: return nil
+    }
+  }
+}
+
+/// What a browser profile holds, before importing (`BrowserImporter.scan`).
+public struct BrowserImportScan: Sendable, Equatable {
+  public var browser: ImportBrowser
+  public var profiles: [ImportProfile]
+  /// The profile counted.
+  public var profile: ImportProfile?
+  /// Items per kind (sites for cookies, pages for history, tabs for open tabs). A kind without data is missing.
+  public var counts: [ImportDataType: Int] = [:]
+  /// Arc / Zen: the spaces, pinned tabs and favorites (essentials) that would land.
+  public var spaces: ImportedSidebar?
+  /// macOS kept Dew out of the browser's data (Full Disk Access, or a declined "access data from …" prompt).
+  public var blocked = false
+
+  public init(browser: ImportBrowser, profiles: [ImportProfile]) {
+    self.browser = browser
+    self.profiles = profiles
+  }
+
+  /// Arc "3 spaces · 48 pinned · 6 favorites"; Chrome "2 profiles · passwords · history".
+  public var summary: String {
+    if let spaces, browser.importsSpaces {
+      let pinned = spaces.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }
+      func count(_ n: Int, _ singular: String, _ plural: String) -> String { "\(n) \(n == 1 ? singular : plural)" }
+      return [count(spaces.workspaces.count, "space", "spaces"), "\(pinned) pinned",
+              count(spaces.applets.count, browser == .zen ? "essential" : "favorite", browser == .zen ? "essentials" : "favorites")]
+        .joined(separator: " · ")
+    }
+    var parts: [String] = []
+    if profiles.count > 1 { parts.append("\(profiles.count) profiles") }
+    let names: [(ImportDataType, String)] = [(.passwords, "passwords"), (.session, "open tabs"), (.bookmarks, "bookmarks"),
+                                             (.history, "history"), (.cookies, "logins"), (.extensions, "extensions")]
+    for (type, name) in names where (counts[type] ?? 0) > 0 && parts.count < 3 { parts.append(name) }
+    return parts.joined(separator: " · ")
+  }
+}
+
+extension BrowserImportPayload {
+  /// Items read for `type` (for progress).
+  public func count(of type: ImportDataType) -> Int {
+    switch type {
+    case .history: return history.count
+    case .bookmarks: return bookmarks?.importableCount ?? 0
+    case .session: return session.reduce(applets.count) { $0 + $1.tabs.count }
+    case .cookies: return cookies.count
+    case .passwords: return passwords.count
+    case .extensions: return extensions.count
+    }
   }
 }

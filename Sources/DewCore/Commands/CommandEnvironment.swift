@@ -68,6 +68,8 @@ public final class CommandEnvironment {
   /// Called right after a modal is presented, with its `modalID` (the app builds the Lazy Search model here, outside
   /// view updates: its snapshot reads the whole app state and must not become a view's dependency).
   public var modalPresented: ((Modal, UUID) -> Void)?
+  /// Esc closes a small panel over the modal or page first (the import options); returns true when it closed one.
+  public var escapeClosesTransientPanel: (() -> Bool)?
 
 
   public init(context: any CommandContext, settingsPersistence: any CommandSettingsPersistence, keyboardLayoutID: String? = nil) {

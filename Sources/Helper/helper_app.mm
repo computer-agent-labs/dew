@@ -1106,13 +1106,18 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
+  // CEF makes a browser object here per page view, so a page can have two for a moment (a navigation's new view, with
+  // the same browser id): its data is the page's, kept until the last of them goes.
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override {
+    ++browser_objects_[browser->GetIdentifier()];
     BrowserData& d = browsers_[browser->GetIdentifier()];
     if (extra_info) {
-      if (extra_info->HasKey("scriptsVersion")) {
-        d.version = extra_info->GetInt("scriptsVersion");
+      // The scripts the browser was created with: never older ones over those an update ("dew.scripts") brought.
+      const int version = extra_info->HasKey("scriptsVersion") ? extra_info->GetInt("scriptsVersion") : -1;
+      if (version >= d.version) {
+        d.version = version;
+        d.scripts = ParseScripts(extra_info->GetList("scripts"));
       }
-      d.scripts = ParseScripts(extra_info->GetList("scripts"));
       if (extra_info->HasKey("popupTargetTab")) {
         d.popup_target_tab = extra_info->GetInt("popupTargetTab");
         d.popup_target_window = extra_info->GetInt("popupTargetWindow");
@@ -1125,7 +1130,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     }
   }
 
-  void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override { browsers_.erase(browser->GetIdentifier()); }
+  void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override {
+    const int id = browser->GetIdentifier();
+    auto objects = browser_objects_.find(id);
+    if (objects != browser_objects_.end() && --objects->second > 0) {
+      return;  // the page's other view still uses them
+    }
+    browser_objects_.erase(id);
+    browsers_.erase(id);
+  }
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
     // CEF calls this for every script context of a frame: the page's main world and each isolated world (extension
@@ -1293,6 +1306,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
   }
 
   std::map<int, BrowserData> browsers_;
+  std::map<int, int> browser_objects_;  // browser id → its live browser objects here
   std::map<std::string, bool> focus_;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };

@@ -53,9 +53,13 @@ public struct DividerRecord: Codable, Sendable, Equatable, FetchableRecord, Pers
   public var name: String
   public var icon: String?
   public var collapsed: Bool
+  public var anchorBefore: String?
+  public var anchorAfter: String?
 
-  public init(id: String, folderId: String, sortKey: Double, name: String, icon: String? = nil, collapsed: Bool = false) {
+  public init(id: String, folderId: String, sortKey: Double, name: String, icon: String? = nil, collapsed: Bool = false,
+              anchorBefore: String? = nil, anchorAfter: String? = nil) {
     self.id = id; self.folderId = folderId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
+    self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter
   }
 }
 
@@ -312,6 +316,8 @@ public enum AppStateKey {
   public static let currentWorkspaceId = "currentWorkspaceId"
   public static let legacyImportMarker = "legacyImport.sourceStoreUUID"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
+  /// Set once this Mac's tags have been put on Shelves.
+  public static let didShelveTags = "didShelveTags"
 }
 
 /// An applet (`BrowserLibrary.applets(in:)`): applets belong to no workspace, so they have no `tab` row. In its set's

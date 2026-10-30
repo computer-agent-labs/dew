@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// A folder of pages in a workspace's Main section. One level only: a folder inside a folder is a divider
-/// (`PageDivider`), which splits the folder into sections without another indent.
+/// (`PageDivider`), a box of pages in it without another indent.
 ///
 /// A folder holds no pages itself: a page names its folder (`BrowserTab.folderID`), and the folder's pages stay in
 /// `Workspace.tabs`, kept together there (`FolderLayout.normalize`). The folder shows where its first page is; an empty
@@ -16,7 +16,8 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   /// An emoji or an SF Symbol name; nil: the folder symbol.
   public var icon: String? { didSet { if oldValue != icon { touch() } } }
   public var isCollapsed: Bool = false { didSet { if oldValue != isCollapsed { touch() } } }
-  /// Top to bottom. Mutate through `insertDivider` / `removeDivider`.
+  /// Top to bottom (`FolderLayout.normalize` keeps them in the order they show). Mutate through `insertDivider` /
+  /// `removeDivider`.
   public private(set) var dividers: [PageDivider] = []
   /// Where the folder shows while it has no pages: before the page `anchor.before` (a Main page, or the first page of
   /// the folder it's in), else after `anchor.after`, else at the top of Main when it has only a `before` (nothing was
@@ -75,10 +76,21 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   }
 
   func setAnchor(_ new: FolderAnchor) { if anchor != new { anchor = new } }
+
+  /// The dividers in the order they show (`FolderLayout.normalize`), without recording a change when it's the same.
+  func setDividerOrder(_ order: [PageDivider]) {
+    guard order != dividers, Set(order.map(ObjectIdentifier.init)) == Set(dividers.map(ObjectIdentifier.init)) else { return }
+    dividers = order
+    touchAll()
+  }
 }
 
-/// A divider in a folder. The pages under it name it (`BrowserTab.dividerID`); it shows a dash, its icon and its name,
-/// and collapses like a folder.
+/// A divider in a folder. The pages in it name it (`BrowserTab.dividerID`); it shows a dash, its icon and its name, and
+/// collapses like a folder.
+///
+/// A box, not a heading (everything under a divider belonging to it was wrong): it holds only
+/// the pages put in it, which show under it wherever its first one is; the folder's other pages can sit above, between
+/// or under its dividers. An empty one shows where it was last (`anchor`).
 @MainActor
 @Observable
 public final class PageDivider: Identifiable, Hashable, CustomStringConvertible {
@@ -90,26 +102,33 @@ public final class PageDivider: Identifiable, Hashable, CustomStringConvertible 
   public var icon: String? { didSet { if oldValue != icon { touch() } } }
   public var isCollapsed: Bool = false { didSet { if oldValue != isCollapsed { touch() } } }
 
+  /// Where the divider shows while it has no pages: before the folder's page `anchor.before`, else after its page
+  /// `anchor.after`. Kept up to date where it shows (`FolderLayout.normalize`), so an emptied divider stays in its place.
+  @ObservationIgnored public internal(set) var anchor = FolderAnchor() { didSet { if oldValue != anchor { touch() } } }
+
   @ObservationIgnored public internal(set) weak var folder: PageFolder?
 
   public nonisolated static let defaultSymbol = "square.dashed"
 
-  public init(id: UUID = UUID(), name: String = "", icon: String? = nil, isCollapsed: Bool = false) {
+  public init(id: UUID = UUID(), name: String = "", icon: String? = nil, isCollapsed: Bool = false, anchor: FolderAnchor = FolderAnchor()) {
     self.id = id
     self.name = name
     self.icon = icon
     self.isCollapsed = isCollapsed
+    self.anchor = anchor
   }
 
   public nonisolated static func == (lhs: PageDivider, rhs: PageDivider) -> Bool { lhs === rhs }
   public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
   public nonisolated var description: String { "Divider(\(id.uuidString.prefix(8)))" }
 
-  func touch() { folder?.touch() }
+  func touch() { folder?.workspace?.library?.changeLog.touch(self) }
+
+  func setAnchor(_ new: FolderAnchor) { if anchor != new { anchor = new } }
 }
 
-/// Where a page sits among its workspace's folders: in folder `folderID`, under its divider `dividerID` (nil: the
-/// folder's own pages, above its dividers).
+/// Where a page sits among its workspace's folders: in folder `folderID`, in its divider `dividerID` (nil: loose in the
+/// folder, in no divider).
 public struct FolderMembership: Hashable, Sendable, CustomStringConvertible {
   public var folderID: UUID
   public var dividerID: UUID?
@@ -124,7 +143,8 @@ public struct FolderMembership: Hashable, Sendable, CustomStringConvertible {
   }
 }
 
-/// An empty folder's place (`PageFolder.anchor`): before page `before`, else after page `after`.
+/// An empty folder's or divider's place (`PageFolder.anchor`, `PageDivider.anchor`): before page `before`, else after
+/// page `after`.
 public struct FolderAnchor: Hashable, Sendable {
   public var before: UUID?
   public var after: UUID?

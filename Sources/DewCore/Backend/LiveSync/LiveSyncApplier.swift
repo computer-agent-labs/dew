@@ -1,0 +1,491 @@
+import Foundation
+
+/// What a plan changed, for the app's follow-up (refresh windows, site settings, deleted profiles' data).
+public struct LiveSyncApplySummary: Sendable, Equatable {
+  public var created = 0
+  public var changed = 0
+  public var deleted = 0
+  /// Profiles another Mac deleted: their data goes here too.
+  public var deletedProfiles: [BrowserProfile] = []
+  public var sitesChanged = false
+  /// History visits came in or went (the history index reloads).
+  public var historyChanged = false
+  /// Workspaces whose record this Mac sends again as it has it (`BrowserLibrary.republish`): Quick, when another Mac
+  /// changed or deleted it (its name, icon, profile and being there are Dew's), and a workspace a Mac on an earlier build
+  /// sent as a quick one (it's an ordinary workspace).
+  public var republish: Set<UUID> = []
+
+  public init() {}
+  public var isEmpty: Bool { created == 0 && changed == 0 && deleted == 0 && republish.isEmpty }
+}
+
+/// Applies the server's records to the live model, through the model's
+/// own API, so every change is recorded and saved like an edit. Collections go in the order records point at each other:
+/// profiles, workspaces, folders, dividers, applets that went, pages, applets, sites, rules, settings. (History and
+/// cookies aren't the model's: `LiveSyncService` takes them.)
+@MainActor
+public struct LiveSyncApplier {
+  public let sources: LiveSyncSources
+  public var library: BrowserLibrary { sources.library }
+  /// Before pages or applets leave the model (the app unloads them).
+  public var willRemoveTabs: ([BrowserTab]) -> Void = { _ in }
+  /// Before workspaces leave the model (the app moves its windows off them).
+  public var willRemoveWorkspaces: ([Workspace]) -> Void = { _ in }
+  /// A page with a document here keeps its own URL, title and icon.
+  public var isLoaded: (BrowserTab) -> Bool = { $0.isLoaded }
+
+  public init(sources: LiveSyncSources) {
+    self.sources = sources
+  }
+
+  public func apply(_ plan: LiveApplyPlan) -> (result: LiveApplyResult, summary: LiveSyncApplySummary) {
+    var run = Run(applier: self, plan: plan)
+    run.profiles()
+    run.workspaces()
+    run.folders()
+    run.dividers()
+    run.removeApplets()
+    run.pages()
+    run.applets()
+    run.sites()
+    run.rules()
+    run.settings()
+    return (run.result, run.summary)
+  }
+
+  @MainActor
+  private struct Run {
+    let applier: LiveSyncApplier
+    let plan: LiveApplyPlan
+    var result = LiveApplyResult()
+    var summary = LiveSyncApplySummary()
+
+    init(applier: LiveSyncApplier, plan: LiveApplyPlan) {
+      self.applier = applier
+      self.plan = plan
+    }
+
+    var library: BrowserLibrary { applier.library }
+
+    func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
+      plan.upserts.filter { $0.key.collection == collection }.map { ($0.key, $0.value) }.sorted { $0.key < $1.key }
+    }
+
+    func deletes(_ collection: String) -> [LiveRecordKey] {
+      plan.deletes.filter { $0.collection == collection }.sorted()
+    }
+
+    mutating func fail(_ key: LiveRecordKey) { result.failed.insert(key) }
+    mutating func decline(_ key: LiveRecordKey, _ field: String) { result.declined[key, default: []].insert(field) }
+
+    var allWorkspaces: [Workspace] { library.workspaces + library.archivedWorkspaces.filter { !library.workspaces.contains($0) } }
+
+    /// A page of a workspace (not an applet) with this id.
+    func page(_ id: UUID) -> BrowserTab? {
+      for ws in allWorkspaces { if let t = ws.tabs.first(where: { $0.id == id }) { return t } }
+      return nil
+    }
+
+    // MARK: Profiles
+
+    mutating func profiles() {
+      for key in deletes(LiveSyncRecords.profile) {
+        guard let id = UUID(uuidString: key.id), id != BrowserProfile.personalID, let profile = library.profile(withID: id) else { continue }
+        let fallback = library.defaultProfileID == id ? BrowserProfile.personalID : library.defaultProfileID
+        for ws in allWorkspaces where ws.profileID == id { ws.profileID = fallback }
+        library.removeProfile(id)
+        summary.deletedProfiles.append(profile)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.profile) {
+        guard let id = UUID(uuidString: key.id), !library.deletedProfileIDs.contains(id) else { fail(key); continue }
+        let color = f["color"]?.string.flatMap(ProfileColor.init(rawValue:))
+        if var profile = library.profile(withID: id), library.profiles.contains(where: { $0.id == id }) {
+          if let name = f["name"]?.string { profile.name = name }
+          if let color { profile.color = color }
+          library.updateProfile(profile)
+          summary.changed += 1
+        } else {
+          let name = f["name"]?.string ?? "Profile"
+          library.addProfile(BrowserProfile(id: id, name: name, color: color ?? ProfileColor.next(after: library.profiles.map(\.color))))
+          summary.created += 1
+        }
+        if let order = f["order"]?.number { library.setProfileOrder(id, sortKey: order) }
+      }
+    }
+
+    // MARK: Workspaces
+
+    mutating func workspaces() {
+      let gone = deletes(LiveSyncRecords.workspace).compactMap { key -> Workspace? in
+        guard let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), !ws.isPrivate, !ws.isSpecial else { return nil }
+        return ws
+      }
+      if !gone.isEmpty {
+        applier.willRemoveWorkspaces(gone)
+        applier.willRemoveTabs(gone.flatMap(\.tabs))
+        for ws in gone {
+          library.removeFromWorkspaces(ws)
+          library.removeFromArchivedWorkspaces(ws)
+          if library.currentWorkspace === ws { library.currentWorkspace = library.regularVisibleWorkspaces.first }
+          summary.deleted += 1
+        }
+      }
+      var reorder = false
+      for (key, f) in upserts(LiveSyncRecords.workspace) {
+        guard let id = UUID(uuidString: key.id), id != Workspace.sharedWithMeWorkspaceId else { fail(key); continue }
+        // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying
+        // otherwise (an incognito one too) gets this Mac's back. Its order (its place is `specialRank`'s) and pinned
+        // extensions are taken as they come, so two Macs agree and don't send it back and forth.
+        if id == Workspace.quickWorkspaceId {
+          let quick = library.ensureQuick()
+          let before = (quick.sortKey, quick.pinnedExtensionIds)
+          defer { if before != (quick.sortKey, quick.pinnedExtensionIds) { summary.changed += 1 } }
+          if let order = f["order"]?.number { quick.sortKey = order }
+          if let v = f["pinnedExtensions"]?.array {
+            let own = quick.pinnedExtensionIds.filter { LiveSyncRecords.webStoreExtensionIDs([$0]).isEmpty }
+            quick.pinnedExtensionIds = v.compactMap(\.string) + own
+          }
+          let canonical = LiveSyncRecords.workspaceRecord(quick, in: library) ?? [:]
+          if canonical.contains(where: { key, value in f[key].map { $0 != value } ?? false }) { summary.republish.insert(id) }
+          continue
+        }
+        var ws = library.workspace(withID: id)
+        if ws?.isPrivate == true { fail(key); continue }
+        if ws == nil {
+          ws = Workspace(id: id)
+          summary.created += 1
+        } else {
+          summary.changed += 1
+        }
+        let workspace = ws!
+        if let v = f["title"] { workspace.title = v.string }
+        if let v = f["icon"] { workspace.icon = v.string }
+        if let v = f["iconUrl"] {
+          // A local icon file means nothing on the other Mac, so it never sends one: an icon of this Mac's own stays.
+          if let url = v.url { workspace.iconURL = url } else if LiveSyncRecords.isRemoteImageURL(workspace.iconURL) { workspace.iconURL = nil }
+        }
+        if let v = f["pinnedExtensions"]?.array {
+          // Only the Web Store's go between Macs: one of this Mac's own (unpacked) stays.
+          let own = workspace.pinnedExtensionIds.filter { LiveSyncRecords.webStoreExtensionIDs([$0]).isEmpty }
+          workspace.pinnedExtensionIds = v.compactMap(\.string) + own
+        }
+        if let v = f["profile"] {
+          let profile = v.uuid
+          workspace.profileID = profile.flatMap { library.deletedProfileIDs.contains($0) ? nil : $0 }
+        }
+        // `autoClosing` is read no more: only incognito workspaces close when emptied, and they never sync. An earlier
+        // build's quick workspace stays an ordinary one here, and its record goes back saying so.
+        if f["autoClosing"]?.bool == true { summary.republish.insert(id) }
+        if let order = f["order"]?.number { workspace.sortKey = order; reorder = true }
+        let archived = f["archived"].map { $0.number != nil } ?? library.archivedWorkspaces.contains(workspace)
+        if archived {
+          if let at = f["archived"]?.date { workspace.archivedTimestamp = at }
+          if library.workspaces.contains(workspace) { library.removeFromWorkspaces(workspace) }
+          if !library.archivedWorkspaces.contains(workspace) {
+            library.addToArchivedWorkspaces(workspace)
+            if library.currentWorkspace === workspace { library.currentWorkspace = library.regularVisibleWorkspaces.first }
+          }
+        } else {
+          library.removeFromArchivedWorkspaces(workspace)
+          if !library.workspaces.contains(workspace) {
+            let key = workspace.sortKey
+            let index = library.workspaces.firstIndex { $0.isSpecial || $0.sortKey > key } ?? library.workspaces.count
+            // (Before Dew's own: Quick, then Shared with me, keep their order, `Workspace.specialRank`.)
+            library.insertIntoWorkspaces(workspace, at: index)
+            workspace.sortKey = key
+          }
+          reorder = true
+        }
+      }
+      if reorder { library.syncWorkspaceOrder() }
+    }
+
+    // MARK: Folders
+
+    mutating func folders() {
+      for key in deletes(LiveSyncRecords.folder) {
+        guard let id = UUID(uuidString: key.id) else { continue }
+        for ws in allWorkspaces where !ws.isPrivate {
+          if let folder = ws.folder(withID: id) { ws.removeFolder(folder); summary.deleted += 1 }
+        }
+      }
+      for (key, f) in upserts(LiveSyncRecords.folder) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let existing = allWorkspaces.lazy.compactMap { $0.folder(withID: id) }.first
+        guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !ws.isPrivate else { fail(key); continue }
+        let folder = existing ?? PageFolder(id: id)
+        if let from = folder.workspace, from !== ws { from.removeFolder(folder) }
+        if folder.workspace !== ws { ws.insertFolder(folder) }
+        if existing == nil { summary.created += 1 } else { summary.changed += 1 }
+        if let v = f["name"]?.string { folder.name = v }
+        if let v = f["icon"] { folder.icon = v.string }
+        if let v = f["collapsed"]?.bool { folder.isCollapsed = v }
+        if f["before"] != nil || f["after"] != nil {
+          folder.setAnchor(FolderAnchor(before: f["before"]?.uuid ?? (f["before"] == nil ? folder.anchor.before : nil),
+                                        after: f["after"]?.uuid ?? (f["after"] == nil ? folder.anchor.after : nil)))
+        }
+      }
+    }
+
+    /// A folder's dividers, each its own record, in its folder.
+    mutating func dividers() {
+      func divider(_ id: UUID) -> PageDivider? {
+        for ws in allWorkspaces { for folder in ws.folders { if let d = folder.divider(withID: id) { return d } } }
+        return nil
+      }
+      for key in deletes(LiveSyncRecords.divider) {
+        guard let id = UUID(uuidString: key.id), let d = divider(id), let folder = d.folder, folder.workspace?.isPrivate == false else { continue }
+        folder.removeDivider(d)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.divider) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let existing = divider(id)
+        let target = (f["folder"]?.uuid).flatMap { fid in allWorkspaces.lazy.compactMap { $0.folder(withID: fid) }.first } ?? existing?.folder
+        guard let folder = target, folder.workspace?.isPrivate == false else { fail(key); continue }
+        let d = existing ?? PageDivider(id: id)
+        if existing == nil { summary.created += 1 } else { summary.changed += 1 }
+        if let from = d.folder, from !== folder { from.removeDivider(d) }
+        if d.folder !== folder { folder.insertDivider(d, at: folder.dividers.count) }
+        if let v = f["name"]?.string { d.name = v }
+        if let v = f["icon"] { d.icon = v.string }
+        if let v = f["collapsed"]?.bool { d.isCollapsed = v }
+        if f["before"] != nil || f["after"] != nil {
+          d.setAnchor(FolderAnchor(before: f["before"]?.uuid ?? (f["before"] == nil ? d.anchor.before : nil),
+                                   after: f["after"]?.uuid ?? (f["after"] == nil ? d.anchor.after : nil)))
+        }
+      }
+    }
+
+    // MARK: Pages
+
+    mutating func removeApplets() {
+      let gone = deletes(LiveSyncRecords.applet).compactMap { key in UUID(uuidString: key.id).flatMap { id in library.allApplets.first { $0.id == id } } }
+      guard !gone.isEmpty else { return }
+      applier.willRemoveTabs(gone)
+      for tab in gone { library.removeApplet(tab); summary.deleted += 1 }
+    }
+
+    mutating func pages() {
+      let gone = deletes(LiveSyncRecords.page).compactMap { key -> BrowserTab? in
+        guard let id = UUID(uuidString: key.id), let tab = page(id), tab.workspace?.isPrivate == false else { return nil }
+        return tab
+      }
+      if !gone.isEmpty {
+        applier.willRemoveTabs(gone)
+        let goneSet = Set(gone.map(ObjectIdentifier.init))
+        for tab in gone {
+          guard let ws = tab.workspace else { continue }
+          for child in tab.children where !goneSet.contains(ObjectIdentifier(child)) { child.parent = nil }
+          if ws.primaryTab === tab { ws.primaryTab = nil }
+          if ws.secondaryTab === tab { ws.secondaryTab = nil }
+          ws.removeFromTabs(tab)
+          summary.deleted += 1
+        }
+      }
+
+      var touched: [ObjectIdentifier: Workspace] = [:]
+      var placed: [(key: LiveRecordKey, tab: BrowserTab, fields: LiveFields)] = []
+      for (key, f) in upserts(LiveSyncRecords.page) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        var tab = page(id)
+        if tab?.workspace?.isPrivate == true { fail(key); continue }
+        guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? tab?.workspace,
+              !ws.isPrivate, !ws.isSpecial else { fail(key); continue }
+        if tab == nil {
+          // The same id as an applet here: that applet's own record says where it goes.
+          guard !library.allApplets.contains(where: { $0.id == id }) else { fail(key); continue }
+          tab = BrowserTab(id: id, url: f["url"]?.url ?? BrowserTab.newPageURL)
+          summary.created += 1
+        } else {
+          summary.changed += 1
+        }
+        let page = tab!
+        setAmbient(key, page, f)
+        if let v = f["overriddenTitle"] { page.overriddenTitle = v.string }
+        if let v = f["side"]?.bool { page.displayInSideView = v }
+        if let v = f["locked"]?.bool { page.locked = v }
+        if let v = f["lockedUrl"] { page.lockedURL = v.url }
+        if let v = f["collapsed"]?.bool { page.collapseChildren = v }
+        // (`snooze`, from a Mac on an earlier build, is left: the page is an ordinary one here.)
+        if page.workspace !== ws {
+          if let from = page.workspace { touched[ObjectIdentifier(from)] = from }
+          if page.parent?.workspace !== ws { page.parent = nil }
+          ws.insertIntoTabs(page, at: ws.tabs.count)
+        }
+        if let order = f["order"]?.number { page.sortKey = order }
+        touched[ObjectIdentifier(ws)] = ws
+        placed.append((key, page, f))
+      }
+      // Parents and folders once every page is in place.
+      for (_, page, f) in placed {
+        guard let ws = page.workspace else { continue }
+        if let v = f["parent"] {
+          let parent = v.uuid.flatMap { id in ws.tabs.first { $0.id == id && $0 !== page } }
+          if page.parent !== parent { page.parent = parent?.parent == nil ? parent : nil }
+        }
+        if f["folder"] != nil || f["divider"] != nil {
+          let folderID = f["folder"].map(\.uuid) ?? page.folderID
+          let dividerID = f["divider"].map(\.uuid) ?? page.dividerID
+          let membership = folderID.flatMap { id in
+            ws.folder(withID: id).map { folder in FolderMembership(folderID: id, dividerID: dividerID.flatMap { folder.divider(withID: $0)?.id }) }
+          }
+          if page.membership != membership { page.setMembership(membership) }
+        }
+      }
+      for ws in touched.values { ws.syncTabOrder() }
+    }
+
+    /// The URL, title and icon, unless the page has a document here: then it keeps its own, and they're held.
+    mutating func setAmbient(_ key: LiveRecordKey, _ tab: BrowserTab, _ f: LiveFields) {
+      let loaded = applier.isLoaded(tab)
+      if let v = f["url"] {
+        let url = v.url
+        if url != tab.url && !(url?.absoluteString == BrowserTab.newPageURLPrefix && tab.url == nil) {
+          if loaded { decline(key, "url") } else { tab.url = url }
+        }
+      }
+      if let v = f["title"], v.string != tab.title { if loaded { decline(key, "title") } else { tab.title = v.string } }
+      if let v = f["favicon"], v.url != tab.faviconURL { if loaded { decline(key, "favicon") } else { tab.faviconURL = v.url } }
+    }
+
+    // MARK: Applets
+
+    mutating func applets() {
+      for (key, f) in upserts(LiveSyncRecords.applet) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let scope: AppletScope
+        if let v = f["scope"], v != .null {
+          guard let pid = v.uuid, library.profiles.contains(where: { $0.id == pid }) else { fail(key); continue }
+          scope = AppletScope(profileID: pid)
+        } else {
+          scope = library.allApplets.first { $0.id == id }?.appletScope ?? .shared
+        }
+        var tab = library.allApplets.first { $0.id == id }
+        if tab == nil {
+          guard page(id) == nil, library.applets(in: scope).count < BrowserLibrary.maxApplets else { fail(key); continue }
+          let made = BrowserTab(id: id, url: f["url"]?.url)
+          library.insertApplet(made, in: scope)
+          tab = made
+          summary.created += 1
+        } else {
+          summary.changed += 1
+          if tab!.appletScope != scope {
+            guard library.applets(in: scope).count < BrowserLibrary.maxApplets else { fail(key); continue }
+            library.removeApplet(tab!)
+            library.insertApplet(tab!, in: scope)
+          }
+        }
+        let applet = tab!
+        setAmbient(key, applet, f)
+        if let v = f["overriddenTitle"] { applet.overriddenTitle = v.string }
+        if let v = f["locked"]?.bool { applet.locked = v }
+        if let v = f["lockedUrl"] { applet.lockedURL = v.url }
+        if ["originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"].contains(where: { f[$0] != nil }) {
+          let origin = applet.appletOrigin
+          let workspace = f["originWorkspace"].map(\.uuid) ?? origin?.workspaceID
+          applet.appletOrigin = workspace.map {
+            AppletOrigin(workspaceID: $0, previousTabID: f["originPreviousTab"].map(\.uuid) ?? origin?.previousTabID,
+                         parentTabID: f["originParentTab"].map(\.uuid) ?? origin?.parentTabID,
+                         previousSiblingID: f["originPreviousSibling"].map(\.uuid) ?? origin?.previousSiblingID)
+          }
+        }
+        if let order = f["order"]?.number { library.setAppletOrder(applet, sortKey: order) }
+      }
+    }
+
+    // MARK: Sites, rules, settings
+
+    mutating func sites() {
+      for key in deletes(LiveSyncRecords.site) where key.id != LiveSyncRecords.defaultSiteID {
+        for row in library.pagePreferences where LiveSyncRecords.siteID(row.host) == key.id {
+          library.removePagePreference(row)
+          summary.deleted += 1
+          summary.sitesChanged = true
+        }
+      }
+      for (key, f) in upserts(LiveSyncRecords.site) {
+        let row: PagePreference
+        if key.id == LiveSyncRecords.defaultSiteID {
+          row = library.defaultPagePreference
+        } else if let found = library.pagePreferences.first(where: { LiveSyncRecords.siteID($0.host) == key.id }) {
+          row = found
+        } else {
+          row = PagePreference(host: key.id)
+          library.addPagePreference(row)
+          summary.created += 1
+        }
+        func permission(_ name: String) -> PagePreference.Permission?? {
+          f[name].map { PagePreference.Permission(storageName: $0.string) }
+        }
+        func onOff(_ name: String) -> Bool?? { f[name].map { $0.string.map { $0 == SiteRecord.on } } }
+        if let v = onOff("adBlock") { row.adBlockSetting = v.map { $0 ? .on : .off } }
+        if let v = f["zoom"] { row.zoomFactor = v.number }
+        if let v = permission("autoPlay") { row.autoPlay = v }
+        if let v = permission("camera") { row.camera = v }
+        if let v = permission("location") { row.location = v }
+        if let v = permission("microphone") { row.microphone = v }
+        if let v = permission("notifications") { row.notifications = v }
+        if let v = f["userAgent"] { row.userAgent = v.string }
+        if let v = onOff("popOuts") { row.popOutSetting = v.map { $0 ? .on : .off } }
+        if let v = f["openIn"] { row.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: v.string) }
+        summary.changed += 1
+        summary.sitesChanged = true
+      }
+    }
+
+    mutating func rules() {
+      for key in deletes(LiveSyncRecords.rule) {
+        guard let id = UUID(uuidString: key.id), library.linkRules.contains(where: { $0.id == id }) else { continue }
+        library.removeLinkRule(id: id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.rule) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let existing = library.linkRules.first { $0.id == id }
+        let match = f["match"]?.string.flatMap(LinkRule.Match.init(rawValue:)) ?? existing?.match ?? .contains
+        guard let text = f["text"]?.string ?? existing?.text, let workspace = f["workspace"]?.uuid ?? existing?.workspaceID else { fail(key); continue }
+        if let existing {
+          library.updateLinkRule(LinkRule(id: existing.id, match: match, text: text, workspaceID: workspace))
+          summary.changed += 1
+        } else {
+          library.saveLinkRule(LinkRule(id: id, match: match, text: text, workspaceID: workspace))
+          summary.created += 1
+        }
+        if let order = f["order"]?.number { library.setLinkRuleOrder(id, sortKey: order) }
+      }
+    }
+
+    mutating func settings() {
+      if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID)] {
+        if let id = f["defaultProfile"]?.uuid, library.profiles.contains(where: { $0.id == id }) { library.defaultProfileID = id }
+        if let mode = f["linkPreviewMode"]?.string.flatMap(LinkPreviewMode.init(rawValue:)) { library.linkPreviewMode = mode }
+        if let v = f["pinnedExtensions"]?.array {
+          let own = library.globalPinnedExtensionIds.filter { LiveSyncRecords.webStoreExtensionIDs([$0]).isEmpty }
+          library.globalPinnedExtensionIds = v.compactMap(\.string) + own
+        }
+        summary.changed += 1
+      }
+      if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)], let p = applier.sources.preferences {
+        if let v = f["colorScheme"]?.string.flatMap(ColorSchemeSetting.init(rawValue:)), v != p.colorScheme { p.colorScheme = v }
+        if let v = f["notifications"]?.string.flatMap(WebNotificationSetting.init(rawValue:)), v != p.notificationSetting {
+          p.notificationSetting = v
+        }
+        if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
+        if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
+        for key in LiveSyncRecords.syncedSwitches {
+          if let v = f[key.rawValue]?.bool, v != p.bool(key) { p.setBool(key, v) }
+        }
+        summary.changed += 1
+      }
+      if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)], let a = applier.sources.dewAgent {
+        // Kept as it came, even an id this build doesn't know: never rewritten to `default` here.
+        if let v = f["model"]?.string, v != a.modelID { a.modelID = v }
+        if let v = f["magicRename"]?.bool, v != a.magicRename { a.magicRename = v }
+        if let v = f["magicPreviews"]?.bool, v != a.magicPreviews { a.magicPreviews = v }
+        summary.changed += 1
+      }
+    }
+  }
+}

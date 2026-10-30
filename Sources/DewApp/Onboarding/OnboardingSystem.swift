@@ -51,14 +51,7 @@ final class OnboardingSystem {
       let flow = ImportFlow(presetTypes: nil)
       flow.inline = true
       self.importFlow = flow
-      // Old default: logins + history (+ open tabs for Arc, whose spaces are the point).
-      if let browser = Self.systemDefaultBrowser().flatMap({ Bundle(url: $0)?.bundleIdentifier }).flatMap(ImportBrowser.forBundleIdentifier),
-         importer.hasData(browser) {
-        flow.initialTypes = browser == .arc ? [.cookies, .history, .session] : [.cookies, .history]
-        importer.select(browser, in: flow)
-      } else {
-        flow.initialTypes = [.cookies, .history]
-      }
+      importer.inlineFlow = flow
     } else {
       self.importFlow = nil
     }
@@ -69,6 +62,27 @@ final class OnboardingSystem {
   }
 
   var needsOnboarding: Bool { store.shouldPresent() }
+
+  @ObservationIgnored private var importPrepared = false
+
+  /// Readies the import page: the browsers on this Mac, and the one a "Quit & Reopen" left waiting, else the system
+  /// default, picked with logins, passwords and history (+ the spaces for Arc and Zen, whose sidebar is the point).
+  /// Only once onboarding shows (this object exists at every launch), and it reads nothing macOS protects.
+  func prepareImportIfNeeded() {
+    guard !importPrepared, let importer, let flow = importFlow else { return }
+    importPrepared = true
+    importer.loadAppIcons()
+    importer.refreshBrowsers(flow)
+    let pending = importer.takePendingImport().flatMap { $0.inline ? $0 : nil }
+    if let browser = pending?.browser
+      ?? Self.systemDefaultBrowser().flatMap({ Bundle(url: $0)?.bundleIdentifier }).flatMap(ImportBrowser.forBundleIdentifier),
+       importer.hasData(browser) {
+      flow.initialTypes = pending?.types ?? (browser.importsSpaces ? [.session, .cookies, .passwords, .history] : [.cookies, .passwords, .history])
+      importer.select(browser, in: flow)
+    } else {
+      flow.initialTypes = [.cookies, .passwords, .history]
+    }
+  }
 
   func view() -> some View { OnboardingView(system: self) }
 

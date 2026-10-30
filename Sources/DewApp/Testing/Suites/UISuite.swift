@@ -340,6 +340,15 @@ final class UISuites: E2ESuiteProvider {
         }
         try await ctx.waitUntil("background sub-page created", timeout: 4) { ctx.children(d, ws, of: opener).count == 2 }
         ctx.expectEqual(d.e2eActiveTabID(), opener, "⌘-click keeps the opener active")
+        if !ctx.runner.engineIsMock, let app = (d as? E2EShellAdapter)?.app {
+          // It counts as just used: the next suspension pass would leave it loaded (asked of the policy, nothing unloaded).
+          // Its own last-used time stays unset until it's shown (Lazy Search's Recent Pages).
+          let background = try ctx.unwrap(ctx.children(d, ws, of: opener).first { $0 != child }.flatMap(UUID.init(uuidString:)), "background sub-page")
+          ctx.expect(app.runtime.suspensionCandidates.contains { $0.id == background && $0.lastAccessed != nil }, "loaded, ranked as just opened")
+          ctx.expect(app.findTab(background)?.lastAccessed == nil, "not a recent page until shown")
+          ctx.expect(!SuspensionPolicy.tabsToSuspend(app.runtime.suspensionCandidates, now: Date()).contains(background),
+                     "not unloaded by the next suspension pass")
+        }
         ctx.checkTree(d, "after ⌘-click")
         await ctx.checkPersisted(d, "after ⌘-click")
       }

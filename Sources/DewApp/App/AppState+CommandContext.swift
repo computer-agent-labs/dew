@@ -471,6 +471,8 @@ extension AppState: CommandContext {
                       keys: toast.shortcut?.strings ?? [], keysLabel: toast.shortcutText))
   }
 
+  func dismissToast(id: String) { toasts.dismiss(id: id) }
+
   func terminateApp() { NSApp.terminate(nil) }
 
   // MARK: Preferences

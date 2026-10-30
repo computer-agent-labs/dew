@@ -156,11 +156,19 @@ public enum ChromiumImportReader {
   /// browser, session cookies kept as session cookies (not arriving expired), and HttpOnly / SameSite / host-only
   /// preserved.
   public static func cookies(profile: URL, decryptor: ChromiumCookieDecryptor, now: Date = Date()) throws -> (cookies: [LegacyCookie], undecryptable: Int) {
+    try cookies(profile: profile, makeDecryptor: { decryptor }, now: now)
+  }
+
+  /// `makeDecryptor` is called once, at the first encrypted value (it asks the Keychain): a store without any
+  /// encrypted value never brings the prompt up.
+  public static func cookies(profile: URL, makeDecryptor: () throws -> ChromiumCookieDecryptor,
+                             now: Date = Date()) throws -> (cookies: [LegacyCookie], undecryptable: Int) {
     try ImportFileAccess.withDatabaseCopy(of: BrowserImportLocator.chromiumCookieDatabase(in: profile)) { db in
-      var decryptor = decryptor
-      if decryptor.databaseVersion == nil, try db.tableExists("meta") {
-        decryptor.databaseVersion = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'version'").flatMap { Int($0) }
+      var version: Int?
+      if try db.tableExists("meta") {
+        version = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'version'").flatMap { Int($0) }
       }
+      var decryptor: ChromiumCookieDecryptor?
       let columns = Set(try db.columns(in: "cookies").map(\.name))
       func column(_ names: String...) -> String? { names.first(where: columns.contains) }
       let secure = column("is_secure", "secure") ?? "0"
@@ -179,15 +187,19 @@ public enum ChromiumImportReader {
         let host: String = row["host_key"] ?? ""
         let name: String = row["name"] ?? ""
         guard !host.isEmpty else { continue }
-        var value: String = row["value"] ?? ""
-        let encrypted: Data = row["encrypted_value"] ?? Data()
-        if !encrypted.isEmpty {
-          guard let decrypted = decryptor.decrypt(encrypted, hostKey: host) else { undecryptable += 1; continue }
-          value = decrypted
-        }
         let isPersistent = (row["persistent"] as Int64? ?? 1) != 0
         let expires = isPersistent ? date(chromeTime: row["expires_utc"] ?? 0) : nil
         if let expires, expires <= now { continue }
+        var value: String = row["value"] ?? ""
+        let encrypted: Data = row["encrypted_value"] ?? Data()
+        if !encrypted.isEmpty {
+          if decryptor == nil {
+            decryptor = try makeDecryptor()
+            if decryptor?.databaseVersion == nil { decryptor?.databaseVersion = version }
+          }
+          guard let decrypted = decryptor?.decrypt(encrypted, hostKey: host) else { undecryptable += 1; continue }
+          value = decrypted
+        }
         let isSecure = (row["secure"] as Int64? ?? 0) != 0
         let sameSitePolicy: LegacyCookie.SameSite
         switch row["samesite"] as Int64? ?? -1 {
@@ -201,6 +213,74 @@ public enum ChromiumImportReader {
                                     expiresDate: expires, creationDate: date(chromeTime: row["creation"] ?? 0)))
       }
       return (cookies, undecryptable)
+    }
+  }
+
+  /// Sites with cookies (no decryption, no Keychain): for the summary before an import.
+  public static func cookieSiteCount(profile: URL) throws -> Int {
+    try ImportFileAccess.withDatabaseCopy(of: BrowserImportLocator.chromiumCookieDatabase(in: profile)) { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT LTRIM(host_key, '.')) FROM cookies") ?? 0
+    }
+  }
+
+  // MARK: Passwords
+
+  /// `Login Data` (this Mac's) and `Login Data For Account` (the browser account's), never-save entries skipped, the
+  /// first of each (site, username) kept. Values are "v10" + AES-128-CBC with the same key as cookies (no domain hash).
+  /// `makeDecryptor` is called once, at the first encrypted password.
+  public static func passwords(profile: URL, makeDecryptor: () throws -> ChromiumCookieDecryptor) throws -> (passwords: [ImportedPassword], undecryptable: Int) {
+    let files = ["Login Data", "Login Data For Account"].map { profile.appendingPathComponent($0) }
+      .filter { FileManager.default.fileExists(atPath: $0.path) }
+    guard !files.isEmpty else { throw ImportFileAccess.missingFileError(profile.appendingPathComponent("Login Data")) }
+    var decryptor: ChromiumCookieDecryptor?
+    var result: [ImportedPassword] = []
+    var seen = Set<String>()
+    var undecryptable = 0
+    for file in files {
+      try ImportFileAccess.withDatabaseCopy(of: file) { db in
+        guard try db.tableExists("logins") else { return }
+        let columns = Set(try db.columns(in: "logins").map(\.name))
+        let filter = columns.contains("blacklisted_by_user") ? "WHERE blacklisted_by_user = 0" : ""
+        let rows = try Row.fetchCursor(db, sql: "SELECT origin_url, username_value, password_value FROM logins \(filter)")
+        while let row = try rows.next() {
+          let username: String = row["username_value"] ?? ""
+          let encrypted: Data = row["password_value"] ?? Data()
+          guard !username.isEmpty, !encrypted.isEmpty, let host = PasswordCSV.host(fromCSVValue: row["origin_url"] ?? "") else { continue }
+          let key = "\(host)\u{1}\(username)"
+          guard !seen.contains(key) else { continue }
+          if decryptor == nil { decryptor = try makeDecryptor() }
+          guard let password = decryptor?.decryptPassword(encrypted), !password.isEmpty else { undecryptable += 1; continue }
+          seen.insert(key)
+          result.append(ImportedPassword(host: host, username: username, password: password))
+        }
+      }
+    }
+    return (result, undecryptable)
+  }
+
+  /// Saved logins (no decryption, no Keychain): for the summary before an import.
+  public static func passwordCount(profile: URL) throws -> Int {
+    let files = ["Login Data", "Login Data For Account"].map { profile.appendingPathComponent($0) }
+      .filter { FileManager.default.fileExists(atPath: $0.path) }
+    guard !files.isEmpty else { throw ImportFileAccess.missingFileError(profile.appendingPathComponent("Login Data")) }
+    var total = 0
+    for file in files {
+      total += try ImportFileAccess.withDatabaseCopy(of: file) { db in
+        guard try db.tableExists("logins") else { return 0 }
+        let columns = Set(try db.columns(in: "logins").map(\.name))
+        let filter = columns.contains("blacklisted_by_user") ? "AND blacklisted_by_user = 0" : ""
+        return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM logins WHERE username_value != '' AND length(password_value) > 0 \(filter)") ?? 0
+      }
+    }
+    return total
+  }
+
+  // MARK: Counts
+
+  /// Distinct pages in `History` (for the summary).
+  public static func historyCount(profile: URL) throws -> Int {
+    try ImportFileAccess.withDatabaseCopy(of: profile.appendingPathComponent("History")) { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM urls WHERE url LIKE 'http%'") ?? 0
     }
   }
 }

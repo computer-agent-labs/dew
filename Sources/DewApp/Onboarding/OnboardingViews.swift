@@ -168,7 +168,10 @@ struct OnboardingView: View {
     case .migrate:
       if let importer = system.importer, let flow = system.importFlow {
         MigrateBrowserView(importer: importer, flow: flow, onSkip: { model.skip() })
-          .onAppear { model.enableNavigation = false }
+          .onAppear {
+            model.enableNavigation = false
+            system.prepareImportIfNeeded()
+          }
       }
     case .defaultBrowser, .done:
       EmptyView()

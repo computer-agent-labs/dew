@@ -233,6 +233,7 @@ public final class TabRuntime {
     browsers[tab.id] = handle
     tabIDByBrowser[handle.id] = tab.id
     if tab.workspace == nil { pendingTabs[tab.id] = tab }
+    if tab.lastAccessed == nil { openedAt[tab.id] = Date() }
     tab.liveState.hasBrowser = true
     tab.liveState.browserGeneration &+= 1
     apply(handle.state, to: tab, changed: .all)
@@ -294,6 +295,7 @@ public final class TabRuntime {
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
+    openedAt[tab.id] = nil
     toolbarHolds[tab.id] = nil
     toolbarOrigins[tab.id] = nil
     toolbarLooks[tab.id] = nil
@@ -337,6 +339,13 @@ public final class TabRuntime {
 
   /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
   private var hiddenSince: [UUID: Date] = [:]
+  /// When the browser of a page never shown yet was created (⌘-click, target=_blank, a tab an extension opens, in the
+  /// background). Runtime only, read by suspension and memory pressure alone (`lastUsed`): such a page counts as just
+  /// used, not idle, while `lastAccessed` (Lazy Search's Recent Pages, saved) stays unset until the page is shown.
+  private var openedAt: [UUID: Date] = [:]
+
+  /// The time suspension and memory pressure rank a page by: when it was last shown, else when it opened.
+  private func lastUsed(_ tab: BrowserTab) -> Date? { tab.lastAccessed ?? openedAt[tab.id] }
 
   /// The browser `activate` last made current, until the engine creates or hands over another browser (which Chrome
   /// may treat as its last active one).
@@ -542,7 +551,7 @@ public final class TabRuntime {
   }
 
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
-    SuspensionPolicy.Candidate(id: tab.id, lastAccessed: tab.lastAccessed, isVisible: visibleTabIDs.contains(tab.id),
+    SuspensionPolicy.Candidate(id: tab.id, lastAccessed: lastUsed(tab), isVisible: visibleTabIDs.contains(tab.id),
                                isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
                                isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
@@ -726,7 +735,7 @@ public final class TabRuntime {
       if level != .critical, now.timeIntervalSince(hiddenSince[tab.id] ?? now) < pressureMinimumHidden { return nil }
       let own = (pids[tab.id] ?? []).filter { users[$0] == 1 && renderers[$0] != nil }
       return PressureRelief.Page(id: tab.id, reclaimableBytes: own.reduce(0) { $0 + (renderers[$1] ?? 0) }, ownRenderers: own.count,
-                                 lastAccessed: tab.lastAccessed)
+                                 lastAccessed: lastUsed(tab))
     }
   }
 
@@ -1290,6 +1299,7 @@ public final class TabRuntime {
       editableTabs.remove(id)
       typedTabs.remove(id)
       hiddenSince[id] = nil
+      openedAt[id] = nil
       toolbarHolds[id] = nil
       toolbarOrigins[id] = nil
       toolbarLooks[id] = nil

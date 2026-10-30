@@ -30,13 +30,17 @@ final class FolderLayoutTests: XCTestCase {
     tab.setMembership(folder.map { FolderMembership(folderID: $0.id, dividerID: divider.map { folder!.dividers[$0].id }) })
   }
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
-  /// The Main section as it shows: "[F]" a folder, "-D" a divider, "a" a page.
+  /// The Main section as it shows: "[F]" a folder, "-D(b c)" a divider with its pages, "a" a page (loose in a folder
+  /// after its row).
   private var shown: [String] {
     FolderLayout.entries(of: ws).flatMap { entry -> [String] in
       switch entry {
       case .page(let family): return family.tabs.map { $0.title ?? "" }
       case .folder(let folder, let sections):
-        return ["[\(folder.name)]"] + sections.flatMap { s in (s.divider.map { ["-\($0.name)"] } ?? []) + s.families.flatMap { $0.tabs.map { $0.title ?? "" } } }
+        return ["[\(folder.name)]"] + sections.flatMap { s -> [String] in
+          let pages = s.families.flatMap { $0.tabs.map { $0.title ?? "" } }
+          return s.divider.map { ["-\($0.name)(\(pages.joined(separator: " ")))"] } ?? pages
+        }
       }
     }
   }
@@ -53,13 +57,27 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(f.anchor, FolderAnchor(before: c.id, after: a.id))
   }
 
-  func testDividersFollowTheFoldersOwnPagesInTheirOrder() {
-    let x = tab("x"); let y = tab("y"); let z = tab("z")
+  func testADividerShowsWhereItsFirstPageIsWithAllItsPages() {
+    // 2026-10-30: a divider is a box, not a heading; the folder's other pages sit around it.
+    let x = tab("x"); let y = tab("y"); let z = tab("z"); let w = tab("w")
     let f = folder("F", dividers: ["D1", "D2"])
-    put(x, in: f, 1); put(y, in: f); put(z, in: f, 0)
-    XCTAssertEqual(shown, ["[F]", "y", "-D1", "z", "-D2", "x"])
+    put(x, in: f, 1); put(y, in: f); put(z, in: f, 0); put(w, in: f, 1)
+    XCTAssertEqual(shown, ["[F]", "-D2(x w)", "y", "-D1(z)"])
     FolderLayout.normalize(ws)
-    XCTAssertEqual(order, ["y", "z", "x"])
+    XCTAssertEqual(order, ["x", "w", "y", "z"])
+    XCTAssertEqual(f.dividers.map(\.name), ["D2", "D1"], "in the order they show")
+  }
+
+  func testAnEmptyDividerShowsAtItsAnchor() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f); put(b, in: f, 0); put(c, in: f)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "c"])
+    ws.removeFromTabs(b)
+    XCTAssertEqual(shown, ["[F]", "a", "-D()", "c"], "emptied, it stays where it was, between its neighbours")
+    ws.removeFromTabs(c)
+    XCTAssertEqual(shown, ["[F]", "a", "-D()"], "the page under it gone: after the one above")
   }
 
   func testSubpagesFollowTheirPageAndTakeItsFolder() {
@@ -86,7 +104,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertNil(FolderLayout.membership(of: a), "a folder the workspace doesn't have")
     put(a, in: f)
     a.setMembership(FolderMembership(folderID: f.id, dividerID: UUID()))
-    XCTAssertEqual(FolderLayout.membership(of: a), FolderMembership(folderID: f.id), "an unknown divider: the folder's own pages")
+    XCTAssertEqual(FolderLayout.membership(of: a), FolderMembership(folderID: f.id), "an unknown divider: loose in the folder")
   }
 
   func testEmptyFolderShowsAtItsAnchor() {
@@ -128,8 +146,8 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertNil(rows[0].card)
     XCTAssertNil(rows[1].card, "the folder row isn't on the card")
     XCTAssertEqual(rows[2].card, .init(top: true, bottom: false))
-    XCTAssertEqual(rows[3].card, .init(top: false, bottom: false))
-    XCTAssertEqual(rows[4].card, .init(top: false, bottom: true))
+    XCTAssertEqual(rows[3].card, .init(top: false, bottom: false, inDivider: true, dividerStart: true), "the divider's box starts")
+    XCTAssertEqual(rows[4].card, .init(top: false, bottom: true, inDivider: true, dividerEnd: true), "and ends")
   }
 
   func testClosedFolderShowsItsRowOnlyAndTheShownPagePeeksOut() {
@@ -142,7 +160,8 @@ final class FolderLayoutTests: XCTestCase {
     ws.primaryTab = c
     rows = SidebarRowsBuilder.rows(for: ws, drag: nil)
     let peek = try? XCTUnwrap(rows.first { $0.tab === c })
-    XCTAssertEqual(peek?.card, .init(top: true, bottom: true), "the shown page peeks out on the card (Arc)")
+    XCTAssertEqual(peek?.card, .init(top: true, bottom: true, tinted: false),
+                   "the shown page peeks out (Arc), indented, without the card's tint (2026-10-30)")
     XCTAssertFalse(rows.contains { $0.tab === b })
   }
 
@@ -173,24 +192,36 @@ final class FolderLayoutTests: XCTestCase {
     _ = (a, c)
   }
 
-  func testGroupingPagesOfOneFolderMakesADividerThere() {
+  func testTurningPagesOfOneFolderIntoADividerPutsItWhereTheFirstIs() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")
     put(a, in: f); put(b, in: f); put(c, in: f)
     guard case .divider(let d)? = actions.group([a, c]) else { return XCTFail("a divider") }
     d.name = "D"
     XCTAssertEqual(f.dividers, [d])
-    XCTAssertEqual(shown, ["[F]", "b", "-D", "a", "c"], "the pages not picked stay above it")
+    XCTAssertEqual(shown, ["[F]", "-D(a c)", "b"], "only the pages picked: b stays loose")
   }
 
-  func testNewDividerAboveSplitsThePagesSection() {
-    let a = tab("a"); let b = tab("b"); let c = tab("c")
+  func testTurningAPageIntoADividerTakesOnlyItRightWhereItIs() throws {
+    // The one page goes into a divider and stays where it is.
+    let a = tab("a"); let b = tab("b"); tab("b1", parent: b); let c = tab("c")
     let f = folder("F", dividers: ["Old"])
     put(a, in: f); put(b, in: f); put(c, in: f)
-    let d = try? XCTUnwrap(actions.createDivider(above: b))
-    d?.name = "New"
-    XCTAssertEqual(shown, ["[F]", "a", "-New", "b", "c", "-Old"])
+    XCTAssertEqual(shown, ["[F]", "a", "b", "b1", "c", "-Old()"])
+    guard case .divider(let d)? = actions.group([b]) else { return XCTFail("a divider") }
+    d.name = "New"
+    XCTAssertEqual(shown, ["[F]", "a", "-New(b b1)", "c", "-Old()"], "with its subpages, not the page under it")
     XCTAssertEqual(f.dividers.map(\.name), ["New", "Old"])
+  }
+
+  func testTurningAPageInADividerIntoOneGoesRightAfterThatDivider() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d")
+    let f = folder("F", dividers: ["A"])
+    put(a, in: f, 0); put(b, in: f, 0); put(c, in: f, 0); put(d, in: f)
+    FolderLayout.normalize(ws)
+    guard case .divider(let new)? = actions.group([b]) else { return XCTFail("a divider") }
+    new.name = "New"
+    XCTAssertEqual(shown, ["[F]", "-A(a c)", "-New(b)", "d"], "one level of dividers: A stays whole")
   }
 
   func testNewDividerOnAFolderGoesAtItsEndAndOpensIt() {
@@ -201,7 +232,59 @@ final class FolderLayoutTests: XCTestCase {
     let d = actions.createDivider(in: f)
     d.name = "D"
     XCTAssertFalse(f.isCollapsed)
-    XCTAssertEqual(shown, ["[F]", "a", "-D"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D()"])
+  }
+
+  func testNewDividersInARowStayInTheOrderTheyWereMade() {
+    let a = tab("a")
+    let f = folder("F")
+    put(a, in: f)
+    actions.createDivider(in: f).name = "D1"
+    actions.createDivider(in: f).name = "D2"
+    XCTAssertEqual(shown, ["[F]", "a", "-D1()", "-D2()"])
+    FolderLayout.normalize(ws)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["[F]", "a", "-D1()", "-D2()"], "the same each time")
+    XCTAssertEqual(f.dividers.map(\.name), ["D1", "D2"])
+  }
+
+  func testAFoldersDividersKeepTheirOrderWhenAllItsPagesLeave() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F", dividers: ["D", "E"])
+    put(a, in: f); put(b, in: f, 0); put(c, in: f, 1)
+    FolderLayout.normalize(ws)
+    actions.takeOutOfFolder([a, b, c])
+    XCTAssertEqual(shown, ["a", "b", "c", "[F]", "-D()", "-E()"], "in their order")
+  }
+
+  func testTurningADividersOnlyPageIntoADividerKeepsThatOneAboveIt() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F", dividers: ["A"])
+    put(a, in: f); put(b, in: f, 0); put(c, in: f)
+    FolderLayout.normalize(ws)
+    guard case .divider(let new)? = actions.group([b]) else { return XCTFail("a divider") }
+    new.name = "New"
+    XCTAssertEqual(shown, ["[F]", "a", "-A()", "-New(b)", "c"])
+  }
+
+  func testTurningADividerHoldingEveryPageIntoAFolderPutsItUnderItsFolder() {
+    let a = tab("a"); let b = tab("b"); tab("q")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f, 0); put(b, in: f, 0)
+    FolderLayout.normalize(ws)
+    actions.makeFolder(of: f.dividers[0])
+    XCTAssertEqual(shown, ["[F]", "[D]", "a", "b", "q"])
+  }
+
+  func testAFolderOfDividersMovedBetweenTwoPagesKeepsItsOrderThere() {
+    let x = tab("x"); let y = tab("y"); let b = tab("b"); let c = tab("c")
+    let g = folder("G")
+    let f = folder("F", dividers: ["FD", "FE", "FG"])
+    put(x, in: g); put(y, in: g); put(b, in: f, 0); put(c, in: f, 2)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["[G]", "x", "y", "[F]", "-FD(b)", "-FE()", "-FG(c)"])
+    actions.mergeFolder(f, into: g, at: FolderLayout.Gap(below: y, last: nil, membership: FolderMembership(folderID: g.id)))
+    XCTAssertEqual(shown, ["[G]", "x", "-F()", "-FD(b)", "-FE()", "-FG(c)", "y"])
   }
 
   func testRemovingAFolderKeepsItsPagesInPlaceAndUndoBringsItBack() {
@@ -216,23 +299,23 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Folder removed")
     effects.performUndo()
     XCTAssertEqual(ws.folders, [f])
-    XCTAssertEqual(shown, ["a", "[F]", "b", "-D", "c"])
+    XCTAssertEqual(shown, ["a", "[F]", "b", "-D(c)"])
     _ = a
   }
 
-  func testRemovingADividerPutsItsPagesInTheSectionAboveAndUndoes() {
-    let a = tab("a"); let b = tab("b"); let c = tab("c")
+  func testRemovingADividerLeavesItsPagesLooseWhereTheyAreAndUndoes() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d")
     let f = folder("F", dividers: ["D1", "D2"])
-    put(a, in: f); put(b, in: f, 0); put(c, in: f, 1)
+    put(a, in: f); put(b, in: f, 0); put(c, in: f, 1); put(d, in: f)
     let d2 = f.dividers[1]
     actions.removeDivider(d2)
-    XCTAssertEqual(shown, ["[F]", "a", "-D1", "b", "c"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D1(b)", "c", "d"])
     actions.removeDivider(f.dividers[0])
-    XCTAssertEqual(shown, ["[F]", "a", "b", "c"])
+    XCTAssertEqual(shown, ["[F]", "a", "b", "c", "d"])
     effects.performUndo()
-    XCTAssertEqual(shown, ["[F]", "a", "-D1", "b", "c"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D1(b)", "c", "d"])
     effects.performUndo()
-    XCTAssertEqual(shown, ["[F]", "a", "-D1", "b", "-D2", "c"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D1(b)", "-D2(c)", "d"])
   }
 
   func testMarkingAFolderAsDoneAsksFirstThenClosesItsPagesWithOneUndo() throws {
@@ -250,7 +333,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Marked as done")
     effects.performUndo()
     XCTAssertEqual(ws.folders, [f])
-    XCTAssertEqual(shown, ["a", "[F]", "b", "b1", "-D", "c", "d"])
+    XCTAssertEqual(shown, ["a", "[F]", "b", "b1", "-D(c)", "d"])
     _ = (b1, d)
   }
 
@@ -280,9 +363,19 @@ final class FolderLayoutTests: XCTestCase {
     FolderLayout.normalize(ws)
     actions.move([s, c], into: f)
     XCTAssertFalse(s.displayInSideView, "a split screen page comes to Main")
-    XCTAssertEqual(shown, ["[F]", "a", "c", "s", "-D", "b"], "at the end of the folder's own pages, as they showed")
+    XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "c", "s"], "loose at the folder's end, as they showed")
     actions.takeOutOfFolder([a, c])
-    XCTAssertEqual(shown, ["[F]", "s", "-D", "b", "a", "c"], "right under the folder, in order")
+    XCTAssertEqual(shown, ["[F]", "-D(b)", "s", "a", "c"], "right under the folder, in order")
+  }
+
+  func testMovingPagesIntoAFolderAsANewDividerPutsItAtItsEnd() throws {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f, 0)
+    FolderLayout.normalize(ws)
+    let d = try XCTUnwrap(actions.moveAsDivider([c, b], into: f))
+    d.name = "New"
+    XCTAssertEqual(shown, ["[F]", "-D(a)", "-New(b c)"])
   }
 
   func testRenamingAFolderToNothingGivesItsNameBack() {
@@ -310,7 +403,7 @@ final class FolderLayoutTests: XCTestCase {
     page.title = "new"
     XCTAssertFalse(f.isCollapsed)
     XCTAssertTrue(ws.primaryTab === page)
-    XCTAssertEqual(shown, ["[F]", "a", "new", "-D", "b"])
+    XCTAssertEqual(shown, ["[F]", "a", "new", "-D()", "b"])
   }
 
   // MARK: Pages created, indented, navigated, selected
@@ -375,17 +468,36 @@ final class FolderLayoutTests: XCTestCase {
     put(b, in: f); put(c, in: f, 0)
     FolderLayout.normalize(ws)
     actions.moveTabUp(d)
-    XCTAssertEqual(shown, ["a", "[F]", "b", "-D", "c", "d"], "the page under the folder goes in, at its end")
+    XCTAssertEqual(shown, ["a", "[F]", "b", "-D(c d)"], "the page under the folder goes in, at its end")
     actions.moveTabUp(d)
-    XCTAssertEqual(shown, ["a", "[F]", "b", "-D", "d", "c"])
+    XCTAssertEqual(shown, ["a", "[F]", "b", "-D(d c)"])
     actions.moveTabUp(d)
-    XCTAssertEqual(shown, ["a", "[F]", "b", "d", "-D", "c"], "out of the divider, into the section above")
+    XCTAssertEqual(shown, ["a", "[F]", "b", "d", "-D(c)"], "out of the divider, loose above it")
     actions.moveTabUp(d)
     actions.moveTabUp(d)
-    XCTAssertEqual(shown, ["a", "d", "[F]", "b", "-D", "c"], "out of the folder, above it")
+    XCTAssertEqual(shown, ["a", "d", "[F]", "b", "-D(c)"], "out of the folder, above it")
     actions.moveTabDown(d)
-    XCTAssertEqual(shown, ["a", "[F]", "d", "b", "-D", "c"], "into the folder's top")
+    XCTAssertEqual(shown, ["a", "[F]", "d", "b", "-D(c)"], "into the folder's top")
+    actions.moveTabDown(d)
+    actions.moveTabDown(d)
+    XCTAssertEqual(shown, ["a", "[F]", "b", "-D(d c)"], "into the divider under it, at its top")
+    actions.moveTabDown(d)
+    actions.moveTabDown(d)
+    XCTAssertEqual(shown, ["a", "[F]", "b", "-D(c)", "d"], "out of the divider, loose under it")
     _ = a
+  }
+
+  func testAPageAloneInADividerMovedOutLeavesTheDividerOnItsSide() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f); put(b, in: f, 0); put(c, in: f)
+    FolderLayout.normalize(ws)
+    actions.moveTabUp(b)
+    XCTAssertEqual(shown, ["[F]", "a", "b", "-D()", "c"])
+    actions.moveTabDown(b)
+    XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "c"])
+    actions.moveTabDown(b)
+    XCTAssertEqual(shown, ["[F]", "a", "-D()", "b", "c"])
   }
 
   func testMovingPastAClosedFolderJumpsOverIt() {
@@ -478,7 +590,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(f.isCollapsed, "it stays closed")
   }
 
-  func testADividersRowEndsTheSectionAboveThenStartsItsOwn() {
+  func testADividersRowIsRightAboveItLooseThenItsTop() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F", dividers: ["D"])
     put(a, in: f); put(b, in: f, 0)
@@ -492,7 +604,7 @@ final class FolderLayoutTests: XCTestCase {
     s.updateHorizontal(fractionX: 0.9)
     XCTAssertEqual(s.draggedIsSubTab, false, "no indent at the top of a divider's section")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "-D", "c", "b"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D(c b)"])
   }
 
   // MARK: Dragging a folder by its row
@@ -532,13 +644,13 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: g.id))
     TabDropResolver.dropOnList(s, actions: actions)
     XCTAssertEqual(ws.folders, [g])
-    XCTAssertEqual(shown, ["[G]", "x", "-F", "b", "-FD", "c", "-GD", "y"], "after the section it was dropped in, its dividers with it")
+    XCTAssertEqual(shown, ["[G]", "x", "-F(b)", "-FD(c)", "-GD(y)"], "right there, its dividers with it")
     effects.performUndo()
     XCTAssertEqual(Set(ws.folders.map(\.name)), ["G", "F"])
-    XCTAssertEqual(shown, ["[G]", "x", "-GD", "y", "[F]", "b", "-FD", "c"])
+    XCTAssertEqual(shown, ["[G]", "x", "-GD(y)", "[F]", "b", "-FD(c)"])
   }
 
-  func testAFolderDroppedOnAClosedFolderBecomesItsLastDivider() throws {
+  func testAFolderDroppedOnAClosedFolderBecomesADividerAtItsEnd() throws {
     let x = tab("x"); let y = tab("y"); let b = tab("b")
     let g = folder("G", dividers: ["GD"])
     let f = folder("F")
@@ -548,7 +660,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingFolder: f))
     XCTAssertFalse(s.updateOverFolder(f, fractionY: 0.8), "its own row: nothing changes")
     s.updateOverFolder(g, fractionY: 0.5)
-    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: g.id, dividerID: g.dividers[0].id), "after its last divider")
+    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: g.id), "its end, in no divider")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(2)), ["folder.\(g.id.uuidString)", "folder.\(f.id.uuidString)"],
                    "its row on the closed folder's card")
@@ -573,12 +685,12 @@ final class FolderLayoutTests: XCTestCase {
                                                          "folder.\(f.id.uuidString)", "tab.\(y.id.uuidString).main"],
                    "its row right there")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[G]", "x", "-F", "b", "y", "z"], "the pages under it go under it, as under New Divider Above")
+    XCTAssertEqual(shown, ["[G]", "x", "-F(b)", "y", "z"], "taking no page (2026-10-30)")
     effects.performUndo()
     XCTAssertEqual(shown, ["[G]", "x", "y", "z", "[F]", "b"])
   }
 
-  func testAFolderWithDividersDroppedBetweenTwoPagesPutsTheOnesUnderItUnderItsLastDivider() throws {
+  func testAFolderDroppedAmongADividersPagesGoesRightAfterThatDivider() throws {
     let x = tab("x"); let y = tab("y"); let w = tab("w"); let b = tab("b"); let c = tab("c")
     let g = folder("G", dividers: ["GD", "GE"])
     let f = folder("F", dividers: ["FD"])
@@ -586,10 +698,12 @@ final class FolderLayoutTests: XCTestCase {
     FolderLayout.normalize(ws)
     let s = try XCTUnwrap(TabDragSession(draggingFolder: f))
     s.updateVertical(over: y, fractionY: 0.2)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: w, above: true, membership: FolderMembership(folderID: g.id)),
+                   "one level of dividers: right after GD")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[G]", "-GD", "x", "-F", "b", "-FD", "c", "y", "-GE", "w"])
+    XCTAssertEqual(shown, ["[G]", "-GD(x y)", "-F(b)", "-FD(c)", "-GE(w)"])
     effects.performUndo()
-    XCTAssertEqual(shown, ["[G]", "-GD", "x", "y", "-GE", "w", "[F]", "b", "-FD", "c"])
+    XCTAssertEqual(shown, ["[G]", "-GD(x y)", "-GE(w)", "[F]", "b", "-FD(c)"])
   }
 
   func testAClosedFoldersPeekingPageStandsForItsEnd() {
@@ -600,7 +714,7 @@ final class FolderLayoutTests: XCTestCase {
     f.isCollapsed = true
     let s = TabDragSession(draggingTab: c)
     s.updateVertical(over: a, fractionY: 0.3)
-    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: f.id), "as its row: the end of its own pages")
+    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: f.id), "as its row: the folder's end")
     XCTAssertFalse(s.updateVertical(over: a, fractionY: 0.7), "the same slot: no new haptic")
     f.isCollapsed = false
     let d = f.dividers[0]
@@ -612,10 +726,10 @@ final class FolderLayoutTests: XCTestCase {
                                                          "divider.\(d.id.uuidString)", "tab.\(c.id.uuidString).main"],
                    "the dragged page under the closed divider")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "-D", "b", "c"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D(b c)"])
   }
 
-  func testTheUpperHalfOfADividerUnderAClosedOneShowsThePageInIt() {
+  func testTheUpperHalfOfADividerUnderAClosedOneIsRightAboveItLoose() {
     let a = tab("a"); let b = tab("b"); let c = tab("c"); let x = tab("x")
     let f = folder("F", dividers: ["D1", "D2"])
     put(a, in: f); put(b, in: f, 0); put(c, in: f, 1)
@@ -624,14 +738,14 @@ final class FolderLayoutTests: XCTestCase {
     d1.isCollapsed = true
     let s = TabDragSession(draggingTab: x)
     s.updateOverDivider(d2, fractionY: 0.3)
-    XCTAssertEqual(s.draggedPosition, DropSlot(tab: c, above: true, membership: FolderMembership(folderID: f.id, dividerID: d1.id)),
-                   "the end of the closed section above")
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: c, above: true, membership: FolderMembership(folderID: f.id)),
+                   "loose between the two, not in the closed one (2026-10-30)")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(5)), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main",
                                                          "divider.\(d1.id.uuidString)", "tab.\(x.id.uuidString).main",
-                                                         "divider.\(d2.id.uuidString)"], "shown there, though D1 is closed")
+                                                         "divider.\(d2.id.uuidString)"], "shown there, under the closed D1")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertTrue(FolderLayout.divider(of: x) === d1)
+    XCTAssertEqual(shown, ["[F]", "a", "-D1(b)", "x", "-D2(c)"])
     _ = b
   }
 
@@ -656,7 +770,7 @@ final class FolderLayoutTests: XCTestCase {
     let f = folder("F", dividers: ["D"])
     f.anchor = FolderAnchor(before: b.id)
     FolderLayout.normalize(ws)
-    XCTAssertEqual(shown, ["a", "[F]", "-D", "b"])
+    XCTAssertEqual(shown, ["a", "[F]", "-D()", "b"])
     let d = f.dividers[0]
     let s = TabDragSession(draggingTab: a)
     s.updateOverDivider(d, fractionY: 0.5)
@@ -795,7 +909,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingFolder: f))
     s.updateVertical(over: x, fractionY: 0.8)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["p", "[G]", "x", "-F", "b", "c", "y"], "the target stays where it was")
+    XCTAssertEqual(shown, ["p", "[G]", "x", "-F(b c)", "y"], "the target stays where it was")
     effects.performUndo()
     XCTAssertEqual(shown, ["[F]", "b", "c", "p", "[G]", "x", "y"], "back where it was")
   }
@@ -811,7 +925,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingDivider: dv))
     XCTAssertEqual(s.selectedTabs.map(\.title), ["b", "c"])
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: d, above: true, membership: FolderMembership(folderID: f.id)),
-                   "its place: the end of the section above it")
+                   "its place, loose in its folder")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
     XCTAssertEqual(rows.map(\.debugID), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main", "divider.\(dv.id.uuidString)",
                                          "divider.\(e.id.uuidString)", "tab.\(d.id.uuidString).main", "create.main"],
@@ -819,7 +933,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertFalse(s.updateOverDivider(dv, fractionY: 0.5), "its own row: nothing changes")
     s.updateOverDivider(e, fractionY: 0.2)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: d, above: true, membership: FolderMembership(folderID: f.id)),
-                   "the upper half of the one under it: the section above the dragged one")
+                   "the upper half of the one under it: right above it, the dragged one's place")
     s.updateHorizontal(fractionX: 0.9)
     XCTAssertEqual(s.draggedIsSubTab, false, "a divider isn't indented")
     s.leaveTargets()
@@ -827,11 +941,11 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(off.map(\.debugID), rows.map(\.debugID), "off every target: its row in its place")
     s.updateOverDivider(e, fractionY: 0.2)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "-D", "b", "c", "-E", "d"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D(b c)", "-E(d)"])
     XCTAssertTrue(effects.undoStack.isEmpty, "nothing moved: nothing to undo")
   }
 
-  func testADividerDroppedBetweenTwoPagesGoesRightThereWithItsPages() throws {
+  func testADividerDroppedBetweenTwoPagesGoesRightThereTakingNone() throws {
     let a = tab("a"); let a2 = tab("a2"); let b = tab("b"); let d = tab("d")
     let f = folder("F", dividers: ["D", "E"])
     put(a, in: f); put(a2, in: f); put(b, in: f, 0); put(d, in: f, 1)
@@ -846,9 +960,30 @@ final class FolderLayoutTests: XCTestCase {
                    "its row right there, on the card")
     XCTAssertNotNil(rows[2].card)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "-E", "d", "a2", "-D", "b"], "the pages under it go under it")
+    XCTAssertEqual(shown, ["[F]", "a", "-E(d)", "a2", "-D(b)"], "a2 stays loose (2026-10-30)")
     effects.performUndo()
-    XCTAssertEqual(shown, ["[F]", "a", "a2", "-D", "b", "-E", "d"])
+    XCTAssertEqual(shown, ["[F]", "a", "a2", "-D(b)", "-E(d)"])
+  }
+
+  func testADividerMovedAboveAnotherTakesNoneOfItsPages() throws {
+    // 2026-10-30: moving a divider above another, every page underneath then
+    // belonged to that divider.
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d")
+    let f = folder("F", dividers: ["A", "B"])
+    put(a, in: f, 0); put(b, in: f, 0); put(c, in: f, 1); put(d, in: f)
+    FolderLayout.normalize(ws)
+    let (da, db) = (f.dividers[0], f.dividers[1])
+    let s = try XCTUnwrap(TabDragSession(draggingDivider: db))
+    s.updateOverDivider(da, fractionY: 0.2)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: FolderMembership(folderID: f.id)))
+    s.updateOverDivider(da, fractionY: 0.8)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: d, above: true, membership: FolderMembership(folderID: f.id)),
+                   "its lower half: right after it, never in it")
+    s.updateVertical(over: a, fractionY: 0.2)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: d, above: true, membership: FolderMembership(folderID: f.id)), "nor among its pages")
+    s.updateOverDivider(da, fractionY: 0.2)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(shown, ["[F]", "-B(c)", "-A(a b)", "d"])
   }
 
   func testADividerDraggedIntoAnotherFolderKeepsItsNameIconAndClosedState() throws {
@@ -864,14 +999,14 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingDivider: dv))
     s.updateVertical(over: y, fractionY: 0.8)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "[G]", "x", "y", "-D", "b"])
+    XCTAssertEqual(shown, ["[F]", "a", "[G]", "x", "y", "-D(b)"])
     XCTAssertTrue(dv.folder === g)
     XCTAssertEqual(f.dividers, [])
     XCTAssertEqual(dv.icon, "📚")
     XCTAssertTrue(dv.isCollapsed)
     XCTAssertEqual(side.membership, FolderMembership(folderID: g.id, dividerID: dv.id), "its page in the split screen goes with it")
     effects.performUndo()
-    XCTAssertEqual(shown, ["[F]", "a", "-D", "b", "[G]", "x", "y"])
+    XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "[G]", "x", "y"])
     XCTAssertEqual(side.membership, FolderMembership(folderID: f.id, dividerID: dv.id))
     XCTAssertTrue(dv.folder === f)
     XCTAssertEqual(g.dividers, [])
@@ -901,7 +1036,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Now a folder")
     effects.performUndo()
     XCTAssertEqual(ws.folders, [f])
-    XCTAssertEqual(shown, ["p", "[F]", "a", "-Reading", "b", "b1", "q"])
+    XCTAssertEqual(shown, ["p", "[F]", "a", "-Reading(b b1)", "q"])
   }
 
   func testAnUnnamedDividerDroppedOnTheNewPageRowIsANewFolderAtMainsEnd() throws {
@@ -928,10 +1063,10 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(rows.first?.debugID, "divider.\(dv.id.uuidString)")
     XCTAssertNil(rows.first?.card)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[D]", "a", "b", "[F]"])
+    XCTAssertEqual(shown, ["[F]", "[D]", "a", "b"], "its emptied folder stays above it")
   }
 
-  func testADividerDroppedOnAClosedFolderGoesAfterItsLastDivider() throws {
+  func testADividerDroppedOnAClosedFolderGoesAtItsEnd() throws {
     let a = tab("a"); let b = tab("b"); let x = tab("x"); let y = tab("y")
     let f = folder("F", dividers: ["D"])
     let g = folder("G", dividers: ["GD"])
@@ -941,7 +1076,7 @@ final class FolderLayoutTests: XCTestCase {
     let dv = f.dividers[0]
     let s = try XCTUnwrap(TabDragSession(draggingDivider: dv))
     s.updateOverFolder(g, fractionY: 0.5)
-    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: g.id, dividerID: g.dividers[0].id))
+    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: g.id))
     TabDropResolver.dropOnList(s, actions: actions)
     XCTAssertEqual(g.dividers.map(\.name), ["GD", "D"])
     XCTAssertTrue(FolderLayout.divider(of: b) === dv)
@@ -959,7 +1094,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(s.updateOverFolder(e, fractionY: 0.5))
     XCTAssertEqual(s.hoveredTarget, .folder(e.id))
     TabDropResolver.dropIntoFolder(e, session: s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "[E]", "-D", "b"])
+    XCTAssertEqual(shown, ["[F]", "a", "[E]", "-D(b)"])
   }
 
   func testADraggedFolderOrDividerShowsAfterAPagesSubpagesNotBetweenThem() throws {
@@ -979,7 +1114,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingDivider: f.dividers[0]))
     s.updateVertical(over: x1, fractionY: 0.3)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[G]", "x", "x1", "-D", "c", "y", "[F]", "b"])
+    XCTAssertEqual(shown, ["[G]", "x", "x1", "-D(c)", "y", "[F]", "b"])
   }
 
   func testAnEmptyDividerCantBeDragged() {
@@ -1034,9 +1169,9 @@ final class FolderLayoutTests: XCTestCase {
     actions.moveTab(notes, relativeTo: mail, isAbove: false)
     actions.moveTab(r, relativeTo: notes, isAbove: false)
     FolderLayout.normalize(ws)
-    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "-D", "r"])
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "-D(r)"])
     actions.toggleTabInSideView(docs)
-    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "docs", "-D", "r"], "at the end of its section, the folder stays")
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "-D(r)", "docs"], "at the folder's end, the folder stays")
   }
 
   func testALockedPageBackFromTheSplitScreenStaysInItsFolderWithTheLockedOrderOn() {
@@ -1087,7 +1222,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(s.updateOverFolder(e, fractionY: 0.5))
     XCTAssertEqual(s.hoveredTarget, .folder(e.id), "no pages: its drop area")
     TabDropResolver.dropIntoFolder(e, session: s, actions: actions)
-    XCTAssertEqual(shown, ["[E]", "-F", "p1", "p2", "q"], "where it showed")
+    XCTAssertEqual(shown, ["[E]", "-F(p1 p2)", "q"], "where it showed")
   }
 
   func testAnEmptyFolderAtTheTopTakesThePageUnderItInPlace() {
@@ -1108,7 +1243,7 @@ final class FolderLayoutTests: XCTestCase {
     e.anchor = FolderAnchor(before: a.id)
     FolderLayout.normalize(ws)
     XCTAssertEqual(shown, ["[E]", "[F]", "a", "p", "[G]", "x"])
-    actions.mergeFolder(f, into: g, after: nil)
+    actions.mergeFolder(f, into: g)
     effects.performUndo()
     XCTAssertEqual(shown, ["[E]", "[F]", "a", "p", "[G]", "x"])
   }

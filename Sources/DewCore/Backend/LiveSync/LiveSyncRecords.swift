@@ -235,6 +235,8 @@ public enum LiveSyncRecords {
       "name": .string(d.name),
       "icon": LiveValue(d.icon),
       "collapsed": .bool(d.isCollapsed),
+      "before": LiveValue(d.anchor.before),
+      "after": LiveValue(d.anchor.after),
     ]
   }
 

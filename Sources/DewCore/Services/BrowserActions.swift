@@ -600,12 +600,16 @@ public final class BrowserActions {
     FolderLayout.normalize(workspace)
     guard let move = FolderLayout.move(tab, up: up) else { return false }
     switch move {
-    case .join(let membership):
+    case .join(let membership, let leaving):
       tab.setMembership(membership)
+      // Out of the divider it was alone in: the divider stays on the side it came from.
+      if let leaving, FolderLayout.pages(under: leaving).isEmpty {
+        leaving.setAnchor(up ? FolderAnchor(after: tab.id) : FolderAnchor(before: tab.id))
+      }
     case .jump(let folder, let up):
       let own: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
       let gap = up ? FolderLayout.gap(above: folder, excluding: own)
-        : FolderLayout.gap(in: folder, divider: folder.dividers.last, atEnd: true, excluding: own)
+        : FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: own)
       if let below = gap?.below {
         moveTab(tab, relativeTo: below, isAbove: true)
       } else if let last = gap?.last {
