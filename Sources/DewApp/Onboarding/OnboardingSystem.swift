@@ -463,6 +463,8 @@ final class OnboardingSystem {
     // One ask at a time (Return fires the button too): two would mean two of macOS's prompts.
     guard !askingForDefault else { return false }
     askingForDefault = true
+    // Asking again after a decline: the page says macOS is about to ask, not that it was declined.
+    defaultDeclined = false
     defer { askingForDefault = false }
     _ = await DefaultBrowser.makeDewDefault()
     refreshDefaultBrowser()
