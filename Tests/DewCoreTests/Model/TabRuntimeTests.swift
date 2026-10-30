@@ -934,6 +934,65 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: form), "Blur must not lose form protection")
   }
 
+  func testAPageOpenedInTheBackgroundCountsAsJustUsedAndSurvivesTheNextPass() async throws {
+    let source = openTab("https://a.com")
+    runtime.setVisibleTabs([source])
+    mock(source).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    await nextTurn()
+    let child = try XCTUnwrap(ws.tabs.first { $0 !== source })
+    XCTAssertNotNil(runtime.browser(for: child))
+    let candidate = try XCTUnwrap(runtime.suspensionCandidates.first { $0.id == child.id })
+    let opened = try XCTUnwrap(candidate.lastAccessed, "a ⌘-clicked page counts as used when it opens")
+    XCTAssertLessThan(Date().timeIntervalSince(opened), 5)
+    runtime.setVisibleTabs([source])
+    runtime.runSuspensionPass()
+    XCTAssertNotNil(runtime.browser(for: child), "not unloaded a minute after it opened")
+    // Left unused for more than 12 h, it's unloaded like any idle page.
+    runtime.runSuspensionPass(now: opened.addingTimeInterval(SuspensionPolicy.maxIdle + 60))
+    XCTAssertNil(runtime.browser(for: child))
+    XCTAssertNotNil(runtime.browser(for: source), "the page on screen stays")
+  }
+
+  func testAPageOpenedInTheBackgroundIsntARecentPageUntilShown() async throws {
+    let source = openTab("https://a.com")
+    runtime.setVisibleTabs([source])
+    mock(source).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    await nextTurn()
+    let child = try XCTUnwrap(ws.tabs.first { $0 !== source })
+    runtime.runSuspensionPass()
+    XCTAssertNotNil(runtime.browser(for: child))
+    XCTAssertNil(child.lastAccessed, "its last-used time stays unset, as before")
+    // Lazy Search's Recent Pages (a blank search) lists pages by that time, as the app summarises them.
+    let context = PreviewCommandContext.sample()
+    let workspace = try XCTUnwrap(context.currentWorkspaceID)
+    context.tabs.append(TabSummary(id: child.id, workspaceID: workspace, title: "Opened in the background", url: child.url,
+                                   lastAccessed: child.lastAccessed))
+    context.tabs.append(TabSummary(workspaceID: workspace, title: "Shown a moment ago", url: URL(string: "https://shown.test")!,
+                                   lastAccessed: Date()))
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let request = LazySearchRequest()
+    env.modals.present(.lazySearch(request))
+    let model = LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
+    let recent = try XCTUnwrap(model.sections.first { $0.title == "Recent Pages" }).options.map(\.title)
+    XCTAssertEqual(recent.first, "Shown a moment ago")
+    XCTAssertFalse(recent.contains("Opened in the background"), "\(recent)")
+    // Shown, it's a recent page like any other.
+    runtime.activate(child)
+    XCTAssertNotNil(child.lastAccessed)
+  }
+
+  func testLoadingALongUnusedPageInTheBackgroundDoesntMakeItRecent() {
+    let shown = openTab("https://shown.test/")
+    let old = actions.createTab(in: ws, url: URL(string: "https://old.test/")!, switchToTab: false)!
+    let long = Date(timeIntervalSince1970: 1)
+    old.lastAccessed = long
+    runtime.ensureBrowser(for: old, startsHidden: true)
+    XCTAssertEqual(old.lastAccessed, long)
+    runtime.setVisibleTabs([shown])
+    runtime.runSuspensionPass()
+    XCTAssertNil(runtime.browser(for: old), "idle for more than 12 h")
+  }
+
   // MARK: Pages of closed windows
 
   /// A workspace a closed window showed, with loaded pages (all hidden: no window shows it).
