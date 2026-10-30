@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Same-site sign-in frame</title>
+<style>
+  body { font: 15px system-ui; margin: 24px; background: #fff; }
+  iframe { width: 380px; height: 240px; border: 1px solid #bbb; border-radius: 6px; }
+</style></head>
+<body>
+<h1>Same-site sign-in frame</h1>
+<iframe id="blank" title="Stays blank"></iframe>
+<iframe id="login" title="Sign in"></iframe>
+<script>
+  // Both frames start on their initial about:blank document. Touching it makes its script context, as a page that
+  // writes into or measures its frames does; Blink may keep that window, context included, for the login frame's first
+  // page, which is of the same origin (`__keptFromBlank` stays on its window if it does).
+  const blank = document.getElementById('blank'), login = document.getElementById('login');
+  blank.contentWindow.document.body.textContent = 'about:blank';
+  window.__loginBlankDocument = login.contentWindow.document;
+  login.contentWindow.document.body.textContent = 'Loading the sign-in form…';
+  login.contentWindow.__keptFromBlank = true;
+  login.src = 'frame-login.html' + location.search;
+  addEventListener('pageshow', e => { window.__shows = (window.__shows || 0) + 1; window.__persisted = e.persisted; });
+</script>
+</body></html>
