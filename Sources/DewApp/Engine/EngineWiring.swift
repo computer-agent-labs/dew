@@ -33,6 +33,14 @@ enum EngineWiring {
       // Safe Browsing calls the `prompts` suite's flagged download dangerous, as if Google's server had (no network).
       switches["safebrowsing-manual-download-blacklist"] = .some(FixtureServer.flaggedDownloadSHA256)
     }
+    // Chromium's own DNS client sends its queries straight to the network's DNS server. When that server is on the local
+    // network (a home router, often by its IPv6 address), macOS counts every query as local-network access and shows
+    // "Allow Dew to find devices on the local network?" at launch, taking the keyboard from whatever app is in
+    // front, once per build identity. Dev copies and test runs resolve through macOS instead, like other apps.
+    if options.isDevOrTestLaunch {
+      let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
+      switches["disable-features"] = .some((passed + ["AsyncDns"]).joined(separator: ","))
+    }
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
     let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: AppDelegate.defaultsSuiteName(forProfile: $0)) } ?? .standard
     let features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))

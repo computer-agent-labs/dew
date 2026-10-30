@@ -71,6 +71,12 @@ struct LaunchOptions: Sendable {
 
   static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == productionBundleIdentifier }
 
+  /// A dev copy or a test run, not someone's own app: another bundle id, an E2E run or the engine harness, a mock
+  /// backend (`--dew-api`), or a dev instance that keeps itself in the background (`--no-activate`).
+  var isDevOrTestLaunch: Bool {
+    !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil || AppActivation.suppressed
+  }
+
   /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id.
   static func defaultDataFolderName(bundleIdentifier: String?) -> String {
     guard let bundleIdentifier, bundleIdentifier != productionBundleIdentifier else { return "Dew" }
