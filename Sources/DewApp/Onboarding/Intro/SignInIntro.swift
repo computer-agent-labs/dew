@@ -55,9 +55,11 @@ struct SignInWelcomeReady: View {
 /// the card's display link runs on from the same start.
 ///
 /// Once per profile, signed out, never under automation; as the glass intro, not with animations off; Reduce Motion fades
-/// the card in instead (`--intro-reduce-motion` forces that, to check it). A click or a key skips to the end (the glass
-/// fades off as the glass intro's skip does), and so does leaving the app or the Space. The card takes clicks and keys
-/// again once it's at rest.
+/// the card in instead (`--intro-reduce-motion` forces that, to check it). It counts as played only once it has played to
+/// the end and the sign-in card is at rest: quit before then, it plays again at the next launch. Clicks and keys go
+/// nowhere while it plays, and it stays above everything: another app's pop-up (a macOS permission ask, say) waits under
+/// it while Dew keeps the focus, and gets the focus, in front of the card, once it's done. Leaving the Space ends it (not
+/// counted as played). The card takes clicks and keys again once it's at rest.
 @MainActor
 final class SignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
@@ -69,6 +71,7 @@ final class SignInIntro: NSObject {
 
   private let app: AppState
   private let window: NSWindow
+  private let store: FirstLaunchIntroStore
   private let model = SignInIntroModel()
   private var clock = FirstLaunchIntroClock()
   /// Held until it's gone (its fade can outlast the card's intro).
@@ -80,6 +83,9 @@ final class SignInIntro: NSObject {
   private var lastRippleTime = -Double.infinity
   private var link: CADisplayLink?
   private var observers: [NSObjectProtocol] = []
+  /// The app that took the focus while it played (a pop-up's): it gets it back once the intro is done.
+  private var interrupter: NSRunningApplication?
+  private var focusTakeBacks = 0
   private var frames = 0
   private var intervals: [Double] = []
   private var lastFrameAt: CFTimeInterval = 0
@@ -111,34 +117,35 @@ final class SignInIntro: NSObject {
     case .none:
       return nil
     case .fade:
-      store.markPlayed()
-      fadeIn(window)
+      fadeIn(window) { store.markPlayed() }
       return nil
     case .ripple:
-      store.markPlayed()
-      let intro = SignInIntro(app: app, window: window, capture: capture)
+      let intro = SignInIntro(app: app, window: window, store: store, capture: capture)
       guard intro.begin() else {
-        fadeIn(window)
+        fadeIn(window) { store.markPlayed() }
         return nil
       }
       return intro
     }
   }
 
-  /// Reduce Motion: the card fades in once shown.
-  private static func fadeIn(_ window: NSWindow) {
+  /// Reduce Motion: the card fades in once shown; `done` once it's in.
+  private static func fadeIn(_ window: NSWindow, done: @escaping @MainActor () -> Void) {
     window.alphaValue = 0
     DispatchQueue.main.async {
       NSAnimationContext.runAnimationGroup { context in
         context.duration = FirstLaunchIntro.fadeDuration
         window.animator().alphaValue = 1
+      } completionHandler: {
+        MainActor.assumeIsolated { done() }
       }
     }
   }
 
-  private init(app: AppState, window: NSWindow, capture: SignInIntroCapture?) {
+  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore, capture: SignInIntroCapture?) {
     self.app = app
     self.window = window
+    self.store = store
     self.capture = capture
     super.init()
   }
@@ -159,9 +166,10 @@ final class SignInIntro: NSObject {
     shadow = makeShadowWindow()
     window.level = Self.cardLevel
     (NSApp as? DewApplication)?.interceptsEvent = { [weak self] event in self?.intercept(event) ?? false }
-    let center = NotificationCenter.default
-    observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.skip() }
+    observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                                       object: nil, queue: .main) { [weak self] note in
+      let other = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      MainActor.assumeIsolated { self?.keepFocus(from: other) }
     })
     observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
                                                                        queue: .main) { [weak self] _ in
@@ -215,7 +223,8 @@ final class SignInIntro: NSObject {
 
   /// `frame` on the card.
   fileprivate func show(_ frame: IntroFrame) {
-    guard !frame.isFinished, app.requiresSignIn else { return finish() }
+    guard !frame.isFinished else { return finish(playedThrough: true) }
+    guard app.requiresSignIn else { return finish() }
     // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
     if frame.signTime >= 0 || frame.glass > 0 || capture != nil {
       model.reveal = SignInCardReveal(frame: frame)
@@ -243,7 +252,8 @@ final class SignInIntro: NSObject {
   }
 
   /// At rest: the card as it is, at its usual level, taking clicks and keys; the glass, if still there, fades off.
-  fileprivate func finish() {
+  /// `playedThrough`: the intro reached its end (not skipped, not cut short by a sign-in).
+  fileprivate func finish(playedThrough: Bool = false) {
     guard !isFinished else { return }
     isFinished = true
     link?.invalidate()
@@ -255,15 +265,41 @@ final class SignInIntro: NSObject {
     shadow = nil
     window.level = .normal
     (NSApp as? DewApplication)?.interceptsEvent = nil
-    for observer in observers {
-      NotificationCenter.default.removeObserver(observer)
-      NSWorkspace.shared.notificationCenter.removeObserver(observer)
-    }
+    for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     observers = []
+    // Played to the end, the sign-in card now at rest: only then is it the profile's one intro.
+    if playedThrough {
+      store.markPlayed()
+      handFocusBack()
+    }
     DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
     glass?.skip()
     finished()
+  }
+
+  /// Another app took the focus while it plays (a pop-up, such as a macOS permission ask, now under the intro): its keys
+  /// would answer the pop-up unseen, so Dew takes the focus back (keys go nowhere again) until the intro is done. A turn
+  /// later and only on the card's Space, so a Space change that came with it ends the intro instead of being pulled back;
+  /// not more than a few times, so an app that grabs it back each time doesn't fight it.
+  private func keepFocus(from other: NSRunningApplication?) {
+    guard !isFinished, capture == nil, !AppActivation.suppressed, let other, other != .current else { return }
+    interrupter = other
+    let name = other.bundleIdentifier ?? "another app"
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !isFinished, window.isOnActiveSpace, focusTakeBacks < 3 else { return }
+      focusTakeBacks += 1
+      Self.log.notice("\(name, privacy: .public) took the focus during the intro: taking it back")
+      AppActivation.activate(ignoringOtherApps: true)
+    }
+  }
+
+  /// Done: the app that took the focus while it played gets it back, so its pop-up comes in front of the card.
+  private func handFocusBack() {
+    guard let interrupter, !interrupter.isTerminated else { return }
+    Self.log.notice("intro done: the focus goes back to \(interrupter.bundleIdentifier ?? "another app", privacy: .public)")
+    NSApp.yieldActivation(to: interrupter)
+    interrupter.activate(from: .current, options: [])
   }
 
   /// Once the card is at rest and the glass gone.
