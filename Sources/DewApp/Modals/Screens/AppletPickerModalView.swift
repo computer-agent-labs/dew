@@ -215,14 +215,15 @@ enum AppletPickerSites {
   }
 }
 
-/// A site's favicon at picker size (Google's favicon service, as the sidebar falls back to).
+/// A saved site favicon, with the same Google fallback as the sidebar.
 private struct AppletSiteFavicon: View {
   let url: URL
+  var faviconURL: URL? = nil
   let size: CGFloat
   @Environment(\.faviconLoader) private var loader
 
   var body: some View {
-    if let source = FaviconLoader.faviconURL(forSite: url, size: 128), let image = loader.entry(for: source, persist: true).image {
+    if let image = loader.rowImage(engineImage: nil, faviconURL: faviconURL, pageURL: url, isPrivate: false) {
       Image(nsImage: image)
         .resizable()
         .interpolation(.high)
@@ -251,7 +252,7 @@ private struct AppletChoiceTile: View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     let lit = highlighted && !choice.isPinned
     VStack(spacing: 9) {
-      AppletSiteFavicon(url: choice.url, size: 28)
+      AppletSiteFavicon(url: choice.url, faviconURL: choice.faviconURL, size: 28)
       Text(choice.name)
         .font(.system(size: 12))
         .foregroundColor(.primary.opacity(lit ? 1 : 0.72))
@@ -298,7 +299,7 @@ private struct AppletAddressRow: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      AppletSiteFavicon(url: choice.url, size: 24)
+      AppletSiteFavicon(url: choice.url, faviconURL: choice.faviconURL, size: 24)
       (Text("Pin ") + Text(choice.name).fontWeight(.semibold))
         .font(.system(size: 14))
         .lineLimit(1)

@@ -8,9 +8,10 @@ public struct AppletChoice: Identifiable, Hashable, Sendable {
   public var url: URL
   public var kind: Kind
   public var isPinned: Bool
+  public var faviconURL: URL?
 
-  public init(id: String, name: String, url: URL, kind: Kind, isPinned: Bool) {
-    self.id = id; self.name = name; self.url = url; self.kind = kind; self.isPinned = isPinned
+  public init(id: String, name: String, url: URL, kind: Kind, isPinned: Bool, faviconURL: URL? = nil) {
+    self.id = id; self.name = name; self.url = url; self.kind = kind; self.isPinned = isPinned; self.faviconURL = faviconURL
   }
 }
 
@@ -40,6 +41,12 @@ public enum AppletPicker {
 
   /// The picker's sections for `query`, from the user's sites already ranked (`mostVisited(limit: searchedSitesLimit)`).
   public static func sections(query: String, visited: [AppletChoice], pinnedURLs: [URL]) -> [AppletPickerSection] {
+    // Ranking is cached by the view, but pinning can change while the picker is alive.
+    let visited = visited.map { original in
+      var choice = original
+      choice.isPinned = pinnedURLs.contains { page($0, isFor: choice) }
+      return choice
+    }
     let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else {
       var sections: [AppletPickerSection] = []
@@ -85,8 +92,10 @@ public enum AppletPicker {
     // The best entry and the root entry of each host, in one pass (history is ~20k items on a real profile).
     var firstByHost: [String: HistoryEntry] = [:]
     var rootByHost: [String: HistoryEntry] = [:]
+    var faviconByHost: [String: URL] = [:]
     for entry in web {
       guard let host = AppletCatalog.normalizedHost(entry.url.host()) else { continue }
+      if faviconByHost[host] == nil, let favicon = entry.faviconURL { faviconByHost[host] = favicon }
       if firstByHost[host] == nil { firstByHost[host] = entry }
       if rootByHost[host] == nil, entry.url.path.isEmpty || entry.url.path == "/" { rootByHost[host] = entry }
     }
@@ -105,7 +114,8 @@ public enum AppletPicker {
         guard let url = URL(string: "\(scheme)://\(host)/") else { continue }
         let title = root.map { $0.overriddenTitle ?? $0.lastVisitTitle }.flatMap { $0.isEmpty ? nil : $0 } ?? normalized
         result.append(AppletChoice(id: "site:\(normalized)", name: title, url: url, kind: .site,
-                                   isPinned: pinnedURLs.contains { AppletCatalog.normalizedHost($0.host()) == normalized }))
+                                   isPinned: pinnedURLs.contains { AppletCatalog.normalizedHost($0.host()) == normalized },
+                                   faviconURL: faviconByHost[normalized]))
       }
     }
     return result
@@ -187,6 +197,9 @@ extension AppletCatalog {
   }
 
   static func app(forHost host: String) -> App? {
-    appByHost[host]
+    if let app = appByHost[host] { return app }
+    // Slack workspaces use <team>.slack.com as well as app.slack.com.
+    if host.hasSuffix(".slack.com") { return appByHost["slack.com"] }
+    return nil
   }
 }
