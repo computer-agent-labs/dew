@@ -355,6 +355,10 @@ final class ImportSystem {
     if allowed { browserDataAllowed.insert(browser.rawValue) } else { browserDataAllowed.remove(browser.rawValue) }
   }
 
+  /// Tests: forget that macOS let `browser`'s data be read, so a test of the wait starts (and leaves the profile) with a
+  /// turned-down read. Remembered, the next test went straight on and never waited.
+  func forgetBrowserDataAllowed(_ browser: ImportBrowser) { rememberBrowserDataAllowed(browser, false) }
+
   /// Full Disk Access: whether `~/Library/Safari` can be listed (never prompts).
   func hasFullDiskAccess() -> Bool { ImportFileAccess.canList(locator.fullDiskAccessProbe) }
 

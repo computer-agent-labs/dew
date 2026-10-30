@@ -528,6 +528,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalOpener = importer.openSystemSettings
         var opened: [URL] = []
         importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.forgetBrowserDataAllowed(.chrome)
         importer.treatsFixtureHomeAsProtected = true
         importer.openSystemSettings = { opened.append($0) }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
@@ -537,6 +538,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
           importer.treatsFixtureHomeAsProtected = false
+          importer.forgetBrowserDataAllowed(.chrome)
           try? FileManager.default.removeItem(at: home)
         }
         let flow = try await ctx.step("the heads-up names the switch before anything is read") { () -> ImportFlow in
@@ -586,6 +588,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
         importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.forgetBrowserDataAllowed(.chrome)
         importer.treatsFixtureHomeAsProtected = true
         importer.openSystemSettings = { _ in }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
@@ -595,6 +598,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
           importer.treatsFixtureHomeAsProtected = false
+          importer.forgetBrowserDataAllowed(.chrome)
           try? FileManager.default.removeItem(at: home)
         }
         try await ctx.step("waiting, Esc: closed, and a toast says it stopped") {

@@ -380,11 +380,13 @@ extension DewAccountSuites {
         restore.restore()
         importer.openSystemSettings = opener
         importer.treatsFixtureHomeAsProtected = false
+        importer.forgetBrowserDataAllowed(.chrome)
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       let appletsBefore = app.library.applets(for: app.currentWorkspace).count
+      importer.forgetBrowserDataAllowed(.chrome)
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { opened.append($0) }
       let chrome = importer.locator.dataDirectory(for: .chrome)
@@ -436,11 +438,13 @@ extension DewAccountSuites {
         restore.restore()
         importer.openSystemSettings = opener
         importer.treatsFixtureHomeAsProtected = false
+        importer.forgetBrowserDataAllowed(.chrome)
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
+      importer.forgetBrowserDataAllowed(.chrome)
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { _ in }
       let chrome = importer.locator.dataDirectory(for: .chrome)
