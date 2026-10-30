@@ -193,6 +193,11 @@ NS_SWIFT_UI_ACTOR
 
 // MARK: Diagnostics
 - (NSDictionary<NSString*, id>*)debugInfo;
+/// Message pump statistics (cumulative): turn durations, what woke each turn, the wait after a turn that used its whole
+/// slice, main-thread time between Core Animation commit points. Read by the perf suites; the first read installs the
+/// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),
+/// so it expects a single reader.
+- (NSDictionary<NSString*, id>*)pumpStats;
 - (NSArray<DewBrowser*>*)allBrowsers;
 @end
 

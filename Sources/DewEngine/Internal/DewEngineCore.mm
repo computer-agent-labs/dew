@@ -2014,4 +2014,8 @@ static NSInteger DewFileDescriptorLimit() {
   };
 }
 
+- (NSDictionary<NSString*, id>*)pumpStats {
+  return dew::PumpStats();
+}
+
 @end

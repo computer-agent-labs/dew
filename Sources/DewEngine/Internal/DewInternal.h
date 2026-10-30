@@ -69,6 +69,7 @@ void PumpScheduleWork(int64_t delay_ms);  // any thread
 void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutdown)
 uint64_t PumpWorkCount();
 uint64_t PumpScheduleCount();
+NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
 
 class Client;
 class BrowserViewDelegate;
