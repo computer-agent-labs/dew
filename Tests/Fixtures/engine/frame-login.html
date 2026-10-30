@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in — framed login fixture</title>
+<script>
+  // What the document-start user scripts left on this document by the time the page's own first script runs.
+  document.__firstScriptSaw = document.__dewStart || 0;
+</script>
+<style>
+  body { font: 15px system-ui; margin: 16px; background: #fff; }
+  form { display: flex; flex-direction: column; gap: 8px; width: 300px; }
+  input { font: 15px system-ui; padding: 6px; border: 1px solid #bbb; border-radius: 6px; }
+</style></head>
+<body>
+<form id="login" action="#" onsubmit="event.preventDefault()">
+  <input id="u" name="username" type="email" autocomplete="username" placeholder="Email">
+  <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">
+  <button id="go" type="submit">Sign in</button>
+</form>
+</body></html>

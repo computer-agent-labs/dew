@@ -997,6 +997,124 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(loginsHeard, logins, "every login page told Dew of its field")
       }
 
+      // Sign-in boxes inside a page from the same site: a frame (and a popup) that starts on about:blank, which the page
+      // touches, then loads a login form of the same origin. Blink can keep that about:blank window, script context
+      // included, for the first page (no new context then); in this engine both get a new window (frames
+      // made by the parser or by script, touched or not, sent by src, location.href or location.replace, and popups; also
+      // with RenderDocument off), so the scripts come with the new context. This guards the outcome either way: probes
+      // count the user scripts' runs on each Document object (an expando on `document`).
+      s.test("user scripts: a same-site sign-in frame or popup that started on about:blank gets them once; the password hook fills the frame",
+             requires: web) { ctx in
+        let f = ctx.fixtures!
+        let start = UserScript(name: "e2e-document-start", source: """
+          (function () { var d = document; d.__dewStart = (d.__dewStart || 0) + 1; d.__dewStartURL = d.URL; })();
+          """, injectionTime: .documentStart, allFrames: true)
+        let end = UserScript(name: "e2e-document-end", source: "document.__dewEnd = (document.__dewEnd || 0) + 1;",
+                             injectionTime: .documentEnd, allFrames: true)
+        ctx.engine.setUserScripts(PageScripts.all + [PasswordsPageScript.userScript, start, end])
+        ctx.onCleanup {
+          let app = (NSApp.delegate as? AppDelegate)?.appState
+          if let passwords = app?.passwords { passwords.onUserScriptsChanged() } else { ctx.engine.setUserScripts(PageScripts.all) }
+        }
+        let br = try await ctx.openBrowser(nil)
+        let url = f.url("/cacheable/engine/same-site-frame.html")
+        br.handle.load(url)
+        try await ctx.waitForLoad(br, url: url)
+        let frame = "document.getElementById('login')"
+        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
+          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'; })()", timeout: 10)
+        // Runs of the probes per document: the login frame's, its first about:blank one, the frame that stays blank, the page.
+        let counts = """
+          (() => { const d = \(frame).contentDocument, b = window.__loginBlankDocument,
+              s = document.getElementById('blank').contentDocument;
+            return [d.__dewStart || 0, d.__dewEnd || 0, b.__dewStart || 0, b.__dewEnd || 0, s.__dewStart || 0, s.__dewEnd || 0,
+              document.__dewStart || 0, document.__dewEnd || 0].join(' '); })()
+          """
+        let once = "1 1 0 0 0 0 1 1"
+
+        try await ctx.step("once in the frame's sign-in document, before its own scripts; never on about:blank") {
+          let state = try await ctx.js(br.handle, """
+            (() => { const w = \(frame).contentWindow, d = w.document;
+              return { url: d.__dewStartURL || '', first: d.__firstScriptSaw, hook: typeof w.__dewPasswords,
+                kept: w.__keptFromBlank === true }; })()
+            """)
+          ctx.log("frame: \(state.brief()) (kept: the about:blank window was kept for the login page)")
+          ctx.expectEqual(try await ctx.js(br.handle, counts).string ?? "?", once,
+                          "start/end runs: frame, its about:blank document, the blank frame, the page")
+          ctx.expect(state.at("url").string?.hasSuffix("/frame-login.html") == true, "the scripts saw the frame's login document",
+                     state.brief())
+          ctx.expectEqual(state.at("first").int ?? -1, 1, "document-start scripts ran before the frame's first script")
+          ctx.expectEqual(state.at("hook").string ?? "?", "object", "the password hook is in the frame")
+        }
+
+        try await ctx.step("the password hook tells Dew of the frame's field, and a fill reaches it") {
+          let fields = { br.probe.scriptMessages.first { $0.name == PasswordsPageScript.messageName && !$0.isMainFrame
+            && $0.body.contains("\"fields\"") } }
+          let heard = await ctx.poll(timeout: 5) { fields() != nil }
+          try ctx.require(heard, "the frame's login field was reported",
+                          "\(br.probe.scriptMessages.filter { $0.name == PasswordsPageScript.messageName }.map(\.body))")
+          let body = try ctx.unwrap(fields()?.body, "fields message")
+          let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
+          let token = try ctx.unwrap(object?["token"] as? String, "token")
+          let origin = try ctx.unwrap(url.host.map { "\(url.scheme ?? "http")://\($0)\(url.port.map { ":\($0)" } ?? "")" }, "origin")
+          // What the app evaluates in the main frame for a chosen login: the top frame relays it to the frame's origin.
+          _ = try await br.handle.evaluateJavaScript(PasswordsPageScript.dispatchScript(
+            .fill(origin: origin, pageOrigin: origin, token: token, username: "e2e-user", password: "e2e-pass")))
+          let filled = try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
+            + " return d.getElementById('u').value === 'e2e-user' && d.getElementById('p').value === 'e2e-pass'; })()", timeout: 5)
+          ctx.expect(filled.truthy, "the frame's username and password were filled")
+        }
+
+        try await ctx.step("a same-site popup opened on about:blank, then sent to a login page: once there, never on about:blank") {
+          let popup = try await ctx.js(br.handle, """
+            (async () => {
+              const w = window.open('', '_blank'); if (!w) return { error: 'no window' };
+              const blank = w.document; blank.body.textContent = 'Loading the sign-in form…'; w.__keptFromBlank = true;
+              w.location.href = new URL('frame-login.html?popup=1', location.href).href;
+              for (let i = 0; i < 100; i++) {
+                await new Promise(r => setTimeout(r, 100));
+                const d = w.document;
+                if (d && d.URL.includes('popup=1') && d.readyState === 'complete') {
+                  const r = { runs: [d.__dewStart || 0, d.__dewEnd || 0, blank.__dewStart || 0, blank.__dewEnd || 0].join(' '),
+                    first: d.__firstScriptSaw, hook: typeof w.__dewPasswords, kept: w.__keptFromBlank === true };
+                  w.close();
+                  return r;
+                }
+              }
+              return { error: 'not loaded: ' + (w.document && w.document.URL) };
+            })()
+            """, userGesture: true, timeout: 15)
+          ctx.log("popup: \(popup.brief())")
+          ctx.expectEqual(popup.at("runs").string ?? popup.brief(), "1 1 0 0", "start/end runs: the popup's login document, its about:blank one")
+          ctx.expectEqual(popup.at("first").int ?? -1, 1, "document-start scripts ran before the popup's first script")
+          ctx.expectEqual(popup.at("hook").string ?? "?", "object", "the password hook is in the popup")
+        }
+
+        try await ctx.step("not again after same-document navigations") {
+          _ = try await ctx.js(br.handle, """
+            (() => { const w = \(frame).contentWindow; w.history.pushState({}, '', '?pushed'); w.location.hash = 'moved';
+              history.pushState({}, '', location.pathname + '?pushed'); location.hash = 'moved'; return true; })()
+            """)
+          await ctx.sleep(0.5)
+          ctx.expectEqual(try await ctx.js(br.handle, counts).string ?? "?", once, "runs after pushState and fragment changes")
+        }
+
+        try await ctx.step("not again when the page comes back from the back-forward cache") {
+          let away = f.url("/bfcache", ["color": "305080"])
+          br.handle.load(away)
+          try await ctx.waitForLoad(br, url: away)
+          await ctx.sleep(0.3)
+          br.handle.goBack()
+          try await ctx.waitUntil("back on the page", timeout: 10) { br.handle.state.url?.path == url.path && !br.handle.state.isLoading }
+          let restored = await ctx.poll(timeout: 5) {
+            (try? await ctx.js(br.handle, "window.__shows >= 2 && window.__persisted === true"))?.bool == true
+          }
+          try ctx.require(restored, "restored from the back-forward cache", "the page was loaded again instead")
+          await ctx.sleep(0.5)
+          ctx.expectEqual(try await ctx.js(br.handle, counts).string ?? "?", once, "runs after the restore")
+        }
+      }
+
       s.test("extensions: probe installed, content script + messaging; extension tab maps to our browser", requires: web) { ctx in
         let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
