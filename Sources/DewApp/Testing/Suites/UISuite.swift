@@ -403,6 +403,11 @@ final class UISuites: E2ESuiteProvider {
         }
         let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID()!), "extension window browser")
         try await ctx.waitUntil("extension window hosted in the main window", timeout: 5) { ext.view.window === w }
+        try await ctx.waitUntil("the sign-in popup's card shows behind it, its top edge above", timeout: 5) {
+          guard signInPopup.view.window === w else { return false }
+          let back = signInPopup.view.convert(signInPopup.view.bounds, to: nil), front = ext.view.convert(ext.view.bounds, to: nil)
+          return back.maxY - front.maxY >= PopupModalContainer.behindOffset - 4
+        }
         ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
                    ext.state.url?.absoluteString ?? "nil")
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")

@@ -357,43 +357,95 @@ struct PresentedModalView: View {
   let modal: ModalPresenter.Modal
   let presenter: ModalPresenter
   let popupSize: CGSize
+  @Environment(AppState.self) private var app
 
   var body: some View {
-    if case .popup(let handle, let sourceID) = modal {
-      PopupModalContainer(handle: handle, sourceTabID: sourceID, presenter: presenter, size: popupSize)
+    if case .popup = modal {
+      // By the popup's browser: the one waiting behind keeps its card (and page) when it comes back on top.
+      ZStack {
+        ForEach(popupCards) { card in
+          PopupModalContainer(handle: card.handle, sourceTabID: card.sourceTabID, presenter: presenter, size: popupSize,
+                              isBehind: card.isBehind)
+        }
+      }
     } else {
       PromptModalView(modal: modal, presenter: presenter)
     }
   }
+
+  private struct PopupCard: Identifiable {
+    let id: BrowserID
+    let handle: any BrowserHandle
+    let sourceTabID: UUID
+    let isBehind: Bool
+  }
+
+  /// The popup on top and, under it, the same page's popup it covers (a sign-in popup under the window an extension
+  /// opened during it, `TabRuntime.unparented`).
+  private var popupCards: [PopupCard] {
+    guard case .popup(let top, let sourceID) = modal else { return [] }
+    let front = PopupCard(id: top.id, handle: top, sourceTabID: sourceID, isBehind: false)
+    let waiting = presenter.stack.dropLast().reversed().lazy.compactMap { modal -> (any BrowserHandle)? in
+      guard case .popup(let handle, let source) = modal, source == sourceID, !app.runtime.isPeek(handle) else { return nil }
+      return handle
+    }.first
+    guard let waiting else { return [front] }
+    return [PopupCard(id: waiting.id, handle: waiting, sourceTabID: sourceID, isBehind: true), front]
+  }
 }
 
 /// Popup modal: a 548×548 page card (smaller in a mini-window) with the floating action bar.
+/// `isBehind`: a popup waiting under another (`PresentedModalView.popupCards`): its card shows its top edge above the
+/// one in front, dimmed, without the action bar, and takes no clicks.
 struct PopupModalContainer: View {
   let handle: any BrowserHandle
   let sourceTabID: UUID
   let presenter: ModalPresenter
   let size: CGSize
+  var isBehind = false
   @Environment(AppState.self) private var app
+
+  /// How far the card behind shows above the one in front.
+  static let behindOffset: CGFloat = 24
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 8) {
-      PopupActionBar(
-        onDone: { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) },
-        onPopOut: {
-          let source = app.library.tab(withID: sourceTabID)
-          presenter.dismissPopup(browserID: handle.id)
-          if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) { app.effects.openMiniWindows(for: [tab]) }
-        },
-        onSendToSide: {
-          presenter.dismissPopup(browserID: handle.id)
-          app.runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
-        })
+      if isBehind {
+        Color.clear.frame(width: 1, height: PopupActionBar.height)
+      } else {
+        actionBar
+      }
       PopupBrowserView(handle: handle, presenter: presenter, size: size)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
+        .overlay {
+          if isBehind {
+            RoundedRectangle(cornerRadius: 8, style: .circular)
+              .fill(Color.black.opacity(0.22))
+              .contentShape(Rectangle())
+              .onTapGesture {}
+              .accessibilityIdentifier("popup.waiting")
+          }
+        }
         .panelOverlay(showOverlay: true)
         .withElevation(.high)
     }
+    .offset(y: isBehind ? -Self.behindOffset : 0)
+    .animationWrapper(.easeInOut(duration: 0.2), value: isBehind)
+  }
+
+  private var actionBar: some View {
+    PopupActionBar(
+      onDone: { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) },
+      onPopOut: {
+        let source = app.library.tab(withID: sourceTabID)
+        presenter.dismissPopup(browserID: handle.id)
+        if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) { app.effects.openMiniWindows(for: [tab]) }
+      },
+      onSendToSide: {
+        presenter.dismissPopup(browserID: handle.id)
+        app.runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
+      })
   }
 }
 

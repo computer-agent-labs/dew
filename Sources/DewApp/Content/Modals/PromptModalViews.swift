@@ -45,6 +45,8 @@ struct PopupActionBar: View {
   @Environment(Palette.self) private var palette
   @State private var appeared = false
 
+  static let height: CGFloat = 30
+
   var body: some View {
     ZStack {
       if LiquidGlass.isAvailable {
@@ -59,7 +61,7 @@ struct PopupActionBar: View {
         divider
         button(icon: "rectangle.righthalf.inset.fill.arrow.right", help: "Send to side", id: "popup.sendToSide", action: onSendToSide)
       }
-      .frame(height: 30)
+      .frame(height: Self.height)
       .layoutPriority(1)
     }
     .fixedSize()
