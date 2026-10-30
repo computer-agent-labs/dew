@@ -117,6 +117,8 @@ final class AppState {
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
   var isKeyWindow = true
+  /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
+  var signInIntro: SignInIntroModel?
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
   var showsStandInDesktop = false
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus

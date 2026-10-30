@@ -1,0 +1,392 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+/// The first-launch intro (way 3; `IntroTiming`): when it plays, its clock, and where every part of the sign-in card is
+/// at a moment of it. The app draws it (`SignInIntro`, the ripple's overlay, the card's views); the math is here so
+/// it's tested.
+public enum FirstLaunchIntro {
+  /// How the signed-out window first shows.
+  public enum Mode: Equatable, Sendable {
+    /// The glass ripple over the desktop, then the card building on it.
+    case ripple
+    /// Reduce Motion (or no GPU for the ripple): the card fades in.
+    case fade
+    /// The card as it is.
+    case none
+  }
+
+  /// Reduce Motion's fade-in of the card.
+  public static let fadeDuration = 0.3
+
+  /// Only the first launch of a profile, signed out, never under automation: the ripple, or the fade with Reduce Motion
+  /// (or when the ripple can't be drawn).
+  public static func mode(signedOut: Bool, firstLaunch: Bool, automated: Bool, reduceMotion: Bool,
+                          canDrawRipple: Bool = true) -> Mode {
+    guard signedOut, firstLaunch, !automated else { return .none }
+    return reduceMotion || !canDrawRipple ? .fade : .ripple
+  }
+
+  /// What skips it while it plays: a click (any button) or a key. Moving the pointer, scrolling or a modifier alone don't.
+  public static func skips(_ event: NSEvent.EventType) -> Bool {
+    switch event {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown: return true
+    default: return false
+    }
+  }
+
+  /// A test or tool launch (as `AppDelegate.isAutomatedRun`: an E2E run, a UI scenario, `--skip-onboarding`), or
+  /// `--skip-intro`.
+  public static func isAutomated(arguments: [String]) -> Bool {
+    arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" || $0 == "--skip-intro" }
+  }
+}
+
+/// Whether a profile has had its intro (in the profile's defaults): it plays once.
+public struct FirstLaunchIntroStore {
+  public static let playedKey = "firstLaunchIntroPlayed"
+  public let defaults: UserDefaults
+
+  public init(defaults: UserDefaults) { self.defaults = defaults }
+
+  public var hasPlayed: Bool { defaults.bool(forKey: Self.playedKey) }
+
+  public func markPlayed() { defaults.set(true, forKey: Self.playedKey) }
+
+  /// A profile that never had the intro nor finished setup (an existing account's profile has, so an update doesn't
+  /// replay it there).
+  public func isFirstLaunch(setupCompleted: Bool) -> Bool { !hasPlayed && !setupCompleted }
+}
+
+// MARK: Easing (the mock's)
+
+public enum IntroEase {
+  public static func clamp01(_ x: Double) -> Double { min(1, max(0, x)) }
+  public static func progress(_ t: Double, _ start: Double, _ dur: Double) -> Double { clamp01((t - start) / dur) }
+  public static func easeOutCubic(_ x: Double) -> Double { 1 - pow(1 - x, 3) }
+  public static func easeInOutCubic(_ x: Double) -> Double { x < 0.5 ? 4 * x * x * x : 1 - pow(-2 * x + 2, 3) / 2 }
+  public static func easeOutBack(_ x: Double, _ s: Double = 1.7) -> Double { 1 + (s + 1) * pow(x - 1, 3) + s * pow(x - 1, 2) }
+  public static func smoothstep(_ x: Double) -> Double { x * x * (3 - 2 * x) }
+
+  /// A CSS cubic-bezier(x1, y1, x2, y2) easing at x (0…1).
+  public static func bezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double) -> Double {
+    if x <= 0 { return 0 }
+    if x >= 1 { return 1 }
+    func bx(_ t: Double) -> Double { 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t }
+    func by(_ t: Double) -> Double { 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t }
+    func dbx(_ t: Double) -> Double { 3 * (1 - t) * (1 - t) * x1 + 6 * (1 - t) * t * (x2 - x1) + 3 * t * t * (1 - x2) }
+    var t = x
+    for _ in 0..<8 {
+      let d = dbx(t)
+      if abs(d) < 1e-6 { break }
+      t -= (bx(t) - x) / d
+      t = min(1, max(0, t))
+    }
+    return by(t)
+  }
+}
+
+// MARK: Where a part is
+
+/// A part of the card on its way in: faded, scaled, moved (points) and blurred until it's in place.
+public struct IntroRevealState: Equatable, Sendable {
+  public var opacity = 1.0
+  public var scale = 1.0
+  public var dx = 0.0
+  public var dy = 0.0
+  public var blur = 0.0
+
+  public init(opacity: Double = 1, scale: Double = 1, dx: Double = 0, dy: Double = 0, blur: Double = 0) {
+    self.opacity = opacity
+    self.scale = scale
+    self.dx = dx
+    self.dy = dy
+    self.blur = blur
+  }
+
+  public static let shown = IntroRevealState()
+}
+
+/// The parts that come in with a plain reveal, in the order an intro brings them in.
+public enum IntroPart: Hashable, Sendable {
+  /// The sign-in buttons, one after another (`filled`: a solid control, never blurred).
+  case button(Int, filled: Bool)
+  case footer
+  /// The app preview, as glass, and in it: its stoplights, its toolbar's icons, a workspace, the "+" under them, an
+  /// applet, the workspace's title, a sidebar row (`folder`: a folder with its card) and the page.
+  case preview
+  case previewStoplights
+  case previewToolbar
+  case workspace(Int)
+  case workspacePlus
+  case applet(Int)
+  case previewTitle
+  case row(Int, folder: Bool)
+  case page
+}
+
+public extension IntroTiming {
+  /// Fades, rises (or slides), grows and sharpens in over `dur` from `start` (the mock's `Reveal`).
+  func reveal(_ t: Double, _ start: Double, dur: Double = 0.45, dy: Double = 12, dx: Double = 0, scale: Double = 1,
+              blur: Double = 6, back: Bool = false) -> IntroRevealState {
+    let p = IntroEase.progress(t, start, dur)
+    let e = back ? IntroEase.easeOutBack(p) : IntroEase.easeOutCubic(p)
+    return IntroRevealState(opacity: IntroEase.easeOutCubic(p), scale: scale + (1 - scale) * e, dx: dx * (1 - e),
+                            dy: dy * (1 - e), blur: p <= 0 || p >= 1 ? 0 : blur * (1 - IntroEase.easeOutCubic(p)))
+  }
+
+  /// A reveal with its opacity and blur on their own (shorter) clocks: fades in fast, settles slower (`SplitReveal`).
+  func splitReveal(_ t: Double, _ start: Double, dur: Double, opacityDur: Double, blurDur: Double = 0, dy: Double = 0,
+                   dx: Double = 0, scale: Double = 1, blur: Double = 0,
+                   curve: (Double, Double, Double, Double) = (0.2, 0.8, 0.2, 1)) -> IntroRevealState {
+    let e = IntroEase.bezier(curve.0, curve.1, curve.2, curve.3, IntroEase.progress(t, start, dur))
+    let o = IntroEase.bezier(0, 0, 0.2, 1, IntroEase.progress(t, start, opacityDur))
+    let b = IntroEase.progress(t, start, blurDur > 0 ? blurDur : dur)
+    return IntroRevealState(opacity: o, scale: scale + (1 - scale) * e, dx: dx * (1 - e), dy: dy * (1 - e),
+                            blur: b <= 0 || b >= 1 ? 0 : blur * (1 - b))
+  }
+
+  /// `part` at `t` on the sign-in's clock.
+  func state(_ part: IntroPart, at t: Double) -> IntroRevealState {
+    switch part {
+    case let .button(i, filled):
+      let start = buttons + Double(i) * buttonStep
+      guard buttonOpacityDur > 0 else { return reveal(t, start, dur: buttonDur, dy: 10, blur: 4) }
+      return splitReveal(t, start, dur: buttonDur, opacityDur: buttonOpacityDur, blurDur: buttonBlurDur, dy: buttonRise,
+                         blur: filled ? 0 : buttonBlur)
+    case .footer:
+      return reveal(t, footer, dur: footerDur, dy: 0, blur: 0)
+    case .preview:
+      guard windowOpacityDur > 0 else { return reveal(t, window, dur: windowDur, dy: 0, dx: 40, scale: 0.96, blur: 8) }
+      return splitReveal(t, window, dur: windowDur, opacityDur: windowOpacityDur, blurDur: windowBlurDur, dx: windowDx,
+                         scale: windowScale, blur: windowBlur, curve: (0.2, 0, 0, 1))
+    case .previewStoplights:
+      return reveal(t, window + 0.15, dy: 0, blur: 0)
+    case .previewToolbar:
+      return reveal(t, window + 0.2, dy: 0, blur: 0)
+    case .workspace(let i):
+      return reveal(t, rail + Double(i) * 0.06, dur: 0.4, dy: 0, scale: 0.5, blur: 2, back: true)
+    case .workspacePlus:
+      return reveal(t, rail + 0.18, dur: 0.4, dy: 0, scale: 0.5, blur: 2, back: true)
+    case .applet(let i):
+      return reveal(t, applets + Double(i) * 0.05, dur: 0.42, dy: 0, scale: 0.6, blur: 3, back: true)
+    case .previewTitle:
+      return reveal(t, title, dy: 6, blur: 3)
+    case let .row(i, folder):
+      return reveal(t, rowStart + Double(i) * rowStep, dur: folder ? 0.5 : 0.45, dy: 8, blur: 3)
+    case .page:
+      return reveal(t, page, dur: pageDur, dy: 26, scale: 0.98, blur: pageBlur)
+    }
+  }
+
+  /// The window's own stoplights' opacity.
+  func stoplights(at t: Double) -> Double {
+    IntroEase.easeOutCubic(IntroEase.progress(t, lights >= 0 ? lights : buttons, lights >= 0 ? footerDur : 0.45))
+  }
+
+  // MARK: The name and the line
+
+  /// The mark spinning and springing in: its turn (degrees), scale and opacity.
+  func mark(at t: Double) -> (rotation: Double, scale: Double, opacity: Double) {
+    let p = IntroEase.progress(t, name, 0.6)
+    return (-140 * (1 - IntroEase.easeOutCubic(p)), 0.2 + 0.8 * IntroEase.easeOutBack(p, 2.2),
+            IntroEase.easeOutCubic(min(1, p * 1.8)))
+  }
+
+  /// "Dew" beside the mark: wiped in (`mask`: where the wipe's soft edge starts and ends, 0…1 across the word) or
+  /// blurred and faded in.
+  func word(at t: Double) -> (opacity: Double, dx: Double, blur: Double, mask: (Double, Double)?) {
+    let p = IntroEase.progress(t, name + wordDelay, wordDur)
+    if wordMask > 0 {
+      let w = IntroEase.easeOutCubic(p) * 1.35
+      return (1, -8 * (1 - IntroEase.easeOutCubic(p)), p <= 0 || p >= 1 ? 0 : 3 * (1 - p),
+              (min(1, max(0, w - 0.35)), min(1, max(0.001, w))))
+    }
+    let e = IntroEase.bezier(0.2, 0, 0, 1, p)
+    return (e, -6 * (1 - e), p <= 0 || p >= 1 ? 0 : 6 * (1 - e), nil)
+  }
+
+  /// A letter of "welcome home" typed in: the `index`th letter (the line break doesn't count) on line `line`.
+  func letterOpacity(at t: Double, index: Int, line: Int) -> Double {
+    let start = type + Double(index) * perChar + (line > 0 ? linePause : 0)
+    return IntroEase.bezier(0.2, 0, 0, 1, IntroEase.progress(t, start, charFade))
+  }
+
+  /// The `index`th of the three strokes popping: its scale and opacity.
+  func stroke(at t: Double, index: Int) -> (scale: Double, opacity: Double) {
+    let start = spark + Double(index) * sparkStep
+    let pop = sparkFromScale + (1 - sparkFromScale) * IntroEase.easeOutBack(IntroEase.progress(t, start, sparkDur), sparkBack)
+    let opacity = sparkOpacityDur > 0 ? IntroEase.progress(t, start, sparkOpacityDur)
+      : IntroEase.clamp01((pop - sparkFromScale) / max(0.01, 1 - sparkFromScale))
+    return (pop, opacity)
+  }
+
+  /// The glide of the name and the line from the ripple's glass to their places (0 → 1).
+  func glide(at t: Double) -> Double {
+    let p = IntroEase.progress(t, move, moveDur)
+    return moveCurve > 0 ? IntroEase.bezier(0.35, 0, 0.25, 1, p) : IntroEase.easeInOutCubic(p)
+  }
+
+  // MARK: The glass (ripple's clock)
+
+  /// The card's glass at ripple time `tr`.
+  func glass(at tr: Double) -> Double {
+    let p = IntroEase.progress(tr, glassStart, glassDur)
+    return glassCurve > 1.5 ? IntroEase.smoothstep(p) : glassCurve > 0 ? IntroEase.bezier(0.4, 0, 0.2, 1, p) : IntroEase.easeInOutCubic(p)
+  }
+
+  /// Dark: the card's frost, ahead of its tint (`glassBlurLeadDark`).
+  func frost(at tr: Double) -> Double { glass(at: tr + glassBlurLeadDark) }
+
+  /// The words' ink at ripple time `tr`: white (0) → the card's text colour (1).
+  func ink(at tr: Double) -> Double {
+    if inkStartT >= 0 { return IntroEase.bezier(0.4, 0, 0.2, 1, IntroEase.progress(tr, inkStartT, inkDurT)) }
+    return IntroEase.easeInOutCubic(IntroEase.progress(glass(at: tr), inkFrom, max(0.01, inkTo - inkFrom)))
+  }
+
+  /// The ripple's sheet (and its darkening) at ripple time `tr`: it leaves as the card's glass arrives.
+  func sheet(at tr: Double) -> Double {
+    if rippleFadeStart < 0 { return 1 - glass(at: tr) }
+    return 1 - IntroEase.easeInOutCubic(IntroEase.progress(tr, rippleFadeStart, rippleFadeDur))
+  }
+
+  /// The band of light crossing the card's glass at ripple time `tr`: how far across (0…1, eased), its width (points)
+  /// and strength; nil when it isn't crossing.
+  func band(at tr: Double, dark: Bool) -> (position: Double, width: Double, strength: Double)? {
+    guard glassSweep > 0 else { return nil }
+    let own = sweepStart >= 0
+    let p = IntroEase.progress(tr, own ? sweepStart : glassStart, own ? sweepDur : glassDur * 1.6)
+    guard p > 0, p < 1 else { return nil }
+    return (sweepLinear > 0 ? p : IntroEase.bezier(0.45, 0, 0.55, 1, p), own ? 188 : 260,
+            dark && glassSweepDark >= 0 ? glassSweepDark : glassSweep)
+  }
+
+  /// The sunrise's glow low in the card at ripple time `tr` (with the card's glass at `glass`), and whether it's dark's.
+  func sunGlow(at tr: Double, dark: Bool, glass: Double) -> (strength: Double, dark: Bool) {
+    guard sunGlow > 0 else { return (0, false) }
+    let settled = glassStart + glassDur
+    let darkGlow = dark && sunGlowDark >= 0
+    let peak = darkGlow ? sunGlowDark : sunGlow
+    let end = darkGlow && sunGlowEndDark >= 0 ? sunGlowEndDark : sunGlowEnd
+    let fade = IntroEase.bezier(0.42, 0, 0.58, 1, IntroEase.progress(tr, settled, max(0.05, end - settled)))
+    return (peak * glass * (1 - fade), darkGlow)
+  }
+
+  // MARK: How long
+
+  /// Ripple time when the ripple's overlay shows nothing more (its sheet gone).
+  var rippleEnd: Double { rippleFadeStart < 0 ? glassStart + glassDur : rippleFadeStart + rippleFadeDur }
+
+  /// Sign-in time when every part is in place: the card is at rest. `rows`, `applets` and `workspaces`: the preview's.
+  func settled(rows: Int = 9, applets appletCount: Int = 6, workspaces: Int = 3) -> Double {
+    let ripple = [rippleEnd, sunGlowDark >= 0 && sunGlowEndDark >= 0 ? max(sunGlowEnd, sunGlowEndDark) : sunGlowEnd,
+                  sweepStart >= 0 ? sweepStart + sweepDur : glassStart + glassDur * 1.6,
+                  inkStartT >= 0 ? inkStartT + inkDurT : glassStart + glassDur].map { $0 - signStart }
+    let sign = [
+      name + 0.6, name + wordDelay + wordDur, type + 10 * perChar + linePause + charFade,
+      spark + 2 * sparkStep + max(sparkDur, sparkOpacityDur), move + moveDur,
+      buttons + 3 * buttonStep + max(buttonDur, buttonOpacityDur, buttonBlurDur), footer + footerDur,
+      lights >= 0 ? lights + footerDur : buttons + 0.45,
+      window + max(windowDur, windowOpacityDur, windowBlurDur), window + 0.2 + 0.45,
+      rail + Double(max(0, workspaces - 1)) * 0.06 + 0.4, rail + 0.18 + 0.4,
+      self.applets + Double(max(0, appletCount - 1)) * 0.05 + 0.42, title + 0.45,
+      rowStart + Double(max(0, rows - 1)) * rowStep + 0.5, page + pageDur,
+    ]
+    return (sign + ripple).max() ?? end
+  }
+}
+
+// MARK: The clock
+
+/// The intro at a moment: what the card and the ripple's overlay show.
+public struct IntroFrame: Equatable, Sendable {
+  /// The ripple's clock (`IntroTiming`).
+  public var rippleTime: Double
+  /// The sign-in's clock; `.infinity` at rest.
+  public var signTime: Double
+  /// The card's own glass, and dark's frost ahead of it.
+  public var glass: Double
+  public var frost: Double
+  /// The words' ink, white (0) → the card's text colour (1); nil: the text colour.
+  public var ink: Double?
+  /// The ripple's sheet (and its darkening).
+  public var sheet: Double
+  /// The ripple's overlay still shows something.
+  public var showsRipple: Bool
+  /// Every part is in place: the card is at rest, and takes clicks and keys again.
+  public var isFinished: Bool
+
+  public init(rippleTime: Double, signTime: Double, glass: Double, frost: Double, ink: Double?, sheet: Double,
+              showsRipple: Bool, isFinished: Bool) {
+    self.rippleTime = rippleTime
+    self.signTime = signTime
+    self.glass = glass
+    self.frost = frost
+    self.ink = ink
+    self.sheet = sheet
+    self.showsRipple = showsRipple
+    self.isFinished = isFinished
+  }
+
+  /// At rest: everything in place, no ripple.
+  public static let settled = IntroFrame(rippleTime: .infinity, signTime: .infinity, glass: 1, frost: 1, ink: nil, sheet: 0,
+                                         showsRipple: false, isFinished: true)
+  /// Before the first frame: nothing of the card shows yet.
+  public static let hidden = IntroFrame(rippleTime: -.infinity, signTime: -.infinity, glass: 0, frost: 0, ink: 0, sheet: 1,
+                                        showsRipple: true, isFinished: false)
+}
+
+/// One clock for the ripple and the card: it starts at the ripple's first frame (plus `IntroTiming.lead`), and a click or
+/// a key skips it to the end.
+public struct FirstLaunchIntroClock: Sendable {
+  public let timing: IntroTiming
+  /// Sign-in time when the card is at rest (`IntroTiming.settled`).
+  public let settledAt: Double
+  /// Host time (seconds) of the first frame.
+  public private(set) var startedAt: Double?
+  public private(set) var skipped = false
+
+  public init(timing: IntroTiming = .current, settledAt: Double? = nil) {
+    self.timing = timing
+    self.settledAt = settledAt ?? timing.settled()
+  }
+
+  /// The frame shown at host time `now` (the first call starts the clock).
+  public mutating func frame(at now: Double) -> IntroFrame {
+    guard !skipped else { return .settled }
+    if startedAt == nil { startedAt = now }
+    return frame(rippleTime: now - (startedAt ?? now) - timing.lead)
+  }
+
+  /// The frame at ripple time `tr` (frame-stepped captures).
+  public func frame(rippleTime tr: Double) -> IntroFrame {
+    let t = tr - timing.signStart
+    guard !skipped, t < settledAt else { return .settled }
+    return IntroFrame(rippleTime: tr, signTime: t, glass: timing.glass(at: tr), frost: timing.frost(at: tr),
+                      ink: timing.ink(at: tr), sheet: timing.sheet(at: tr), showsRipple: tr < timing.rippleEnd,
+                      isFinished: false)
+  }
+
+  /// Straight to the end state.
+  public mutating func skip() { skipped = true }
+}
+
+// MARK: The ripple's sheet under the card
+
+/// Where the ripple's sheet goes so it lies exactly under the card, in the study's units: the screen's height is 1, the
+/// origin its centre, y up (`GlassRippleParameters`: `paneHalf`, `paneRadius`, `origin`).
+public struct GlassRippleSheet: Equatable, Sendable {
+  public var halfSize: CGSize
+  public var cornerRadius: Double
+  /// The card's centre from the screen's: the whole scene moves with it, so the sunrise sits behind the card as it did
+  /// in the mock (card in the middle of the screen).
+  public var center: CGPoint
+
+  /// `card` and `screen` in the same points (AppKit's, y up); `cornerRadius`: the card's, in points.
+  public init(card: CGRect, screen: CGRect, cornerRadius: CGFloat) {
+    let h = max(1, screen.height)
+    halfSize = CGSize(width: card.width / 2 / h, height: card.height / 2 / h)
+    self.cornerRadius = cornerRadius / h
+    center = CGPoint(x: (card.midX - screen.midX) / h, y: (card.midY - screen.midY) / h)
+  }
+}

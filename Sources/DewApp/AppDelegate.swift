@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// ⌥⌘N from other apps: Lazy Search floating over them, opening what's picked in a mini-window.
   private var quickSearchHotKey: QuickSearchHotKey?
   let quickSearch = QuickSearchPanel()
+  /// The sign-in card's first-launch intro, while it plays.
+  private var signInIntro: SignInIntro?
   private var isTerminating = false
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
@@ -80,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let onboarding = app.onboarding { presentOnboarding(onboarding, app: app, controller: controller) }
       // The other windows open at the last quit, behind this one (signed out or onboarding: once that's done).
       services.windows.restoreSavedWindows()
+      // A profile's first launch, signed out: the card comes in over the glass ripple (before it first shows).
+      signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.resolvedUserDataDirectory)
+      signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
       controller.showAndRestoreFullScreen()
       startUpdates(app: app)
       if !E2EBackground.enabled { NSApp.activate() }

@@ -25,11 +25,16 @@ final class DewApplication: DewEngineApplication {
   @MainActor var keyDownWillDispatch: ((NSEvent) -> Void)?
   @MainActor var keyDownDispatched: ((NSEvent) -> Void)?
 
+  /// Sees every event but the quit key before it's dispatched; true: it goes no further (the first-launch intro skipping
+  /// on a click or a key, `SignInIntro`).
+  @MainActor var interceptsEvent: ((NSEvent) -> Bool)?
+
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
     if event.type == .keyDown, event.modifierFlags.contains(.command),
        event.charactersIgnoringModifiers?.lowercased() == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
+    if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
     super.sendEvent(event)
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
