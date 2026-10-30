@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import DewCore
 
@@ -72,13 +73,17 @@ enum E2EDew {
     try ctx.unwrap(try await mailedEmail(ctx, email: email)["url"].string.flatMap(URL.init(string:)), "the link mailed to \(email)")
   }
 
-  /// An unsigned ID token the mock accepts for `/v1/auth/google`.
+  /// The nonce `mockIDToken`'s tokens are for.
+  static let mockNonce = "e2e-nonce"
+
+  /// An unsigned ID token the mock accepts for `/v1/auth/apple` (the real server checks Apple's signature).
   static func mockIDToken(sub: String, email: String, name: String? = nil) -> String {
     let b64 = { (o: [String: Any]) in
       (try! JSONSerialization.data(withJSONObject: o)).base64EncodedString()
         .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
-    var claims: [String: Any] = ["iss": "https://accounts.google.com", "sub": sub, "email": email, "email_verified": true]
+    var claims: [String: Any] = ["iss": "https://appleid.apple.com", "sub": sub, "email": email, "email_verified": true,
+                                 "nonce": SHA256.hash(data: Data(mockNonce.utf8)).map { String(format: "%02x", $0) }.joined()]
     if let name { claims["name"] = name }
     return "\(b64(["alg": "none"])).\(b64(claims)).sig"
   }

@@ -119,8 +119,7 @@ export function createDewMock(helpers) {
     if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') body = await helpers.readBody(req, 64 * 1024 * 1024, true);
     const entry = {method: req.method, path, time: Date.now(), headers: {
       authorization: req.headers.authorization || null, contentType: req.headers['content-type'] || null,
-      deviceId: req.headers['dew-device-id'] || null, deviceName: req.headers['dew-device-name'] || null,
-      client: req.headers['dew-client'] || null, accept: req.headers.accept || null, ifNoneMatch: req.headers['if-none-match'] || null,
+      accept: req.headers.accept || null, ifNoneMatch: req.headers['if-none-match'] || null,
       userAgent: req.headers['user-agent'] || null,
     }, bodyExcerpt: body ? body.toString('utf8', 0, Math.min(body.length, 2000)) : null, bodyLength: body ? body.length : 0};
     const list = requests.get(path) || [];

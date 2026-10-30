@@ -75,7 +75,7 @@ export function createAccountRoutes(ctx) {
       const c = claims(b.idToken);
       const apple = path === '/v1/auth/apple';
       if (!c || !c.sub) return ctx.sendError(res, 401, 'invalid_token', 'That sign-in didn\'t work. Try again.');
-      if (apple && c.nonce !== createHash('sha256').update(String(b.nonce || '')).digest('hex')) {
+      if (c.nonce !== createHash('sha256').update(String(b.nonce || '')).digest('hex')) {
         return ctx.sendError(res, 401, 'invalid_token', 'That sign-in didn\'t work. Try again.');
       }
       if (!c.email && ![...state.users.values()].some((u) => u.identities[`${apple ? 'apple' : 'google'}:${c.sub}`])) {
@@ -111,7 +111,7 @@ export function createAccountRoutes(ctx) {
       if (r.q.get('response_type') !== 'code' || r.q.get('code_challenge_method') !== 'S256') return sendJSON(res, 400, {error: 'invalid_request'});
       const redirect = new URL(r.q.get('redirect_uri'));
       const code = crypto.randomUUID();
-      googleCodes.set(code, {redirect: redirect.href, challenge: r.q.get('code_challenge')});
+      googleCodes.set(code, {redirect: redirect.href, challenge: r.q.get('code_challenge'), nonce: r.q.get('nonce')});
       redirect.searchParams.set('state', r.q.get('state'));
       redirect.searchParams.set('code', code);
       return sendHTML(res, 200, `<!doctype html><title>Sign in with Google (mock)</title><h1>Google authorization</h1>
@@ -125,7 +125,7 @@ export function createAccountRoutes(ctx) {
         return sendJSON(res, 400, {error: 'invalid_grant'});
       }
       googleCodes.delete(form.get('code'));
-      const idToken = `${b64({alg: 'none'})}.${b64({iss: 'https://accounts.google.com', sub: 'mock-google-sub', email: 'google-user@example.com', email_verified: true, name: 'Google Tester'})}.sig`;
+      const idToken = `${b64({alg: 'none'})}.${b64({iss: 'https://accounts.google.com', sub: 'mock-google-sub', email: 'google-user@example.com', email_verified: true, name: 'Google Tester', nonce: grant.nonce})}.sig`;
       return sendJSON(res, 200, {access_token: 'mock-google-access-token', id_token: idToken});
     }
 

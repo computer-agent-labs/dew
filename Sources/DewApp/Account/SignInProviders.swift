@@ -123,11 +123,12 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
     google = GoogleSignIn(config: config)
   }
 
-  func start(over window: NSWindow?) async throws -> String {
+  func start(over window: NSWindow?) async throws -> (idToken: String, nonce: String) {
     anchor = window
     let verifier = GoogleSignIn.makeVerifier()
     let state = UUID().uuidString
-    let url = google.authorizeURL(state: state, verifier: verifier)
+    let nonce = AppleSignInResponse.makeNonce()
+    let url = google.authorizeURL(state: state, verifier: verifier, nonceHash: nonce.hash)
     defer { session = nil; reply = nil; browserWindow = nil }
     let redirect: URL = try await withTaskCancellationHandler {
       // A browser cannot reliably ask macOS to authenticate through itself: the system may immediately return
@@ -153,7 +154,7 @@ final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContex
     let idToken = try await google.idToken(code: code, verifier: verifier)
     guard !cancelled else { throw DewAPIError.invalidInput("Google sign-in was cancelled.") }
     try Task.checkCancellation()
-    return idToken
+    return (idToken, nonce.raw)
   }
 
   private func authorizeExternally(url: URL) async throws -> URL {

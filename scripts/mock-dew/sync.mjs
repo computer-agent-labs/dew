@@ -87,11 +87,7 @@ export function createSyncRoutes(ctx) {
     }
     if (m === 'GET' && path === '/v1/sync/records') {
       const user = ctx.requireUser(req, res); if (!user) return;
-      const b = body();
-      if (!/^[0-9a-f]{64}$/.test(b.sha256 || '')) return ctx.sendError(res, 400, 'bad_request', '`sha256` must be 64 hex characters.');
-      if (user.blobs.has(b.sha256) && user.snapshots.some((s) => s.sha256 === b.sha256)) return sendJSON(res, 200, {exists: true});
-      return sendJSON(res, 200, {exists: false, method: 'PUT', url: blobURL(user, b.sha256),
-        headers: {'x-amz-checksum-sha256': Buffer.from(b.sha256, 'hex').toString('base64'), 'x-amz-sdk-checksum-algorithm': 'SHA256'}});
+      return sendJSON(res, 200, livePage(user, Number(r.q.get('after')) || 0, Math.min(500, Number(r.q.get('limit')) || 500)));
     }
     if (path === '/__mock/records') {
       const email = m === 'GET' ? r.q.get('email') : body().email;

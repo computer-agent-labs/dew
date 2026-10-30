@@ -101,6 +101,13 @@ public final class DewAccount {
   public private(set) var profile: Profile?
   public private(set) var isSignedIn = false
   public private(set) var signInStep: SignInStep = .idle
+  /// Why the last code didn't sign in, or a new code couldn't be sent, under the code field. The step stays
+  /// `.waitingForCode`: a typo costs one of the code's tries, not the screen.
+  public private(set) var codeError: String?
+  /// A code is being checked (the code screen stays up meanwhile).
+  public private(set) var isSubmittingCode = false
+  /// "Send a new code" worked.
+  public private(set) var codeResent = false
   /// Today's Dew Agent use (from the check-in).
   public private(set) var dewAgentUsage: DewAgentUsage?
   public private(set) var isCheckingIn = false
@@ -164,6 +171,7 @@ public final class DewAccount {
       return
     }
     signInStep = .working
+    clearCodeStatus()
     do {
       try await api.startEmailSignIn(email: email)
       signInStep = .waitingForCode(email: email)
@@ -174,21 +182,34 @@ public final class DewAccount {
 
   /// The 6-digit code from the email.
   public func submitCode(_ rawCode: String) async {
-    guard case .waitingForCode(let email) = signInStep else { return }
+    guard case .waitingForCode(let email) = signInStep, !isSubmittingCode else { return }
     let code = rawCode.filter(\.isNumber)
     guard code.count == 6 else { return }
-    signInStep = .working
+    isSubmittingCode = true
+    clearCodeStatus()
+    defer { isSubmittingCode = false }
     do {
       try await finishSignIn(try await api.verifyEmail(email, code: code), method: .email)
     } catch {
-      signInStep = .failed(Self.signInFailureMessage(error, code: true))
+      codeError = Self.signInFailureMessage(error, code: true)
     }
   }
 
-  /// "Send a new code" / "Use another email" while waiting for the code.
+  /// "Send a new code": the code screen stays up, whatever the answer.
   public func resendCode() async {
     guard case .waitingForCode(let email) = signInStep else { return }
-    await signIn(email: email)
+    clearCodeStatus()
+    do {
+      try await api.startEmailSignIn(email: email)
+      codeResent = true
+    } catch {
+      codeError = Self.signInFailureMessage(error)
+    }
+  }
+
+  private func clearCodeStatus() {
+    codeError = nil
+    codeResent = false
   }
 
   public func signInWithApple(idToken: String, nonce: String, name: String?) async {
@@ -200,10 +221,10 @@ public final class DewAccount {
     }
   }
 
-  public func signInWithGoogle(idToken: String) async {
+  public func signInWithGoogle(idToken: String, nonce: String) async {
     signInStep = .working
     do {
-      try await finishSignIn(try await api.signInWithGoogle(idToken: idToken), method: .google)
+      try await finishSignIn(try await api.signInWithGoogle(idToken: idToken, nonce: nonce), method: .google)
     } catch {
       signInStep = .failed(Self.signInFailureMessage(error))
     }
@@ -234,6 +255,7 @@ public final class DewAccount {
   }
 
   public func resetSignIn() {
+    clearCodeStatus()
     if case .confirmLink = signInStep {
       linkPromptDeclinedAt = Date()
       signInStep = .idle

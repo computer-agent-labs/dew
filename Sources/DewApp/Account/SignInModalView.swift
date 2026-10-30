@@ -213,6 +213,9 @@ struct SignInModalView: View {
                      submit: { submitCode(account) }) {
         codeField(account)
       }
+      codeStatus(account)
+        .font(.system(size: 12.5))
+        .padding(.top, 8)
       Button { openMail() } label: {
         HStack(spacing: 8) {
           Image(systemName: "envelope.fill").font(.system(size: 13))
@@ -404,9 +407,10 @@ struct SignInModalView: View {
         .contentSpaciousTextField(inModal: true)
       Button { submitCode(account) } label: { Text("Sign in").frame(maxWidth: .infinity) }
         .buttonStyle(ActionButtonStyle(.mainAction))
-        .disabled(!codeComplete || account.signInStep == .working)
+        .disabled(!codeComplete || account.isSubmittingCode)
         .e2eFrame("signin.codeSubmit")
-      status(account)
+      codeStatus(account)
+        .font(.callout)
       HStack(spacing: 14) {
         Button("Open Mail") { openMail() }.e2eFrame("signin.openMail")
         Button("Send a new code") { code = ""; Task { await account.resendCode() } }.e2eFrame("signin.resend")
@@ -437,6 +441,22 @@ struct SignInModalView: View {
   }
 
   private var codeComplete: Bool { code.filter(\.isNumber).count == 6 }
+
+  /// Checking the code, why it didn't work, or that a new one went out.
+  @ViewBuilder
+  private func codeStatus(_ account: DewAccount) -> some View {
+    if account.isSubmittingCode {
+      LoadingEllipsisText(text: "Signing in").foregroundStyle(.secondary)
+    } else if let error = account.codeError {
+      Label(error, systemImage: "exclamationmark.triangle.fill")
+        .foregroundColor(.alert)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .e2eFrame("signin.error")
+    } else if account.codeResent {
+      Text("We sent a new code.").foregroundStyle(.secondary).e2eFrame("signin.codeResent")
+    }
+  }
 
   // MARK: A link from a page or another app
 
@@ -543,11 +563,11 @@ struct SignInModalView: View {
   }
 
   private func submitCode(_ account: DewAccount) {
-    guard codeComplete, account.signInStep != .working else { return }
+    guard codeComplete, !account.isSubmittingCode else { return }
     let typed = code
     Task {
       await account.submitCode(typed)
-      if case .failed = account.signInStep { code = "" }
+      if account.codeError != nil { code = "" }
       finishIfSignedIn(account)
     }
   }
@@ -587,7 +607,8 @@ struct SignInModalView: View {
       switch result {
       case .success(let identity):
         Task {
-          await account.signInWithApple(idToken: identity.idToken, nonce: identity.nonce ?? "", name: identity.name)
+          guard let nonce = identity.nonce else { return }
+          await account.signInWithApple(idToken: identity.idToken, nonce: nonce, name: identity.name)
           finishIfSignedIn(account)
         }
       case .failure(let error):
@@ -605,8 +626,8 @@ struct SignInModalView: View {
     }
     Task {
       do {
-        let idToken = try await providers.google(config: backend.config, over: NSApp.keyWindow)
-        await account.signInWithGoogle(idToken: idToken)
+        let google = try await providers.google(config: backend.config, over: NSApp.keyWindow)
+        await account.signInWithGoogle(idToken: google.idToken, nonce: google.nonce)
         finishIfSignedIn(account)
       } catch {
         account.reportSignInFailure(error)
@@ -652,7 +673,7 @@ final class SignInProviders {
     if embedded { appleWebView = flow.embeddedWebView }
   }
 
-  func google(config: DewBackendConfig, over window: NSWindow?) async throws -> String {
+  func google(config: DewBackendConfig, over window: NSWindow?) async throws -> (idToken: String, nonce: String) {
     guard !isWorking else { throw DewAPIError.invalidInput("A sign-in is already in progress.") }
     isWorking = true
     let session = GoogleSignInSession(config: config)

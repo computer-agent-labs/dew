@@ -48,15 +48,15 @@ public struct DewAPIClient: Sendable {
   }
 
   /// `POST /v1/auth/apple {idToken, nonce, name?}` (the server checks the token with Apple's keys).
-  public func signInWithApple(idToken: String, nonce: String?, name: String?) async throws -> SignIn {
-    struct Body: Encodable { let idToken: String; let nonce: String?; let name: String? }
+  public func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> SignIn {
+    struct Body: Encodable { let idToken: String; let nonce: String; let name: String? }
     return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/apple", body: Body(idToken: idToken, nonce: nonce, name: name))))
   }
 
-  /// `POST /v1/auth/google {idToken}`.
-  public func signInWithGoogle(idToken: String) async throws -> SignIn {
-    struct Body: Encodable { let idToken: String }
-    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/google", body: Body(idToken: idToken))))
+  /// `POST /v1/auth/google {idToken, nonce}`.
+  public func signInWithGoogle(idToken: String, nonce: String) async throws -> SignIn {
+    struct Body: Encodable { let idToken: String; let nonce: String }
+    return try Self.decode(SignIn.self, try await send(json("POST", "/v1/auth/google", body: Body(idToken: idToken, nonce: nonce))))
   }
 
   /// `POST /v1/auth/logout`: ends this session on the server.
@@ -81,7 +81,7 @@ public struct DewAPIClient: Sendable {
 
   // MARK: Cloud sync
 
-  /// `DELETE /v1/sync` (Reset account: everything synced goes).
+  /// `DELETE /v1/sync` (Reset account: every synced record goes).
   public func clearSync(token: String) async throws {
     _ = try await send(request("DELETE", "/v1/sync", token: token))
   }

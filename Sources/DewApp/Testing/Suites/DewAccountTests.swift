@@ -61,14 +61,15 @@ final class DewAccountSuites: E2ESuiteProvider {
         let window = GoogleBrowserSignInWindow(engine: ctx.engine)
         ctx.onCleanup { window.cancel() }
         var answers: [Result<URL, any Error>] = []
-        window.start(url: google.authorizeURL(state: state, verifier: verifier), over: nil) { answers.append($0) }
+        let nonce = AppleSignInResponse.makeNonce()
+        window.start(url: google.authorizeURL(state: state, verifier: verifier, nonceHash: nonce.hash), over: nil) { answers.append($0) }
         try await ctx.waitUntil("Chromium captures the Google redirect", timeout: 15) { !answers.isEmpty }
         let redirect = try ctx.unwrap(answers.first, "authorization reply").get()
         let code = try GoogleSignIn.code(fromRedirect: redirect, state: state)
         let idToken = try await google.idToken(code: code, verifier: verifier)
         let email = AppleSignInResponse.claims(ofJWT: idToken)?["email"] as? String
         ctx.expectEqual(email, "google-user@example.com", "Google's ID token returned after a valid PKCE exchange")
-        await backend.account.signInWithGoogle(idToken: idToken)
+        await backend.account.signInWithGoogle(idToken: idToken, nonce: nonce.raw)
         ctx.expect(backend.account.isSignedIn, "Google's ID token signs in to the mock server")
         ctx.expectEqual(backend.account.profile?.email, email, "the authorized Google account is used")
         window.cancel()
@@ -104,8 +105,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         }
         let session = GoogleSignInSession(config: backend.config)
         ctx.onCleanup { session.cancel() }
-        let idToken = try await session.start(over: NSApp.keyWindow)
-        let claims = AppleSignInResponse.claims(ofJWT: idToken)
+        let google = try await session.start(over: NSApp.keyWindow)
+        let claims = AppleSignInResponse.claims(ofJWT: google.idToken)
         ctx.expectEqual(claims?["email"] as? String, "google-user@example.com", "the provider completes instead of returning the authorize URL")
         ctx.expectEqual(claims?["sub"] as? String, "mock-google-sub", "the callback is exchanged for Google's ID token")
       }
@@ -179,7 +180,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           setup.onFinished = { completions += 1 }
           let email = returning ? "returning@example.com" : "new-\(UUID().uuidString.prefix(8).lowercased())@example.com"
           if returning { try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Returning Tester"]) }
-          await backend.account.signInWithGoogle(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email, name: "Google Tester"))
+          await backend.account.signInWithGoogle(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email, name: "Google Tester"), nonce: E2EDew.mockNonce)
           ctx.expect(backend.account.isSignedIn, "Google account signs in")
           ctx.expectEqual(backend.account.isNewAccount, !returning, "the server says whether the account is new")
           ctx.expect(!app.requiresSignIn, "the sign-in gate is gone")
@@ -544,15 +545,13 @@ final class DewAccountSuites: E2ESuiteProvider {
         await E2EInput.type(wrong, in: w)
         _ = try await ctx.visibleControl("signin.error", in: w, "wrong-code error", timeout: 5)
         ctx.expect(!backend.account.isSignedIn, "a wrong code doesn't sign in")
-        ctx.expect(backend.account.signInStep == .failed("That code isn't right, or it has expired. Check the email or ask for a new one."),
-                   "the server's words", "\(backend.account.signInStep)")
+        ctx.expectEqual(backend.account.codeError, "That code isn't right, or it has expired. Check the email or ask for a new one.", "it says why")
+        ctx.expectEqual(backend.account.signInStep, .waitingForCode(email: "ui@example.com"), "a typo keeps the code screen")
         ctx.capture(w, "signin-wrong-code")
-        // Back to the code (the email's flow keeps going): a new code, typed this time.
-        await backend.account.signIn(email: "ui@example.com")
-        let fresh = try await E2EDew.mailedCode(ctx, email: "ui@example.com")
+        // The same code still works, typed right this time, in the same field (now empty).
         let again = try await ctx.visibleControl("signin.code", in: w, "code field again")
         await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
-        await E2EInput.type(fresh, in: w)
+        await E2EInput.type(code, in: w)
         try await ctx.waitUntil("signed in with the code", timeout: 10) { backend.account.isSignedIn }
         try await ctx.waitUntil("the modal closed", timeout: 3) { env.modals.modal == nil }
         ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Signed in to Dew" }, "a toast says so")

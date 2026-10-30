@@ -13,7 +13,8 @@ public enum AppleSignInResponse {
     public var nonce: String?
   }
 
-  /// A fresh nonce and the SHA-256 (hex) that goes into the authorize URL (Apple puts it in the token).
+  /// A fresh nonce (Apple's and Google's): its SHA-256 (hex) goes into the authorize URL and comes back in the token, the
+  /// raw value goes to the server with the token. A token picked up on its own can't be replayed without it.
   public static func makeNonce() -> (raw: String, hash: String) {
     let raw = GoogleSignIn.makeVerifier()
     return (raw, SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined())
@@ -79,7 +80,7 @@ public struct GoogleSignIn: Sendable {
       .replacingOccurrences(of: "=", with: "")
   }
 
-  public func authorizeURL(state: String, verifier: String) -> URL {
+  public func authorizeURL(state: String, verifier: String, nonceHash: String) -> URL {
     var components = URLComponents(url: config.googleAuthorizeURL, resolvingAgainstBaseURL: false)!
     components.queryItems = [
       URLQueryItem(name: "client_id", value: config.googleClientID),
@@ -87,6 +88,7 @@ public struct GoogleSignIn: Sendable {
       URLQueryItem(name: "response_type", value: "code"),
       URLQueryItem(name: "scope", value: "openid profile email"),
       URLQueryItem(name: "state", value: state),
+      URLQueryItem(name: "nonce", value: nonceHash),
       URLQueryItem(name: "code_challenge", value: Self.challenge(for: verifier)),
       URLQueryItem(name: "code_challenge_method", value: "S256"),
     ]

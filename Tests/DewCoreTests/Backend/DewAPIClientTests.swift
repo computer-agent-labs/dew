@@ -36,7 +36,7 @@ final class DewAPIClientTests: XCTestCase {
     let email = try await c.emailLinkInfo(link)
     XCTAssertEqual(email, "a@b.com")
     _ = try await c.signInWithApple(idToken: "a.b.c", nonce: "n", name: nil)
-    _ = try await c.signInWithGoogle(idToken: "g.h.i")
+    _ = try await c.signInWithGoogle(idToken: "g.h.i", nonce: "m")
     try await c.logOut(token: "dew_old")
 
     XCTAssertEqual(t.requests("POST", "/v1/auth/email/start").first?.jsonBody as? [String: String], ["email": "a@b.com"])
@@ -45,7 +45,7 @@ final class DewAPIClientTests: XCTestCase {
     XCTAssertEqual(t.requests("POST", "/v1/auth/email/link-info").first?.jsonBody as? [String: String], ["linkToken": "LINKTOKEN"])
     XCTAssertEqual(t.requests("POST", "/v1/auth/apple").first?.jsonBody as? [String: String], ["idToken": "a.b.c", "nonce": "n"],
                    "nil keys are left out")
-    XCTAssertEqual(t.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "g.h.i"])
+    XCTAssertEqual(t.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "g.h.i", "nonce": "m"])
     for path in ["/v1/auth/email/start", "/v1/auth/email/verify", "/v1/auth/apple", "/v1/auth/google"] {
       let r = try XCTUnwrap(t.requests("POST", path).first)
       XCTAssertNil(r.value(forHTTPHeaderField: "Authorization"), path)

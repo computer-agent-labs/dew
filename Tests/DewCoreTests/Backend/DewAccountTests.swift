@@ -73,8 +73,15 @@ final class DewAccountTests: XCTestCase {
     XCTAssertTrue(transport.requests("POST", "/v1/auth/email/start").isEmpty)
     await a.signIn(email: "ann@x.com")
     await a.submitCode("000000")
-    XCTAssertEqual(a.signInStep, .failed("That code isn't right, or it has expired. Check the email or ask for a new one."))
+    XCTAssertEqual(a.codeError, "That code isn't right, or it has expired. Check the email or ask for a new one.")
+    XCTAssertEqual(a.signInStep, .waitingForCode(email: "ann@x.com"), "a typo keeps the code screen")
     XCTAssertFalse(a.isSignedIn)
+    XCTAssertFalse(a.isSubmittingCode)
+    // The same email's code still works, typed right.
+    serve()
+    await a.submitCode("123456")
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertNil(a.codeError)
   }
 
   func testResendAndTheServersRateLimit() async {
@@ -84,9 +91,14 @@ final class DewAccountTests: XCTestCase {
     await a.resendCode()
     XCTAssertEqual(transport.requests("POST", "/v1/auth/email/start").count, 2)
     XCTAssertEqual(a.signInStep, .waitingForCode(email: "ann@x.com"))
+    XCTAssertTrue(a.codeResent)
     transport.set("POST", "/v1/auth/email/start", .json(["error": ["code": "rate_limited", "message": "Too many sign-in emails."]], status: 429))
     await a.resendCode()
-    XCTAssertEqual(a.signInStep, .failed("Too many tries. Wait a few minutes, then try again."))
+    XCTAssertEqual(a.codeError, "Too many tries. Wait a few minutes, then try again.")
+    XCTAssertEqual(a.signInStep, .waitingForCode(email: "ann@x.com"), "the code already mailed can still be typed")
+    XCTAssertFalse(a.codeResent)
+    a.resetSignIn()
+    XCTAssertNil(a.codeError, "another email starts clean")
   }
 
   func testANewAccountWithoutANameIsAskedOnceSignedIn() async {
@@ -185,16 +197,16 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(transport.requests("POST", "/v1/auth/apple").first?.jsonBody as? [String: String],
                    ["idToken": "apple.jwt.sig", "nonce": "raw-nonce", "name": "Ann Apple"])
     a.logOut()
-    await a.signInWithGoogle(idToken: "google.jwt.sig")
+    await a.signInWithGoogle(idToken: "google.jwt.sig", nonce: "raw-google-nonce")
     XCTAssertTrue(a.isSignedIn)
     XCTAssertEqual(a.profile?.signInMethod, .google)
-    XCTAssertEqual(transport.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "google.jwt.sig"])
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "google.jwt.sig", "nonce": "raw-google-nonce"])
 
-    transport.set("POST", "/v1/auth/google/code", .json(["error": ["code": "email_unverified",
+    transport.set("POST", "/v1/auth/google", .json(["error": ["code": "email_unverified",
                                                               "message": "An account with this email already exists. Sign in with email, then connect this provider."]],
                                                     status: 409))
     a.logOut()
-    await a.signInWithGoogle(idToken: "x")
+    await a.signInWithGoogle(idToken: "x", nonce: "n")
     XCTAssertEqual(a.signInStep, .failed("An account with this email already exists. Sign in with email, then connect this provider."),
                    "the server's words, when it has some")
     a.reportSignInFailure(DewAPIError.invalidInput("Google sign-in was cancelled."))
@@ -204,7 +216,7 @@ final class DewAccountTests: XCTestCase {
   func testSigningInAsSomeoneElseEndsThePreviousSession() async {
     serve(token: "dew_second")
     let a = account(token: "dew_first")
-    await a.signInWithGoogle(idToken: "g")
+    await a.signInWithGoogle(idToken: "g", nonce: "n")
     XCTAssertEqual(a.token, "dew_second")
     for _ in 0..<50 where transport.requests("POST", "/v1/auth/logout").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
     XCTAssertEqual(transport.requests("POST", "/v1/auth/logout").first?.value(forHTTPHeaderField: "Authorization"), "Bearer dew_first")
