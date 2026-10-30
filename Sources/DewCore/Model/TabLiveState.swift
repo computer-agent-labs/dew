@@ -45,6 +45,15 @@ public final class TabLiveState {
   /// reload, profile change) makes its host views embed the new browser's view.
   public var browserGeneration = 0
   public var loadState: LoadState = .notLoaded
+  /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
+  /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
+  public var mainContentLoadedAt: Date?
+  /// A main-frame navigation started and nothing has committed yet, since then (`BrowserState.navigationPendingSince`).
+  /// No UI reads it yet (a later "Still waiting…").
+  public var navigationPendingSince: Date?
+  /// Bumped at every main-document commit (`browserDidStartMainDocument`, same-address reloads too; never an error
+  /// page), at once: Dew Agent checks that its scripts all ran on the document it chose to read.
+  public var documentGeneration = 0
   public var canGoBack = false
   public var canGoForward = false
   public var isAudible = false

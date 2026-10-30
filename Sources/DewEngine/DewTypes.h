@@ -20,6 +20,7 @@ typedef NS_OPTIONS(NSUInteger, DewStateFields) {
   DewStateFieldFocus = 1 << 11,
   DewStateFieldCapture = 1 << 12,
   DewStateFieldPreferredSize = 1 << 13,
+  DewStateFieldContent = 1 << 14,  // mainContentLoadedAt / navigationPendingSince
 };
 
 typedef NS_ENUM(NSInteger, DewDisposition) {

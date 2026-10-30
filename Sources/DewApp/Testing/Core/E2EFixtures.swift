@@ -6,6 +6,8 @@ final class E2EFixtures {
   let baseURL: URL
   private(set) var altOrigin: URL?
   private(set) var refusedOrigin: URL?
+  /// A server that's down until `setComeback(up: true)` (the same pages as the alt origin).
+  private(set) var comebackOrigin: URL?
   private(set) var invalidHostURL: URL?
   private let session: URLSession
 
@@ -38,6 +40,7 @@ final class E2EFixtures {
     let cfg = JSONValue.parse(String(text[start...end]))
     altOrigin = cfg["altOrigin"].string.flatMap(URL.init(string:))
     refusedOrigin = cfg["refusedOrigin"].string.flatMap(URL.init(string:))
+    comebackOrigin = cfg["comebackOrigin"].string.flatMap(URL.init(string:))
     invalidHostURL = cfg["invalidHostURL"].string.flatMap(URL.init(string:))
     return true
   }
@@ -60,6 +63,12 @@ final class E2EFixtures {
   /// Number of HTTP requests the server saw for `path` (pathname only).
   func hits(_ path: String) async -> Int { await get("/__hits", ["path": path])["count"].int ?? 0 }
   func resetHits() async { await send("DELETE", "/__hits") }
+  /// Closes or opens a gate (`/gate?key=K`: a script held while it's closed); true when it is closed now.
+  @discardableResult
+  func setGate(_ key: String, closed: Bool) async -> Bool { await get("/__gate", ["key": key, "state": closed ? "closed" : "open"])["closed"].bool ?? false }
+  /// Starts or stops the comeback server; true when it is up now.
+  @discardableResult
+  func setComeback(up: Bool) async -> Bool { await get("/__comeback", ["state": up ? "up" : "down"])["up"].bool ?? false }
   func healthy() async -> Bool {
     guard let (data, _) = try? await session.data(from: url("/__health")) else { return false }
     return String(data: data, encoding: .utf8) == "ok"

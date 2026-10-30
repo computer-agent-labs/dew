@@ -690,6 +690,12 @@ struct ProcessQuery {
   NSInteger _errorCode;
   NSString* _errorDescription;
   NSURL* _failedURL;
+  /// The main frame's document of the moment for the main-content signal: bumped at every main-frame commit, failure
+  /// and renderer exit, so a renderer's reply about an earlier document (DEW_MSG_CONTENT) is dropped.
+  NSUInteger _contentGeneration;
+  NSDate* _mainContentLoadedAt;
+  NSDate* _navigationPendingSince;
+  NSURL* _pendingNavigationURL;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
   // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
@@ -885,6 +891,12 @@ struct ProcessQuery {
 }
 - (NSURL*)failedURL {
   return _failedURL;
+}
+- (NSDate*)mainContentLoadedAt {
+  return _mainContentLoadedAt;
+}
+- (NSDate*)navigationPendingSince {
+  return _navigationPendingSince;
 }
 - (BOOL)hasVideo {
   return _hasVideo;
@@ -2371,6 +2383,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     f |= DewStateFieldLoading;
     if (!loading) {
       _progress = 1.0;
+      // A navigation that ended without committing or failing (stopped, a download, a 204) is over too.
+      f |= [self endPendingNavigation];
       [self refreshZoomLevel];
       [self syncCommittedURL];
       if (!_faviconURLFetched && _url && ([_url.scheme isEqualToString:@"http"] || [_url.scheme isEqualToString:@"https"])) {
@@ -2395,6 +2409,13 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadStartMainFrame:(NSURL*)documentURL {
+  // A document committed: an error shown for this page is over. Chromium's own retry of an error page (auto-reload) and
+  // any later load of the failed address commit without Dew asking, and `onAddressChange` clears only for another
+  // address. CEF never reports an error page's commit here (`OnLoadError` alone); chrome-error:// is never taken for one.
+  if (![documentURL.scheme.lowercaseString isEqualToString:@"chrome-error"]) {
+    [self clearError];
+  }
+  [self mainDocumentCommitted:documentURL];
   ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
   ++_topSamplePump;  // a pending deadline belongs to the previous document
   ++_topSampleRefresh;
@@ -2444,6 +2465,93 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+// MARK: Main content (additive: none of this touches isLoading, progress, the error or the top-colour sampling)
+
+/// Ends a pending main-frame navigation; returns DewStateFieldContent if there was one.
+- (DewStateFields)endPendingNavigation {
+  if (!_navigationPendingSince) {
+    return 0;
+  }
+  _navigationPendingSince = nil;
+  _pendingNavigationURL = nil;
+  return DewStateFieldContent;
+}
+
+/// A new document generation without its main content yet (a commit, a failure, a renderer exit), ending a pending
+/// navigation unless `keepPending`; returns DewStateFieldContent if anything changed.
+- (DewStateFields)resetMainContentKeepingPending:(BOOL)keepPending {
+  ++_contentGeneration;
+  DewStateFields f = keepPending ? 0 : [self endPendingNavigation];
+  if (_mainContentLoadedAt) {
+    _mainContentLoadedAt = nil;
+    f |= DewStateFieldContent;
+  }
+  return f;
+}
+
+- (DewStateFields)resetMainContent {
+  return [self resetMainContentKeepingPending:NO];
+}
+
+/// A main-frame document committed: asks its renderer to say when the document current there now reaches
+/// DOMContentLoaded (the helper answers at once if it already has). The commit's generation goes with the question and
+/// comes back with the answer, so a late answer about the previous document is dropped (`DEW_MSG_CONTENT`). A new
+/// browser's about:blank commits while its first real navigation is already under way: that one stays pending (else
+/// the blank page would count as the page's content).
+- (void)mainDocumentCommitted:(NSURL*)documentURL {
+  const BOOL blankBeforePending = [documentURL.absoluteString hasPrefix:@"about:blank"] && _pendingNavigationURL &&
+                                  ![_pendingNavigationURL.absoluteString hasPrefix:@"about:blank"];
+  if (DewStateFields f = [self resetMainContentKeepingPending:blankBeforePending]) {
+    [self notify:f];
+  }
+  CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+  if (main) {
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_CONTENT);
+    msg->GetArgumentList()->SetInt(0, (int)_contentGeneration);
+    main->SendProcessMessage(PID_RENDERER, msg);
+  }
+}
+
+- (void)mainContentLoaded {
+  if (_mainContentLoadedAt || _errorCode != 0) {
+    return;
+  }
+  _mainContentLoadedAt = [NSDate date];
+  [self notify:DewStateFieldContent];
+}
+
+- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect {
+  _pendingNavigationURL = url;
+  if (_navigationPendingSince && redirect) {
+    return;  // the same navigation, redirected
+  }
+  _navigationPendingSince = [NSDate date];
+  [self notify:DewStateFieldContent];
+}
+
+/// A main-frame navigation ended with ERR_ABORTED (it became a download, `OnBeforeBrowse` cancelled its redirect, another
+/// navigation replaced it): no error and no commit, so it's no longer pending, unless the abort is an older navigation's
+/// (a replaced one's abort can come after its replacement started: that one stays pending).
+- (void)onMainFrameNavigationAborted:(NSURL*)url {
+  if (url && _pendingNavigationURL && [url isEqual:_pendingNavigationURL]) {
+    if (DewStateFields f = [self endPendingNavigation]) {
+      [self notify:f];
+    }
+  }
+}
+
+/// The current main frame's document finished loading: its DOMContentLoaded is behind it (a document without the
+/// helper's script, one back from the back-forward cache). Never an error page's load: its `OnLoadError` came first and
+/// the error stays until the next commit (`mainContentLoaded`); its frame can report the failed address.
+- (void)onMainFrameLoadEnded:(CefRefPtr<CefFrame>)frame {
+  CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!frame || !main || frame->GetIdentifier().ToString() != main->GetIdentifier().ToString() ||
+      [ToURL(main->GetURL()).scheme.lowercaseString isEqualToString:@"chrome-error"]) {
+    return;
+  }
+  [self mainContentLoaded];
+}
+
 - (void)onLoadEndMainFrame:(int)httpStatus {
   [self observeContentFrames];  // a cross-process navigation brings a new RWHV
   [self scheduleContentFill];
@@ -2483,7 +2591,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _errorDescription = desc;
   _failedURL = url;
-  [self notify:DewStateFieldLoading];
+  [self notify:DewStateFieldLoading | [self resetMainContent]];
 }
 
 - (void)onMainFrameNavigationCancelled {
@@ -2507,7 +2615,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _mediaFrames.clear();
   _isAudible = NO;
   _isEditableFocused = NO;
-  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus];
+  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus | [self resetMainContent]];
 }
 
 - (void)onMediaAccessVideo:(BOOL)video audio:(BOOL)audio {
@@ -2643,6 +2751,15 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == DEW_MSG_EDITED) {
     [self.delegate browserUserDidEdit:self];
+  } else if (name == DEW_MSG_CONTENT) {
+    // The main frame's document that was current when its commit's generation reached the renderer has reached
+    // DOMContentLoaded: taken only from the current main frame, for the current generation, with no error shown.
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (!args || args->GetSize() < 1 || !frame || !main ||
+        frame->GetIdentifier().ToString() != main->GetIdentifier().ToString() || args->GetInt(0) != (int)_contentGeneration) {
+      return;
+    }
+    [self mainContentLoaded];
   } else if (name == DEW_MSG_PROCESS) {
     if (!args || args->GetSize() < 2) {
       return;

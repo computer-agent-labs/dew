@@ -442,6 +442,7 @@ void Client::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
   }
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadEndMainFrame:httpStatusCode];
+    [b onMainFrameLoadEnded:frame];
   }
 }
 
@@ -459,6 +460,7 @@ void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
     // Navigations replaced by another navigation / downloads: no error for the page, only the
     // news that it was cancelled (a crash reload that never loads is forgotten, TabRuntime).
     if (DewBrowser* b = Resolve(browser)) {
+      [b onMainFrameNavigationAborted:ToURL(failedUrl)];
       [b onMainFrameNavigationCancelled];
     }
     return;
@@ -513,6 +515,10 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     return false;
   }
   const bool main = frame->IsMain();
+  if (main && is_redirect) {
+    // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
+    [b onMainFrameNavigationStarted:url redirect:YES];
+  }
   DewNavigationPolicy policy = [b decidePolicyForURL:url
                                         isMainFrame:main
                                         userGesture:user_gesture
@@ -542,6 +548,9 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
       [b onPrompt:req];
     });
     return true;
+  }
+  if (main && !is_redirect) {
+    [b onMainFrameNavigationStarted:url redirect:NO];
   }
   return false;
 }

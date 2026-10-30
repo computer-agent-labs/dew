@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Early DOMContentLoaded</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<!-- The page fires its own DOMContentLoaded long before the real one: only the browser's counts. -->
+<script>
+  document.dispatchEvent(new Event('DOMContentLoaded'));
+  window.dispatchEvent(new Event('DOMContentLoaded'));
+  window.__early = performance.now();
+</script>
+<!-- Holds the parser until the test opens the gate (a blocking script fetch): the real DOMContentLoaded comes after. -->
+<script src="/gate?key=early-dcl"></script>
+</head>
+<body>
+<p>Parsed after the delay.</p>
+<script>F.ready();</script>
+</body>
+</html>

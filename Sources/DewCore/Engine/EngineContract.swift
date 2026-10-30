@@ -156,6 +156,13 @@ public struct BrowserState: Equatable, Sendable {
   public var zoomLevel: Double = 0
   public var isCrashed: Bool = false
   public var lastError: LoadError?
+  /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
+  /// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
+  /// Additive: `isLoading` / `progress` keep their meaning (the page can go on loading long after).
+  public var mainContentLoadedAt: Date?
+  /// A main-frame navigation started and nothing has committed (nor failed, nor been aborted, nor stopped) since: when it started (its
+  /// redirects keep the time). nil otherwise.
+  public var navigationPendingSince: Date?
   public var hasVideo: Bool = false
   public var isInPictureInPicture: Bool = false
   public var isSecure: Bool = false
@@ -190,6 +197,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
+    public static let content = Fields(rawValue: 1 << 14)   // mainContentLoadedAt / navigationPendingSince
     public static let all = Fields(rawValue: ~0)
   }
 }

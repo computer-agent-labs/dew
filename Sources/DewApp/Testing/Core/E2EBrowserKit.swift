@@ -70,6 +70,8 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var keyEvents: [KeyRecord] = []
   private(set) var focusChanges: [Bool] = []
   private(set) var scriptMessages: [(name: String, body: String, origin: URL?, isMainFrame: Bool)] = []
+  /// Main documents committed (`browserDidStartMainDocument`: CEF's `OnLoadStart`; never an error page's).
+  private(set) var mainDocumentStarts = 0
 
   // Policies (tests tweak these).
   var openDecision: (OpenRequest) -> OpenDecision = { _ in .allow }
@@ -98,6 +100,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
     if stateEvents.count > 20_000 { stateEvents.removeFirst(5_000) }
   }
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) { faviconUpdates += 1; lastFavicon = image }
+  func browserDidStartMainDocument(_ browser: any BrowserHandle) { mainDocumentStarts += 1 }
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
     let r = OpenRequest(url: url, disposition: disposition, features: features, userGesture: userGesture)
     openRequests.append(r)

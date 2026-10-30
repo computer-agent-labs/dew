@@ -807,6 +807,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
 
+      // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
+      addErrorCardTests(s)
+
       // MARK: Liquid Glass frame and sidebar (UILiquidGlassTests.swift)
       addLiquidGlassTests(s)
 

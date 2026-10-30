@@ -115,6 +115,12 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) NSInteger errorCode;  // 0 == no error
 @property(nonatomic, readonly, copy, nullable) NSString* errorDescription;
 @property(nonatomic, readonly, copy, nullable) NSURL* failedURL;
+/// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
+/// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
+@property(nonatomic, readonly, copy, nullable) NSDate* mainContentLoadedAt;
+/// A main-frame navigation started and nothing has committed (nor failed, nor been aborted, nor stopped) since: when it started (its
+/// redirects keep the time); nil otherwise.
+@property(nonatomic, readonly, copy, nullable) NSDate* navigationPendingSince;
 @property(nonatomic, readonly) BOOL hasVideo;
 @property(nonatomic, readonly) BOOL isInPictureInPicture;
 @property(nonatomic, readonly) BOOL isSecure;

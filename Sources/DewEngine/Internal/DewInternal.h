@@ -37,6 +37,7 @@
 #define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]
 #define DEW_MSG_EDITED "dew.edited"         // [] the user changed a field of the frame (trusted input event)
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
+#define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation] once that document reached DOMContentLoaded
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -285,7 +286,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward;
 - (void)onLoadStartMainFrame:(nullable NSURL*)documentURL;
 - (void)onLoadEndMainFrame:(int)httpStatus;
+- (void)onMainFrameLoadEnded:(CefRefPtr<CefFrame>)frame;
+- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect;
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
+- (void)onMainFrameNavigationAborted:(NSURL* _Nullable)url;
 - (void)onMainFrameNavigationCancelled;
 - (void)onRenderProcessTerminated:(int)status;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;

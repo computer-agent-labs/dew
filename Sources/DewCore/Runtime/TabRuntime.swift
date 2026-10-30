@@ -311,6 +311,8 @@ public final class TabRuntime {
     let live = tab.liveState
     live.hasBrowser = false
     live.loadState = .notLoaded
+    live.mainContentLoadedAt = nil
+    live.navigationPendingSince = nil
     live.canGoBack = false
     live.canGoForward = false
     live.isAudible = false
@@ -980,6 +982,10 @@ public final class TabRuntime {
       live.canGoBack = state.canGoBack
       live.canGoForward = state.canGoForward
     }
+    if changed.contains(.content) {
+      if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
+      if live.navigationPendingSince != state.navigationPendingSince { live.navigationPendingSince = state.navigationPendingSince }
+    }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
     if changed.contains(.audio) { live.isAudible = state.isAudible; live.isMuted = state.isMuted }
     if changed.contains(.fullscreen) {
@@ -1322,7 +1328,10 @@ public final class TabRuntime {
       appliedUserAgents[id] = nil
       onBrowserGone?(id)
     }
-    if let tab = findTab(id) { tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false }
+    if let tab = findTab(id) {
+      tab.liveState.hasBrowser = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
+      tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
+    }
     pendingTabs[id] = nil
   }
 
@@ -1655,6 +1664,7 @@ public final class TabRuntime {
       runtime?.launcherPages.remove(id)
       runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      tab.liveState.documentGeneration &+= 1
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
       runtime.onDocumentLoadStarted?(tab.id)

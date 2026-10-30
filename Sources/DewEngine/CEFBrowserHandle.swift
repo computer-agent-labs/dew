@@ -55,6 +55,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL)
     }
+    s.mainContentLoadedAt = core.mainContentLoadedAt
+    s.navigationPendingSince = core.navigationPendingSince
     s.hasVideo = core.hasVideo
     s.isInPictureInPicture = core.isInPictureInPicture
     s.isSecure = core.isSecure
