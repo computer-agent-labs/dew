@@ -1,6 +1,9 @@
-// First-launch intro: generated from the glass intro study (look "k-meld-6s", 6 s) by its
-// shader export script. Don't edit here: change the study and export again.
-//
+// Generated Metal source for the first-launch intro (6 s). Its generator isn't part of this repository: edit the
+// source here.
+
+/// The first-launch intro's Metal source (`GlassIntro`), compiled when it plays.
+enum GlassIntroShader {
+  static let source = #"""
 // The look's settings are constants; P holds what the app passes for the window about to open, in order:
 // paneHalfX, paneHalfY, paneCenterX, paneCenterY, paneRadius.
 
@@ -740,4 +743,6 @@ kernel void glassIntro(texture2d<float, access::write> out [[texture(0)]],
     return;
   }
   out.write(float4(saturate(c), 1.0), gid);
+}
+"""#
 }

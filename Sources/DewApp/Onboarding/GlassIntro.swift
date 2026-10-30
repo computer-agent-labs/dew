@@ -6,7 +6,7 @@ import DewCore
 /// First launch, before the onboarding window shows: over the desktop, which dims, the app's glass sheet comes up
 /// exactly where the window is about to open; a sunrise lights it from below and a drop's ring clears the dew on it;
 /// then the dimming lifts and the window takes the glass's place.
-/// `GlassIntro.metal` draws it into a transparent window above everything, whose alpha darkens the real desktop (no
+/// `GlassIntroShader` draws it into a transparent window above everything, whose alpha darkens the real desktop (no
 /// screenshot or screen-recording permission). Any key or click skips it.
 @MainActor
 final class GlassIntro: NSObject, MTKViewDelegate {
@@ -26,12 +26,14 @@ final class GlassIntro: NSObject, MTKViewDelegate {
 
   private let overlay: IntroWindow
   private let view: MTKView
+  private let device: MTLDevice
   private let queue: MTLCommandQueue
-  private let pipeline: MTLComputePipelineState
+  /// Set once the shader has compiled.
+  private var pipeline: MTLComputePipelineState?
   /// The shader's (unused here) desktop texture.
   private let blank: MTLTexture
   /// What the shader takes at run time: the glass's half size, centre and corner radius, in screen heights from the
-  /// screen's centre (y up), as in `GlassIntro.metal`'s header.
+  /// screen's centre (y up), as in `GlassIntroShader`'s header.
   private let glass: [Float]
   private var onReveal: (() -> Void)?
   private var onDone: (() -> Void)?
@@ -39,17 +41,15 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private var frame = 0
   private var revealed = false
 
-  /// Lines the glass up with `window` (sized and placed, not yet shown). Nil without Metal or the shader: show the
-  /// window at once instead. `reveal` shows the window (under the glass); `done` runs once the glass is gone.
+  /// Lines the glass up with `window` (sized and placed, not yet shown). Nil without Metal: show the window at once
+  /// instead. `reveal` shows the window (under the glass); `done` runs once the glass is gone.
   init?(over window: NSWindow, reveal: @escaping () -> Void, done: @escaping () -> Void) {
     guard let screen = window.screen ?? NSScreen.main, let device = MTLCreateSystemDefaultDevice(),
-          let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary(),
-          let function = library.makeFunction(name: "glassIntro"),
-          let pipeline = try? device.makeComputePipelineState(function: function) else { return nil }
+          let queue = device.makeCommandQueue() else { return nil }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
     guard let blank = device.makeTexture(descriptor: descriptor) else { return nil }
+    self.device = device
     self.queue = queue
-    self.pipeline = pipeline
     self.blank = blank
     let s = screen.frame, f = window.frame, h = s.height
     glass = [f.width / 2 / h, f.height / 2 / h, (f.midX - s.midX) / h, (f.midY - s.midY) / h, Self.cornerRadius / h]
@@ -76,14 +76,29 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     overlay.onSkip = { [weak self] in self?.reveal(fading: 0.3) }
   }
 
+  /// Compiles the shader (off the main thread, with macOS's Metal compiler), then plays; if it doesn't compile, shows
+  /// the window at once.
   func play() {
-    overlay.setFrame(overlay.screen?.frame ?? overlay.frame, display: true)
-    overlay.makeKeyAndOrderFront(nil)
-    // Never outstay the intro, even if no frames come (an asleep display draws none).
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(Self.duration + 2))
-      self?.reveal(fading: 0)
+    Task { @MainActor [weak self, device] in
+      let pipeline = try? await Self.makePipeline(device)
+      guard let self else { return }
+      guard let pipeline else { return reveal(fading: 0) }
+      self.pipeline = pipeline
+      overlay.makeKeyAndOrderFront(nil)
+      // Never outstay the intro, even if no frames come (an asleep display draws none).
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(Self.duration + 2))
+        self?.reveal(fading: 0)
+      }
     }
+  }
+
+  private nonisolated static func makePipeline(_ device: MTLDevice) async throws -> MTLComputePipelineState? {
+    let options = MTLCompileOptions()
+    options.mathMode = .fast
+    let library = try await device.makeLibrary(source: GlassIntroShader.source, options: options)
+    guard let function = library.makeFunction(name: "glassIntro") else { return nil }
+    return try await device.makeComputePipelineState(function: function)
   }
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -93,7 +108,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     if start == 0 { start = now }
     let t = now - start
     if t >= Self.revealTime { reveal(fading: Self.fadeTime) }
-    guard let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer(),
+    guard let pipeline, let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer(),
           let encoder = cmd.makeComputeCommandEncoder() else { return }
     let target = drawable.texture
     encoder.setComputePipelineState(pipeline)
