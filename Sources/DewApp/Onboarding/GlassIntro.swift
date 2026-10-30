@@ -159,4 +159,6 @@ private final class IntroWindow: NSWindow {
   override var canBecomeKey: Bool { true }
   override func keyDown(with event: NSEvent) { onSkip?() }
   override func mouseDown(with event: NSEvent) { onSkip?() }
+  override func rightMouseDown(with event: NSEvent) { onSkip?() }
+  override func otherMouseDown(with event: NSEvent) { onSkip?() }
 }
