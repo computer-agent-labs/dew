@@ -49,6 +49,21 @@ extension UISuites {
       try await ctx.waitUntil("the newer card's ✕ dismissed its toast", timeout: 3) { !shown(newer) }
     }
 
+    // A shortcut nudge names its key (onboarding walkthrough, 2026-10-30): ⌘N in Modern showed "Next time, try the
+    // Dew way!" with no key, because the app's toast bridge dropped the request's shortcut.
+    s.test("toasts: a shortcut nudge shows its key caps", requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let id = "e2e.toast.keys"
+      app.showToast(ToastRequest(id: id, title: "Next time, try the Dew way!", icon: "keyboard.fill", decaying: true,
+                                 shortcut: Shortcut("n", [.option]), shortcutText: "Hit"))
+      defer { app.toasts.dismiss(id: id) }
+      let toast = try ctx.unwrap(app.toasts.visibleToasts.first { $0.id == id }, "the nudge is posted")
+      ctx.expectEqual(toast.keys, Shortcut("n", [.option]).strings, "the toast carries the shortcut's key caps")
+      ctx.expectEqual(toast.keysLabel, "Hit", "and its label")
+      try await ctx.waitUntil("the key caps are on screen", timeout: 3) { E2EViewFrames.frame("toast.keys.\(id)", in: w) != nil }
+    }
+
     // Toasts follow the Liquid Glass design (2026-10-28): on the glass frame a card is the floating sidebar's
     // glass over the page, so a striped page shows through it, blurred; on the solid frame it's the flat frame colour.
     // Read from the card's empty right half, beside its short text, between the title row and the bottom edge.

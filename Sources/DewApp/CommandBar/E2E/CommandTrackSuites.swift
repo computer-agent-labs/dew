@@ -381,11 +381,15 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("Import from Chrome") {
           importer.presentImport(browser: .chrome)
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
-          await ctx.sleep(0.5)
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          try await ctx.waitUntil("profile counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+          await ctx.sleep(0.4)
           ctx.capture(w, "import-confirm")
-          let flow = try ctx.unwrap(importer.flow, "import flow")
           ctx.expectEqual(flow.profiles.map(\.name), ["Personal"], "profile name from Local State")
-          flow.selectedTypes = [.history, .bookmarks, .session, .extensions]   // no cookies: that would ask for the Keychain
+          ctx.expectEqual(flow.kind(of: .history)?.count, 2, "pages of history counted before importing")
+          ctx.expectEqual(flow.kind(of: .bookmarks)?.count, 3, "bookmarks counted")
+          flow.selectedTypes = [.history, .bookmarks, .session, .extensions]   // no cookies / passwords: they'd ask for the Keychain
+          ctx.expect(flow.upcomingPrompts.isEmpty, "no prompt ahead without cookies / passwords", "\(flow.upcomingPrompts)")
           importer.startImport(flow)
           try await ctx.waitUntil("extension offer", timeout: 20) { flow.stage == .extensions }
           await ctx.sleep(0.5)
@@ -394,6 +398,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(summary.historyItems, 2, "history items")
           ctx.expectEqual(summary.bookmarks, 3, "bookmarks")
           ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper"], "Web Store extension offered")
+          ctx.expect(flow.promptLog.isEmpty, "no macOS prompt", "\(flow.promptLog)")
           importer.finishExtensions(flow)
         }
 
@@ -408,6 +413,362 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await d.e2eSelectWorkspace(id: favorites.id)
           await ctx.sleep(0.6)
           ctx.capture(w, "import-favorites-workspace")
+        }
+      }
+
+      s.test("import: Esc closes the options, not the import", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let home = try FixtureChromeHome.make()
+        let originalLocator = importer.locator
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        ctx.onCleanup {
+          importer.dismiss()
+          importer.locator = originalLocator
+          try? FileManager.default.removeItem(at: home)
+        }
+        try await ctx.step("options open, Esc, options closed") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
+          flow.showOptions = true
+          await ctx.sleep(0.8)
+          ctx.capture(w, "import-options")
+          if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { _ = system.env.escapeClosesTransientPanel?() }
+          try await ctx.waitUntil("Esc closed the options", timeout: 3) { !flow.showOptions }
+          await ctx.sleep(0.3)
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "the import itself stays")
+          if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.clickOut(keyboardShortcut: true) }
+          try await ctx.waitUntil("a second Esc closes the import", timeout: 3) { system.env.modals.modal == nil }
+        }
+      }
+
+      s.test("import: a declined Keychain prompt says so, asks once, and Try again brings the rest", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let home = try FixtureChromeHome.make(withSecrets: true)
+        let originalLocator = importer.locator
+        let originalKeys = importer.keyProvider
+        let keys = E2EScriptedKeychain(answers: [nil, FixtureChromeHome.safeStoragePassword, nil])
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.keyProvider = keys
+        ctx.onCleanup {
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.keyProvider = originalKeys
+          try? FileManager.default.removeItem(at: home)
+        }
+        let flow = try await ctx.step("import, decline the Keychain") { () -> ImportFlow in
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
+          flow.selectedTypes = [.history, .cookies, .passwords]
+          ctx.expectEqual(flow.upcomingPrompts, [.keychain], "the heads-up warns of the Keychain prompt")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-keychain-heads-up")
+          importer.startImport(flow)
+          try await ctx.waitUntil("declined, said so", timeout: 20) { flow.problem != nil && flow.stage != .importing }
+          return flow
+        }
+        try await ctx.step("the decline is shown with a way on") {
+          let problem = try ctx.unwrap(flow.problem, "problem")
+          ctx.expectEqual(problem.kind, .keychainDeclined, "kind")
+          ctx.expectEqual(Set(problem.kinds), [.cookies, .passwords], "cookies and passwords left out")
+          ctx.expect(problem.canContinueWithout, "history came in: can go on without")
+          ctx.expect(problem.message.contains("Keychain"), "the message names the Keychain", problem.message)
+          ctx.expectEqual(keys.asked, 1, "one Keychain prompt for cookies and passwords together")
+          ctx.expectEqual(flow.promptLog, [.keychain], "prompt log")
+          ctx.expectEqual(flow.summary?.historyItems, 2, "history imported anyway")
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "the import stays open (not a silent end)")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-keychain-declined")
+        }
+        try await ctx.step("Try again: asks once more, brings cookies and passwords") {
+          importer.retryDeclined(flow)
+          try await ctx.waitUntil("finished", timeout: 20) { flow.stage != .importing && flow.problem == nil && system.env.modals.modal == nil }
+          ctx.expectEqual(keys.asked, 2, "one more prompt for the retry")
+          let summary = try ctx.unwrap(flow.summary, "summary")
+          ctx.expect(summary.cookies > 0, "cookies imported", "\(summary.cookies)")
+          ctx.expectEqual(summary.passwords, 1, "the login imported")
+          ctx.expect(summary.declined.isEmpty, "nothing left out", "\(summary.declined)")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-keychain-retried-toast")
+        }
+        try await ctx.step("decline again, Continue without: the toast says what stayed out") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let again = try ctx.unwrap(importer.currentFlow, "flow")
+          try await ctx.waitUntil("counted", timeout: 10) { !again.scanning }
+          again.selectedTypes = [.history, .passwords]
+          importer.startImport(again)
+          try await ctx.waitUntil("declined", timeout: 20) { again.problem?.kind == .keychainDeclined }
+          importer.finishWithoutDeclined(again)
+          try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
+          let toast = try ctx.unwrap(app.toasts.toasts.first { $0.id == "browserImport.done" }, "result toast")
+          ctx.expect(toast.text.contains("weren't imported"), "the toast says passwords stayed out", toast.text)
+          ctx.capture(w, "import-continue-without-toast")
+        }
+      }
+
+      s.test("import: Chrome's data kept by macOS → Files & Folders opens, the import goes on once Dew is back", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+        let home = try FixtureChromeHome.make()
+        let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        var opened: [URL] = []
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.forgetBrowserDataAllowed(.chrome)
+        importer.treatsFixtureHomeAsProtected = true
+        importer.openSystemSettings = { opened.append($0) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+        ctx.onCleanup {
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.treatsFixtureHomeAsProtected = false
+          importer.forgetBrowserDataAllowed(.chrome)
+          try? FileManager.default.removeItem(at: home)
+        }
+        let flow = try await ctx.step("the heads-up names the switch before anything is read") { () -> ImportFlow in
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read yet")
+          ctx.expect(flow.scan == nil && !flow.scanning, "no scan of a kept folder before the user goes on")
+          flow.selectedTypes = [.history, .bookmarks]
+          ctx.expectEqual(flow.upcomingPrompts, [.browserData], "heads-up")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-chrome-heads-up")
+          return flow
+        }
+        try await ctx.step("Import: turned down → Files & Folders opens, the flow waits") {
+          importer.startImport(flow)
+          try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
+          ctx.expectEqual(opened.count, 1, "System Settings opened once")
+          ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "on Files & Folders", "\(opened)")
+          ctx.expectEqual(flow.promptLog, [.browserData], "one browser-data step")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-chrome-waiting-files-and-folders")
+          // The click on the window that brings Dew back must not close the import waiting for the switch.
+          system.env.modals.clickOut(keyboardShortcut: false)
+          await ctx.sleep(0.2)
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "a backdrop click keeps the waiting import")
+        }
+        try await ctx.step("switch on, Dew back in front: the import goes on by itself") {
+          try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+          NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+          try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
+          ctx.expectEqual(flow.summary?.historyItems, 2, "history")
+          ctx.expectEqual(flow.summary?.bookmarks, 3, "bookmarks")
+          ctx.expectEqual(opened.count, 1, "System Settings not opened again")
+        }
+      }
+
+      s.test("import: closing the import while it waits for a System Settings switch says it stopped", timeout: 60,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
+        guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+        let home = try FixtureChromeHome.make()
+        let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.forgetBrowserDataAllowed(.chrome)
+        importer.treatsFixtureHomeAsProtected = true
+        importer.openSystemSettings = { _ in }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+        ctx.onCleanup {
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.treatsFixtureHomeAsProtected = false
+          importer.forgetBrowserDataAllowed(.chrome)
+          try? FileManager.default.removeItem(at: home)
+        }
+        try await ctx.step("waiting, Esc: closed, and a toast says it stopped") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          flow.selectedTypes = [.history]
+          importer.startImport(flow)
+          try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
+          if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.clickOut(keyboardShortcut: true) }
+          try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }
+          try await ctx.waitUntil("the toast says it stopped", timeout: 3) {
+            app.toasts.toasts.contains { $0.id == "browserImport.done" && $0.title.contains("cancelled") }
+          }
+          ctx.capture(w, "import-closed-while-waiting-toast")
+        }
+      }
+
+      s.test("import: Safari without Full Disk Access → its pane opens, the grant is picked up by itself", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-safari-\(UUID().uuidString)")
+        let safari = home.appendingPathComponent("Library/Safari")
+        try fm.createDirectory(at: safari, withIntermediateDirectories: true)
+        let plist: [String: Any] = ["WebBookmarkType": "WebBookmarkTypeList", "Children": [
+          ["WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksBar", "Children": [
+            ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://e2e-safari.example.com/", "URIDictionary": ["title": "Safari page"]]]]]]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: safari.appendingPathComponent("Bookmarks.plist"))
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        var opened: [URL] = []
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.openSystemSettings = { opened.append($0) }
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
+        ctx.onCleanup {
+          try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safari.path)
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          try? fm.removeItem(at: home)
+        }
+        try await ctx.step("no access: the pane opens, the flow waits, then picks the grant up") {
+          importer.presentImport(browser: .safari)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          ctx.expectEqual(flow.access, .needsFullDiskAccess, "detected without a prompt")
+          flow.selectedTypes = [.bookmarks]
+          ctx.expectEqual(flow.upcomingPrompts, [.fullDiskAccess], "heads-up")
+          importer.startImport(flow)
+          try await ctx.waitUntil("waiting", timeout: 5) { flow.access == .waitingForFullDiskAccess }
+          ctx.expect(opened.last?.absoluteString.contains("Privacy_AllFiles") == true, "Full Disk Access pane", "\(opened)")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-safari-waiting-full-disk-access")
+          system.env.modals.clickOut(keyboardShortcut: false)
+          await ctx.sleep(0.2)
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "a backdrop click keeps the waiting import")
+          try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safari.path)
+          try await ctx.waitUntil("picked up and imported", timeout: 15) { flow.stage == .finished }
+          ctx.expectEqual(flow.summary?.bookmarks, 1, "the bookmark")
+          ctx.expectEqual(opened.count, 1, "opened once")
+        }
+      }
+
+      s.test("import: Stop says it stopped (never silently)", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let home = try FixtureChromeHome.make()
+        let originalLocator = importer.locator
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        ctx.onCleanup {
+          importer.dismiss()
+          importer.locator = originalLocator
+          try? FileManager.default.removeItem(at: home)
+        }
+        try await ctx.step("start and stop at once") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
+          flow.selectedTypes = [.history, .bookmarks]
+          importer.startImport(flow)
+          importer.cancelImport(flow)
+          try await ctx.waitUntil("stopped, said so", timeout: 10) { flow.problem != nil && flow.stage != .importing }
+          ctx.expectEqual(flow.problem?.kind, .cancelled, "kind")
+          ctx.expectEqual(flow.problem?.message, "Import cancelled. Nothing was imported.", "message")
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "shown in the import")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-cancelled")
+        }
+      }
+
+      s.test("import: a Web Store page opens once per extension", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, _, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let extensions = try ctx.unwrap(system.extensions, "extensions")
+        // A known password manager that isn't installed (picking it opens its store page).
+        let onePassword = try ctx.unwrap(ExtensionDefaults.passwordManagers.map(\.id).first { extensions.model.info($0) == nil },
+                                         "a password manager that isn't installed")
+        let fixtureID = "aaaabbbbccccddddeeeeffffgggghhhh"
+        let originalPasswordManager = extensions.model.settings.defaultPasswordManager
+        ctx.onCleanup {
+          extensions.model.setDefaultPasswordManager(originalPasswordManager)
+          extensions.pendingDefaultIDs.remove(onePassword)
+          importer.dismiss()
+        }
+        @MainActor func storePages(_ id: String) -> Int {
+          system.env.context.tabs.filter { $0.url?.host == "chromewebstore.google.com" && $0.url?.path.contains(id) == true }.count
+        }
+        try await ctx.step("picking the same password manager twice, then importing it") {
+          extensions.setDefaultPasswordManager(onePassword)
+          extensions.setDefaultPasswordManager(onePassword)
+          try await ctx.waitUntil("its store page", timeout: 5) { storePages(onePassword) >= 1 }
+          let flow = ImportFlow(presetTypes: nil)
+          flow.extensions = [ImportedExtension(id: onePassword, name: "1Password"), ImportedExtension(id: fixtureID, name: "Fixture Helper")]
+          importer.requestAllInstalls(flow)
+          importer.requestInstall(fixtureID, in: flow, switchToTab: false)
+          await ctx.sleep(0.5)
+          ctx.expectEqual(storePages(onePassword), 1, "one store page for the password manager")
+          ctx.expectEqual(storePages(fixtureID), 1, "one store page for the other extension")
+        }
+      }
+
+      s.test("import: Arc and Zen land one to one (spaces, pinned, favorites → applets, folders, splits)", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
+        let home = try FixtureSidebarHomes.make()
+        let originalLocator = importer.locator
+        let appletsBefore = app.library.applets(in: .shared)
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        ctx.onCleanup {
+          for applet in app.library.applets(in: .shared) where !appletsBefore.contains(where: { $0 === applet }) { app.library.removeApplet(applet) }
+          importer.dismiss()
+          importer.locator = originalLocator
+          try? FileManager.default.removeItem(at: home)
+        }
+        for browser in [ImportBrowser.arc, .zen] {
+          try await ctx.step("import \(browser.displayName)'s sidebar") {
+            let free = BrowserLibrary.maxApplets - app.library.applets(in: .shared).count
+            importer.presentImport(browser: browser)
+            try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+            let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+            try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+            ctx.expectEqual(flow.scan?.summary, browser == .arc ? "1 space · 2 pinned · 2 favorites" : "1 space · 2 pinned · 2 essentials", "summary")
+            await ctx.sleep(0.3)
+            ctx.capture(w, "import-\(browser.rawValue)-confirm")
+            flow.selectedTypes = [.session]
+            importer.startImport(flow)
+            try await ctx.waitUntil("done", timeout: 20) { system.env.modals.modal == nil && flow.stage != .importing }
+            let summary = try ctx.unwrap(flow.summary, "summary")
+            ctx.expectEqual(summary.workspaces, 1, "the space → a workspace")
+            ctx.expectEqual(summary.lockedPages, 2 + max(0, 2 - free), "pinned → locked pages (+ favorites past the applet places)")
+            ctx.expectEqual(summary.applets, min(2, free), "favorites → applets")
+            let title = browser == .arc ? "Arc Work" : "Zen Work"
+            let workspace = try ctx.unwrap(app.library.workspaces.first { $0.title == title }, "\(title) workspace")
+            ctx.expectEqual(workspace.icon, "💼", "the space's icon")
+            ctx.expect(workspace.folders.contains { $0.name == "Projects" && $0.dividers.map(\.name) == ["Archive"] }, "folder + divider",
+                       "\(workspace.folders.map(\.name))")
+            ctx.expectEqual(workspace.tabs.filter(\.displayInSideView).count, 1, "the split's second page to the side")
+            await d.e2eSelectWorkspace(id: workspace.id.uuidString)
+            await ctx.sleep(0.8)
+            ctx.capture(w, "import-\(browser.rawValue)-sidebar")
+          }
         }
       }
 
@@ -562,7 +923,9 @@ extension E2EContext {
 /// A fake home with a Chrome profile ("Personal"): 2 visited pages, a bookmarks bar (Mail, Work/Tracker) + other
 /// bookmark, a session with one window, one Web Store extension.
 enum FixtureChromeHome {
-  static func make() throws -> URL {
+  static let safeStoragePassword = "e2e-fixture-safe-storage"
+
+  static func make(withSecrets: Bool = false) throws -> URL {
     let fm = FileManager.default
     let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-import-\(UUID().uuidString)")
     let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
@@ -616,6 +979,117 @@ enum FixtureChromeHome {
     let ext = profile.appendingPathComponent("Extensions/aaaabbbbccccddddeeeeffffgggghhhh/1.0_0")
     try fm.createDirectory(at: ext, withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: ["name": "Fixture Helper", "version": "1.0"]).write(to: ext.appendingPathComponent("manifest.json"))
+    if withSecrets { try addSecrets(profile: profile) }
+    return home
+  }
+
+  /// A cookie store (v24, domain-hashed values) and a login, encrypted with `safeStoragePassword`.
+  static func addSecrets(profile: URL) throws {
+    let fm = FileManager.default
+    try fm.createDirectory(at: profile.appendingPathComponent("Network"), withIntermediateDirectories: true)
+    let crypto = ChromiumCookieDecryptor(password: safeStoragePassword)
+    func hex(_ data: Data) -> String { "X'" + data.map { String(format: "%02X", $0) }.joined() + "'" }
+    let future = Int64((Date().addingTimeInterval(86_400 * 30).timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
+    var db: OpaquePointer?
+    guard sqlite3_open(profile.appendingPathComponent("Network/Cookies").path, &db) == SQLITE_OK else { throw E2EFailure(description: "sqlite open") }
+    let cookies = """
+      CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
+      INSERT INTO meta VALUES ('version', '24');
+      CREATE TABLE cookies(creation_utc INTEGER NOT NULL, host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, encrypted_value BLOB NOT NULL,
+        path TEXT NOT NULL, expires_utc INTEGER NOT NULL, is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, is_persistent INTEGER NOT NULL,
+        samesite INTEGER NOT NULL);
+      INSERT INTO cookies VALUES (0, '.e2e-import.example.com', 'e2e_sid', '', \(hex(crypto.encrypt("fixture", hostKey: ".e2e-import.example.com", hashPrefix: true))),
+        '/', \(future), 1, 1, 1, 1);
+      """
+    let cookiesOK = sqlite3_exec(db, cookies, nil, nil, nil) == SQLITE_OK
+    sqlite3_close(db)
+    guard cookiesOK else { throw E2EFailure(description: "cookies fixture") }
+    guard sqlite3_open(profile.appendingPathComponent("Login Data").path, &db) == SQLITE_OK else { throw E2EFailure(description: "sqlite open") }
+    let logins = """
+      CREATE TABLE logins (origin_url VARCHAR NOT NULL, username_value VARCHAR, password_value BLOB, signon_realm VARCHAR NOT NULL,
+        blacklisted_by_user INTEGER NOT NULL);
+      INSERT INTO logins VALUES ('https://e2e-import.example.com/login', 'e2e-user', \(hex(crypto.encrypt("e2e-pass", hostKey: "", hashPrefix: false))),
+        'https://e2e-import.example.com/', 0);
+      """
+    let loginsOK = sqlite3_exec(db, logins, nil, nil, nil) == SQLITE_OK
+    sqlite3_close(db)
+    guard loginsOK else { throw E2EFailure(description: "logins fixture") }
+  }
+}
+
+/// Answers the import's Keychain asks from a script (nil = the user declined), counting them.
+final class E2EScriptedKeychain: SafeStorageKeyProvider, @unchecked Sendable {
+  private let lock = NSLock()
+  private var answers: [String?]
+  private var _asked = 0
+  var asked: Int { lock.withLock { _asked } }
+  init(answers: [String?]) { self.answers = answers }
+  func safeStoragePassword(for browser: ImportBrowser) throws(BrowserImportError) -> String {
+    let answer: String? = lock.withLock {
+      _asked += 1
+      return answers.isEmpty ? nil : answers.removeFirst()
+    }
+    guard let answer else { throw .keychainDenied }
+    return answer
+  }
+}
+
+/// A fake home with an Arc sidebar and a Zen profile, each: one space "… Work" 💼 with a folder "Projects" (a
+/// sub-folder "Archive" in it) of two pinned pages, a split of two pages, and two favorites / essentials.
+enum FixtureSidebarHomes {
+  static func make() throws -> URL {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-sidebar-\(UUID().uuidString)")
+    // Arc
+    let arcData = home.appendingPathComponent("Library/Application Support/Arc/User Data/Default")
+    try fm.createDirectory(at: arcData, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: ["profile": [:] as [String: Any]]).write(to: arcData.appendingPathComponent("Preferences"))
+    func tab(_ id: String, _ url: String, _ title: String) -> [String: Any] {
+      ["id": id, "childrenIds": [] as [String], "data": ["tab": ["savedTitle": title, "savedURL": url]]]
+    }
+    let items: [Any] = [
+      "fav", ["id": "fav", "childrenIds": ["f1", "f2"], "data": ["itemContainer": [:] as [String: Any]]],
+      "f1", tab("f1", "https://e2e-arc-mail.example.com/", "Mail"), "f2", tab("f2", "https://e2e-arc-cal.example.com/", "Calendar"),
+      "pin", ["id": "pin", "childrenIds": ["folder"], "data": ["itemContainer": [:] as [String: Any]]],
+      "folder", ["id": "folder", "title": "Projects", "childrenIds": ["p1", "sub"], "data": ["list": [:] as [String: Any]]],
+      "p1", tab("p1", "https://e2e-arc-docs.example.com/roadmap", "Roadmap"),
+      "sub", ["id": "sub", "title": "Archive", "childrenIds": ["p2"], "data": ["list": [:] as [String: Any]]],
+      "p2", tab("p2", "https://e2e-arc-docs.example.com/old", "Old"),
+      "unpin", ["id": "unpin", "childrenIds": ["split"], "data": ["itemContainer": [:] as [String: Any]]],
+      "split", ["id": "split", "childrenIds": ["s1", "s2"], "data": ["splitView": [:] as [String: Any]]],
+      "s1", tab("s1", "https://e2e-arc-left.example.com/", "Left"), "s2", tab("s2", "https://e2e-arc-right.example.com/", "Right"),
+    ]
+    let spaces: [Any] = ["space", ["id": "space", "title": "Arc Work", "customInfo": ["iconType": ["emoji_v2": "💼"]],
+                                   "profile": ["default": [:] as [String: Any]], "containerIDs": ["pinned", "pin", "unpinned", "unpin"]]]
+    try JSONSerialization.data(withJSONObject: ["sidebar": ["containers": [
+      ["global": [:] as [String: Any]], ["items": items, "spaces": spaces, "topAppsContainerIDs": [["default": [:] as [String: Any]], "fav"]],
+    ]]]).write(to: home.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json"))
+
+    // Zen
+    let zenRoot = home.appendingPathComponent("Library/Application Support/zen")
+    let zenProfile = zenRoot.appendingPathComponent("Profiles/e2e.Default (release)")
+    try fm.createDirectory(at: zenProfile, withIntermediateDirectories: true)
+    try Data("[Profile0]\nName=Default (release)\nIsRelative=1\nPath=Profiles/e2e.Default (release)\nDefault=1\n".utf8)
+      .write(to: zenRoot.appendingPathComponent("profiles.ini"))
+    try Data().write(to: zenProfile.appendingPathComponent("places.sqlite"))
+    func zenTab(_ id: String, _ url: String, _ title: String, pinned: Bool = false, essential: Bool = false, group: String? = nil) -> [String: Any] {
+      var tab: [String: Any] = ["entries": [["url": url, "title": title]], "index": 1, "zenSyncId": id, "pinned": pinned || essential,
+                                "zenEssential": essential, "zenWorkspace": "{w}"]
+      if let group { tab["groupId"] = group }
+      return tab
+    }
+    let sidebar: [String: Any] = [
+      "spaces": [["uuid": "{w}", "name": "Zen Work", "icon": "💼", "position": 1]],
+      "tabs": [zenTab("e1", "https://e2e-zen-mail.example.com/", "Mail", essential: true),
+               zenTab("e2", "https://e2e-zen-cal.example.com/", "Calendar", essential: true),
+               zenTab("p1", "https://e2e-zen-docs.example.com/roadmap", "Roadmap", pinned: true, group: "f1"),
+               zenTab("p2", "https://e2e-zen-docs.example.com/old", "Old", pinned: true, group: "f2"),
+               zenTab("u1", "https://e2e-zen-left.example.com/", "Left", group: "split"),
+               zenTab("u2", "https://e2e-zen-right.example.com/", "Right", group: "split")],
+      "folders": [["id": "f1", "name": "Projects"], ["id": "f2", "name": "Archive", "parentId": "f1"]],
+      "splitViewData": [["groupId": "split", "tabs": ["u1", "u2"]]],
+    ]
+    try MozLz4.encode(try JSONSerialization.data(withJSONObject: sidebar)).write(to: zenProfile.appendingPathComponent("zen-sessions.jsonlz4"))
     return home
   }
 }

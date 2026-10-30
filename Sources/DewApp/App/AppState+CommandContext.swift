@@ -464,9 +464,14 @@ extension AppState: CommandContext {
     // and every toast can be dismissed, so the ✕ shows whenever there is no main action. `showDismiss` would only swap
     // in a caller's dismissable main action, which requests don't have. (Mapping critical → sticky and showDismiss → ✕ left e.g. the focus-mode toasts without
     // a ✕ and never auto-dismissed.)
+    // The request's key (the shortcut nudge's "Hit ⌥ N", "Shortcuts disabled"'s "Hold fn") was dropped here, so the
+    // nudge said "try the Dew way" without naming the key.
     toasts.post(Toast(id: toast.id ?? UUID().uuidString, title: toast.title, text: toast.subtitle ?? "",
-                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role))
+                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role,
+                      keys: toast.shortcut?.strings ?? [], keysLabel: toast.shortcutText))
   }
+
+  func dismissToast(id: String) { toasts.dismiss(id: id) }
 
   func terminateApp() { NSApp.terminate(nil) }
 

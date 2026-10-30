@@ -1,0 +1,504 @@
+import AppKit
+import DewCore
+
+/// The setup after sign-in, in the card (`SetupView`): page by page with the pointer, what each
+/// page sets, and the window going back to the browser's frame at the end. The import is the app's own (`ImportSystem`)
+/// reading `SetupFixtureHome` (Arc and Chrome) with a scripted Keychain, so no browser on the Mac is read; the Dock and
+/// the default browser are never touched.
+extension DewAccountSuites {
+  /// Everything a setup run changes, put back afterwards.
+  @MainActor
+  struct SetupRestore {
+    let app: AppState
+    let colorScheme: ColorSchemeSetting
+    let search: SearchEngine
+    let mode: ShortcutMappingMode
+    let singleKeys: Bool
+    let rename: Bool?
+    let previews: Bool?
+    let workspace: Workspace?
+    let applets: Set<UUID>
+    let workspaces: Set<UUID>
+
+    init(app: AppState) {
+      self.app = app
+      let settings = app.commandSystem?.env.settings.settings
+      colorScheme = app.preferences.colorScheme
+      search = settings?.preferredSearchEngine ?? .google
+      mode = settings?.shortcutMappingMode ?? .modern
+      singleKeys = settings?.enableSingleKeyShortcuts ?? true
+      rename = app.backend?.dewAgentSettings.magicRename
+      previews = app.backend?.dewAgentSettings.magicPreviews
+      workspace = app.currentWorkspace
+      applets = Set(app.library.allApplets.map(\.id))
+      workspaces = Set(app.library.workspaces.map(\.id))
+    }
+
+    func restore() {
+      app.colorScheme = colorScheme
+      if let env = app.commandSystem?.env {
+        env.settings.settings.preferredSearchEngine = search
+        env.setMappingMode(mode)
+        env.settings.settings.enableSingleKeyShortcuts = singleKeys
+      }
+      if let rename { app.backend?.dewAgentSettings.magicRename = rename }
+      if let previews { app.backend?.dewAgentSettings.magicPreviews = previews }
+      for tab in app.library.allApplets where !applets.contains(tab.id) { app.library.removeApplet(tab) }
+      if let workspace, app.library.workspaces.contains(where: { $0 === workspace }) {
+        app.actions.goToWorkspace(workspace, userInitiated: false)
+      }
+      // What the imports brought.
+      for added in app.library.workspaces where !workspaces.contains(added.id) {
+        app.actions.deleteWorkspace(added, undoable: false, userInitiated: false)
+      }
+    }
+  }
+
+  /// A Dock that records what setup asks of it.
+  @MainActor
+  final class RecordingDock: SetupDock {
+    var added: [URL] = []
+    func contains(_ appURL: URL, bundleID: String?) -> Bool { added.contains(appURL) }
+    func add(_ appURL: URL, bundleID: String?) -> Bool {
+      added.append(appURL)
+      return true
+    }
+  }
+
+  /// A setup on a throwaway state folder, in `app`'s window, its import reading `SetupFixtureHome` with `keychain`
+  /// answering the Keychain; the importer is put back on cleanup.
+  @MainActor
+  static func makeSetup(_ app: AppState, dock: RecordingDock, keychain: E2EScriptedKeychain, _ ctx: E2EContext) throws -> OnboardingSystem {
+    guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else {
+      throw E2ESkip(description: "no command system or importer")
+    }
+    let home = try SetupFixtureHome.make()
+    let locator = importer.locator, keys = importer.keyProvider
+    importer.locator = BrowserImportLocator(homeDirectory: home)
+    importer.keyProvider = keychain
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-e2e-\(UUID().uuidString)")
+    ctx.onCleanup {
+      importer.locator = locator
+      importer.keyProvider = keys
+      importer.inlineFlow = nil
+      try? FileManager.default.removeItem(at: home)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let setup = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: directory)
+    setup.attach(to: app)
+    setup.allowsDefaultBrowserChange = false
+    setup.startsWalkthroughOnCompletion = false
+    setup.dock = dock
+    return setup
+  }
+
+  /// `browser` picked on the browsers page (by its row) and counted.
+  @MainActor
+  static func pick(_ browser: ImportBrowser, _ setup: OnboardingSystem, in w: NSWindow, _ ctx: E2EContext) async throws {
+    try await ctx.waitUntil("the browsers found", timeout: 5) { !setup.sources.isEmpty }
+    if setup.selectedBrowser != browser {
+      if setup.sources.firstIndex(where: { $0.browser == browser }).map({ $0 >= 3 }) == true, setup.sources.count > 4 {
+        try await click("setup.moreSources", "More browsers", in: w, ctx)
+      }
+      try await click("setup.source.\(browser.rawValue)", "\(browser.displayName)'s row", in: w, ctx)
+    }
+    try await ctx.waitUntil("\(browser.displayName) picked and counted", timeout: 10) {
+      setup.selectedBrowser == browser && setup.importFlow?.scanning == false && setup.importFlow?.scan != nil
+    }
+  }
+
+  /// The window became the 940 × 560 card and SwiftUI laid the setup out at its size.
+  @MainActor
+  static func waitForSetupCard(_ w: NSWindow, _ app: AppState, _ ctx: E2EContext) async throws {
+    let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+    try await ctx.waitUntil("the window is the 940 × 560 card, laid out", timeout: 5) {
+      controller.showsSignInCard && w.contentView?.bounds.size == Metrics.signInWindowSize
+        && E2EViewFrames.frame("setup.card", in: w)?.size == Metrics.signInWindowSize
+    }
+  }
+
+  @MainActor
+  static func click(_ id: String, _ what: String, in w: NSWindow, _ ctx: E2EContext) async throws {
+    let frame = try await ctx.visibleControl(id, in: w, what)
+    await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+  }
+
+  func addSetupTests(_ s: E2ESuite) {
+    let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]
+
+    s.test("setup: the Arc path in the card, five steps; the import lands, each page's choice applies, Let's go back to the browser frame",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+      try await E2EDew.signIn(ctx, email: "setup-arc@example.com", name: "Setup Tester")
+      let restore = SetupRestore(app: app)
+      let appletsBefore = app.library.applets(for: app.currentWorkspace).count
+      let frame = w.frame
+      let dock = RecordingDock()
+      let keychain = E2EScriptedKeychain(answers: [FixtureChromeHome.safeStoragePassword])
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: dock, keychain: keychain, ctx)
+      var finished = 0
+      let finish = setup.onFinished
+      setup.onFinished = { finished += 1; finish() }
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+
+      // The browsers: the window is the card, Arc (the default) picked, five steps.
+      try await ctx.waitUntil("the window is the 940 × 560 card", timeout: 4) {
+        controller.showsSignInCard && w.contentView?.bounds.size == Metrics.signInWindowSize
+      }
+      ctx.expect(!w.styleMask.contains(.resizable), "the setup card isn't resizable")
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.pick(.arc, setup, in: w, ctx)
+      let arcRow = try ctx.unwrap(setup.sources.first { $0.browser == .arc }, "Arc among the browsers")
+      ctx.expect(arcRow.hasData && arcRow.summary?.contains("3 spaces") == true, "Arc's summary counted", arcRow.summary ?? "nil")
+      ctx.expectEqual(setup.model.stepCount, 5, "Arc brings its favorites as applets: five steps, no Pick your apps")
+      ctx.expect(E2EViewFrames.frame("setup.back", in: w) == nil, "no chevron on the first step")
+      ctx.capture(w, "setup-import-pick")
+      let continueFrame = try await ctx.visibleControl("setup.primary", in: w, "Continue with Arc")
+      await E2EInput.click(at: NSPoint(x: continueFrame.midX, y: continueFrame.midY), in: w)
+
+      // What comes over: Arc's rows, extensions unticked, the main action in the same place.
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "what comes over")
+      let flow = try ctx.unwrap(setup.importFlow, "the import's flow")
+      _ = try await ctx.visibleControl("setup.importItem.spaces", in: w, "Spaces → Workspaces")
+      ctx.expectEqual(setup.importRows.first { $0.id == "spaces" }?.count, "3", "Arc's three spaces counted")
+      ctx.expect(!flow.selectedTypes.contains(.extensions) && flow.selectedTypes.contains(.session), "the sidebar ticked, extensions not")
+      ctx.expectEqual(flow.upcomingPrompts.first, .keychain, "the password heads-up comes first")
+      _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up before macOS asks")
+      let bring = try await ctx.visibleControl("setup.primary", in: w, "Bring it over")
+      ctx.expect(abs(bring.midY - continueFrame.midY) < 1, "the main action keeps its place from step to step")
+      ctx.expect(setup.previewSpec.badges && !setup.previewSpec.highlights.isEmpty, "the preview marks where each row lands")
+      ctx.capture(w, "setup-import-what")
+      await E2EInput.click(at: NSPoint(x: bring.midX, y: bring.midY), in: w)
+      try await ctx.waitUntil("all moved in", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
+      let summary = try ctx.unwrap(flow.summary, "what came in")
+      ctx.expectEqual(summary.workspaces, 3, "Arc's spaces became workspaces")
+      ctx.expectEqual(summary.passwords, 1, "the login came in")
+      ctx.expectEqual(keychain.asked, 1, "the Keychain asked once")
+      ctx.expect(flow.problem == nil, "nothing left out", flow.problem?.message ?? "")
+      _ = try await ctx.visibleControl("setup.importItem.favorites", in: w, "Applets, landed")
+      let applets = summary.applets
+      // Pick your apps comes only when no applets came over and the profile has none (a real profile may be full).
+      let showsApps = applets == 0 && appletsBefore == 0
+      ctx.expectEqual(setup.model.stepCount, showsApps ? 6 : 5, "Pick your apps comes only when no applets came over")
+      ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
+                 "the preview shows the user's library, its rings and badges green")
+      ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
+      // The page before fades out with its chevron.
+      try await ctx.waitUntil("the chevron goes once it's done", timeout: 3) { E2EViewFrames.frame("setup.back", in: w) == nil }
+      ctx.capture(w, "setup-import-done")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
+
+      // Look: Dark applies at once.
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      try await Self.click("setup.look.dark", "Dark", in: w, ctx)
+      try await ctx.waitUntil("Dark applies", timeout: 2) { app.preferences.colorScheme == .dark }
+      ctx.capture(w, "setup-look-dark")
+      try await Self.click("setup.look.light", "Light", in: w, ctx)
+      try await ctx.waitUntil("Light applies", timeout: 2) { app.preferences.colorScheme == .light }
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+
+      // The basics: each value is a menu of the real choices; picking one sets it.
+      _ = try await ctx.visibleControl("setup.page.basics", in: w, "The basics")
+      for id in ["search", "passwords", "adBlocker", "ai", "shortcuts"] {
+        _ = try await ctx.visibleControl("setup.basics.\(id)", in: w, "the \(id) value")
+      }
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      setup.setSearchEngine(.duckDuckGo)
+      setup.setShortcutMode(.traditional)
+      if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
+      try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
+      ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
+      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
+      ctx.expect(backend.dewAgentSettings.magicRename == false && backend.dewAgentSettings.magicPreviews == false, "AI off: rename and previews")
+      if case .lazySearch(let search) = setup.previewSpec.overlay {
+        ctx.expect(search.search == "DuckDuckGo" && !search.ai, "Lazy Search shows the picks",
+                   "\(search)")
+      } else {
+        ctx.expect(false, "Lazy Search shows over the page on The basics")
+      }
+      ctx.capture(w, "setup-basics")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+
+      // Default browser: never changed in a test; Not now moves on.
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
+      ctx.expectEqual(setup.model.step, showsApps ? 5 : 4, "Default browser's step: after Look and The basics")
+      if setup.dewIsDefault {
+        try await Self.click("setup.primary", "Continue", in: w, ctx)
+      } else {
+        ctx.expect(E2EViewFrames.frame("setup.currentDefault", in: w) != nil, "the current default browser is named")
+        try await Self.click("setup.notNow", "Not now", in: w, ctx)
+      }
+
+      // Welcome: the account's name, Keep in Dock (ticked), Let's go.
+      _ = try await ctx.visibleControl("setup.page.welcome", in: w, "Welcome")
+      ctx.expectEqual(setup.firstName, "Setup", "the card greets the account's first name")
+      _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
+      _ = try await ctx.visibleControl("setup.keepInDock", in: w, "Keep Dew in the Dock")
+      ctx.expect(setup.keepInDock, "Keep in Dock is ticked")
+      ctx.capture(w, "setup-welcome")
+      try await Self.click("setup.primary", "Let's go", in: w, ctx)
+      try await ctx.waitUntil("set up: the card gives way to the browser at its frame", timeout: 5) {
+        app.onboarding == nil && !controller.showsSignInCard && w.frame == frame && w.styleMask.contains(.resizable)
+      }
+      ctx.expectEqual(finished, 1, "setup finishes once")
+      ctx.expect(setup.store.load().completed, "setup is remembered as done")
+      ctx.expectEqual(dock.added, [Bundle.main.bundleURL], "Dew was added to the Dock once")
+    }
+
+    s.test("setup: Start fresh shows Pick your apps (six steps); picks become applets, going back and unpicking takes one off",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-fresh@example.com", name: "Fresh Tester")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      ctx.expectEqual(setup.model.stepCount, 6, "no import: Pick your apps is on the path, six steps")
+      ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
+      ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
+      ctx.capture(w, "setup-apps")
+      guard let scope = app.currentWorkspace?.editableAppletScope else {
+        try ctx.skip("this profile's current workspace is private: nothing to pick")
+      }
+      // A full set (a real profile's): two places made on the clone for the picks, put back afterwards.
+      let set = app.library.applets(in: scope)
+      let freed = setup.appletPlaces >= 2 ? [] : Array(set.suffix(2 - setup.appletPlaces).reversed())
+      let freedAt = freed.map { tab in set.firstIndex { $0 === tab } ?? set.count }
+      for tab in freed { app.library.removeApplet(tab) }
+      ctx.onCleanup {
+        // The picks off first (this runs before the restore), then the freed ones back in their places.
+        for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) }
+        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertApplet(tab, in: scope, at: index) }
+      }
+      try ctx.require(setup.appletPlaces >= 2, "two places for the picks", "\(setup.appletPlaces)")
+      let before = Set(app.library.applets(for: app.currentWorkspace).map(\.id))
+      let active = app.library.activeApplet
+      try await Self.click("setup.app.github", "GitHub", in: w, ctx)
+      try await Self.click("setup.app.linear", "Linear", in: w, ctx)
+      ctx.expectEqual(setup.pickedApps, ["github", "linear"], "two picks, in order")
+      ctx.expectEqual(Array(setup.previewSpec.applets.compactMap { $0 }.suffix(2)), [.asset("github"), .asset("linear")],
+                      "the picks land in the preview's applets")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      @MainActor func added() -> [String] {
+        app.library.applets(for: app.currentWorkspace).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
+      }
+      ctx.expectEqual(Set(added()), ["github.com", "linear.app"], "the picks became applets")
+      ctx.expect(app.library.activeApplet === active, "they weren't opened")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
+      try await Self.click("setup.app.linear", "Linear", in: w, ctx)
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again")
+      ctx.expectEqual(added(), ["github.com"], "unpicking Linear took its applet off; GitHub stays")
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
+    s.test("setup: a declined Keychain prompt says so on the page, Try again brings the passwords, the page never ends silently",
+           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-keychain@example.com", name: "Keychain Tester")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      // Declined first, then allowed.
+      let keychain = E2EScriptedKeychain(answers: [nil, FixtureChromeHome.safeStoragePassword])
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: keychain, ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.pick(.arc, setup, in: w, ctx)
+      try await Self.click("setup.primary", "Continue with Arc", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "what comes over")
+      let flow = try ctx.unwrap(setup.importFlow, "flow")
+      try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await ctx.waitUntil("the sidebar came in, passwords didn't", timeout: 30) {
+        flow.stage != .importing && flow.problem?.kind == .keychainDeclined && setup.model.importStage == .done
+      }
+      ctx.expect(flow.summary?.workspaces == 3, "the spaces came in anyway")
+      _ = try await ctx.visibleControl("setup.importProblem", in: w, "the page says what stayed out")
+      _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
+      _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
+      ctx.capture(w, "setup-keychain-declined")
+      try await Self.click("setup.callout.retry", "Try again", in: w, ctx)
+      try await ctx.waitUntil("passwords came over on a retry", timeout: 30) {
+        flow.stage != .importing && flow.problem == nil && (flow.summary?.passwords ?? 0) == 1
+      }
+      ctx.expectEqual(keychain.asked, 2, "asked once more for the retry")
+      ctx.expectEqual(flow.summary?.workspaces, 3, "the sidebar landed once, not again on the retry")
+      ctx.expect(E2EViewFrames.frame("setup.importProblem", in: w) == nil, "nothing left to say")
+    }
+
+    s.test("setup: Chrome's data kept by macOS → the page says which switch to turn on and waits, then goes on",
+           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
+      let restore = SetupRestore(app: app)
+      let opener = importer.openSystemSettings
+      var opened: [URL] = []
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        importer.openSystemSettings = opener
+        importer.treatsFixtureHomeAsProtected = false
+        importer.forgetBrowserDataAllowed(.chrome)
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      let appletsBefore = app.library.applets(for: app.currentWorkspace).count
+      importer.forgetBrowserDataAllowed(.chrome)
+      importer.treatsFixtureHomeAsProtected = true
+      importer.openSystemSettings = { opened.append($0) }
+      let chrome = importer.locator.dataDirectory(for: .chrome)
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+      ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await ctx.waitUntil("the browsers found", timeout: 5) { !setup.sources.isEmpty }
+      setup.chooseSource(.chrome)
+      let flow = try ctx.unwrap(setup.importFlow, "flow")
+      ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read before going on")
+      await setup.showWhatComesOver()
+      if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
+      ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the heads-up names the switch first")
+      _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up")
+      ctx.capture(w, "setup-chrome-heads-up")
+      try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
+      _ = try await ctx.visibleControl("setup.importWaiting", in: w, "what to do while it waits")
+      _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
+      _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
+      try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
+      ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "Files & Folders opened", "\(opened)")
+      ctx.capture(w, "setup-chrome-waiting")
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+      try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
+      ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
+      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 6 : 5, "Chrome brings no applets: Pick your apps unless the profile has some")
+    }
+
+    // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
+    // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
+    s.test("setup: back, signing out (even signing back in) or going on while it waits for a switch stops the wait; nothing comes in behind",
+           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
+      // An account made in this setup: signing back in keeps setup (a returning account ends it, and the import with it).
+      try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester", newAccount: true)
+      // The account gate on (automation turns it off), so signing out puts up the sign-in card.
+      let gate = app.enforcesAccountGate
+      app.enforcesAccountGate = true
+      let restore = SetupRestore(app: app)
+      let opener = importer.openSystemSettings
+      ctx.onCleanup {
+        app.enforcesAccountGate = gate
+        app.onboarding = nil
+        restore.restore()
+        importer.openSystemSettings = opener
+        importer.treatsFixtureHomeAsProtected = false
+        importer.forgetBrowserDataAllowed(.chrome)
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      importer.forgetBrowserDataAllowed(.chrome)
+      importer.treatsFixtureHomeAsProtected = true
+      importer.openSystemSettings = { _ in }
+      let chrome = importer.locator.dataDirectory(for: .chrome)
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+      ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await ctx.waitUntil("the browsers found", timeout: 5) { !setup.sources.isEmpty }
+      setup.chooseSource(.chrome)
+      let flow = try ctx.unwrap(setup.importFlow, "flow")
+      await setup.showWhatComesOver()
+      if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
+      @MainActor func bringItOverAndWait() async throws {
+        try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+        try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
+        try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
+      }
+      try await bringItOverAndWait()
+
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers again")
+      await ctx.sleep(0.5)
+      ctx.expectEqual(setup.model.importStage, .pick, "the browsers stay (the page doesn't follow the flow back)")
+      ctx.expect(flow.access != .waitingForBrowserData, "the wait stopped", "\(flow.access)")
+
+      await setup.showWhatComesOver()
+      try await bringItOverAndWait()
+      backend.account.logOut()
+      try await ctx.waitUntil("signed out: the sign-in card", timeout: 5) { app.requiresSignIn }
+      try await ctx.waitUntil("signing out stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
+      // Signed back in before Dew comes back to the front: the old wait doesn't pick up where it was.
+      try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester")
+      try await ctx.waitUntil("signed in again: setup", timeout: 5) { !app.requiresSignIn }
+      ctx.expect(app.onboarding === setup, "setup is still up after signing back in")
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+      await ctx.sleep(1.5)
+      ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in by itself", "\(flow.stage)")
+      ctx.expectEqual(flow.problem?.kind, .cancelled, "the page says the import was cancelled (Try again brings it)")
+
+      // Leaving the page forwards while it waits stopped nothing either.
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+      setup.retryImport()
+      try await ctx.waitUntil("waiting for the switch again", timeout: 10) { flow.access == .waitingForBrowserData }
+      setup.leaveImport()
+      try await ctx.waitUntil("on the next page", timeout: 5) { setup.model.page != .importData }
+      try await ctx.waitUntil("leaving the page stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
+    }
+  }
+}

@@ -1,0 +1,116 @@
+import AppKit
+import DewCore
+
+// The setup's import pages on `ImportSystem` / `ImportFlow`: the browsers found, and what the one picked brings,
+// row by row, as the picture shows it: an Arc or Zen sidebar split into its favorites, spaces, pinned tabs,
+// folders and split views (one kind, `session`), then passwords, history and the rest.
+
+/// A row of what comes over: one or more of the import's kinds, its words, its count and where it lands in the picture.
+struct SetupImportRow: Identifiable, Equatable {
+  var id: String
+  /// The kinds it brings; its tick moves them together.
+  var types: Set<ImportDataType>
+  var symbol: String
+  /// The browser's word for it ("Spaces", "Pinned tabs").
+  var title: String
+  /// Dew's word, when it's another ("Workspaces"); nil: the same.
+  var landsAs: String?
+  /// Before: what was counted; after: what came in.
+  var count: String?
+  /// Where it shows in the preview (its badge and ring); nil: nowhere there.
+  var target: SetupImportTarget?
+}
+
+@MainActor
+enum SetupImport {
+  /// The browsers to offer: the system default first, then those with data found, then Safari (always there, its data
+  /// unknown until macOS lets Dew look), then the rest installed.
+  static func sources(_ flow: ImportFlow) -> [ImportBrowserOption] {
+    let order = { (option: ImportBrowserOption) -> Int in
+      if option.isDefault && option.hasData { return 0 }
+      if option.browser == .safari { return 2 }
+      return option.hasData ? 1 : 3
+    }
+    return flow.browsers.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
+  }
+
+  /// A browser's line under its name: what was counted, else what it can bring.
+  static func detail(_ option: ImportBrowserOption) -> String {
+    if let summary = option.summary, !summary.isEmpty { return summary }
+    guard option.hasData else { return "Nothing to bring yet" }
+    if option.browser.importsSpaces { return "Spaces, pinned tabs and \(option.browser == .zen ? "essentials" : "favorites")" }
+    switch option.browser.family {
+    case .safari: return "Bookmarks, history and tabs"
+    case .firefox, .orion: return "Tabs, bookmarks and history"
+    case .chromium: return "Tabs, bookmarks and passwords"
+    }
+  }
+
+  static func appURL(_ browser: ImportBrowser, in importer: ImportSystem) -> URL? {
+    if case .image(let url, _) = importer.icon(for: browser) { return url }
+    return browser.bundleIdentifiers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+  }
+
+  /// What the picked browser brings, in the picture's order (applets, workspaces, locked pages, folders), then what has
+  /// no place in it. Counts are the scan's before the import and the result's after it.
+  static func rows(_ flow: ImportFlow) -> [SetupImportRow] {
+    guard let browser = flow.browser else { return [] }
+    let supported = Set(browser.supportedTypes)
+    let summary = flow.summary
+    func counted(_ type: ImportDataType) -> String? { flow.kind(of: type)?.count.map(format) }
+    func landed(_ value: Int, _ type: ImportDataType) -> String? { summary?.succeeded.contains(type) == true ? format(value) : nil }
+    var rows: [SetupImportRow] = []
+    if supported.contains(.session) {
+      if browser.importsSpaces {
+        let sidebar = flow.scan?.spaces
+        let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
+        let favorites = browser == .zen ? "Essentials" : "Favorites"
+        rows += [
+          SetupImportRow(id: "favorites", types: [.session], symbol: "star.fill", title: favorites, landsAs: "Applets",
+                         count: landed(summary?.applets ?? 0, .session) ?? sidebar.map { format($0.applets.count) }, target: .applets),
+          SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: "Spaces", landsAs: "Workspaces",
+                         count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
+          SetupImportRow(id: "pinned", types: [.session], symbol: "lock.fill", title: "Pinned tabs", landsAs: "Locked pages",
+                         count: landed(summary?.lockedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.locked).count) },
+                         target: .lockedPages),
+          SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: "Folders",
+                         count: landed(summary?.folders ?? 0, .session)
+                           ?? sidebar.map { _ in format(Set(tabs.compactMap { $0.folders.first }).count) }, target: .folders),
+          SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Split views", landsAs: "Side pages",
+                         count: landed(summary?.sidePages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.displayInSideView).count) }),
+        ]
+      } else {
+        rows.append(SetupImportRow(id: "tabs", types: [.session], symbol: "macwindow.on.rectangle", title: "Open tabs", landsAs: "Workspaces",
+                                   count: landed(summary?.tabs ?? 0, .session) ?? counted(.session), target: .workspaces))
+      }
+    }
+    if supported.contains(.bookmarks) {
+      rows.append(SetupImportRow(id: "bookmarks", types: [.bookmarks], symbol: "bookmark.fill", title: "Bookmarks",
+                                 count: landed(summary?.bookmarks ?? 0, .bookmarks) ?? counted(.bookmarks)))
+    }
+    // Passwords and the logins that keep sites signed in come from the same Keychain item: one row.
+    let secrets = supported.intersection([.passwords, .cookies])
+    if !secrets.isEmpty {
+      let passwords = secrets.contains(.passwords)
+      rows.append(SetupImportRow(id: passwords ? "passwords" : "logins", types: secrets, symbol: "key.fill", title: passwords ? "Passwords" : "Logins",
+                                 count: passwords ? landed(summary?.passwords ?? 0, .passwords) ?? counted(.passwords)
+                                   : landed(summary?.cookies ?? 0, .cookies) ?? counted(.cookies)))
+    }
+    if supported.contains(.history) {
+      rows.append(SetupImportRow(id: "history", types: [.history], symbol: "clock.arrow.circlepath", title: "History",
+                                 count: landed(summary?.historyItems ?? 0, .history) ?? counted(.history)))
+    }
+    if supported.contains(.extensions) {
+      rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
+                                 count: landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
+    }
+    return rows
+  }
+
+  /// What the setup ticks when a browser is picked: everything it has but its extensions (their Web Store pages open).
+  static func initialTypes(_ browser: ImportBrowser) -> [ImportDataType] {
+    browser.supportedTypes.filter { $0 != .extensions }
+  }
+
+  static func format(_ n: Int) -> String { n.formatted(.number) }
+}

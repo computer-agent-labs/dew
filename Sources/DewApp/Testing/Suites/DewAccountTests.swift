@@ -5,6 +5,28 @@ import DewCore
 /// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, bringing a
 /// SigmaOS profile over.
 final class DewAccountSuites: E2ESuiteProvider {
+  /// The window became the sign-in card and the card is laid out at its size (the card shows at the window's old size
+  /// for a moment, until the window has shrunk).
+  @MainActor
+  static func waitForCard(_ w: NSWindow, _ controller: MainWindowController, _ ctx: E2EContext) async throws {
+    try await ctx.waitUntil("the window is the 940 × 560 card, laid out", timeout: 3) {
+      controller.showsSignInCard && w.contentView?.bounds.size == Metrics.signInWindowSize
+        && E2EViewFrames.frame("signin.welcomeWindow", in: w)?.size == Metrics.signInWindowSize
+    }
+  }
+
+  /// Until the window's frame stops changing (its grow back after a sign-in).
+  @MainActor
+  static func waitForWindowToSettle(_ w: NSWindow, _ ctx: E2EContext) async {
+    var last = w.frame
+    var stable = 0
+    for _ in 0..<40 where stable < 4 {
+      await ctx.sleep(0.1)
+      stable = w.frame == last ? stable + 1 : 0
+      last = w.frame
+    }
+  }
+
   override func suites() -> [E2ESuite] {
     [E2ESuite("account") { s in
       s.summary = "Dew account: sign-in (emailed code and link, Apple, Google), check-in, Account tab, log out, SigmaOS import — mock server"
@@ -143,13 +165,15 @@ final class DewAccountSuites: E2ESuiteProvider {
         let oldOnboarding = app.onboarding
         let oldGate = app.enforcesAccountGate
         defer { app.onboarding = oldOnboarding; app.enforcesAccountGate = oldGate; backend.account.logOut() }
+        // Signed out and setting up, the window is the card; the next test starts once it's back to its frame.
+        if let w = app.services.windows.controller(of: app)?.window { ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) } }
         app.enforcesAccountGate = true
         // A returning account (it exists before this sign-in) skips setup; one the server makes now goes through it.
         for returning in [false, true] {
           backend.account.logOut()
           let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-account-setup-\(UUID().uuidString)")
           defer { try? FileManager.default.removeItem(at: directory) }
-          let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, wallpaperCandidates: [])
+          let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
           app.onboarding = setup
           var completions = 0
           setup.onFinished = { completions += 1 }
@@ -163,7 +187,7 @@ final class DewAccountSuites: E2ESuiteProvider {
             ctx.expect(app.onboarding == nil, "returning account enters the browser instead of onboarding")
             ctx.expect(setup.store.load().completed, "the local profile remembers completed setup")
             ctx.expectEqual(completions, 1, "setup dismisses once")
-            app.onboarding = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, wallpaperCandidates: [])
+            app.onboarding = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
             app.reconcileAccountOnboarding()
             ctx.expect(app.onboarding == nil, "a cached returning account also routes to the browser")
           } else {
@@ -269,20 +293,25 @@ final class DewAccountSuites: E2ESuiteProvider {
 
       let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]
 
-      s.test("Dew welcome: full-window login gate, stacked actions, email sign-up and signed-out return", requires: ui) { ctx in
+      s.test("welcome: signed out, the window is the sign-in card; email sign-up, signed in back to its frame, signed-out return",
+             requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()
         let app = try ctx.unwrap(E2EDew.app, "app")
         let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
         let oldGate = app.enforcesAccountGate
         let oldOnboarding = app.onboarding
+        let oldScheme = app.preferences.colorScheme
+        // A window still moving (an earlier test's card going away) isn't the frame to come back to.
+        await Self.waitForWindowToSettle(w, ctx)
         let frame = w.frame
         backend.account.logOut()
         app.onboarding = nil
         app.enforcesAccountGate = true
-        w.setContentSize(NSSize(width: 1000, height: 750))
         defer {
+          app.colorScheme = oldScheme
           app.enforcesAccountGate = oldGate
           app.onboarding = oldOnboarding
           backend.account.resetSignIn()
@@ -290,45 +319,74 @@ final class DewAccountSuites: E2ESuiteProvider {
           w.setFrame(frame, display: true)
           app.refreshDisplayedTabs(immediately: true)
         }
+        // Signed in at the end, the window grows back (0.5 s): the next test starts once it's done.
+        ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
         try await ctx.env.ensureForeground(w)
-        _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "welcome animation completed", timeout: 12)
-        await ctx.sleep(1.1)
-        let fresh = try await ctx.visibleControl("signin.new", in: w, "I'm new!")
-        let login = try await ctx.visibleControl("signin.login", in: w, "Login")
-        ctx.expectEqual(fresh.width, 250, "the action width")
-        ctx.expect(abs(fresh.midX - login.midX) < 1 && abs(fresh.midY - login.midY) > 20, "actions are stacked")
+        _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
+        try await Self.waitForCard(w, controller, ctx)
+        ctx.expect(!w.styleMask.contains(.resizable), "the card isn't resizable")
+        ctx.expect(w.standardWindowButton(.closeButton)?.isHidden == false && w.standardWindowButton(.zoomButton)?.isHidden == false
+                   && w.standardWindowButton(.zoomButton)?.isEnabled == false, "the card has the system's stoplights, zoom greyed out")
+        ctx.expect(!w.collectionBehavior.contains(.fullScreenPrimary), "the card can't go full screen")
+        let card = try await ctx.visibleControl("signin.welcomeWindow", in: w, "card")
+        ctx.expectEqual(card.size, Metrics.signInWindowSize, "the card fills the window")
+        let google = try await ctx.visibleControl("signin.google", in: w, "Continue with Google")
+        let apple = try await ctx.visibleControl("signin.apple", in: w, "Continue with Apple")
+        let field = try await ctx.visibleControl("signin.email", in: w, "Email")
+        let arrow = try await ctx.visibleControl("signin.continueEmail", in: w, "email arrow")
+        ctx.expectEqual(google.width, 310, "the column's buttons are its width")
+        ctx.expect(abs(google.minX - 34) < 1 && abs(google.midX - apple.midX) < 1 && google.minY > apple.maxY, "Google above Apple, in the column")
+        ctx.expect(apple.minY > field.maxY && abs(field.midY - arrow.midY) < 2 && arrow.minX > field.maxX, "the email and its arrow below")
+        ctx.expect(E2EViewFrames.frame("signin.new", in: w) == nil && E2EViewFrames.frame("signin.login", in: w) == nil,
+                   "no I'm new / Login step")
         let count = app.library.workspaces.flatMap(\.tabs).count
         env.run(.newPage)
         ctx.expectEqual(app.library.workspaces.flatMap(\.tabs).count, count, "browser commands cannot bypass login")
         await E2EInput.press(.escape, in: w)
         ctx.expect(app.requiresSignIn, "Escape cannot skip sign-in")
-        ctx.capture(w, "welcome-home-1x")
-        await E2EInput.click(at: NSPoint(x: fresh.midX, y: fresh.midY), in: w)
-        _ = try await ctx.visibleControl("signin.google", in: w, "Sign up with Google")
-        _ = try await ctx.visibleControl("signin.apple", in: w, "Sign up with Apple")
-        let emailButton = try await ctx.visibleControl("signin.continueEmail", in: w, "Sign up with email")
-        await E2EInput.click(at: NSPoint(x: emailButton.midX, y: emailButton.midY), in: w)
-        let name = try await ctx.visibleControl("signin.signupName", in: w, "Name")
-        await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
-        await E2EInput.type("Welcome Tester", in: w)
-        let email = try await ctx.visibleControl("signin.email", in: w, "Email")
-        await E2EInput.click(at: NSPoint(x: email.midX, y: email.midY), in: w)
-        await E2EInput.type("welcome-port@example.com", in: w)
-        ctx.capture(w, "welcome-sign-up-1x")
-        let sendEmail = try await ctx.visibleControl("signin.continueEmail", in: w, "Sign up with email")
-        await E2EInput.click(at: NSPoint(x: sendEmail.midX, y: sendEmail.midY), in: w)
-        try await ctx.waitUntil("new account registered and link requested", timeout: 5) {
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(1.2)
+          ctx.capture(w, "signin-card-\(scheme.rawValue)")
+        }
+        app.colorScheme = oldScheme
+
+        // Half an address says so in plain words (frames are in window coordinates: y goes up).
+        await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
+        await E2EInput.type("welcome-port@", in: w)
+        await E2EInput.click(at: NSPoint(x: arrow.midX, y: arrow.midY), in: w)
+        let error = try await ctx.visibleControl("signin.error", in: w, "invalid email error")
+        ctx.expect(error.maxY < arrow.minY, "the error shows under the email")
+        ctx.expect(backend.account.signInStep == .failed("Enter a valid email address."), "a plain message", "\(backend.account.signInStep)")
+        // Past the typed text, inside the focused field: the caret goes to its end.
+        await E2EInput.click(at: NSPoint(x: field.maxX - 24, y: field.midY), in: w)
+        await E2EInput.type("example.com", in: w)
+        await E2EInput.press(.returnKey, in: w)
+        // A new address: the code, then (signed in, a new account) its name.
+        try await ctx.waitUntil("the code was mailed", timeout: 5) {
           backend.account.signInStep == .waitingForCode(email: "welcome-port@example.com")
         }
-        ctx.expect(app.requiresSignIn, "requesting a link doesn't unlock the browser")
-        let link = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/magic-link?email=welcome-port@example.com")["url"].string, "mailed link")
-        let linkField = try await ctx.visibleControl("signin.link", in: w, "Paste login link")
-        await E2EInput.click(at: NSPoint(x: linkField.midX, y: linkField.midY), in: w)
-        await E2EInput.type(link, in: w, interval: 0.004)
-        let submit = try await ctx.visibleControl("signin.linkSubmit", in: w, "Sign in")
-        await E2EInput.click(at: NSPoint(x: submit.midX, y: submit.midY), in: w)
+        ctx.expect(app.requiresSignIn, "mailing a code doesn't unlock the browser")
+        _ = try await ctx.visibleControl("signin.openMail", in: w, "Open Mail")
+        let codeField = try await ctx.visibleControl("signin.code", in: w, "6-digit code")
+        ctx.capture(w, "signin-card-check-email")
+        let code = try await E2EDew.mailedCode(ctx, email: "welcome-port@example.com")
+        await E2EInput.click(at: NSPoint(x: codeField.midX, y: codeField.midY), in: w)
+        await E2EInput.type(code, in: w)   // the sixth digit signs in by itself
+        let name = try await ctx.visibleControl("signin.name", in: w, "Name", timeout: 5)
+        ctx.expect(backend.account.isSignedIn && backend.account.isNewAccount, "the code made the account and signed in")
+        ctx.expect(app.requiresSignIn, "the name comes before the browser")
+        await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
+        await E2EInput.type("Welcome Tester", in: w)
+        ctx.capture(w, "signin-card-name")
+        let nameSubmit = try await ctx.visibleControl("signin.nameSubmit", in: w, "name arrow")
+        await E2EInput.click(at: NSPoint(x: nameSubmit.midX, y: nameSubmit.midY), in: w)
         try await ctx.waitUntil("sign-in unlocks browser", timeout: 10) { !app.requiresSignIn }
         ctx.expectEqual(backend.account.profile?.name, "Welcome Tester", "sign-up name preserved")
+        try await ctx.waitUntil("signed in, the window goes back to its frame", timeout: 5) {
+          !controller.showsSignInCard && w.frame == frame && w.styleMask.contains(.resizable)
+        }
+        ctx.expect(w.standardWindowButton(.closeButton)?.isHidden == true, "the app's own stoplights again")
         let popout = try ctx.unwrap(app.actions.createTab(in: app.library.currentWorkspace,
           url: try ctx.fixture("/tab"), switchToTab: true), "pop-out test page")
         defer { app.effects.miniWindows.close(tabID: popout.id); app.actions.removeTab(popout, canUndo: false) }
@@ -338,11 +396,12 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await ctx.waitUntil("logout closes browser pop-outs", timeout: 3) { !app.effects.miniWindows.isOpen(popout) }
         app.effects.openMiniWindows(for: [popout])
         ctx.expect(!app.effects.miniWindows.isOpen(popout), "signed-out browser pop-outs cannot reopen")
-        _ = try await ctx.visibleControl("signin.login", in: w, "Login after logout")
-        ctx.expect(app.requiresSignIn, "logout returns to full-window sign-in")
+        try await Self.waitForCard(w, controller, ctx)
+        _ = try await ctx.visibleControl("signin.google", in: w, "Continue with Google after logout")
+        ctx.expect(app.requiresSignIn, "logout returns to the sign-in card")
       }
 
-      s.test("Dew welcome: Apple signs in inside the welcome window", requires: ui) { ctx in
+      s.test("welcome: Apple signs in inside the sign-in card", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()
@@ -353,7 +412,6 @@ final class DewAccountSuites: E2ESuiteProvider {
         backend.account.logOut()
         app.onboarding = nil
         app.enforcesAccountGate = true
-        w.setContentSize(NSSize(width: 1000, height: 950))
         defer {
           app.enforcesAccountGate = oldGate
           app.onboarding = oldOnboarding
@@ -364,26 +422,18 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await E2EDew.mock(ctx, "POST", "/__mock/apple", body: [
           "email": "welcome-apple@example.com", "sub": "welcome-apple", "name": "Apple Welcome", "autoSubmitMs": 2000,
         ])
-        _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "welcome animation completed", timeout: 12)
-        // The preceding test restores the window size. Its old frame probes can survive until the next layout.
-        // Wait for this resized welcome screen to settle before taking the click coordinates.
-        var lastLoginFrame: NSRect?
-        var stableLoginFrames = 0
-        try await ctx.waitUntil("welcome Login layout settled", timeout: 3) {
-          let frame = E2EViewFrames.visibleFrame("signin.login", in: w)
-          stableLoginFrames = frame != nil && frame == lastLoginFrame ? stableLoginFrames + 1 : 0
-          lastLoginFrame = frame
-          return stableLoginFrames >= 3
-        }
-        let login = try await ctx.visibleControl("signin.login", in: w, "Login")
-        await E2EInput.click(at: NSPoint(x: login.midX, y: login.midY), in: w)
+        ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
+        try await ctx.env.ensureForeground(w)
+        _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
+        try await Self.waitForCard(w, try ctx.unwrap(app.services.windows.controller(of: app), "window controller"), ctx)
         let apple = try await ctx.visibleControl("signin.apple", in: w, "Continue with Apple")
         await E2EInput.click(at: NSPoint(x: apple.midX, y: apple.midY), in: w)
-        _ = try await ctx.visibleControl("signin.appleEmbedded", in: w, "embedded Apple page")
+        let page = try await ctx.visibleControl("signin.appleEmbedded", in: w, "Apple's page in the card")
+        ctx.expect(page.minX > apple.maxX, "Apple's page takes the preview's place on the right")
         ctx.expect(!NSApp.windows.contains { $0.title == "Sign in with Apple" && $0.isVisible }, "welcome Apple flow has no separate window")
         await ctx.sleep(0.4)
-        ctx.capture(w, "welcome-apple-embedded-1x")
-        try await ctx.waitUntil("Apple signs in from the welcome window", timeout: 10) { backend.account.isSignedIn }
+        ctx.capture(w, "signin-card-apple")
+        try await ctx.waitUntil("Apple signs in from the sign-in card", timeout: 10) { backend.account.isSignedIn }
         ctx.expectEqual(backend.account.profile?.email, "welcome-apple@example.com", "Apple account")
         ctx.expect(!app.requiresSignIn, "Apple unlocks browser")
       }
@@ -542,6 +592,9 @@ final class DewAccountSuites: E2ESuiteProvider {
         env.modals.dismiss()
 
       }
+
+      s.addTests(at: "accountInformation")
+      addSetupTests(s)
     }]
   }
 }

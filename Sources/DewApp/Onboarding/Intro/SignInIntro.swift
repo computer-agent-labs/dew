@@ -1,0 +1,405 @@
+import AppKit
+import ImageIO
+import Metal
+import Observation
+import os
+import DewCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The sign-in card's moment in the intro, for its views (`SignInIntroScope`).
+@MainActor
+@Observable
+final class SignInIntroModel {
+  var reveal = SignInCardReveal(frame: .hidden)
+}
+
+/// The card's views under the intro's clock: they read it from the environment (`signInReveal`), so only they redraw on
+/// each frame.
+struct SignInIntroScope<Content: View>: View {
+  let model: SignInIntroModel?
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    content.environment(\.signInReveal, model?.reveal ?? .shown)
+  }
+}
+
+/// The card's shadow in the intro (`GlassPanelShadow`, as the mock's `GlassShadow`), coming in with its glass.
+private struct SignInIntroShadow: View {
+  let model: SignInIntroModel
+  let size: CGSize
+  let cornerRadius: CGFloat
+
+  var body: some View {
+    GlassPanelShadow(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      .frame(width: size.width, height: size.height)
+      .opacity(model.reveal.frame.glass)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+/// The card at rest (the intro over, or none), for E2E.
+struct SignInWelcomeReady: View {
+  @Environment(\.signInReveal) private var reveal
+
+  var body: some View {
+    if reveal.isComplete { Color.clear.e2eFrame("signin.welcomeReady").allowsHitTesting(false) }
+  }
+}
+
+/// The first-launch intro on the main window's sign-in card (`FirstLaunchIntro`, `IntroTiming`): the glass intro
+/// (`GlassIntro`, the sign-in look `SignInIntroShader`) plays over the desktop just under the card, at 6 s the name and
+/// "welcome home" write themselves on its sheet, the card's glass takes over as they glide into place (the sheet at 1 −
+/// the card's glass), then the sign-in builds. One clock: the glass's frames drive the card, and once the glass is gone
+/// the card's display link runs on from the same start.
+///
+/// Once per profile, signed out, never under automation; as the glass intro, not with animations off; Reduce Motion fades
+/// the card in instead (`--intro-reduce-motion` forces that, to check it). A click or a key skips to the end (the glass
+/// fades off as the glass intro's skip does), and so does leaving the app or the Space. The card takes clicks and keys
+/// again once it's at rest.
+@MainActor
+final class SignInIntro: NSObject {
+  static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
+  /// The card over its shadow over the glass (whose window is at `.screenSaver`), for the intro only.
+  private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+  /// The room around the card for its shadow.
+  private static let shadowRoom: CGFloat = 48
+
+  private let app: AppState
+  private let window: NSWindow
+  private let model = SignInIntroModel()
+  private var clock = FirstLaunchIntroClock()
+  /// Held until it's gone (its fade can outlast the card's intro).
+  private var glass: GlassIntro?
+  /// The card's shadow while it plays (`SignInIntroShadow`).
+  private var shadow: NSWindow?
+  /// Host time of the glass's first frame on screen: the card's clock once the glass is gone runs on from it.
+  private var origin: CFTimeInterval?
+  private var lastRippleTime = -Double.infinity
+  private var link: CADisplayLink?
+  private var observers: [NSObjectProtocol] = []
+  private var frames = 0
+  private var intervals: [Double] = []
+  private var lastFrameAt: CFTimeInterval = 0
+  /// Frame-stepped stills or a frame sequence (`--intro-frames=<dir>`), instead of playing in real time.
+  private let capture: SignInIntroCapture?
+  private var captureStarted = false
+  private(set) var isFinished = false
+  /// Called once the card is at rest and the glass gone.
+  var onFinished: () -> Void = {}
+
+  /// Plays the intro if this launch is one for it, before the window first shows: the glass with the card building on
+  /// it (returned, to keep while it plays), Reduce Motion's fade, or nothing.
+  static func start(app: AppState, window: NSWindow?, userDataDirectory: URL,
+                    arguments: [String] = ProcessInfo.processInfo.arguments) -> SignInIntro? {
+    guard let window else { return nil }
+    let store = FirstLaunchIntroStore(defaults: app.defaults)
+    let capture = SignInIntroCapture(arguments: arguments)
+    let setupCompleted = OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
+    let mode = FirstLaunchIntro.mode(
+      signedOut: app.requiresSignIn,
+      firstLaunch: capture != nil || store.isFirstLaunch(setupCompleted: setupCompleted),
+      automated: FirstLaunchIntro.isAutomated(arguments: arguments) || AppDelegate.isAutomatedRun
+        || AppUpdater.runsTestSuite(arguments: arguments),
+      animationsAllowed: AnimationPolicy.app.enabled,
+      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || arguments.contains("--intro-reduce-motion"),
+      canDrawRipple: MTLCreateSystemDefaultDevice() != nil)
+    log.notice("first-launch intro: \(String(describing: mode), privacy: .public)")
+    switch mode {
+    case .none:
+      return nil
+    case .fade:
+      store.markPlayed()
+      fadeIn(window)
+      return nil
+    case .ripple:
+      store.markPlayed()
+      let intro = SignInIntro(app: app, window: window, capture: capture)
+      guard intro.begin() else {
+        fadeIn(window)
+        return nil
+      }
+      return intro
+    }
+  }
+
+  /// Reduce Motion: the card fades in once shown.
+  private static func fadeIn(_ window: NSWindow) {
+    window.alphaValue = 0
+    DispatchQueue.main.async {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = FirstLaunchIntro.fadeDuration
+        window.animator().alphaValue = 1
+      }
+    }
+  }
+
+  private init(app: AppState, window: NSWindow, capture: SignInIntroCapture?) {
+    self.app = app
+    self.window = window
+    self.capture = capture
+    super.init()
+  }
+
+  /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
+  /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
+  private func begin() -> Bool {
+    guard let glass = GlassIntro(over: window, shader: SignInIntroShader.source, reveal: {},
+                                 done: { [weak self] in self?.glassDone() }) else { return false }
+    self.glass = glass
+    model.reveal = SignInCardReveal(frame: .hidden)
+    app.signInIntro = model
+    setStoplights(0)
+    // The window's own shadow follows its pixels (on while the type is alone on the glass, it traced faint rings around
+    // the letters) and switching it on made the card's edge tick: its shadow comes in with its glass, drawn in a window
+    // with room around it.
+    window.hasShadow = false
+    shadow = makeShadowWindow()
+    window.level = Self.cardLevel
+    (NSApp as? DewApplication)?.interceptsEvent = { [weak self] event in self?.intercept(event) ?? false }
+    let center = NotificationCenter.default
+    observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.skip() }
+    })
+    observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
+                                                                       queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.skip() }
+    })
+    glass.play(limit: IntroTiming.current.rippleEnd + 4) { [weak self] t in self?.glassFrame(t) ?? 0 }
+    return true
+  }
+
+  /// A frame of the glass at `t` (its clock): the card at the same moment; gives the glass's opacity.
+  private func glassFrame(_ t: CFTimeInterval) -> Double {
+    if let capture, !captureStarted {
+      captureStarted = true
+      capture.run(self)
+    }
+    if capture == nil {
+      let now = CACurrentMediaTime()
+      if origin == nil { origin = now - t }
+      noteFrame(at: now)
+    }
+    lastRippleTime = t
+    let frame = clock.frame(rippleTime: t)
+    show(frame)
+    return isFinished ? 0 : frame.sheet
+  }
+
+  /// The glass is gone: at its end, the card's clock runs on to its rest; before it (no frames came, or a click on it),
+  /// straight to the end.
+  private func glassDone() {
+    glass = nil
+    guard !isFinished else { return finished() }
+    guard capture == nil else { return }
+    guard lastRippleTime >= IntroTiming.current.rippleEnd - 0.1, origin != nil, let view = window.contentView else { return skip() }
+    let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    guard let origin else { return }
+    let now = CACurrentMediaTime()
+    noteFrame(at: now)
+    show(clock.frame(rippleTime: now - origin))
+  }
+
+  private func noteFrame(at now: CFTimeInterval) {
+    if lastFrameAt > 0 { intervals.append(now - lastFrameAt) }
+    lastFrameAt = now
+  }
+
+  /// `frame` on the card.
+  fileprivate func show(_ frame: IntroFrame) {
+    guard !frame.isFinished, app.requiresSignIn else { return finish() }
+    // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
+    if frame.signTime >= 0 || frame.glass > 0 || capture != nil {
+      model.reveal = SignInCardReveal(frame: frame)
+      setStoplights(IntroTiming.current.stoplights(at: frame.signTime))
+    }
+    frames += 1
+  }
+
+  fileprivate var clockForCapture: FirstLaunchIntroClock { clock }
+  fileprivate var cardWindow: NSWindow { window }
+  fileprivate var glassForCapture: GlassIntro? { glass }
+
+  /// A click or a key while it plays goes nowhere: it can't be skipped, as the glass intro can't. ⌘ shortcuts
+  /// still work (⌘Q quits).
+  private func intercept(_ event: NSEvent) -> Bool {
+    guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
+    return !(event.type == .keyDown && event.modifierFlags.contains(.command))
+  }
+
+  func skip() {
+    guard !isFinished, capture == nil else { return }
+    Self.log.notice("skipped at frame \(self.frames)")
+    clock.skip()
+    finish()
+  }
+
+  /// At rest: the card as it is, at its usual level, taking clicks and keys; the glass, if still there, fades off.
+  fileprivate func finish() {
+    guard !isFinished else { return }
+    isFinished = true
+    link?.invalidate()
+    link = nil
+    app.signInIntro = nil
+    setStoplights(1)
+    window.hasShadow = true
+    shadow?.orderOut(nil)
+    shadow = nil
+    window.level = .normal
+    (NSApp as? DewApplication)?.interceptsEvent = nil
+    for observer in observers {
+      NotificationCenter.default.removeObserver(observer)
+      NSWorkspace.shared.notificationCenter.removeObserver(observer)
+    }
+    observers = []
+    DispatchQueue.main.async { [window] in window.invalidateShadow() }
+    logFrameTimes()
+    glass?.skip()
+    finished()
+  }
+
+  /// Once the card is at rest and the glass gone.
+  private func finished() {
+    guard isFinished, glass == nil else { return }
+    onFinished()
+  }
+
+  /// The card's shadow in a window just under it, with room around it, in the card's appearance (`RootView`'s for the
+  /// sign-in card: the theme's when Light or Dark, else the Mac's).
+  private func makeShadowWindow() -> NSWindow {
+    let room = Self.shadowRoom
+    let shadow = NSWindow(contentRect: window.frame.insetBy(dx: -room, dy: -room), styleMask: .borderless, backing: .buffered,
+                          defer: false)
+    shadow.isOpaque = false
+    shadow.backgroundColor = .clear
+    shadow.hasShadow = false
+    shadow.ignoresMouseEvents = true
+    shadow.isReleasedWhenClosed = false
+    shadow.animationBehavior = .none
+    shadow.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenAuxiliary]
+    let palette = app.palette
+    let dark = palette.setting == .dark || (palette.setting != .light && palette.systemIsDark)
+    let host = NSHostingView(rootView: SignInIntroShadow(model: model, size: window.frame.size, cornerRadius: app.layout.windowCornerRadius)
+      .environment(\.colorScheme, dark ? .dark : .light))
+    host.sizingOptions = []
+    shadow.contentView = host
+    shadow.level = Self.shadowLevel
+    shadow.orderFrontRegardless()
+    return shadow
+  }
+
+  private func setStoplights(_ alpha: Double) {
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      window.standardWindowButton(kind)?.alphaValue = alpha
+    }
+  }
+
+  private func logFrameTimes() {
+    guard !intervals.isEmpty else { return }
+    func ms(_ q: Double) -> Double { intervals.sorted()[Int(Double(intervals.count - 1) * q)] * 1000 }
+    let fps = Double(intervals.count) / max(intervals.reduce(0, +), 1e-6)
+    let late = intervals.filter { $0 > 1.5 / 60 }.count
+    let summary = String(format: "%d frames, %.1f fps, frame p50 %.1f / p95 %.1f ms, %d late", frames, fps, ms(0.5), ms(0.95), late)
+    Self.log.notice("played \(summary, privacy: .public)")
+  }
+}
+
+/// Frame-stepped captures of the intro for checking it against the mock's renders (`--intro-frames=<dir>`, a developer
+/// switch; never with automation's switches, which turn the intro off): the clock set to each time of
+/// `--intro-frame-times` (ripple seconds, a list "6.5,8.3" for PNG stills, or "from:to:fps" for a JPEG sequence), the
+/// card and what's under it captured as the mock did (the app's own windows: no screen recording), then
+/// `--intro-frames-quit` quits. `--intro-frames-desktop=<image>`: a picture in a window under the ripple standing in for
+/// the desktop, which the capture can't see (as the mock's backdrop).
+@MainActor
+final class SignInIntroCapture {
+  let directory: URL
+  let times: [Double]
+  let sequence: Bool
+  let quits: Bool
+  let desktop: NSImage?
+
+  init?(arguments: [String]) {
+    func value(_ name: String) -> String? {
+      arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }
+    }
+    guard let dir = value("intro-frames"), !dir.isEmpty else { return nil }
+    directory = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
+    let spec = value("intro-frame-times") ?? "6.5,8.3,8.6,9.0,9.6,10.2"
+    let range = spec.split(separator: ":").compactMap { Double($0) }
+    if range.count == 3, range[2] > 0 {
+      sequence = true
+      times = stride(from: range[0], to: range[1], by: 1 / range[2]).map { $0 }
+    } else {
+      sequence = false
+      times = spec.split(separator: ",").compactMap { Double($0) }
+    }
+    quits = arguments.contains("--intro-frames-quit")
+    desktop = value("intro-frames-desktop").flatMap { NSImage(contentsOfFile: ($0 as NSString).expandingTildeInPath) }
+  }
+
+  func run(_ intro: SignInIntro) {
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let standIn = desktop.flatMap { image in intro.cardWindow.screen.map { standInDesktop(image, on: $0) } }
+    Task { @MainActor in
+      // Laid out once with everything in place (the glide reads the words' places), then the frames.
+      try? await Task.sleep(for: .seconds(2))
+      for (n, time) in times.enumerated() {
+        intro.glassForCapture?.step(to: time)
+        intro.show(intro.clockForCapture.frame(rippleTime: time))
+        try? await Task.sleep(for: .milliseconds(sequence ? 60 : 250))
+        let name = sequence ? String(format: "f%04d.jpg", n) : String(format: "t%05.2f.png", time)
+        save(intro.cardWindow, to: directory.appendingPathComponent(name))
+      }
+      SignInIntro.log.notice("captured \(self.times.count) frames into \(self.directory.path, privacy: .public)")
+      standIn?.close()
+      intro.finish()
+      if quits { NSApp.terminate(nil) }
+    }
+  }
+
+  /// `image` filling the screen, under the ripple's overlay.
+  private func standInDesktop(_ image: NSImage, on screen: NSScreen) -> NSWindow {
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: screen.frame.size), styleMask: .borderless, backing: .buffered,
+                          defer: false, screen: screen)
+    window.isReleasedWhenClosed = false
+    window.hasShadow = false
+    let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+    view.wantsLayer = true
+    view.layer?.contents = image
+    view.layer?.contentsGravity = .resizeAspectFill
+    window.contentView = view
+    window.setFrame(screen.frame, display: true)
+    window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1)
+    window.orderFrontRegardless()
+    return window
+  }
+
+  private typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+  /// `CGWindowListCreateImage` (unavailable in the SDK since macOS 15, still there): this app's own windows need no
+  /// screen recording.
+  private static let createImage: CreateImage? = {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+    return unsafeBitCast(symbol, to: CreateImage.self)
+  }()
+
+  /// The card and the windows under it (the ripple's), 90 points around it.
+  private func save(_ window: NSWindow, to url: URL) {
+    guard let create = Self.createImage, let primary = NSScreen.screens.first else { return }
+    let frame = window.frame.insetBy(dx: -90, dy: -90)
+    let rect = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    let belowAndIncluding: UInt32 = (1 << 2) | (1 << 3), bestResolution: UInt32 = 1 << 3
+    guard let image = create(rect, belowAndIncluding, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue(),
+          let destination = CGImageDestinationCreateWithURL(url as CFURL, (sequence ? UTType.jpeg : UTType.png).identifier as CFString, 1, nil)
+    else { return }
+    CGImageDestinationAddImage(destination, image, sequence ? [kCGImageDestinationLossyCompressionQuality: 0.94] as CFDictionary : nil)
+    CGImageDestinationFinalize(destination)
+  }
+}

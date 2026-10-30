@@ -154,7 +154,7 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
@@ -266,12 +266,16 @@ enum UIScenarios {
       case .cheatsheet:
         app.toggleSideView(.cheatSheet)
       case .onboarding:
-        if let onboarding = (NSApp.delegate as? AppDelegate)?.onboarding {
-          onboarding.skipsIntro = true
-          onboarding.allowsDefaultBrowserChange = false
-          app.onboarding = onboarding
-          try? await Task.sleep(for: .milliseconds(1200))
+        // The setup's first page in the card.
+        if let system = SetupSnapshots.makeSystem(app: app) {
+          app.onboarding = system
+          try? await Task.sleep(for: .milliseconds(1500))
         }
+      case .setup:
+        // The setup's pages, light and dark, into the snapshot folder (`SetupSnapshots`).
+        await SetupSnapshots.run(app: app, window: window)
+      case .setupapps:
+        await SetupSnapshots.runApps(app: app, window: window)
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
@@ -675,8 +679,10 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding:
+      case .onboarding, .setup, .setupapps:
         app.onboarding = nil
+        SetupSnapshots.undo()
+        NSApp.appearance = nil
       case .whatsnew:
         app.modals.remove(id: "whatsNew")
       case .updateready:
@@ -1050,6 +1056,21 @@ struct StandInDesktopView: View {
       }
       .clipped()
       .allowsHitTesting(false)
+  }
+}
+
+/// The stand-in desktop under the sign-in and setup card in snapshots: the Mac's purple wallpaper (what the design mocks
+/// were rendered over), else `StandInDesktopView`. The card fills its window, so this only shows through its glass.
+struct SetupStandInDesktop: View {
+  @MainActor private static let wallpaper: NSImage? = ["Mac Purple.heic", "Mac Purple.png"].lazy
+    .compactMap { NSImage(contentsOfFile: "/System/Library/Desktop Pictures/\($0)") }.first
+
+  var body: some View {
+    if let image = Self.wallpaper {
+      Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).clipped().allowsHitTesting(false)
+    } else {
+      StandInDesktopView()
+    }
   }
 }
 

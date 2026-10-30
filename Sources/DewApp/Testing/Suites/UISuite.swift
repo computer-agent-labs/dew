@@ -1439,7 +1439,7 @@ final class QuitSuites: E2ESuiteProvider {
           app.onboarding = nil
           app.enforcesAccountGate = true
           try await ctx.waitUntil("welcome gate visible before quit", timeout: 5) { app.requiresSignIn }
-          _ = try await ctx.visibleControl("signin.login", in: w, "welcome Login action", timeout: 12)
+          _ = try await ctx.visibleControl("signin.google", in: w, "sign-in card's Continue with Google", timeout: 12)
         }
         ctx.runner.requestRealQuit()
       }

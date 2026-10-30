@@ -183,6 +183,8 @@ public protocol CommandContext: AnyObject {
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   func showToast(_ toast: ToastRequest)
+  /// Removes a live toast (`showToast` ignores a request whose id is still on screen).
+  func dismissToast(id: String)
   func terminateApp()
 
   // MARK: - Preferences owned by the app
@@ -313,6 +315,10 @@ public extension CommandContext {
   func saveLinkRule(_ rule: LinkRule) {}
   func updateLinkRule(_ rule: LinkRule) {}
   func removeLinkRule(id: UUID) {}
+}
+
+public extension CommandContext {
+  func dismissToast(id: String) {}
 }
 
 public extension CommandContext {

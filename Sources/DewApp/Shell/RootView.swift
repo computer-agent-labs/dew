@@ -7,7 +7,6 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var startedLoggedIn = false
 
   var body: some View {
     GeometryReader { proxy in
@@ -16,10 +15,20 @@ struct RootView: View {
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        if app.requiresSignIn {
-          SignInModalView(welcomeWindow: true, startedLoggedIn: startedLoggedIn)
-            .environment(\.commandEnvironment, app.commandSystem?.env)
-            .frame(width: proxy.size.width, height: proxy.size.height)
+        if app.showsWelcomeCard {
+          // The window is the card while signed out, then for the setup after sign-in
+          // (`MainWindowController.updateSignInCard`).
+          if app.showsStandInDesktop { SetupStandInDesktop() }
+          Group {
+            if app.requiresSignIn {
+              SignInModalView(welcomeWindow: true, windowCornerRadius: app.layout.windowCornerRadius)
+            } else if let onboarding = app.onboarding {
+              onboarding.view(cornerRadius: app.layout.windowCornerRadius)
+            }
+          }
+          .environment(\.commandEnvironment, app.commandSystem?.env)
+          .frame(width: proxy.size.width, height: proxy.size.height)
+          // No removal transition: a card fading out after sign-in kept its fields (and their e2e frames) around.
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
@@ -27,11 +36,6 @@ struct RootView: View {
         // The active window's (more windows: the command system's popups, command bar and keyboard modes are its).
         if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
-        }
-        if !app.requiresSignIn, let onboarding = app.onboarding {
-          onboarding.view()
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .transition(.opacity)
         }
         // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
         // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
@@ -65,9 +69,7 @@ struct RootView: View {
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
     }
     .ignoresSafeArea()
-    .onAppear { startedLoggedIn = app.backend?.account.isSignedIn == true }
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
-      startedLoggedIn = true
       if app.enforcesAccountGate {
         // The command modals are the active window's (every window runs this).
         if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
@@ -78,12 +80,22 @@ struct RootView: View {
         app.refreshDisplayedTabs(immediately: true)
       }
     }
-    .preferredColorScheme(palette.resolvedColorScheme)
+    .preferredColorScheme(app.showsWelcomeCard ? signInColorScheme : palette.resolvedColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
     .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
+  }
+
+  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
+  /// Magic to take one from). Setup's Look changes it as it's picked.
+  private var signInColorScheme: ColorScheme {
+    switch palette.setting {
+    case .light: return .light
+    case .dark: return .dark
+    case .system, .magic: return palette.systemIsDark ? .dark : .light
+    }
   }
 
   /// Frame, content holes, chrome and sidebar overlays.

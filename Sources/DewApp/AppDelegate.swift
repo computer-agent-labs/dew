@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Held while the first-launch glass intro plays.
   private var glassIntro: GlassIntro?
   let quickSearch = QuickSearchPanel()
+  /// The sign-in card's first-launch intro, while it plays.
+  private var signInIntro: SignInIntro?
   private var isTerminating = false
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
@@ -62,10 +64,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
-      // First launch: the glass intro plays where the onboarding window is about to open, which then shows without its
-      // own fade-in from black. Decided before the window's content is built.
-      let playsGlassIntro = app.onboarding != nil && GlassIntro.canPlay
-      if playsGlassIntro { app.onboarding?.followsGlassIntro = true }
+      // First launch: the glass intro plays where the setup card is about to open, once (a relaunch mid-setup, such as the
+      // import's Quit & Reopen, doesn't play it again). Decided before the window's content is built. Signed out, the
+      // sign-in card's intro plays instead (`SignInIntro`), and counts as the one.
+      let introStore = FirstLaunchIntroStore(defaults: app.defaults)
+      let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      if playsGlassIntro { introStore.markPlayed() }
       let controller = MainWindowController(app: app)
       commands.install()
       services.windows.attach(controller, to: app)
@@ -82,12 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands] event in commands?.monitor.keyDownWillDispatch(event) }
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
-      if let onboarding = app.onboarding, let window = controller.window { presentOnboarding(onboarding, app: app, window: window) }
-      else if app.requiresSignIn, let window = controller.window {
-        window.setContentSize(Metrics.onboardingWindowMinSize)
-        window.center()
-      }
-      // The other windows open at the last quit, behind this one (signed out or onboarding: once that's done).
+      // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
       services.windows.restoreSavedWindows()
       if playsGlassIntro, let window = controller.window,
          let intro = GlassIntro(over: window, reveal: { [weak controller] in controller?.showAndRestoreFullScreen() },
@@ -95,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         glassIntro = intro
         intro.play()
       } else {
+        // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`).
+        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.resolvedUserDataDirectory)
+        signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
       }
       startUpdates(app: app)
@@ -102,6 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
+      } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
+        ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.resolvedUserDataDirectory,
+                              noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
+                              openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
+                              quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
       } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
         LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
                                         app: app, userDataDirectory: options.resolvedUserDataDirectory,
@@ -109,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       for url in pendingURLs { open(url) }
       pendingURLs = []
+      if app.onboarding == nil { importer?.resumePendingImport() }
     } catch {
       let alert = NSAlert()
       alert.messageText = "Dew couldn't open its database"
@@ -180,6 +188,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menuBar = menu
     installExtensionsSystem(app: app, commands: commands)
     let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
+    // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
+    importer.defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
     importer.onImportApplied = { [weak app] _ in
       guard let app else { return }
       Task { @MainActor in
@@ -196,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
+    onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
     commands.sitePreferences = SitePreferencesHost(
@@ -219,6 +230,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.resolvedUserDataDirectory)
     self.passwords = passwords
     app.passwords = passwords
+    importer?.savePasswords = { [weak passwords] logins in
+      await passwords?.importRows(logins.map { PasswordCSV.Row(host: $0.host, username: $0.username, password: $0.password) }) ?? 0
+    }
     passwords.browserForTab = { [weak app] id in app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } }
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
@@ -241,27 +255,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
   static var isAutomatedRun: Bool {
     ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
-  }
-
-  /// First launch: a 1000×750 centred window showing the onboarding over the browser UI; on the last page the window
-  /// grows to the screen's visible frame, then the onboarding view is removed.
-  private func presentOnboarding(_ onboarding: OnboardingSystem, app: AppState, window: NSWindow) {
-    window.setContentSize(Metrics.onboardingWindowMinSize)
-    window.center()
-    window.isMovableByWindowBackground = true
-    onboarding.onWillFinish = { [weak window] in
-      guard let window, let screen = window.screen ?? NSScreen.main else { return }
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0.5
-        ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        window.animator().setFrame(screen.visibleFrame, display: true)
-      }
-    }
-    onboarding.onFinished = { [weak app, weak window] in
-      window?.isMovableByWindowBackground = false
-      withAppAnimation(.slowSmooth) { app?.onboarding = nil }
-      app?.refreshDisplayedTabs(immediately: true)
-    }
   }
 
   /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.

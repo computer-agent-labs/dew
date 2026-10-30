@@ -4,15 +4,22 @@ import DewCore
 import SwiftUI
 
 /// "Import from other browsers":
-/// the browser grid, the "Import from {Browser}" step with its profile / data-type options, folder authorization for
-/// Safari, the Keychain prompt for Chromium cookies, the spinner, the result toast / "Oops…" alert and the offer to add
-/// the same extensions from the Chrome Web Store.
+/// the browser grid, the "Import from {Browser}" step with its profile / data-type options, the macOS permissions it
+/// needs (Full Disk Access for Safari, the "access data from …" prompt macOS 27 shows for Chrome, Brave, Edge and
+/// Firefox, the Keychain prompt for Chromium cookies and passwords), progress, the result and the offer to add the same
+/// extensions from the Chrome Web Store.
+///
+/// `ImportFlow` is the state a UI shows (the modal, onboarding's page, the new setup); `ImportSystem` runs it:
+/// `refreshBrowsers` → `select` → (`allowAccess`) → `startImport` → `retryDeclined` / `finishWithoutDeclined` /
+/// `cancelImport`. Nothing is read from a protected browser before the user picks it, every macOS prompt is asked at
+/// most once per import (the Keychain once per browser while the import UI is up), and every stop says why.
 ///
 /// Wiring: create once after `CommandSystem` (and `ExtensionsSystem`), e.g.
 /// ```
 /// let importer = ImportSystem(commands: commandSystem, library: app.library, database: app.database, engine: engine)
 /// importer.onImportApplied = { _ in Task { await app.historyIndex.load(from: app.historyStore); app.refreshDisplayedTabs(immediately: true) } }
 /// importer.importLegacySigmaOS = { LegacyImportFlow.run(app: app) }
+/// importer.savePasswords = { await passwords.importRows($0) }
 /// ```
 /// and call `presentImport()` from a menu item ("Import from Browser…"). The command bar's "Migrate browser" /
 /// "Import bookmarks|cookies|history|extensions|pages" commands present the same flow through `.syncBrowserView`.
@@ -24,22 +31,37 @@ final class ImportSystem {
   @ObservationIgnored let database: AppDatabase
   @ObservationIgnored weak var engine: (any BrowserEngine)?
   @ObservationIgnored var locator = BrowserImportLocator()
-  /// Keychain by default; the snapshot driver / tests swap it.
-  @ObservationIgnored var keyProvider: any SafeStorageKeyProvider = KeychainSafeStorageKeyProvider()
+  /// Keychain by default; the snapshot driver / tests swap it. Asked through `keys`, which keeps a "yes" while the
+  /// import UI is up, so a retry or another profile doesn't ask again.
+  @ObservationIgnored var keyProvider: any SafeStorageKeyProvider = KeychainSafeStorageKeyProvider() {
+    didSet { keys = CachingSafeStorageKeyProvider(base: keyProvider) }
+  }
+  @ObservationIgnored private(set) var keys = CachingSafeStorageKeyProvider(base: KeychainSafeStorageKeyProvider())
   /// Resolve browser app icons through Launch Services (off for snapshots: symbols only).
   @ObservationIgnored var usesAppIcons = true
+  /// The profile's preferences: the browser-data answers seen so far (a hint for the heads-up; macOS has the real
+  /// answer) and an import left waiting by "Quit & Reopen".
+  @ObservationIgnored var defaults: UserDefaults = .standard
+  /// Opens a System Settings pane (E2E: recorded instead).
+  @ObservationIgnored var openSystemSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
+  /// E2E: a fixture home's Chrome / Brave / Edge / Firefox folder counts as kept by macOS, like the real one.
+  @ObservationIgnored var treatsFixtureHomeAsProtected = false
 
   // MARK: App hooks
 
-  /// Called after an import changed the library / history / tags: reload the history index, refresh the sidebar.
+  /// Called after an import changed the library / history / shelves: reload the history index, refresh the sidebar.
   @ObservationIgnored var onImportApplied: (BrowserImportSummary) -> Void = { _ in }
   /// "SigmaOS" tile in the browser grid (hidden when nil).
   @ObservationIgnored var importLegacySigmaOS: (() -> Void)?
+  /// Saves imported logins to Dew Keychain (`PasswordsSystem.importRows`); returns how many were saved.
+  @ObservationIgnored var savePasswords: (([ImportedPassword]) async -> Int)?
 
   /// The flow shown by the current `.syncBrowserView` presentation (views observe the flow itself).
   @ObservationIgnored private(set) var flow: ImportFlow?
+  /// The modal's flow, also before its view asked for it.
+  var currentFlow: ImportFlow? { flow ?? carriedFlow }
   @ObservationIgnored private var flowModalID: UUID?
-  /// Carried into the next presentation (spinner → extension offer).
+  /// Carried into the next presentation.
   @ObservationIgnored private var carriedFlow: ImportFlow?
 
   var env: CommandEnvironment { commands.env }
@@ -51,8 +73,17 @@ final class ImportSystem {
     self.database = database
     self.engine = engine
     commands.importer = self
+    commands.env.escapeClosesTransientPanel = { [weak self] in self?.closeOptionsIfOpen() ?? false }
+    // Coming back from System Settings with a click on the window must not close the import that waits for it.
+    commands.env.modals.keepsModalOnBackdropClick = { [weak self] modal in
+      guard case .syncBrowserView = modal, let flow = self?.currentFlow else { return false }
+      return [.checking, .waitingForBrowserData, .waitingForFullDiskAccess].contains(flow.access)
+    }
     Task { @MainActor [weak self] in self?.loadAppIcons() }
   }
+
+  /// Onboarding's page flow (inline, not a modal): Esc closes its options too.
+  @ObservationIgnored weak var inlineFlow: ImportFlow?
 
   // MARK: Entry points
 
@@ -60,6 +91,7 @@ final class ImportSystem {
   func presentImport(types: [ImportDataType]? = nil, browser: ImportBrowser? = nil) {
     loadAppIcons()
     let flow = ImportFlow(presetTypes: types)
+    refreshBrowsers(flow)
     if let browser { select(browser, in: flow) }
     carriedFlow = flow
     env.modals.present(.syncBrowserView(importTypes: types?.map(\.migrationType)), keyboardShortcut: false)
@@ -68,7 +100,11 @@ final class ImportSystem {
   /// The flow for a `.syncBrowserView` presentation (a fresh one per modal id, like Lazy Search).
   func flow(modalID: UUID, importTypes: [MigrationImportType]?) -> ImportFlow {
     if let flow, flowModalID == modalID { return flow }
-    let next = carriedFlow ?? ImportFlow(presetTypes: importTypes.map { $0.compactMap(ImportDataType.init) })
+    let next = carriedFlow ?? {
+      let flow = ImportFlow(presetTypes: importTypes.map { $0.compactMap(ImportDataType.init) })
+      refreshBrowsers(flow)
+      return flow
+    }()
     carriedFlow = nil
     flow = next
     flowModalID = modalID
@@ -84,19 +120,57 @@ final class ImportSystem {
     return ImportBrowser.allCases.filter { browser in preset.allSatisfy(browser.supportedTypes.contains) }
   }
 
+  /// Fills `flow.browsers`: the browsers on this Mac (installed, or with data left), the system default first, each
+  /// with what macOS will ask before it can be read and, when it can be read without asking, a short summary
+  /// ("3 spaces · 48 pinned · 6 favorites", "2 profiles · passwords · history"). Never brings up a prompt.
+  func refreshBrowsers(_ flow: ImportFlow) {
+    let defaultBrowser = DefaultBrowser.systemDefaultBrowser().flatMap { Bundle(url: $0)?.bundleIdentifier }.flatMap(ImportBrowser.forBundleIdentifier)
+    var options: [ImportBrowserOption] = []
+    for browser in browsers(for: flow) {
+      let installed = appURLs[browser] != nil
+      let hasData = browser == .safari ? installed : locator.hasData(for: browser)
+      guard installed || hasData else { continue }
+      options.append(ImportBrowserOption(browser: browser, isInstalled: installed, hasData: hasData, isDefault: browser == defaultBrowser,
+                                         permission: initialPermission(for: browser)))
+    }
+    options.sort { $0.isDefault && !$1.isDefault }
+    flow.browsers = options
+    let importer = BrowserImporter(locator: locator, keyProvider: keys)
+    let readable = options.filter { $0.permission == nil && $0.hasData }.map(\.browser)
+    Task { @MainActor [weak flow] in
+      let summaries = await Task.detached(priority: .utility) { () -> [ImportBrowser: String] in
+        var result: [ImportBrowser: String] = [:]
+        for browser in readable { result[browser] = importer.scan(browser: browser, counting: false).summary }
+        return result
+      }.value
+      guard let flow else { return }
+      for index in flow.browsers.indices { flow.browsers[index].summary = summaries[flow.browsers[index].browser] ?? flow.browsers[index].summary }
+    }
+  }
+
+  /// What macOS asks before anything of `browser` can be read (nil: nothing, or it already said yes).
+  func initialPermission(for browser: ImportBrowser) -> ImportPermission? {
+    if browser.family == .safari { return hasFullDiskAccess() ? nil : .fullDiskAccess }
+    if browser.dataFolderIsProtected,
+       treatsFixtureHomeAsProtected || locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL {
+      return browserDataAllowed.contains(browser.rawValue) ? nil : .browserData
+    }
+    return nil
+  }
+
   /// Installed browsers' app URLs (icons are put in the image cache once, outside view updates).
   @ObservationIgnored private var appURLs: [ImportBrowser: URL] = [:]
 
   /// Resolves the installed browsers' app icons (Launch Services) into the command image cache.
   func loadAppIcons() {
-    guard usesAppIcons else { return }
     for browser in ImportBrowser.allCases where appURLs[browser] == nil {
       guard let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first
       else { continue }
+      appURLs[browser] = appURL
+      guard usesAppIcons else { continue }
       let image = NSWorkspace.shared.icon(forFile: appURL.path)
       image.size = NSSize(width: 64, height: 64)
       commands.imageCache.store(image, for: appURL)
-      appURLs[browser] = appURL
     }
   }
 
@@ -113,28 +187,54 @@ final class ImportSystem {
 
   func hasData(_ browser: ImportBrowser) -> Bool { locator.hasData(for: browser) }
 
+  /// Picks `browser`: its kinds and the permissions they need. Reads nothing that would bring a prompt up: a browser
+  /// macOS protects waits for `allowAccess` / `startImport`; the others are counted in the background.
   func select(_ browser: ImportBrowser, in flow: ImportFlow) {
     flow.browser = browser
-    flow.profiles = locator.profiles(for: browser)
-    flow.profile = flow.profiles.first
+    flow.profiles = []
+    flow.profile = nil
+    flow.scan = nil
+    flow.problem = nil
+    flow.summary = nil
+    flow.progress = nil
     flow.selectedTypes = Set(flow.presetTypes ?? flow.initialTypes ?? browser.supportedTypes).intersection(browser.supportedTypes)
-    flow.errorMessage = nil
-    flow.needsFullDiskAccess = false
+    flow.kinds = browser.supportedTypes.map { ImportKindOption(type: $0, browser: browser) }
+    flow.keychainAllowed = keys.hasPassword(for: browser)
     flow.stage = .confirm
+    switch initialPermission(for: browser) {
+    case .fullDiskAccess?: flow.access = .needsFullDiskAccess
+    case .browserData?: flow.access = .needsBrowserData
+    default:
+      flow.access = .ready
+      scan(flow)
+    }
     if flow.singleImport { startImport(flow) }
   }
 
+  /// Another profile of the selected browser.
+  func selectProfile(_ profile: ImportProfile, in flow: ImportFlow) {
+    guard flow.profile != profile else { return }
+    flow.profile = profile
+    scan(flow)
+  }
+
   func chooseOtherBrowser(_ flow: ImportFlow) {
+    stopWaitingForAccess(flow)
     flow.browser = nil
     flow.profiles = []
     flow.profile = nil
+    flow.problem = nil
     flow.stage = .chooseBrowser
+    loadAppIcons()
+    refreshBrowsers(flow)
   }
 
   func dismiss() {
+    if let flow { stopWaitingForAccess(flow) }
     env.modals.dismiss()
     flow = nil
     flowModalID = nil
+    keys.forget()
   }
 
   func importLegacy() {
@@ -142,162 +242,426 @@ final class ImportSystem {
     importLegacySigmaOS?()
   }
 
+  /// Counts the selected profile's data in the background (profiles, kinds, Arc / Zen spaces).
+  private func scan(_ flow: ImportFlow) {
+    guard let browser = flow.browser else { return }
+    let profile = flow.profile
+    let importer = BrowserImporter(locator: locator, keyProvider: keys)
+    flow.scanning = true
+    Task { @MainActor [weak flow] in
+      let scan = await Task.detached(priority: .userInitiated) { importer.scan(browser: browser, profile: profile) }.value
+      guard let flow, flow.browser == browser, flow.profile == profile || profile == nil else { return }
+      flow.scanning = false
+      flow.apply(scan)
+      if scan.blocked { self.blocked(flow, browser: browser) }
+    }
+  }
+
+  // MARK: Access (macOS permissions)
+
+  /// Gets what the selected browser needs before it can be read, then runs `then`:
+  /// - Safari: Full Disk Access. System Settings opens on its pane and the flow picks the grant up by itself
+  ///   (`waitForFullDiskAccess`).
+  /// - Chrome, Brave, Edge, Firefox on macOS 27: their data is kept from other apps. macOS 27.0.1 doesn't ask: the first
+  ///   read is turned down (with its "Data Access Blocked" notice) and puts Dew in System Settings › Privacy &
+  ///   Security › Files & Folders, with a switch for the browser. So the flow tries once, opens that pane, and tries
+  ///   again when Dew comes back to the front (`waitForBrowserData`) — not on a timer, since every turned-down read
+  ///   can bring another notice. Where macOS still asks, the try brings its prompt up instead.
+  func allowAccess(_ flow: ImportFlow, then: (@MainActor () -> Void)? = nil) {
+    guard let browser = flow.browser else { return }
+    switch flow.access {
+    case .ready:
+      then?()
+    case .needsFullDiskAccess, .waitingForFullDiskAccess:
+      flow.promptLog.append(.fullDiskAccess)
+      openSettings(for: .fullDiskAccess)
+      waitForFullDiskAccess(flow, then: then)
+    case .needsBrowserData, .denied, .checking, .waitingForBrowserData:
+      guard flow.access != .checking else { return }
+      // Retrying from the waiting panel doesn't open System Settings again; a first try, or one after a turned-down read,
+      // does.
+      let wasWaiting = flow.access == .waitingForBrowserData
+      flow.access = .checking
+      flow.activePrompt = .browserData
+      let folder = locator.dataDirectory(for: browser)
+      Task { @MainActor [weak self, weak flow] in
+        // Listing the folder is the read macOS decides on (it blocks while a prompt, if any, is up).
+        let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+        guard let self, let flow, flow.browser == browser else { return }
+        flow.activePrompt = nil
+        guard self.isLive(flow) else {
+          self.stopWaitingForAccess(flow)
+          flow.access = allowed ? .ready : .denied
+          self.showStopped(browser: browser, reason: allowed ? nil : "macOS didn't let Dew see \(browser.appName)'s data.")
+          return
+        }
+        if allowed {
+          self.rememberBrowserDataAllowed(browser, true)
+          self.stopWaitingForAccess(flow)
+          flow.access = .ready
+          flow.problem = nil
+          flow.mayNeedRelaunch = false
+          self.scan(flow)
+          then?()
+        } else {
+          self.rememberBrowserDataAllowed(browser, false)
+          if !wasWaiting {
+            flow.promptLog.append(.browserData)
+            self.openSettings(for: .browserData)
+          } else {
+            flow.mayNeedRelaunch = true
+          }
+          self.waitForBrowserData(flow, then: then)
+        }
+      }
+    }
+  }
+
+  /// Files & Folders is open: try again each time Dew comes back to the front, and go on once the switch is on.
+  private func waitForBrowserData(_ flow: ImportFlow, then: (@MainActor () -> Void)?) {
+    flow.access = .waitingForBrowserData
+    flow.problem = nil
+    flow.stage = .confirm
+    if let observer = flow.activationObserver { NotificationCenter.default.removeObserver(observer) }
+    flow.activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                                     queue: .main) { [weak self, weak flow] _ in
+      MainActor.assumeIsolated {
+        guard let self, let flow, flow.access == .waitingForBrowserData else { return }
+        self.allowAccess(flow, then: then)
+      }
+    }
+  }
+
+  /// macOS kept Dew out: say so, and offer System Settings.
+  private func blocked(_ flow: ImportFlow, browser: ImportBrowser) {
+    flow.stage = .confirm
+    if browser.family == .safari {
+      flow.access = .needsFullDiskAccess
+      flow.problem = ImportProblem(kind: .fullDiskAccessNeeded, kinds: Array(flow.selectedTypes),
+                                   message: "Safari keeps its data private. Turn on Dew in System Settings › Privacy & Security › Full Disk Access, and the import goes on by itself.")
+    } else {
+      flow.access = .denied
+      flow.problem = ImportProblem(kind: .browserDataDenied, kinds: Array(flow.selectedTypes),
+                                   message: "macOS keeps \(browser.appName)'s data from other apps. Turn on “\(browser.appName)” under Dew in System Settings › Privacy & Security › Files & Folders, then try again.")
+    }
+  }
+
+  @ObservationIgnored private var browserDataAllowed: Set<String> {
+    get { Set(defaults.stringArray(forKey: "browserImport.browserDataAllowed") ?? []) }
+    set { defaults.set(Array(newValue).sorted(), forKey: "browserImport.browserDataAllowed") }
+  }
+
+  private func rememberBrowserDataAllowed(_ browser: ImportBrowser, _ allowed: Bool) {
+    if allowed { browserDataAllowed.insert(browser.rawValue) } else { browserDataAllowed.remove(browser.rawValue) }
+  }
+
+  /// Tests: forget that macOS let `browser`'s data be read, so a test of the wait starts (and leaves the profile) with a
+  /// turned-down read. Remembered, the next test went straight on and never waited.
+  func forgetBrowserDataAllowed(_ browser: ImportBrowser) { rememberBrowserDataAllowed(browser, false) }
+
+  /// Full Disk Access: whether `~/Library/Safari` can be listed (never prompts).
+  func hasFullDiskAccess() -> Bool { ImportFileAccess.canList(locator.fullDiskAccessProbe) }
+
+  /// System Settings on the pane where the user turns `permission` on.
+  func openSettings(for permission: ImportPermission) {
+    let anchor = permission == .fullDiskAccess ? "Privacy_AllFiles" : "Privacy_FilesAndFolders"
+    openSystemSettings(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!)
+  }
+
+  /// Kept for the old call sites (the Safari help alert).
+  func openFullDiskAccessSettings() { openSettings(for: .fullDiskAccess) }
+
+  /// Checks every second (and whenever Dew comes back to the front) until Full Disk Access is on, then goes on.
+  /// Coming back without it shows "Quit & Reopen" too: macOS can hold a new grant back until the app restarts.
+  func waitForFullDiskAccess(_ flow: ImportFlow, then: (@MainActor () -> Void)?) {
+    flow.access = .waitingForFullDiskAccess
+    flow.problem = nil
+    flow.accessWaiter?.cancel()
+    let probe = locator.fullDiskAccessProbe
+    flow.accessWaiter = Task { @MainActor [weak self, weak flow] in
+      var wasInactive = false
+      for tick in 0..<(15 * 60) {
+        if Task.isCancelled { return }
+        let granted = await Task.detached(priority: .utility) { ImportFileAccess.canList(probe) }.value
+        guard let self, let flow, flow.access == .waitingForFullDiskAccess else { return }
+        guard self.isLive(flow) else {
+          flow.access = .needsFullDiskAccess
+          flow.accessWaiter = nil
+          self.showStopped(browser: .safari, reason: granted ? nil : "Dew doesn't have Full Disk Access yet.")
+          return
+        }
+        if granted {
+          flow.access = .ready
+          flow.mayNeedRelaunch = false
+          flow.accessWaiter = nil
+          NSApp.activate()
+          self.scan(flow)
+          then?()
+          return
+        }
+        if !NSApp.isActive { wasInactive = true } else if wasInactive || tick > 20 { flow.mayNeedRelaunch = true }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+      }
+      guard let self, let flow, flow.access == .waitingForFullDiskAccess else { return }
+      self.blocked(flow, browser: .safari)
+    }
+  }
+
+  private func stopWaitingForAccess(_ flow: ImportFlow) {
+    flow.accessWaiter?.cancel()
+    flow.accessWaiter = nil
+    if let observer = flow.activationObserver {
+      NotificationCenter.default.removeObserver(observer)
+      flow.activationObserver = nil
+    }
+    if flow.access == .waitingForFullDiskAccess { flow.access = .needsFullDiskAccess }
+    if flow.access == .waitingForBrowserData { flow.access = .denied }
+  }
+
+  /// "Quit & Reopen": a Full Disk Access grant macOS holds back until restart. The import picks up after the relaunch
+  /// (`resumePendingImport`).
+  func relaunchToContinue(_ flow: ImportFlow) {
+    guard let browser = flow.browser else { return }
+    PendingImport(browser: browser, types: Array(flow.selectedTypes), inline: flow.inline, date: Date()).save(in: defaults)
+    env.relaunchApp()
+  }
+
+  /// An import a "Quit & Reopen" left waiting (taken once; ignored after 10 minutes).
+  func takePendingImport() -> PendingImport? {
+    defer { PendingImport.clear(in: defaults) }
+    guard let pending = PendingImport.load(from: defaults), Date().timeIntervalSince(pending.date) < 600 else { return nil }
+    return pending
+  }
+
+  /// After a relaunch: the modal import that was waiting for Full Disk Access goes on (onboarding resumes its own).
+  func resumePendingImport() {
+    guard let pending = PendingImport.load(from: defaults), !pending.inline, let pending = takePendingImport() else { return }
+    presentImport(browser: pending.browser)
+    if let flow = carriedFlow ?? flow {
+      flow.selectedTypes = Set(pending.types).intersection(pending.browser.supportedTypes)
+      if flow.access == .ready { startImport(flow) }
+    }
+  }
+
   // MARK: Import
 
-  /// Old `importAction` → `Migration.sync`: authorize Safari folders if needed, show the spinner, read off the main
-  /// actor (the Keychain prompt for Chromium cookies appears here), apply, then report.
-  func startImport(_ flow: ImportFlow) {
-    guard let browser = flow.browser, !flow.selectedTypes.isEmpty, flow.stage != .importing else { return }
+  /// One click: brings up any permission still missing (in macOS's order: data folder, then Keychain inside the read),
+  /// reads off the main actor with progress, applies, then shows the result. A declined prompt or a stop never ends
+  /// silently: `flow.problem` says what wasn't imported and why, and offers to retry or go on without it.
+  func startImport(_ flow: ImportFlow, types: Set<ImportDataType>? = nil) {
+    guard let browser = flow.browser, flow.stage != .importing else { return }
+    // Kinds counted empty are left out (nothing to read, no prompt for them).
+    let types = (types ?? flow.selectedTypes).filter { flow.kind(of: $0)?.count != 0 }
+    guard !types.isEmpty else {
+      flow.problem = ImportProblem(kind: .nothingFound, kinds: [], message: "There's nothing to import from \(browser.displayName) on this Mac.")
+      return
+    }
+    guard flow.access == .ready else {
+      allowAccess(flow) { [weak self, weak flow] in
+        guard let self, let flow else { return }
+        self.startImport(flow, types: types)
+      }
+      return
+    }
     flow.stage = .importing
-    flow.errorMessage = nil
-    flow.needsFullDiskAccess = false
-    let types = flow.selectedTypes
+    flow.problem = nil
+    flow.cancelFlag = ImportCancelFlag()
+    flow.progress = ImportProgress(total: types.count)
     let profile = flow.profile
-    // Started from the modal: closing it (Esc / click-out) before the import begins cancels it.
+    let cancel = flow.cancelFlag!
+    let importer = BrowserImporter(locator: locator, keyProvider: keys)
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
     Task { @MainActor [weak self] in
-      guard let self else { return }
-      try? await Task.sleep(nanoseconds: 500_000_000) // old: let the "Import started…" state show
-      guard flow.stage == .importing else { return } // "Reset import"
-      if let modalID, self.env.modals.modalID != modalID {
-        flow.stage = .confirm
-        return
-      }
-      if browser == .safari, !(await self.authorizeSafari(types: types)) {
-        flow.stage = .confirm
-        return
-      }
-      if !flow.inline { self.env.modals.present(.spinner(.migration)) }
-      let importer = BrowserImporter(locator: self.locator, keyProvider: self.keyProvider)
       let payload = await Task.detached(priority: .userInitiated) {
-        importer.read(browser: browser, profile: profile, types: types)
+        importer.read(browser: browser, profile: profile, types: types, isCancelled: { cancel.isCancelled }) { event in
+          DispatchQueue.main.async { MainActor.assumeIsolated { flow.handle(event) } }
+        }
       }.value
-      await self.finish(payload, flow: flow)
+      await Task.yield()
+      guard let self else { return }
+      flow.keychainAllowed = self.keys.hasPassword(for: browser) || flow.keychainAllowed
+      await self.finish(payload, flow: flow, modalID: modalID)
     }
   }
 
-  func resetImport(_ flow: ImportFlow) {
-    flow.stage = .confirm
-  }
-
-  private func finish(_ payload: BrowserImportPayload, flow: ImportFlow) async {
-    guard !payload.succeeded.isEmpty else {
-      fail(payload, flow: flow)
+  /// Stops the import between two kinds; what was read is still imported, and the result says what was left out.
+  func cancelImport(_ flow: ImportFlow) {
+    guard flow.stage == .importing else {
+      stopWaitingForAccess(flow)
+      flow.problem = ImportProblem(kind: .cancelled, kinds: Array(flow.selectedTypes), message: "Import cancelled. Nothing was imported.")
       return
     }
-    let summary: BrowserImportSummary
-    do {
-      let engine = self.engine
-      summary = try await BrowserImportApplier(library: library, database: database).apply(payload) { cookies in
-        await engine?.setCookies(cookies, profile: .shared) ?? 0
+    flow.cancelFlag?.cancel()
+    flow.progress?.cancelling = true
+  }
+
+  /// Old "Reset import".
+  func resetImport(_ flow: ImportFlow) { cancelImport(flow) }
+
+  /// Asks again for what was declined (the Keychain, a folder) and imports just those kinds.
+  func retryDeclined(_ flow: ImportFlow) {
+    guard let problem = flow.problem else { return }
+    let kinds = Set(problem.kinds)
+    flow.problem = nil
+    if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded {
+      allowAccess(flow) { [weak self, weak flow] in
+        guard let self, let flow else { return }
+        self.startImport(flow, types: kinds)
       }
-    } catch {
-      fail(payload, flow: flow)
       return
     }
-    onImportApplied(summary)
-    if !payload.history.isEmpty || payload.bookmarks != nil { commands.prewarmLazySearch() }
+    startImport(flow, types: kinds)
+  }
 
+  /// Goes on with what was imported; the declined kinds stay out.
+  func finishWithoutDeclined(_ flow: ImportFlow) {
+    flow.problem = nil
+    if let summary = flow.summary { complete(flow, summary: summary) } else { close(flow) }
+  }
+
+  private func finish(_ payload: BrowserImportPayload, flow: ImportFlow, modalID: UUID?) async {
+    flow.progress?.phase = .saving
+    var summary = BrowserImportSummary(browser: payload.browser)
+    summary.failures = payload.failures
+    if !payload.succeeded.isEmpty {
+      do {
+        let engine = self.engine
+        summary = try await BrowserImportApplier(library: library, database: database).apply(payload, cookieSink: { cookies in
+          await engine?.setCookies(cookies, profile: .shared) ?? 0
+        }, passwordSink: savePasswords)
+        if summary.workspaces > 0 { replaceEmptyStarterWorkspace() }
+        onImportApplied(summary)
+        if !payload.history.isEmpty || payload.bookmarks != nil { commands.prewarmLazySearch() }
+      } catch {
+        summary.failures = Dictionary(uniqueKeysWithValues: payload.succeeded.map { ($0, BrowserImportError.unreadable(String(describing: error))) })
+          .merging(payload.failures) { new, _ in new }
+        summary.succeeded = []
+      }
+    }
+    flow.summary = flow.summary.map { $0.merged(with: summary) } ?? summary
+    flow.progress = nil
+    let modalClosed = modalID != nil && env.modals.modalID != modalID
+
+    if let problem = ImportProblem(payload: payload, summary: summary) {
+      flow.stage = .confirm
+      flow.problem = problem
+      if problem.kind == .browserDataDenied, !modalClosed {
+        // macOS turned the read down (the switch was turned off since): the same path as before a first import.
+        rememberBrowserDataAllowed(payload.browser, false)
+        flow.access = .denied
+        let kinds = Set(problem.kinds)
+        allowAccess(flow) { [weak self, weak flow] in
+          guard let self, let flow else { return }
+          self.startImport(flow, types: kinds)
+        }
+        return
+      }
+      if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded { blocked(flow, browser: payload.browser) }
+      if modalClosed || (!flow.inline && !isShowing(flow)) { showToast(for: flow.summary!, problem: problem) }
+      return
+    }
+    complete(flow, summary: flow.summary!, presentOffer: !modalClosed)
+  }
+
+  /// The import is over: offer the extensions, or close and say what came in.
+  private func complete(_ flow: ImportFlow, summary: BrowserImportSummary, presentOffer: Bool = true) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
-    if !offered.isEmpty {
-      flow.summary = summary
+    if !offered.isEmpty, presentOffer {
       flow.extensions = offered
       flow.stage = .extensions
-      if !flow.inline {
+      if !flow.inline, !isShowing(flow) {
         carriedFlow = flow
         env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
       }
       return
     }
+    flow.stage = .finished
     close(flow)
-    context.showToast(ToastRequest(id: "browserImport.done", title: "Migration successful", subtitle: resultSubtitle(summary),
-                                   icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
+    // The setup's page says what came in itself.
+    if !flow.inline { showToast(for: summary, problem: ImportProblem(summary: summary)) }
+  }
+
+  /// The flow is still on screen (its modal, or the page hosting it): a permission step that ends after the user closed
+  /// the import doesn't go on by itself.
+  private func isLive(_ flow: ImportFlow) -> Bool { flow.inline ? flow.isHostShowing() : isShowing(flow) }
+
+  /// The import's panel closed (Esc, a click out, another modal): an import still waiting for a System Settings switch
+  /// stops, and says so (an import already reading goes on and reports when done).
+  func importViewDidClose(_ flow: ImportFlow) {
+    Task { @MainActor [weak self, weak flow] in
+      await Task.yield() // a modal swapped for the same flow's next one shows again first
+      guard let self, let flow, !flow.inline, !self.isShowing(flow), let browser = flow.browser else { return }
+      switch flow.access {
+      case .waitingForBrowserData:
+        self.stopWaitingForAccess(flow)
+        self.showStopped(browser: browser, reason: "\(browser.appName) isn't turned on for Dew in Files & Folders yet.")
+      case .waitingForFullDiskAccess:
+        self.stopWaitingForAccess(flow)
+        self.showStopped(browser: browser, reason: "Dew doesn't have Full Disk Access yet.")
+      default:
+        break
+      }
+    }
+  }
+
+  /// The import's result toast, replacing the last one (a toast whose id is still on screen would be dropped).
+  private func showResultToast(_ toast: ToastRequest) {
+    if let id = toast.id { context.dismissToast(id: id) }
+    context.showToast(toast)
+  }
+
+  /// The user closed the import while macOS was asking: say it stopped (never silently).
+  private func showStopped(browser: ImportBrowser, reason: String?) {
+    showResultToast(ToastRequest(id: "browserImport.done", title: "Import from \(browser.displayName) cancelled",
+                                   subtitle: [reason, "Nothing was imported."].compactMap { $0 }.joined(separator: " "),
+                                   icon: "xmark.circle.fill", importance: .critical, sentiment: .negative))
+  }
+
+  private func isShowing(_ flow: ImportFlow) -> Bool {
+    guard case .syncBrowserView = env.modals.modal else { return false }
+    if carriedFlow === flow { return true } // presented, its view not built yet
+    return self.flow === flow && flowModalID == env.modals.modalID
+  }
+
+  private func showToast(for summary: BrowserImportSummary, problem: ImportProblem?) {
+    let failed = problem != nil && summary.succeeded.isEmpty
+    showResultToast(ToastRequest(id: "browserImport.done", title: failed ? "Nothing imported from \(summary.browser.displayName)"
+                                    : "Imported from \(summary.browser.displayName)",
+                                   subtitle: [summary.detailText.isEmpty ? nil : summary.detailText, problem?.toastText].compactMap { $0 }.joined(separator: "\n"),
+                                   icon: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", importance: .critical,
+                                   sentiment: failed ? .negative : .positive))
   }
 
   func resultSubtitle(_ summary: BrowserImportSummary) -> String? {
     var parts: [String] = []
     if !summary.detailText.isEmpty { parts.append(summary.detailText) }
-    let failed = summary.failures.filter { $0.value != .unsupported }
-    if !failed.isEmpty {
-      let names = ImportDataType.allCases.filter { failed[$0] != nil }.map(\.title).joined(separator: ", ")
-      let reason = failed.values.contains(.keychainDenied) ? " (Keychain access was denied)" : ""
-      parts.append("Couldn't import: \(names)\(reason)")
-    }
+    if let problem = ImportProblem(summary: summary) { parts.append(problem.message) }
     return parts.isEmpty ? nil : parts.joined(separator: "\n")
+  }
+
+  /// A fresh profile's empty "Home" gives way to the imported workspaces (Arc / Zen land one to one).
+  private func replaceEmptyStarterWorkspace() {
+    let regular = library.regularVisibleWorkspaces
+    guard let home = regular.first(where: { $0.title == "Home" && $0.icon == "🏠" && $0.tabs.isEmpty && $0.folders.isEmpty }),
+          regular.count > 1, regular.filter({ $0 !== home }).allSatisfy({ !$0.tabs.isEmpty }) else { return }
+    if library.currentWorkspace === home, let next = regular.first(where: { $0 !== home }) { library.currentWorkspace = next }
+    context.deleteWorkspace(home.id, undoable: false)
   }
 
   /// Ends a flow: closes the modal, or hands back to the hosting page.
   private func close(_ flow: ImportFlow) {
+    keys.forget()
     if flow.inline {
       flow.stage = .finished
       flow.onFinished?()
-    } else {
+    } else if isShowing(flow) {
       dismiss()
+    } else if self.flow === flow {
+      // Its modal was closed while it ran (and another may be up now): leave the modals alone.
+      self.flow = nil
+      flowModalID = nil
     }
-  }
-
-  private func fail(_ payload: BrowserImportPayload, flow: ImportFlow) {
-    guard flow.inline else {
-      presentFailure(payload)
-      return
-    }
-    flow.stage = .confirm
-    flow.needsFullDiskAccess = payload.failures.values.contains { if case .permissionDenied = $0 { return true } else { return false } }
-    flow.errorMessage = flow.needsFullDiskAccess
-      ? "macOS protects \(payload.browser.displayName)'s data: allow Dew in Full Disk Access, then try again."
-      : "Looks like something went wrong with the import. Feel free to try again!"
-  }
-
-  func openFullDiskAccessSettings() {
-    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-  }
-
-  /// Old "Oops…" alert (with a Full Disk Access hint when macOS blocked the read).
-  func presentFailure(_ payload: BrowserImportPayload) {
-    flow = nil
-    flowModalID = nil
-    let denied = payload.failures.values.contains { if case .permissionDenied = $0 { return true } else { return false } }
-    if denied {
-      presentFullDiskAccessHelp(browser: payload.browser)
-      return
-    }
-    let fish = ["🐠", "🐡", "🐟"].randomElement() ?? "🐠"
-    env.modals.present(.sensitiveOperation(SensitiveOperation(
-      title: "Oops…",
-      message: "Looks like something went wrong with the import.\n\nFeel free to try again, or let us know if something feels fishy! \(fish)",
-      icon: .symbol("👀"),
-      buttons: [
-        ModalButton(title: "Got it", style: .mainAction) {},
-      ])))
-  }
-
-  func presentFullDiskAccessHelp(browser: ImportBrowser) {
-    env.modals.present(.sensitiveOperation(SensitiveOperation(
-      title: "Allow Dew to read \(browser.displayName)'s data",
-      message: "macOS protects \(browser.displayName)'s history, bookmarks and tabs.\n\nAuthorize the folder when asked, or turn on Dew in System Settings › Privacy & Security › Full Disk Access, then try again.",
-      icon: .symbol("lock.shield.fill"),
-      buttons: [
-        ModalButton(title: "Open System Settings", style: .mainAction) { [weak self] in self?.openFullDiskAccessSettings() },
-        ModalButton(title: "Cancel", style: .cancelAction) {},
-      ])))
-  }
-
-  // MARK: Safari folder access
-
-  /// Safari's data is privacy-protected: when a file can't be read, ask the user to authorize its folder with the old
-  /// open panel ("Choose the directory to import from"). Returns false when the user cancels.
-  private func authorizeSafari(types: Set<ImportDataType>) async -> Bool {
-    let importer = BrowserImporter(locator: locator, keyProvider: keyProvider)
-    var folders: [URL] = []
-    for file in importer.safariLocations(for: types) where ImportFileAccess.needsAuthorization(file) {
-      let folder = file.deletingLastPathComponent()
-      if !folders.contains(folder) { folders.append(folder) }
-    }
-    for folder in folders {
-      guard await ImportFolderAuthorization.request(folder) else { return false }
-    }
-    return true
   }
 
   // MARK: Extensions
@@ -306,22 +670,31 @@ final class ImportSystem {
 
   func isInstalled(_ id: String) -> Bool { commands.extensions?.model.info(id) != nil }
 
-  /// Opens the extension's Web Store page ("Add to Chrome" there shows Dew's install prompt). Imported extensions
-  /// install disabled (old behaviour); a password manager / ad blocker replaces a built-in default, like the old import.
+  /// Opens the extension's Web Store page ("Add to Chrome" there shows Dew's install prompt), once: a page already
+  /// open for it is shown instead of a second one. Imported extensions install disabled (old behaviour); a password
+  /// manager / ad blocker replaces a built-in default, like the old import (that opens its page too, once).
   func requestInstall(_ extensionID: String, in flow: ImportFlow, switchToTab: Bool = true) {
-    flow.requestedExtensionIDs.insert(extensionID)
+    guard flow.requestedExtensionIDs.insert(extensionID).inserted else { return }
     guard let extensions = commands.extensions else {
-      context.createTab(url: Self.webStoreURL(extensionID), options: TabOpenOptions(switchToTab: switchToTab))
+      openWebStorePage(extensionID, switchToTab: switchToTab)
       return
     }
-    if ExtensionDefaults.isPasswordManager(extensionID), extensions.currentPasswordManager == ExtensionDefaults.builtIn {
+    if extensions.pendingDefaultIDs.contains(extensionID) || extensions.currentPasswordManager == extensionID
+      || extensions.currentAdBlocker == extensionID {
+      // Already picked as the default password manager / ad blocker (onboarding's Preferences): its page, once.
+      openWebStorePage(extensionID, switchToTab: switchToTab)
+    } else if ExtensionDefaults.isPasswordManager(extensionID), extensions.currentPasswordManager == ExtensionDefaults.builtIn {
       extensions.setDefaultPasswordManager(extensionID)
     } else if ExtensionDefaults.isAdBlocker(extensionID), extensions.currentAdBlocker == ExtensionDefaults.builtIn {
       extensions.setDefaultAdBlocker(extensionID)
     } else {
       extensions.model.expectInstall(extensionID, scope: .disabled)
-      context.createTab(url: Self.webStoreURL(extensionID), options: TabOpenOptions(switchToTab: switchToTab))
+      openWebStorePage(extensionID, switchToTab: switchToTab)
     }
+  }
+
+  private func openWebStorePage(_ extensionID: String, switchToTab: Bool) {
+    context.openWebStorePage(extensionID, switchToTab: switchToTab)
   }
 
   func requestAllInstalls(_ flow: ImportFlow) {
@@ -332,46 +705,357 @@ final class ImportSystem {
 
   func finishExtensions(_ flow: ImportFlow, opened: Int? = nil) {
     let summary = flow.summary
+    flow.stage = .finished
     close(flow)
     let count = opened ?? flow.requestedExtensionIDs.count
     let extensionsNote = count > 0 ? "Opened \(count) Chrome Web Store page\(count == 1 ? "" : "s") — click “Add to Chrome” on each." : nil
     let subtitle = [summary.flatMap(resultSubtitle), extensionsNote].compactMap { $0 }.joined(separator: "\n")
-    context.showToast(ToastRequest(id: "browserImport.done", title: "Migration successful", subtitle: subtitle.isEmpty ? nil : subtitle,
+    showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary?.browser.displayName ?? "your browser")",
+                                   subtitle: subtitle.isEmpty ? nil : subtitle,
                                    icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
+  }
+
+  // MARK: Options popover
+
+  /// Esc with the options open closes them (not the whole import).
+  func closeOptionsIfOpen() -> Bool {
+    guard let flow = [flow, carriedFlow, inlineFlow].compactMap({ $0 }).first(where: \.showOptions) else { return false }
+    flow.showOptions = false
+    return true
   }
 }
 
-/// State of one import presentation.
+/// A Keychain provider that keeps the passwords it was given until `forget()` (while the import UI is up), so a retry,
+/// another profile or another kind of the same browser never asks twice. A "no" isn't kept: retrying asks again.
+final class CachingSafeStorageKeyProvider: SafeStorageKeyProvider, @unchecked Sendable {
+  let base: any SafeStorageKeyProvider
+  private let lock = NSLock()
+  private var passwords: [ImportBrowser: String] = [:]
+
+  init(base: any SafeStorageKeyProvider) { self.base = base }
+
+  func safeStoragePassword(for browser: ImportBrowser) throws(BrowserImportError) -> String {
+    if let cached = lock.withLock({ passwords[browser] }) { return cached }
+    let password = try base.safeStoragePassword(for: browser)
+    lock.withLock { passwords[browser] = password }
+    return password
+  }
+
+  func hasPassword(for browser: ImportBrowser) -> Bool { lock.withLock { passwords[browser] != nil } }
+
+  func forget() { lock.withLock { passwords = [:] } }
+}
+
+/// Set from the main actor, read by the importer between kinds.
+final class ImportCancelFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  var isCancelled: Bool { lock.withLock { cancelled } }
+  func cancel() { lock.withLock { cancelled = true } }
+}
+
+/// An import "Quit & Reopen" left waiting for Full Disk Access.
+struct PendingImport: Codable, Equatable {
+  var browser: ImportBrowser
+  var types: [ImportDataType]
+  var inline: Bool
+  var date: Date
+
+  static let key = "browserImport.pending"
+
+  func save(in defaults: UserDefaults) {
+    if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+  }
+
+  static func load(from defaults: UserDefaults) -> PendingImport? {
+    defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(PendingImport.self, from: $0) }
+  }
+
+  static func clear(in defaults: UserDefaults) { defaults.removeObject(forKey: key) }
+}
+
+// MARK: - Flow state
+
+/// State of one import (the modal, onboarding's page, or the new setup's pages). A UI reads:
+/// - `browsers`: what's on this Mac, each with its summary and the permission macOS asks before it can be read;
+/// - `kinds` / `selectedTypes`: the kinds of data, their counts and the permissions each needs;
+/// - `access`, `upcomingPrompts`, `activePrompt`: what macOS will ask (to warn before), and what it's asking now;
+/// - `progress` while it runs, then `summary` (counts) and `problem` (what was left out, and what the user can do).
 @MainActor
 @Observable
 final class ImportFlow {
   enum Stage: Equatable { case chooseBrowser, confirm, importing, extensions, finished }
 
   let presetTypes: [ImportDataType]?
-  /// Hosted in a page (onboarding "Magic import") instead of the modal: no spinner / alerts, errors shown inline,
-  /// `onFinished` called when done.
+  /// Hosted in a page (onboarding "Magic import") instead of the modal: no alerts, errors shown inline, `onFinished`
+  /// called when done.
   var inline = false
-  /// Types selected when a browser is picked (default: all it supports; onboarding: cookies + history).
+  /// An inline flow's page is on screen (setup's card, not the sign-in it gives way to on signing out): a permission
+  /// step that ends while it isn't doesn't go on by itself.
+  @ObservationIgnored var isHostShowing: () -> Bool = { true }
+  /// Types selected when a browser is picked (default: all it supports; onboarding: logins, passwords, history).
   var initialTypes: [ImportDataType]?
-  /// Inline error under the import button.
-  var errorMessage: String?
-  var needsFullDiskAccess = false
   @ObservationIgnored var onFinished: (() -> Void)?
   var stage: Stage = .chooseBrowser
+
+  /// The browsers found (`ImportSystem.refreshBrowsers`).
+  var browsers: [ImportBrowserOption] = []
+
   var browser: ImportBrowser?
   var profiles: [ImportProfile] = []
   var profile: ImportProfile?
+  /// The selected browser's kinds, in the options order, with counts once scanned.
+  var kinds: [ImportKindOption] = []
   var selectedTypes: Set<ImportDataType> = []
-  var showOptions = false
+  var scan: BrowserImportScan?
+  var scanning = false
+  var access: ImportAccess = .ready
+  /// The macOS prompt on screen now (or about to be): the UI says what to choose there.
+  var activePrompt: ImportPermission?
+  /// Full Disk Access may only reach Dew after a restart ("Quit & Reopen").
+  var mayNeedRelaunch = false
+  /// The Keychain already said yes for this browser while the import UI is up (no prompt next time).
+  var keychainAllowed = false
+  var progress: ImportProgress?
   var summary: BrowserImportSummary?
+  var problem: ImportProblem?
+  /// Every macOS prompt this flow brought up (or sent the user to System Settings for), in order.
+  var promptLog: [ImportPermission] = []
+  var showOptions = false
   var extensions: [ImportedExtension] = []
   var requestedExtensionIDs: Set<String> = []
+  @ObservationIgnored var cancelFlag: ImportCancelFlag?
+  @ObservationIgnored var accessWaiter: Task<Void, Never>?
+  @ObservationIgnored var activationObserver: (any NSObjectProtocol)?
 
   /// One preset type (e.g. "Import bookmarks") imports as soon as a browser is picked.
   var singleImport: Bool { presetTypes?.count == 1 }
 
   init(presetTypes: [ImportDataType]?) {
     self.presetTypes = presetTypes?.isEmpty == true ? nil : presetTypes
+  }
+
+  /// What the import will need from macOS when it starts, in order (for a heads-up before it does): Full Disk Access and
+  /// the browser-data switch are turned on in System Settings, the Keychain asks for the Mac's password.
+  var upcomingPrompts: [ImportPermission] {
+    guard let browser else { return [] }
+    let toRead = selectedTypes.filter { kind(of: $0)?.count != 0 }
+    return browser.permissions(for: toRead).filter { permission in
+      switch permission {
+      case .browserData: return access != .ready
+      case .fullDiskAccess: return access != .ready
+      case .keychain: return !keychainAllowed
+      }
+    }
+  }
+
+  func kind(of type: ImportDataType) -> ImportKindOption? { kinds.first { $0.type == type } }
+
+  /// Legacy inline error (onboarding's page).
+  var errorMessage: String? { problem?.message }
+  var needsFullDiskAccess: Bool { access == .needsFullDiskAccess || access == .waitingForFullDiskAccess }
+
+  func apply(_ scan: BrowserImportScan) {
+    self.scan = scan
+    profiles = scan.profiles
+    if profile == nil { profile = scan.profile }
+    for index in kinds.indices { kinds[index].count = scan.counts[kinds[index].type] ?? 0 }
+  }
+
+  func handle(_ event: BrowserImportEvent) {
+    switch event {
+    case .reading(let type): progress?.current = type; progress?.phase = .reading
+    case .askingKeychain: activePrompt = .keychain; promptLog.append(.keychain); progress?.phase = .waitingForKeychain
+    case .keychainAnswered(let granted): activePrompt = nil; keychainAllowed = granted; progress?.phase = .reading
+    case .read(let type, let count): progress?.done.append(type); progress?.counts[type] = count
+    }
+  }
+}
+
+/// A browser on this Mac (`ImportFlow.browsers`).
+struct ImportBrowserOption: Identifiable, Equatable {
+  var browser: ImportBrowser
+  var isInstalled: Bool
+  var hasData: Bool
+  /// The system's default browser (listed first).
+  var isDefault: Bool
+  /// What macOS asks before it can be read (nil: nothing).
+  var permission: ImportPermission?
+  /// "3 spaces · 48 pinned · 6 favorites" / "2 profiles · passwords · history"; nil until counted or while macOS
+  /// keeps the data private.
+  var summary: String?
+  var id: ImportBrowser { browser }
+}
+
+/// A kind of data the selected browser has (`ImportFlow.kinds`).
+struct ImportKindOption: Identifiable, Equatable {
+  var type: ImportDataType
+  var title: String
+  var subtitle: String
+  /// Items found (pages, sites, logins, tabs…); nil until counted, 0 when the browser has none.
+  var count: Int?
+  /// What macOS asks before this kind can be read, in order.
+  var permissions: [ImportPermission]
+  var id: ImportDataType { type }
+
+  init(type: ImportDataType, browser: ImportBrowser) {
+    self.type = type
+    title = type.title(for: browser)
+    subtitle = type.subtitle
+    permissions = browser.permissions(for: type)
+  }
+}
+
+/// Whether the selected browser's data can be read now.
+enum ImportAccess: Equatable {
+  case ready
+  /// macOS 27 keeps the browser's data from other apps: the user turns it on for Dew in Files & Folders.
+  case needsBrowserData
+  /// Trying the read (a prompt may be up where macOS still asks).
+  case checking
+  /// macOS turned it down: the switch is in System Settings › Privacy & Security › Files & Folders.
+  case denied
+  /// Files & Folders is open; the import goes on when Dew comes back to the front with the switch on.
+  case waitingForBrowserData
+  /// Safari: Dew isn't in Full Disk Access.
+  case needsFullDiskAccess
+  /// System Settings is open; the flow goes on by itself once the switch is on.
+  case waitingForFullDiskAccess
+}
+
+struct ImportProgress: Equatable {
+  enum Phase: Equatable { case reading, waitingForKeychain, saving }
+  var total: Int
+  var current: ImportDataType?
+  var done: [ImportDataType] = []
+  var counts: [ImportDataType: Int] = [:]
+  var phase: Phase = .reading
+  var cancelling = false
+
+  init(total: Int) { self.total = total }
+
+  var fraction: Double { phase == .saving ? 1 : Double(done.count) / Double(max(total, 1)) }
+}
+
+/// Why an import stopped short, what it left out, and what the user can do (`retryDeclined` / `finishWithoutDeclined`
+/// / `openSettings`).
+struct ImportProblem: Equatable {
+  enum Kind: Equatable {
+    /// The Keychain prompt was declined or cancelled: cookies and passwords stayed out.
+    case keychainDeclined
+    /// macOS 27's "access data from …" was declined.
+    case browserDataDenied
+    /// Safari without Full Disk Access.
+    case fullDiskAccessNeeded
+    case cancelled
+    /// The browser has nothing to import (not used on this Mac).
+    case nothingFound
+    case failed
+  }
+
+  var kind: Kind
+  var kinds: [ImportDataType]
+  var message: String
+
+  var canRetry: Bool { kind != .nothingFound }
+
+  /// One line for the result toast ("Passwords weren't imported: the Keychain prompt was declined.").
+  var toastText: String {
+    let names = ListFormatter.localizedString(byJoining: kinds.map { $0.title.lowercased() })
+    let what = names.isEmpty ? "Nothing" : names.prefix(1).uppercased() + names.dropFirst()
+    switch kind {
+    case .keychainDeclined: return "\(what) weren't imported: the Keychain prompt was declined."
+    case .browserDataDenied: return "\(what) weren't imported: macOS didn't allow access."
+    case .fullDiskAccessNeeded: return "\(what) weren't imported: Dew needs Full Disk Access."
+    case .cancelled: return message
+    case .nothingFound, .failed: return message
+    }
+  }
+  /// Some of it came in: the user can go on without the rest.
+  var canContinueWithout = false
+  var settingsPermission: ImportPermission? {
+    switch kind {
+    case .fullDiskAccessNeeded: return .fullDiskAccess
+    case .browserDataDenied: return .browserData
+    default: return nil
+    }
+  }
+
+  init(kind: Kind, kinds: [ImportDataType], canContinueWithout: Bool = false, message: String) {
+    self.kind = kind
+    self.kinds = kinds
+    self.message = message
+    self.canContinueWithout = canContinueWithout
+  }
+
+  /// What a finished read left out (nil: everything came in, or the missing kinds just aren't there).
+  init?(payload: BrowserImportPayload, summary: BrowserImportSummary) {
+    self.init(failures: payload.failures, browser: payload.browser, anySucceeded: !summary.succeeded.isEmpty)
+  }
+
+  init?(summary: BrowserImportSummary) {
+    self.init(failures: summary.failures, browser: summary.browser, anySucceeded: !summary.succeeded.isEmpty)
+  }
+
+  init?(failures: [ImportDataType: BrowserImportError], browser: ImportBrowser, anySucceeded: Bool) {
+    let relevant = failures.filter { $0.value != .unsupported }
+    func names(_ kinds: [ImportDataType]) -> String {
+      ListFormatter.localizedString(byJoining: kinds.map { $0.title(for: browser).lowercased() })
+    }
+    func ordered(_ filter: (BrowserImportError) -> Bool) -> [ImportDataType] {
+      BrowserImporter.readOrder.filter { type in relevant[type].map(filter) ?? false }
+    }
+    let keychain = ordered { $0 == .keychainDenied }
+    let blocked = ordered { if case .permissionDenied = $0 { return true } else { return false } }
+    let cancelled = ordered { $0 == .cancelled }
+    let broken = ordered { if case .unreadable = $0 { return true } else { return false } }
+    let missing = ordered { if case .notFound = $0 { return true } else { return false } }
+    if !blocked.isEmpty {
+      if browser.family == .safari {
+        self.init(kind: .fullDiskAccessNeeded, kinds: blocked, canContinueWithout: anySucceeded,
+                  message: "Safari keeps its data private. Turn on Dew in System Settings › Privacy & Security › Full Disk Access, and the import goes on by itself.")
+      } else {
+        self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: anySucceeded,
+                  message: "macOS keeps \(browser.appName)'s data from other apps. Turn on “\(browser.appName)” under Dew in System Settings › Privacy & Security › Files & Folders, then try again.")
+      }
+    } else if !keychain.isEmpty {
+      self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: anySucceeded,
+                message: "Your \(names(keychain)) weren't imported: the Keychain prompt was closed without allowing access. Try again and enter your Mac password, or go on without them.")
+    } else if !cancelled.isEmpty {
+      self.init(kind: .cancelled, kinds: cancelled, canContinueWithout: anySucceeded,
+                message: anySucceeded ? "Import stopped: your \(names(cancelled)) weren't imported." : "Import cancelled. Nothing was imported.")
+    } else if !broken.isEmpty {
+      self.init(kind: .failed, kinds: broken, canContinueWithout: anySucceeded,
+                message: "Your \(names(broken)) couldn't be read from \(browser.displayName). Try again, or go on without them.")
+    } else if !anySucceeded, !missing.isEmpty {
+      self.init(kind: .nothingFound, kinds: missing, message: "There's nothing to import from \(browser.displayName) on this Mac.")
+    } else {
+      return nil
+    }
+  }
+}
+
+extension BrowserImportSummary {
+  /// This import plus a retry's (the retry's kinds replace the failures they fixed).
+  func merged(with other: BrowserImportSummary) -> BrowserImportSummary {
+    var result = self
+    result.historyItems += other.historyItems
+    result.visits += other.visits
+    result.bookmarks += other.bookmarks
+    result.tags += other.tags
+    result.workspaces += other.workspaces
+    result.tabs += other.tabs
+    result.lockedPages += other.lockedPages
+    result.folders += other.folders
+    result.sidePages += other.sidePages
+    result.applets += other.applets
+    result.cookies += other.cookies
+    result.passwords += other.passwords
+    result.extensions += other.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+    result.succeeded.formUnion(other.succeeded)
+    for type in other.succeeded { result.failures[type] = nil }
+    for (type, error) in other.failures where !result.succeeded.contains(type) { result.failures[type] = error }
+    return result
   }
 }
 
@@ -383,7 +1067,7 @@ extension ImportDataType {
     case .history: self = .history
     case .extensions: self = .extensions
     case .session: self = .session
-    case .passwords: return nil
+    case .passwords: self = .passwords
     }
   }
 
@@ -394,46 +1078,7 @@ extension ImportDataType {
     case .history: return .history
     case .extensions: return .extensions
     case .session: return .session
-    }
-  }
-}
-
-/// An open panel pointed at a protected folder, which only lets the user pick that
-/// folder (its ancestors stay navigable). Choosing it grants Dew access.
-@MainActor
-enum ImportFolderAuthorization {
-  static func request(_ folder: URL) async -> Bool {
-    let panel = NSOpenPanel()
-    panel.title = "Choose the directory to import from"
-    panel.message = "Please authorize access to this folder to allow Dew to migrate your browser information"
-    panel.prompt = "Authorize"
-    panel.showsHiddenFiles = false
-    panel.showsToolbarButton = false
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.directoryURL = folder
-    panel.isFloatingPanel = true
-    let delegate = Delegate(target: folder)
-    panel.delegate = delegate // weak
-    let response = await withCheckedContinuation { (continuation: CheckedContinuation<NSApplication.ModalResponse, Never>) in
-      panel.begin { continuation.resume(returning: $0) }
-    }
-    return withExtendedLifetime(delegate) { response == .OK && panel.url != nil }
-  }
-
-  @MainActor
-  final class Delegate: NSObject, NSOpenSavePanelDelegate {
-    let target: String
-    init(target: URL) { self.target = target.standardizedFileURL.path }
-
-    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
-      let path = url.standardizedFileURL.path
-      return target.hasPrefix(path)
-    }
-
-    func panel(_ sender: Any, validate url: URL) throws {
-      guard url.standardizedFileURL.path == target else { throw CocoaError(.fileReadNoPermission) }
+    case .passwords: return .passwords
     }
   }
 }

@@ -10,6 +10,9 @@ import DewCore
 /// `GlassIntroShader` draws it into a transparent window above everything, whose alpha darkens the real desktop (no
 /// screenshot or screen-recording permission). It can't be skipped: keys and clicks do nothing while it plays, but ⌘
 /// shortcuts work (⌘Q quits).
+///
+/// Signed out, the sign-in card plays it instead (`SignInIntro`, `play(limit:follow:)`, the look `SignInIntroShader`): the
+/// card shows at once above the glass and builds on it, on the glass's clock.
 @MainActor
 final class GlassIntro: NSObject, MTKViewDelegate {
   /// The look's length: the drop lands at 2.4 s, the desktop is back by 6 s.
@@ -29,6 +32,8 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private let view: MTKView
   private let device: MTLDevice
   private let queue: MTLCommandQueue
+  /// The look's Metal source (`GlassIntroShader`, or the sign-in card's `SignInIntroShader`).
+  private let source: String
   /// Set once the shader has compiled.
   private var pipeline: MTLComputePipelineState?
   /// The shader's (unused here) desktop texture.
@@ -41,10 +46,18 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private var start: CFTimeInterval = 0
   private var frame = 0
   private var revealed = false
+  /// Under a window that's already showing (`play(limit:follow:)`): each frame gets the clock and gives the glass's
+  /// opacity; at 0 the glass is done.
+  private var follow: ((CFTimeInterval) -> Double)?
+  /// A frame-stepped capture's time (`step(to:)`), instead of the clock.
+  private var steppedTime: CFTimeInterval?
+  /// How long it may play at most.
+  private var limit = duration + 2
 
   /// Lines the glass up with `window` (sized and placed, not yet shown). Nil without Metal: show the window at once
   /// instead. `reveal` shows the window (under the glass); `done` runs once the glass is gone.
-  init?(over window: NSWindow, reveal: @escaping () -> Void, done: @escaping () -> Void) {
+  init?(over window: NSWindow, shader: String = GlassIntroShader.source, reveal: @escaping () -> Void,
+        done: @escaping () -> Void) {
     guard let screen = window.screen ?? NSScreen.main, let device = MTLCreateSystemDefaultDevice(),
           let queue = device.makeCommandQueue() else { return nil }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
@@ -52,6 +65,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     self.device = device
     self.queue = queue
     self.blank = blank
+    source = shader
     let s = screen.frame, f = window.frame, h = s.height
     glass = [f.width / 2 / h, f.height / 2 / h, (f.midX - s.midX) / h, (f.midY - s.midY) / h,
              WindowCorners.radius(of: window) / h].map { Float($0) }
@@ -84,43 +98,68 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// Compiles the shader (off the main thread, with macOS's Metal compiler), then plays; if it doesn't compile, shows
   /// the window at once.
   func play() {
-    Task { @MainActor [weak self, device] in
+    Task { @MainActor [weak self, device, source] in
       var pipeline: MTLComputePipelineState?
       do {
-        pipeline = try await Self.makePipeline(device)
+        pipeline = try await Self.makePipeline(device, source)
       } catch {
         Self.log.error("The glass intro's shader didn't compile: \(String(describing: error), privacy: .public)")
       }
       guard let self else { return }
       guard let pipeline else { return reveal(fading: 0) }
       self.pipeline = pipeline
-      overlay.makeKeyAndOrderFront(nil)
-      view.isPaused = false
+      // Under a window, that window stays key.
+      if follow == nil { overlay.makeKeyAndOrderFront(nil) } else { overlay.orderFrontRegardless() }
+      view.isPaused = steppedTime != nil
       Self.log.info("Glass intro: on screen")
-      // Presses go nowhere until it ends, taken at the app's event entry before any window or key handling.
-      (NSApp as? DewApplication)?.takesPress = { [weak self] event in
-        self != nil && !(event.type == .keyDown && event.modifierFlags.contains(.command))
+      // Presses go nowhere until it ends, taken at the app's event entry before any window or key handling. Following a
+      // window (the sign-in card), the card's intro takes them, for as long as it plays (`SignInIntro`).
+      if follow == nil {
+        (NSApp as? DewApplication)?.takesPress = { [weak self] event in
+          self != nil && !(event.type == .keyDown && event.modifierFlags.contains(.command))
+        }
       }
       // Never outstay the intro, even if no frames come (an asleep display draws none).
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .seconds(Self.duration + 2))
-        self?.reveal(fading: 0)
+      Task { @MainActor [weak self, limit] in
+        try? await Task.sleep(for: .seconds(limit))
+        if self?.steppedTime == nil { self?.reveal(fading: 0) }
       }
     }
   }
 
-  private nonisolated static func makePipeline(_ device: MTLDevice) async throws -> MTLComputePipelineState {
-    let library = try compileLibrary(device)
+  /// Plays under the window it lines up with, which is already showing, above the glass (`SignInIntro` raises it): no
+  /// reveal, and the window stays key. Each frame, `follow` gets the clock (seconds since the first frame on screen) and
+  /// gives the glass's opacity; the glass is done when that's 0, or after `limit` seconds. `done` runs once it's gone.
+  func play(limit: CFTimeInterval, follow: @escaping (CFTimeInterval) -> Double) {
+    self.follow = follow
+    self.limit = limit
+    onReveal = nil
+    play()
+  }
+
+  /// Frame-stepped captures (`SignInIntroCapture`): the glass at `time`, drawn now rather than on the clock.
+  func step(to time: CFTimeInterval) {
+    steppedTime = time
+    view.isPaused = true
+    view.enableSetNeedsDisplay = false
+    if pipeline != nil { view.draw() }
+  }
+
+  /// Skips it, as a key or a click on the glass does.
+  func skip() { reveal(fading: 0.3) }
+
+  private nonisolated static func makePipeline(_ device: MTLDevice, _ source: String) async throws -> MTLComputePipelineState {
+    let library = try compileLibrary(device, source)
     guard let function = library.makeFunction(name: "glassIntro") else { throw MTLLibraryError(.functionNotFound) }
     return try await device.makeComputePipelineState(function: function)
   }
 
   /// The blocking compile (run off the main actor): it throws only without a library, where the async one also throws
   /// on mere compiler warnings, which would turn the intro off on a macOS whose compiler warns.
-  private nonisolated static func compileLibrary(_ device: MTLDevice) throws -> MTLLibrary {
+  private nonisolated static func compileLibrary(_ device: MTLDevice, _ source: String) throws -> MTLLibrary {
     let options = MTLCompileOptions()
     options.mathMode = .fast
-    return try device.makeLibrary(source: GlassIntroShader.source, options: options)
+    return try device.makeLibrary(source: source, options: options)
   }
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -128,8 +167,14 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   func draw(in view: MTKView) {
     let now = CACurrentMediaTime()
     if start == 0 { start = now }
-    let t = now - start
-    if t >= Self.revealTime { reveal(fading: Self.fadeTime) }
+    let t = steppedTime ?? now - start
+    if let follow, !revealed {
+      let opacity = follow(t)
+      view.layer?.opacity = Float(opacity)
+      if opacity <= 0, steppedTime == nil { return reveal(fading: 0) }
+    } else if follow == nil, t >= Self.revealTime {
+      reveal(fading: Self.fadeTime)
+    }
     guard let pipeline, let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer(),
           let encoder = cmd.makeComputeCommandEncoder() else { return }
     let target = drawable.texture
@@ -161,7 +206,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     // animation would stall, then the glass would vanish at once).
     if let layer = view.layer {
       let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 1
+      fade.fromValue = layer.opacity
       fade.toValue = 0
       fade.duration = duration
       layer.opacity = 0

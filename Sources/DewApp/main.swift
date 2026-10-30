@@ -28,6 +28,9 @@ final class DewApplication: DewEngineApplication {
   /// While the first-launch glass intro plays (`GlassIntro`): every key and mouse press comes here first, before any
   /// window, and goes no further when this returns true. A click that also brings the app forward counts too.
   @MainActor var takesPress: ((NSEvent) -> Bool)?
+  /// Sees every event but the quit key before it's dispatched; true: it goes no further (the sign-in card's intro
+  /// skipping on a click or a key, `SignInIntro`).
+  @MainActor var interceptsEvent: ((NSEvent) -> Bool)?
 
   override func sendEvent(_ event: NSEvent) {
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
@@ -36,6 +39,7 @@ final class DewApplication: DewEngineApplication {
     if event.type == .keyDown, event.modifierFlags.contains(.command),
        event.charactersIgnoringModifiers?.lowercased() == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
+    if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
     super.sendEvent(event)
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }

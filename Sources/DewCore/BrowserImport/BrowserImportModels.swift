@@ -1,11 +1,12 @@
 import Foundation
 
-/// A browser Dew can import from. Declaration order is the import grid
-/// order: Safari, Chrome, Brave, Arc, Firefox, then the other Chromium browsers.
+/// A browser Dew can import from. Declaration order is the grid order:
+/// the browsers people switch from most first, then the other Chromium ones.
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
-  case safari, chrome, brave, arc, firefox, opera, sidekick, vivaldi, edge
+  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, sidekick
 
-  public enum Family: Sendable { case safari, chromium, firefox }
+  /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
+  public enum Family: Sendable { case safari, chromium, firefox, orion }
 
   public var id: String { rawValue }
 
@@ -13,20 +14,36 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     switch self {
     case .safari: return "Safari"
     case .chrome: return "Chrome"
-    case .brave: return "Brave"
     case .arc: return "Arc"
+    case .dia: return "Dia"
+    case .brave: return "Brave"
     case .firefox: return "Firefox"
-    case .opera: return "Opera"
-    case .sidekick: return "Sidekick"
-    case .vivaldi: return "Vivaldi"
+    case .zen: return "Zen"
     case .edge: return "Edge"
+    case .comet: return "Comet"
+    case .atlas: return "ChatGPT Atlas"
+    case .orion: return "Orion"
+    case .opera: return "Opera"
+    case .vivaldi: return "Vivaldi"
+    case .sidekick: return "Sidekick"
+    }
+  }
+
+  /// The app's name in macOS's own prompts ("Dew would like to access data from “Google Chrome”").
+  public var appName: String {
+    switch self {
+    case .chrome: return "Google Chrome"
+    case .brave: return "Brave Browser"
+    case .edge: return "Microsoft Edge"
+    default: return displayName
     }
   }
 
   public var family: Family {
     switch self {
     case .safari: return .safari
-    case .firefox: return .firefox
+    case .firefox, .zen: return .firefox
+    case .orion: return .orion
     default: return .chromium
     }
   }
@@ -38,6 +55,11 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .chrome: return "line.3.crossed.swirl.circle.fill"
     case .brave: return "flame.fill"
     case .arc: return "a.square.fill"
+    case .dia: return "d.circle.fill"
+    case .zen: return "z.circle.fill"
+    case .comet: return "sparkle"
+    case .atlas: return "globe"
+    case .orion: return "circle.circle.fill"
     case .opera: return "o.circle.fill"
     case .sidekick: return "bolt.fill"
     case .vivaldi: return "v.circle.fill"
@@ -53,7 +75,12 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .chrome: return ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary"]
     case .brave: return ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly"]
     case .arc: return ["company.thebrowser.Browser"]
+    case .dia: return ["company.thebrowser.dia"]
     case .firefox: return ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"]
+    case .zen: return ["app.zen-browser.zen", "app.zen-browser.zen.twilight"]
+    case .comet: return ["ai.perplexity.comet"]
+    case .atlas: return ["com.openai.atlas"]
+    case .orion: return ["com.kagi.kagimacOS", "com.kagi.kagimacOS.RC"]
     case .opera: return ["com.operasoftware.Opera"]
     case .sidekick: return ["com.pushplaylabs.sidekick"]
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
@@ -72,7 +99,13 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .chrome: return "Library/Application Support/Google/Chrome"
     case .brave: return "Library/Application Support/BraveSoftware/Brave-Browser"
     case .arc: return "Library/Application Support/Arc/User Data"
+    case .dia: return "Library/Application Support/Dia/User Data"
     case .firefox: return "Library/Application Support/Firefox"
+    case .zen: return "Library/Application Support/zen"
+    case .comet: return "Library/Application Support/Comet"
+    // Atlas's app hosts a Chromium ("ChatGPT Atlas.app/Contents/Support/ChatGPT Atlas.app") that keeps its profiles here.
+    case .atlas: return "Library/Application Support/com.openai.atlas/browser-data/host"
+    case .orion: return "Library/Application Support/Orion"
     case .opera: return "Library/Application Support/com.operasoftware.Opera"
     case .sidekick: return "Library/Application Support/Sidekick"
     case .vivaldi: return "Library/Application Support/Vivaldi"
@@ -80,34 +113,98 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     }
   }
 
-  /// Keychain generic-password service holding the cookie encryption password (Chromium family). The old importer
-  /// used "Edge Safe Storage", which doesn't exist.
+  /// Keychain generic-password service holding the key that encrypts cookies and passwords (Chromium family). The old
+  /// importer used "Edge Safe Storage", which doesn't exist. Nil for ChatGPT Atlas: it keeps its
+  /// key in OpenAI's own Keychain access group, which no other app can read.
   public var safeStorageService: String? {
     switch self {
-    case .safari, .firefox: return nil
+    case .safari, .firefox, .zen, .orion, .atlas: return nil
     case .edge: return "Microsoft Edge Safe Storage"
     default: return "\(displayName) Safe Storage"
     }
   }
 
-  /// What can be imported, in the options popover order.
+  /// What can be imported, in the order the options list them.
   public var supportedTypes: [ImportDataType] {
     switch self {
-    case .arc: return [.history, .cookies, .session, .extensions]
-    case .safari, .firefox: return [.history, .cookies, .bookmarks, .session]
-    default: return [.history, .cookies, .bookmarks, .session, .extensions]
+    case .arc: return [.session, .history, .cookies, .passwords, .extensions]
+    // Dia keeps its tabs and sidebar in encrypted stores, and has no bookmarks.
+    case .dia: return [.history, .cookies, .passwords, .extensions]
+    // Atlas's cookies and passwords are encrypted with a key only OpenAI's apps can read.
+    case .atlas: return [.session, .bookmarks, .history]
+    case .safari, .firefox, .zen: return [.session, .bookmarks, .history, .cookies]
+    case .orion: return [.session, .bookmarks, .history]
+    default: return [.session, .bookmarks, .history, .cookies, .passwords, .extensions]
+    }
+  }
+
+  /// Arc and Zen: spaces become workspaces one to one (pinned → locked pages, favorites / essentials → applets).
+  public var importsSpaces: Bool { self == .arc || self == .zen }
+
+  /// macOS 27 keeps these browsers' data folders from other apps (`kTCCServiceSystemPolicyAppDataDetailed`). On 27.0.1
+  /// nothing asks: a read is turned down, macOS shows "… tried to access your data from other apps and was blocked",
+  /// and Dew gets a switch for the browser in System Settings › Privacy & Security › Files & Folders. Reading
+  /// anything inside (even listing the profiles) counts, so nothing is read before the user picks the browser and goes
+  /// on.
+  public var dataFolderIsProtected: Bool {
+    guard Self.macOSProtectsBrowserData else { return false }
+    switch self {
+    case .chrome, .brave, .edge, .firefox: return true
+    default: return false
+    }
+  }
+
+  /// macOS 27+ (`/usr/libexec/sandboxd` default rules). Tests flip it.
+  nonisolated(unsafe) public static var macOSProtectsBrowserData = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+
+  /// What macOS asks before `type` can be read, in the order it asks.
+  public func permissions(for type: ImportDataType) -> [ImportPermission] {
+    guard supportedTypes.contains(type) else { return [] }
+    if family == .safari { return [.fullDiskAccess] }
+    var result: [ImportPermission] = dataFolderIsProtected ? [.browserData] : []
+    if (type == .cookies || type == .passwords), family == .chromium, safeStorageService != nil { result.append(.keychain) }
+    return result
+  }
+
+  /// Every permission an import of `types` needs, in the order macOS asks.
+  public func permissions(for types: Set<ImportDataType>) -> [ImportPermission] {
+    var result: [ImportPermission] = []
+    for type in supportedTypes where types.contains(type) {
+      for permission in permissions(for: type) where !result.contains(permission) { result.append(permission) }
+    }
+    return result.sorted { $0.order < $1.order }
+  }
+}
+
+/// A macOS permission an import needs.
+public enum ImportPermission: String, Hashable, Sendable, CaseIterable {
+  /// macOS 27: the browser's switch under Dew in System Settings › Privacy & Security › Files & Folders (no prompt on
+  /// 27.0.1: the first read is turned down and adds the switch).
+  case browserData
+  /// Full Disk Access (System Settings › Privacy & Security): Safari's history, bookmarks, tabs and cookies. No prompt
+  /// exists; the user turns Dew on there.
+  case fullDiskAccess
+  /// The browser's "… Safe Storage" Keychain item: macOS asks for the Mac's login password (cookies and passwords).
+  case keychain
+
+  var order: Int {
+    switch self {
+    case .fullDiskAccess: return 0
+    case .browserData: return 1
+    case .keychain: return 2
     }
   }
 }
 
 /// Old `Migration.Option`.
 public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
-  case history, cookies, bookmarks, session, extensions
+  case history, cookies, passwords, bookmarks, session, extensions
 
   public var emoji: String {
     switch self {
     case .history: return "🕰"
     case .cookies: return "🍪"
+    case .passwords: return "🔑"
     case .bookmarks: return "🏷"
     case .session: return "✨"
     case .extensions: return "🧩"
@@ -117,19 +214,27 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
   public var title: String {
     switch self {
     case .history: return "History"
-    case .cookies: return "Cookies & Logins"
+    case .cookies: return "Cookies & logins"
+    case .passwords: return "Passwords"
     case .bookmarks: return "Bookmarks"
-    case .session: return "Active tabs"
+    case .session: return "Open tabs"
     case .extensions: return "Extensions (beta)"
     }
+  }
+
+  /// The title for `browser`'s data ("Spaces & pinned tabs" for Arc and Zen).
+  public func title(for browser: ImportBrowser) -> String {
+    if self == .session, browser.importsSpaces { return "Spaces, pinned tabs & favorites" }
+    return title
   }
 
   public var subtitle: String {
     switch self {
     case .history, .session: return ""
-    case .cookies: return "Stay logged in to your favorite sites in Dew - no need to re-login."
-    case .bookmarks: return "Your bookmarks bar will become a workspace, and your folders will become tags."
-    case .extensions: return "Imported extensions will be disabled by default, activate them later in the workspaces you need them in."
+    case .cookies: return "Stay signed in to your sites in Dew."
+    case .passwords: return "Saved to Dew Keychain, filled in for you."
+    case .bookmarks: return "Searchable in Dew, tagged by their folders."
+    case .extensions: return "Added from the Chrome Web Store, off until you turn them on in a workspace."
     }
   }
 }
@@ -185,6 +290,11 @@ public struct ImportedBookmarks: Sendable, Equatable {
   }
 
   public var count: Int { (bar + other).reduce(0) { $0 + $1.flattened().count } }
+
+  /// Bookmarks of pages Dew can open (no `javascript:` / `chrome://`).
+  public var importableCount: Int {
+    (bar + other).reduce(0) { $0 + $1.flattened().filter { BrowserImporter.isImportableURL($0.bookmark.url) }.count }
+  }
 }
 
 public struct ImportedSessionTab: Sendable, Equatable {
@@ -192,21 +302,22 @@ public struct ImportedSessionTab: Sendable, Equatable {
   public var title: String?
   public var overriddenTitle: String?
   public var locked: Bool
-  /// Arc folder path ("Folder/Sub"): the page goes in folder "Folder", under its divider "Sub" (`BrowserImportApplier`).
-  public var folderPath: String?
+  /// The folders the page sits in, outermost first (Arc / Zen): the page goes in folder `folders[0]`, under the divider
+  /// named by the rest (`BrowserImportApplier`; one level of folders in Dew).
+  public var folders: [String]
   public var displayInSideView: Bool
-  public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, locked: Bool = false, folderPath: String? = nil,
+  public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, locked: Bool = false, folders: [String] = [],
               displayInSideView: Bool = false) {
     self.url = url
     self.title = title
     self.overriddenTitle = overriddenTitle
     self.locked = locked
-    self.folderPath = folderPath
+    self.folders = folders
     self.displayInSideView = displayInSideView
   }
 }
 
-/// One workspace to create (a browser window, or an Arc space).
+/// One workspace to create (a browser window, or an Arc / Zen space).
 public struct ImportedSessionWorkspace: Sendable, Equatable {
   public var title: String
   public var icon: String
@@ -215,6 +326,16 @@ public struct ImportedSessionWorkspace: Sendable, Equatable {
     self.title = title
     self.icon = icon
     self.tabs = tabs
+  }
+}
+
+/// Arc's or Zen's sidebar: its spaces, and the favorites / essentials shown above every space (Dew's applets).
+public struct ImportedSidebar: Sendable, Equatable {
+  public var workspaces: [ImportedSessionWorkspace]
+  public var applets: [ImportedSessionTab]
+  public init(workspaces: [ImportedSessionWorkspace], applets: [ImportedSessionTab]) {
+    self.workspaces = workspaces
+    self.applets = applets
   }
 }
 
@@ -230,15 +351,30 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   }
 }
 
+/// A saved login (Chromium's `Login Data`), decrypted.
+public struct ImportedPassword: Sendable, Equatable {
+  public var host: String
+  public var username: String
+  public var password: String
+  public init(host: String, username: String, password: String) {
+    self.host = host
+    self.username = username
+    self.password = password
+  }
+}
+
 public enum BrowserImportError: Error, Equatable, Sendable, CustomStringConvertible {
   /// The browser's data isn't there (not installed / never used / profile removed).
   case notFound(String)
-  /// macOS privacy protection (Safari data needs the folder to be authorized or Full Disk Access).
+  /// macOS privacy protection: Safari's data needs Full Disk Access; Chrome's, Brave's, Edge's and Firefox's need the
+  /// "access data from …" permission on macOS 27.
   case permissionDenied(String)
-  /// The user denied the Keychain prompt for the browser's "Safe Storage" key (cookies).
+  /// The user denied (or cancelled) the Keychain prompt for the browser's "Safe Storage" key.
   case keychainDenied
   case unreadable(String)
   case unsupported
+  /// The user stopped the import.
+  case cancelled
 
   public var description: String {
     switch self {
@@ -247,6 +383,15 @@ public enum BrowserImportError: Error, Equatable, Sendable, CustomStringConverti
     case .keychainDenied: return "Keychain access was denied"
     case .unreadable(let reason): return reason
     case .unsupported: return "Not supported for this browser"
+    case .cancelled: return "Cancelled"
+    }
+  }
+
+  /// The user said no to a macOS prompt, or macOS blocks the read until they allow it.
+  public var isPermission: Bool {
+    switch self {
+    case .permissionDenied, .keychainDenied: return true
+    default: return false
     }
   }
 }
@@ -257,17 +402,33 @@ public struct BrowserImportPayload: Sendable {
   public var history: [ImportedVisit] = []
   public var bookmarks: ImportedBookmarks?
   public var session: [ImportedSessionWorkspace] = []
+  /// Arc favorites / Zen essentials (applets).
+  public var applets: [ImportedSessionTab] = []
   public var cookies: [LegacyCookie] = []
+  public var passwords: [ImportedPassword] = []
   public var extensions: [ImportedExtension] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
   /// Cookie rows that couldn't be decrypted (wrong key, unknown format).
   public var undecryptableCookies = 0
+  public var undecryptablePasswords = 0
 
   public init(browser: ImportBrowser) { self.browser = browser }
+
+  /// Kinds that need the user's OK (a declined Keychain prompt, a blocked folder) to be imported.
+  public var declined: Set<ImportDataType> { Set(failures.filter { $0.value.isPermission }.keys) }
 }
 
-/// What an import changed (shown in the result toast; `extensions` feeds the install offer).
+/// Progress of `BrowserImporter.read` (called on the reading thread).
+public enum BrowserImportEvent: Sendable, Equatable {
+  case reading(ImportDataType)
+  /// The Keychain prompt for "… Safe Storage" is about to show (it blocks until the user answers).
+  case askingKeychain
+  case keychainAnswered(granted: Bool)
+  case read(ImportDataType, count: Int)
+}
+
+/// What an import changed (shown in the result; `extensions` feeds the install offer).
 public struct BrowserImportSummary: Sendable, Equatable {
   public var browser: ImportBrowser
   public var historyItems = 0
@@ -276,14 +437,22 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var tags = 0
   public var workspaces = 0
   public var tabs = 0
+  public var lockedPages = 0
+  public var folders = 0
+  public var sidePages = 0
+  public var applets = 0
   public var cookies = 0
+  public var passwords = 0
   public var extensions: [ImportedExtension] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
 
   public init(browser: ImportBrowser) { self.browser = browser }
 
-  /// "1,204 history items · 56 bookmarks · 3 workspaces · 812 cookies".
+  /// Kinds the user can still bring after allowing access (declined Keychain / folder prompts).
+  public var declined: Set<ImportDataType> { Set(failures.filter { $0.value.isPermission }.keys) }
+
+  /// "3 workspaces · 48 locked pages · 6 applets · 1,204 history items · 812 cookies".
   public var detailText: String {
     let formatter = NumberFormatter()
     formatter.numberStyle = .decimal
@@ -291,10 +460,13 @@ public struct BrowserImportSummary: Sendable, Equatable {
       n > 0 ? "\(formatter.string(from: NSNumber(value: n)) ?? "\(n)") \(n == 1 ? singular : plural)" : nil
     }
     return [
+      count(workspaces, "workspace", "workspaces"),
+      count(lockedPages, "locked page", "locked pages"),
+      count(applets, "applet", "applets"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),
-      count(workspaces, "workspace", "workspaces"),
       count(cookies, "cookie", "cookies"),
+      count(passwords, "password", "passwords"),
       count(extensions.count, "extension", "extensions"),
     ].compactMap { $0 }.joined(separator: " · ")
   }

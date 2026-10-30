@@ -22,17 +22,24 @@ final class BrowserImportApplierTests: XCTestCase {
 
   func testChromeImportWritesHistoryTagsWorkspacesAndCookies() async throws {
     try fixture.makeChrome()
-    let payload = read(.chrome, [.history, .bookmarks, .session, .cookies, .extensions])
+    let payload = read(.chrome, [.history, .bookmarks, .session, .cookies, .passwords, .extensions])
     let database = try AppDatabase.inMemory()
     let library = BrowserLibrary()
     try await database.writer.write { db in
       try TagRecord(id: UUID().uuidString, name: "work", color: "red", sortKey: 0).insert(db)
     }
     var received: [HTTPCookie] = []
-    let summary = try await BrowserImportApplier(library: library, database: database).apply(payload) { cookies in
+    var logins: [ImportedPassword] = []
+    let summary = try await BrowserImportApplier(library: library, database: database).apply(payload, cookieSink: { cookies in
       received += cookies
       return cookies.count
-    }
+    }, passwordSink: { passwords in
+      logins += passwords
+      return passwords.count
+    })
+    XCTAssertEqual(summary.passwords, 2)
+    XCTAssertEqual(logins.map(\.host), ["accounts.example.com", "github.com"])
+    XCTAssertEqual(summary.lockedPages, 1)
 
     // History: 2 pages, 3 visits (chrome:// skipped).
     XCTAssertEqual(summary.historyItems, 2)
@@ -78,6 +85,7 @@ final class BrowserImportApplierTests: XCTestCase {
 
     XCTAssertEqual(summary.extensions.map(\.id), [BrowserImportFixtureHome.extensionID])
     XCTAssertTrue(summary.detailText.contains("2 history items"), summary.detailText)
+    XCTAssertTrue(summary.detailText.contains("2 passwords"), summary.detailText)
   }
 
   func testReimportDoesNotDuplicateHistoryOrTags() async throws {
@@ -102,6 +110,8 @@ final class BrowserImportApplierTests: XCTestCase {
     let library = BrowserLibrary()
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(read(.arc, [.session]))
     XCTAssertEqual(summary.workspaces, 2)
+    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Empty"], "no \"Favorites (Arc)\" workspace")
+    XCTAssertEqual(library.workspaces.map(\.icon), ["💼", "🏠"])
     let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
     let titles = work.tabs.map { $0.overriddenTitle ?? $0.url?.absoluteString ?? "" }
     XCTAssertEqual(titles, ["Roadmap", "https://docs.example.com/old", "https://left.example.com/", "https://right.example.com/", "Board"])
@@ -115,6 +125,52 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertTrue(work.tabs[3].displayInSideView)
     XCTAssertTrue(work.secondaryTab === work.tabs[3])
     XCTAssertTrue(work.primaryTab === work.tabs[0])
+    // Favorites → the shared applets.
+    XCTAssertEqual(library.applets(in: .shared).compactMap { $0.url?.host }, ["calendar.example.com", "mail.example.com"])
+    XCTAssertEqual(library.applets(in: .shared).last?.overriddenTitle, "Mail")
+    XCTAssertEqual(summary.applets, 2)
+    XCTAssertEqual(summary.lockedPages, 2)
+    XCTAssertEqual(summary.sidePages, 1)
+    XCTAssertEqual(summary.folders, 1)
+  }
+
+  /// Applets already there stay; a favorite already an applet isn't added twice; what doesn't fit (6 places) goes in a
+  /// "Favorites" folder at the top of the first new workspace, locked.
+  func testFavoritesPastTheAppletPlacesGoInAFavoritesFolder() async throws {
+    try fixture.makeArc()
+    let library = BrowserLibrary()
+    library.insertApplet(BrowserTab(url: URL(string: "https://mail.example.com/")!, title: "Mail"), in: .shared)
+    for index in 0..<4 { library.insertApplet(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared) }
+    var payload = read(.arc, [.session])
+    payload.applets.append(ImportedSessionTab(url: URL(string: "https://extra.example.com/")!, title: "Extra", locked: true))
+    let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(payload)
+    XCTAssertEqual(library.applets(in: .shared).count, BrowserLibrary.maxApplets)
+    XCTAssertEqual(library.applets(in: .shared).last?.url?.host, "calendar.example.com")
+    XCTAssertEqual(summary.applets, 1, "mail.example.com was already an applet")
+    let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
+    let favorites = try XCTUnwrap(work.folders.first { $0.name == "Favorites" })
+    XCTAssertEqual(work.tabs.first?.url?.host, "extra.example.com")
+    XCTAssertEqual(FolderLayout.folder(of: work.tabs[0])?.id, favorites.id)
+    XCTAssertTrue(work.tabs[0].locked)
+  }
+
+  /// Zen one to one: spaces → workspaces (names, icons), essentials → applets, pinned → locked pages, folders → folders
+  /// (a sub-folder → a divider), a split → a side page.
+  func testZenLandsOneToOne() async throws {
+    try fixture.makeZen()
+    let library = BrowserLibrary()
+    let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(read(.zen, [.session]))
+    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Personal"])
+    XCTAssertEqual(library.workspaces.map(\.icon), ["💼", "heart.fill"])
+    XCTAssertEqual(library.applets(in: .shared).compactMap { $0.url?.host }, ["mail.example.com", "calendar.example.com"])
+    let work = library.workspaces[0]
+    XCTAssertEqual(work.tabs.map(\.locked), [true, true, true, false, false])
+    XCTAssertEqual(work.folders.map(\.name), ["Projects"])
+    XCTAssertEqual(work.folders.first?.dividers.map(\.name), ["Archive"])
+    XCTAssertTrue(work.secondaryTab?.url?.host == "right.example.com")
+    XCTAssertEqual(summary.applets, 2)
+    XCTAssertEqual(summary.lockedPages, 4)
+    XCTAssertEqual(summary.workspaces, 2)
   }
 
   func testLargeBookmarksBarDoesNotBecomeAWorkspace() async throws {

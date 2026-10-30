@@ -3,68 +3,112 @@ import XCTest
 
 @MainActor
 final class OnboardingModelTests: XCTestCase {
-  func testPagesDropAccountPersonaAndPaywall() {
-    XCTAssertEqual(OnboardingPage.allCases, [.colorScheme, .preferences, .migrate, .defaultBrowser, .done])
-    XCTAssertEqual(OnboardingPage.migrate.title, "Bring it all over")
-    XCTAssertTrue(OnboardingPage.defaultBrowser.largeStyle)
-    XCTAssertTrue(OnboardingPage.defaultBrowser.skippable)
-    XCTAssertFalse(OnboardingPage.migrate.skippable)
+  func testPages() {
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .basics, .defaultBrowser, .welcome])
+    let model = OnboardingModel()
+    XCTAssertEqual(model.page, .importData)
+    XCTAssertEqual(model.importStage, .pick)
   }
 
-  func testButtonTitles() {
-    XCTAssertEqual(OnboardingModel().nextText, "Continue", "setup follows the separate sign-in screen")
-    let model = OnboardingModel(pages: OnboardingPage.allCases)
-    XCTAssertEqual(model.nextText, "Continue")
-    model.skip(); model.skip(); model.skip()
+  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: five steps.
+  func testArcPathHasFiveSteps() async {
+    let model = OnboardingModel()
+    model.showsApps = false
+    XCTAssertEqual(model.path, [.importData, .look, .basics, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.stepCount, 5)
+    XCTAssertEqual(model.step, 1)
+    model.importStage = .done
+    await model.next()
+    XCTAssertEqual(model.page, .look)
+    XCTAssertEqual(model.step, 2)
+    await model.next()
+    XCTAssertEqual(model.page, .basics)
+    XCTAssertEqual(model.step, 3)
+    await model.next()
     XCTAssertEqual(model.page, .defaultBrowser)
-    XCTAssertEqual(model.nextText, "Make Dew my default")
-    model.skip()
-    XCTAssertEqual(model.nextText, "Let’s go")
-    let short = OnboardingModel(pages: [.colorScheme, .preferences, .done])
-    short.skip()
-    XCTAssertEqual(short.nextText, "Done", "the page before the last says Done unless overridden")
-
-    XCTAssertEqual(OnboardingPage.defaultBrowser.skipText(defaultBrowserName: "Google Chrome", dewIsDefault: false), "Keep using Google Chrome")
-    XCTAssertEqual(OnboardingPage.defaultBrowser.skipText(defaultBrowserName: nil, dewIsDefault: true), "Continue")
+    XCTAssertEqual(model.step, 4)
+    await model.next()
+    XCTAssertEqual(model.page, .welcome)
+    XCTAssertEqual(model.step, 5)
+    XCTAssertTrue(model.isLastPage)
   }
 
-  func testNavigationAndGates() async {
-    let model = OnboardingModel(pages: OnboardingPage.allCases)
+  /// Start fresh (or a browser that brings no applets): Pick your apps second, six steps.
+  func testFreshPathHasSixSteps() async {
+    let model = OnboardingModel()
+    model.showsApps = true
+    XCTAssertEqual(model.stepCount, 6)
+    model.go(to: .apps)
+    XCTAssertEqual(model.page, .apps)
+    XCTAssertEqual(model.step, 2)
+    await model.next()
+    XCTAssertEqual(model.page, .look)
+    XCTAssertEqual(model.step, 3)
+    model.go(to: .welcome)
+    XCTAssertEqual(model.step, 6)
+  }
+
+  func testGoToSkipsPagesOffThePath() {
+    let model = OnboardingModel()
+    model.showsApps = false
+    model.go(to: .apps)
+    XCTAssertEqual(model.page, .importData, "Pick your apps isn't on the Arc path")
+  }
+
+  func testBack() {
+    let model = OnboardingModel()
+    XCTAssertFalse(model.canGoBack, "nothing before the browsers (sign-in is done)")
+    XCTAssertFalse(model.showsBack, "no chevron on the first step")
+    model.back()
+    XCTAssertEqual(model.page, .importData)
+
+    model.importStage = .what
+    XCTAssertTrue(model.canGoBack)
+    XCTAssertTrue(model.showsBack)
+    model.back()
+    XCTAssertEqual(model.importStage, .pick, "back from what comes over: the browsers")
+
+    model.importStage = .importing
+    XCTAssertFalse(model.canGoBack, "not while it's bringing things over")
+
+    model.importStage = .done
+    XCTAssertFalse(model.canGoBack, "no way back from a finished import")
+    XCTAssertFalse(model.showsBack, "the chevron goes")
+    model.showsApps = false
+    model.advance()
+    XCTAssertTrue(model.showsBack)
+    XCTAssertEqual(model.page, .look)
+    model.back()
+    XCTAssertEqual(model.page, .importData)
+    XCTAssertEqual(model.importStage, .done, "back to what landed")
+    XCTAssertTrue(model.isBack)
+
+    model.showsApps = true
+    model.advance()
+    XCTAssertEqual(model.page, .apps)
+    model.advance()
+    model.back()
+    XCTAssertEqual(model.page, .apps, "back from Look on the fresh path: Pick your apps")
+  }
+
+  func testGates() async {
+    let model = OnboardingModel()
+    model.showsApps = false
     var allowed = false
     model.canLeave = { _ in allowed }
-    model.previous()
-    XCTAssertEqual(model.index, 0)
-    XCTAssertFalse(model.showsBackButton)
-
+    model.go(to: .defaultBrowser)
     await model.next()
-    XCTAssertEqual(model.index, 0, "a failed gate keeps the page")
+    XCTAssertEqual(model.page, .defaultBrowser, "a declined gate keeps the page")
+    model.advance()
+    XCTAssertEqual(model.page, .welcome, "Not now moves on without the gate")
     allowed = true
-    model.enableNavigation = false
-    await model.next()
-    XCTAssertEqual(model.index, 1)
-    XCTAssertTrue(model.enableNavigation, "navigation is re-enabled on every page")
-    XCTAssertFalse(model.isBack)
-
-    model.previous()
-    XCTAssertEqual(model.index, 0)
-    XCTAssertTrue(model.isBack)
-    XCTAssertEqual(model.progressWidth(), 8)
-    model.skip(); model.skip()
-    XCTAssertEqual(model.progressWidth(), 2 * 7 + 3 * 8)
-  }
-
-  func testCompletesOnce() {
-    let model = OnboardingModel(pages: [.colorScheme, .done])
     var completions = 0
     model.onComplete = { completions += 1 }
-    model.skip()
-    XCTAssertTrue(model.isLastPage)
-    XCTAssertFalse(model.completed)
-    model.skip()
-    model.skip()
-    model.complete()
+    await model.next()
     XCTAssertTrue(model.completed)
-    XCTAssertEqual(completions, 1)
+    model.complete()
+    model.advance()
+    XCTAssertEqual(completions, 1, "completes once")
   }
 
   func testStateStore() throws {

@@ -142,7 +142,7 @@ extension Commands {
         CommandRow(title: "Reset account", icon: .symbol("sun.and.horizon.fill"), category: .migration, keywords: "clear restart delete fresh", priority: .low)
       }) { inv in
         inv.modals.present(.sensitiveOperation(SensitiveOperation(
-          title: "Start fresh!", message: "Reset your Dew to a fresh new account", icon: .symbol("sun.and.horizon.fill"),
+          title: "Start fresh!", message: "Reset Dew to a fresh new account", icon: .symbol("sun.and.horizon.fill"),
           buttons: [
             ModalButton(title: "Reset account", style: .mainAction) { [context = inv.context] in context.performBackendAction(.resetAccount) },
             ModalButton(title: "Cancel", style: .cancelAction) { [modals = inv.modals] in modals.dismiss() },

@@ -49,9 +49,9 @@ final class AppServices {
   /// The private side's objects whose coming and going views follow (`tidyTabs`, `dewAgentChat` in `Private/`), by
   /// name: kept here so reading one is observed.
   var observedExtras: [String: AnyObject] = [:]
-  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
+  /// The setup after sign-in, in the window's card (`SetupView`; nil once finished / skipped).
   var onboarding: OnboardingSystem?
-  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
+  /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate = !AppDelegate.isAutomatedRun
   /// Signed out, or signed in to a new account that is still being asked its name (the server makes the account at the

@@ -1,0 +1,173 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+// What a setup step puts on or beside the app preview: Lazy Search over the page (The basics), macOS's default-browser
+// prompt (Default browser), the app in each look (Look's tiles) and the member card (Welcome).
+
+/// Lazy Search over the page, showing the search engine picked, and Dew Agent while AI is on.
+struct PreviewLazySearch: View {
+  let search: SetupPreviewSpec.LazySearch
+  let theme: PreviewTheme
+  /// The selected row's fill: the page's colour, as the sidebar's selection.
+  let selection: Color
+  static let query = "best pastel de nata in lisbon"
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+    ZStack(alignment: .top) {
+      Color.black.opacity(theme.dark ? 0.3 : 0.12)
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 10) {
+          Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(theme.muted)
+          Text(verbatim: Self.query).font(.system(size: 17)).foregroundStyle(theme.text)
+          Spacer()
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 54)
+        Divider().opacity(0.5)
+        VStack(spacing: 2) {
+          row(.icon(search.searchIcon), title: Self.query, hint: search.search, selected: true)
+          if search.ai { row(.symbol("sparkles"), title: "Ask AI about this page", hint: "Tab") }
+          row(.icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page")
+        }
+        .padding(8)
+      }
+      .frame(width: 508)
+      .background {
+        shape.fill((theme.dark ? SetupColors.ink : SetupColors.paper).opacity(theme.dark ? 0.92 : 0.9))
+          .liquidGlass(in: shape)
+          .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+      }
+      // Floating 20 pt under the page's top bar.
+      .padding(.top, 60)
+    }
+  }
+
+  private enum RowIcon { case icon(SetupPreviewSpec.Icon), symbol(String) }
+
+  private func row(_ icon: RowIcon, title: String, hint: String, selected: Bool = false) -> some View {
+    HStack(spacing: 10) {
+      switch icon {
+      case .icon(let icon): PreviewFavicon(icon, size: 16)
+      case .symbol(let name): Image(systemName: name).font(.system(size: 14)).foregroundStyle(SetupColors.grape).frame(width: 16)
+      }
+      Text(verbatim: title).font(.system(size: 14)).foregroundStyle(theme.text).lineLimit(1)
+      Spacer()
+      Text(verbatim: hint).font(.system(size: 14)).foregroundStyle(theme.text.opacity(0.6))
+    }
+    .padding(.horizontal, 10)
+    .frame(height: 38)
+    .background { if selected { PreviewEmbossed(fill: selection, cornerRadius: 9) } }
+  }
+}
+
+/// macOS's own default-browser prompt (what the system shows), over the app: the step says it's coming, and the pointer
+/// rests on the button to click.
+struct DefaultBrowserAlert: View {
+  /// The browser macOS will offer to keep.
+  let current: String
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+    ZStack {
+      Color.black.opacity(dark ? 0.18 : 0.08)
+      VStack(spacing: 14) {
+        SetupAppIcon(image: SetupAppIcon.dew, size: 64)
+        Text(verbatim: "Do you want to change your default web browser to “Dew” or keep using “\(current)”?")
+          .font(.system(size: 15, weight: .bold))
+          .foregroundStyle(.primary)
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 8) {
+          Text(verbatim: "Use “Dew”")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(Capsule().fill(Color(red: 0, green: 0.48, blue: 1)))
+            .overlay(alignment: .center) {
+              // The pointer resting on it: what to click when the real one shows.
+              ZStack {
+                Image(systemName: "cursorarrow").font(.system(size: 26, weight: .black)).foregroundStyle(.white)
+                Image(systemName: "cursorarrow").font(.system(size: 22, weight: .regular)).foregroundStyle(.black)
+              }
+              .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+              .offset(x: 62, y: 22)
+            }
+          Text(verbatim: "Keep “\(current)”")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(Capsule().fill(Color.primary.opacity(0.08)))
+        }
+      }
+      .padding(24)
+      .frame(width: 330)
+      .background {
+        shape.fill((dark ? Color(white: 0.16) : Color(white: 0.97)).opacity(0.92))
+          .liquidGlass(in: shape)
+          .shadow(color: .black.opacity(0.35), radius: 40, y: 16)
+      }
+      // Centred over the page rather than the window, so the sidebar still reads as the app behind it.
+      .offset(x: 152)
+    }
+  }
+}
+
+/// The app, small and real, in one look (Look's tiles): the preview at about a quarter of its size, its sidebar (what the
+/// look changes) with its applets and title, the page's top and its search bar; no rows, so nothing is cut in half.
+struct SetupLookThumbnail: View {
+  let look: ColorSchemeSetting
+  let spec: SetupPreviewSpec
+  /// Magic's tint (the page's colour).
+  let magicTint: Color
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    switch look {
+    case .magic: window(dark: colorScheme == .dark, tint: magicTint.opacity(colorScheme == .dark ? 0.3 : 0.26))
+    case .light: window(dark: false, tint: nil)
+    case .dark: window(dark: true, tint: nil)
+    case .system:
+      ZStack {
+        window(dark: false, tint: nil)
+        // Split down the sidebar's middle, so each half shows a real half sidebar.
+        window(dark: true, tint: nil)
+          .mask {
+            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black, location: 0.35)],
+                           startPoint: .leading, endPoint: .trailing)
+          }
+      }
+    }
+  }
+
+  private func window(dark: Bool, tint: Color?) -> some View {
+    let scale: CGFloat = 0.29
+    let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    var spec = spec
+    spec.frameTint = tint
+    spec.highlights = []
+    spec.overlay = nil
+    spec.toast = nil
+    spec.items = []
+    spec.pageVeil = 0
+    return PreviewWindow(spec: spec)
+      .environment(\.colorScheme, dark ? .dark : .light)
+      .scaleEffect(scale, anchor: .topLeading)
+      .frame(width: 130, height: 69, alignment: .topLeading)
+      .clipped()
+      .background {
+        ZStack {
+          dark ? Color(white: 0.15) : Color(white: 0.965)
+          if let tint { tint }
+        }
+      }
+      .clipShape(shape)
+      .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.1), lineWidth: 1) }
+      .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+  }
+}

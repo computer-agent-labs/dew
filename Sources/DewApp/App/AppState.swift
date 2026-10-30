@@ -63,18 +63,20 @@ final class AppState {
     get { services.readyUpdateVersion }
     set { services.readyUpdateVersion = newValue }
   }
-  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
+  /// The setup after sign-in, in the window's card (`SetupView`; nil once finished / skipped).
   var onboarding: OnboardingSystem? {
     get { services.onboarding }
     set { services.onboarding = newValue }
   }
-  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
+  /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate: Bool {
     get { services.enforcesAccountGate }
     set { services.enforcesAccountGate = newValue }
   }
   var requiresSignIn: Bool { services.requiresSignIn }
+  /// The window is the card: signed out (the sign-in), or setting up after sign-in (`onboarding`).
+  var showsWelcomeCard: Bool { requiresSignIn || onboarding != nil }
   /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
   var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
     get { services.openCommandBar }
@@ -117,6 +119,8 @@ final class AppState {
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
   var isKeyWindow = true
+  /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
+  var signInIntro: SignInIntroModel?
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
   var showsStandInDesktop = false
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus

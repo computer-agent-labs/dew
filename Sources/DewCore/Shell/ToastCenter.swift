@@ -40,6 +40,9 @@ public struct Toast: Identifiable, Sendable {
   public var action: Action?
   /// Download progress 0…1, or `nil` for no progress bar.
   public var progress: Double?
+  /// Key caps under the title, after `keysLabel`: a nudge naming its key ("Hit ⌥ N", "Hold fn").
+  public var keys: [String]
+  public var keysLabel: String?
 
   /// - Parameter showsDismissButton: defaults to `sticky || action == nil`.
   public init(
@@ -51,7 +54,9 @@ public struct Toast: Identifiable, Sendable {
     sticky: Bool = false,
     showsDismissButton: Bool? = nil,
     action: Action? = nil,
-    progress: Double? = nil
+    progress: Double? = nil,
+    keys: [String] = [],
+    keysLabel: String? = nil
   ) {
     self.id = id
     self.title = title
@@ -62,6 +67,8 @@ public struct Toast: Identifiable, Sendable {
     self.showsDismissButton = showsDismissButton ?? (sticky || action == nil)
     self.action = action
     self.progress = progress
+    self.keys = keys
+    self.keysLabel = keysLabel
   }
 }
 
