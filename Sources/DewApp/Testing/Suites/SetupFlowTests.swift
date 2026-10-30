@@ -430,7 +430,8 @@ extension DewAccountSuites {
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap(E2EDew.app, "app")
       let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
-      try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester")
+      // An account made in this setup: signing back in keeps setup (a returning account ends it, and the import with it).
+      try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester", newAccount: true)
       // The account gate on (automation turns it off), so signing out puts up the sign-in card.
       let gate = app.enforcesAccountGate
       app.enforcesAccountGate = true
@@ -484,6 +485,7 @@ extension DewAccountSuites {
       // Signed back in before Dew comes back to the front: the old wait doesn't pick up where it was.
       try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester")
       try await ctx.waitUntil("signed in again: setup", timeout: 5) { !app.requiresSignIn }
+      ctx.expect(app.onboarding === setup, "setup is still up after signing back in")
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       await ctx.sleep(1.5)
