@@ -586,6 +586,79 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("closed after accepting", timeout: 8) { br.probe.closed == 1 }
       }
 
+      s.test("dialogs: a dialog still up when its page goes to another site, or closes, is answered cancel and taken down", requires: web) { ctx in
+        final class Count { var n = 0 }
+        let cancels = Count()
+        let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+        br.probe.holdsDialogs = true
+        _ = try await ctx.js(br.handle, "(setTimeout(function () { document.getElementById('confirm').click(); }, 0), true)")
+        try await ctx.waitUntil("confirm() is up", timeout: 5) { br.probe.heldDialogs.count == 1 }
+        let first = br.probe.heldDialogs[0]
+        first.onEngineCancel = { cancels.n += 1 }
+        // Another site: the page commits in another process, and CEF resets the dialog state (OnResetDialogState).
+        var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/nav/b.html"), resolvingAgainstBaseURL: false), "fixture URL")
+        other.host = "localhost"
+        let otherURL = try ctx.unwrap(other.url, "the other site")
+        br.handle.load(otherURL)
+        try await ctx.waitUntil("taken down when the page went to another site", timeout: 10) { cancels.n == 1 }
+        try await ctx.waitForLoad(br, url: otherURL)
+        ctx.expectEqual(br.state.title, "Nav B", "the other site loaded")
+        first.respond(accept: true, text: nil)
+        ctx.expectEqual(cancels.n, 1, "an answer after that changes nothing")
+
+        let closing = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+        closing.probe.holdsDialogs = true
+        _ = try await ctx.js(closing.handle, "(setTimeout(function () { document.getElementById('alert').click(); }, 0), true)")
+        try await ctx.waitUntil("alert() is up", timeout: 5) { closing.probe.heldDialogs.count == 1 }
+        closing.probe.heldDialogs[0].onEngineCancel = { cancels.n += 1 }
+        closing.handle.close(force: true)
+        try await ctx.waitUntil("closed", timeout: 8) { closing.probe.closed == 1 }
+        try await ctx.waitUntil("taken down when the page closed", timeout: 5) { cancels.n == 2 }
+      }
+
+      // MARK: Sandbox
+      s.test("sandbox: pages run in Chromium's sandbox; a published build ignores --no-sandbox", requires: web) { ctx in
+        _ = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        let renderers = E2EProcess.children(of: getpid()).map(ProcessCensus.arguments(of:)).filter { $0.contains("--type=renderer") }
+        ctx.expect(!renderers.isEmpty, "renderer processes found")
+        let unsandboxed = renderers.filter { args in args.contains("--no-sandbox") || !args.contains { $0.hasPrefix("--seatbelt-client=") } }
+        let asked = ctx.runner.options.passthroughSwitches["no-sandbox"] != nil
+        ctx.log("launched with --no-sandbox: \(asked); renderers: \(renderers.count), unsandboxed: \(unsandboxed.count)")
+        #if DEBUG
+        ctx.expectEqual(unsandboxed.count, asked ? renderers.count : 0, "a development build turns the sandbox off only when asked")
+        #else
+        ctx.expectEqual(unsandboxed.count, 0, "every renderer is sandboxed")
+        #endif
+      }
+
+      // MARK: Engine log
+      s.test("engine log: dew-engine.log rotates past its size limit, keeping one previous file; a page's console only in development builds",
+             requires: web) { ctx in
+        let dir = ctx.runner.options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+        let log = dir.appendingPathComponent("dew-engine.log"), previous = dir.appendingPathComponent("dew-engine.previous.log")
+        @MainActor func text(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        @MainActor func size(_ url: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? -1 }
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        let marker = "e2e-console-\(UUID().uuidString)"
+        _ = try await ctx.js(br.handle, "(console.log(\(ctx.jsString(marker))), true)")
+        await ctx.sleep(0.5)
+        #if DEBUG
+        ctx.expect(text(log).contains(marker), "a development build logs the page's console")
+        #else
+        ctx.expect(!text(log).contains(marker), "a published build never logs a page's console")
+        #endif
+
+        let limit = 64 << 10
+        DewEngineBootstrap.setEngineLogSizeLimitForTesting(limit)
+        defer { DewEngineBootstrap.setEngineLogSizeLimitForTesting(0) }
+        let filler = String(repeating: "x", count: 200)
+        for i in 0..<800 { DewEngineBootstrap.engineLogForTesting("e2e rotation \(i) \(filler)") }   // ~180 KB: rotates twice
+        ctx.expect(size(log) < limit, "the current file stays under the limit", "\(size(log)) bytes")
+        ctx.expect(size(previous) >= limit - 300 && size(previous) < limit + 300, "one previous file of about the limit", "\(size(previous)) bytes")
+        ctx.expect(text(log).contains("e2e rotation 799 "), "the newest line is in the current file")
+        ctx.expect(!text(previous).contains("e2e rotation 0 "), "only one previous file is kept: the oldest lines are gone")
+      }
+
       // MARK: Find, zoom, focus, keys
       s.test("find: counts, ordinals, case sensitivity, >1000 matches", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/find/"))

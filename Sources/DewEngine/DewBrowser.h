@@ -11,6 +11,9 @@ NS_SWIFT_UI_ACTOR
 @protocol DewBrowserDelegate <NSObject>
 - (void)browser:(DewBrowser*)browser didChangeState:(DewStateFields)fields;
 - (void)browserDidStartMainDocument:(DewBrowser*)browser;
+/// A main-frame navigation was cancelled before it committed (ERR_ABORTED: stopped, replaced by another navigation, or a
+/// download). Not an error for the page: nothing is shown for it.
+- (void)browserDidCancelMainFrameNavigation:(DewBrowser*)browser;
 - (void)browser:(DewBrowser*)browser didUpdateFavicon:(nullable NSImage*)image;
 - (DewOpenDecision)browser:(DewBrowser*)browser
               willOpenURL:(nullable NSURL*)url

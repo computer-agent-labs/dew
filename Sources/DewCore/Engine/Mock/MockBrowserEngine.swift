@@ -220,9 +220,11 @@ public final class MockBrowserHandle: BrowserHandle {
     state.isLoading = true
     state.progress = 0.1
     state.lastError = nil
+    // As the CEF engine: a load in a crashed page's browser says it's no longer crashed.
+    let wasCrashed = state.isCrashed
     state.isCrashed = false
     state.url = url
-    notify([.loading, .url])
+    notify(wasCrashed ? [.loading, .url, .crash] : [.loading, .url])
     let duration = url.host() == "slow.test" ? Duration.seconds(2) : (engine?.loadDuration ?? .zero)
     if duration == .zero {
       finishLoad(url)
@@ -506,6 +508,9 @@ public final class MockBrowserHandle: BrowserHandle {
     notify(.focus)
   }
 
+  /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
+  public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
+
   public func simulateCrash() {
     state.isCrashed = true
     notify(.crash)
@@ -702,6 +707,7 @@ public final class MockJSDialogRequest: JSDialogRequest {
   public let message: String
   public let defaultPrompt: String
   public private(set) var response: (accept: Bool, text: String?)?
+  public var onEngineCancel: (@MainActor () -> Void)?
   init(kind: JSDialogKind, origin: URL?, message: String, defaultPrompt: String) {
     self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt
   }

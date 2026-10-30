@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       installBackend(app: app, commands: commands)
       services.start()
       app.start()
+      lookForPreviousRunCrashes(app: app, defaults: defaults)
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
@@ -366,6 +367,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let history = whatsNewHistory, let build = AppVersion.build() else { return false }
     return !history.releases(upTo: build).isEmpty
   }
+
+  /// This launch's run and the profile's run before it, recorded before the engine starts (`recordRun`).
+  private static var launchRun: (run: CrashReports.Run, previous: CrashReports.Run?)?
+
+  /// main.swift, once this copy holds the profile's lock and before the engine starts: this launch is the profile's
+  /// latest run, so a crash while the engine starts is the next launch's to find.
+  static func recordRun(options: LaunchOptions) {
+    let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: defaultsSuiteName(forProfile: $0)) } ?? .standard
+    let run = CrashReports.currentRun()
+    launchRun = (run, CrashReports.recordLaunch(run, in: defaults))
+  }
+
+  /// What crashed in this profile's previous run (`CrashReports`; kept for a later note, no UI yet): Dew's own crash
+  /// report, looked for off the main actor 10 s after launch (macOS writes it a few seconds after a crash, and a relaunch
+  /// right after one still finds it), and the page crashes that run counted. This run counts its own as they happen.
+  private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
+    guard let launch = Self.launchRun else { return }
+    app.runtime.onPageCrash = { CrashReports.notePageCrash(in: launch.run, defaults: defaults) }
+    guard let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
+    let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(10))
+      let summary = await Task.detached(priority: .utility) {
+        CrashReports.scan(CrashReports.directories, for: previous, appName: appName, appBundleID: bundleID)
+      }.value
+      CrashReports.storePreviousRunSummary(summary, in: defaults)
+      if let summary {
+        Self.crashLog.info("previous run: Dew crashed: \(summary.appCrashed, privacy: .public), page crashes: \(summary.pageCrashes, privacy: .public)")
+      }
+    }
+  }
+  static let crashLog = Logger(subsystem: "com.dewbrowser.macos", category: "crashes")
 
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).
   static func defaultsSuiteName(forProfile directory: URL) -> String {

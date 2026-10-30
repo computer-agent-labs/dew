@@ -60,6 +60,9 @@ NS_SWIFT_UI_ACTOR
 + (BOOL)isGhostWindow:(NSWindow*)window;
 /// Corners of Chrome's video Picture-in-Picture window, for the ones opened afterwards (default 10 pt, continuous).
 + (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous;
+/// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB); `line` is written to it.
++ (void)setLogSizeLimitForTesting:(NSInteger)bytes;
++ (void)logLineForTesting:(NSString*)line;
 
 - (instancetype)init NS_UNAVAILABLE;
 

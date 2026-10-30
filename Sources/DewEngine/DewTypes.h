@@ -203,6 +203,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSString* message;
 @property(nonatomic, readonly, copy) NSString* defaultPrompt;
 @property(nonatomic, readonly) BOOL hasResponded;
+/// Called (once, on the main thread) when the engine ended the dialog before it was answered: the page went to another
+/// site or closed. It was answered "cancel"; whoever shows it takes it down.
+@property(nonatomic, copy, nullable) void (^onEngineCancel)(void);
 - (void)respondAccept:(BOOL)accept text:(nullable NSString*)text;
 @end
 

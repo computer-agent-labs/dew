@@ -382,9 +382,12 @@ bool Client::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
                               const CefString& message,
                               const CefString& source,
                               int line) {
+#if DEBUG
+  // Development builds only: a page's console text stays out of a published build's log (privacy).
   if (!IsOffTheRecord(Resolve(browser), browser)) {
     Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), source.ToString().c_str(), line);
   }
+#endif
   return false;
 }
 
@@ -453,7 +456,12 @@ void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
   Log("OnLoadError %d %s %s", errorCode, errorText.ToString().c_str(),
       Loggable(IsOffTheRecord(Resolve(browser), browser), failedUrl).c_str());
   if (errorCode == ERR_ABORTED) {
-    return;  // Navigations replaced by another navigation / downloads.
+    // Navigations replaced by another navigation / downloads: no error for the page, only the
+    // news that it was cancelled (a crash reload that never loads is forgotten, TabRuntime).
+    if (DewBrowser* b = Resolve(browser)) {
+      [b onMainFrameNavigationCancelled];
+    }
+    return;
   }
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadError:errorCode text:ToNS(errorText) url:ToURL(failedUrl)];
@@ -789,7 +797,14 @@ bool Client::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser,
   return true;
 }
 
-void Client::OnResetDialogState(CefRefPtr<CefBrowser> browser) {}
+// CEF's JavaScriptDialogManager says a pending dialog is over (the page committed in another process, the page is going
+// away; also right after every answered dialog): it forgets it, and the client dismisses it (Chrome's own dialogs close
+// and answer "cancel" then, TabModalDialogManager::CancelDialogs).
+void Client::OnResetDialogState(CefRefPtr<CefBrowser> browser) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b cancelPendingJSDialog];
+  }
+}
 
 // MARK: Keyboard
 

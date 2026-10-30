@@ -854,6 +854,166 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(tab.liveState.hasBrowser)
   }
 
+  func testAPageThatCrashedWhileHiddenReloadsWhenShown() {
+    let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    runtime.setVisibleTabs([shown])
+    let crashed = runtime.browser(for: hidden)!.id
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(runtime.browser(for: hidden)?.id, crashed, "hidden: not reloaded yet")
+    XCTAssertTrue(hidden.liveState.isCrashed)
+    runtime.setVisibleTabs([hidden])
+    XCTAssertNotEqual(runtime.browser(for: hidden)?.id, crashed, "reloaded as it's shown")
+    XCTAssertFalse(hidden.liveState.isCrashed)
+    XCTAssertTrue(mock(hidden).isVisible)
+    let reloaded = runtime.browser(for: hidden)!.id
+    runtime.setVisibleTabs([shown])
+    runtime.setVisibleTabs([hidden])
+    XCTAssertEqual(runtime.browser(for: hidden)?.id, reloaded, "once")
+  }
+
+  /// A clock the crash window is measured on, moved by hand.
+  private final class TestClock {
+    var now = ContinuousClock.now
+    func advance(_ d: Duration) { now += d }
+  }
+
+  /// `tab` crashes while hidden and is shown: reloaded (or not); then hidden again. Returns whether it was reloaded.
+  @discardableResult
+  private func crashWhileHiddenThenShow(_ tab: BrowserTab, besides shown: BrowserTab) -> Bool {
+    runtime.setVisibleTabs([shown])
+    let before = runtime.browser(for: tab)!.id
+    mock(tab).simulateCrash()
+    runtime.setVisibleTabs([tab])
+    let reloaded = runtime.browser(for: tab)?.id != before
+    runtime.setVisibleTabs([shown])
+    return reloaded
+  }
+
+  func testAPageOnScreenIsRecreatedOnEveryCrashAsBefore() {
+    let tab = openTab("https://a.com")
+    runtime.setVisibleTabs([tab])
+    var ids = [runtime.browser(for: tab)!.id]
+    for _ in 0..<3 {
+      mock(tab).simulateCrash()
+      runtime.setVisibleTabs([tab])   // the window shows the new browser (`BrowserWindows.syncVisibility`)
+      ids.append(runtime.browser(for: tab)!.id)
+      XCTAssertFalse(tab.liveState.isCrashed)
+    }
+    XCTAssertEqual(Set(ids).count, 4, "recreated each time, however soon")
+  }
+
+  func testAHiddenPageThatCrashesAgainSoonAfterItsCrashReloadIsLeftCrashed() {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let shown = openTab("https://a.com"), tab = openTab("https://b.com")
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    clock.advance(.seconds(29))
+    XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown), "crashed again 29 s after its crash reload: left crashed")
+    XCTAssertTrue(tab.liveState.isCrashed)
+    // On screen it's still recreated on a crash, as before.
+    runtime.setVisibleTabs([tab])
+    let crashed = runtime.browser(for: tab)!.id
+    mock(tab).simulateCrash()
+    XCTAssertNotEqual(runtime.browser(for: tab)?.id, crashed)
+    // The window is measured on the crash clock, not the wall clock: 31 s on it is past the window.
+    clock.advance(.seconds(31))
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown), "31 s later it's a new crash")
+  }
+
+  func testGoingToAnotherPageOrReloadingByHandStartsTheCrashWindowAfresh() throws {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let shown = openTab("https://a.com"), tab = openTab("https://b.com")
+    // The user goes to another address (the address bar): its first crash is a new one.
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    runtime.navigate(tab, to: URL(string: "https://c.com")!)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    // A link in the page (a new document the page started): the same.
+    mock(tab).load(URL(string: "https://d.com")!)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    // A reload by hand: the same.
+    runtime.reload(tab)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    // Nothing in between: the crash reload's own document doesn't start it afresh.
+    XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown))
+  }
+
+  func testACrashReloadsNavigationIsFollowedFromItsPlaceholderToItsPage() {
+    typealias Reload = TabRuntime.CrashReload
+    let reload = Reload(at: .now, host: "b.com")
+    // The new browser's own empty first document isn't a page; a later about:blank is.
+    let placeholder = reload.afterDocument(at: URL(string: "about:blank"))
+    XCTAssertNotNil(placeholder)
+    XCTAssertEqual(placeholder?.started, false)
+    XCTAssertNil(placeholder?.afterDocument(at: URL(string: "about:blank")))
+    XCTAssertEqual(placeholder?.afterLoad(failed: false)?.loaded, false, "the placeholder's load isn't the reload's")
+    // The reload's page: then any other document is another page; an error after it loaded is another load's.
+    let started = reload.afterDocument(at: URL(string: "https://b.com/x"))
+    XCTAssertEqual(started?.started, true)
+    XCTAssertNil(started?.afterDocument(at: URL(string: "https://b.com/x")))
+    let loaded = started?.afterLoad(failed: false)
+    XCTAssertEqual(loaded?.loaded, true)
+    XCTAssertEqual(loaded?.afterLoad(failed: true), loaded)
+    // Another site before the reload's document (an extension opened it, say): not the reload.
+    XCTAssertNil(reload.afterDocument(at: URL(string: "https://c.com")))
+    // Failed or cancelled, before or after its document started: forgotten.
+    XCTAssertNil(reload.afterLoad(failed: true))
+    XCTAssertNil(started?.afterLoad(failed: true))
+  }
+
+  func testAFailedCrashReloadIsForgottenAndALaterAboutBlankIsAPage() {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let shown = openTab("https://a.com"), failing = openTab("https://error.test/-105"), tab = openTab("https://b.com")
+    // The reload fails (no network): the next crash is a new one, reloaded when shown.
+    XCTAssertTrue(crashWhileHiddenThenShow(failing, besides: shown))
+    XCTAssertTrue(crashWhileHiddenThenShow(failing, besides: shown))
+    // about:blank after the reload's own page is a navigation like any other.
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    mock(tab).load(URL(string: "about:blank")!)
+    XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown))
+    XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown), "nothing in between: left crashed")
+  }
+
+  func testACrashReloadTheEngineCancelsIsForgotten() {
+    let shown = openTab("https://a.com"), tab = openTab("https://slow.test/page")
+    runtime.setVisibleTabs([shown])
+    mock(tab).simulateCrash()
+    runtime.setVisibleTabs([tab])   // reloaded as it's shown: the slow page is still loading
+    XCTAssertTrue(runtime.isFollowingCrashReload(of: tab))
+    mock(tab).simulateNavigationCancelled()   // stopped, or replaced by another navigation, before it loaded
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: tab))
+    XCTAssertNil(tab.liveState.loadState.error, "no error shown for it")
+  }
+
+  func testEveryPageCrashIsCountedOnScreenOrHidden() {
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    runtime.setVisibleTabs([shown])
+    mock(shown).simulateCrash()
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(crashes, 2)
+    runtime.unload(shown)
+    XCTAssertEqual(crashes, 2, "Dew freeing a page isn't a crash")
+  }
+
+  func testAHiddenCrashedPageThatRecoveredOrWasFreedIsntReloadedAgainWhenShown() {
+    let shown = openTab("https://a.com"), reloadedByHand = openTab("https://b.com"), freed = openTab("https://c.com")
+    runtime.setVisibleTabs([shown])
+    mock(reloadedByHand).simulateCrash()
+    mock(freed).simulateCrash()
+    runtime.reload(reloadedByHand)
+    let recovered = runtime.browser(for: reloadedByHand)!.id
+    runtime.unload(freed)
+    // As `BrowserWindows.syncVisibility`: the shown pages' browsers first, then which are visible.
+    let fresh = runtime.ensureBrowser(for: freed)?.id
+    runtime.setVisibleTabs([reloadedByHand, freed])
+    XCTAssertEqual(runtime.browser(for: reloadedByHand)?.id, recovered, "reloaded in place already")
+    XCTAssertNotNil(fresh)
+    XCTAssertEqual(runtime.browser(for: freed)?.id, fresh, "a freed page loads once, when shown")
+  }
+
   func testVisibilityAndActivation() {
     let a = openTab("https://a.com"), b = openTab("https://b.com")
     runtime.setVisibleTabs([a])

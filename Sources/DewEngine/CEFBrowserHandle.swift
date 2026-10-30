@@ -173,6 +173,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browserDidStartMainDocument(_ browser: DewBrowser) {
     delegate?.browserDidStartMainDocument(self)
   }
+  func browserDidCancelMainFrameNavigation(_ browser: DewBrowser) {
+    delegate?.browserDidCancelMainFrameNavigation(self)
+  }
 
   func browser(_ browser: DewBrowser, didChangeState fields: DewStateFields) {
     delegate?.browserDidUpdateState(self, changed: BrowserState.Fields(rawValue: Int(fields.rawValue)))

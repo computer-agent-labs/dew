@@ -692,6 +692,8 @@ struct ProcessQuery {
   NSURL* _failedURL;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
+  // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
+  __weak DewJSDialogRequest* _pendingJSDialog;
   // Camera / microphone requests not answered yet (the person, or macOS after them): refused when the page closes.
   // CEF's callback holds the browser, which holds its request context — a private page's profile.
   NSHashTable<DewPromptRequest*>* _pendingMediaPrompts;
@@ -1819,6 +1821,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [r dismissFromEngine];
   }
   [_pendingPermissions removeAllObjects];
+  [self cancelPendingJSDialog];
   for (DewPromptRequest* r in _pendingMediaPrompts.allObjects) {
     [r cancel];
   }
@@ -2481,6 +2484,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _errorDescription = desc;
   _failedURL = url;
   [self notify:DewStateFieldLoading];
+}
+
+- (void)onMainFrameNavigationCancelled {
+  [self.delegate browserDidCancelMainFrameNavigation:self];
 }
 
 - (void)onRenderProcessTerminated:(int)status {
@@ -3408,7 +3415,17 @@ static NSColor* ParseCSSColor(NSString* s) {
   if (!d) {
     return NO;
   }
-  return [d browser:self requestsJSDialog:request];
+  BOOL handled = [d browser:self requestsJSDialog:request];
+  if (handled) {
+    _pendingJSDialog = request;
+  }
+  return handled;
+}
+
+- (void)cancelPendingJSDialog {
+  DewJSDialogRequest* request = _pendingJSDialog;
+  _pendingJSDialog = nil;
+  [request dismissFromEngine];
 }
 
 - (void)onPermissionRequest:(DewPermissionRequest*)request {

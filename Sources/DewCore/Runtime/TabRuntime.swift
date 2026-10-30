@@ -295,6 +295,7 @@ public final class TabRuntime {
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
+    crashedWhileHidden.remove(tab.id)
     openedAt[tab.id] = nil
     toolbarHolds[tab.id] = nil
     toolbarOrigins[tab.id] = nil
@@ -335,6 +336,13 @@ public final class TabRuntime {
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
     visibleTabIDs = ids
+    // A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`).
+    for tab in tabs where crashedWhileHidden.contains(tab.id) {
+      reloadCrashed(tab)
+      guard let handle = browsers[tab.id] else { continue }
+      handle.setVisible(true)
+      visibleTabIDs.insert(tab.id)
+    }
   }
 
   /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
@@ -366,6 +374,7 @@ public final class TabRuntime {
   // MARK: Navigation
 
   public func navigate(_ tab: BrowserTab, to url: URL) {
+    crashReloads[tab.id] = nil
     tab.url = url
     tab.liveState.lastErrorCleared()
     if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { unload(tab); return }
@@ -383,6 +392,7 @@ public final class TabRuntime {
   }
   public func goForward(_ tab: BrowserTab) { browsers[tab.id]?.goForward() }
   public func reload(_ tab: BrowserTab, ignoringCache: Bool = false) {
+    crashReloads[tab.id] = nil
     guard let b = browsers[tab.id] else { ensureBrowser(for: tab); return }
     // A page whose browser is in another cookie jar than its workspace's (moved from a workspace
     // with other cookies) is recreated in the workspace's profile instead of reloaded.
@@ -940,6 +950,7 @@ public final class TabRuntime {
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
     if changed.contains(.loading) {
       let wasLoading = live.loadState.isLoading
+      if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if let error = state.lastError, error.code != -3 {
         live.loadState = .loaded(error)
       } else if state.isLoading {
@@ -982,7 +993,11 @@ public final class TabRuntime {
       updateToolbar(of: tab, state: state)
     }
     if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
-    if changed.contains(.crash) { live.isCrashed = state.isCrashed }
+    if changed.contains(.crash) {
+      live.isCrashed = state.isCrashed
+      // Recovered some other way (reloaded, gone to another address): nothing to reload when shown.
+      if !state.isCrashed { crashedWhileHidden.remove(tab.id) }
+    }
     if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
     if changed.contains(.focus) {
       live.isEditableFocused = state.isEditableFocused
@@ -1311,14 +1326,80 @@ public final class TabRuntime {
     pendingTabs[id] = nil
   }
 
-  fileprivate func renderProcessTerminated(_ browser: any BrowserHandle) {
+  /// A hidden page that crashes again this soon after a crash reload isn't reloaded when shown (no crash loops;
+  /// 2026-10-29). Measured on a monotonic clock that counts the Mac's sleep: a crash after a long sleep isn't a loop.
+  public var crashRetryWindow: Duration = .seconds(30)
+  /// The clock the window is measured on (tests move it).
+  var crashClock: () -> ContinuousClock.Instant = { ContinuousClock.now }
+  /// A page's renderer crashed (counted for the crash summary, `CrashReports`).
+  public var onPageCrash: (@MainActor () -> Void)?
+
+  /// A crash reload and how far its navigation got. Forgotten once another page loads in the tab,
+  /// if it fails or is cancelled, or after a reload by hand: a crash then is a new one.
+  struct CrashReload: Equatable {
+    var at: ContinuousClock.Instant
+    /// The site the reload loads: a document of another site isn't the reload's.
+    var host: String?
+    /// The reload's document started.
+    var started = false
+    /// It loaded: a later error belongs to another load.
+    var loaded = false
+    /// The new browser's first document can be its own empty placeholder (about:blank, `DewBrowser`), not a page.
+    var placeholderPossible = true
+
+    /// After a main document started at `url`; nil once it's another page.
+    func afterDocument(at url: URL?) -> CrashReload? {
+      var next = self
+      next.placeholderPossible = false
+      if placeholderPossible, url?.absoluteString == "about:blank" { return next }
+      guard !started, url?.host() == host else { return nil }
+      next.started = true
+      return next
+    }
+
+    /// After a load ended (`failed`: with an error, a cancel included); nil if the reload failed.
+    func afterLoad(failed: Bool) -> CrashReload? {
+      if loaded { return self }
+      if failed { return nil }
+      var next = self
+      next.loaded = started
+      return next
+    }
+  }
+  fileprivate var crashReloads: [UUID: CrashReload] = [:]
+  /// A crash reload of `tab` is being followed (diagnostics, tests).
+  public func isFollowingCrashReload(of tab: BrowserTab) -> Bool { crashReloads[tab.id] != nil }
+  /// Pages whose renderer crashed while hidden: reloaded when shown (`setVisibleTabs`).
+  private var crashedWhileHidden: Set<UUID> = []
+
+  /// The page's renderer crashed (or was killed by something other than Dew: Dew frees a page by closing its
+  /// browser, which never comes here). On screen, it's recreated now, every time, as before (until the crash
+  /// screen). Hidden, it's reloaded when next shown, unless it crashed again within `crashRetryWindow` of a crash reload:
+  /// then it's left crashed.
+  fileprivate func renderProcessTerminated(_ browser: any BrowserHandle, reason: String) {
     guard let tab = tab(for: browser) else { return }
     tab.liveState.isCrashed = true
-    // Visible tab: recreate and reload.
+    onPageCrash?()
     if visibleTabIDs.contains(tab.id) {
-      unload(tab)
-      ensureBrowser(for: tab)
+      reloadCrashed(tab)
+    } else if let last = crashReloads[tab.id], crashClock() - last.at < crashRetryWindow {
+      log.info("hidden page renderer \(reason, privacy: .public) again soon after its crash reload: left crashed")
+    } else {
+      crashedWhileHidden.insert(tab.id)
     }
+  }
+
+  /// Recreates a crashed page's browser at its URL.
+  private func reloadCrashed(_ tab: BrowserTab) {
+    unload(tab)
+    let now = crashClock()
+    crashReloads = crashReloads.filter { now - $0.value.at < crashRetryWindow }
+    crashReloads[tab.id] = CrashReload(at: now, host: tab.url?.host())
+    ensureBrowser(for: tab)
+  }
+
+  fileprivate func mainDocumentStarted(in tab: BrowserTab, url: URL?) {
+    if let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterDocument(at: url) }
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
@@ -1575,7 +1656,12 @@ public final class TabRuntime {
       runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       runtime.holdToolbar(of: tab)
+      runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
       runtime.onDocumentLoadStarted?(tab.id)
+    }
+    func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {
+      guard let runtime, let tab = runtime.tab(for: browser), let reload = runtime.crashReloads[tab.id] else { return }
+      runtime.crashReloads[tab.id] = reload.afterLoad(failed: true)
     }
     func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) { runtime?.faviconChanged(browser, image) }
     func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
@@ -1621,7 +1707,7 @@ public final class TabRuntime {
       if let tab, tab.liveState.hoveredLinkURL != url { tab.liveState.hoveredLinkURL = url }
       runtime?.host?.linkHovered(url, in: tab)
     }
-    func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { runtime?.renderProcessTerminated(browser) }
+    func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { runtime?.renderProcessTerminated(browser, reason: reason) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
       runtime?.host?.present(jsDialog: request, for: runtime?.askingTab(for: browser)) ?? false
     }

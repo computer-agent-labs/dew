@@ -278,6 +278,9 @@ public enum JSDialogKind: Sendable { case alert, confirm, prompt, beforeUnload }
   var origin: URL? { get }
   var message: String { get }
   var defaultPrompt: String { get }
+  /// Set by whoever shows the dialog: called when the engine ended it before it was answered (the page went to another
+  /// site or closed; CEF's `OnResetDialogState`). It was answered "cancel"; the dialog is taken down.
+  var onEngineCancel: (@MainActor () -> Void)? { get set }
   func respond(accept: Bool, text: String?)
 }
 
@@ -449,6 +452,8 @@ public enum ActivationReason: Sendable, Equatable {
   /// A new main document committed, including a same-URL reload. Subframe loads and same-document URL changes
   /// must not invalidate document-bound state such as password field tokens.
   func browserDidStartMainDocument(_ browser: any BrowserHandle)
+  /// A main-frame navigation was cancelled before it committed (stopped, replaced, a download). Not an error.
+  func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle)
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?)
 
   /// Called before any new browser is created by the page. Return `.allow` to let the engine create a

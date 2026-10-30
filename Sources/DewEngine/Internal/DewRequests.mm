@@ -207,6 +207,25 @@ bool DownloadDangerSupported() {
   _callback = nullptr;
 }
 
+// The engine ended the dialog (CEF's OnResetDialogState, the page closed). It's answered "cancel" on the next turn, not
+// inside CEF's call (which can come while the page is being destroyed), and whoever shows it takes it down.
+- (void)dismissFromEngine {
+  if (_hasResponded || !_callback) {
+    return;
+  }
+  _hasResponded = YES;
+  CefRefPtr<CefJSDialogCallback> callback = _callback;
+  _callback = nullptr;
+  void (^cancelled)(void) = _onEngineCancel;
+  _onEngineCancel = nil;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    callback->Continue(false, CefString());
+    if (cancelled) {
+      cancelled();
+    }
+  });
+}
+
 - (void)dealloc {
   if (!_hasResponded && _callback) {
     // Dropped without an answer: behave like "Cancel" (beforeunload: stay on page).

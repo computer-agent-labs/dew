@@ -47,6 +47,8 @@ DewTopEdge* DewMeasureTopEdge(const uint8_t* rgba, size_t width, size_t height, 
 namespace dew {
 
 void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// Tests: dew-engine.log rotates past `bytes` (0: back to the default 10 MB).
+void SetLogLimitForTesting(off_t bytes);
 std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
@@ -284,6 +286,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onLoadStartMainFrame:(nullable NSURL*)documentURL;
 - (void)onLoadEndMainFrame:(int)httpStatus;
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
+- (void)onMainFrameNavigationCancelled;
 - (void)onRenderProcessTerminated:(int)status;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
 - (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
@@ -304,6 +307,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onTakeFocus:(BOOL)next;
 - (BOOL)onChromeCommand:(int)commandId;
 - (BOOL)onJSDialog:(DewJSDialogRequest*)request;
+- (void)cancelPendingJSDialog;
 - (void)onPermissionRequest:(DewPermissionRequest*)request;
 - (void)onDismissPermissionPrompt:(uint64_t)promptId;
 - (void)onDevToolsResult:(int)messageId success:(BOOL)success json:(const std::string&)json;
@@ -402,6 +406,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
                defaultPrompt:(NSString*)defaultPrompt
                     callback:(CefRefPtr<CefJSDialogCallback>)callback;
 - (void)cancelFromEngine;
+- (void)dismissFromEngine;
 @end
 
 typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, DewDownloadRefreshChanged, DewDownloadRefreshGone };

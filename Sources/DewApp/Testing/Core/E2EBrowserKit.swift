@@ -79,6 +79,9 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   var permissionDecision: (Set<PermissionKind>) -> PermissionDecision = { _ in .deny }
   var mediaDecision: (Set<MediaCaptureKind>) -> Set<MediaCaptureKind> = { _ in [] }
   var dialogResponse: (Dialog) -> (accept: Bool, text: String?)? = { d in (true, d.kind == .prompt ? "typed by Dew E2E" : nil) }
+  /// On: dialogs are taken and left unanswered (`heldDialogs`), as a modal still on screen.
+  var holdsDialogs = false
+  private(set) var heldDialogs: [any JSDialogRequest] = []
   var httpAuthCredentials: (username: String, password: String)?
   var certificateProceed = false
   var handleKeys: (KeyRecord) -> Bool = { _ in false }
@@ -141,6 +144,10 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
     let d = Dialog(kind: request.kind, message: request.message, defaultPrompt: request.defaultPrompt, origin: request.origin)
     dialogs.append(d)
+    if holdsDialogs {
+      heldDialogs.append(request)
+      return true
+    }
     guard let answer = dialogResponse(d) else { return false }
     // Answer on the next turn, like a real modal would.
     Task { @MainActor in request.respond(accept: answer.accept, text: answer.text) }

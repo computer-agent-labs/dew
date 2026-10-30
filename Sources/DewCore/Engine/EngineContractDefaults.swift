@@ -5,6 +5,7 @@ import AppKit
 public extension BrowserHandleDelegate {
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {}
   func browserDidStartMainDocument(_ browser: any BrowserHandle) {}
+  func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) {}
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision { .allow }
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {}
