@@ -46,6 +46,8 @@
 //   /tab?n=N&color=RRGGBB        tiny page titled "Tab N" (tab stress)
 //   /bfcache?color=RRGGBB        page painted that colour, served without no-store so the back-forward cache can keep it;
 //                                window.__shows counts its pageshow events, window.__persisted says the last came from it
+//   /cacheable/<path>            the static file <path> without no-store (the back-forward cache can keep the page; its
+//                                relative links stay under /cacheable/)
 //   /stress/dom?n=N              server-rendered heavy DOM page (n rows)
 //   /stress/iframes?n=N&cross=1  page with N iframes (alternating cross-origin when cross=1)
 //   /mock-api/…, /mock-files/…  mock Dew backend (scripts/mock-dew/index.mjs documents its routes)
@@ -197,7 +199,7 @@ function deterministicBytes(size, seed = 7) {
 }
 
 // ---------- static files ----------
-function serveStatic(req, res, pathname) {
+function serveStatic(req, res, pathname, cacheControl = 'no-store') {
   let rel = decodeURIComponent(pathname);
   if (rel.includes('\0')) return send(res, 400, 'bad path');
   let file = fixtureLocation(rel);
@@ -210,7 +212,7 @@ function serveStatic(req, res, pathname) {
     try { st = fs.statSync(file); } catch { return notFound(res, pathname); }
   }
   const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-  const headers = {'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes'};
+  const headers = {'Content-Type': type, 'Cache-Control': cacheControl, 'Accept-Ranges': 'bytes'};
   const range = req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
   if (range) {
     let start = range[1] === '' ? st.size - Number(range[2]) : Number(range[1]);
@@ -506,7 +508,9 @@ function handler(isAlt) {
     res.on('finish', () => log(`${new Date(t0).toISOString()} ${isAlt ? 'alt ' : ''}${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0}ms`));
     try {
       const handled = await route(req, res, url, isAlt);
-      if (handled === false) serveStatic(req, res, url.pathname);
+      if (handled === false && url.pathname.startsWith('/cacheable/')) {
+        serveStatic(req, res, url.pathname.slice('/cacheable'.length), 'private, max-age=0');
+      } else if (handled === false) serveStatic(req, res, url.pathname);
     } catch (e) {
       log(`error ${req.url}: ${e.stack || e}`);
       if (!res.headersSent) send(res, 500, 'internal error: ' + e.message);
