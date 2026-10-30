@@ -215,7 +215,8 @@ final class SignInIntro: NSObject {
 
   /// `frame` on the card.
   fileprivate func show(_ frame: IntroFrame) {
-    guard !frame.isFinished, app.requiresSignIn else { return finish() }
+    guard !frame.isFinished else { return finish(playedThrough: true) }
+    guard app.requiresSignIn else { return finish() }
     // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
     if frame.signTime >= 0 || frame.glass > 0 || capture != nil {
       model.reveal = SignInCardReveal(frame: frame)
@@ -243,7 +244,8 @@ final class SignInIntro: NSObject {
   }
 
   /// At rest: the card as it is, at its usual level, taking clicks and keys; the glass, if still there, fades off.
-  fileprivate func finish() {
+  /// `playedThrough`: the intro reached its end (not skipped, not cut short by a sign-in).
+  fileprivate func finish(playedThrough: Bool = false) {
     guard !isFinished else { return }
     isFinished = true
     link?.invalidate()
@@ -259,7 +261,7 @@ final class SignInIntro: NSObject {
     for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     observers = []
     // Played to the end, the sign-in card now at rest: only then is it the profile's one intro.
-    if !clock.skipped { store.markPlayed() }
+    if playedThrough { store.markPlayed() }
     DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
     glass?.skip()
