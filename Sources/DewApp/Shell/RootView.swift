@@ -15,11 +15,20 @@ struct RootView: View {
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        if app.requiresSignIn {
-          // The window is the sign-in card while signed out (`MainWindowController.updateSignInCard`).
-          SignInModalView(welcomeWindow: true, windowCornerRadius: app.layout.windowCornerRadius)
-            .environment(\.commandEnvironment, app.commandSystem?.env)
-            .frame(width: proxy.size.width, height: proxy.size.height)
+        if app.showsWelcomeCard {
+          // The window is the card while signed out, then for the setup after sign-in
+          // (`MainWindowController.updateSignInCard`).
+          if app.showsStandInDesktop { SetupStandInDesktop() }
+          Group {
+            if app.requiresSignIn {
+              SignInModalView(welcomeWindow: true, windowCornerRadius: app.layout.windowCornerRadius)
+            } else if let onboarding = app.onboarding {
+              onboarding.view(cornerRadius: app.layout.windowCornerRadius)
+            }
+          }
+          .environment(\.commandEnvironment, app.commandSystem?.env)
+          .frame(width: proxy.size.width, height: proxy.size.height)
+          // No removal transition: a card fading out after sign-in kept its fields (and their e2e frames) around.
         } else {
           shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
         }
@@ -27,11 +36,6 @@ struct RootView: View {
         // The active window's (more windows: the command system's popups, command bar and keyboard modes are its).
         if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
-        }
-        if !app.requiresSignIn, let onboarding = app.onboarding {
-          onboarding.view()
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .transition(.opacity)
         }
         // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
         // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
@@ -76,7 +80,7 @@ struct RootView: View {
         app.refreshDisplayedTabs(immediately: true)
       }
     }
-    .preferredColorScheme(app.requiresSignIn ? signInColorScheme : palette.resolvedColorScheme)
+    .preferredColorScheme(app.showsWelcomeCard ? signInColorScheme : palette.resolvedColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
@@ -84,8 +88,8 @@ struct RootView: View {
     .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
   }
 
-  /// The sign-in card's appearance: the theme's when it's Light or Dark, else the Mac's (signed out, there's no page for
-  /// Magic to take one from).
+  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
+  /// Magic to take one from). Setup's Look changes it as it's picked.
   private var signInColorScheme: ColorScheme {
     switch palette.setting {
     case .light: return .light

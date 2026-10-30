@@ -63,18 +63,20 @@ final class AppState {
     get { services.readyUpdateVersion }
     set { services.readyUpdateVersion = newValue }
   }
-  /// First-launch onboarding shown over the browser UI (nil once finished / skipped).
+  /// The setup after sign-in, in the window's card (`SetupView`; nil once finished / skipped).
   var onboarding: OnboardingSystem? {
     get { services.onboarding }
     set { services.onboarding = newValue }
   }
-  /// The account gate: signed out → SignInView, signed in → onboarding/browser.
+  /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate: Bool {
     get { services.enforcesAccountGate }
     set { services.enforcesAccountGate = newValue }
   }
   var requiresSignIn: Bool { services.requiresSignIn }
+  /// The window is the card: signed out (the sign-in), or setting up after sign-in (`onboarding`).
+  var showsWelcomeCard: Bool { requiresSignIn || onboarding != nil }
   /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
   var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
     get { services.openCommandBar }

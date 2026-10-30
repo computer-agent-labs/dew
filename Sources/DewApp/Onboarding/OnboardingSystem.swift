@@ -3,62 +3,109 @@ import Observation
 import DewCore
 import SwiftUI
 
-/// Post-login setup. The full-window SignInView precedes this flow.
+/// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
+/// when the import brought none), the look, the basics, the default browser and the welcome card. `SetupView` draws it;
+/// this holds where it is and drives what each page sets: the import (an inline `ImportFlow` run by `ImportSystem`),
+/// the applets, the colour scheme, the search engine, the password manager and ad blocker, Dew Agent, the
+/// shortcut mode, the default browser and the Dock.
 @MainActor
 @Observable
 final class OnboardingSystem {
   @ObservationIgnored let commands: CommandSystem
-  @ObservationIgnored weak var importer: ImportSystem?
   @ObservationIgnored let store: OnboardingStateStore
-  let model: OnboardingModel
-  /// The "Bring it all over" page's flow (inline: no spinner / alerts), pre-selecting the system default browser.
+  let model = OnboardingModel()
+  /// Nil: no import page content (tests, a build without the importer): Start fresh only.
+  @ObservationIgnored let importer: ImportSystem?
+  /// The import pages' flow (inline: no modal, no alerts; problems shown on the page).
   let importFlow: ImportFlow?
+  /// The window setup runs in: its library (the preview, the applets).
+  @ObservationIgnored weak var app: AppState?
 
-  /// Background photo (old: daily wallpapers from the Dew backend; now the Mac's own desktop pictures).
-  private(set) var wallpaper: CGImage?
-  private(set) var wallpaperColors: WallpaperColors?
-  @ObservationIgnored var wallpaperCandidates: [URL]
-  @ObservationIgnored private var wallpaperIndex = 0
+  // MARK: Import
 
-  /// Refreshed on the default-browser page.
+  /// "More browsers" opened: every browser in a scrolling list.
+  var showsAllSources = false
+  /// "Start fresh": no import, Pick your apps next.
+  private(set) var startedFresh = false
+  @ObservationIgnored private var importPrepared = false
+  /// Follows the flow while it imports, waits for a permission or shows a problem (`followImport`).
+  @ObservationIgnored private var importFollower: Task<Void, Never>?
+
+  // MARK: Apps
+
+  /// Pick your apps' tiles: popular apps of the applet catalog, with their bundled icons.
+  struct AppChoice: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let icon: String
+  }
+
+  static let appChoices: [AppChoice] = [
+    AppChoice(id: "gmail", name: "Gmail", icon: "gmail"), AppChoice(id: "google calendar", name: "Calendar", icon: "calendar"),
+    AppChoice(id: "slack", name: "Slack", icon: "slack"), AppChoice(id: "notion", name: "Notion", icon: "notion"),
+    AppChoice(id: "figma", name: "Figma", icon: "figma"), AppChoice(id: "spotify", name: "Spotify", icon: "spotify"),
+    AppChoice(id: "whatsapp", name: "WhatsApp", icon: "whatsapp"), AppChoice(id: "chatgpt", name: "ChatGPT", icon: "chatgpt"),
+    AppChoice(id: "linear", name: "Linear", icon: "linear"), AppChoice(id: "github", name: "GitHub", icon: "github"),
+    AppChoice(id: "youtube", name: "YouTube", icon: "youtube"), AppChoice(id: "discord", name: "Discord", icon: "discord"),
+  ]
+
+  /// Picked tiles, in the order picked.
+  private(set) var pickedApps: [String] = []
+  /// The applets setup added, by tile: going back and unpicking one takes it off again.
+  @ObservationIgnored private var addedApplets: [String: UUID] = [:]
+
+  // MARK: Default browser
+
   private(set) var defaultBrowserName: String?
+  private(set) var defaultBrowserURL: URL?
   private(set) var dewIsDefault = false
+  /// macOS's prompt is up (the wait after asking).
+  private(set) var askingForDefault = false
+  /// Asked, and Dew isn't the default: the page says so.
+  private(set) var defaultDeclined = false
+
+  // MARK: Welcome
+
+  var keepInDock = true
+  /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
+  private(set) var isInDock = false
+
+  // MARK: Preview
+
+  /// The new page's wallpaper colour (Magic's tint in the preview).
+  private(set) var wallpaperAccent: Color?
 
   // MARK: Shell hooks
 
-  /// The panel hid (last page): grow the window to the screen's visible frame.
-  @ObservationIgnored var onWillFinish: () -> Void = {}
-  /// Onboarding completed (persisted): remove the onboarding view.
+  /// Setup completed (persisted): the card gives way to the browser.
   @ObservationIgnored var onFinished: () -> Void = {}
   /// Snapshot/test builds: never touch the system default browser.
   @ObservationIgnored var allowsDefaultBrowserChange = true
-  /// Snapshots: show the panel at once (no fade-in from black).
-  @ObservationIgnored var skipsIntro = false
-  /// The glass intro (`GlassIntro`) played before the window showed: the panel is there at once, with no fade-in from
-  /// black; the photo still loads. Set before the window's content is built.
-  @ObservationIgnored var followsGlassIntro = false
-  @ObservationIgnored private var startsWalkthroughOnCompletion = true
+  /// Snapshot/test builds: never touch the Dock.
+  @ObservationIgnored var allowsDockChange = true
+  /// Tests: the Dock as it would be.
+  @ObservationIgnored var dock: any SetupDock = SystemDock()
+  /// Snapshots: the app taken as the system's default browser (the test Mac's may be Dew itself).
+  @ObservationIgnored var defaultBrowserForSnapshots: URL?
+  /// Snapshots: the account the welcome card names (none is signed in there).
+  @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?)?
+  /// Completing starts the walkthrough (off for a returning account, and in tests).
+  @ObservationIgnored var startsWalkthroughOnCompletion = true
 
   var env: CommandEnvironment { commands.env }
 
-  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL,
-       wallpaperCandidates: [URL] = OnboardingSystem.systemWallpapers()) {
+  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL) {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
-    self.wallpaperCandidates = wallpaperCandidates
-    var pages = OnboardingPage.allCases
-    if importer == nil { pages.removeAll { $0 == .migrate } }
-    self.model = OnboardingModel(pages: pages)
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
       flow.inline = true
-      self.importFlow = flow
+      importFlow = flow
       importer.inlineFlow = flow
     } else {
-      self.importFlow = nil
+      importFlow = nil
     }
-    importFlow?.onFinished = { [weak self] in self?.model.skip() }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
     refreshDefaultBrowser()
@@ -66,52 +113,45 @@ final class OnboardingSystem {
 
   var needsOnboarding: Bool { store.shouldPresent() }
 
-  @ObservationIgnored private var importPrepared = false
-
-  /// Readies the import page: the browsers on this Mac, and the one a "Quit & Reopen" left waiting, else the system
-  /// default, picked with logins, passwords and history (+ the spaces for Arc and Zen, whose sidebar is the point).
-  /// Only once onboarding shows (this object exists at every launch), and it reads nothing macOS protects.
-  func prepareImportIfNeeded() {
-    guard !importPrepared, let importer, let flow = importFlow else { return }
-    importPrepared = true
-    importer.loadAppIcons()
-    importer.refreshBrowsers(flow)
-    let pending = importer.takePendingImport().flatMap { $0.inline ? $0 : nil }
-    if let browser = pending?.browser
-      ?? Self.systemDefaultBrowser().flatMap({ Bundle(url: $0)?.bundleIdentifier }).flatMap(ImportBrowser.forBundleIdentifier),
-       importer.hasData(browser) {
-      flow.initialTypes = pending?.types ?? (browser.importsSpaces ? [.session, .cookies, .passwords, .history] : [.cookies, .passwords, .history])
-      importer.select(browser, in: flow)
-    } else {
-      flow.initialTypes = [.cookies, .passwords, .history]
+  /// Runs in `app`'s window: its library, and when it's done the card gives way to the browser there.
+  func attach(to app: AppState) {
+    self.app = app
+    onFinished = { [weak app] in
+      guard let app else { return }
+      app.onboarding = nil
+      app.refreshDisplayedTabs(immediately: true)
     }
   }
 
-  func view() -> some View { OnboardingView(system: self) }
+  func view(cornerRadius: CGFloat) -> some View { SetupView(system: self, cornerRadius: cornerRadius) }
 
   // MARK: Pages
 
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
+    case .apps: applyPickedApps()
     case .defaultBrowser: return await makeDewDefault()
-    default: return true
+    case .welcome: keepInDockIfAsked()
+    default: break
     }
+    return true
   }
 
-  /// Reaching the last page hides the panel; the old flow completed ~2 s later.
-  func pageDidChange() {
-    if model.page == .defaultBrowser { refreshDefaultBrowser() }
-    guard model.isLastPage else { return }
-    onWillFinish()
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 2_000_000_000)
-      self?.model.complete()
+  /// The page changed: what it needs.
+  func pageDidAppear() {
+    switch model.page {
+    case .importData:
+      prepareImportIfNeeded()
+      Task { await loadWallpaperAccent() }
+    case .look, .apps, .basics: Task { await loadWallpaperAccent() }
+    case .defaultBrowser: refreshDefaultBrowser()
+    case .welcome: isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
+    default: break
     }
   }
 
   private func finish() {
     store.markCompleted()
-    if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
     onFinished()
   }
 
@@ -119,72 +159,417 @@ final class OnboardingSystem {
   func completeForReturningAccount() {
     guard !model.completed else { return }
     startsWalkthroughOnCompletion = false
-    onWillFinish()
     model.complete()
   }
 
+  /// Pick your apps comes when the import brings no applets: the browser picked doesn't (anything but Arc or Zen), the
+  /// import didn't, or there's no import.
+  private func updatePath() {
+    if startedFresh { model.showsApps = true; return }
+    if let summary = importSummary { model.showsApps = summary.applets == 0 && libraryAppletCount == 0; return }
+    model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
+  }
+
+  private var libraryAppletCount: Int { app.map { $0.library.applets(for: $0.library.currentWorkspace).count } ?? 0 }
+
+  // MARK: Import
+
+  /// Readies the import page once: the browsers on this Mac, and the one a "Quit & Reopen" left waiting (it goes on), else
+  /// the system default, else the first with something to bring. Reads nothing macOS protects.
+  func prepareImportIfNeeded() {
+    guard !importPrepared, let importer, let flow = importFlow else { return }
+    importPrepared = true
+    importer.loadAppIcons()
+    importer.refreshBrowsers(flow)
+    let pending = importer.takePendingImport().flatMap { $0.inline ? $0 : nil }
+    let sources = SetupImport.sources(flow)
+    if let browser = pending?.browser ?? sources.first(where: \.hasData)?.browser {
+      select(browser, types: pending?.types)
+    }
+    if pending != nil {
+      model.importStage = .what
+      bringItOver()
+    }
+  }
+
+  /// The browsers offered (`SetupImport.sources`).
+  var sources: [ImportBrowserOption] { importFlow.map(SetupImport.sources) ?? [] }
+  var selectedBrowser: ImportBrowser? { importFlow?.browser }
+  var selectedSourceName: String { importFlow?.browser?.displayName ?? "your browser" }
+
+  func chooseSource(_ browser: ImportBrowser) {
+    guard let flow = importFlow, flow.stage != .importing, flow.browser != browser else { return }
+    select(browser)
+  }
+
+  private func select(_ browser: ImportBrowser, types: [ImportDataType]? = nil) {
+    guard let importer, let flow = importFlow else { return }
+    flow.initialTypes = types ?? SetupImport.initialTypes(browser)
+    importer.select(browser, in: flow)
+    updatePath()
+  }
+
+  /// Continue on the browsers: what the one picked brings (it was picked, and counted where nothing protects it, already).
+  func showWhatComesOver() async {
+    guard importFlow?.browser != nil else {
+      startFresh()
+      return
+    }
+    model.importStage = .what
+  }
+
+  /// The rows of what comes over (`SetupImport.rows`).
+  var importRows: [SetupImportRow] { importFlow.map(SetupImport.rows) ?? [] }
+
+  /// The row is ticked: all its kinds are.
+  func isOn(_ row: SetupImportRow) -> Bool {
+    guard let flow = importFlow else { return false }
+    return row.types.isSubset(of: flow.selectedTypes)
+  }
+
+  func toggle(_ row: SetupImportRow) {
+    guard let flow = importFlow, flow.stage != .importing else { return }
+    if isOn(row) { flow.selectedTypes.subtract(row.types) } else { flow.selectedTypes.formUnion(row.types) }
+  }
+
+  /// Something came over (the result, and the user's library in the preview from then on).
+  var importSummary: BrowserImportSummary? {
+    guard let summary = importFlow?.summary, !summary.succeeded.isEmpty else { return nil }
+    return summary
+  }
+
+  /// "Bring it over": the one call that gets what macOS needs first and imports with progress. The page then follows
+  /// the flow: bringing it over, waiting for a switch in System Settings, a problem with what to do, or what landed.
+  func bringItOver() {
+    guard let importer, let flow = importFlow, flow.browser != nil, flow.stage != .importing else { return }
+    model.importStage = .importing
+    importer.startImport(flow)
+    followImport()
+  }
+
+  /// Mirrors the flow on the page until the import is over (or the page is left).
+  private func followImport() {
+    importFollower?.cancel()
+    importFollower = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        guard let self, let flow = self.importFlow, self.model.page == .importData else { return }
+        // The extensions it found: their Web Store pages open behind the setup (once each).
+        if flow.stage == .extensions { self.importer?.requestAllInstalls(flow) }
+        let stage = Self.stage(of: flow)
+        if self.model.importStage != stage { self.model.importStage = stage }
+        if stage == .done { self.updatePath() }
+        if flow.stage == .finished, flow.progress == nil { return }
+        try? await Task.sleep(for: .milliseconds(150))
+      }
+    }
+  }
+
+  /// The page's stage for the flow's state: bringing it over (or checking with macOS), what landed, else what comes over
+  /// (with its heads-up, the wait for a switch, or a problem).
+  static func stage(of flow: ImportFlow) -> OnboardingImportStage {
+    if flow.stage == .importing || flow.access == .checking { return .importing }
+    if let summary = flow.summary, !summary.succeeded.isEmpty { return .done }
+    return .what
+  }
+
+  /// Asks again for what was declined, or tries the wait's switch again.
+  func retryImport() {
+    guard let importer, let flow = importFlow else { return }
+    if flow.problem != nil {
+      importer.retryDeclined(flow)
+    } else {
+      importer.startImport(flow)
+    }
+    followImport()
+  }
+
+  /// Goes on without what's left: what came over stays (and the page shows it), or, with nothing, Start fresh.
+  func continueWithoutRest() {
+    guard let importer, let flow = importFlow else { return }
+    if flow.stage == .importing { importer.cancelImport(flow); return }
+    if importSummary != nil {
+      importer.finishWithoutDeclined(flow)
+      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
+      model.importStage = .done
+      updatePath()
+    } else {
+      importer.cancelImport(flow)
+      flow.problem = nil
+      startFresh()
+    }
+  }
+
+  /// Continue on what landed: what's left out stays out.
+  func leaveImport() {
+    if let importer, let flow = importFlow {
+      if flow.problem != nil { importer.finishWithoutDeclined(flow) }
+      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
+    }
+    importFollower?.cancel()
+    updatePath()
+    model.advance()
+  }
+
+  func openSettings(for permission: ImportPermission) { importer?.openSettings(for: permission) }
+
+  func relaunchToContinue() {
+    guard let importer, let flow = importFlow else { return }
+    importer.relaunchToContinue(flow)
+  }
+
+  /// "Start fresh": no import; the user's own (empty) library from now on, and Pick your apps next.
+  func startFresh() {
+    startedFresh = true
+    model.showsApps = true
+    model.go(to: .apps)
+  }
+
+  // MARK: Apps
+
+  /// Places left for picks: six less the applets already there (not counting setup's own picks).
+  var appletPlaces: Int {
+    let setupAdded = Set(addedApplets.values)
+    let existing = app.map { $0.library.applets(for: $0.library.currentWorkspace).filter { !setupAdded.contains($0.id) }.count } ?? 0
+    return max(0, BrowserLibrary.maxApplets - existing)
+  }
+
+  func togglePick(_ id: String) {
+    if let index = pickedApps.firstIndex(of: id) {
+      pickedApps.remove(at: index)
+    } else if pickedApps.count < appletPlaces {
+      pickedApps.append(id)
+    }
+  }
+
+  /// Continue on Pick your apps: the picks become applets (not opened), and the ones unpicked since go.
+  private func applyPickedApps() {
+    guard let app else { return }
+    for (id, tabID) in addedApplets where !pickedApps.contains(id) {
+      if let tab = app.library.allApplets.first(where: { $0.id == tabID }) { app.library.removeApplet(tab) }
+      addedApplets[id] = nil
+    }
+    for id in pickedApps where addedApplets[id] == nil {
+      guard let catalog = AppletCatalog.all.first(where: { $0.id == id }) else { continue }
+      if let tab = app.actions.addApplet(url: catalog.url, title: catalog.name, open: false) { addedApplets[id] = tab.id }
+    }
+  }
+
+  /// "Skip for now".
+  func skipApps() {
+    pickedApps = Array(addedApplets.keys)
+    model.advance()
+  }
+
+  // MARK: Look
+
+  var colorScheme: ColorSchemeSetting {
+    get { env.context.colorScheme }
+    set { env.context.colorScheme = newValue }
+  }
+
+  /// The passwords the import brought ("214" from "Arc"), for The basics.
+  var importedPasswords: (count: String, source: String)? {
+    guard let summary = importSummary, summary.passwords > 0 else { return nil }
+    return (SetupImport.format(summary.passwords), summary.browser.displayName)
+  }
+
+  private func loadWallpaperAccent() async {
+    guard wallpaperAccent == nil, let decoded = await WallpaperCache.image() else { return }
+    let colors = await WallpaperCache.colors(of: decoded)
+    wallpaperAccent = colors.accent.map { Color(red: $0.r, green: $0.g, blue: $0.b) }
+  }
+
+  /// Magic's tint: the page's colour (the new page's wallpaper), else a violet.
+  var magicTint: Color { wallpaperAccent ?? Color(red: 0.36, green: 0.13, blue: 1.0) }
+
+  // MARK: Basics
+
+  var settings: CommandSettings { env.settings.settings }
+
+  var extensionDefaults: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
+
+  /// Dew Agent renaming pages and previewing links (Preferences › Dew Agent): on when both are.
+  var aiOn: Bool {
+    guard let dewAgent = env.backend?.dewAgentSettings else { return true }
+    return dewAgent.magicRename && dewAgent.magicPreviews
+  }
+
+  func setAI(_ on: Bool) {
+    guard let dewAgent = env.backend?.dewAgentSettings else { return }
+    dewAgent.magicRename = on
+    dewAgent.magicPreviews = on
+  }
+
+  func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
+  func setShortcutMode(_ mode: ShortcutMappingMode) { env.setMappingMode(mode) }
+
   // MARK: Default browser
 
-  static func systemDefaultBrowser() -> URL? { DefaultBrowser.systemDefaultBrowser() }
-
   func refreshDefaultBrowser() {
-    let appURL = Self.systemDefaultBrowser()
+    let appURL = defaultBrowserForSnapshots ?? DefaultBrowser.systemDefaultBrowser()
     dewIsDefault = appURL.flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
+    defaultBrowserURL = appURL
     defaultBrowserName = appURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
   }
 
-  /// "Make Dew my default": asks macOS to make Dew the http(s) handler (the system shows its confirmation), then
-  /// waits up to 6 s for the change like the old flow. Stays on the page when declined.
+  /// "Make Dew my default": asks macOS (the system shows its confirmation), then waits up to 6 s for the change.
+  /// Stays on the page when declined, and says so.
   private func makeDewDefault() async -> Bool {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
     guard allowsDefaultBrowserChange else { return true }
+    askingForDefault = true
+    defer { askingForDefault = false }
     _ = await DefaultBrowser.makeDewDefault()
     refreshDefaultBrowser()
+    defaultDeclined = !dewIsDefault
     return dewIsDefault
   }
 
-  // MARK: Wallpaper
+  // MARK: Welcome
 
-  /// Full-size pictures in /System/Library/Desktop Pictures (sorted; the first pick follows the day of the year).
-  nonisolated static func systemWallpapers() -> [URL] {
-    let directory = URL(fileURLWithPath: "/System/Library/Desktop Pictures", isDirectory: true)
-    let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey],
-                                                             options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants])) ?? []
-    return urls
-      .filter { ["heic", "jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
-      .sorted { $0.lastPathComponent < $1.lastPathComponent }
+  /// The account's name for the card ("you're in, Ada"): the first name.
+  var memberName: String {
+    if let account = accountForSnapshots { return account.name }
+    let profile = env.backend?.account.profile
+    let name = profile?.name.trimmingCharacters(in: .whitespaces) ?? ""
+    if !name.isEmpty { return name }
+    return profile?.email.split(separator: "@").first.map(String.init) ?? "friend"
   }
 
-  func loadWallpaper() async {
-    guard !wallpaperCandidates.isEmpty else { return }
-    if wallpaper == nil {
-      let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 1
-      wallpaperIndex = (day - 1) % wallpaperCandidates.count
+  var firstName: String { memberName.split(separator: " ").first.map(String.init) ?? memberName }
+
+  /// When the account started (its first sign-in), if the backend says.
+  var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
+
+  private func keepInDockIfAsked() {
+    guard keepInDock, !isInDock, allowsDockChange else { return }
+    if dock.add(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier) { isInDock = true }
+  }
+
+  // MARK: The preview
+
+  /// The app on the right, as the page shows it: the example profile until an import landed or the user started fresh,
+  /// then their own library; what the page sets marked on it.
+  var previewSpec: SetupPreviewSpec {
+    let usesLibrary = startedFresh || importSummary != nil
+    let library = app.map { SetupPreviewSpec.library($0.library) } ?? .example
+    var spec = usesLibrary ? library : .example
+    switch model.page {
+    case .importData:
+      switch model.importStage {
+      case .pick:
+        break
+      case .what, .importing:
+        let targets = Set(importRows.filter(isOn).compactMap(\.target))
+        spec.highlights = spec.highlights(for: targets)
+        spec.badges = true
+      case .done:
+        // The same rings and badges, turned green.
+        let landed = importRows.filter { importSummary?.succeeded.isDisjoint(with: $0.types) == false }
+        spec.highlights = spec.highlights(for: Set(landed.compactMap(\.target)))
+        spec.badges = true
+        spec.checkBadges = true
+      }
+    case .apps:
+      // The applets there before setup, then the picks as they'll land.
+      if let app { spec = SetupPreviewSpec.library(app.library, excludingApplets: Set(addedApplets.values)) }
+      let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
+      spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
+      spec.dashedEmpty = true
+      spec.highlights = [.applets]
+      // The page quieter, so the applets' ring reads first.
+      spec.pageVeil = 0.2
+    case .look, .basics, .defaultBrowser, .welcome:
+      break
     }
-    let url = wallpaperCandidates[wallpaperIndex]
-    let screens = WallpaperCache.screenSizes
-    // Display-size decode + one-off software extraction (like the new-page wallpaper): a full-resolution decode and the
-    // shared Metal contexts kept hundreds of MB in the main process until quit.
-    let loaded = await Task.detached(priority: .userInitiated) { () -> (CGImage, WallpaperColors)? in
-      guard let image = WallpaperCache.decodeForScreens(url, screens: screens) else { return nil }
-      return (image, KeyColorExtraction.colors(of: image, renderer: .scopedSoftware))
-    }.value
-    guard let loaded else { return }
-    wallpaper = loaded.0
-    wallpaperColors = loaded.1
+    // The user's library takes its page's colour for the selection (the new page's wallpaper), as Magic does.
+    if usesLibrary, let accent = wallpaperAccent {
+      spec.accent = Self.mix(accent, with: .white, 0.78)
+      spec.accentDark = Self.mix(accent, with: .black, 0.62)
+    }
+    if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
+    if model.page == .basics {
+      spec.overlay = .lazySearch(lazySearchLook)
+    }
+    // macOS's prompt, until Dew is the default (then there's nothing to confirm).
+    if model.page == .defaultBrowser, !dewIsDefault {
+      spec.overlay = .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
+    }
+    return spec
   }
 
-  /// "Shuffle background".
-  func shuffleWallpaper() {
-    guard !wallpaperCandidates.isEmpty else { return }
-    wallpaperIndex = (wallpaperIndex + 1) % wallpaperCandidates.count
-    Task { await loadWallpaper() }
+  private var lazySearchLook: SetupPreviewSpec.LazySearch {
+    let search = settings.preferredSearchEngine
+    return SetupPreviewSpec.LazySearch(search: search.displayTitle, searchIcon: Self.icon(for: search), ai: aiOn)
   }
 
-  /// Snapshots: a fixed background.
-  func setWallpaper(_ image: CGImage?) {
-    wallpaper = image
-    wallpaperColors = image.map { KeyColorExtraction.colors(of: $0, renderer: .scopedSoftware) }
+  // MARK: Icons and names
+
+  /// `color` blended `fraction` of the way to `other`.
+  static func mix(_ color: Color, with other: NSColor, _ fraction: CGFloat) -> Color {
+    let base = NSColor(color).usingColorSpace(.sRGB) ?? .gray
+    return Color(nsColor: base.blended(withFraction: fraction, of: other) ?? base)
+  }
+
+  /// A search engine's icon: bundled for the usual ones, else its site's.
+  static func icon(for engine: SearchEngine) -> SetupPreviewSpec.Icon {
+    switch engine {
+    case .google: return .asset("google")
+    case .perplexity: return .asset("perplexity")
+    case .chatGPT: return .asset("chatgpt")
+    case .duckDuckGo: return .asset("duckduckgo")
+    case .bing: return .asset("bing")
+    default: return .site(page: URL(string: engine.searchURLTemplate), favicon: nil)
+    }
+  }
+}
+
+// MARK: The Dock
+
+/// The Dock's kept apps (`com.apple.dock` `persistent-apps`).
+@MainActor
+protocol SetupDock {
+  func contains(_ appURL: URL, bundleID: String?) -> Bool
+  /// Adds the app at the end of the kept apps; false when it couldn't.
+  func add(_ appURL: URL, bundleID: String?) -> Bool
+}
+
+/// The real Dock: its preferences, then a restart of the Dock so it shows (as the Dock's own "Keep in Dock" would).
+/// Only for an app in an Applications folder: a development build elsewhere is left out.
+struct SystemDock: SetupDock {
+  private static var domain: CFString { "com.apple.dock" as CFString }
+  private static var key: CFString { "persistent-apps" as CFString }
+
+  func contains(_ appURL: URL, bundleID: String?) -> Bool {
+    let tiles = CFPreferencesCopyAppValue(Self.key, Self.domain) as? [[String: Any]] ?? []
+    return tiles.contains { tile in
+      guard let data = tile["tile-data"] as? [String: Any] else { return false }
+      if let bundleID, (data["bundle-identifier"] as? String)?.caseInsensitiveCompare(bundleID) == .orderedSame { return true }
+      let file = (data["file-data"] as? [String: Any])?["_CFURLString"] as? String
+      return file.flatMap(URL.init(string:))?.standardizedFileURL.path == appURL.standardizedFileURL.path
+    }
+  }
+
+  func add(_ appURL: URL, bundleID: String?) -> Bool {
+    let path = appURL.standardizedFileURL.path
+    let applications = ["/Applications/", NSHomeDirectory() + "/Applications/"]
+    guard applications.contains(where: { path.hasPrefix($0) }), !contains(appURL, bundleID: bundleID) else { return false }
+    var tiles = CFPreferencesCopyAppValue(Self.key, Self.domain) as? [[String: Any]] ?? []
+    var data: [String: Any] = [
+      "file-data": ["_CFURLString": appURL.absoluteString, "_CFURLStringType": 15],
+      "file-label": FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: ""),
+      "file-type": 41,
+    ]
+    if let bundleID { data["bundle-identifier"] = bundleID }
+    tiles.append(["tile-data": data, "tile-type": "file-tile"])
+    CFPreferencesSetAppValue(Self.key, tiles as CFArray, Self.domain)
+    guard CFPreferencesAppSynchronize(Self.domain) else { return false }
+    // The Dock reads its kept apps when it starts.
+    let restart = Process()
+    restart.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+    restart.arguments = ["Dock"]
+    try? restart.run()
+    return true
   }
 }

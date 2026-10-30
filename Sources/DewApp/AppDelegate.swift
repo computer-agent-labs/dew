@@ -64,11 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
-      // First launch: the glass intro plays where the onboarding window is about to open, which then shows without its
-      // own fade-in from black. Decided before the window's content is built. Signed out, the sign-in card's intro plays
-      // instead (`SignInIntro`).
+      // First launch: the glass intro plays where the setup card is about to open. Decided before the window's content
+      // is built. Signed out, the sign-in card's intro plays instead (`SignInIntro`).
       let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && GlassIntro.canPlay
-      if playsGlassIntro { app.onboarding?.followsGlassIntro = true }
       let controller = MainWindowController(app: app)
       commands.install()
       services.windows.attach(controller, to: app)
@@ -85,9 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands] event in commands?.monitor.keyDownWillDispatch(event) }
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
-      // Signed out, the sign-in card comes first: onboarding's window waits for it (`MainWindowController.place`).
-      if let onboarding = app.onboarding { presentOnboarding(onboarding, app: app, controller: controller) }
-      // The other windows open at the last quit, behind this one (signed out or onboarding: once that's done).
+      // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
       services.windows.restoreSavedWindows()
       if playsGlassIntro, let window = controller.window,
          let intro = GlassIntro(over: window, reveal: { [weak controller] in controller?.showAndRestoreFullScreen() },
@@ -207,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
+    onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
     commands.sitePreferences = SitePreferencesHost(
@@ -255,23 +252,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
   static var isAutomatedRun: Bool {
     ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
-  }
-
-  /// First launch: a 1000×750 centred window showing the onboarding over the browser UI (once signed in: the sign-in
-  /// card first); on the last page the window grows to the screen's visible frame, then the onboarding view is removed.
-  private func presentOnboarding(_ onboarding: OnboardingSystem, app: AppState, controller: MainWindowController) {
-    guard let window = controller.window else { return }
-    controller.place(controller.centeredFrame(contentSize: Metrics.onboardingWindowMinSize))
-    window.isMovableByWindowBackground = true
-    onboarding.onWillFinish = { [weak window, weak controller] in
-      guard let window, let screen = window.screen ?? NSScreen.main else { return }
-      controller?.place(screen.visibleFrame, animated: true)
-    }
-    onboarding.onFinished = { [weak app, weak window] in
-      window?.isMovableByWindowBackground = false
-      withAppAnimation(.slowSmooth) { app?.onboarding = nil }
-      app?.refreshDisplayedTabs(immediately: true)
-    }
   }
 
   /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.
