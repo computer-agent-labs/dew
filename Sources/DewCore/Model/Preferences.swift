@@ -49,6 +49,11 @@ public final class Preferences {
   /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
   public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
+  /// Settings › Advanced "Control Dew from the command line": the `dew` tool (and agents run with it) can use the pages,
+  /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on.
+  public var allowCommandLineControl: Bool {
+    didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }
+  }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
@@ -82,6 +87,7 @@ public final class Preferences {
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
+    allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
@@ -119,6 +125,7 @@ public final class Preferences {
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
     case .peekAppletLinks: return peekAppletLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
+    case .allowCommandLineControl: return allowCommandLineControl
     }
   }
 
@@ -139,6 +146,7 @@ public final class Preferences {
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
     case .peekAppletLinks: peekAppletLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
+    case .allowCommandLineControl: allowCommandLineControl = value
     }
   }
 
@@ -193,8 +201,7 @@ public final class Preferences {
     public static let showLinksOnHover = "dew.preferences.linkAddressOnHover"
     public static let downloadsFolder = "dew.preferences.downloadsFolder"
     public static let allowThirdPartyCookies = "dew.preferences.thirdPartyCookies"
-    public static let prefer60FPS = "prefer60FPS"
-    /// True is 120 FPS (earlier builds kept `prefer60FPS`, inverted).
+    /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
     public static let highRefreshRate = "dew.preferences.highRefreshRate"
     public static let enableNudges = "dew.preferences.tips"
     public static let notificationSetting = "dew.preferences.webNotifications"
@@ -202,6 +209,7 @@ public final class Preferences {
     public static let preferHardwareVideoOnYouTube = "dew.preferences.hardwareVideoOnYouTube"
     public static let peekAppletLinks = "dew.preferences.peekAppletLinks"
     public static let peekLockedPageLinks = "dew.preferences.peekLockedPageLinks"
+    public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let preferredLanguage = "dew.preferences.translationLanguage"
     public static let languagesWithTranslationDisabled = "dew.preferences.languagesNotTranslated"
     public static let appsOpenedWithoutAsking = "dew.preferences.appsOpenedWithoutAsking"

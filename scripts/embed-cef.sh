@@ -41,6 +41,13 @@ for H in "Dew Helper" "Dew Helper (GPU)" "Dew Helper (Renderer)" "Dew Helper (Pl
   rsync -a --delete "$PRODUCTS/$H.app" "$FW_DIR/"
   codesign --force --sign "$IDENTITY" --timestamp=none "$FW_DIR/$H.app" >/dev/null
 done
+# The `dew` command line tool, in Contents/Helpers (its link on the PATH finds the app from there). Never in
+# Contents/MacOS: on a case-insensitive disk `dew` there is the app's executable, `Dew`.
+if [[ -f "$PRODUCTS/dew" ]]; then
+  mkdir -p "$APP/Contents/Helpers"
+  ditto "$PRODUCTS/dew" "$APP/Contents/Helpers/dew"
+  codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/dew" >/dev/null
+fi
 if [[ "$IDENTITY" != "-" ]]; then
   for fw in "$FW_DIR"/Dew*.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
 fi

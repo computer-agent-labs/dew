@@ -1,4 +1,5 @@
 import Foundation
+import DewCore
 
 /// Command-line options understood by Dew (owned by the host; add flags via the host).
 struct LaunchOptions: Sendable {
@@ -56,6 +57,7 @@ struct LaunchOptions: Sendable {
       case "dew-api": o.dewAPIBase = value.flatMap(URL.init(string:))
       case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
       case "settings-in-profile": o.settingsInProfile = true
+      case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
       case "NSDocumentRevisionsDebugMode", "ApplePersistenceIgnoreState": break
       default: o.passthroughSwitches[name] = value
       }
@@ -71,20 +73,19 @@ struct LaunchOptions: Sendable {
 
   /// The real app's bundle id. Copies with another id (the update gate's `com.dewbrowser.macos.updatetest`) must never
   /// touch the real app's data or Keychain items, including after the updater relaunches them without arguments.
-  static let productionBundleIdentifier = "com.dewbrowser.macos"
+  static let productionBundleIdentifier = DewWire.productionBundleIdentifier
 
   static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == productionBundleIdentifier }
 
   /// A dev copy or a test run, not someone's own app: another bundle id, an E2E run or the engine harness, a mock
   /// backend (`--dew-api`), or a dev instance that keeps itself in the background (`--no-activate`).
   var isDevOrTestLaunch: Bool {
-    !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil || AppActivation.suppressed
+    !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil || AppActivation.neverActivates
   }
 
   /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id.
   static func defaultDataFolderName(bundleIdentifier: String?) -> String {
-    guard let bundleIdentifier, bundleIdentifier != productionBundleIdentifier else { return "Dew" }
-    return "Dew (\(bundleIdentifier))"
+    DewWire.defaultDataFolderName(bundleIdentifier: bundleIdentifier)
   }
 
   /// A copy with another bundle id uses Chromium's mock keychain: the real app's "Safe Storage" item would ask for

@@ -2,7 +2,8 @@
 # Dew E2E: build, start the fixture server, run the in-app runner under the GUI lock, collect results.
 #
 # Usage: scripts/run-e2e.sh [SPEC] [options]
-#   SPEC            selftest | engine | ui | perf | all | relaunch | "engine/popup*" | "engine,selftest"   (default: all)
+#   SPEC            selftest | engine | ui | perf | all | relaunch | covered-windows | "engine/popup*" | "engine,selftest"
+#                   (default: all)
 #                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 # Options:
@@ -63,9 +64,12 @@ run_app() {
   local spec="$1" out="$2" reset="$3"
   mkdir -p "$out"
   local -a args
+  # Pages keep running in a covered window or a hidden app, which no real launch does: the suite about that goes without.
+  local -a keep_showing=(--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling)
+  [[ "$spec" == covered-windows* ]] && keep_showing=()
   args=(--use-mock-keychain "--user-data-dir=$PROFILE" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$FX_URL"
         --use-fake-device-for-media-stream
-        --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling
+        "${keep_showing[@]}"
         "--load-extension=$ROOT/Tests/Fixtures/extension/probe"
         "--dew-api=$FX_URL/mock-api" "--dew-files=$FX_URL/mock-files")
   # A cloned real profile is never reset (that would wipe the data the run is meant to exercise).
@@ -258,6 +262,7 @@ phase_dir() {
 typeset -a PHASES
 case "$SPEC" in
   relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
+  all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   *) PHASES=("$SPEC:1") ;;
 esac
 

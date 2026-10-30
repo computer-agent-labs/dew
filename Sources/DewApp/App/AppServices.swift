@@ -42,6 +42,8 @@ final class AppServices {
   @ObservationIgnored var passwords: PasswordsSystem?
   /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
   @ObservationIgnored var backend: DewBackend?
+  /// The `dew` command line tool's socket (`AppDelegate.startCommandLineControl`).
+  @ObservationIgnored var commandLine: DewControlServer?
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
   @ObservationIgnored var updater: AppUpdater?
   /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).

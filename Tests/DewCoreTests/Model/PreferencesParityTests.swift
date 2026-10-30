@@ -36,6 +36,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default for now (2026-10-27)")
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default (2026-10-28)")
     XCTAssertTrue(prefs.peekLockedPageLinks)
+    XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
@@ -44,13 +45,14 @@ final class PreferencesParityTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
-      .allowThirdPartyCookies: "allowThirdPartyCookies", .showLinksOnHover: "showLinksOnHover",
-      .enableAutomaticPageSuspension: "enableAutomaticPageSuspension",
-      .enableAutoHideTopbar: "enableAutoHideTopbar", .enableAnimations: "enableAnimations", .reduceHints: "reduceHints",
-      .orderedLockedTabList: "orderedLockedTabList", .showUrlInTitleBar: "showUrlInTitleBar", .prefer60FPS: "prefer60FPS",
-      .enableNudges: "enableNudges", .onlyColorLoadedTabIcons: "onlyColorLoadedTabIcons",
-      .glassBackground: "glassBackground", .preferHardwareVideoOnYouTube: "preferHardwareVideoOnYouTube",
-      .peekAppletLinks: "peekAppletLinks", .peekLockedPageLinks: "peekLockedPageLinks",
+      .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
+      .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
+      .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
+      .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
+      .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
+      .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
+      .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks,
+      .allowCommandLineControl: K.allowCommandLineControl,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     XCTAssertTrue(keys.values.allSatisfy { $0.hasPrefix("dew.preferences.") })

@@ -500,6 +500,9 @@ public enum ActivationReason: Sendable, Equatable {
   /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the
   /// crashed page can show behind frost. Nil when there's none.
   var lastPicture: PagePicture? { get }
+  /// A raw DevTools protocol call on the page (`Input.dispatchKeyEvent`, `Page.captureScreenshot`…): the result
+  /// object's JSON. The `dew` command line tool's page input and screenshots.
+  func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String
 
   /// Frees the hidden page in place (`BrowserEngine.canDiscardPages`): its document and, when nothing else uses it,
   /// its renderer go; the browser keeps its history and each entry's page state (scroll position, typed form fields)

@@ -10,7 +10,10 @@ import DewEngine
 /// order and, where cheap, persistence read-back).
 final class UISuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
-    [ui(), persistWrite(), persistVerify()]
+    [ui(), E2ESuite("covered-windows", explicitOnly: true) { s in
+      s.summary = "Pages of a hidden app, in a launch without the flags that keep them running (scripts/run-e2e.sh)."
+      addDewCoveredWindowTests(s)
+    }, persistWrite(), persistVerify()]
   }
 
   private func ui() -> E2ESuite {
@@ -772,6 +775,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
       addPeekTests(s)
+
+      // MARK: The dew command line tool, run as a user or agent runs it (UIDewCommandLineTests.swift)
+      addDewCommandLineTests(s)
 
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)

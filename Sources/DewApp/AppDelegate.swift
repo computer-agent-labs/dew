@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     _ = DewFont.registerBundledFonts()
     do {
       let defaults = Self.profileDefaults(options)
+      // Dev instances and test runs take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
+      if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       let services = try AppServices(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
       self.services = services
       // The first window's state, active from the start: the systems below and the first side effects act on it.
@@ -101,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showAndRestoreFullScreen()
       }
       startUpdates(app: app)
-      AppActivation.activate()
+      if !AppActivation.startedInBackground { AppActivation.activate() }
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
@@ -118,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       for url in pendingURLs { open(url) }
       pendingURLs = []
       if app.onboarding == nil { importer?.resumePendingImport() }
+      startCommandLineControl(services: services)
     } catch {
       let alert = NSAlert()
       alert.messageText = "Dew couldn't open its database"
@@ -476,8 +479,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
   private var engineShutDown = false
 
+  /// The `dew` command line tool's socket (`DewControlServer`), while Settings › Advanced allows it.
+  private func startCommandLineControl(services: AppServices) {
+    let commands = DewCommands(appDelegate: self)
+    let server = DewControlServer(profile: options.resolvedUserDataDirectory,
+                                  isEnabled: { [weak services] in services?.preferences.allowCommandLineControl ?? false },
+                                  handle: { request in await commands.handle(request) })
+    services.commandLine = server
+    server.update()
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     Self.quitLog.notice("quit: will terminate")
+    services?.commandLine?.stop()
     appState?.shutdown()
   }
 
@@ -489,6 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {
+    AppActivation.startedInBackground = false
   }
 
   // MARK: Default browser / external URLs

@@ -1,0 +1,317 @@
+import AppKit
+import ImageIO
+import DewCore
+
+/// Screenshots and Dew's own UI for `dew`: what an agent needs to see the app as the user would, and to use what isn't
+/// a page (the command bar, Settings, the sidebar).
+extension DewCommands {
+  // MARK: Screenshots
+
+  func screenshot(_ args: DewArguments) async throws -> Output {
+    let output = try screenshotURL(args)
+    let image: CGImage
+    var what: String
+    var scale = 1.0
+    if args.has("page") || args[option: "tab"] != nil {
+      let summary = try tab(args[option: "tab"])
+      image = try await pageImage(summary, full: args.has("full"))
+      what = "page \(Self.shortID(summary.id))"
+    } else {
+      let window = try screenshotWindow(args)
+      image = try await windowImage(window)
+      scale = window.backingScaleFactor
+      what = "window"
+    }
+    try write(image, to: output)
+    what += " \(image.width)×\(image.height)"
+    return Output(output.path, data: ["path": output.path, "width": image.width, "height": image.height, "what": what, "scale": scale])
+  }
+
+  func screenshotURL(_ args: DewArguments) throws -> URL {
+    if let given = args[option: "output"] ?? args.positionals.first { return path(given) }
+    let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime])
+      .replacingOccurrences(of: ":", with: "")
+    return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew/screenshot-\(stamp)-\(Int.random(in: 100...999)).png")
+  }
+
+  func screenshotWindow(_ args: DewArguments) throws -> NSWindow {
+    let app = try app
+    var target = app.activeApp
+    if let n = args[option: "window"] {
+      let open = app.allWindows
+      guard let index = Int(n), index >= 1, index <= open.count else { throw Failure("no window \(n) (dew windows lists them)") }
+      target = open[index - 1]
+    }
+    guard let window = delegate?.services?.windows.controller(of: target)?.window else { throw Failure("that window isn't open") }
+    return window
+  }
+
+  func write(_ image: CGImage, to url: URL) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    guard let data = E2ECapture.pngData(image) else { throw Failure("couldn't encode the image") }
+    do { try data.write(to: url, options: .atomic) } catch { throw Failure("couldn't write \(url.path): \(error.localizedDescription)") }
+  }
+
+  /// One page, as Chromium draws it (`Page.captureScreenshot`); `full`: the whole document, not just what's in view.
+  func pageImage(_ summary: TabSummary, full: Bool) async throws -> CGImage {
+    // Frozen by its alert, it answers nothing. (A window screenshot, which shows the alert, goes on without this picture.)
+    if let question = pageDialog(of: summary) { throw Failure("the page is waiting on its dialog, so it can't draw: \(question) (dew dialog accept or dismiss answers it)") }
+    let browser = try await browser(summary)
+    var params: [String: any Sendable] = ["format": "png", "fromSurface": true]
+    if full, let metrics = try? await browser.devToolsMethod("Page.getLayoutMetrics", params: [:]),
+       let json = try? JSONSerialization.jsonObject(with: Data(metrics.utf8)) as? [String: Any],
+       let size = (json["cssContentSize"] ?? json["contentSize"]) as? [String: Any],
+       let width = size["width"] as? Double, let height = size["height"] as? Double {
+      params["captureBeyondViewport"] = true
+      params["clip"] = ["x": 0, "y": 0, "width": width, "height": min(height, 16_000), "scale": 1] as [String: any Sendable]
+    }
+    // A page behind another has no window to draw for, awake or not (tried: `fromSurface` either way gets no frame).
+    if browser.view.window != nil {
+      guard try await withTimeout(seconds: 6, { [self] in try await wake(summary, browser); return "" }) != nil else {
+        throw Failure("the page isn't answering (a script still running?), so it can't draw")
+      }
+    }
+    let result = try await withTimeout(seconds: 6) { try await browser.devToolsMethod("Page.captureScreenshot", params: params) }
+    guard let result, let json = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+          let base64 = json["data"] as? String, let data = Data(base64Encoded: base64),
+          let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else {
+      throw Failure("the page didn't draw a frame: \(try showingAdvice(summary))")
+    }
+    return image
+  }
+
+  /// `body`'s result, or nil after `seconds` (a hidden page never answers a screenshot).
+  func withTimeout(seconds: Double, _ body: @escaping @MainActor () async throws -> String) async throws -> String? {
+    let race = Race<String?>()
+    return try await withCheckedThrowingContinuation { continuation in
+      race.continuation = continuation
+      Task { @MainActor in
+        do { race.finish(.success(try await body())) } catch { race.finish(.failure(error)) }
+      }
+      Task { @MainActor in
+        try? await Task.sleep(for: .seconds(seconds))
+        race.finish(.success(nil))
+      }
+    }
+  }
+
+  @MainActor final class Race<Value> {
+    var continuation: CheckedContinuation<Value, any Error>?
+    func finish(_ result: Result<Value, any Error>) {
+      // Only ever on the main actor, where the caller is too.
+      nonisolated(unsafe) let result = result
+      continuation?.resume(with: result)
+      continuation = nil
+    }
+  }
+
+  /// The window as it looks: the window server's picture of it, which needs no Screen Recording permission for our own
+  /// windows and has the pages in it, with whatever is open over them. Where a page's area comes back blank (Chromium's
+  /// GPU process hadn't given the window server a frame: a window that just opened, or a setup where it never does),
+  /// the page's own picture goes there instead (`Page.captureScreenshot`).
+  func windowImage(_ window: NSWindow) async throws -> CGImage {
+    let app = try app
+    guard let chrome = E2ECapture.windowImage(window) else {
+      throw Failure("couldn't capture the window (it may be minimized or on a display that's asleep)")
+    }
+    let scale = CGFloat(chrome.width) / max(window.frame.width, 1)
+    var pages: [(CGImage, CGRect)] = []
+    for tab in app.windowVisibleTabs {
+      guard let browser = app.runtime.browser(for: tab), browser.view.window === window, !browser.view.isHiddenOrHasHiddenAncestor,
+            browser.view.bounds.width > 1, let summary = app.tab(tab.id) else { continue }
+      // Window coordinates (bottom-left) → image pixels (top-left).
+      let inWindow = browser.view.convert(browser.view.bounds, to: nil)
+      let rect = CGRect(x: inWindow.minX * scale, y: (window.frame.height - inWindow.maxY) * scale,
+                        width: inWindow.width * scale, height: inWindow.height * scale)
+      guard Self.distinctColors(chrome, in: rect) <= 2, let image = try? await pageImage(summary, full: false),
+            Self.distinctColors(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)) > 2 else { continue }
+      pages.append((image, rect))
+    }
+    guard !pages.isEmpty else { return chrome }
+    let width = chrome.width, height = chrome.height
+    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return chrome }
+    let flip = { (r: CGRect) in CGRect(x: r.minX, y: CGFloat(height) - r.maxY, width: r.width, height: r.height) }
+    let full = CGRect(x: 0, y: 0, width: width, height: height)
+    // A see-through hole: the page goes under the window's picture, so what's over it stays on top; an opaque blank, on top.
+    let holes = pages.allSatisfy { page in Self.isSeeThrough(chrome, at: CGPoint(x: page.1.midX, y: page.1.midY)) }
+    if holes {
+      for (image, rect) in pages { context.draw(image, in: flip(rect)) }
+      context.draw(chrome, in: full)
+    } else {
+      context.draw(chrome, in: full)
+      for (image, rect) in pages { context.draw(image, in: flip(rect)) }
+    }
+    return context.makeImage() ?? chrome
+  }
+
+  static func isSeeThrough(_ image: CGImage, at point: CGPoint) -> Bool {
+    guard let pixel = E2ECapture.pixel(image, atTopLeftPoint: point, scale: 1) else { return false }
+    return pixel.a < 16
+  }
+
+  /// How many different colors (roughly) a 9×9 grid over `rect` (image pixels, top-left) finds: 1 or 2 is a blank area.
+  static func distinctColors(_ image: CGImage, in rect: CGRect) -> Int {
+    let inset = rect.insetBy(dx: rect.width * 0.05, dy: rect.height * 0.05)
+    var colors = Set<Int>()
+    for i in 0..<9 {
+      for j in 0..<9 {
+        let point = CGPoint(x: inset.minX + inset.width * CGFloat(i) / 8, y: inset.minY + inset.height * CGFloat(j) / 8)
+        guard let p = E2ECapture.pixel(image, atTopLeftPoint: point, scale: 1) else { continue }
+        colors.insert((p.r / 16) << 16 | (p.g / 16) << 8 | (p.b / 16) << 4 | (p.a / 64))
+      }
+    }
+    return colors.count
+  }
+
+  // MARK: The app's own UI
+
+  func ui(_ args: DewArguments) async throws -> Output {
+    let verb = args.positionals.first?.lowercased()
+    let rest = args.rest(from: 1)
+    switch verb {
+    case nil: return try uiSummary()
+    case "click", "press":
+      guard let target = rest else { throw Failure("usage: dew ui click <x,y>", code: 2) }
+      return try await uiClick(target)
+    case "scroll":
+      guard let amount = rest.flatMap(DewArguments.number) else { throw Failure("usage: dew ui scroll <dy> [--at x,y] (points; negative is up)", code: 2) }
+      return try await uiScroll(amount, at: args[option: "at"])
+    case "type":
+      guard let text = rest else { throw Failure("usage: dew ui type <text>", code: 2) }
+      return try uiType(text)
+    case "key":
+      guard let text = rest else { throw Failure("usage: dew ui key <keys>", code: 2) }
+      return try await uiKey(text)
+    default:
+      throw Failure("usage: dew ui [click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]", code: 2)
+    }
+  }
+
+  func uiSummary() throws -> Output {
+    let app = try app
+    let window = try screenshotWindow(DewArguments())
+    let chrome = app.chrome
+    let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none"
+    let overlays = overlayDescriptions(app)
+    let lines = [
+      "window      \(Int(window.frame.width))×\(Int(window.frame.height)) points\(window.isKeyWindow ? ", key" : "")\(NSApp.isActive ? "" : ", Dew in the background")",
+      "scale       \(Int(window.backingScaleFactor)) (a window screenshot's pixels ÷ \(Int(window.backingScaleFactor)) = the points dew ui click takes)",
+      "sidebar     \(chrome.leftPanelShowing ? (chrome.leftPanelFloating ? "floating" : "showing") : "hidden")",
+      "split       \(app.secondaryTabID != nil ? "on" : "off")",
+      "focus mode  \(chrome.focusMode ? "on" : "off")",
+      "right panel \(chrome.rightPanelShowing ? chrome.sideView.map { "\($0)" } ?? "showing" : "hidden")",
+      "focused     \(app.focusedArea.rawValue) (\(responder))",
+      "open over   \(overlays.isEmpty ? "nothing" : overlays.joined(separator: "; "))",
+    ]
+    return Output(lines.joined(separator: "\n"), data: [
+      "window": ["width": window.frame.width, "height": window.frame.height, "key": window.isKeyWindow, "scale": window.backingScaleFactor],
+      "appActive": NSApp.isActive,
+      "sidebar": chrome.leftPanelShowing, "sidebarFloating": chrome.leftPanelFloating, "split": app.secondaryTabID != nil,
+      "focusMode": chrome.focusMode, "rightPanel": chrome.rightPanelShowing ? (chrome.sideView.map { "\($0)" } ?? "showing") : NSNull(),
+      "focusedArea": app.focusedArea.rawValue, "firstResponder": responder, "overlays": overlays,
+    ])
+  }
+
+  /// Clicks the window at a point in window points from its top-left corner: a screenshot's pixels divided by the
+  /// display's scale (`dew ui` gives it). Clicks reach the window with Dew in the background.
+  func uiClick(_ target: String) async throws -> Output {
+    let window = try screenshotWindow(DewArguments())
+    guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("usage: dew ui click <x,y> (window points from the top-left)", code: 2) }
+    guard x >= 0, y >= 0, x <= window.frame.width, y <= window.frame.height else {
+      throw Failure("\(Int(x)),\(Int(y)) is outside the window (\(Int(window.frame.width))×\(Int(window.frame.height)))")
+    }
+    await E2EInput.click(at: NSPoint(x: x, y: window.frame.height - y), in: window, via: .send)
+    return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
+  }
+
+  /// Scrolls what's under a window point (window points from the top-left; the window's middle by default), as
+  /// `dew scroll` does a page: positive is down.
+  func uiScroll(_ dy: Double, at target: String?) async throws -> Output {
+    let window = try screenshotWindow(DewArguments())
+    var point = NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+    if let target {
+      guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("--at needs x,y (window points from the top-left)", code: 2) }
+      point = NSPoint(x: x, y: window.frame.height - y)
+    }
+    E2EInput.scroll(dy: -dy, at: point, in: window)
+    try? await Task.sleep(for: .milliseconds(150))
+    return Output("scrolled the window by \(Int(dy)) at \(Int(point.x)),\(Int(window.frame.height - point.y))", data: ["dy": dy])
+  }
+
+  func uiType(_ text: String) throws -> Output {
+    let window = try screenshotWindow(DewArguments())
+    guard let field = window.firstResponder as? NSTextView else {
+      throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
+    }
+    field.insertText(text, replacementRange: field.selectedRange())
+    return Output("typed \(text.count) characters", data: ["typed": text.count])
+  }
+
+  func uiKey(_ text: String) async throws -> Output {
+    let window = try screenshotWindow(DewArguments())
+    let combos = text.split(separator: " ").map(String.init)
+    let shortcuts = combos.compactMap(DewKeys.parse)
+    guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }
+    for shortcut in shortcuts {
+      // A field's own keys (Return, Esc, arrows, Tab) as the field's commands: they work with Dew in the background,
+      // where key events only reach the key window.
+      if shortcut.modifiers.isEmpty, let field = window.firstResponder as? NSTextView, let command = Self.textCommands[shortcut.key] {
+        field.doCommand(by: command)
+        try? await Task.sleep(for: .milliseconds(30))
+        continue
+      }
+      guard let key = Self.e2eKey(shortcut.key) else { throw Failure("can't press \(shortcut.dewDescription) in the app") }
+      var flags: NSEvent.ModifierFlags = []
+      if shortcut.modifiers.contains(.command) { flags.insert(.command) }
+      if shortcut.modifiers.contains(.shift) { flags.insert(.shift) }
+      if shortcut.modifiers.contains(.option) { flags.insert(.option) }
+      if shortcut.modifiers.contains(.control) { flags.insert(.control) }
+      if NSApp.keyWindow === window {
+        await E2EInput.press(key, modifiers: flags, in: window, via: .send)
+      } else {
+        // Not the key window: straight to the window (the app's key monitors don't see it; dew press runs Dew's shortcuts).
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+          if let event = E2EInput.keyEvent(type, key: key, modifiers: flags, in: window) { window.sendEvent(event) }
+        }
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+    }
+    let names = shortcuts.map(\.dewDescription)
+    return Output("pressed \(names.joined(separator: " ")) in Dew", data: ["keys": names])
+  }
+
+  static let textCommands: [ShortcutKey: Selector] = [
+    .return: #selector(NSResponder.insertNewline(_:)), .escape: #selector(NSResponder.cancelOperation(_:)),
+    .tab: #selector(NSResponder.insertTab(_:)), .upArrow: #selector(NSResponder.moveUp(_:)), .downArrow: #selector(NSResponder.moveDown(_:)),
+    .leftArrow: #selector(NSResponder.moveLeft(_:)), .rightArrow: #selector(NSResponder.moveRight(_:)),
+    .delete: #selector(NSResponder.deleteBackward(_:)), .deleteForward: #selector(NSResponder.deleteForward(_:)),
+  ]
+
+  static func e2eKey(_ key: ShortcutKey) -> E2EInput.Key? {
+    switch key {
+    case .return: return .returnKey
+    case .tab: return .tab
+    case .space: return .space
+    case .delete: return .delete
+    case .deleteForward: return .forwardDelete
+    case .escape: return .escape
+    case .upArrow: return .upArrow
+    case .downArrow: return .downArrow
+    case .leftArrow: return .leftArrow
+    case .rightArrow: return .rightArrow
+    case .home: return .home
+    case .end: return .end
+    case .pageUp: return .pageUp
+    case .pageDown: return .pageDown
+    default: return E2EInput.Key.character(key.character)
+    }
+  }
+
+  /// What agents put on a page, drawn on its picture (`dew screenshot --cursor`): nothing before agents in Dew.
+  func drawAgentMarks(on summary: TabSummary, _ image: CGImage) async -> (image: CGImage, drew: [String]) {
+    (image, [])
+  }
+}

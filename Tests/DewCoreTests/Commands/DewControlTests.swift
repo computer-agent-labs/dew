@@ -1,0 +1,386 @@
+import XCTest
+@testable import DewCore
+
+/// The `dew` command line tool's pieces in DewCore: arguments, key combinations, settings, and the wire format.
+@MainActor
+final class DewControlTests: XCTestCase {
+  // MARK: Arguments
+
+  func testOptionsWithValuesAndSwitches() throws {
+    let args = try DewArguments(parsing: ["example.com", "--side", "--tab", "2", "--workspace=Research", "-o", "shot.png"])
+    XCTAssertEqual(args.positionals, ["example.com"])
+    XCTAssertTrue(args.has("side"))
+    XCTAssertEqual(args[option: "tab"], "2")
+    XCTAssertEqual(args[option: "workspace"], "Research")
+    XCTAssertEqual(args[option: "output"], "shot.png")
+  }
+
+  func testNegativeNumbersDashAndDoubleDashArePositional() throws {
+    XCTAssertEqual(try DewArguments(parsing: ["-400"]).positionals, ["-400"])
+    XCTAssertEqual(try DewArguments(parsing: ["-"]).positionals, ["-"])
+    let args = try DewArguments(parsing: ["--", "--side", "x"])
+    XCTAssertEqual(args.positionals, ["--side", "x"])
+    XCTAssertFalse(args.has("side"))
+  }
+
+  func testRestJoinsWords() throws {
+    XCTAssertEqual(try DewArguments(parsing: ["type", "hello", "world", "--submit"]).rest(from: 1), "hello world")
+    XCTAssertNil(try DewArguments(parsing: ["type"]).rest(from: 1))
+  }
+
+  func testMissingValueIsAnError() {
+    XCTAssertThrowsError(try DewArguments(parsing: ["--tab"])) { error in
+      XCTAssertEqual(error as? DewArguments.ParseError, .missingValue("tab"))
+    }
+  }
+
+  func testUnknownOptionsAreRefusedNotDropped() throws {
+    XCTAssertThrowsError(try DewArguments(parsing: ["hello", "--sumbit"])) { error in
+      XCTAssertEqual(error as? DewArguments.ParseError, .unknownOption("sumbit"))
+    }
+    XCTAssertThrowsError(try DewArguments(parsing: ["--side=yes"]), "a switch takes no value")
+    XCTAssertEqual(try DewArguments(parsing: ["--", "--sumbit"]).positionals, ["--sumbit"], "plain text after --")
+  }
+
+  func testShortHelpIsASwitch() throws {
+    XCTAssertTrue(try DewArguments(parsing: ["-h"]).has("h"))
+    XCTAssertEqual(try DewArguments(parsing: ["--", "-h"]).positionals, ["-h"])
+  }
+
+  func testNumbersThatWouldTrapAreRefused() {
+    XCTAssertEqual(DewArguments.number("-400"), -400)
+    XCTAssertEqual(DewArguments.number(" 1.5 "), 1.5)
+    for bad in ["nan", "-nan", "inf", "-inf", "1e300", "-1e300", "abc", ""] { XCTAssertNil(DewArguments.number(bad), bad) }
+  }
+
+  func testCoordinates() {
+    XCTAssertEqual(DewArguments.coordinates("10, 20.5"), .point(x: 10, y: 20.5))
+    XCTAssertEqual(DewArguments.coordinates("nan,1"), .unusable)
+    XCTAssertEqual(DewArguments.coordinates("1e300,0"), .unusable)
+    XCTAssertEqual(DewArguments.coordinates("0,inf"), .unusable)
+    XCTAssertEqual(DewArguments.coordinates("#main"), DewArguments.Coordinates.none)
+    XCTAssertEqual(DewArguments.coordinates("a,b"), DewArguments.Coordinates.none, "a selector list")
+    XCTAssertEqual(DewArguments.coordinates("1,2,3"), DewArguments.Coordinates.none)
+  }
+
+  // MARK: Keys
+
+  func testKeyCombinations() {
+    XCTAssertEqual(DewKeys.parse("cmd+t"), Shortcut("t", .command))
+    XCTAssertEqual(DewKeys.parse("shift+cmd+N"), Shortcut("n", [.command, .shift]))
+    XCTAssertEqual(DewKeys.parse("command shift t"), Shortcut("t", [.command, .shift]))
+    XCTAssertEqual(DewKeys.parse("⇧⌘T"), Shortcut("t", [.command, .shift]))
+    XCTAssertEqual(DewKeys.parse("D"), Shortcut("d", .shift))
+    XCTAssertEqual(DewKeys.parse("d"), Shortcut("d"))
+    XCTAssertEqual(DewKeys.parse("opt+up"), Shortcut(.upArrow, .option))
+    XCTAssertEqual(DewKeys.parse("ctrl+tab"), Shortcut(.tab, .control))
+    XCTAssertEqual(DewKeys.parse("enter"), Shortcut(.return))
+    XCTAssertEqual(DewKeys.parse("escape"), Shortcut(.escape))
+    XCTAssertEqual(DewKeys.parse("arrow.down"), Shortcut(.downArrow))
+    XCTAssertEqual(DewKeys.parse("cmd++"), Shortcut("+", .command))
+    XCTAssertEqual(DewKeys.parse("+"), Shortcut("+"))
+    XCTAssertNil(DewKeys.parse("hyper+t"))
+    XCTAssertNil(DewKeys.parse("not a key"))
+    XCTAssertNil(DewKeys.parse(""))
+  }
+
+  func testDescriptionReadsBack() {
+    for shortcut in [Shortcut("t", [.command, .shift]), Shortcut(.upArrow, .option), Shortcut(.return), Shortcut("/", .control)] {
+      XCTAssertEqual(DewKeys.parse(shortcut.dewDescription), shortcut, shortcut.dewDescription)
+    }
+  }
+
+  // MARK: Settings
+
+  private func environment() -> (CommandEnvironment, PreviewCommandContext) {
+    let context = PreviewCommandContext()
+    return (CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence()), context)
+  }
+
+  func testSettingKeysAreUnique() {
+    let keys = DewSettings.all.map(\.key)
+    XCTAssertEqual(Set(keys).count, keys.count)
+  }
+
+  func testSwitchesGoThroughTheContext() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(try DewSettings.set("third-party-cookies", to: "on", env: env), "true")
+    XCTAssertEqual(context.boolPreferences[.allowThirdPartyCookies], true)
+    // Stored inverted.
+    XCTAssertEqual(try DewSettings.set("always-show-top-bar", to: "yes", env: env), "true")
+    XCTAssertEqual(context.boolPreferences[.enableAutoHideTopbar], false)
+    XCTAssertEqual(try DewSettings.set("quit-protection", to: "off", env: env), "false")
+    XCTAssertTrue(env.settings.settings.blockAccidentalQuitProtection)
+  }
+
+  func testChoicesAndText() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(try DewSettings.set("theme", to: "Dark", env: env), "dark")
+    XCTAssertEqual(context.colorScheme, .dark)
+    XCTAssertEqual(try DewSettings.set("shortcut-mapping", to: "traditional", env: env), "traditional")
+    XCTAssertEqual(env.settings.settings.shortcutMappingMode, .traditional)
+    XCTAssertEqual(try DewSettings.set("shortcut-conflicts", to: "website", env: env), "website")
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite)
+    XCTAssertEqual(try DewSettings.set("downloads-folder", to: "ask", env: env), "ask")
+    XCTAssertNil(context.downloadsFolder)
+    XCTAssertEqual(try DewSettings.set("search_engine", to: "duckDuckGo", env: env), "duckDuckGo")
+  }
+
+  func testSearchEngineMustBeAnEngineOrATemplate() throws {
+    let (env, _) = environment()
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")
+    let template = "https://example.com/s?q=[searchTerms]"
+    XCTAssertEqual(try DewSettings.set("search-engine", to: template, env: env), template)
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=", env: env), template, "added after a trailing =")
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=%s", env: env), template, "%s is what other browsers write")
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=%s&hl=en", env: env), "https://example.com/s?q=[searchTerms]&hl=en")
+    _ = try DewSettings.set("search-engine", to: template, env: env)
+    for bad in ["Goggle", "https://example.com/", "https://example.com/s?q=x", "example.com/s?q=[searchTerms]", "file:///x?q=[searchTerms]"] {
+      XCTAssertThrowsError(try DewSettings.set("search-engine", to: bad, env: env), bad)
+    }
+    XCTAssertEqual(env.settings.settings.preferredSearchEngine.rawValue, template, "a refused value changes nothing")
+  }
+
+  // MARK: What a page or workspace named on the command line means
+
+  private let home = UUID(uuidString: "A1B2C3D4-0000-4000-8000-000000000001")!
+  private let alpha = UUID(uuidString: "726BF918-0000-4000-8000-000000000002")!
+  private let beta = UUID(uuidString: "12345678-0000-4000-8000-000000000003")!
+  private let archived = UUID(uuidString: "726C0000-0000-4000-8000-000000000004")!
+
+  private func find(_ text: String, partialTitles: Bool = false) -> DewReference.Match {
+    DewReference.find(text, numbered: [home, alpha, beta], among: [.init(id: home, title: "Home"), .init(id: alpha, title: "Alpha"), .init(id: beta, title: "Beta"),
+                                                                  .init(id: archived, title: "Old beta")], partialTitles: partialTitles)
+  }
+
+  func testNothingNamesNothing() {
+    XCTAssertEqual(find(""), .empty, "every id starts with an empty string")
+    XCTAssertEqual(find("  "), .empty)
+    XCTAssertEqual(DewReference.find("", numbered: [home], among: [.init(id: home)]), .empty, "even with only one to match")
+  }
+
+  func testANumberIsAPlaceInTheListNotTheStartOfAnID() {
+    XCTAssertEqual(find("2"), .found(alpha))
+    XCTAssertEqual(find("7"), .none, "out of range, though an id starts with a 7")
+    XCTAssertEqual(find("0"), .none)
+    XCTAssertEqual(find("-1"), .none)
+    XCTAssertEqual(find("1234"), .none, "not the start of an all-digit id")
+    XCTAssertEqual(find("12345678"), .found(beta), "a whole short id can be all digits")
+  }
+
+  func testANumberThatIsAlsoATitleIsNotGuessedAt() {
+    let titled = [DewReference.Candidate(id: home, title: "Home"), .init(id: alpha, title: "1"), .init(id: beta, title: "2024")]
+    XCTAssertEqual(DewReference.find("1", numbered: [home, alpha, beta], among: titled), .ambiguous(2), "number 1, and another titled 1")
+    XCTAssertEqual(DewReference.find("2024", numbered: [home, alpha, beta], among: titled), .found(beta))
+  }
+
+  func testTitlesComeBeforeIDs() {
+    let titled = [DewReference.Candidate(id: home, title: "726b"), .init(id: alpha, title: "Alpha")]
+    XCTAssertEqual(DewReference.find("726B", numbered: [], among: titled), .found(home))
+    XCTAssertEqual(find("ALPHA"), .found(alpha))
+    let twins = [DewReference.Candidate(id: home, title: "Same"), .init(id: alpha, title: "same")]
+    XCTAssertEqual(DewReference.find("same", numbered: [], among: twins), .ambiguous(2))
+  }
+
+  func testAnIDPrefixIsLongEnoughAndMatchesOne() {
+    XCTAssertEqual(find("a"), .none, "one character matches by luck")
+    XCTAssertEqual(find("a1b"), .none)
+    XCTAssertEqual(find("a1b2"), .found(home))
+    XCTAssertEqual(find("726B"), .found(alpha), "any case; 726c isn't 726b")
+    XCTAssertEqual(find("726bf918-0000-4000-8000-000000000002"), .found(alpha), "the whole id")
+    let close = [DewReference.Candidate(id: alpha), .init(id: UUID(uuidString: "726BF918-1111-4000-8000-000000000005")!)]
+    XCTAssertEqual(DewReference.find("726bf918", numbered: [], among: close), .ambiguous(2), "more than one is never the first of them")
+  }
+
+  func testPartOfATitleOnlyWhenAllowed() {
+    XCTAssertEqual(find("alp"), .none)
+    XCTAssertEqual(find("alp", partialTitles: true), .found(alpha))
+    XCTAssertEqual(find("beta", partialTitles: true), .found(beta), "an exact title beats part of another")
+    XCTAssertEqual(find("a", partialTitles: true), .ambiguous(3), "the titles with an a in them, not the id that starts with one")
+  }
+
+  func testTranslationLanguageIsANameFromTheList() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(try DewSettings.set("translation-language", to: "french", env: env), "French")
+    XCTAssertEqual(context.preferredLanguage, "French")
+    XCTAssertThrowsError(try DewSettings.set("translation-language", to: "fr", env: env))
+  }
+
+  func testDownloadsFolderMustExist() throws {
+    let (env, context) = environment()
+    let dir = try scratch()
+    XCTAssertEqual(try DewSettings.set("downloads-folder", to: dir.path, env: env), dir.path)
+    XCTAssertEqual(context.downloadsFolder?.path, dir.path)
+    XCTAssertThrowsError(try DewSettings.set("downloads-folder", to: "relative/folder", env: env))
+    XCTAssertThrowsError(try DewSettings.set("downloads-folder", to: dir.appendingPathComponent("missing").path, env: env))
+  }
+
+  func testBadValuesAndKeysAreRefused() {
+    let (env, _) = environment()
+    XCTAssertThrowsError(try DewSettings.set("animations", to: "maybe", env: env)) { error in
+      XCTAssertEqual(error as? DewSettingError, .invalidValue(key: "animations", value: "maybe", expected: "on or off"))
+    }
+    XCTAssertThrowsError(try DewSettings.set("theme", to: "purple", env: env))
+    XCTAssertThrowsError(try DewSettings.set("no-such-setting", to: "on", env: env)) { error in
+      XCTAssertEqual(error as? DewSettingError, .unknownKey("no-such-setting"))
+    }
+  }
+
+  // MARK: Wire
+
+  func testSocketPathFitsAUnixSocket() {
+    let short = URL(fileURLWithPath: "/Users/someone/Library/Application Support/Dew")
+    XCTAssertEqual(DewWire.socketPath(forProfile: short), short.path + "/dew.sock")
+    let long = URL(fileURLWithPath: "/tmp/" + String(repeating: "deep/", count: 30))
+    let path = DewWire.socketPath(forProfile: long)
+    XCTAssertLessThanOrEqual(path.utf8.count, 103)
+    XCTAssertEqual(path, DewWire.socketPath(forProfile: long), "both sides find the same one")
+  }
+
+  func testALongProfileFindsTheSameSocketBeforeAndAfterItsFolderExists() throws {
+    // /private/tmp is what makes this a test: Foundation shortens it to /tmp only for a path that exists.
+    let deep = "dew-socket-" + UUID().uuidString + "/" + String(repeating: "long-folder-name/", count: 6)
+    let spelled = URL(fileURLWithPath: "/private/tmp/" + deep)
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: "/private/tmp/" + deep.prefix(while: { $0 != "/" })) }
+    let before = DewWire.socketPath(forProfile: spelled)
+    XCTAssertTrue(before.contains("/dew-"), "long enough to be hashed")
+    try FileManager.default.createDirectory(at: spelled, withIntermediateDirectories: true)
+    XCTAssertEqual(DewWire.socketPath(forProfile: spelled), before)
+    XCTAssertEqual(DewWire.socketPath(forProfile: URL(fileURLWithPath: "/tmp/" + deep)), before, "either spelling")
+  }
+
+  func testTheSwitchIsOffInTheRealAppUntilTurnedOn() {
+    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos"))
+    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: true, bundleIdentifier: "com.dewbrowser.macos"))
+    XCTAssertTrue(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos.dev"), "registered on in dev copies")
+    XCTAssertFalse(DewWire.commandLineControlIsOn(stored: false, bundleIdentifier: "com.dewbrowser.macos.dev"))
+  }
+
+  // MARK: Install
+
+  private func scratch() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("dew-install-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    return url
+  }
+
+  private let tool = DewInstaller.tool(inApp: URL(fileURLWithPath: "/Applications/Dew.app"))
+
+  private func target(of link: URL) throws -> String { try FileManager.default.destinationOfSymbolicLink(atPath: link.path) }
+
+  func testInstallLinksInTheFirstFolderItCanWriteAndMakesIt() throws {
+    let dir = try scratch().appendingPathComponent("not/yet")
+    let link = try DewInstaller.install(tool, into: [dir])
+    XCTAssertEqual(link.lastPathComponent, "dew")
+    XCTAssertEqual(try target(of: link), tool.path)
+    XCTAssertEqual(DewInstaller.installedLink(to: tool, in: [dir])?.path, link.path)
+  }
+
+  func testInstallFallsThroughAFolderItCantWrite() throws {
+    let root = try scratch()
+    let file = root.appendingPathComponent("a-file")
+    try Data().write(to: file)
+    let second = root.appendingPathComponent("second")
+    let link = try DewInstaller.install(tool, into: [file.appendingPathComponent("bin"), second])
+    XCTAssertEqual(link.deletingLastPathComponent().lastPathComponent, "second")
+    XCTAssertThrowsError(try DewInstaller.install(tool, into: [file.appendingPathComponent("bin")])) { error in
+      XCTAssertEqual(error as? DewInstaller.Failure, .notWritable(paths: [file.appendingPathComponent("bin").path]))
+    }
+  }
+
+  func testInstallReplacesOnlyDewsOwnLink() throws {
+    let root = try scratch()
+    // Another Dew.app's tool, gone since: replaced.
+    let link = root.appendingPathComponent("dew")
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Old/Dew.app/Contents/Helpers/dew")
+    try DewInstaller.install(tool, into: [root])
+    XCTAssertEqual(try target(of: link), tool.path)
+    // Already installed: left as it is.
+    XCTAssertEqual(try DewInstaller.install(tool, into: [root]).path, link.path)
+    // A link to where the tool was before Contents/Helpers: Dew's, replaced.
+    try FileManager.default.removeItem(at: link)
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Applications/Dew.app/Contents/MacOS/dew")
+    try DewInstaller.install(tool, into: [root])
+    XCTAssertEqual(try target(of: link), tool.path)
+  }
+
+  func testInstallRefusesADewThatIsntDews() throws {
+    let root = try scratch()
+    let link = root.appendingPathComponent("dew")
+    try Data("#!/bin/sh\n".utf8).write(to: link)
+    XCTAssertThrowsError(try DewInstaller.install(tool, into: [root, root.appendingPathComponent("other")])) { error in
+      XCTAssertEqual(error as? DewInstaller.Failure, .notDews(path: link.path))
+    }
+    XCTAssertEqual(try String(contentsOf: link, encoding: .utf8), "#!/bin/sh\n", "left alone")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("other").path), "not installed behind it")
+
+    try FileManager.default.removeItem(at: link)
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/opt/other/bin/dew")
+    XCTAssertThrowsError(try DewInstaller.install(tool, into: [root]), "a link to another tool, even a broken one")
+
+    try DewInstaller.install(tool, into: [root], force: true)
+    XCTAssertEqual(try target(of: link), tool.path)
+  }
+
+  func testOnThePATHHoweverItIsSpelled() throws {
+    let root = try scratch()
+    let dir = root.appendingPathComponent("bin", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let link = root.appendingPathComponent("linked")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
+
+    XCTAssertTrue(DewInstaller.isOnPATH(dir, path: "/usr/bin:\(dir.path)"))
+    XCTAssertTrue(DewInstaller.isOnPATH(dir, path: "/usr/bin:\(dir.path)/"), "a trailing slash")
+    XCTAssertTrue(DewInstaller.isOnPATH(dir, path: "\(root.path)/./bin:/usr/bin"), "not normalized")
+    XCTAssertTrue(DewInstaller.isOnPATH(dir, path: link.path), "through a link")
+    XCTAssertTrue(DewInstaller.isOnPATH(link, path: dir.path), "the folder itself reached through a link")
+
+    XCTAssertFalse(DewInstaller.isOnPATH(dir, path: "/usr/bin:/bin"))
+    XCTAssertFalse(DewInstaller.isOnPATH(dir, path: "\(dir.path)-other:\(root.path)"), "a neighbour, or its parent")
+    XCTAssertFalse(DewInstaller.isOnPATH(dir, path: ""))
+    XCTAssertFalse(DewInstaller.isOnPATH(URL(fileURLWithPath: FileManager.default.currentDirectoryPath), path: ":."), "relative entries don't count")
+  }
+
+  func testPathLine() {
+    let home = URL(fileURLWithPath: "/Users/someone")
+    XCTAssertEqual(DewInstaller.pathLine(for: home.appendingPathComponent(".local/bin"), home: home), "export PATH=\"$HOME/.local/bin:$PATH\"")
+    XCTAssertEqual(DewInstaller.pathLine(for: URL(fileURLWithPath: "/opt/bin"), home: home), "export PATH=\"/opt/bin:$PATH\"")
+  }
+
+  func testSettingsRowSaysWhatToDoNext() async throws {
+    let root = try scratch()
+    let dir = root.appendingPathComponent("bin")
+    let onPath = dir.path
+    var install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { "/usr/bin:\(onPath)/" })
+    XCTAssertEqual(install.state, .notInstalled)
+    await install.install()
+    let link = dir.appendingPathComponent("dew")
+    XCTAssertEqual(install.state, .installed(link: link, pathLine: nil, checkedPATH: true))
+
+    try FileManager.default.removeItem(at: link)
+    install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { "/usr/bin" })
+    await install.install()
+    XCTAssertEqual(install.state, .installed(link: link, pathLine: DewInstaller.pathLine(for: dir), checkedPATH: true))
+
+    // Installed earlier: found without asking the shell.
+    install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { XCTFail("ran the shell"); return nil })
+    XCTAssertEqual(install.state, .installed(link: link, pathLine: nil, checkedPATH: false))
+
+    try FileManager.default.removeItem(at: link)
+    try Data().write(to: link)
+    install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { nil })
+    await install.install()
+    XCTAssertEqual(install.state, .failed("There's already a different dew at \(link.path)."))
+  }
+
+  func testLoginShellPATHIsFoundAmongWhatAProfilePrints() {
+    XCTAssertEqual(DewCommandInstall.parsePATH("hello from zshrc\n__DEW_PATH__/usr/bin:/bin__DEW_PATH__"), "/usr/bin:/bin")
+    XCTAssertNil(DewCommandInstall.parsePATH("no markers"))
+  }
+
+  func testDataFolders() {
+    XCTAssertEqual(DewWire.defaultDataFolderName(bundleIdentifier: "com.dewbrowser.macos"), "Dew")
+    XCTAssertEqual(DewWire.defaultDataFolderName(bundleIdentifier: "com.dewbrowser.macos.dev"), "Dew (com.dewbrowser.macos.dev)")
+  }
+}

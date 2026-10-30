@@ -79,6 +79,7 @@ targets:
     platform: macOS
     sources:
       - path: Sources/DewCore
+      - path: Sources/DewShared
     dependencies:
       - package: GRDB
       - package: ConvexMobile
@@ -140,6 +141,9 @@ targets:
         embed: false
       - target: Dew Helper (Alerts)
         embed: false
+      # The `dew` command line tool, copied to Contents/MacOS by scripts/embed-cef.sh.
+      - target: DewCLI
+        embed: false
     settings:
       base:
         PRODUCT_NAME: $(DEW_APP_NAME)
@@ -188,6 +192,28 @@ targets:
         PRODUCT_NAME: Dew Helper (Alerts)
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.helper.alerts
         INFOPLIST_FILE: Config/Helper-Info.plist
+
+  # `dew`: drives a running Dew from the command line. Foundation and AppKit only, so it starts at once and runs from a
+  # link on the PATH; it shares only the wire format with the app. The target isn't called `dew`: Xcode keeps a target's
+  # intermediates under its name, and `dew` and `Dew` are one folder on a case-insensitive disk.
+  DewCLI:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/DewCLI
+      - path: Sources/DewShared
+      # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.
+      - path: Private/Sources/DewCLI
+        optional: true
+      - path: Private/Sources/DewShared
+        optional: true
+      # private-end
+    settings:
+      base:
+        PRODUCT_NAME: dew
+        PRODUCT_MODULE_NAME: DewCLI
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.dew
+        SKIP_INSTALL: YES
 
   DewCoreTests:
     type: bundle.unit-test

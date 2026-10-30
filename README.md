@@ -64,6 +64,19 @@ The flags:
   - `--engine-harness`: bare engine window.
 - Unknown `--switches` pass through to Chromium.
 
+## The `dew` command line tool
+
+`dew` drives a running Dew: pages, workspaces, commands, settings, shortcuts, page input and screenshots, with the app
+in the background. To start using it, turn on Settings › Advanced › "Control Dew from the command
+line" (dev instances have it on), then press Install under it, or run `Dew.app/Contents/Helpers/dew install`. Add the
+PATH line it gives you if it gives one.
+
+```
+dew --profile build/dev-app/default status                                  # a dev instance (scripts/dev-app.sh)
+dew open example.com --wait && dew elements && dew click @1 && dew screenshot
+dew help
+```
+
 ## Tests
 
 | What | Command |
@@ -86,5 +99,6 @@ E2E and perf runs drive the real app on screen. They need Node.js for the fixtur
 | `Sources/DewCore` | Models, GRDB persistence, ported use cases, commands, search, sidebar rules, the engine contract (`Engine/EngineContract.swift`) and `MockBrowserEngine`. No CEF. |
 | `Sources/DewEngine` | CEF embedding (ObjC++): ghost-window reparenting, popups, permissions, downloads, PiP, extensions management. |
 | `Sources/Helper` | CEF sub-process helpers (renderer bridge, `window.dew`). |
-| `Sources/DewApp` | App shell: main window, sidebar and drag engine, top bar, command bar, modals, mini-windows, extensions UI, passwords, import, onboarding, E2E runner (`Testing/`). |
+| `Sources/DewApp` | App shell: main window, sidebar and drag engine, top bar, command bar, modals, mini-windows, extensions UI, passwords, import, onboarding, the `dew` socket and commands (`Control/`), E2E runner (`Testing/`). |
+| `Sources/DewCLI`, `Sources/DewShared` | The `dew` command line tool and the wire format it shares with the app. |
 | `Tests/` | Unit tests, E2E fixtures (pages, probe MV3 extension), engine fixtures. |

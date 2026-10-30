@@ -277,6 +277,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preferHardwareVideoOnYouTube
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
   case peekAppletLinks, peekLockedPageLinks
+  /// Preferences › Advanced "Control Dew from the command line": the `dew` tool's socket (`DewControlServer`).
+  case allowCommandLineControl
 }
 
 /// Web notification preference.

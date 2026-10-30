@@ -1,0 +1,99 @@
+import CryptoKit
+import Foundation
+
+/// What the `dew` command line tool and the app say to each other (compiled into both: `DewCore` and `dew`).
+///
+/// A running Dew listens on a Unix socket of its profile (`socketPath(forProfile:)`), owner-only. `dew` connects, writes
+/// one `DewRequest` as a line of JSON and reads one `DewResponse` line back; the app parses the arguments and does the
+/// work, so the tool stays a thin pipe that never goes out of date with the app it talks to.
+public enum DewWire {
+  /// Socket file name inside the profile folder.
+  public static let socketName = "dew.sock"
+
+  /// `sockaddr_un.sun_path` holds 104 bytes with its terminating NUL.
+  static let maxSocketPathBytes = 103
+
+  /// Calls `body` with `path` as a socket address (`bind`, `connect`); nil when it doesn't fit.
+  public static func withAddress<Result>(of path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Result) -> Result? {
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+    withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+      buffer.copyBytes(from: bytes)
+      buffer[bytes.count] = 0
+    }
+    return withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+  }
+
+  /// The profile's socket: `<profile>/dew.sock`, or, when that path is too long for a Unix socket, a per-profile name in
+  /// the user's temporary folder (both sides compute the same one).
+  public static func socketPath(forProfile profile: URL) -> String {
+    let path = profile.standardizedFileURL.appendingPathComponent(socketName).path
+    if path.utf8.count <= maxSocketPathBytes { return path }
+    let digest = SHA256.hash(data: Data(spelling(of: profile).utf8))
+    let name = "dew-" + digest.prefix(8).map { String(format: "%02x", $0) }.joined() + ".sock"
+    return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name).path
+  }
+
+  /// A profile's path the same way whether its folder exists yet or not, for the hash above: the tool works it out before
+  /// starting Dew, and the app after making the folder. `standardizedFileURL` only drops `/private` from `/private/tmp`
+  /// and the like for a path that exists, so the two got different names and never met.
+  static func spelling(of profile: URL) -> String {
+    let path = profile.standardizedFileURL.path
+    for root in ["/private/tmp", "/private/var", "/private/etc"] where path == root || path.hasPrefix(root + "/") {
+      return String(path.dropFirst("/private".count))
+    }
+    return path
+  }
+
+  /// The real app's bundle id (`LaunchOptions.productionBundleIdentifier`).
+  public static let productionBundleIdentifier = "com.dewbrowser.macos"
+
+  /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id (the folder a launch
+  /// without `--user-data-dir` keeps its data in, `LaunchOptions.resolvedUserDataDirectory`).
+  public static func defaultDataFolderName(bundleIdentifier: String?) -> String {
+    guard let bundleIdentifier, bundleIdentifier != productionBundleIdentifier else { return "Dew" }
+    return "Dew (\(bundleIdentifier))"
+  }
+
+  /// The defaults key of Settings › Advanced "Control Dew from the command line" (`Preferences.allowCommandLineControl`).
+  public static let commandLineControlKey = "allowCommandLineControl"
+
+  /// Whether a Dew with this saved value takes commands: off in the real app until turned on; a copy with another
+  /// bundle id registers it on (`AppDelegate`).
+  public static func commandLineControlIsOn(stored: Bool?, bundleIdentifier: String?) -> Bool {
+    stored ?? (bundleIdentifier != productionBundleIdentifier)
+  }
+
+  public static func defaultProfile(bundleIdentifier: String?) -> URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent(defaultDataFolderName(bundleIdentifier: bundleIdentifier), isDirectory: true)
+  }
+}
+
+/// One `dew` invocation: its arguments (without the tool's own options) and where it ran, so relative paths
+/// (`dew screenshot shot.png`) mean what they mean in the shell.
+public struct DewRequest: Codable, Sendable, Equatable {
+  public var argv: [String]
+  public var cwd: String
+  /// `--json`: machine-readable output.
+  public var json: Bool
+
+  public init(argv: [String], cwd: String, json: Bool) {
+    self.argv = argv; self.cwd = cwd; self.json = json
+  }
+}
+
+/// The app's answer: what to print, and the exit status.
+public struct DewResponse: Codable, Sendable, Equatable {
+  public var exitCode: Int32
+  public var stdout: String
+  public var stderr: String
+
+  public init(exitCode: Int32 = 0, stdout: String = "", stderr: String = "") {
+    self.exitCode = exitCode; self.stdout = stdout; self.stderr = stderr
+  }
+}

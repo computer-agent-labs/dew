@@ -466,6 +466,8 @@ final class AppState {
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks:
       break
+    case .allowCommandLineControl:
+      services.commandLine?.update()
     }
   }
 

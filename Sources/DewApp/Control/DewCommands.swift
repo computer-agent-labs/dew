@@ -1,0 +1,966 @@
+import AppKit
+import DewCore
+
+/// JSON null for a missing value.
+func orNull(_ value: Any?) -> Any { value ?? NSNull() }
+
+/// What `dew` can do: one handler per command, run on the main actor against the active window's
+/// `AppState` and the command system, through the same paths the app's own UI uses. Page commands
+/// (`DewCommands+Page.swift`) work through the page's DevTools protocol, so none of them needs Dew in front; screenshots
+/// and the app's own UI are in `DewCommands+Screen.swift`.
+@MainActor
+final class DewCommands {
+  weak var delegate: AppDelegate?
+  init(appDelegate: AppDelegate) { delegate = appDelegate }
+
+
+  /// A command's answer: what to print, and the same as data for `--json`.
+  struct Output {
+    var text: String
+    var data: Any
+    init(_ text: String, data: Any? = nil) { self.text = text; self.data = data ?? ["message": text] }
+  }
+
+  struct Failure: Error {
+    var message: String
+    var code: Int32 = 1
+    init(_ message: String, code: Int32 = 1) { self.message = message; self.code = code }
+  }
+
+  typealias Handler = @MainActor (DewCommands, DewArguments) async throws -> Output
+
+  struct Command {
+    var name: String
+    var usage: String
+    var summary: String
+    var handler: Handler
+  }
+
+  // MARK: Entry
+
+  /// The commands that run Dew's own actions, which can bring it forward (⌥⌘N's bar picks a mini-window): what they cause
+  /// doesn't take the user's focus. Only these, which take a moment: nothing that waits on a page may hold it, or a link
+  /// opened from another app wouldn't come forward for as long as a `dew wait` or a script runs.
+  static let commandsThatKeepFocusAway: Set<String> = ["run", "press", "ui"]
+
+  func handle(_ request: DewRequest) async -> DewResponse {
+    var argv = request.argv
+    guard !argv.isEmpty else { return DewResponse(stdout: helpText()) }
+    let name = argv.removeFirst().lowercased()
+    guard let command = Self.commands.first(where: { $0.name == name }) ?? Self.aliases[name].flatMap({ alias in
+      Self.commands.first { $0.name == alias }
+    }) else {
+      return DewResponse(exitCode: 2, stderr: "dew: no command \"\(name)\" (dew help lists them)")
+    }
+    let keepsFocusAway = Self.commandsThatKeepFocusAway.contains(command.name)
+    if keepsFocusAway { AppActivation.dewCommandsRunning += 1 }
+    defer { if keepsFocusAway { AppActivation.dewCommandsRunning -= 1 } }
+    do {
+      cwd = URL(fileURLWithPath: request.cwd, isDirectory: true)
+      let args = try DewArguments(parsing: argv)
+      if args.has("help") || args.has("h") {
+        return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
+      }
+      let output = try await command.handler(self, args)
+      if request.json {
+        return DewResponse(stdout: Self.json(output.data))
+      }
+      return DewResponse(stdout: output.text)
+    } catch let failure as Failure {
+      return DewResponse(exitCode: failure.code, stderr: "dew \(name): \(failure.message)")
+    } catch let error as DewArguments.ParseError {
+      return DewResponse(exitCode: 2, stderr: "dew \(name): \(error)\nusage: dew \(command.usage)")
+    } catch {
+      return DewResponse(exitCode: 1, stderr: "dew \(name): \(error)")
+    }
+  }
+
+  /// Pages kept awake for input, and what will let them sleep (`wake`).
+  var awakePages: [UUID: Task<Void, Never>] = [:]
+
+  /// The shell's working directory, for relative paths.
+  var cwd = URL(fileURLWithPath: NSHomeDirectory())
+
+  func path(_ argument: String) -> URL {
+    let expanded = (argument as NSString).expandingTildeInPath
+    return expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : cwd.appendingPathComponent(expanded)
+  }
+
+  static func json(_ value: Any) -> String {
+    guard JSONSerialization.isValidJSONObject(value) || value is String || value is NSNumber,
+          let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
+    else { return "null" }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  // MARK: The app
+
+  var app: AppState {
+    get throws {
+      guard let app = delegate?.appState else { throw Failure("Dew has no window yet") }
+      return app
+    }
+  }
+
+  var env: CommandEnvironment {
+    get throws {
+      guard let env = delegate?.commandSystem?.env else { throw Failure("Dew is still starting") }
+      return env
+    }
+  }
+
+  /// Browser commands wait for the account (`CommandSystem.allowsBrowserCommands`): say so instead of doing nothing.
+  func requireBrowser() throws {
+    let app = try app
+    if app.requiresSignIn { throw Failure("Dew is signed out: sign in in the app first", code: 5) }
+    if app.onboarding != nil { throw Failure("Dew is still showing its setup: finish it in the app first", code: 5) }
+  }
+
+  // MARK: Tables
+
+  /// Rows of columns, padded; the last column isn't.
+  static func table(_ rows: [[String]]) -> String {
+    guard let width = rows.map(\.count).max(), width > 0 else { return "" }
+    var widths = [Int](repeating: 0, count: width)
+    for row in rows { for (i, cell) in row.enumerated() where i < width - 1 { widths[i] = max(widths[i], cell.count) } }
+    return rows.map { row in
+      // Padded by characters (`padding(toLength:)` counts UTF-16 and cuts emoji short).
+      row.enumerated().map { i, cell in i < row.count - 1 ? cell + String(repeating: " ", count: max(0, widths[i] - cell.count)) : cell }
+        .joined(separator: "  ").trimmingCharacters(in: .whitespaces)
+    }.joined(separator: "\n")
+  }
+
+  static func shortID(_ id: UUID) -> String { String(id.uuidString.prefix(8)).lowercased() }
+
+  static func clip(_ text: String, _ limit: Int = 60) -> String {
+    let flat = text.replacingOccurrences(of: "\n", with: " ")
+    return flat.count > limit ? String(flat.prefix(limit - 1)) + "…" : flat
+  }
+
+  // MARK: Workspaces and pages
+
+  /// Sidebar workspaces (hidden special ones left out), numbered from 1 as `dew workspaces` shows them.
+  func listedWorkspaces() throws -> [WorkspaceSummary] {
+    try app.workspaces
+  }
+
+  /// A workspace by number, title, or id (at least its first 4 characters): `DewReference` says what each means. Part of
+  /// a title will do only with `partialTitles`.
+  func workspace(_ ref: String?, partialTitles: Bool = true) throws -> WorkspaceSummary {
+    let app = try app
+    guard let ref, ref != "current" else {
+      guard let id = app.currentWorkspaceID, let current = app.workspaces.first(where: { $0.id == id }) else { throw Failure("no workspace is open") }
+      return current
+    }
+    let listed = try listedWorkspaces()
+    let everything = app.workspaces + app.archivedWorkspaces
+    switch DewReference.find(ref, numbered: listed.map(\.id), among: everything.map { .init(id: $0.id, title: $0.title) }, partialTitles: partialTitles) {
+    case .found(let id):
+      guard let match = everything.first(where: { $0.id == id }) else { throw Failure("that workspace is gone") }
+      return match
+    case .empty: throw Failure("the workspace's name is empty (dew workspaces lists them)", code: 2)
+    case .none:
+      throw Failure(Int(ref) != nil ? "no workspace \(ref): dew workspaces lists \(listed.count)" : "no workspace \"\(ref)\" (dew workspaces lists them)")
+    case .ambiguous(let count): throw Failure("\"\(ref)\" matches \(count) workspaces; use its number or id")
+    }
+  }
+
+  /// The current workspace's pages in sidebar order, numbered from 1 as `dew tabs` shows them.
+  func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
+    let app = try app
+    guard let workspaceID = workspaceID ?? app.currentWorkspaceID else { return [] }
+    return app.tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion }
+  }
+
+  /// A page: "active" (default), "main", "side", a number from `dew tabs`, or an id (at least its first 4 characters).
+  func tab(_ ref: String?) throws -> TabSummary {
+    let app = try app
+    let ref = ref ?? "active"
+    let id: UUID?
+    switch ref.lowercased() {
+    case "active", "current", "focused": id = app.activeTabID ?? app.primaryTabID
+    case "main", "primary": id = app.primaryTabID
+    case "side", "secondary": id = app.secondaryTabID
+    default:
+      let tabs = try listedTabs(in: nil)
+      switch DewReference.find(ref, numbered: tabs.map(\.id), among: app.tabs.map { .init(id: $0.id) }) {
+      case .found(let match): id = match
+      case .empty: throw Failure("the page's name is empty (dew tabs lists them)", code: 2)
+      case .none:
+        throw Failure(Int(ref) != nil ? "no page \(ref) in this workspace (it has \(tabs.count))" : "no page \"\(ref)\" (dew tabs lists them)")
+      case .ambiguous(let count): throw Failure("\"\(ref)\" matches \(count) pages; give more of its id")
+      }
+    }
+    guard let id, let summary = app.tab(id) else {
+      throw Failure(ref == "active" ? "no page is open (dew open <url> opens one)" : "no \(ref) page")
+    }
+    return summary
+  }
+
+  func browserTab(_ summary: TabSummary) throws -> BrowserTab {
+    guard let tab = try app.library.tab(withID: summary.id) else { throw Failure("that page is gone") }
+    return tab
+  }
+
+  /// The page's browser, loading it first when it isn't (a page that never loaded, or one unloaded to save memory).
+  func browser(_ summary: TabSummary) async throws -> any BrowserHandle {
+    let app = try app
+    let tab = try browserTab(summary)
+    let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
+    if !wasLoaded { _ = try await waitForLoad(summary, timeout: 30) }
+    guard let browser = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
+    return browser
+  }
+
+  func noWebsite(_ summary: TabSummary) -> Failure {
+    Failure(summary.isFreshNewPage ? "that's a New Page: it has no website yet (dew navigate <url>)" : "that page has no website loaded")
+  }
+
+  func tabRow(_ t: TabSummary, number: Int?, app: AppState) -> (row: [String], data: [String: Any]) {
+    var flags: [String] = []
+    if t.id == app.primaryTabID { flags.append("main") }
+    if t.id == app.secondaryTabID { flags.append("side") } else if t.isInSideView { flags.append("in-side") }
+    if t.isLocked { flags.append("locked") }
+    if t.isPlayingAudio { flags.append(t.isAudioMuted ? "muted" : "audio") }
+    if t.isPoppedOut { flags.append("mini-window") }
+    let tab = app.library.tab(withID: t.id)
+    let loading: Bool
+    if case .loading = tab?.liveState.loadState { loading = true } else { loading = false }
+    if loading { flags.append("loading") }
+    let loaded = tab.map { app.runtime.browser(for: $0) != nil && !$0.liveState.isDiscarded } ?? false
+    if !loaded { flags.append("unloaded") }
+    let depth = Self.depth(of: t, in: app)
+    let name = t.isFreshNewPage ? "New Page" : t.overriddenTitle ?? t.title
+    let title = String(repeating: "  ", count: depth) + Self.clip(name, 48)
+    var data: [String: Any] = [
+      "id": t.id.uuidString, "title": t.overriddenTitle ?? t.title, "url": orNull(t.url?.absoluteString), "flags": flags,
+      "workspace": orNull(t.workspaceID?.uuidString), "parent": orNull(t.parentID?.uuidString), "loaded": loaded,
+      "loading": loading,
+    ]
+    if let number { data["number"] = number }
+    return ([number.map(String.init) ?? "", Self.shortID(t.id), title, t.isFreshNewPage ? "" : Self.clip(t.url?.absoluteString ?? "", 50),
+             flags.joined(separator: ",")], data)
+  }
+
+  static func depth(of tab: TabSummary, in app: AppState) -> Int {
+    var depth = 0
+    var parent = tab.parentID
+    while let id = parent, depth < 20, let summary = app.tab(id) { depth += 1; parent = summary.parentID }
+    return depth
+  }
+
+  /// Where a page was before a navigation was asked for, so a wait can tell the new page from the old one. (Not the
+  /// target URL: redirects mean a page rarely ends up exactly there.)
+  struct NavigationMark {
+    var url: URL?
+    var at = Date()
+  }
+
+  func navigationMark(_ summary: TabSummary) throws -> NavigationMark {
+    NavigationMark(url: try app.runtime.browser(for: browserTab(summary))?.state.url)
+  }
+
+  /// Waits until the page is done loading (or `timeout`), loading it first if it isn't. With `mark`, until the navigation
+  /// after it is done. One that doesn't begin within 3 s (a same-page link, a download, no response) leaves the page as it
+  /// is, and the wait ends there.
+  func waitForLoad(_ summary: TabSummary, timeout: TimeInterval, since mark: NavigationMark? = nil) async throws -> TabSummary {
+    let app = try app
+    let tab = try browserTab(summary)
+    let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
+    guard let first = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
+    let mark = mark ?? (wasLoaded ? nil : NavigationMark(url: first.state.url))
+    // Nothing to compare with (`dew wait` after a click): give what the click started the moment it takes to begin.
+    if mark == nil { try? await Task.sleep(for: .milliseconds(150)) }
+    var began = mark == nil
+    let started = Date()
+    while Date().timeIntervalSince(started) < timeout {
+      // The tool left (`DewControlServer`). The sleep below wouldn't wait then, and this would hold the main thread.
+      try Task.checkCancellation()
+      let state = (app.runtime.browser(for: tab) ?? first).state
+      if let mark, !began {
+        let contentCame = tab.liveState.mainContentLoadedAt.map { $0 > mark.at } ?? false
+        began = state.isLoading || state.url != mark.url || contentCame
+      }
+      if began, !state.isLoading, state.url != nil { return app.tab(summary.id) ?? summary }
+      if !began, Date().timeIntervalSince(started) > 3 { return app.tab(summary.id) ?? summary }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    // A limit under those 3 s: nothing began, so nothing is loading.
+    if !began { return app.tab(summary.id) ?? summary }
+    throw Failure("the page was still loading after \(timeout.formatted()) s", code: 6)
+  }
+
+  /// Page input's `--wait`: asked for before the input is sent, so a bad `--timeout` stops it and the wait knows the page
+  /// it started on. What it returns waits for the navigation that input began. One that begins more than 3 s later isn't
+  /// seen, and input that starts none takes the 3 s.
+  func inputWait(_ args: DewArguments, _ summary: TabSummary) throws -> @MainActor () async throws -> Void {
+    guard args.has("wait") else { return {} }
+    let limit = try timeout(args)
+    let mark = try navigationMark(summary)
+    return { [self] in _ = try await waitForLoad(summary, timeout: limit, since: mark) }
+  }
+
+  func timeout(_ args: DewArguments, default value: TimeInterval = 30) throws -> TimeInterval {
+    guard let text = args[option: "timeout"] else { return value }
+    guard let seconds = DewArguments.number(text), seconds > 0, seconds <= 86_400 else {
+      throw Failure("--timeout needs a number of seconds, up to a day", code: 2)
+    }
+    return seconds
+  }
+
+  func url(from text: String) throws -> URL {
+    let engine = try env.settings.settings.preferredSearchEngine
+    guard let url = SearchNavigation.url(for: text, engine: engine, forceSearch: false) else { throw Failure("can't make a URL of \"\(text)\"") }
+    return url
+  }
+
+  // MARK: Help
+
+  func helpText() -> String {
+    let rows = Self.commands.map { ["  " + $0.usage, $0.summary] }
+    return """
+      usage: dew [--json] <command> [arguments]       (dew <command> --help for one command)
+
+      Pages are "active" (default), "main", "side", a number from `dew tabs`, or an id (its first 4 characters will do).
+      Workspaces are a number from `dew workspaces`, a title, or an id.
+
+      \(Self.table(rows))
+      """
+  }
+}
+
+// MARK: - The commands
+
+extension DewCommands {
+  static let aliases: [String: String] = [
+    "ls": "tabs", "pages": "tabs", "page": "tab", "goto": "navigate", "nav": "navigate", "eval": "js", "shot": "screenshot",
+    "screen": "screenshot", "setting": "settings", "shortcut": "shortcuts", "ws": "workspaces", "workspace": "workspaces",
+    "dialogs": "dialog", "snapshot": "elements", "--help": "help", "-h": "help",
+  ]
+
+  /// Every command: these, and in Dew's own build those for agents in Dew (`CommandLineExtras.commands`: `session`, `say`…).
+  static let commands: [Command] = AppExtras.commandLine?.commands(ownCommands) ?? ownCommands
+
+  private static let ownCommands: [Command] = [
+    Command(name: "help", usage: "help", summary: "Lists the commands.") { dew, _ in Output(dew.helpText(), data: commands.map { ["command": $0.name, "usage": $0.usage, "summary": $0.summary] }) },
+    Command(name: "version", usage: "version", summary: "Dew's version.") { _, _ in
+      Output("Dew \(AppVersion.display())", data: ["version": AppVersion.display(), "build": orNull(AppVersion.build())])
+    },
+    Command(name: "status", usage: "status", summary: "Account, windows, the workspace and page in front, what's open over them.") { dew, _ in try dew.status() },
+    Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
+    Command(name: "workspaces", usage: "workspaces [new <title> [--private] | go <ws> | rename <ws> <title> | archive <ws> | delete <ws> | next | previous]",
+            summary: "Lists the workspaces, or makes, opens, renames, archives or deletes one.") { dew, args in try dew.workspaces(args) },
+    Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
+    Command(name: "tab", usage: "tab [<page>]", summary: "One page: its title, URL, state.") { dew, args in try dew.tabInfo(args) },
+    Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--timeout s]",
+            summary: "Opens a new page (in the split screen with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
+    Command(name: "go", usage: "go <page>", summary: "Switches to a page (and its workspace).") { dew, args in try dew.go(args) },
+    Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--timeout s]",
+            summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
+    Command(name: "back", usage: "back [--tab <page>] [--wait]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
+    Command(name: "forward", usage: "forward [--tab <page>] [--wait]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
+    Command(name: "reload", usage: "reload [--tab <page>] [--hard] [--wait]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
+    Command(name: "wait", usage: "wait [--tab <page>] [--timeout s]",
+            summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that.") { dew, args in
+      let page = try await dew.waitForLoad(dew.tab(args[option: "tab"]), timeout: dew.timeout(args))
+      return Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
+    },
+    Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try dew.close(args) },
+    Command(name: "commands", usage: "commands [<search>] [--all]",
+            summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
+    Command(name: "run", usage: "run <command id or title>", summary: "Runs a command, as picking it in the command bar does.") { dew, args in try await dew.runCommand(args) },
+    Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.press(args) },
+    Command(name: "settings", usage: "settings [<search>] | get <key> | set <key> <value> | open [<section>]",
+            summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
+    Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
+            summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
+    Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
+    // Page content and input (DewCommands+Page.swift)
+    Command(name: "js", usage: "js <script | -> [--tab <page>]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
+    Command(name: "text", usage: "text [--tab <page>] [--selector css]", summary: "A page's text (or one element's).") { dew, args in try await dew.text(args, html: false) },
+    Command(name: "html", usage: "html [--tab <page>] [--selector css]", summary: "A page's HTML (or one element's).") { dew, args in try await dew.text(args, html: true) },
+    Command(name: "elements", usage: "elements [--tab <page>] [--all]",
+            summary: "The links, buttons and fields on screen in a page, numbered for click / type (@3).") { dew, args in try await dew.elements(args) },
+    Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--timeout s]",
+            summary: "Clicks in a page: an element from `dew elements`, a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to.") { dew, args in try await dew.click(args) },
+    Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--timeout s]",
+            summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to.") { dew, args in try await dew.type(args) },
+    Command(name: "key", usage: "key <keys> [--tab <page>] [--wait] [--timeout s]",
+            summary: "Presses keys in a page (enter, escape, tab, cmd+a, down…). --wait: and waits for the page it leads to.") { dew, args in try await dew.key(args) },
+    Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--selector css]",
+            summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
+    Command(name: "dialog", usage: "dialog [accept [<text>] | dismiss | button <title>]",
+            summary: "A question over the page (an alert, a permission, a confirmation): shows it, or answers it.") { dew, args in try dew.dialog(args) },
+    // Screen and the app's own UI (DewCommands+Screen.swift)
+    Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full]",
+            summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it).") { dew, args in try await dew.screenshot(args) },
+    Command(name: "ui", usage: "ui [click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]",
+            summary: "Dew's own UI (the command bar, Settings, the sidebar): its state, and clicks and scrolling (window points), typing and keys into it.") { dew, args in try await dew.ui(args) },
+    Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
+    Command(name: "focus", usage: "focus", summary: "Brings Dew to the front.") { dew, _ in
+      try dew.delegate?.services?.windows.showActiveWindow() ?? { throw Failure("no window") }()
+      NSApp.activate()
+      return Output("Dew is in front.")
+    },
+    Command(name: "quit", usage: "quit", summary: "Quits Dew.") { _, _ in
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(200))
+        NSApp.terminate(nil)
+      }
+      return Output("Quitting Dew.")
+    },
+  ]
+
+  // MARK: Status
+
+  func status() throws -> Output {
+    let app = try app
+    let signedIn = app.backend?.account.isSignedIn ?? false
+    var lines = ["Dew \(AppVersion.display())"]
+    lines.append("account     " + (app.requiresSignIn ? "signed out (sign in in the app)" : signedIn ? "signed in" : "no account"))
+    let open = app.allWindows
+    lines.append("windows     \(open.count)")
+    let workspace = app.currentWorkspace
+    lines.append("workspace   " + (workspace.map { "\($0.displayTitle) (\(Self.shortID($0.id)), \($0.tabs.count) pages)" } ?? "none"))
+    let active = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab)
+    lines.append("page        " + (active.map { $0.isFreshNewPage ? "New Page" : "\(Self.clip($0.overriddenTitle ?? $0.title)) — \($0.url?.absoluteString ?? "")" } ?? "none"))
+    if let side = app.secondaryTabID.flatMap(app.tab) {
+      lines.append("side page   \(Self.clip(side.overriddenTitle ?? side.title)) — \(side.url?.absoluteString ?? "New Page")")
+    }
+    let overlays = overlayDescriptions(app)
+    lines.append("open over   " + (overlays.isEmpty ? "nothing" : overlays.joined(separator: ", ")))
+    lines.append("in front    " + (NSApp.isActive ? "yes" : "no (Dew is in the background)"))
+    var data: [String: Any] = ["version": AppVersion.display(), "signedIn": signedIn, "requiresSignIn": app.requiresSignIn]
+    data["setupShowing"] = app.onboarding != nil
+    data["windows"] = open.count
+    data["workspace"] = orNull(workspace.map { ["id": $0.id.uuidString, "title": $0.displayTitle] })
+    data["activeTab"] = orNull(active.map { ["id": $0.id.uuidString, "title": $0.overriddenTitle ?? $0.title, "url": orNull($0.url?.absoluteString)] })
+    data["sideTab"] = orNull(app.secondaryTabID?.uuidString)
+    data["overlays"] = overlays
+    data["active"] = NSApp.isActive
+    data["focusedArea"] = app.focusedArea.rawValue
+    data["focusMode"] = app.chrome.focusMode
+    data["sidebarShowing"] = app.chrome.leftPanelShowing
+    return Output(lines.joined(separator: "\n"), data: data)
+  }
+
+  /// What covers the window: the command system's modal (command bar, Settings, an alert), page questions, toasts.
+  func overlayDescriptions(_ app: AppState) -> [String] {
+    var items: [String] = []
+    if let modal = app.commandSystem?.env.modals.modal { items.append(Self.modalName(modal)) }
+    items += app.modals.stack.map { "question: \(Self.questionName($0))" }
+    items += app.toasts.visibleToasts.map { "toast: \($0.title)" }
+    return items
+  }
+
+  static func modalName(_ modal: Modal) -> String {
+    if case .accountPreferences(let category) = modal { return "Settings › \((category ?? .general).name)" }
+    let mirror = Mirror(reflecting: modal)
+    guard let child = mirror.children.first, let label = child.label else { return "\(modal)" }
+    if label == "lazySearch" { return "command bar" }
+    return label
+  }
+
+  static func questionName(_ modal: ModalPresenter.Modal) -> String {
+    switch modal {
+    case .confirmation(let c): return "\(c.title) — \(c.message) [\(c.buttons.map(\.title).joined(separator: " | "))]"
+    case .jsDialog(let r, _): return "page \(r.kind): \(r.message)"
+    case .permission(let r, _): return "\(r.origin?.host ?? "a page") asks for \(r.kinds.map { "\($0)" }.sorted().joined(separator: ", "))"
+    case .mediaCapture(let r, _, _): return "\(r.origin?.host ?? "a page") asks for \(r.kinds.map { "\($0)" }.sorted().joined(separator: ", "))"
+    case .httpAuth(let r): return "sign-in for \(r.origin?.host ?? "a site")"
+    case .externalProtocol(let r): return "open \(r.url.scheme ?? "an app") link"
+    case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")"
+    case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
+    case .whatsNew: return "What's new"
+    }
+  }
+
+  func windows() throws -> Output {
+    let app = try app
+    let open = app.allWindows
+    var rows: [[String]] = []
+    var data: [[String: Any]] = []
+    for (i, window) in open.enumerated() {
+      let controller = delegate?.services?.windows.controller(of: window)
+      let frame = controller?.window?.frame ?? .zero
+      let isActive = window === app.activeApp
+      rows.append(["\(i + 1)", isActive ? "*" : "", window.currentWorkspace?.displayTitle ?? "—",
+                   "\(Int(frame.width))×\(Int(frame.height))", controller?.window?.isVisible == true ? "" : "hidden"])
+      data.append(["number": i + 1, "active": isActive, "workspace": orNull(window.currentWorkspace?.id.uuidString),
+                   "title": orNull(window.currentWorkspace?.displayTitle),
+                   "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]])
+    }
+    return Output(Self.table(rows), data: data)
+  }
+
+  // MARK: Workspaces
+
+  func workspaces(_ args: DewArguments) throws -> Output {
+    let app = try app
+    guard let verb = args.positionals.first else {
+      let list = try listedWorkspaces()
+      var rows: [[String]] = []
+      var data: [[String: Any]] = []
+      for (i, w) in list.enumerated() {
+        var flags: [String] = []
+        if w.id == app.currentWorkspaceID { flags.append("current") }
+        if w.isPrivate { flags.append("private") }
+        if w.isSpecial { flags.append("special") }
+        rows.append(["\(i + 1)", Self.shortID(w.id), "\(w.icon) \(w.title)", "\(w.tabCount) pages", flags.joined(separator: ",")])
+        data.append(["number": i + 1, "id": w.id.uuidString, "title": w.title, "icon": w.icon, "pages": w.tabCount, "flags": flags])
+      }
+      return Output(Self.table(rows), data: data)
+    }
+    try requireBrowser()
+    let rest = Array(args.positionals.dropFirst())
+    switch verb.lowercased() {
+    case "new", "create":
+      // Quick workspaces are one now, Quick: no more temporary ones to make.
+      guard !args.has("temporary") else {
+        throw Failure("there are no temporary workspaces any more: Quick is one workspace, for pages without a home yet (dew run goToQuick)", code: 2)
+      }
+      let title = rest.joined(separator: " ")
+      guard let id = app.createWorkspace(title: title.isEmpty ? "New Workspace" : title, icon: args[option: "icon"] ?? "",
+                                         isPrivate: args.has("private"), switchTo: !args.has("background"))
+      else { throw Failure("couldn't make a workspace") }
+      return Output("made workspace \(Self.shortID(id))", data: ["id": id.uuidString])
+    case "go", "open", "switch":
+      let w = try namedWorkspace(rest, "go")
+      app.goToWorkspace(w.id)
+      return Output("now in \(w.title)", data: ["id": w.id.uuidString])
+    case "rename":
+      guard rest.count >= 2 else { throw Failure("usage: dew workspaces rename <ws> <title>", code: 2) }
+      let w = try workspace(rest[0], partialTitles: false)
+      guard let model = app.library.workspace(withID: w.id) else { throw Failure("that workspace is gone") }
+      app.actions.editWorkspace(model, title: rest.dropFirst().joined(separator: " "))
+      return Output("renamed to \(model.displayTitle)", data: ["id": w.id.uuidString, "title": model.displayTitle])
+    case "archive":
+      let w = try namedWorkspace(rest, "archive", partialTitles: false)
+      guard !w.isSpecial else { throw Failure("\(w.title) is one of Dew's own and can't be archived") }
+      app.archiveWorkspace(w.id)
+      return Output("archived \(w.title)", data: ["id": w.id.uuidString])
+    case "unarchive":
+      let w = try namedWorkspace(rest, "unarchive")
+      app.unarchiveWorkspace(w.id)
+      return Output("brought back \(w.title)", data: ["id": w.id.uuidString])
+    case "delete":
+      let w = try namedWorkspace(rest, "delete", partialTitles: false)
+      guard !w.isSpecial else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
+      app.deleteWorkspace(w.id, undoable: true)
+      return Output("deleted \(w.title) (dew run undoLastAction brings it back)", data: ["id": w.id.uuidString])
+    case "next":
+      app.goToNextWorkspace()
+      return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")
+    case "previous", "prev":
+      app.goToPreviousWorkspace()
+      return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")
+    default:
+      throw Failure("no workspaces command \"\(verb)\"", code: 2)
+    }
+  }
+
+  /// The workspace a verb names. Never a default: `dew workspaces delete` on its own mustn't take the one in front.
+  /// ("current" says it outright.)
+  func namedWorkspace(_ rest: [String], _ verb: String, partialTitles: Bool = true) throws -> WorkspaceSummary {
+    guard let ref = rest.first else { throw Failure("usage: dew workspaces \(verb) <ws>", code: 2) }
+    return try workspace(ref, partialTitles: partialTitles)
+  }
+
+  // MARK: Pages
+
+  func tabs(_ args: DewArguments) throws -> Output {
+    let app = try app
+    let workspaces: [WorkspaceSummary] = args.has("all") ? try listedWorkspaces() : [try workspace(args[option: "workspace"])]
+    var rows: [[String]] = []
+    var data: [[String: Any]] = []
+    for w in workspaces {
+      if workspaces.count > 1 { rows.append(["", "", "\(w.icon) \(w.title)".uppercased()]) }
+      let numbered = w.id == app.currentWorkspaceID
+      for (i, t) in try listedTabs(in: w.id).enumerated() {
+        let (row, entry) = tabRow(t, number: numbered ? i + 1 : nil, app: app)
+        rows.append(row)
+        data.append(entry)
+      }
+    }
+    if rows.isEmpty { return Output("no pages", data: data) }
+    return Output(Self.table(rows), data: data)
+  }
+
+  func tabInfo(_ args: DewArguments) throws -> Output {
+    let app = try app
+    let t = try tab(args.positionals.first ?? args[option: "tab"])
+    let (_, data) = tabRow(t, number: nil, app: app)
+    let tab = try browserTab(t)
+    let state = app.runtime.browser(for: tab)?.state
+    var info = data
+    info["canGoBack"] = state?.canGoBack ?? false
+    info["canGoForward"] = state?.canGoForward ?? false
+    info["zoom"] = tab.liveState.zoomLevel
+    let lines = [
+      "\(t.overriddenTitle ?? t.title)", t.url?.absoluteString ?? "New Page", "id \(t.id.uuidString)",
+      (data["flags"] as? [String]).map { $0.isEmpty ? "" : $0.joined(separator: ", ") } ?? "",
+    ].filter { !$0.isEmpty }
+    return Output(lines.joined(separator: "\n"), data: info)
+  }
+
+  func open(_ args: DewArguments) async throws -> Output {
+    try requireBrowser()
+    let app = try app
+    guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
+    let url = try url(from: text)
+    let asked = Date()
+    let workspaceID = try args[option: "workspace"].map { try workspace($0).id }
+    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background"),
+                                                                 createLast: true, workspaceID: workspaceID)),
+          var summary = app.tab(id) else { throw Failure("couldn't open the page") }
+    if args.has("wait") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
+    return Output("opened \(Self.shortID(id)) \(url.absoluteString)", data: ["id": id.uuidString, "url": summary.url?.absoluteString ?? url.absoluteString])
+  }
+
+  func go(_ args: DewArguments) throws -> Output {
+    try requireBrowser()
+    let t = try tab(args.positionals.first)
+    try app.goToTab(t.id)
+    return Output("now on \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])
+  }
+
+  func navigate(_ args: DewArguments) async throws -> Output {
+    try requireBrowser()
+    let app = try app
+    guard let text = args.rest(from: 0) else { throw Failure("usage: dew navigate <url or search>", code: 2) }
+    let url = try url(from: text)
+    var summary: TabSummary
+    var mark = NavigationMark(url: nil)
+    if args[option: "tab"] == nil, (app.activeTabID ?? app.primaryTabID) == nil {
+      // Nothing open: a new page, as the command bar would.
+      guard let id = app.createTab(url: url, options: TabOpenOptions(createLast: true)), let created = app.tab(id) else {
+        throw Failure("couldn't open the page")
+      }
+      summary = created
+    } else {
+      summary = try tab(args[option: "tab"])
+      mark = try navigationMark(summary)
+      app.navigate(tabID: summary.id, to: url)
+    }
+    if args.has("wait") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
+    return Output("\(Self.shortID(summary.id)) → \(url.absoluteString)", data: ["id": summary.id.uuidString, "url": url.absoluteString])
+  }
+
+  func history(_ args: DewArguments, forward: Bool) async throws -> Output {
+    try requireBrowser()
+    let app = try app
+    var t = try tab(args[option: "tab"] ?? args.positionals.first)
+    let state = try await browser(t).state
+    guard forward ? state.canGoForward : state.canGoBack else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
+    let mark = try navigationMark(t)
+    if forward { app.goForward(t.id) } else { app.goBack(t.id) }
+    if args.has("wait") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
+    return Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString])
+  }
+
+  func reload(_ args: DewArguments) async throws -> Output {
+    try requireBrowser()
+    var t = try tab(args[option: "tab"] ?? args.positionals.first)
+    let mark = try navigationMark(t)
+    try app.reload(t.id, ignoringCache: args.has("hard"))
+    if args.has("wait") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
+    return Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])
+  }
+
+  func close(_ args: DewArguments) throws -> Output {
+    try requireBrowser()
+    let app = try app
+    let refs = args.positionals.isEmpty ? [args[option: "tab"] ?? "active"] : args.positionals
+    // Resolved before any closes: numbers mean the list as it was.
+    let targets = try refs.map { try tab($0) }
+    for (i, t) in targets.enumerated() {
+      app.closeTab(t.id, source: .commandLine, stackUndo: i > 0, userInitiated: true, canUndo: true)
+    }
+    return Output("done with \(targets.count) page\(targets.count == 1 ? "" : "s")", data: ["ids": targets.map(\.id.uuidString)])
+  }
+
+  // MARK: Commands
+
+  func listCommands(_ args: DewArguments) throws -> Output {
+    let env = try env
+    let query = args.rest(from: 0)?.lowercased()
+    var rows: [[String]] = []
+    var data: [[String: Any]] = []
+    var listed = Set<CommandID>()
+    for command in env.paletteCommands() {
+      listed.insert(command.id)
+      let row = command.row
+      guard query.map({ row.searchText.contains($0) || command.id.rawValue.lowercased().contains($0) }) ?? true else { continue }
+      let keys = env.shortcuts.displayShortcut(for: command.id)?.dewDescription ?? row.fixedShortcut?.dewDescription ?? ""
+      let note = command.id.rawValue.hasPrefix("doc.") ? "(how-to)" : row.disabled ? "unavailable now" : ""
+      rows.append([command.id.rawValue, Self.clip(row.title, 50), keys, note])
+      data.append(["id": command.id.rawValue, "title": row.title, "subtitle": orNull(row.subtitle), "shortcut": keys,
+                   "category": "\(row.category)", "disabled": row.disabled])
+    }
+    if args.has("all") {
+      for id in env.registry.ids where !listed.contains(id) {
+        guard query.map({ id.rawValue.lowercased().contains($0) }) ?? true else { continue }
+        let keys = env.shortcuts.displayShortcut(for: id)?.dewDescription ?? ""
+        rows.append([id.rawValue, "(shortcut only)", keys, ""])
+        data.append(["id": id.rawValue, "title": NSNull(), "shortcut": keys, "shortcutOnly": true])
+      }
+    }
+    return Output(rows.isEmpty ? "no commands match" : Self.table(rows), data: data)
+  }
+
+  /// A command by id, else by title (exactly, then the only one containing it).
+  func command(_ text: String) throws -> CommandID {
+    let env = try env
+    if env.registry[CommandID(text)] != nil { return CommandID(text) }
+    let lower = text.lowercased()
+    if let id = env.registry.ids.first(where: { $0.rawValue.lowercased() == lower }) { return id }
+    let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") }
+    if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
+    // Every word of it in the title (or the command bar's keywords), enabled rows first.
+    let words = lower.split(separator: " ").map(String.init)
+    let partial = rows.filter { row in words.allSatisfy { row.row.searchText.contains($0) || row.id.rawValue.lowercased().contains($0) } }
+    let enabled = partial.filter { !$0.row.disabled }
+    if enabled.count == 1 { return enabled[0].id }
+    if enabled.isEmpty, partial.count == 1 { return partial[0].id }
+    if partial.isEmpty { throw Failure("no command \"\(text)\" (dew commands \(words.first ?? "") lists some)") }
+    let names = (enabled.isEmpty ? partial : enabled).prefix(8).map { "  \($0.id.rawValue)  \($0.row.title)" }.joined(separator: "\n")
+    throw Failure("\"\(text)\" matches \(partial.count) commands; use one's id:\n\(names)")
+  }
+
+  func runCommand(_ args: DewArguments) async throws -> Output {
+    let env = try env
+    guard let text = args.rest(from: 0) else { throw Failure("usage: dew run <command id or title>", code: 2) }
+    try requireBrowser()
+    let id = try command(text)
+    if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
+    let before = try overlayDescriptions(app)
+    // Titles change with the state ("Open split screen" / "Close split screen"): the one that was picked.
+    let title = env.row(id)?.title ?? id.rawValue
+    env.run(id)
+    // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
+    try? await Task.sleep(for: .milliseconds(120))
+    let opened = try overlayDescriptions(app).filter { !before.contains($0) }
+    return Output("ran \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
+                  data: ["command": id.rawValue, "opened": opened])
+  }
+
+  func press(_ args: DewArguments) async throws -> Output {
+    let env = try env
+    guard let text = args.rest(from: 0), let shortcut = DewKeys.parse(text) else { throw Failure("usage: dew press <keys> (cmd+t, shift+cmd+n, D)", code: 2) }
+    try requireBrowser()
+    let state = env.guaranteedMappingState(env.focusSnapshot)
+    let mapping = env.shortcuts.mapping(for: state)
+    let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
+    if let match = matches.first(where: { env.registry[$0.id] != nil }) ?? matches.first {
+      let before = try overlayDescriptions(app)
+      let title = env.row(match.id)?.title ?? match.id.rawValue
+      env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character))
+      try? await Task.sleep(for: .milliseconds(120))
+      let opened = try overlayDescriptions(app).filter { !before.contains($0) }
+      return Output("\(shortcut.glyphDescription): \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
+                    data: ["keys": shortcut.dewDescription, "command": match.id.rawValue, "opened": opened])
+    }
+    // Not one of Dew's: the page gets it, as it would from the keyboard.
+    let sent = try await key(args)
+    return Output("\(shortcut.glyphDescription) isn't a Dew shortcut; \(sent.text)", data: sent.data)
+  }
+
+  // MARK: Settings
+
+  func settings(_ args: DewArguments) throws -> Output {
+    let env = try env
+    let verb = args.positionals.first?.lowercased()
+    switch verb {
+    case "get":
+      guard let key = args.positionals.dropFirst().first else { throw Failure("usage: dew settings get <key>", code: 2) }
+      guard let setting = DewSettings.setting(key) else { throw Failure(DewSettingError.unknownKey(key).description) }
+      let value = setting.get(env)
+      return Output(Self.displayValue(value, setting.kind), data: ["key": setting.key, "value": value])
+    case "set":
+      let rest = Array(args.positionals.dropFirst())
+      guard rest.count >= 2 else { throw Failure("usage: dew settings set <key> <value>", code: 2) }
+      do {
+        var given = rest.dropFirst().joined(separator: " ")
+        // A folder means what it means in the shell (the app's own working directory is /).
+        if DewSettings.setting(rest[0])?.key == "downloads-folder", given != "ask" { given = path(given).path }
+        let value = try DewSettings.set(rest[0], to: given, env: env)
+        let kind = DewSettings.setting(rest[0])?.kind ?? .text
+        return Output("\(rest[0]) = \(Self.displayValue(value, kind))", data: ["key": rest[0], "value": value])
+      } catch let error as DewSettingError {
+        throw Failure(error.description, code: 2)
+      }
+    case "open":
+      env.modals.present(.accountPreferences(Self.preferencesCategory(args.positionals.dropFirst().first)))
+      return Output("opened Settings")
+    default:
+      let query = args.rest(from: 0)?.lowercased()
+      var rows: [[String]] = []
+      var data: [[String: Any]] = []
+      var section = ""
+      for setting in DewSettings.all {
+        guard query.map({ setting.key.contains($0) || setting.title.lowercased().contains($0) || setting.section.lowercased() == $0 }) ?? true else { continue }
+        if setting.section != section, query == nil { section = setting.section; rows.append(["", "", ""]); rows.append([section.uppercased(), "", ""]) }
+        let value = setting.get(env)
+        let kind: String
+        switch setting.kind {
+        case .bool: kind = "on|off"
+        case .choice(let choices): kind = choices.joined(separator: "|")
+        case .text: kind = "text"
+        }
+        rows.append([setting.key, Self.clip(Self.displayValue(value, setting.kind), 40), setting.title])
+        data.append(["key": setting.key, "value": value, "section": setting.section, "title": setting.title, "values": kind])
+      }
+      return Output(Self.table(rows).trimmingCharacters(in: .newlines), data: data)
+    }
+  }
+
+  static func displayValue(_ value: String, _ kind: DewSetting.Kind) -> String {
+    kind == .bool ? (value == "true" ? "on" : "off") : value
+  }
+
+  static func preferencesCategory(_ name: String?) -> PreferencesCategory {
+    let wanted = name?.lowercased().replacingOccurrences(of: "-", with: " ") ?? ""
+    return PreferencesCategory.allCases.first { $0.name.lowercased() == wanted || $0.name.lowercased().hasPrefix(wanted) && !wanted.isEmpty }
+      ?? .general
+  }
+
+  // MARK: Shortcuts
+
+  func shortcuts(_ args: DewArguments) throws -> Output {
+    let env = try env
+    let verb = args.positionals.first?.lowercased()
+    let rest = Array(args.positionals.dropFirst())
+    func keys(_ texts: [String]) throws -> [Shortcut] {
+      try texts.map { text in
+        guard let shortcut = DewKeys.parse(text) else { throw Failure("\"\(text)\" isn't a key combination (cmd+shift+k, opt+up, D)", code: 2) }
+        return shortcut
+      }
+    }
+    switch verb {
+    case "set", "add", "remove":
+      guard rest.count >= 2 else { throw Failure("usage: dew shortcuts \(verb!) <command> <keys>", code: 2) }
+      let id = try command(rest[0])
+      guard env.registry.remappableOrder.contains(id), env.row(id)?.fixedShortcut == nil else {
+        throw Failure("\(id.rawValue)'s shortcut is fixed (Settings › Shortcuts can't change it either)")
+      }
+      let given = try keys(Array(rest.dropFirst()))
+      var current = env.shortcuts.shortcuts(for: id)
+      switch verb {
+      case "set": current = given
+      case "add": current += given.filter { !current.contains($0) }
+      default: current.removeAll { given.contains($0) }
+      }
+      env.shortcuts.setShortcuts(current, for: id)
+      let shown = env.shortcuts.shortcuts(for: id).map(\.dewDescription)
+      let conflicts = env.shortcuts.conflictingCommandIDs.contains(id) ? " (another command has the same keys: dew shortcuts \(given.first?.dewDescription ?? ""))" : ""
+      return Output("\(id.rawValue): \(shown.isEmpty ? "none" : shown.joined(separator: ", "))\(conflicts)",
+                    data: ["command": id.rawValue, "shortcuts": shown])
+    case "reset":
+      if args.has("all") {
+        env.shortcuts.resetAll()
+        return Output("every shortcut is back to Dew's own")
+      }
+      guard let name = rest.first else { throw Failure("usage: dew shortcuts reset <command> | --all", code: 2) }
+      let id = try command(name)
+      env.shortcuts.resetToDefault(id)
+      let shown = env.shortcuts.shortcuts(for: id).map(\.dewDescription)
+      return Output("\(id.rawValue): \(shown.isEmpty ? "none" : shown.joined(separator: ", "))", data: ["command": id.rawValue, "shortcuts": shown])
+    default:
+      let query = args.rest(from: 0)
+      let parsed = query.flatMap(DewKeys.parse)
+      var rows: [[String]] = []
+      var data: [[String: Any]] = []
+      for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) }) {
+        let shortcuts = env.shortcuts.shortcuts(for: id)
+        let title = env.row(id)?.title ?? ""
+        if let query {
+          let lower = query.lowercased()
+          let byKeys = parsed.map { p in shortcuts.contains { $0.key == p.key && $0.modifiers == p.modifiers } } ?? false
+          guard byKeys || id.rawValue.lowercased().contains(lower) || title.lowercased().contains(lower) else { continue }
+        } else if shortcuts.isEmpty {
+          continue
+        }
+        let custom = !env.shortcuts.isDefault(id)
+        rows.append([id.rawValue, shortcuts.map(\.dewDescription).joined(separator: ", "), Self.clip(title, 44), custom ? "changed" : ""])
+        data.append(["command": id.rawValue, "title": title, "shortcuts": shortcuts.map(\.dewDescription), "changed": custom])
+      }
+      let header = "mapping: \(env.settings.settings.shortcutMappingMode.rawValue) (dew settings set shortcut-mapping …)\n"
+      return Output(rows.isEmpty ? "no shortcuts match" : header + Self.table(rows), data: data)
+    }
+  }
+
+  // MARK: History
+
+  func historyList(_ args: DewArguments) throws -> Output {
+    let app = try app
+    var limit = 30
+    if let text = args[option: "limit"] {
+      guard let given = Int(text), given > 0 else { throw Failure("--limit needs a positive number", code: 2) }
+      limit = given
+    }
+    let query = args.rest(from: 0)?.lowercased()
+    let entries = app.historyEntries().filter { entry in
+      query.map { entry.displayTitle.lowercased().contains($0) || entry.url.absoluteString.lowercased().contains($0) } ?? true
+    }.prefix(limit)
+    let rows = entries.map { [Self.clip($0.displayTitle, 50), Self.clip($0.url.absoluteString, 70)] }
+    let data = entries.map { ["title": $0.displayTitle, "url": $0.url.absoluteString] }
+    return Output(rows.isEmpty ? "nothing in history matches" : Self.table(rows), data: Array(data))
+  }
+
+  // MARK: Questions over the page
+
+  func dialog(_ args: DewArguments) throws -> Output {
+    let app = try app
+    // A mini-window's page asks in the mini-window.
+    let presenters = [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    guard let modals = presenters.first(where: { $0.current != nil }), let top = modals.current else {
+      return Output("nothing is asking", data: ["question": NSNull()])
+    }
+    let verb = args.positionals.first?.lowercased()
+    let name = Self.questionName(top)
+    switch verb {
+    case nil:
+      return Output(name, data: ["question": name, "count": presenters.reduce(0) { $0 + $1.stack.count }])
+    case "accept", "allow", "ok", "yes":
+      modals.remove(id: top.id)
+      switch top {
+      case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)
+      case .permission(let request, _): request.respond(.allow, remember: false)
+      case .mediaCapture(let request, _, _): request.respond(allowed: request.kinds, remember: false)
+      case .externalProtocol(let request): request.respond(open: true, remember: false)
+      case .certificate(let request): request.respond(proceed: true)
+      case .confirmation(let request):
+        guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
+        main.action()
+      case .httpAuth, .popup, .whatsNew:
+        modals.present(top)
+        throw Failure("answer this one in the app (or dew dialog dismiss)")
+      }
+      return Output("accepted: \(name)")
+    case "dismiss", "deny", "cancel", "no":
+      modals.dismiss()
+      return Output("dismissed: \(name)")
+    case "button":
+      guard case .confirmation(let request) = top, let title = args.rest(from: 1) else { throw Failure("usage: dew dialog button <title> (for a confirmation)", code: 2) }
+      guard let button = request.buttons.first(where: { $0.title.lowercased() == title.lowercased() }) else {
+        throw Failure("its buttons are \(request.buttons.map(\.title).joined(separator: ", "))")
+      }
+      modals.remove(id: top.id)
+      button.action()
+      return Output("pressed \(button.title)")
+    default:
+      throw Failure("usage: dew dialog [accept [text] | dismiss | button <title>]", code: 2)
+    }
+  }
+
+  func modal(_ args: DewArguments) throws -> Output {
+    let env = try env
+    if args.positionals.first?.lowercased() == "close" {
+      guard let modal = env.modals.modal else { return Output("nothing is open") }
+      env.modals.dismiss()
+      return Output("closed \(Self.modalName(modal))")
+    }
+    let items = try overlayDescriptions(app)
+    return Output(items.isEmpty ? "nothing is open" : items.joined(separator: "\n"), data: ["open": items])
+  }
+}

@@ -94,6 +94,11 @@ final class ModalPresenter {
     gone.forEach(Self.answerDefault)
   }
 
+  /// The alert, confirm or prompt `tabID`'s page is waiting on.
+  func jsDialog(of tabID: UUID) -> Modal? {
+    stack.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
+  }
+
   private func asker(of modal: Modal) -> UUID? {
     if case .popup(_, let sourceTabID) = modal { return sourceTabID }
     return askers[modal.id]

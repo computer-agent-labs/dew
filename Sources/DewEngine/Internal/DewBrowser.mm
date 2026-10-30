@@ -4088,6 +4088,12 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 // MARK: Keyboard, dialogs, permissions, menus
 
 - (BOOL)onKeyEvent:(NSEvent*)event pre:(BOOL)pre {
+  // A key sent through DevTools (`dew key`) is for this page alone, but Chromium builds it an NSEvent with no window, and
+  // it would run the app's shortcuts for whichever page has the keyboard (⌘W closing that page) whenever the app is
+  // active. Before the page: it goes on to the page. After: taken, or Chromium would offer it to the main menu.
+  if (event.window == nil && event.windowNumber == 0) {
+    return !pre;
+  }
   id<DewBrowserDelegate> d = self.delegate;
   return d ? [d browser:self handleKeyEvent:event preDispatch:pre] : NO;
 }

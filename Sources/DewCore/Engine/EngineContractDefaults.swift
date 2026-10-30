@@ -67,8 +67,15 @@ public extension ExtensionsController {
   func isolatedProfileExtensionsDidChange() {}
 }
 
+/// An engine that has no DevTools protocol (`BrowserHandle.devToolsMethod`).
+public struct DevToolsUnavailable: Error, CustomStringConvertible {
+  public init() {}
+  public var description: String { "this engine has no DevTools protocol" }
+}
+
 public extension BrowserHandle {
   func rendererProcessIDs() async -> [Int32] { [] }
+  func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }

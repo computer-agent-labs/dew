@@ -9,6 +9,7 @@ import SwiftUI
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
   @State private var revision = 0
+  @State private var install = DewCommandInstall()
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -31,6 +32,44 @@ struct AdvancedPreferencesView: View {
                        subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
                          : "Uses less battery. Reload YouTube to apply.",
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
+      }
+      SettingsGroup("Command line") {
+        SettingsToggle("Control Dew from the command line",
+                       subtitle: "The dew command, and agents you run with it, can open and read your pages, change settings and take screenshots.",
+                       isOn: pref(.allowCommandLineControl))
+        if revision >= 0, ctx.boolPreference(.allowCommandLineControl), install.isAvailable {
+          DewCommandRow(install: install)
+        }
+      }
+    }
+  }
+}
+
+/// Settings › Advanced › Command line: gets `dew` onto the PATH, or says how in Terminal when the button can't.
+struct DewCommandRow: View {
+  let install: DewCommandInstall
+
+  private func shown(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
+
+  var body: some View {
+    switch install.state {
+    case .notInstalled:
+      SettingsRow("Install the dew command", subtitle: "So you can run it in Terminal. Or run this there: \(install.terminalCommand)") {
+        SettingsButton("Install", id: "dewInstall") { Task { await install.install() } }
+      }
+    case .installed(let link, let pathLine?, _):
+      SettingsRow("The dew command is installed at \(shown(link))", subtitle: "Add this to your shell profile, then open a new Terminal window: \(pathLine)") {
+        SettingsButton("Copy", id: "dewCopyPathLine") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(pathLine, forType: .string)
+        }
+      }
+    case .installed(let link, nil, let checkedPATH):
+      SettingsRow("The dew command is installed at \(shown(link))",
+                  subtitle: checkedPATH ? "Try dew status in Terminal." : "Try dew status in Terminal. If it isn't found, add \(shown(link.deletingLastPathComponent())) to your PATH.")
+    case .failed(let message):
+      SettingsRow("Couldn't install the dew command", subtitle: "\(message) Run this in Terminal to choose what to do: \(install.terminalCommand)") {
+        SettingsButton("Try again", id: "dewInstall") { Task { await install.install() } }
       }
     }
   }

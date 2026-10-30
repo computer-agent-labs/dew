@@ -156,6 +156,16 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return json
   }
 
+  func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    let paramsJSON = params.isEmpty ? nil
+      : (try? JSONSerialization.data(withJSONObject: params)).flatMap { String(data: $0, encoding: .utf8) }
+    let (json, error): (String?, String?) = await withCheckedContinuation { c in
+      core.executeDevToolsMethod(method, paramsJSON: paramsJSON) { j, e in c.resume(returning: (j, e)) }
+    }
+    if let error { throw EngineError.failed("\(method): \(error)") }
+    return json ?? "{}"
+  }
+
   /// CDP `Emulation.setUserAgentOverride` on the page's own DevTools session (kept for the browser's life, so it holds
   /// across navigations); an empty user agent removes the override.
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {

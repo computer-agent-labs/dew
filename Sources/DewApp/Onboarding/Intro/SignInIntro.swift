@@ -286,7 +286,7 @@ final class SignInIntro: NSObject {
   /// later and only on the card's Space, so a Space change that came with it ends the intro instead of being pulled back;
   /// not more than a few times, so an app that grabs it back each time doesn't fight it.
   private func keepFocus(from other: NSRunningApplication?) {
-    guard !isFinished, capture == nil, !AppActivation.suppressed, let other,
+    guard !isFinished, capture == nil, !AppActivation.suppressedAtLaunch, let other,
           other.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
     let name = other.bundleIdentifier ?? "another app"
     DispatchQueue.main.async { [weak self] in
@@ -306,12 +306,12 @@ final class SignInIntro: NSObject {
     guard let front = popups.first, let lowest = popups.last else {
       // Back at its usual level, the card lands under windows it was over while it played (the app that was in front when
       // Dew opened, say): it stays in front of them.
-      if !AppActivation.suppressed { window.orderFront(nil) }
+      if !AppActivation.suppressedAtLaunch { window.orderFront(nil) }
       return
     }
     Self.log.notice("\(popups.count) pop-up(s) came during the intro: in front of the card")
     window.order(.below, relativeTo: lowest.number)
-    guard !AppActivation.suppressed, let owner = NSRunningApplication(processIdentifier: front.pid), !owner.isTerminated,
+    guard !AppActivation.suppressedAtLaunch, let owner = NSRunningApplication(processIdentifier: front.pid), !owner.isTerminated,
           owner.activationPolicy != .prohibited else { return }
     // Its activation brings its main window forward too, over the card: the card goes back under the pop-ups once it's in.
     // These hold the intro (its owner lets go of it once it's done) till the observer goes, 2 s at most.
