@@ -15,6 +15,39 @@ import SwiftUI
 ///   (`AppState.showsStandInDesktop`), so the glass shows the same thing on any desktop, hidden or not.
 @MainActor
 enum UIScenarios {
+  /// Scenarios the build adds to `Scenario`'s: an object found by name at run time, none in a build without them.
+  static let extras = (NSClassFromString("DewUIScenarioExtras") as? NSObject.Type)?.init() as? any UIScenarioExtras
+
+  /// Every scenario's name: `Scenario`'s, then `extras`'.
+  static var allNames: [String] { Scenario.allCases.map(\.rawValue) + (extras?.names ?? []) }
+
+  /// A scenario by its name, `Scenario`'s or one of `extras`'.
+  @MainActor
+  struct Named {
+    let name: String
+
+    init?(_ name: String) {
+      guard Scenario(rawValue: name) != nil || UIScenarios.extras?.names.contains(name) == true else { return nil }
+      self.name = name
+    }
+
+    func perform(app: AppState, window: NSWindow) async {
+      if let scenario = Scenario(rawValue: name) {
+        await scenario.perform(app: app, window: window)
+      } else {
+        await UIScenarios.extras?.perform(name, app: app, window: window)
+      }
+    }
+
+    func reset(app: AppState) async {
+      if let scenario = Scenario(rawValue: name) {
+        await scenario.reset(app: app)
+      } else {
+        await UIScenarios.extras?.reset(name, app: app)
+      }
+    }
+  }
+
   /// `--ui-snapshot-dir` (scenarios that record a sequence write into it themselves).
   static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
   /// Extensions `wsextensions` pinned (its cleanup unpins only those).
@@ -74,12 +107,12 @@ enum UIScenarios {
     let dir = URL(fileURLWithPath: (flags["ui-snapshot-dir"].flatMap { $0 } ?? "/tmp/dew-ui-snapshots") as String)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     snapshotDir = dir
-    let names = list == "all" ? Scenario.allCases.map(\.rawValue) : list.split(separator: ",").map(String.init)
+    let names = list == "all" ? allNames : list.split(separator: ",").map(String.init)
     let stay = flags["ui-stay"] != nil
     Task { @MainActor in
       try? await Task.sleep(for: .milliseconds(900))
       for name in names {
-        guard let scenario = Scenario(rawValue: name) else { continue }
+        guard let scenario = Named(name) else { continue }
         await scenario.perform(app: app, window: window)
         try? await Task.sleep(for: .milliseconds(700))
         WindowSnapshot.write(window: window, to: dir.appendingPathComponent("\(name).png"))
@@ -129,7 +162,8 @@ enum UIScenarios {
       wsextensions, whatsnew, updateready, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
-      privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges
+      privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
+      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -322,6 +356,22 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
       case .autosyncprefs:
         app.commandSystem?.env.modals.present(.autoSyncPreferences)
+        try? await Task.sleep(for: .milliseconds(500))
+      case .prefslinks, .prefsdewagent, .prefsaccount, .prefsshortcuts, .prefswebsites, .prefswebdata, .prefsprofiles, .prefspasswords,
+           .prefsadvanced:
+        // Every Settings tab, for the settings redesign's before/after rounds.
+        let category: PreferencesCategory = switch self {
+        case .prefslinks: .pagesAndLinks
+        case .prefsdewagent: .dewAgent
+        case .prefsaccount: .account
+        case .prefsshortcuts: .shortcuts
+        case .prefswebsites: .websiteSettings(.settings)
+        case .prefswebdata: .websiteSettings(.manageWebsiteData)
+        case .prefsprofiles: .profiles
+        case .prefspasswords: .passwordManager
+        default: .advanced
+        }
+        app.commandSystem?.env.modals.present(.accountPreferences(category))
         try? await Task.sleep(for: .milliseconds(500))
       case .privatecommand:
         // ⌘K, "incog": the command that makes an incognito workspace, its symbol and ⇧W.
@@ -659,7 +709,8 @@ enum UIScenarios {
         }
         for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         if self == .privatewsdark { NSApp.appearance = nil }
-      case .privatecommand, .syncprefs, .autosyncprefs:
+      case .privatecommand, .syncprefs, .autosyncprefs, .prefslinks, .prefsdewagent, .prefsaccount, .prefsshortcuts, .prefswebsites, .prefswebdata,
+           .prefsprofiles, .prefspasswords, .prefsadvanced:
         app.commandSystem?.env.modals.dismiss()
       case .privatehistory:
         app.commandSystem?.env.modals.dismiss()
@@ -1000,4 +1051,12 @@ struct StandInDesktopView: View {
       .clipped()
       .allowsHitTesting(false)
   }
+}
+
+/// Scenarios a build adds to `UIScenarios.Scenario`'s, by name (`UIScenarios.extras`).
+@MainActor
+protocol UIScenarioExtras: AnyObject {
+  var names: [String] { get }
+  func perform(_ name: String, app: AppState, window: NSWindow) async
+  func reset(_ name: String, app: AppState) async
 }
