@@ -120,6 +120,7 @@ final class OnboardingSystem {
       guard let self, let app else { return false }
       return app.onboarding === self && !app.requiresSignIn
     }
+    followSignIn(app)
     onFinished = { [weak app] in
       guard let app else { return }
       app.onboarding = nil
@@ -321,12 +322,31 @@ final class OnboardingSystem {
   func goBack() {
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
-      if let importer, let flow = importFlow, flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
-        importer.cancelImport(flow)
-        flow.problem = nil
-      }
+      if stopWaitingForSwitch() { importFlow?.problem = nil }
     }
     model.back()
+  }
+
+  /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by
+  /// itself after signing back in; the page then says it was cancelled, with Try again.
+  private func followSignIn(_ app: AppState) {
+    withObservationTracking {
+      _ = app.requiresSignIn
+    } onChange: { [weak self, weak app] in
+      Task { @MainActor [weak self, weak app] in
+        guard let self, let app else { return }
+        if app.requiresSignIn { self.stopWaitingForSwitch() }
+        self.followSignIn(app)
+      }
+    }
+  }
+
+  /// Stops a wait for a System Settings switch (Files & Folders, Full Disk Access); true if one was waiting.
+  @discardableResult private func stopWaitingForSwitch() -> Bool {
+    guard let importer, let flow = importFlow,
+          flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess else { return false }
+    importer.cancelImport(flow)
+    return true
   }
 
   func openSettings(for permission: ImportPermission) { importer?.openSettings(for: permission) }

@@ -422,7 +422,7 @@ extension DewAccountSuites {
 
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
     // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
-    s.test("setup: back, or signing out, while it waits for a switch stops the wait; nothing comes in behind",
+    s.test("setup: back, or signing out (even signing back in), while it waits for a switch stops the wait; nothing comes in behind",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
       try await E2EDew.resetMock(ctx)
@@ -431,9 +431,13 @@ extension DewAccountSuites {
       let app = try ctx.unwrap(E2EDew.app, "app")
       let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
       try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester")
+      // The account gate on (automation turns it off), so signing out puts up the sign-in card.
+      let gate = app.enforcesAccountGate
+      app.enforcesAccountGate = true
       let restore = SetupRestore(app: app)
       let opener = importer.openSystemSettings
       ctx.onCleanup {
+        app.enforcesAccountGate = gate
         app.onboarding = nil
         restore.restore()
         importer.openSystemSettings = opener
@@ -476,11 +480,15 @@ extension DewAccountSuites {
       try await bringItOverAndWait()
       backend.account.logOut()
       try await ctx.waitUntil("signed out: the sign-in card", timeout: 5) { app.requiresSignIn }
+      try await ctx.waitUntil("signing out stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
+      // Signed back in before Dew comes back to the front: the old wait doesn't pick up where it was.
+      try await E2EDew.signIn(ctx, email: "setup-wait@example.com", name: "Wait Tester")
+      try await ctx.waitUntil("signed in again: setup", timeout: 5) { !app.requiresSignIn }
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-      try await ctx.waitUntil("the wait ends", timeout: 5) { flow.access != .waitingForBrowserData && flow.access != .checking }
-      await ctx.sleep(1)
-      ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in behind the sign-in card", "\(flow.stage)")
+      await ctx.sleep(1.5)
+      ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in by itself", "\(flow.stage)")
+      ctx.expectEqual(flow.problem?.kind, .cancelled, "the page says the import was cancelled (Try again brings it)")
     }
   }
 }
