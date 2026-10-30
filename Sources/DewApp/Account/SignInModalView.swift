@@ -15,10 +15,10 @@ struct SignInModalView: View {
   var welcomeWindow = false
   /// The window's corners, for the card (the card is the window).
   var windowCornerRadius: CGFloat = 16
-  /// How far the card has come in (no intro yet: all of it).
-  var reveal = SignInCardReveal.shown
 
   @Environment(\.commandEnvironment) private var env
+  /// The window's: its first-launch intro (`SignInIntro`), if one plays.
+  @Environment(AppState.self) private var appState: AppState?
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
 
@@ -85,7 +85,14 @@ struct SignInModalView: View {
   // place on the right.
 
   private var welcomeCard: some View {
-    SignInCard(cornerRadius: windowCornerRadius, reveal: reveal) {
+    SignInIntroScope(model: appState?.signInIntro) {
+      card
+    }
+    .e2eFrame("signin.welcomeWindow")
+  }
+
+  private var card: some View {
+    SignInCard(cornerRadius: windowCornerRadius) {
       if let account {
         cardColumn(account)
       } else {
@@ -101,10 +108,7 @@ struct SignInModalView: View {
         SignInAppPreview()
       }
     }
-    .overlay {
-      if reveal.isComplete { Color.clear.e2eFrame("signin.welcomeReady").allowsHitTesting(false) }
-    }
-    .e2eFrame("signin.welcomeWindow")
+    .overlay { SignInWelcomeReady() }
   }
 
   @ViewBuilder
@@ -115,8 +119,8 @@ struct SignInModalView: View {
     case .askForName: cardAskForName(account)
     default:
       VStack(alignment: .leading, spacing: 0) {
-        SignInWelcomeTitle().padding(.bottom, 26).signInReveal(.title, reveal)
-        cardActions(account).signInReveal(.actions, reveal)
+        SignInWelcomeTitle().signInIntroInkShadow().signInIntroGlide(.title).padding(.bottom, 26)
+        cardActions(account)
       }
     }
   }
@@ -135,6 +139,7 @@ struct SignInModalView: View {
       .buttonStyle(SignInCardButtonStyle(.google))
       .disabled(working)
       .e2eFrame("signin.google")
+      .signInReveal(.button(0, filled: false))
       Button { signInWithApple(account) } label: {
         HStack(spacing: 8) {
           Image(systemName: "applelogo").font(.system(size: 14))
@@ -144,7 +149,8 @@ struct SignInModalView: View {
       .buttonStyle(SignInCardButtonStyle(.apple))
       .disabled(working)
       .e2eFrame("signin.apple")
-      SignInOrDivider().padding(.vertical, 2)
+      .signInReveal(.button(1, filled: true))
+      SignInOrDivider().padding(.vertical, 2).signInReveal(.button(2, filled: false))
       SignInFieldRow(fieldID: "signin.email", buttonID: "signin.continueEmail", disabled: working, focus: { focusedField = .email },
                      submit: { continueWithEmail(account) }) {
         TextField(text: $email, prompt: Text("Email")) { EmptyView() }
@@ -152,6 +158,8 @@ struct SignInModalView: View {
           .onSubmit { continueWithEmail(account) }
           .disabled(working)
       }
+      // A filled control (the arrow): never blurred.
+      .signInReveal(.button(3, filled: true))
     }
     .overlay(alignment: .bottomLeading) {
       cardStatus(account)

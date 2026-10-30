@@ -6,40 +6,91 @@ import SwiftUI
 // home", the ways to sign in and the footer; the right side shows the app (`SignInAppPreview`). `SignInModalView` fills
 // the column for each step of the sign-in.
 
-/// The card's parts, in the order an intro brings them in.
-enum SignInCardPart: Int, CaseIterable {
-  case logo, title, actions, footer, preview
-}
-
-/// How far the card has come in, as one value from 0 (nothing shown) to 1 (all in place), so an intro animation can
-/// drive every part from one animated number. Each part comes in over its own stretch of it, one after another. There's
-/// no intro yet (designed separately): the card shows at 1.
+/// How far the card has come in: the first-launch intro's moment (way 3; `SignInIntro`), one clock for every part. It
+/// reaches the card's views through the environment (`signInReveal`); at rest (no intro, or once it's over) everything
+/// is in place.
 struct SignInCardReveal: Equatable {
-  var progress: Double = 1
+  var frame = IntroFrame.settled
 
   static let shown = SignInCardReveal()
 
-  /// How far `part` has come in (0…1).
-  func amount(_ part: SignInCardPart) -> Double {
-    let span = 0.4
-    let start = Double(part.rawValue) * (1 - span) / Double(SignInCardPart.allCases.count - 1)
-    return min(1, max(0, (progress - start) / span))
-  }
+  var isComplete: Bool { frame.isFinished }
 
-  var isComplete: Bool { progress >= 1 }
+  /// `part` at this moment.
+  func state(_ part: IntroPart) -> IntroRevealState {
+    isComplete ? .shown : IntroTiming.current.state(part, at: frame.signTime)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var signInReveal = SignInCardReveal.shown
 }
 
 extension View {
-  /// `part` of the sign-in card as far in as `reveal` says: faded and a little low until it's in.
-  func signInReveal(_ part: SignInCardPart, _ reveal: SignInCardReveal) -> some View {
-    let amount = reveal.amount(part)
-    return opacity(amount).offset(y: (1 - amount) * 8)
+  /// `part` of the sign-in card as far in as the intro has brought it (`SignInCardReveal`): faded, scaled, moved and
+  /// blurred until it's in.
+  func signInReveal(_ part: IntroPart) -> some View { modifier(SignInRevealModifier(part: part)) }
+
+  /// The name or the line written large on the ripple's glass, gliding to its place in the column.
+  func signInIntroGlide(_ word: SignInIntroWord) -> some View { modifier(SignInIntroGlide(word: word)) }
+
+  /// The white type's soft shadow while it's on the ripple's glass, for its brighter parts; gone as the ink turns.
+  func signInIntroInkShadow() -> some View { modifier(SignInIntroInkShadow()) }
+}
+
+private struct SignInIntroInkShadow: ViewModifier {
+  @Environment(\.signInReveal) private var reveal
+
+  func body(content: Content) -> some View {
+    if !reveal.isComplete {
+      let timing = IntroTiming.current
+      content.shadow(color: .black.opacity(timing.inkShadowOpacity * timing.inkShadow(at: reveal.frame.rippleTime)), radius: 3, y: 1)
+    } else {
+      content
+    }
   }
 }
 
-/// The card's left column.
+private struct SignInRevealModifier: ViewModifier {
+  let part: IntroPart
+  @Environment(\.signInReveal) private var reveal
+
+  func body(content: Content) -> some View {
+    let state = reveal.state(part)
+    content
+      .opacity(state.opacity)
+      .scaleEffect(state.scale)
+      .offset(x: state.dx, y: state.dy)
+      .blur(radius: state.blur)
+  }
+}
+
+enum SignInIntroWord { case name, title }
+
+/// Starts larger at its spot on the ripple's glass (`IntroTiming.nameY`/`titleY`, card points) and glides to where the
+/// column puts it.
+private struct SignInIntroGlide: ViewModifier {
+  let word: SignInIntroWord
+  @Environment(\.signInReveal) private var reveal
+  /// Its place in the card, unmoved (read outside the move).
+  @State private var frame = CGRect.zero
+
+  func body(content: Content) -> some View {
+    let timing = IntroTiming.current
+    let m = reveal.isComplete ? 1 : timing.glide(at: reveal.frame.signTime)
+    let to = word == .name ? CGPoint(x: timing.nameX, y: timing.nameY) : CGPoint(x: Metrics.signInWindowSize.width / 2, y: timing.titleY)
+    let scale = word == .name ? timing.nameScale : timing.titleScale
+    content
+      .scaleEffect(scale + (1 - scale) * m)
+      .offset(x: (to.x - frame.midX) * (1 - m), y: (to.y - frame.midY) * (1 - m))
+      .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SignInCardMetrics.space)) } action: { frame = $0 }
+  }
+}
+
+/// The card's left column, and its coordinate space (the card's: the window's).
 enum SignInCardMetrics {
   static let columnWidth: CGFloat = 310
+  static let space = "signInCard"
 }
 
 /// The card's colours: the brand's, fixed in both appearances (as the approved images).
@@ -56,28 +107,29 @@ enum SignInCardColors {
 struct SignInCard<Middle: View, Slot: View>: View {
   /// The window's corners (`WindowCorners`): the card is the window.
   let cornerRadius: CGFloat
-  var reveal = SignInCardReveal.shown
   @ViewBuilder let middle: Middle
   @ViewBuilder let slot: Slot
 
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 0) {
-        SignInLogo().padding(.top, 34).signInReveal(.logo, reveal)
+        SignInLogo().signInIntroInkShadow().signInIntroGlide(.name).padding(.top, 34)
         Spacer()
         middle
         Spacer()
-        SignInFooter().signInReveal(.footer, reveal)
+        SignInFooter().signInReveal(.footer)
       }
       .frame(width: SignInCardMetrics.columnWidth)
       .padding(.horizontal, 34)
       .padding(.vertical, 30)
       slot
         .padding(20)
-        .signInReveal(.preview, reveal)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background { SignInGlass(cornerRadius: cornerRadius) }
+    .coordinateSpace(.named(SignInCardMetrics.space))
+    .background { SignInIntroGlass(cornerRadius: cornerRadius) }
+    // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
   }
 }
 
@@ -103,41 +155,215 @@ struct SignInGlass: View {
   }
 }
 
-/// The Dew logo and name.
-struct SignInLogo: View {
-  var size: CGFloat = 22
+/// The card's glass in the intro (`SignInCardReveal`): it comes in over the ripple's sheet (dark: its frost ahead of its
+/// tint, so the desktop is frosted out before it darkens), a band of light crosses it, and the sunrise's glow lingers
+/// low in it as the sheet leaves; all under the type. At rest, `SignInGlass`.
+struct SignInIntroGlass: View {
+  let cornerRadius: CGFloat
+  @Environment(\.signInReveal) private var reveal
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    HStack(spacing: 7) {
-      DewImage.logoIcon.resizable().scaledToFit().frame(height: size)
-      Text(verbatim: "Dew").font(DewFont.display(size * 0.82, weight: .semibold)).foregroundStyle(.primary)
+    if reveal.isComplete {
+      SignInGlass(cornerRadius: cornerRadius)
+    } else {
+      let timing = IntroTiming.current
+      let frame = reveal.frame
+      let dark = colorScheme == .dark
+      let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      ZStack {
+        if timing.glassRadial > 0, frame.glass < 1 {
+          // Condensing from the words outward: a soft-edged disc that grows past the card's corners.
+          SignInGlass(cornerRadius: cornerRadius)
+            .mask {
+              Circle().fill(.black).frame(width: 40 + 2600 * frame.glass, height: 40 + 2600 * frame.glass)
+                .blur(radius: 70).position(x: Metrics.signInWindowSize.width / 2, y: 250)
+            }
+            .opacity(min(1, frame.glass * 2.5))
+        } else if dark, timing.glassBlurLeadDark > 0, frame.glass < 1, LiquidGlass.isAvailable {
+          // Both fading in together left the desktop showing through a grey card. The tint on its own ramp, passing
+          // through a smoky violet (a neutral grey at half strength went olive over a violet desktop) to the ink.
+          let tint = timing.darkTint(at: frame.rippleTime, glass: frame.glass), w = tint * tint
+          let violet = (r: 0.26, g: 0.2, b: 0.45), ink = (r: 21.0 / 255, g: 23.0 / 255, b: 30.0 / 255)
+          shape.fill(Color.clear).liquidGlass(in: shape).opacity(frame.frost)
+          shape.fill(Color(red: violet.r + (ink.r - violet.r) * w, green: violet.g + (ink.g - violet.g) * w,
+                           blue: violet.b + (ink.b - violet.b) * w).opacity(Palette.glassFillOpacity(dark: true)))
+            .opacity(tint)
+          GlassRim(cornerRadius: cornerRadius).opacity(frame.glass)
+        } else {
+          SignInGlass(cornerRadius: cornerRadius).opacity(frame.glass)
+        }
+        if let band = timing.band(at: frame.rippleTime, dark: dark) {
+          GeometryReader { proxy in
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white.opacity(band.strength), location: 0.5),
+                                   .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+              .frame(width: band.width, height: proxy.size.height * 2)
+              .rotationEffect(.degrees(20))
+              .offset(x: -300 + (proxy.size.width + 600) * band.position, y: -proxy.size.height / 2)
+              .blendMode(.plusLighter)
+          }
+          .clipShape(shape)
+        }
+        let glow = timing.sunGlow(at: frame.rippleTime, dark: dark, glass: frame.glass)
+        if glow.strength > 0.001 {
+          let colors = glow.dark
+            ? [Color(red: 1, green: 0.56, blue: 0.37), Color(red: 1, green: 0.56, blue: 0.37).opacity(0.3), .clear]
+            : [Color(red: 1, green: 0.62, blue: 0.3), Color(red: 1, green: 0.45, blue: 0.4).opacity(0.5), .clear]
+          RadialGradient(colors: colors, center: UnitPoint(x: 0.5, y: 1.15), startRadius: 0, endRadius: 520)
+            .opacity(glow.strength)
+            .blendMode(glow.dark ? .plusLighter : .normal)
+            .clipShape(shape)
+        }
+      }
+      .allowsHitTesting(false)
     }
-    .accessibilityElement(children: .combine)
   }
 }
 
-/// "welcome home", on two lines, with the brand's three-stroke spark at its top right.
-struct SignInWelcomeTitle: View {
-  var size: CGFloat = 50
+/// The Dew logo and name. In the intro the mark spins and springs in, then the name comes in beside it, written in
+/// the intro's ink.
+struct SignInLogo: View {
+  var size: CGFloat = 22
+  @Environment(\.signInReveal) private var reveal
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    Text(verbatim: "welcome\nhome")
+    HStack(spacing: 7) {
+      if reveal.isComplete {
+        DewImage.logoIcon.resizable().scaledToFit().frame(height: size)
+        Text(verbatim: "Dew").font(DewFont.display(size * 0.82, weight: .semibold)).foregroundStyle(.primary)
+      } else {
+        let timing = IntroTiming.current
+        let t = reveal.frame.signTime
+        let mark = timing.mark(at: t)
+        let word = timing.word(at: t)
+        DewImage.logoIcon.resizable().scaledToFit().frame(height: size)
+          .rotationEffect(.degrees(mark.rotation))
+          .scaleEffect(mark.scale)
+          .opacity(mark.opacity)
+        Text(inked).font(DewFont.display(size * 0.82, weight: .semibold))
+          .modifier(SignInIntroWordReveal(word: word))
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  /// "Dew", each letter in its own ink (glyphs 1–7 of the wipe; the mark is 0).
+  private var inked: AttributedString {
+    var text = AttributedString()
+    for (i, letter) in "Dew".enumerated() {
+      var glyph = AttributedString(String(letter))
+      glyph.foregroundColor = SignInIntroInk.glyph(1 + i, reveal.frame, dark: colorScheme == .dark) ?? .primary
+      text += glyph
+    }
+    return text
+  }
+}
+
+/// The name beside the mark coming in: wiped in (a soft edge sweeping across it) or, blurred and faded (nothing
+/// hard-edged: a mask on a blurred word left an outline).
+private struct SignInIntroWordReveal: ViewModifier {
+  let word: (opacity: Double, dx: Double, blur: Double, mask: (Double, Double)?)
+
+  func body(content: Content) -> some View {
+    if let mask = word.mask {
+      content
+        .mask {
+          LinearGradient(stops: [.init(color: .black, location: mask.0), .init(color: .clear, location: mask.1)],
+                         startPoint: .leading, endPoint: .trailing)
+        }
+        .offset(x: word.dx)
+        .blur(radius: word.blur)
+    } else {
+      content
+        .compositingGroup()
+        .blur(radius: word.blur)
+        .opacity(word.opacity)
+        .offset(x: word.dx)
+    }
+  }
+}
+
+/// The words' ink in the intro: white on the ripple's glass, turning to the card's text colour as its glass comes in
+/// (light: white → black at the label's 85 %, glyph by glyph); dark keeps it white.
+enum SignInIntroInk {
+  static func color(_ ink: Double?, dark: Bool) -> Color? {
+    guard let k = ink else { return nil }
+    return dark ? Color.white.opacity(0.92) : Color(red: 1 - k, green: 1 - k, blue: 1 - k).opacity(1 - 0.15 * k)
+  }
+
+  /// Glyph `i`'s ink at `frame` (`IntroTiming.inkGlyph`); nil at rest: the text colour.
+  static func glyph(_ i: Int, _ frame: IntroFrame, dark: Bool) -> Color? {
+    guard frame.ink != nil else { return nil }
+    return color(dark ? 0 : IntroTiming.current.inkGlyph(i, at: frame.rippleTime), dark: dark)
+  }
+}
+
+/// "welcome home", on two lines, with the brand's three-stroke spark at its top right. In the intro it types itself in,
+/// a letter at a time in the intro's ink, laid out as at rest from the first letter so nothing shifts; then the strokes
+/// pop.
+struct SignInWelcomeTitle: View {
+  var size: CGFloat = 50
+  @Environment(\.signInReveal) private var reveal
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    lettering
       .font(DewFont.display(size, weight: .bold))
       .lineSpacing(-size * 0.18)
-      .foregroundStyle(.primary)
       .fixedSize()
       .overlay(alignment: .topTrailing) {
         ZStack {
           Capsule().fill(SignInCardColors.grape).frame(width: size * 0.06, height: size * 0.22)
             .rotationEffect(.degrees(10)).offset(x: -size * 0.06, y: -size * 0.04)
+            .modifier(SignInIntroStroke(index: 0))
           Capsule().fill(SignInCardColors.raspberry).frame(width: size * 0.06, height: size * 0.2)
             .rotationEffect(.degrees(55)).offset(x: size * 0.06, y: size * 0.04)
+            .modifier(SignInIntroStroke(index: 1))
           Capsule().fill(SignInCardColors.mandarin).frame(width: size * 0.06, height: size * 0.16)
             .rotationEffect(.degrees(95)).offset(x: size * 0.1, y: size * 0.2)
+            .modifier(SignInIntroStroke(index: 2))
         }
         .offset(x: size * 0.22, y: -size * 0.08)
       }
       .accessibilityLabel(Text(verbatim: "welcome home"))
+  }
+
+  @ViewBuilder private var lettering: some View {
+    if reveal.isComplete {
+      Text(verbatim: "welcome\nhome").foregroundStyle(.primary)
+    } else {
+      Text(typed)
+    }
+  }
+
+  /// Each letter in its own ink (glyphs 8–18 of the wipe), at its own fade.
+  private var typed: AttributedString {
+    let timing = IntroTiming.current
+    var text = AttributedString()
+    var index = 0
+    for (line, word) in ["welcome", "home"].enumerated() {
+      if line > 0 { text += AttributedString("\n") }
+      for letter in word {
+        var typed = AttributedString(String(letter))
+        let ink = SignInIntroInk.glyph(8 + index, reveal.frame, dark: colorScheme == .dark) ?? .primary
+        typed.foregroundColor = ink.opacity(timing.letterOpacity(at: reveal.frame.signTime, index: index, line: line))
+        text += typed
+        index += 1
+      }
+    }
+    return text
+  }
+}
+
+/// One of the title's three strokes popping in.
+private struct SignInIntroStroke: ViewModifier {
+  let index: Int
+  @Environment(\.signInReveal) private var reveal
+
+  func body(content: Content) -> some View {
+    let pop = reveal.isComplete ? (scale: 1.0, opacity: 1.0) : IntroTiming.current.stroke(at: reveal.frame.signTime, index: index)
+    content.scaleEffect(pop.scale).opacity(pop.opacity)
   }
 }
 

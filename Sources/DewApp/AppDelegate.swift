@@ -28,7 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private(set) var passwords: PasswordsSystem?
   /// ⌥⌘N from other apps: Lazy Search floating over them, opening what's picked in a mini-window.
   private var quickSearchHotKey: QuickSearchHotKey?
+  /// Held while the first-launch glass intro plays.
+  private var glassIntro: GlassIntro?
   let quickSearch = QuickSearchPanel()
+  /// The sign-in card's first-launch intro, while it plays.
+  private var signInIntro: SignInIntro?
   private var isTerminating = false
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
@@ -60,6 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The first window shows a new page / empty workspace: decode its wallpaper off the main actor while the window is
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
+      // First launch: the glass intro plays where the onboarding window is about to open, which then shows without its
+      // own fade-in from black. Decided before the window's content is built. Signed out, the sign-in card's intro plays
+      // instead (`SignInIntro`).
+      let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && GlassIntro.canPlay
+      if playsGlassIntro { app.onboarding?.followsGlassIntro = true }
       let controller = MainWindowController(app: app)
       commands.install()
       services.windows.attach(controller, to: app)
@@ -80,7 +89,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let onboarding = app.onboarding { presentOnboarding(onboarding, app: app, controller: controller) }
       // The other windows open at the last quit, behind this one (signed out or onboarding: once that's done).
       services.windows.restoreSavedWindows()
-      controller.showAndRestoreFullScreen()
+      if playsGlassIntro, let window = controller.window,
+         let intro = GlassIntro(over: window, reveal: { [weak controller] in controller?.showAndRestoreFullScreen() },
+                                done: { [weak self] in self?.glassIntro = nil }) {
+        glassIntro = intro
+        intro.play()
+      } else {
+        // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`).
+        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.resolvedUserDataDirectory)
+        signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
+        controller.showAndRestoreFullScreen()
+      }
       startUpdates(app: app)
       if !E2EBackground.enabled { NSApp.activate() }
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }

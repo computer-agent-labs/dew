@@ -16,6 +16,7 @@ struct SignInAppPreview: View {
         .scaleEffect(scale, anchor: .topLeading)
         .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
         .background { SignInGlass(cornerRadius: 16 * scale, shadow: true) }
+        .signInReveal(.preview)
         .frame(width: proxy.size.width, height: proxy.size.height)
     }
     .allowsHitTesting(false)
@@ -145,8 +146,9 @@ private struct PreviewWindow: View {
       }
       .frame(height: Metrics.workspaceTitleHeight)
       .offset(x: 69, y: 153.5)
+      .signInReveal(.previewTitle)
       pages(t).frame(width: Self.columnWidth).offset(x: 60, y: 200.5)
-      page(t).offset(x: 316, y: 9)
+      page(t).signInReveal(.page).offset(x: 316, y: 9)
     }
     .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
   }
@@ -161,9 +163,13 @@ private struct PreviewWindow: View {
         }
       }
       .offset(x: 15, y: 22)
-      Image(systemName: "sidebar.left").font(.system(size: 16)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 82, y: 13)
-      Image(systemName: "tornado").font(.system(size: 15)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 237, y: 13)
-      Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 275, y: 13)
+      .signInReveal(.previewStoplights)
+      Group {
+        Image(systemName: "sidebar.left").font(.system(size: 16)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 82, y: 13)
+        Image(systemName: "tornado").font(.system(size: 15)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 237, y: 13)
+        Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 275, y: 13)
+      }
+      .signInReveal(.previewToolbar)
     }
   }
 
@@ -176,8 +182,10 @@ private struct PreviewWindow: View {
           .background {
             if index == 0 { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(t.selected.opacity(0.9)) }
           }
+          .signInReveal(.workspace(index))
       }
       Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(t.muted).frame(width: tile, height: tile)
+        .signInReveal(.workspacePlus)
     }
     .offset(x: 11, y: 49)
   }
@@ -186,14 +194,15 @@ private struct PreviewWindow: View {
   private func applets(_ t: PreviewTheme) -> some View {
     let tileWidth = AppletGrid.tileWidth(columns: 3, width: Self.columnWidth)
     return VStack(spacing: AppletGrid.rowSpacing) {
-      ForEach([["gmail", "calendar", "slack"], ["notion", "figma", "spotify"]], id: \.self) { row in
+      ForEach(Array([["gmail", "calendar", "slack"], ["notion", "figma", "spotify"]].enumerated()), id: \.offset) { r, row in
         HStack(spacing: AppletGrid.columnSpacing(columns: 3)) {
-          ForEach(row, id: \.self) { name in
+          ForEach(Array(row.enumerated()), id: \.offset) { c, name in
             ZStack {
               PreviewEmbossed(fill: t.tile)
               PreviewFavicon(name: name, size: 18)
             }
             .frame(width: tileWidth, height: AppletGrid.tileHeight)
+            .signInReveal(.applet(r * 3 + c))
           }
         }
       }
@@ -203,38 +212,42 @@ private struct PreviewWindow: View {
 
   private func pages(_ t: PreviewTheme) -> some View {
     VStack(spacing: 0) {
-      PreviewPageRow(theme: t, favicon: "chatgpt", title: "ChatGPT", locked: true)
-      PreviewPageRow(theme: t, favicon: "youtube", title: "YouTube", locked: true)
-      PreviewPageRow(theme: t, favicon: "pinterest", title: "Pinterest", locked: true)
+      PreviewPageRow(theme: t, favicon: "chatgpt", title: "ChatGPT", locked: true).signInReveal(.row(0, folder: false))
+      PreviewPageRow(theme: t, favicon: "youtube", title: "YouTube", locked: true).signInReveal(.row(1, folder: false))
+      PreviewPageRow(theme: t, favicon: "pinterest", title: "Pinterest", locked: true).signInReveal(.row(2, folder: false))
       // A folder: its row, then its pages on a card, in line with its icon.
-      ZStack(alignment: .leading) {
-        Image(systemName: "arrowtriangle.down.fill").font(.system(size: 9)).foregroundStyle(t.muted).offset(x: 13)
-        Text(verbatim: "✈️").font(.system(size: 15)).offset(x: 38)
-        Text(verbatim: "Lisbon trip").font(.system(size: 15, weight: .semibold)).foregroundStyle(t.text).offset(x: 65)
-      }
-      .frame(height: Metrics.tabRowPitch)
-      .frame(maxWidth: .infinity, alignment: .leading)
       VStack(spacing: 0) {
-        PreviewPageRow(theme: t, favicon: "airbnb", title: "Lisbon · Stays · Airbnb", selected: true, iconX: 20)
-        PreviewPageRow(theme: t, favicon: "flights", title: "SFO → LIS · Google Flights", iconX: 20)
-        PreviewPageRow(theme: t, favicon: "timeout", title: "51 best things to do in Lisbon", iconX: 20)
+        ZStack(alignment: .leading) {
+          Image(systemName: "arrowtriangle.down.fill").font(.system(size: 9)).foregroundStyle(t.muted).offset(x: 13)
+          Text(verbatim: "✈️").font(.system(size: 15)).offset(x: 38)
+          Text(verbatim: "Lisbon trip").font(.system(size: 15, weight: .semibold)).foregroundStyle(t.text).offset(x: 65)
+        }
+        .frame(height: Metrics.tabRowPitch)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+          PreviewPageRow(theme: t, favicon: "airbnb", title: "Lisbon · Stays · Airbnb", selected: true, iconX: 20)
+          PreviewPageRow(theme: t, favicon: "flights", title: "SFO → LIS · Google Flights", iconX: 20)
+          PreviewPageRow(theme: t, favicon: "timeout", title: "51 best things to do in Lisbon", iconX: 20)
+        }
+        // The same 4 pt around each pill on every side (the rows' own 2 pt above and below, plus 2), so the card's edges
+        // sit as far from the pills as the pills sit from each other; corners concentric with the pills' (10 + 4).
+        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .background { PreviewCarvedCard(fill: t.folderCard, dark: t.dark, cornerRadius: Metrics.tabRowCornerRadius + 4) }
+        .padding(.leading, 27.5 - 4)
       }
-      // The same 4 pt around each pill on every side (the rows' own 2 pt above and below, plus 2), so the card's edges
-      // sit as far from the pills as the pills sit from each other; corners concentric with the pills' (10 + 4).
-      .padding(.vertical, 2)
-      .padding(.horizontal, 4)
-      .background { PreviewCarvedCard(fill: t.folderCard, dark: t.dark, cornerRadius: Metrics.tabRowCornerRadius + 4) }
-      .padding(.leading, 27.5 - 4)
-      PreviewPageRow(theme: t, favicon: "verge", title: "The Verge")
-      PreviewPageRow(theme: t, favicon: "nytcooking", title: "NYT Cooking")
-      PreviewPageRow(theme: t, favicon: "nytcooking", title: "Pastéis de nata", child: true)
-      PreviewPageRow(theme: t, favicon: "unsplash", title: "Unsplash")
+      .signInReveal(.row(3, folder: true))
+      PreviewPageRow(theme: t, favicon: "verge", title: "The Verge").signInReveal(.row(4, folder: false))
+      PreviewPageRow(theme: t, favicon: "nytcooking", title: "NYT Cooking").signInReveal(.row(5, folder: false))
+      PreviewPageRow(theme: t, favicon: "nytcooking", title: "Pastéis de nata", child: true).signInReveal(.row(6, folder: false))
+      PreviewPageRow(theme: t, favicon: "unsplash", title: "Unsplash").signInReveal(.row(7, folder: false))
       HStack(spacing: 0) {
         Image(systemName: "plus").font(.system(size: 15)).foregroundStyle(t.muted).frame(width: 15).padding(.leading, 10)
         Text(verbatim: "New Page").font(.system(size: 15)).foregroundStyle(t.muted).padding(.leading, 10)
       }
       .frame(height: Metrics.tabRowPitch)
       .frame(maxWidth: .infinity, alignment: .leading)
+      .signInReveal(.row(8, folder: false))
     }
   }
 
