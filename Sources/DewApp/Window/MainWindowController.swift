@@ -15,6 +15,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The window's frame out of full screen (a new window cascades from it; saved for the next launch).
   private(set) var windowedFrame: NSRect = .zero
 
+  /// While signed out the window is the sign-in card (`SignInModalView`):
+  /// `Metrics.signInWindowSize`, centred, not resizable, with the system's stoplights. Signed in, it goes back to
+  /// `frame` (and full screen) for the browser or onboarding.
+  private struct SignInCard {
+    /// Where the window goes once signed in (`place(_:animated:)` moves it there while the card shows).
+    var frame: NSRect
+    var fullScreen: Bool
+  }
+  private var signInCard: SignInCard?
+  /// Signed out in full screen: the card shows once the window is out of it.
+  private var leavingFullScreenForSignIn = false
+  /// The window is the sign-in card.
+  var showsSignInCard: Bool { signInCard != nil }
+
   /// - Parameter frame: where the window opens (fitted to a screen); nil: the active window's last frame
   ///   (`frameKey`), else the main screen.
   init(app: AppState, frame: NSRect? = nil) {
@@ -54,6 +68,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.delegate = self
     app.window = window
     restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
+    followSignInGate()
   }
 
   @available(*, unavailable)
@@ -80,11 +95,114 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   /// Shows the window key and in front, in full screen when `fullScreen` (nil: as the active window was, `fullScreenKey`).
+  /// The sign-in card never is: it enters full screen once signed in.
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
     window.makeKeyAndOrderFront(nil)
-    if fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey), !window.styleMask.contains(.fullScreen) {
+    if signInCard == nil, fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey), !window.styleMask.contains(.fullScreen) {
       window.toggleFullScreen(nil)
+    }
+  }
+
+  /// Moves the window to `frame`; while it's the sign-in card, that's where it goes once signed in (onboarding's
+  /// window, its growing to the screen at the end).
+  func place(_ frame: NSRect, animated: Bool = false) {
+    guard let window else { return }
+    if signInCard != nil {
+      signInCard?.frame = frame
+      return
+    }
+    guard animated else {
+      window.setFrame(frame, display: true)
+      return
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.5
+      context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      window.animator().setFrame(frame, display: true)
+    } completionHandler: { [weak self] in
+      // Signed out again while it was moving: the animation ran on past the card's frame.
+      Task { @MainActor [weak self] in self?.fitSignInCard() }
+    }
+  }
+
+  /// A window of `contentSize` in the middle of the window's screen.
+  func centeredFrame(contentSize: CGSize) -> NSRect {
+    guard let window else { return .zero }
+    let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize)).size
+    guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return NSRect(origin: window.frame.origin, size: size) }
+    return NSRect(x: (visible.midX - size.width / 2).rounded(), y: (visible.midY - size.height / 2).rounded(),
+                  width: size.width, height: size.height)
+  }
+
+  // MARK: Signed out: the sign-in card
+
+  /// The card while the sign-in gate is up (`AppState.requiresSignIn`: signed out, or an E2E turning the gate on), from
+  /// now on.
+  private func followSignInGate() {
+    updateSignInCard()
+    withObservationTracking {
+      _ = app.requiresSignIn
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self, !self.app.isClosed else { return }
+        self.followSignInGate()
+      }
+    }
+  }
+
+  private func updateSignInCard() {
+    guard let window else { return }
+    if app.requiresSignIn, signInCard == nil {
+      if window.styleMask.contains(.fullScreen) {
+        // Out of full screen first (`windowDidExitFullScreen` comes back here).
+        guard !leavingFullScreenForSignIn else { return }
+        leavingFullScreenForSignIn = true
+        window.toggleFullScreen(nil)
+        return
+      }
+      // At launch (not shown yet), as the last launch left it; after a sign-out, as it was.
+      let fullScreen = leavingFullScreenForSignIn || (!window.isVisible && app.defaults.bool(forKey: Self.fullScreenKey))
+      leavingFullScreenForSignIn = false
+      showSignInCard(fullScreen: fullScreen)
+    } else if !app.requiresSignIn {
+      leavingFullScreenForSignIn = false
+      if let card = signInCard { hideSignInCard(card) }
+    }
+  }
+
+  private func showSignInCard(fullScreen: Bool) {
+    guard let window = window as? MainWindow else { return }
+    signInCard = SignInCard(frame: window.frame, fullScreen: fullScreen)
+    // Not resizable and not full-screen capable: the zoom light shows greyed out (`.fullScreenNone` would hide it).
+    window.styleMask.remove(.resizable)
+    window.collectionBehavior.remove(.fullScreenPrimary)
+    window.setStandardButtonsHidden(false)
+    window.isMovableByWindowBackground = true
+    window.setFrame(centeredFrame(contentSize: Metrics.signInWindowSize), display: true)
+    app.layout.windowCornerRadius = WindowCorners.radius(of: window)
+  }
+
+  /// The card's size again, if something else moved the window.
+  private func fitSignInCard() {
+    guard signInCard != nil, let window, window.frame.size != centeredFrame(contentSize: Metrics.signInWindowSize).size else { return }
+    window.setFrame(centeredFrame(contentSize: Metrics.signInWindowSize), display: true)
+  }
+
+  private func hideSignInCard(_ card: SignInCard) {
+    guard let window = window as? MainWindow else { return }
+    signInCard = nil
+    window.styleMask.insert(.resizable)
+    window.collectionBehavior.insert(.fullScreenPrimary)
+    window.setStandardButtonsHidden(true)
+    // Onboarding's window moves by its background (`AppDelegate.presentOnboarding`); the browser's doesn't.
+    window.isMovableByWindowBackground = app.onboarding != nil
+    app.layout.windowCornerRadius = WindowCorners.radius(of: window)
+    if card.fullScreen, app.onboarding == nil {
+      window.setFrame(card.frame, display: true)
+      window.toggleFullScreen(nil)
+    } else {
+      place(card.frame, animated: window.isVisible)
     }
   }
 
@@ -106,7 +224,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   private func saveFrame() {
-    guard let window, !window.styleMask.contains(.fullScreen) else { return }
+    // The sign-in card's frame isn't the window's: it keeps the one it goes back to.
+    guard let window, !window.styleMask.contains(.fullScreen), signInCard == nil else { return }
     windowedFrame = window.frame
     guard app.isActiveWindow else { return }
     app.defaults.set(NSStringFromRect(window.frame), forKey: Self.frameKey)
@@ -146,7 +265,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidExitFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(true)
     app.isFullScreen = false
-    if app.isActiveWindow { app.defaults.set(false, forKey: Self.fullScreenKey) }
+    // Left for the sign-in card: the next launch still opens in full screen once signed in.
+    if app.isActiveWindow, !leavingFullScreenForSignIn { app.defaults.set(false, forKey: Self.fullScreenKey) }
+    if leavingFullScreenForSignIn { updateSignInCard() }
   }
 
   func windowWillClose(_ notification: Notification) {

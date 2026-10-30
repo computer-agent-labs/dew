@@ -19,9 +19,8 @@ final class DewAccountTests: XCTestCase {
   }
 
   func account(token: String? = nil, store: (any DewTokenStore)? = nil) -> DewAccount {
-    let api = DewAPIClient(config: DewTestConfig.config, transport: transport)
-    let account = DewAccount(api: api, tokenStore: store ?? MemoryDewTokenStore(token: token), defaults: defaults)
-    return account
+    DewAccount(api: DewAPIClient(config: DewTestConfig.config, transport: transport), tokenStore: store ?? MemoryDewTokenStore(token: token),
+                 defaults: defaults)
   }
 
   /// The server's answers for one account: sign-ins give `token`, the check-in the user (and `head`).
@@ -170,8 +169,7 @@ final class DewAccountTests: XCTestCase {
     let a = account()
     let ok = await a.completeMagicLink(DewMagicLink(token: "OLD"))
     XCTAssertFalse(ok)
-    XCTAssertFalse(a.isSignedIn)
-    guard case .failed = a.signInStep else { return XCTFail("expected a failure, got \(a.signInStep)") }
+    XCTAssertEqual(a.signInStep, .failed("This sign-in link has expired or was already used. Ask for a new one."))
   }
 
   func testAppleAndGoogleSendTheirIDTokens() async {

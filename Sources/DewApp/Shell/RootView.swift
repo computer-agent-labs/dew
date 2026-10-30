@@ -7,7 +7,6 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var startedLoggedIn = false
 
   var body: some View {
     GeometryReader { proxy in
@@ -17,7 +16,8 @@ struct RootView: View {
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
         if app.requiresSignIn {
-          SignInModalView(welcomeWindow: true, startedLoggedIn: startedLoggedIn)
+          // The window is the sign-in card while signed out (`MainWindowController.updateSignInCard`).
+          SignInModalView(welcomeWindow: true, windowCornerRadius: app.layout.windowCornerRadius)
             .environment(\.commandEnvironment, app.commandSystem?.env)
             .frame(width: proxy.size.width, height: proxy.size.height)
         } else {
@@ -65,9 +65,7 @@ struct RootView: View {
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
     }
     .ignoresSafeArea()
-    .onAppear { startedLoggedIn = app.backend?.account.isSignedIn == true }
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
-      startedLoggedIn = true
       if app.enforcesAccountGate {
         // The command modals are the active window's (every window runs this).
         if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
@@ -78,12 +76,22 @@ struct RootView: View {
         app.refreshDisplayedTabs(immediately: true)
       }
     }
-    .preferredColorScheme(palette.resolvedColorScheme)
+    .preferredColorScheme(app.requiresSignIn ? signInColorScheme : palette.resolvedColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
     .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
+  }
+
+  /// The sign-in card's appearance: the theme's when it's Light or Dark, else the Mac's (signed out, there's no page for
+  /// Magic to take one from).
+  private var signInColorScheme: ColorScheme {
+    switch palette.setting {
+    case .light: return .light
+    case .dark: return .dark
+    case .system, .magic: return palette.systemIsDark ? .dark : .light
+    }
   }
 
   /// Frame, content holes, chrome and sidebar overlays.
