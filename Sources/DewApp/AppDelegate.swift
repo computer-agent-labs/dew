@@ -76,9 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands] event in commands?.monitor.keyDownWillDispatch(event) }
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
-      // Signed out, the sign-in card comes first: onboarding's window waits for it (`MainWindowController.place`).
-      if let onboarding = app.onboarding { presentOnboarding(onboarding, app: app, controller: controller) }
-      // The other windows open at the last quit, behind this one (signed out or onboarding: once that's done).
+      // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
       services.windows.restoreSavedWindows()
       controller.showAndRestoreFullScreen()
       startUpdates(app: app)
@@ -179,7 +177,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.showQuickSearch()
       }
     }
-    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
+    let onboarding = OnboardingSystem(commands: commands, importer: ImportSystemSetupImporter(importer: importer, app: app),
+                                      userDataDirectory: options.resolvedUserDataDirectory)
+    onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
     commands.sitePreferences = SitePreferencesHost(
@@ -225,23 +225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
   static var isAutomatedRun: Bool {
     ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
-  }
-
-  /// First launch: a 1000×750 centred window showing the onboarding over the browser UI (once signed in: the sign-in
-  /// card first); on the last page the window grows to the screen's visible frame, then the onboarding view is removed.
-  private func presentOnboarding(_ onboarding: OnboardingSystem, app: AppState, controller: MainWindowController) {
-    guard let window = controller.window else { return }
-    controller.place(controller.centeredFrame(contentSize: Metrics.onboardingWindowMinSize))
-    window.isMovableByWindowBackground = true
-    onboarding.onWillFinish = { [weak window, weak controller] in
-      guard let window, let screen = window.screen ?? NSScreen.main else { return }
-      controller?.place(screen.visibleFrame, animated: true)
-    }
-    onboarding.onFinished = { [weak app, weak window] in
-      window?.isMovableByWindowBackground = false
-      withAppAnimation(.slowSmooth) { app?.onboarding = nil }
-      app?.refreshDisplayedTabs(immediately: true)
-    }
   }
 
   /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.

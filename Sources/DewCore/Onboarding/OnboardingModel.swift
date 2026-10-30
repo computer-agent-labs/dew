@@ -1,124 +1,99 @@
 import Foundation
 import Observation
 
-/// Onboarding pages. Sign-in is a separate full-window gate before these setup pages.
+/// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
+/// when the import brought none), the look, the basics, the default browser, then the welcome card. Sign-in itself is
+/// the card's first state, before these.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case colorScheme, preferences, migrate, defaultBrowser, done
-
-  public var icon: String {
-    switch self {
-    case .colorScheme: return "✨"
-    case .preferences: return "😎"
-    case .migrate: return "🪄"
-    case .defaultBrowser: return "🧡"
-    case .done: return "🎉"
-    }
-  }
-
-  public var title: String {
-    switch self {
-    case .colorScheme: return "Pick your look"
-    case .preferences: return "The basics"
-    case .migrate: return "Bring it all over"
-    case .defaultBrowser: return "Make it the default"
-    case .done: return "You’re in"
-    }
-  }
-
-  public var subtitle: String {
-    switch self {
-    case .colorScheme: return "Change it any time in Settings."
-    case .preferences: return "Good to go as is. Change any of these later."
-    case .migrate: return "Tabs, passwords and history, as you had them."
-    case .defaultBrowser: return "Links from Mail and Slack open in Dew."
-    case .done: return ""
-    }
-  }
-
-  /// Big icon, no content, vertically centred.
-  public var largeStyle: Bool { self == .defaultBrowser }
-
-  public var overrideButtonText: String? {
-    switch self {
-    case .defaultBrowser: return "Make Dew my default"
-    case .done: return "Let’s go"
-    default: return nil
-    }
-  }
-
-  public var skippable: Bool { self == .defaultBrowser }
-
-  /// The skip button: "Continue" when Dew is already the default, else "Keep using {browser}".
-  public func skipText(defaultBrowserName: String?, dewIsDefault: Bool) -> String {
-    guard self == .defaultBrowser else { return "Skip" }
-    if dewIsDefault { return "Continue" }
-    return "Keep using \(defaultBrowserName ?? "my browser")"
-  }
+  case importData = "import", apps, look, basics, defaultBrowser, welcome
 }
 
-/// Page navigation of the onboarding panel: Continue runs the page's gate (e.g. the
-/// default-browser prompt) then moves on; Skip moves on; the back arrow goes back; reaching the last page ("done")
-/// hides the panel and completes shortly after.
+/// Where the import page is: picking a browser, what comes over, bringing it over, then what landed.
+public enum OnboardingImportStage: String, Sendable {
+  case pick, what, importing, done
+}
+
+/// The setup's pages and where it is among them. The path skips Pick your apps when the import brought applets (Arc's
+/// favorites, Zen's essentials), so the step dots count 5 there and 6 when apps show. Continue runs the page's gate (the
+/// default-browser prompt) and moves on; back is the header's chevron; the last page completes.
 @MainActor
 @Observable
 public final class OnboardingModel {
-  public let pages: [OnboardingPage]
-  public private(set) var index = 0
-  /// The page hides its Continue / Skip buttons (e.g. the import page navigates by itself).
-  public var enableNavigation = true
+  public private(set) var page: OnboardingPage = .importData
+  public var importStage: OnboardingImportStage = .pick
+  /// Pick your apps is on the path: the import didn't bring applets, or there was no import ("Start fresh").
+  public var showsApps = true
   /// Last move was backwards (page transition direction).
   public private(set) var isBack = false
   public private(set) var completed = false
 
-  /// Called once, after the last page.
+  /// Called once, when the last page is left.
   @ObservationIgnored public var onComplete: () -> Void = {}
   /// Continue's gate per page (true → advance). Default: always.
   @ObservationIgnored public var canLeave: (OnboardingPage) async -> Bool = { _ in true }
 
-  public init(pages: [OnboardingPage] = OnboardingPage.allCases) {
-    precondition(!pages.isEmpty)
-    self.pages = pages
+  public init() {}
+
+  /// Pages this build has nothing for: AI and Connect agents without Dew Agent, Sync without Dew's server. They're never
+  /// on the path. Read each time (the server is known once the backend is installed at launch).
+  @ObservationIgnored public var leftOut: () -> Set<OnboardingPage> = { [] }
+
+  /// The pages on the path taken, in order.
+  public var path: [OnboardingPage] {
+    let leftOut = leftOut()
+    return OnboardingPage.allCases.filter { ($0 != .apps || showsApps) && !leftOut.contains($0) }
   }
 
-  public var page: OnboardingPage { pages[index] }
-  public var lastIndex: Int { pages.count - 1 }
-  public var isLastPage: Bool { index == lastIndex }
-  public var showsBackButton: Bool { index != 0 }
+  /// The step dots: one per page on the path.
+  public var stepCount: Int { path.count }
+  /// The current page's dot, from 1.
+  public var step: Int { (path.firstIndex(of: page) ?? 0) + 1 }
+  public var isLastPage: Bool { page == path.last }
 
-  /// Old: "Done" on the page before the last, else "Continue", unless the page overrides it.
-  public var nextText: String {
-    page.overrideButtonText ?? (index == lastIndex - 1 ? "Done" : "Continue")
+  /// The chevron goes back: from what comes over to the browsers, from a page to the one before. Not while an import
+  /// runs or once it's done (what came over stays), and not before the first page (sign-in is done).
+  public var canGoBack: Bool {
+    if page == .importData { return importStage == .what }
+    return true
   }
 
-  /// Width of the accent pill over the progress dots.
-  public func progressWidth(dotSize: CGFloat = 8, spacing: CGFloat = 7) -> CGFloat {
-    CGFloat(index) * spacing + CGFloat(index + 1) * dotSize
-  }
+  /// The header shows the chevron: everywhere but on what landed (no way back from a finished import).
+  public var showsBack: Bool { !(page == .importData && importStage == .done) }
 
-  /// Continue.
+  /// Continue: the page's gate, then the next page (or completion on the last).
   public func next() async {
-    isBack = false
     let current = page
     guard await canLeave(current), page == current else { return }
-    skip()
+    advance()
   }
 
-  /// Skip / move on without the gate. On the last page: complete.
-  public func skip() {
+  /// Moves on without the gate ("Not now", "Start fresh" from the import page).
+  public func advance() {
     isBack = false
-    if isLastPage {
+    guard let index = path.firstIndex(of: page) else { return }
+    if index == path.count - 1 {
       complete()
       return
     }
-    index += 1
-    enableNavigation = true
+    page = path[index + 1]
   }
 
-  public func previous() {
-    guard index != 0 else { return }
+  /// Straight to `page` (on the path), forwards.
+  public func go(to target: OnboardingPage) {
+    guard path.contains(target) else { return }
+    isBack = false
+    page = target
+  }
+
+  public func back() {
+    guard canGoBack else { return }
     isBack = true
-    index -= 1
-    enableNavigation = true
+    if page == .importData {
+      importStage = .pick
+      return
+    }
+    guard let index = path.firstIndex(of: page), index > 0 else { return }
+    page = path[index - 1]
   }
 
   public func complete() {

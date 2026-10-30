@@ -1,0 +1,280 @@
+import Foundation
+import SwiftUI
+
+/// What the app preview on the sign-in and setup card shows (the app's window, rebuilt at its real sizes and scaled to
+/// fit): the example profile (the sign-in's), or the user's own library once an import landed or they started fresh, and
+/// what a setup step marks on it (rings and badges, a toast, Lazy Search or macOS's prompt over the page, the look's tint).
+public struct SetupPreviewSpec: Equatable, Sendable {
+  /// An icon in the preview.
+  public enum Icon: Hashable, Sendable {
+    /// One of the app's bundled favicons (`signin-fav-<name>` in the asset catalog).
+    case asset(String)
+    /// A page's icon: the app's favicon cache for its favicon URL, else Google's service for the site.
+    case site(page: URL?, favicon: URL?)
+    /// Dew's own (the new page).
+    case dew
+  }
+
+  /// A row of the workspace's pages.
+  public indirect enum Item: Hashable, Sendable {
+    case page(icon: Icon, title: String, locked: Bool = false, selected: Bool = false, child: Bool = false)
+    case folder(icon: String?, name: String, pages: [Item])
+    case newPage
+  }
+
+  /// The page area: a site's picture (the example's, a render at this size), or Dew's new page.
+  public enum Page: Hashable, Sendable {
+    case image(asset: String, icon: Icon, title: String)
+    case newPage
+  }
+
+  /// An accent ring around a part of the app a step sets up, with a badge matching its row on the left.
+  public enum Highlight: Hashable, Sendable {
+    /// `count`: the workspace tiles it holds (not the rail's "+").
+    case applets, workspaces(count: Int), locked(rows: Int), folder(at: Int, pages: Int)
+
+    /// The row's symbol, on the badge.
+    public var badge: String {
+      switch self {
+      case .applets: return "star.fill"
+      case .workspaces: return "square.stack.3d.up.fill"
+      case .locked: return "lock.fill"
+      case .folder: return "folder.fill"
+      }
+    }
+
+    public var isWorkspaces: Bool { if case .workspaces = self { return true } else { return false } }
+
+    /// Where it is in the app window (`SetupPreviewSpec.windowSize`).
+    public var rect: CGRect {
+      switch self {
+      case .applets: return CGRect(x: 58, y: 41, width: 254, height: 102)
+      case let .workspaces(count):
+        let tiles = CGFloat(max(1, count))
+        return CGRect(x: 4, y: 44, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
+      case let .locked(rows): return CGRect(x: 56, y: 200, width: 256, height: CGFloat(rows) * 40 - 2)
+      case let .folder(at, pages): return CGRect(x: 56, y: 208 + CGFloat(at) * 40, width: 256, height: 40 + CGFloat(pages) * 40 + 6)
+      }
+    }
+
+    /// The badge's centre, always touching its own ring: the applets' on the top edge, the workspaces' hanging from the
+    /// rail's foot (in the "+"'s place), the rest on their left edge, level with the ring's middle.
+    public var badgeCenter: CGPoint {
+      switch self {
+      case .applets: return CGPoint(x: rect.midX, y: rect.minY - 5)
+      case .workspaces: return CGPoint(x: rect.midX, y: rect.maxY + 13)
+      default: return CGPoint(x: rect.minX - 4, y: rect.midY)
+      }
+    }
+  }
+
+  /// Over the page.
+  public enum Overlay: Hashable, Sendable {
+    /// Lazy Search, with the search engine picked (The basics).
+    case lazySearch(LazySearch)
+    /// macOS's "change your default web browser" prompt, naming the current default (Default browser).
+    case defaultBrowserAlert(current: String)
+  }
+
+  /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.
+  public struct LazySearch: Hashable, Sendable {
+    public var search: String
+    public var searchIcon: Icon
+    public var ai: Bool
+    public init(search: String, searchIcon: Icon, ai: Bool) {
+      self.search = search
+      self.searchIcon = searchIcon
+      self.ai = ai
+    }
+  }
+
+  /// The app window the preview draws, in points, before it's scaled to fit.
+  public static let windowSize = CGSize(width: 880, height: 860)
+
+  /// Six applet places; nil: an empty place.
+  public var applets: [Icon?]
+  /// The workspaces' column, top to bottom (an emoji or an SF Symbol), the first one lit.
+  public var workspaces: [String]
+  /// The current workspace's title and icon.
+  public var title: String
+  public var titleIcon: String?
+  public var items: [Item]
+  public var page: Page
+  public var highlights: [Highlight] = []
+  /// Each ring gets its badge.
+  public var badges = false
+  /// The rings and badges in green (it landed), keeping their symbols.
+  public var checkBadges = false
+  /// Empty applet places as dashed outlines with a "+" (waiting for a pick) instead of carved wells.
+  public var dashedEmpty = false
+  public var overlay: Overlay?
+  /// The selected page's pill and the lit workspace (taken from the page), light and dark; nil: the example's rose.
+  public var accent: Color?
+  public var accentDark: Color?
+  /// Magic: the window's glass takes the page's colour.
+  public var frameTint: Color?
+  /// A glass note over the top of the page ("Imported from Arc").
+  public var toast: String?
+
+  public init(applets: [Icon?], workspaces: [String], title: String, titleIcon: String?, items: [Item], page: Page) {
+    self.applets = applets
+    self.workspaces = workspaces
+    self.title = title
+    self.titleIcon = titleIcon
+    self.items = items
+    self.page = page
+  }
+
+  // MARK: The example profile
+
+  /// The sign-in's example profile: six applets, three locked pages, a folder of a trip, a subpage, Airbnb's page.
+  public static let example = SetupPreviewSpec(
+    applets: ["gmail", "calendar", "slack", "notion", "figma", "spotify"].map { .asset($0) },
+    workspaces: ["🏠", "💼", "📚"],
+    title: "Home",
+    titleIcon: "🏠",
+    items: [
+      .page(icon: .asset("chatgpt"), title: "ChatGPT", locked: true),
+      .page(icon: .asset("youtube"), title: "YouTube", locked: true),
+      .page(icon: .asset("pinterest"), title: "Pinterest", locked: true),
+      .folder(icon: "✈️", name: "Lisbon trip", pages: [
+        .page(icon: .asset("airbnb"), title: "Lisbon · Stays · Airbnb", selected: true),
+        .page(icon: .asset("flights"), title: "SFO → LIS · Google Flights"),
+        .page(icon: .asset("timeout"), title: "51 best things to do in Lisbon"),
+      ]),
+      .page(icon: .asset("verge"), title: "The Verge"),
+      .page(icon: .asset("nytcooking"), title: "NYT Cooking"),
+      .page(icon: .asset("nytcooking"), title: "Pastéis de nata", child: true),
+      .page(icon: .asset("unsplash"), title: "Unsplash"),
+      .newPage,
+    ],
+    page: .image(asset: "signin-page-airbnb", icon: .asset("airbnb"), title: "Airbnb | Lisbon - Vacation Rentals & Places to Stay"))
+
+  // MARK: The user's library
+
+  /// The user's library as the preview shows it: the current workspace's pages (its folders, locked pages and subpages),
+  /// its applets, the workspaces' icons, and Dew's new page in the page area.
+  /// `excludingApplets`: applets left out (Pick your apps' own, shown as picks instead).
+  @MainActor
+  public static func library(_ library: BrowserLibrary, excludingApplets excluded: Set<UUID> = []) -> SetupPreviewSpec {
+    let current = library.currentWorkspace ?? library.workspaces.first { !$0.isSpecial && $0.archivedTimestamp == nil }
+    let shown = library.workspaces.filter { !$0.isSpecial && $0.archivedTimestamp == nil }
+    // The current one first (it's the lit tile), then the others in order: at most the column's four.
+    let ordered = (current.map { [$0] } ?? []) + shown.filter { $0 !== current }
+    let workspaces = ordered.prefix(4).map { workspaceIcon($0) }
+    let applets = library.applets(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.maxApplets)
+      .map { Icon?.some(icon(of: $0)) }
+    var items: [Item] = []
+    if let current {
+      let primary = current.primaryTab
+      for entry in FolderLayout.entries(of: current) {
+        switch entry {
+        case .page(let family):
+          items += family.tabs.filter { !$0.isNewPage }.map { page($0, selected: $0 === primary) }
+        case .folder(let folder, let sections):
+          let pages = sections.flatMap(\.families).flatMap(\.tabs).filter { !$0.isNewPage }.map { page($0, selected: $0 === primary) }
+          items.append(.folder(icon: folder.icon, name: folder.name, pages: pages))
+        }
+      }
+    }
+    // What fits above the window's bottom edge (the rows start at 200 of 860, 40 each; a folder's card adds a little).
+    items = fitting(items, height: 600)
+    items.append(.newPage)
+    return SetupPreviewSpec(applets: applets + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - applets.count)),
+                            workspaces: workspaces.isEmpty ? ["🏠"] : Array(workspaces),
+                            title: current?.displayTitle ?? "Home",
+                            titleIcon: current.map { workspaceIcon($0) },
+                            items: items,
+                            page: .newPage)
+  }
+
+  @MainActor
+  private static func page(_ tab: BrowserTab, selected: Bool) -> Item {
+    .page(icon: icon(of: tab), title: tab.titleForTabRow, locked: tab.locked, selected: selected, child: tab.isSubTab)
+  }
+
+  @MainActor
+  private static func icon(of tab: BrowserTab) -> Icon {
+    if tab.url?.scheme == "dew" { return .dew }
+    // A page that never loaded (just imported) has no icon of its own yet: a well-known site's bundled one, else the
+    // site's from Google's service (the app's favicon cache).
+    if tab.faviconURL == nil, let name = bundledFavicon(for: tab.url) { return .asset(name) }
+    return .site(page: tab.url, favicon: tab.faviconURL)
+  }
+
+  /// The bundled favicon (`signin-fav-<name>`) for a well-known site's address; Google's service gives some of these
+  /// only its own "G" (Gmail, Calendar) or nothing (WhatsApp Web).
+  public static func bundledFavicon(for url: URL?) -> String? {
+    guard var host = url?.host()?.lowercased() else { return nil }
+    if host.hasPrefix("www.") { host.removeFirst(4) }
+    return bundledFavicons[host]
+  }
+
+  static let bundledFavicons: [String: String] = [
+    "mail.google.com": "gmail", "calendar.google.com": "calendar", "web.whatsapp.com": "whatsapp", "whatsapp.com": "whatsapp",
+    "open.spotify.com": "spotify", "spotify.com": "spotify", "youtube.com": "youtube", "chatgpt.com": "chatgpt",
+    "app.slack.com": "slack", "slack.com": "slack", "notion.so": "notion", "notion.com": "notion", "figma.com": "figma",
+    "linear.app": "linear", "github.com": "github", "x.com": "x", "twitter.com": "x", "instagram.com": "instagram",
+    "theverge.com": "verge", "cooking.nytimes.com": "nytcooking", "airbnb.com": "airbnb", "pinterest.com": "pinterest",
+    "discord.com": "discord", "google.com": "google", "perplexity.ai": "perplexity", "unsplash.com": "unsplash",
+    "duckduckgo.com": "duckduckgo", "bing.com": "bing",
+  ]
+
+  @MainActor
+  private static func workspaceIcon(_ workspace: Workspace) -> String {
+    switch workspace.workspaceIcon {
+    case .symbolOrEmoji(let value): return value
+    case .image(_, let fallback), .favicon(_, let fallback): return fallback
+    }
+  }
+
+  /// The items whose rows fit in `height` points.
+  static func fitting(_ items: [Item], height: CGFloat) -> [Item] {
+    var used: CGFloat = 0
+    var out: [Item] = []
+    for item in items {
+      switch item {
+      case .page, .newPage:
+        guard used + 40 <= height else { return out }
+        used += 40
+        out.append(item)
+      case .folder(let icon, let name, let pages):
+        guard used + 40 + 6 <= height else { return out }
+        let room = Int((height - used - 40 - 6) / 40)
+        let kept = Array(pages.prefix(room))
+        used += 40 + 6 + CGFloat(kept.count) * 40
+        out.append(.folder(icon: icon, name: name, pages: kept))
+      }
+    }
+    return out
+  }
+
+  // MARK: What a step marks
+
+  /// Rings (with badges) around where `targets` land in this spec: the workspaces, the applets, the locked pages at the
+  /// top of the list, the first folder.
+  public func highlights(for targets: Set<SetupImportTarget>) -> [Highlight] {
+    var out: [Highlight] = []
+    if targets.contains(.workspaces) { out.append(.workspaces(count: workspaces.count)) }
+    if targets.contains(.applets) { out.append(.applets) }
+    if targets.contains(.lockedPages) {
+      let locked = items.prefix { if case .page(_, _, true, _, _) = $0 { return true } else { return false } }.count
+      if locked > 0 { out.append(.locked(rows: locked)) }
+    }
+    if targets.contains(.folders), let index = items.firstIndex(where: { if case .folder = $0 { return true } else { return false } }),
+       case .folder(_, _, let pages) = items[index] {
+      // Rows above it are pages (a folder above would sit higher): its place in rows.
+      out.append(.folder(at: index, pages: pages.count))
+    }
+    return out
+  }
+
+  /// The applets with `picks` filling the empty places after the ones already there (Pick your apps).
+  public func withApplets(adding picks: [Icon]) -> SetupPreviewSpec {
+    var spec = self
+    let existing = applets.compactMap { $0 }
+    let all = (existing + picks).prefix(BrowserLibrary.maxApplets).map { Icon?.some($0) }
+    spec.applets = all + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - all.count))
+    return spec
+  }
+}

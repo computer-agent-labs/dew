@@ -126,18 +126,26 @@ struct SignInWelcomeTitle: View {
       .lineSpacing(-size * 0.18)
       .foregroundStyle(.primary)
       .fixedSize()
-      .overlay(alignment: .topTrailing) {
-        ZStack {
-          Capsule().fill(SignInCardColors.grape).frame(width: size * 0.06, height: size * 0.22)
-            .rotationEffect(.degrees(10)).offset(x: -size * 0.06, y: -size * 0.04)
-          Capsule().fill(SignInCardColors.raspberry).frame(width: size * 0.06, height: size * 0.2)
-            .rotationEffect(.degrees(55)).offset(x: size * 0.06, y: size * 0.04)
-          Capsule().fill(SignInCardColors.mandarin).frame(width: size * 0.06, height: size * 0.16)
-            .rotationEffect(.degrees(95)).offset(x: size * 0.1, y: size * 0.2)
-        }
-        .offset(x: size * 0.22, y: -size * 0.08)
-      }
+      .overlay(alignment: .topTrailing) { SignInSpark(size: size) }
       .accessibilityLabel(Text(verbatim: "welcome home"))
+  }
+}
+
+/// The brand's three strokes at the top right of a hero line ("welcome home", setup's "you're in,"), for type of `size`.
+struct SignInSpark: View {
+  let size: CGFloat
+
+  var body: some View {
+    ZStack {
+      Capsule().fill(SignInCardColors.grape).frame(width: size * 0.06, height: size * 0.22)
+        .rotationEffect(.degrees(10)).offset(x: -size * 0.06, y: -size * 0.04)
+      Capsule().fill(SignInCardColors.raspberry).frame(width: size * 0.06, height: size * 0.2)
+        .rotationEffect(.degrees(55)).offset(x: size * 0.06, y: size * 0.04)
+      Capsule().fill(SignInCardColors.mandarin).frame(width: size * 0.06, height: size * 0.16)
+        .rotationEffect(.degrees(95)).offset(x: size * 0.1, y: size * 0.2)
+    }
+    .offset(x: size * 0.22, y: -size * 0.08)
+    .accessibilityHidden(true)
   }
 }
 
@@ -154,19 +162,29 @@ struct SignInStepTitle: View {
 }
 
 /// The column's buttons, full width: Google's light glass, Apple's black (white in dark), the brand's gradient for a
-/// step's main action, and a quiet one for the rest.
+/// step's main action, and a quiet one for the rest. Setup's steps: `action`, the step's main action (40 pt, semibold,
+/// a light rim and the gradient's glow; never faded), and `quiet`, plain text under it ("Start fresh", "Not now").
 struct SignInCardButtonStyle: ButtonStyle {
-  enum Kind { case google, apple, primary, secondary }
+  enum Kind { case google, apple, primary, secondary, action, quiet }
   let kind: Kind
   init(_ kind: Kind) { self.kind = kind }
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.isEnabled) private var isEnabled
 
+  @ViewBuilder
   func makeBody(configuration: Configuration) -> some View {
+    switch kind {
+    case .action: action(configuration)
+    case .quiet: quiet(configuration)
+    default: card(configuration)
+    }
+  }
+
+  private func card(_ configuration: Configuration) -> some View {
     let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    configuration.label
+    return configuration.label
       .font(.system(size: 14, weight: .medium))
       .lineLimit(1)
       .frame(maxWidth: .infinity)
@@ -175,13 +193,13 @@ struct SignInCardButtonStyle: ButtonStyle {
       .foregroundStyle(foreground(dark: dark))
       .background {
         switch kind {
-        case .google, .secondary:
-          shape.fill(Color.white.opacity(dark ? 0.1 : 0.75))
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
         case .apple:
           shape.fill(dark ? Color.white : Color.black)
         case .primary:
           shape.fill(SignInCardColors.gradient)
+        default:
+          shape.fill(Color.white.opacity(dark ? 0.1 : 0.75))
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
         }
       }
       .contentShape(shape)
@@ -189,11 +207,40 @@ struct SignInCardButtonStyle: ButtonStyle {
       .scaleEffect(configuration.isPressed ? 0.985 : 1)
   }
 
+  private func action(_ configuration: Configuration) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+    return configuration.label
+      .font(.system(size: 14, weight: .semibold))
+      .foregroundStyle(.white)
+      .lineLimit(1)
+      .frame(maxWidth: .infinity)
+      .frame(height: 40)
+      .background {
+        shape.fill(SignInCardColors.gradient)
+          .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 1) }
+          .shadow(color: SignInCardColors.raspberry.opacity(0.25), radius: 8, y: 3)
+      }
+      .contentShape(shape)
+      .opacity(configuration.isPressed ? 0.85 : 1)
+      .scaleEffect(configuration.isPressed ? 0.985 : 1)
+  }
+
+  private func quiet(_ configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size: 13, weight: .medium))
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+      .frame(maxWidth: .infinity)
+      .frame(height: 30)
+      .contentShape(Rectangle())
+      .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+  }
+
   private func foreground(dark: Bool) -> Color {
     switch kind {
-    case .google, .secondary: return .primary
+    case .google, .secondary, .quiet: return .primary
     case .apple: return dark ? .black : .white
-    case .primary: return .white
+    case .primary, .action: return .white
     }
   }
 }

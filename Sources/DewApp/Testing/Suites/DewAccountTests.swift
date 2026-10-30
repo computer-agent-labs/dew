@@ -171,7 +171,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           backend.account.logOut()
           let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-account-setup-\(UUID().uuidString)")
           defer { try? FileManager.default.removeItem(at: directory) }
-          let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, wallpaperCandidates: [])
+          let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
           app.onboarding = setup
           var completions = 0
           setup.onFinished = { completions += 1 }
@@ -185,7 +185,7 @@ final class DewAccountSuites: E2ESuiteProvider {
             ctx.expect(app.onboarding == nil, "returning account enters the browser instead of onboarding")
             ctx.expect(setup.store.load().completed, "the local profile remembers completed setup")
             ctx.expectEqual(completions, 1, "setup dismisses once")
-            app.onboarding = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, wallpaperCandidates: [])
+            app.onboarding = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
             app.reconcileAccountOnboarding()
             ctx.expect(app.onboarding == nil, "a cached returning account also routes to the browser")
           } else {
@@ -588,6 +588,9 @@ final class DewAccountSuites: E2ESuiteProvider {
         env.modals.dismiss()
 
       }
+
+      s.addTests(at: "accountInformation")
+      addSetupTests(s)
     }]
   }
 }

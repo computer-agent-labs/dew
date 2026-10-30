@@ -15,9 +15,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The window's frame out of full screen (a new window cascades from it; saved for the next launch).
   private(set) var windowedFrame: NSRect = .zero
 
-  /// While signed out the window is the sign-in card (`SignInModalView`):
-  /// `Metrics.signInWindowSize`, centred, not resizable, with the system's stoplights. Signed in, it goes back to
-  /// `frame` (and full screen) for the browser or onboarding.
+  /// While signed out the window is the sign-in card (`SignInModalView`), and it stays the
+  /// card through the setup after sign-in (`SetupView`): `Metrics.signInWindowSize`, centred, not resizable, with the
+  /// system's stoplights. Signed in and set up, it goes back to `frame` (and full screen) for the browser.
   private struct SignInCard {
     /// Where the window goes once signed in (`place(_:animated:)` moves it there while the card shows).
     var frame: NSRect
@@ -26,7 +26,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   private var signInCard: SignInCard?
   /// Signed out in full screen: the card shows once the window is out of it.
   private var leavingFullScreenForSignIn = false
-  /// The window is the sign-in card.
+  /// The window is the sign-in (or setup) card.
   var showsSignInCard: Bool { signInCard != nil }
 
   /// - Parameter frame: where the window opens (fitted to a screen); nil: the active window's last frame
@@ -104,8 +104,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// Moves the window to `frame`; while it's the sign-in card, that's where it goes once signed in (onboarding's
-  /// window, its growing to the screen at the end).
+  /// Moves the window to `frame`; while it's the sign-in card, that's where it goes once signed in and set up.
   func place(_ frame: NSRect, animated: Bool = false) {
     guard let window else { return }
     if signInCard != nil {
@@ -135,14 +134,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                   width: size.width, height: size.height)
   }
 
-  // MARK: Signed out: the sign-in card
+  // MARK: Signed out and setting up: the card
 
-  /// The card while the sign-in gate is up (`AppState.requiresSignIn`: signed out, or an E2E turning the gate on), from
-  /// now on.
+  /// The card while the sign-in gate is up (`AppState.requiresSignIn`: signed out, or an E2E turning the gate on) or
+  /// setup runs (`AppState.onboarding`), from now on.
   private func followSignInGate() {
     updateSignInCard()
     withObservationTracking {
-      _ = app.requiresSignIn
+      _ = app.showsWelcomeCard
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, !self.app.isClosed else { return }
@@ -153,7 +152,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   private func updateSignInCard() {
     guard let window else { return }
-    if app.requiresSignIn, signInCard == nil {
+    if app.showsWelcomeCard, signInCard == nil {
       if window.styleMask.contains(.fullScreen) {
         // Out of full screen first (`windowDidExitFullScreen` comes back here).
         guard !leavingFullScreenForSignIn else { return }
@@ -165,7 +164,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       let fullScreen = leavingFullScreenForSignIn || (!window.isVisible && app.defaults.bool(forKey: Self.fullScreenKey))
       leavingFullScreenForSignIn = false
       showSignInCard(fullScreen: fullScreen)
-    } else if !app.requiresSignIn {
+    } else if !app.showsWelcomeCard {
       leavingFullScreenForSignIn = false
       if let card = signInCard { hideSignInCard(card) }
     }
@@ -195,10 +194,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.styleMask.insert(.resizable)
     window.collectionBehavior.insert(.fullScreenPrimary)
     window.setStandardButtonsHidden(true)
-    // Onboarding's window moves by its background (`AppDelegate.presentOnboarding`); the browser's doesn't.
-    window.isMovableByWindowBackground = app.onboarding != nil
+    window.isMovableByWindowBackground = false
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
-    if card.fullScreen, app.onboarding == nil {
+    if card.fullScreen {
       window.setFrame(card.frame, display: true)
       window.toggleFullScreen(nil)
     } else {
