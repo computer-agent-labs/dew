@@ -142,11 +142,18 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     revealed = true
     // From here clicks reach the window under the fading glass.
     overlay.ignoresMouseEvents = true
+    Self.log.info("Glass intro: showing the window")
     onReveal?()
     onReveal = nil
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = duration
-      overlay.animator().alphaValue = 0
+    // A Core Animation fade, which runs on while the window's first layout keeps the main thread busy (a window alpha
+    // animation would stall, then the glass would vanish at once).
+    if let layer = view.layer {
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 1
+      fade.toValue = 0
+      fade.duration = duration
+      layer.opacity = 0
+      layer.add(fade, forKey: "fade")
     }
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(duration))
@@ -155,6 +162,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   }
 
   private func finish() {
+    Self.log.info("Glass intro: done")
     view.isPaused = true
     view.delegate = nil
     overlay.orderOut(nil)
