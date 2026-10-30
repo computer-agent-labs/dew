@@ -129,6 +129,8 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private func reveal(fading duration: CFTimeInterval) {
     guard !revealed else { return }
     revealed = true
+    // From here clicks reach the window under the fading glass.
+    overlay.ignoresMouseEvents = true
     onReveal?()
     onReveal = nil
     NSAnimationContext.runAnimationGroup { context in
