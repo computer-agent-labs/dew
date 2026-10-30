@@ -279,14 +279,19 @@ final class SignInIntro: NSObject {
   }
 
   /// Another app took the focus while it plays (a pop-up, such as a macOS permission ask, now under the intro): its keys
-  /// would answer the pop-up unseen, so Dew takes the focus back (keys go nowhere again) until the intro is done. Not
-  /// more than a few times, so an app that takes it back each time doesn't fight it.
+  /// would answer the pop-up unseen, so Dew takes the focus back (keys go nowhere again) until the intro is done. A turn
+  /// later and only on the card's Space, so a Space change that came with it ends the intro instead of being pulled back;
+  /// not more than a few times, so an app that grabs it back each time doesn't fight it.
   private func keepFocus(from other: NSRunningApplication?) {
-    guard !isFinished, capture == nil, let other, other != .current, focusTakeBacks < 3 else { return }
+    guard !isFinished, capture == nil, !AppActivation.suppressed, let other, other != .current else { return }
     interrupter = other
-    focusTakeBacks += 1
-    Self.log.notice("\(other.bundleIdentifier ?? "another app", privacy: .public) took the focus during the intro: taking it back")
-    AppActivation.activate(ignoringOtherApps: true)
+    let name = other.bundleIdentifier ?? "another app"
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !isFinished, window.isOnActiveSpace, focusTakeBacks < 3 else { return }
+      focusTakeBacks += 1
+      Self.log.notice("\(name, privacy: .public) took the focus during the intro: taking it back")
+      AppActivation.activate(ignoringOtherApps: true)
+    }
   }
 
   /// Done: the app that took the focus while it played gets it back, so its pop-up comes in front of the card.
