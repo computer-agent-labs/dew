@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 import MetalKit
+import os
 import DewCore
 
 /// First launch, before the onboarding window shows: over the desktop, which dims, the app's glass sheet comes up
@@ -15,8 +16,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// When the window shows under the glass, and how long the glass then takes to fade off it.
   private static let revealTime: CFTimeInterval = 5.4
   private static let fadeTime: CFTimeInterval = 0.6
-  /// The window's corner radius, which the glass's corners match.
-  private static let cornerRadius: CGFloat = 16
+  private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "glass-intro")
 
   /// Only with animations on (the app's preference and the system's Reduce Motion) and a GPU.
   static var canPlay: Bool {
@@ -52,12 +52,15 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     self.queue = queue
     self.blank = blank
     let s = screen.frame, f = window.frame, h = s.height
-    glass = [f.width / 2 / h, f.height / 2 / h, (f.midX - s.midX) / h, (f.midY - s.midY) / h, Self.cornerRadius / h]
-      .map { Float($0) }
+    glass = [f.width / 2 / h, f.height / 2 / h, (f.midX - s.midX) / h, (f.midY - s.midY) / h,
+             WindowCorners.radius(of: window) / h].map { Float($0) }
     onReveal = reveal
     onDone = done
 
     overlay = IntroWindow(contentRect: s, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
+    // With `screen:`, the content rect counts from that screen's corner: place it in global coordinates.
+    overlay.setFrame(s, display: false)
+    overlay.animationBehavior = .none
     overlay.level = .screenSaver
     overlay.isOpaque = false
     overlay.backgroundColor = .clear
@@ -70,6 +73,8 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     view.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
     view.layer?.isOpaque = false
     view.preferredFramesPerSecond = 120
+    // Its clock starts with the first frame on screen, not while the shader compiles.
+    view.isPaused = true
     super.init()
     view.delegate = self
     overlay.contentView = view
@@ -80,11 +85,17 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// the window at once.
   func play() {
     Task { @MainActor [weak self, device] in
-      let pipeline = try? await Self.makePipeline(device)
+      var pipeline: MTLComputePipelineState?
+      do {
+        pipeline = try await Self.makePipeline(device)
+      } catch {
+        Self.log.error("The glass intro's shader didn't compile: \(String(describing: error), privacy: .public)")
+      }
       guard let self else { return }
       guard let pipeline else { return reveal(fading: 0) }
       self.pipeline = pipeline
       overlay.makeKeyAndOrderFront(nil)
+      view.isPaused = false
       // Never outstay the intro, even if no frames come (an asleep display draws none).
       Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(Self.duration + 2))
@@ -93,11 +104,11 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     }
   }
 
-  private nonisolated static func makePipeline(_ device: MTLDevice) async throws -> MTLComputePipelineState? {
+  private nonisolated static func makePipeline(_ device: MTLDevice) async throws -> MTLComputePipelineState {
     let options = MTLCompileOptions()
     options.mathMode = .fast
     let library = try await device.makeLibrary(source: GlassIntroShader.source, options: options)
-    guard let function = library.makeFunction(name: "glassIntro") else { return nil }
+    guard let function = library.makeFunction(name: "glassIntro") else { throw MTLLibraryError(.functionNotFound) }
     return try await device.makeComputePipelineState(function: function)
   }
 
