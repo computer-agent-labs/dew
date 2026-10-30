@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import IOKit
 
 /// Where and as whom the app talks to Dew's server (`https://api.dewbrowser.com`).
 ///
@@ -144,6 +146,20 @@ public struct DewBackendConfig: Sendable, Equatable {
   static func join(_ base: URL, _ path: String) -> URL {
     let b = base.absoluteString.hasSuffix("/") ? String(base.absoluteString.dropLast()) : base.absoluteString
     return URL(string: b + (path.hasPrefix("/") ? path : "/" + path))!
+  }
+
+  /// The device id for a profile's random id on a given Mac (32 hex characters; the same inputs give the same id).
+  public static func deviceID(profileID: String, machineID: String?) -> String {
+    let digest = SHA256.hash(data: Data("\(machineID ?? "unknown-mac"):\(profileID)".utf8))
+    return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// This Mac's hardware UUID (`IOPlatformUUID`), or nil when IOKit doesn't say.
+  public static func machineID() -> String? {
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+    guard service != 0 else { return nil }
+    defer { IOObjectRelease(service) }
+    return IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
   }
 
   public static func bundleVersion(bundle: Bundle = .main) -> String {

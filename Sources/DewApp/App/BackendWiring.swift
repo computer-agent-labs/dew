@@ -27,13 +27,17 @@ extension AppDelegate {
     return DewBackend(config: config, tokenStore: store, defaults: defaults)
   }
 
-  /// This Mac and profile, as the server knows it (made once, kept in the profile's defaults).
+  /// This Mac and profile, as the server knows it: a random id kept in the profile's defaults, bound to this Mac's
+  /// hardware UUID. A profile copied to another Mac (Migration Assistant, a restored backup, a copied folder) is then
+  /// another device there, so the two Macs offer each other's sessions instead of taking them for their own.
   static func deviceID(defaults: UserDefaults) -> String {
     let key = "dew.deviceID"
-    if let id = defaults.string(forKey: key), !id.isEmpty { return id }
-    let id = UUID().uuidString
-    defaults.set(id, forKey: key)
-    return id
+    var profileID = defaults.string(forKey: key) ?? ""
+    if profileID.isEmpty {
+      profileID = UUID().uuidString
+      defaults.set(profileID, forKey: key)
+    }
+    return DewBackendConfig.deviceID(profileID: profileID, machineID: DewBackendConfig.machineID())
   }
 
   /// Google's installed-app client secret, if this build was given one (never committed): the

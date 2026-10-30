@@ -153,3 +153,14 @@ final class DewTokenStoreTests: XCTestCase {
     XCTAssertNil(store.load())
   }
 }
+
+final class DeviceIDTests: XCTestCase {
+  func testTheDeviceIDIsBoundToTheMacAndTheProfile() {
+    let id = DewBackendConfig.deviceID(profileID: "P", machineID: "MAC-A")
+    XCTAssertEqual(id, DewBackendConfig.deviceID(profileID: "P", machineID: "MAC-A"), "stable")
+    XCTAssertEqual(id.count, 32)
+    XCTAssertNotEqual(id, DewBackendConfig.deviceID(profileID: "P", machineID: "MAC-B"), "the same profile copied to another Mac")
+    XCTAssertNotEqual(id, DewBackendConfig.deviceID(profileID: "Q", machineID: "MAC-A"), "another profile on this Mac")
+    XCTAssertNotNil(DewBackendConfig.machineID(), "this Mac's hardware UUID")
+  }
+}
