@@ -156,6 +156,9 @@ final class E2ERunner {
       case .shellDriver where E2EDrivers.shell == nil: return (.skipped, "UI hook E2EShellDriving not registered (UI track)")
       case .commandDriver where E2EDrivers.commands == nil: return (.skipped, "hook E2ECommandDriving not registered (command-bar track)")
       case .inProcessGPU where !options.inProcessGPU: return (.skipped, "requires --in-process-gpu for pixel captures")
+      // Background mode (the Mac is in use): a test whose results depend on the app being in front isn't run.
+      case .foreground where E2EBackground.enabled:
+        return (.envBlocked, "not run in background mode: needs the app in front (.foreground)")
       case .captures where E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures:
         return (.skipped, "pixel checks on window captures; a private run (--e2e-private) takes none without --e2e-private-captures")
       default: continue
@@ -213,7 +216,9 @@ final class E2ERunner {
     var focusEvidence: E2EFocusEvidence?
     let focusSignals = environment.focusIntervals.count > focusBefore || environment.focusIntervals.last?.endNs == nil && !environment.focusIntervals.isEmpty
       || environment.ranInactive > inactiveBefore || ctx.assertions.contains { $0.appActive == false }
-    if status == .failed || status == .error, focusSignals {
+    // Not in background mode, where the app is never active and the tests that need it in front aren't run: there a
+    // failure is a failure (a test that fails only because the app isn't in front needs `.foreground`).
+    if status == .failed || status == .error, focusSignals, !E2EBackground.enabled {
       let failAt = outcome.isTimeout ? test.timeout * 1000 : outcomeAtMs
       let evidence = focusAttribution(ctx, fallbackFailureMs: failAt)
       focusEvidence = evidence

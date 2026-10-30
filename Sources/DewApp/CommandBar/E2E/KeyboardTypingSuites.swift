@@ -16,7 +16,7 @@ extension CommandTrackSuites {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
     s.test("typing: each key reaches the page once — Dew tab and Chrome-created tab (plain, login, custom, re-dispatching, beforeinput, IME)",
-           timeout: 120, requires: web) { ctx in
+           timeout: 120, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let monitor = system.monitor
@@ -80,7 +80,7 @@ extension CommandTrackSuites {
       }
     }
 
-    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts", timeout: 120, requires: web) { ctx in
+    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts", timeout: 120, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
@@ -146,7 +146,7 @@ extension CommandTrackSuites {
     // Found after the re-dispatch fix: ⌘C / ⌘V did nothing in a page's field (Chromium hands a ⌘ key the page
     // didn't handle back to the app so the Edit menu can run it; that re-dispatch was dropped), while a typed ">" / "<"
     // ran ⇧> / ⇧< "Make / Remove subpage" (Chromium reports a typed character's key-down as unhandled).
-    s.test("typing: ⌘A / ⌘C / ⌘V / ⌘Z edit a page's field, and typed > / < stay text", timeout: 90, requires: web) { ctx in
+    s.test("typing: ⌘A / ⌘C / ⌘V / ⌘Z edit a page's field, and typed > / < stay text", timeout: 90, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let workspace = d.e2eCurrentWorkspaceID()
@@ -191,7 +191,7 @@ extension CommandTrackSuites {
     // next / previous page…) run before the page, which never gets them, also while one of its fields is typed in; the
     // others (⌘L, zoom…) go to the page first. The page here keeps every one of them for itself (preventDefault).
     s.test("classic shortcuts: Chrome's reserved ones run before the page, also while typing; the others go to the page first",
-           timeout: 90, requires: web) { ctx in
+           timeout: 90, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let savedMode = system.env.settings.settings.shortcutMappingMode

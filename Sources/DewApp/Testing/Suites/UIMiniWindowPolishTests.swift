@@ -82,7 +82,7 @@ import DewCore
 extension UISuites {
   func addMiniWindowPolishTests(_ s: E2ESuite) {
     s.test("mini-window: back and forward sit in the title pill, in the main window and in a mini-window; ✓ then the pop-in icon, no ⌄",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let ids = try await ctx.workspace(d, "Pill", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
       let tabID = try ctx.unwrap(ids["t"], "tab")

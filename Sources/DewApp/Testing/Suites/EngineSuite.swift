@@ -19,7 +19,7 @@ final class EngineSuites: E2ESuiteProvider {
       s.tearDown = { sc in
         sc.runner.engine.delegate = sc.storage["previousDelegate"] as? any BrowserEngineDelegate
       }
-      let web: Set<E2ERequirement> = [.realEngine, .fixtures, .foreground]
+      let web: Set<E2ERequirement> = [.realEngine, .fixtures]
 
       // MARK: Boot
       s.test("boot: Chromium engine is running (not the mock fallback)") { ctx in
@@ -425,7 +425,7 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: PiP
-      s.test("pip: video Picture-in-Picture via page gesture and togglePictureInPicture()", requires: web) { ctx in
+      s.test("pip: video Picture-in-Picture via page gesture and togglePictureInPicture()", requires: web.union([.foreground])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/video.html"))
         try await ctx.waitForJS(br.handle, "(window.__result.frames||0) > 10", timeout: 10)
         try await ctx.waitUntil("state.hasVideo", timeout: 5) { br.state.hasVideo }
@@ -446,7 +446,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
       }
 
-      s.test("pip: the video Picture-in-Picture window has rounded corners", requires: web.union([.inProcessGPU, .captures])) { ctx in
+      s.test("pip: the video Picture-in-Picture window has rounded corners", requires: web.union([.inProcessGPU, .captures, .foreground])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/video.html"))
         try await ctx.waitForJS(br.handle, "(window.__result.frames||0) > 10", timeout: 10)
         br.handle.togglePictureInPicture()
@@ -480,7 +480,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
       }
 
-      s.test("pip: Document Picture-in-Picture window (Meet-style) opens, hosts content, closes", requires: web) { ctx in
+      s.test("pip: Document Picture-in-Picture window (Meet-style) opens, hosts content, closes", requires: web.union([.foreground])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/docpip.html"))
         var pip: E2EBrowser?
         br.probe.onChild = { c in pip = ctx.adoptChild(c, name: "docpip", floating: true) }
@@ -501,7 +501,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.closed >= 1 && window.__result.playerBack === true", timeout: 8)
       }
 
-      s.test("fullscreen: element.requestFullscreen → state.isFullscreen → exitFullscreen()", requires: web) { ctx in
+      s.test("fullscreen: element.requestFullscreen → state.isFullscreen → exitFullscreen()", requires: web.union([.foreground])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/fullscreen.html"))
         try await ctx.click("#enter", in: br)
         let fs = await ctx.poll(timeout: 8) { (try? await ctx.js(br.handle, "window.__result.fullscreen === true").bool) == true }
@@ -520,7 +520,7 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Media & permissions
-      s.test("media: getUserMedia → requestsMediaCapture → allow → live fake camera+mic", requires: web) { ctx in
+      s.test("media: getUserMedia → requestsMediaCapture → allow → live fake camera+mic", requires: web.union([.foreground])) { ctx in
         try ctx.requireSystemMedia(["microphone", "camera"])
         try ctx.forgetMediaPermission()
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gum.html"))
@@ -558,7 +558,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(!br.state.isCapturingCamera, "no camera capture")
       }
 
-      s.test("media: getDisplayMedia → screenVideo request → allow → frames", requires: web) { ctx in
+      s.test("media: getDisplayMedia → screenVideo request → allow → frames", requires: web.union([.foreground])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gdm.html"))
         br.probe.mediaDecision = { $0 }
         try await ctx.click("#share", in: br)
@@ -591,7 +591,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.log("renderer: \(r["webgl"]["renderer"].brief()), webgpu: \(r["webgpu"].brief())")
       }
 
-      s.test("media: WebRTC loopback (canvas source) — frames + getStats bytes", requires: web) { ctx in
+      s.test("media: WebRTC loopback (canvas source) — frames + getStats bytes", requires: web.union([.foreground])) { ctx in
         // A MediaStream assigned during load can hold Chromium's load event until media flows. Start after the
         // fixture is ready, so ICE failures reach the existing transport diagnostics instead of a load timeout.
         let br = try await ctx.openBrowser(try ctx.fixture("/media/webrtc.html", ["auto": "0"]))
@@ -610,7 +610,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(r["dataChannelEcho"] == .string("echo:ping"), "data channel round trip")
       }
 
-      s.test("media: Meet-like call — camera+mic, canvas/WebGL effects, WebRTC, Document PiP pop-out", requires: web) { ctx in
+      s.test("media: Meet-like call — camera+mic, canvas/WebGL effects, WebRTC, Document PiP pop-out", requires: web.union([.foreground])) { ctx in
         try ctx.requireSystemMedia(["microphone", "camera"])
         let br = try await ctx.openBrowser(try ctx.fixture("/media/meet.html"))
         br.probe.mediaDecision = { $0 }
@@ -865,7 +865,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "document.getElementById('text').value === 'Dew e2e'", timeout: 5)
       }
 
-      s.test("keys: page-consumed keys are not reported as unhandled; others reach the app", requires: web) { ctx in
+      s.test("keys: page-consumed keys are not reported as unhandled; others reach the app", requires: web.union([.foreground])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/keys/"))
         br.handle.focusContent()
         try await ctx.click("h1", in: br)   // focus the page body (not editable)
@@ -1280,7 +1280,7 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Pages freed in place (Chromium patch 0009)
-      EngineSuites.addDiscardTests(s, web: web)
+      EngineSuites.addDiscardTests(s, web: web.union([.foreground]))   // kept: never run in a background sweep (needs Chromium patch 0009)
 
     }]
   }

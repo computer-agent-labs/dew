@@ -9,7 +9,7 @@ final class SelfTestSuites: E2ESuiteProvider {
     [E2ESuite("selftest") { s in
       s.summary = "Harness self-test on native AppKit views (no web engine needed)."
 
-      s.test("input: local NSEvent monitors see posted events (postEvent) — sendEvent bypasses them", requires: [.foreground]) { ctx in
+      s.test("input: local NSEvent monitors see posted events (postEvent) — sendEvent bypasses them") { ctx in
         let w = try await ctx.testWindow("monitor")
         var seen: [NSEvent.EventType] = []
         var mouseNumbers: [Int] = []
@@ -39,7 +39,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.log("sendEvent delivery was \(seen.count == before ? "NOT " : "")seen by the local monitor (expected: not seen)")
       }
 
-      s.test("input: click an NSButton", requires: [.foreground]) { ctx in
+      s.test("input: click an NSButton") { ctx in
         let w = try await ctx.testWindow("button")
         let target = E2ESelfTestTarget()
         let b = NSButton(title: "Press me", target: target, action: #selector(E2ESelfTestTarget.fire(_:)))
@@ -49,7 +49,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         try await ctx.waitUntil("button action fired", timeout: 2) { target.count == 1 }
       }
 
-      s.test("input: typing into an NSTextField (incl. shifted characters)", requires: [.foreground]) { ctx in
+      s.test("input: typing into an NSTextField (incl. shifted characters)") { ctx in
         let w = try await ctx.testWindow("typing")
         let f = NSTextField(frame: NSRect(x: 40, y: 200, width: 400, height: 28))
         w.contentView?.addSubview(f)
@@ -61,7 +61,16 @@ final class SelfTestSuites: E2ESuiteProvider {
         try await ctx.waitUntil("backspace removed one character", timeout: 2) { f.stringValue == String(text.dropLast()) }
       }
 
-      s.test("input: modifier shortcuts carry flags + flagsChanged", requires: [.foreground]) { ctx in
+      s.test("background: a key nothing takes doesn't beep") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        let w = try await ctx.testWindow("no responder")
+        w.makeFirstResponder(nil)
+        let before = E2EBackground.silencedBeeps
+        await E2EInput.press("q", in: w)
+        try await ctx.waitUntil("the beep for the unhandled key is kept quiet", timeout: 2) { E2EBackground.silencedBeeps > before }
+      }
+
+      s.test("input: modifier shortcuts carry flags + flagsChanged") { ctx in
         let w = try await ctx.testWindow("modifiers")
         var keys: [(String, NSEvent.ModifierFlags)] = []
         var flagChanges = 0
@@ -102,7 +111,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         if !gaps.isEmpty { ctx.metric("drag.event_interval", samples: gaps, keepSamples: false) }
       }
 
-      s.test("input: middle click + scroll wheel via Quartz-backed events", requires: [.foreground]) { ctx in
+      s.test("input: middle click + scroll wheel via Quartz-backed events") { ctx in
         let w = try await ctx.testWindow("scroll")
         let v = E2ETrackingView(frame: NSRect(x: 20, y: 300, width: 200, height: 100))
         w.contentView?.addSubview(v)
@@ -121,7 +130,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(abs(after - before) > 100, "scroll view moved", "before \(before) after \(after)")
       }
 
-      s.test("capture: own window pixels without Screen Recording", requires: [.foreground, .captures]) { ctx in
+      s.test("capture: own window pixels without Screen Recording", requires: [.captures]) { ctx in
         let w = try await ctx.testWindow("capture")
         let colors: [(NSColor, String)] = [(.systemRed, "red"), (NSColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1), "green"), (NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), "blue")]
         var views: [NSView] = []
@@ -144,7 +153,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("timing: frame timer, signposts, monotonic measure", requires: [.foreground]) { ctx in
+      s.test("timing: frame timer, signposts, monotonic measure") { ctx in
         let w = try await ctx.testWindow("timing")
         let timer = E2EFrameTimer()
         timer.start(on: w.contentView!)
@@ -275,7 +284,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(e.neededForeground && e.focusLost, "timeout: input in the step + focus loss within it → ENV", e.verdict)
       }
 
-      s.test("engine kit: browser + probe round-trip (mock or real engine)", requires: [.foreground]) { ctx in
+      s.test("engine kit: browser + probe round-trip (mock or real engine)") { ctx in
         let url = ctx.fixtures?.url("/nav/a.html") ?? URL(string: "https://example.invalid/a")!
         let b = try await ctx.openBrowser(url, waitForLoad: !ctx.runner.engineIsMock)
         try await ctx.waitUntil("state callback delivered with committed URL", timeout: 20) { b.probe.changes(.url) > 0 && b.state.url?.path == url.path }

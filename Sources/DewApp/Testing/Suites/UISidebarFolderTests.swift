@@ -8,10 +8,10 @@ import DewCore
 /// right where it's dropped.
 extension UISuites {
   func addSidebarFolderTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("folders: New Folder from the empty space's menu; pages dragged in sit on its card in line with its icon; closed, the shown page peeks out; ✓ asks, then one Undo",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folders", tree: [("a", []), ("b", ["b1"]), ("c", [])])

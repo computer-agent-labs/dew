@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addErrorCardTests(_ s: E2ESuite) {
     s.test("error card: a page that failed in a mini-window and loaded on Chromium's retry there comes back with no card",
-           timeout: 60, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let f = try ctx.unwrap(ctx.fixtures, "fixtures")
@@ -46,7 +46,7 @@ extension UISuites {
     }
 
     s.test("error card: in the main window the card stays while the server is down; Try again loads the page",
-           timeout: 60, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let f = try ctx.unwrap(ctx.fixtures, "fixtures")

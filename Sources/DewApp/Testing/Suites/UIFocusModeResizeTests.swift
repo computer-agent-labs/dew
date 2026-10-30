@@ -7,7 +7,7 @@ import DewCore
 extension UISuites {
   func addFocusModeResizeTests(_ s: E2ESuite) {
     s.test("focus mode: leaving it, the page follows its card on every frame (no blank strip)",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Focus", tree: [("t", [])], urls: [try ctx.fixture("/theme/none.html")])

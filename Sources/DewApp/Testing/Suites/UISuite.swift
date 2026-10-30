@@ -16,12 +16,12 @@ final class UISuites: E2ESuiteProvider {
   private func ui() -> E2ESuite {
     E2ESuite("ui") { s in
       s.summary = "Sidebar create/switch/close/undo, drag reorder/indent/un-indent/family/cross-workspace/new-workspace/split/outside/cancel with invariants after every drop, 500-tab drag+scroll+switch stress, links/popup modal/mini-window, ⌘Q guard, shortcuts & command bar (hooks)."
-      let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+      let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
       let web: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
 
       // MARK: Launch & basic tab lifecycle
 
-      s.test("launch: main window key, no ghost windows, invariants hold", requires: shell) { ctx in
+      s.test("launch: main window key, no ghost windows, invariants hold", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         ctx.expect(w.isKeyWindow && NSApp.isActive, "main window key")
         ctx.expect(!d.e2eWorkspaces().isEmpty, "at least one workspace")
@@ -47,7 +47,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after switching")
       }
 
-      s.test("sidebar: ⌘W marks the active page done (next selected), ⌘Z restores it in place", requires: shell) { ctx in
+      s.test("sidebar: ⌘W marks the active page done (next selected), ⌘Z restores it in place", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Close", tree: [("1", []), ("2", []), ("3", [])])
         let o = t.order
@@ -276,7 +276,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after cancels")
       }
 
-      s.test("drag: dropping outside the window opens a mini-window with the same live page; closing brings it back", requires: shell) { ctx in
+      s.test("drag: dropping outside the window opens a mini-window with the same live page; closing brings it back", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Outside", tree: [("A", []), ("B", [])])
         let ids = [t["A"], t["B"]]
@@ -312,7 +312,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Links, popup modal (mock engine draws links; real engine uses fixtures)
 
-      s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell) { ctx in
+      s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Links", tree: [("opener", [])])
         let (ws, opener) = (t.ws, t["opener"])
@@ -354,7 +354,7 @@ final class UISuites: E2ESuiteProvider {
         await ctx.checkPersisted(d, "after ⌘-click")
       }
 
-      s.test("popup: window.open with features shows the tab-scoped popup modal; window.close dismisses it", requires: shell) { ctx in
+      s.test("popup: window.open with features shows the tab-scoped popup modal; window.close dismisses it", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Popup", tree: [("site", [])])
         let (ws, ids) = (t.ws, [t["site"]])
@@ -448,7 +448,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: HTML fullscreen
 
-      s.test("html fullscreen: the page goes full screen in a window of its own, the browser window stays; Esc brings it back", requires: shell) { ctx in
+      s.test("html fullscreen: the page goes full screen in a window of its own, the browser window stays; Esc brings it back", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Fullscreen", tree: [("A", []), ("B", [])])
         let id = t.order[0]
@@ -506,7 +506,7 @@ final class UISuites: E2ESuiteProvider {
         await ctx.sleep(0.5)
       }
 
-      s.test("html fullscreen: ⌘W in the video window brings the page back, and no second video window opens", requires: shell) { ctx in
+      s.test("html fullscreen: ⌘W in the video window brings the page back, and no second video window opens", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Fullscreen W", tree: [("A", [])])
         let id = t.order[0]
@@ -535,7 +535,7 @@ final class UISuites: E2ESuiteProvider {
       // "Exit full screen" clicked in the browser window, with the video in its own Space, took you
       // to that Space for the exit animation and back.
       s.test("html fullscreen: Exit full screen clicked in the browser window closes the video window where it is, without a Space change",
-             timeout: 60, requires: shell) { ctx in
+             timeout: 60, requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Fullscreen placeholder", tree: [("A", [])])
         let id = t.order[0]
@@ -727,7 +727,7 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("'j' switched to the next tab", timeout: 4) { d.e2eActiveTabID() == ids[1] }
       }
 
-      s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver])) { ctx in
+      s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver, .foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let c = E2EDrivers.commands!
         let ct = try await ctx.workspace(d, "Cmd", tree: [("a", [])])
@@ -1455,8 +1455,8 @@ final class StressSuites: E2ESuiteProvider {
     [E2ESuite("stress") { s in
       s.order = 100
       s.summary = "500-tab sidebar stress (UI) and 50-browser engine stress; always last."
-      let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
-      let web: Set<E2ERequirement> = [.realEngine, .fixtures, .foreground]
+      let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
+      let web: Set<E2ERequirement> = [.realEngine, .fixtures]
       s.test("stress: 500 tabs (100 parents × 4) — create, scroll, 60 row switches, 40 random drags with invariants", timeout: 900, requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let wsID = await d.e2eCreateWorkspace(title: "E2E 500 \(Int.random(in: 100...999))")

@@ -139,7 +139,7 @@ extension UISuites {
 
     // Found: with Auto-order locked pages on, unlocking a subpage whose siblings were all locked sent it to the
     // end of the list, where it showed as a subpage of the last page. It stays under its parent, below its siblings.
-    s.test("sidebar: auto-order keeps an unlocked subpage under its parent", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("sidebar: auto-order keeps an unlocked subpage under its parent", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let wasOrdered = app.preferences.orderedLockedTabList
@@ -174,7 +174,7 @@ extension UISuites {
     // custom title — empty when it has none, the title showing as the placeholder. The context-menu path never reset
     // the field, and recycled table cells kept the previous page's text.
     s.test("sidebar: renaming a page without a custom title starts empty, its title as the placeholder",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Rename", tree: [("a", []), ("b", [])])

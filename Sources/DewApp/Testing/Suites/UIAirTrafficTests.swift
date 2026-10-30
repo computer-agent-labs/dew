@@ -7,10 +7,10 @@ import DewCore
 /// toast to change it; "Keep in" follows a click to a site with a rule; an archived workspace's rules are paused.
 extension UISuites {
   func addAirTrafficTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
     s.test("air traffic: a rule typed in Settings › Pages & Links sends links from other apps to its workspace, in its profile, after a redirect too; the same link again shows the open page, which stays when another workspace is picked (a copy goes there)",
-           timeout: 90, requires: shell) { ctx in
+           timeout: 90, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -124,7 +124,7 @@ extension UISuites {
     }
 
     s.test("air traffic: a click in a link's mini-window to a site with a rule moves the page to that rule's workspace (Keep follows), the mini-window stays; an archived workspace's rule is paused until it's back",
-           timeout: 60, requires: shell) { ctx in
+           timeout: 60, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")

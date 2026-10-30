@@ -18,7 +18,7 @@ import ObjectiveC
 //     }
 //   }
 
-/// Preconditions checked before a test body runs. Unmet → `skipped` (or `env-blocked` for `.foreground`).
+/// Preconditions checked before a test body runs. Unmet → `skipped` (`.foreground` in background mode: `env-blocked`).
 enum E2ERequirement: String, Sendable, Hashable {
   /// Chromium engine (not the MockBrowserEngine fallback).
   case realEngine
@@ -33,7 +33,11 @@ enum E2ERequirement: String, Sendable, Hashable {
   /// The test's checks read pixels of window captures (`ctx.capture`). A private run (`--e2e-private`, real user data)
   /// never captures a window, so such a test is skipped there instead of failing on a nil image.
   case captures
-  /// App must be active with a key window (checked again per step).
+  /// The test's results depend on the app being in front: it types into a page or a field, checks focus, the key window
+  /// or the first responder, or reads what shows behind the window. Clicks, drags and scrolls alone don't need it (they
+  /// reach an inactive app). Background mode doesn't run it (ENV), and there any other test's failure is a failure: an
+  /// untagged test that fails there only because the app isn't in front needs the tag. Other runs bring the app to the
+  /// front for every test (`ctx.shell()` / `ensureForeground`) and run it.
   case foreground
 }
 

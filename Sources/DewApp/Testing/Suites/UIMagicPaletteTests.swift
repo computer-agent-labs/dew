@@ -7,7 +7,7 @@ import DewCore
 extension UISuites {
   func addMagicPaletteTests(_ s: E2ESuite) {
     s.test("magic: the palette takes a page's sampled top colour without a tab switch",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previous = app.preferences.colorScheme
@@ -21,7 +21,7 @@ extension UISuites {
         return abs(top.r - 1) < 0.08 && abs(top.g - 0.8) < 0.08 && top.b < 0.3
       }
     }
-    s.test("magic: app appearance reaches existing and newly created profiles", requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+    s.test("magic: app appearance reaches existing and newly created profiles", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previous = app.preferences.colorScheme
@@ -63,7 +63,7 @@ extension UISuites {
         }
       }
     }
-    s.test("magic: effective app appearance updates the system input", requires: [.shellDriver, .foreground]) { ctx in
+    s.test("magic: effective app appearance updates the system input", requires: [.shellDriver]) { ctx in
       let (_, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previous = NSApp.appearance
@@ -77,7 +77,7 @@ extension UISuites {
       ctx.expect(NSApp.effectiveAppearance.isDark == expectedDark, "appearance change was applied")
       ctx.expect(app.palette.systemIsDark == expectedDark, "Magic system input updates")
     }
-    s.test("magic: header and site theme changes replace or clear the sampled top", requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+    s.test("magic: header and site theme changes replace or clear the sampled top", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previous = app.preferences.colorScheme

@@ -14,7 +14,7 @@ extension UISuites {
   }
 
   func addWorkspaceProfileTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
     s.test("workspace settings: Separate Profiles / Incognito move the shown page to the new profile (own cookies, shown in the pane)",
            requires: shell) { ctx in
@@ -164,8 +164,8 @@ extension UISuites {
       }
     }
 
-    s.test("profiles: on a private copy of a real profile, every workspace's profile and applet set is listed, the profiles from Separate Profiles kept their logins, pages load in their profile, and the session goes up with its profiles",
-           timeout: 240, requires: shell) { ctx in
+    s.test("profiles: on a private copy of a real profile, every workspace's profile and applet set is listed, the profiles from Separate Profiles kept their logins, pages load in their profile, and its records carry its profiles",
+           timeout: 240, requires: shell.union([.foreground])) { ctx in
       guard E2EPrivacy.enabled else { try ctx.skip("only on a private copy of a real profile (scripts/run-e2e.sh --profile)") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

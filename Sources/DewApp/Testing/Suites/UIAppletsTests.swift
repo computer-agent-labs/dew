@@ -5,10 +5,10 @@ import DewCore
 /// for the workspaces on the shared profile and one per workspace with its own profile, one live page per applet.
 extension UISuites {
   func addAppletsTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("applets: pinning the shown page keeps it on screen as a tile; its tile shows it in every shared-profile workspace, a page, ⌘W or ⌘D goes back; Unpin puts it back where it was; saved",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       Self.isolatePrivateAppletFixtures(ctx, app)
@@ -198,7 +198,7 @@ extension UISuites {
     // events, no clicks. In background mode there's no key window, so the badges' own focus check sees none (the unit
     // tests cover it); the keys go through the pipeline with the main window's real focus.
     s.test("applets: on an applet with its text field focused, a quick ⌥ + number types; holding ⌥ shows the numbers and ⌥ + a number then opens that applet",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       Self.isolatePrivateAppletFixtures(ctx, app)

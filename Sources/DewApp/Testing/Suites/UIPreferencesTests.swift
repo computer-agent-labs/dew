@@ -9,7 +9,7 @@ import DewCore
 /// the wheel until they exist and are in sight.
 extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("suspension: a typed form survives blur and a background suspension pass while an eligible control unloads",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
@@ -46,7 +46,7 @@ extension UISuites {
     }
 
     s.test("settings: switches take effect (link address on hover shows the pill, always show the top bar, notifications Never / Current workspace)",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

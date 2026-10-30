@@ -11,7 +11,7 @@ extension CommandTrackSuites {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
     s.test("inline menu: a password manager's menu opens under a clicked login field, after tab switches and its popup",
-           timeout: 120, requires: web) { ctx in
+           timeout: 120, requires: web.union([.foreground])) { ctx in   // the page's focus events need the app in front
       let (d, w, foreground) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")

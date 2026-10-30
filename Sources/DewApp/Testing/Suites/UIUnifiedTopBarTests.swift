@@ -9,7 +9,7 @@ import DewEngine
 extension UISuites {
   func addUnifiedTopBarTests(_ s: E2ESuite) {
     s.test("unified top bar: the URL row's band takes the page's top colour in every theme",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -62,7 +62,7 @@ extension UISuites {
     // The url/top bar must follow themes, blending with
     // the web app". Slack's header is a gradient over a white page without a theme colour: the band showed the white.
     s.test("unified top bar: a gradient header carries on across the band, end to end, in every theme",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -124,7 +124,7 @@ extension UISuites {
     }
 
     s.test("unified top bar: in split screen each card's band carries on its own page's gradient",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -180,7 +180,7 @@ extension UISuites {
     // scrolling goes on. Scrolled from the top, the band shows what's under the bar, read from the page's layout (no capture); Magic
     // keeps the top's colour (the top of the document); back at the top, the top is sampled again.
     s.test("unified top bar: scrolled, the band shows the page under the bar without a capture; back at the top it is sampled again",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Scroll", tree: [("t", [])], urls: [try ctx.fixture("/theme/scroll.html")])
@@ -241,7 +241,7 @@ extension UISuites {
     }
 
     s.test("unified top bar: a page opened scrolled down isn't sampled until it reaches its top; going back shows what's under the bar",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Scrolled", tree: [("t", [])], urls: [try ctx.fixture("/theme/scroll.html", ["n": "a"])])
@@ -292,7 +292,7 @@ extension UISuites {
     }
 
     s.test("unified top bar: the band fades from one look to the next without showing what's under it",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -346,7 +346,7 @@ extension UISuites {
     // top rubber-bands, showing the page's background above it while the page already reports offset 0; a capture then
     // took that white. The page's top is measured only once it has settled there.
     s.test("unified top bar timing: a fling into the page's top: nothing is captured while the input lasts, then once",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0"])
       @MainActor func stat(_ k: String) -> Int { (DewEngineBootstrap.diagnostics(browser)[k] as? NSNumber)?.intValue ?? -1 }
       let page = browser.view.convert(browser.view.bounds, to: nil)
@@ -371,7 +371,7 @@ extension UISuites {
     }
 
     s.test("unified top bar timing: back at the top with nothing changed there, no capture; a 1 px rest is the top",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0"])
       @MainActor func stat(_ k: String) -> Int { (DewEngineBootstrap.diagnostics(browser)[k] as? NSNumber)?.intValue ?? -1 }
       let captures = stat("topColorSampleCount"), reuses = stat("topSampleReuses")
@@ -393,7 +393,7 @@ extension UISuites {
     }
 
     s.test("unified top bar timing: an image at the page's top is verified on getting back and every 5 s at the top",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, _, _) = try await Self.timingPage(ctx, ["mutate": "0", "img": "1"])
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       let before = captures()
@@ -428,7 +428,7 @@ extension UISuites {
     }
 
     s.test("unified top bar timing: an app scrolling in a full-window element shows what's under the bar while scrolled",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0", "app": "1"])
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       _ = try await browser.evaluateJavaScript("document.getElementById('app').scrollTop = 1500; 1")
@@ -475,7 +475,7 @@ extension UISuites {
     // capture; back at the top, the top's look (never the overscroll). Precise wheel deltas every 16 ms (gesture-phased
     // synthetic events don't move a page here).
     s.test("unified top bar timing: scrolling, the band takes each colour as it passes under the bar, before the scroll ends",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0", "sections": "1"])
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       let page = browser.view.convert(browser.view.bounds, to: nil)
@@ -525,7 +525,7 @@ extension UISuites {
     }
 
     s.test("unified top bar timing: a sticky header that changes colour as the page scrolls: the band follows it",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0", "sticky": "1"])
       _ = try await browser.evaluateJavaScript("scrollTo(0, 50); 1")
       await ctx.sleep(0.6)
@@ -540,7 +540,7 @@ extension UISuites {
     }
 
     s.test("unified top bar timing: a header painted by generated content changes colour: the band follows",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       for (query, change, label) in [(["mutate": "0", "pseudo": "1"], "document.getElementById('header').classList.add('blue')", "the header's ::before"),
                                      (["mutate": "0", "bodypseudo": "1"], "document.body.classList.add('blue')", "body's ::before")] {
         let (browser, tab, _) = try await Self.timingPage(ctx, query)
@@ -559,7 +559,7 @@ extension UISuites {
     }
 
     s.test("unified top bar timing: a header that keeps changing is measured as it goes, at the capture limit",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0"])
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       let before = captures()
@@ -607,7 +607,7 @@ extension UISuites {
     }
 
     s.test("unified top bar: a hard split, detail along the top or a light-to-dark ramp keep a flat band",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Flat band", tree: [("t", [])], urls: [try ctx.fixture("/theme/gradient.html", ["kind": "ramp"])])
@@ -636,7 +636,7 @@ extension UISuites {
     }
 
     s.test("unified top bar: a link on the same site keeps the band until the next page's top is sampled",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Hold", tree: [("t", [])], urls: [try ctx.fixture("/theme/gradient.html", ["kind": "slack"])])
@@ -744,7 +744,7 @@ extension UISuites {
     // Found (2026-09-29): after the first navigation there was no back button, and a page with both a previous
     // and a next page showed only one of them.
     s.test("top bar: back after the first navigation; back and forward together in the middle of the history",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "History", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])

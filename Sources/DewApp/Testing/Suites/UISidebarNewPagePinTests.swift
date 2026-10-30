@@ -96,7 +96,7 @@ extension UISuites {
     // window coming up at its size, a workspace without applets after one with them), and the pin was read again
     // against the part's previous height, so it stayed where it was until the list was scrolled.
     s.test("sidebar: a list that grows or shrinks at once keeps its pinned New Page row on its bottom edge",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // A private workspace shows the shared set's applets: a real profile's copy has some.

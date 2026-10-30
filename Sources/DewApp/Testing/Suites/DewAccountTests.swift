@@ -251,8 +251,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         backend.account.logOut()
       }
 
-      s.test("a page can't switch the account: a hidden dew:// iframe is ignored, its own navigation asks and ⏎ doesn't accept",
-             requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      s.test("a page can't switch the account: a link in a hidden iframe is ignored, its own navigation asks and ⏎ doesn't accept",
+             requires: [.fixtures, .shellDriver]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()
@@ -291,7 +291,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.capture(w, "signin-confirm-link")
       }
 
-      let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]
+      let ui: Set<E2ERequirement> = [.fixtures, .shellDriver]
 
       s.test("welcome: signed out, the window is the sign-in card; email sign-up, signed in back to its frame, signed-out return",
              requires: ui) { ctx in
@@ -551,7 +551,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(backend.account.profile?.email, "apple@example.com", "the existing account, linked by its email")
       }
 
-      s.test("Account tab: Log out asks first and keeps every workspace and page", requires: ui) { ctx in
+      s.test("Account tab: Log out asks first and keeps every workspace and page", requires: ui.union([.foreground])) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()

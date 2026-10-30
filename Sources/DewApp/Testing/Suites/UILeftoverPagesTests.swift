@@ -10,7 +10,7 @@ import DewCore
 extension UISuites {
   func addLeftoverPagesTests(_ s: E2ESuite) {
     s.test("leftover pages: a subpage that opened an app by itself closes, its opener is back; Undo; one clicked stays; in its tab, back",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let link = "facetime:e2e@example.invalid"
@@ -116,7 +116,7 @@ extension UISuites {
     }
 
     s.test("leftover pages: a sign-in subpage sent back to the site closes; the page it started from is shown, reloaded",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Sign-in leftover", tree: [("page", []), ("other", [])])

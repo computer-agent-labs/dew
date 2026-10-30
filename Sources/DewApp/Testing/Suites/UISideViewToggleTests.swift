@@ -9,8 +9,8 @@ import DewCore
 /// on that side view and one more closes it.
 extension UISuites {
   func addSideViewToggleTests(_ s: E2ESuite) {
-    s.test("side views: a side view's toggle pressed again while the panel opens closes it (cheat sheet, reminders, extensions, tags, downloads)",
-           timeout: 120, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("side views: a side view's toggle pressed again while the panel opens closes it (cheat sheet, extensions, downloads)",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(app.commandSystem, "command system")

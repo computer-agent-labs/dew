@@ -15,7 +15,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       // to the same actions called directly — logged as such — and everything else still runs through the engine.
       let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
-      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web) { ctx in
+      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web.union([.foreground])) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
@@ -822,7 +822,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       // Found (2026-10-02): ⌘⏎ on a page's row went to the page, in its workspace, instead of duplicating it.
       s.test("command bar: ⌘⏎ on a page of another workspace opens a copy of it here; ⏎ alone goes to the page",
-             timeout: 60, requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+             timeout: 60, requires: [.shellDriver, .commandDriver, .fixtures, .foreground]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

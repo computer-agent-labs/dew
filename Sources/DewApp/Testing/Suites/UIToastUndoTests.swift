@@ -6,7 +6,7 @@ import DewCore
 extension UISuites {
   func addToastUndoTests(_ s: E2ESuite) {
     s.test("toast: a click anywhere on Undo, its middle too, brings the page marked done back",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)

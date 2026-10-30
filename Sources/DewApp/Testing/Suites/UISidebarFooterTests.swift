@@ -8,10 +8,10 @@ import DewCore
 /// extensions at its right end); a click on it opens Workspace Settings, where the name and icon are edited.
 extension UISuites {
   func addSidebarFooterTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("sidebar footer: sync and ⌘ in one row at the bottom; sync's tooltip above it; ⌘ opens the Command Line on the cheat sheet and feedback",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       _ = try await ctx.workspace(d, "Footer", tree: [("a", [])])
@@ -93,7 +93,7 @@ extension UISuites {
     }
 
     s.test("workspace title: opens Workspace Settings beside it; the name and icon are edited there (Return saves, Esc reverts, ⌥W focuses the name)",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Title", tree: [("a", [])])
