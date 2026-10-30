@@ -734,6 +734,48 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Extensions (probe loaded via --load-extension by scripts/run-e2e.sh)
+      // The renderer helper keeps a page's user scripts per browser, while CEF makes a browser object there per page
+      // view: here every navigation makes one, and the back-forward cache keeps the pages it holds with theirs. When the
+      // cache let one go, the helper dropped the page's scripts with its object while the page stayed open (seen 7 times
+      // in this test on main); a new page view's creation info put them back before each document here needed them,
+      // so this guards the page's documents rather than reproducing a miss.
+      s.test("user scripts: the password hook runs on every document, also after the back-forward cache let pages go", requires: web) { ctx in
+        let f = ctx.fixtures!
+        ctx.engine.setUserScripts(PageScripts.all + [PasswordsPageScript.userScript])
+        ctx.onCleanup {
+          let app = (NSApp.delegate as? AppDelegate)?.appState
+          if let passwords = app?.passwords { passwords.onUserScriptsChanged() } else { ctx.engine.setUserScripts(PageScripts.all) }
+        }
+        let br = try await ctx.openBrowser(nil)   // about:blank, as every new page starts
+        // Pages the back-forward cache keeps (more than it holds), each followed by a login page.
+        var pages: [URL] = []
+        for i in 0..<10 {
+          pages.append(f.url("/bfcache", ["color": String(format: "%02x%02x%02x", 40 + i * 20, 80, 120), "n": "\(i)"]))
+          if i % 3 == 2 { pages.append(f.url("/engine/login.html", ["n": "\(i)"])) }
+        }
+        pages.append(f.url("/engine/login.html", ["n": "last"]))
+        var missing: [String] = []
+        var logins = 0, loginsHeard = 0
+        for (i, url) in pages.enumerated() {
+          let heard = br.probe.scriptMessages.filter { $0.name == PasswordsPageScript.messageName && $0.body.contains("\"fields\"") }.count
+          br.handle.load(url)
+          try await ctx.waitForLoad(br, url: url)
+          let hooked = (try? await ctx.js(br.handle, "typeof window.__dewPasswords === 'object'"))?.bool == true
+          if !hooked { missing.append("\(i) \(url.path)") }
+          if url.path.hasSuffix("login.html") {
+            logins += 1
+            // A login field found: the hook tells Dew (the title bar's key button).
+            if await ctx.poll(timeout: 3, { br.probe.scriptMessages.filter { $0.name == PasswordsPageScript.messageName && $0.body.contains("\"fields\"") }.count > heard }) {
+              loginsHeard += 1
+            }
+          }
+          ctx.log("\(i) \(url.path): password hook \(hooked ? "in" : "MISSING")")
+          await ctx.sleep(0.3)   // the cache lets a page go a moment after the next one commits
+        }
+        ctx.expect(missing.isEmpty, "the password hook ran on every document", "\(missing)")
+        ctx.expectEqual(loginsHeard, logins, "every login page told Dew of its field")
+      }
+
       s.test("extensions: probe installed, content script + messaging; extension tab maps to our browser", requires: web) { ctx in
         let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
