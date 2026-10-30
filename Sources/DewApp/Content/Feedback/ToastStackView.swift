@@ -81,6 +81,19 @@ private struct ToastCardView: View {
           .lineLimit(3)
       }
 
+      if !toast.keys.isEmpty {
+        HStack(spacing: 6) {
+          if let label = toast.keysLabel {
+            Text(label)
+              .font(.body)
+              .foregroundStyle(.secondary)
+          }
+          ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+        }
+        .padding(.leading, 30)
+        .e2eFrame("toast.keys.\(toast.id)")
+      }
+
       if let action = toast.action {
         ToastActionPill(action: action) { app.toasts.performAction(id: toast.id) }
           .padding(.leading, 30)
