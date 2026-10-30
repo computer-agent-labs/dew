@@ -3,7 +3,7 @@ import Foundation
 /// One row of the sidebar tab list (data source of the list view).
 public struct SidebarRow: Identifiable, Equatable {
   public enum Kind: Equatable {
-    /// Section divider ("Main", "Side").
+    /// Section divider ("Main", "Side", "Snoozed").
     case header(TabListSection)
     /// A page row. `section` is where it is rendered (the dragged row may be projected into another section).
     case tab(BrowserTab, section: TabListSection)
@@ -62,9 +62,22 @@ public struct SidebarRow: Identifiable, Equatable {
   public struct CardEdges: Hashable, Sendable {
     public var top: Bool
     public var bottom: Bool
-    public init(top: Bool, bottom: Bool) {
+    /// The card's tint shows: not under the page peeking out of a closed folder, which is only indented
+    /// (the tint only while the folder is open).
+    public var tinted: Bool
+    /// The row is a divider's or one of its pages (a divider is a box of pages, 2026-10-30); the box's first row
+    /// (the divider's) and its last: where its box rounds (`DividerBoxMark`).
+    public var inDivider: Bool
+    public var dividerStart: Bool
+    public var dividerEnd: Bool
+    public init(top: Bool, bottom: Bool, tinted: Bool = true, inDivider: Bool = false, dividerStart: Bool = false,
+                dividerEnd: Bool = false) {
       self.top = top
       self.bottom = bottom
+      self.tinted = tinted
+      self.inDivider = inDivider
+      self.dividerStart = dividerStart
+      self.dividerEnd = dividerEnd
     }
   }
 
@@ -235,6 +248,8 @@ public enum SidebarRowsBuilder {
       case .folder(let folder, let sections):
         rows.append(.init(kind: .folder(folder)))
         var card: [SidebarRow.Kind] = []
+        /// The card's rows of each divider (its row and its pages shown).
+        var boxes: [Range<Int>] = []
         func pages(_ families: [FolderLayout.Family], closed: Bool) {
           for family in families {
             if !closed {
@@ -257,8 +272,10 @@ public enum SidebarRowsBuilder {
                 pages(section.families, closed: false)
                 continue
               }
+              let start = card.count
               card.append(.divider(divider, folder: folder))
               pages(section.families, closed: divider.isCollapsed)
+              boxes.append(start..<card.count)
             } else {
               pages(section.families, closed: false)
             }
@@ -269,10 +286,13 @@ public enum SidebarRowsBuilder {
               || sections.allSatisfy({ $0.families.allSatisfy { $0.root === dragged } }) && FolderLayout.pages(in: folder).isEmpty {
             // "Drop pages here" first, above any dividers it has.
             card.insert(.folderDropArea(folder), at: 0)
+            boxes = boxes.map { $0.lowerBound + 1..<$0.upperBound + 1 }
           }
         }
         for (i, kind) in card.enumerated() {
-          rows.append(.init(kind: kind, card: .init(top: i == 0, bottom: i == card.count - 1)))
+          let box = boxes.first { $0.contains(i) }
+          rows.append(.init(kind: kind, card: .init(top: i == 0, bottom: i == card.count - 1, tinted: !folder.isCollapsed,
+                                                    inDivider: box != nil, dividerStart: box?.first == i, dividerEnd: box?.last == i)))
         }
       }
     }
@@ -307,7 +327,7 @@ public enum SideSectionPlacement {
 
   /// The Side section's top, from the list's top edge.
   /// - Parameters:
-  ///   - mainHeight: the rows above the Side header (Main), laid out in full.
+  ///   - mainHeight: the rows above the Side header (Shared and Main), laid out in full.
   ///   - sideHeight: the Side section's rows, laid out in full; with its drop area, the height its text needs.
   ///   - dragging: a page is dragged and the Side section shows its drop area (it's empty). Once Main fills the list
   ///     (`dropAreaGrows`), the drop area is `dropAreaIconRoom` taller.
@@ -350,7 +370,7 @@ public enum SideSectionPlacement {
   /// fit under Main's rows. In a shorter workspace the section stays right under Main and its drop area is the height
   /// its text needs, like Main's.
   /// - Parameters:
-  ///   - mainHeight: the rows above the Side header (Main), laid out in full.
+  ///   - mainHeight: the rows above the Side header (Shared and Main), laid out in full.
   ///   - sideHeight: the Side section's rows, with its drop area the height its text needs.
   ///   - listHeight: the list's height.
   public static func dropAreaGrows(mainHeight: CGFloat, sideHeight: CGFloat, listHeight: CGFloat) -> Bool {

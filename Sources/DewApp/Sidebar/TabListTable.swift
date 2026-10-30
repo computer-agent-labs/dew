@@ -642,8 +642,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard old.contains(where: { $0.card != nil }) || rows.contains(where: { $0.card != nil }) else { return }
     let before = Dictionary(old.map { ($0.id, $0.card) }, uniquingKeysWith: { first, _ in first })
     for (i, row) in rows.enumerated() {
-      guard let card = before[row.id], card != row.card, let (table, index) = place(ofRow: i),
-            let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView else { continue }
+      guard let card = before[row.id], card != row.card, let (table, index) = place(ofRow: i) else { continue }
+      // Now (or no longer) the card's first or last row: its height changes with the card's room.
+      if card?.paddingTop != row.card?.paddingTop || card?.paddingBottom != row.card?.paddingBottom {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          ctx.allowsImplicitAnimation = false
+          table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+        }
+      }
+      guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView else { continue }
       configure(cell, for: row, atTop: isListTop(index, in: table))
     }
   }
@@ -747,6 +755,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func isListTop(_ index: Int, in table: NSTableView) -> Bool { index == 0 && table === self.table }
 
   private func rowHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
+    // The first and last rows of a folder's card: its room above and under them too.
+    let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
+    return card + plainHeight(row, in: table, at: index)
+  }
+
+  private func plainHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
     switch row.kind {
     case .header: return TabListDividerView.height(atTop: isListTop(index, in: table))
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
@@ -1154,7 +1168,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard table.visibleRect.contains(local) else { continue }
       let index = table.row(at: local)
       guard let listRow = row(index, in: table), case .tab(let tab, _) = listRow.kind else { return nil }
-      let zone = SidebarHoverGeometry.zone(at: local, inRow: table.rect(ofRow: index), isSubTab: tab.isSubTab,
+      // A folder card's first or last row: its pill sits off the row's middle by the card's room (`CardEdges.paddingTop`).
+      var rowRect = table.rect(ofRow: index)
+      rowRect.origin.y += listRow.card?.paddingTop ?? 0
+      rowRect.size.height -= (listRow.card?.paddingTop ?? 0) + (listRow.card?.paddingBottom ?? 0)
+      let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: tab.isSubTab,
                                            folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
                                            trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
       guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
@@ -1475,6 +1493,8 @@ struct TabRowCell: View {
       .transaction(value: rowID) { $0.disablesAnimations = false }
       .padding(.leading, card != nil ? FolderMetrics.indent : 0)
       .padding(.trailing, card != nil ? FolderMetrics.cardInset : 0)
+      .padding(.top, card?.paddingTop ?? 0)
+      .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
   }
 }

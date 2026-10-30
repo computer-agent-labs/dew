@@ -4,9 +4,10 @@ import Foundation
 /// `Workspace.tabs` in that order.
 ///
 /// A Main page (a root, with its subpages) is in the folder it names (`BrowserTab.membership`) when that folder is its
-/// workspace's; a divider the folder doesn't have counts as none (the folder's own pages). A folder shows where its first
-/// page is, with all of its pages: its own first, then each divider's, in the folder's order. An empty one shows at its
-/// anchor. Pages outside folders show where they are. Everything that moves pages keeps a folder's pages together in
+/// workspace's; a divider the folder doesn't have counts as none (loose in the folder). A folder shows where its first
+/// page is, with all of its pages in their order: loose ones where they are, and each divider (a box, 2026-10-30)
+/// where its first page is, with all of its pages. An empty folder or divider shows at its anchor. Pages outside folders
+/// show where they are. Everything that moves pages keeps a folder's pages, and a divider's, together in
 /// `Workspace.tabs` (`normalize`), so that order is the order they show in; the rows group them whatever happens anyway.
 @MainActor
 public enum FolderLayout {
@@ -29,7 +30,7 @@ public enum FolderLayout {
     return tab.workspace?.folder(withID: m.folderID)?.divider(withID: id)
   }
 
-  /// `membership` as it shows in `workspace`: nil when the folder isn't the workspace's; the folder's own pages when the
+  /// `membership` as it shows in `workspace`: nil when the folder isn't the workspace's; loose in the folder when the
   /// divider isn't the folder's.
   public static func resolve(_ membership: FolderMembership?, in workspace: Workspace) -> FolderMembership? {
     guard let membership, let folder = workspace.folder(withID: membership.folderID) else { return nil }
@@ -51,7 +52,7 @@ public enum FolderLayout {
     }
   }
 
-  /// A folder's own pages (`divider` nil) or a divider's.
+  /// A folder's item: a run of its loose pages (`divider` nil), or a divider with its pages.
   public struct Section {
     public var divider: PageDivider?
     public var families: [Family]
@@ -62,8 +63,8 @@ public enum FolderLayout {
     public func membership(in folder: PageFolder) -> FolderMembership { FolderMembership(folderID: folder.id, dividerID: divider?.id) }
   }
 
-  /// One item of the Main section as it shows: a page outside folders, or a folder with its sections (its own pages,
-  /// then each divider's; a folder without pages too).
+  /// One item of the Main section as it shows: a page outside folders, or a folder with its sections, top to bottom (runs
+  /// of loose pages and dividers; none for a folder without pages or dividers).
   public enum Entry {
     case page(Family)
     case folder(PageFolder, sections: [Section])
@@ -96,8 +97,7 @@ public enum FolderLayout {
 
     var entries: [Entry] = []
     var placeOf: [UUID: Int] = [:]
-    var own: [UUID: [Family]] = [:]
-    var underDivider: [UUID: [UUID: [Family]]] = [:]
+    var inFolder: [UUID: [(family: Family, divider: PageDivider?)]] = [:]
     for family in families {
       guard let m = membership(family.root), let folder = byID[m.folderID] else {
         entries.append(.page(family))
@@ -107,16 +107,9 @@ public enum FolderLayout {
         placeOf[folder.id] = entries.count
         entries.append(.folder(folder, sections: []))
       }
-      if let d = m.dividerID, folder.divider(withID: d) != nil {
-        underDivider[folder.id, default: [:]][d, default: []].append(family)
-      } else {
-        own[folder.id, default: []].append(family)
-      }
+      inFolder[folder.id, default: []].append((family, m.dividerID.flatMap(folder.divider(withID:))))
     }
-    func sections(_ folder: PageFolder) -> [Section] {
-      [Section(divider: nil, families: own[folder.id] ?? [])]
-        + folder.dividers.map { Section(divider: $0, families: underDivider[folder.id]?[$0.id] ?? []) }
-    }
+    func sections(_ folder: PageFolder) -> [Section] { Self.sections(of: folder, inFolder[folder.id] ?? []) }
     for (id, index) in placeOf {
       guard let folder = byID[id] else { continue }
       entries[index] = .folder(folder, sections: sections(folder))
@@ -144,6 +137,70 @@ public enum FolderLayout {
     }
     out += placed[entries.count] ?? []
     return out
+  }
+
+  /// A folder's items from its pages in order (`pages`, each with its divider): loose pages where they are, a divider
+  /// where its first page is with all of its pages, and the dividers without pages at their anchors (`placeEmpty`).
+  private static func sections(of folder: PageFolder, _ pages: [(family: Family, divider: PageDivider?)]) -> [Section] {
+    var out: [Section] = []
+    var boxOf: [ObjectIdentifier: Int] = [:]
+    for (family, divider) in pages {
+      if let divider {
+        if let i = boxOf[ObjectIdentifier(divider)] {
+          out[i].families.append(family)
+        } else {
+          boxOf[ObjectIdentifier(divider)] = out.count
+          out.append(Section(divider: divider, families: [family]))
+        }
+      } else if let last = out.indices.last, out[last].divider == nil {
+        out[last].families.append(family)
+      } else {
+        out.append(Section(divider: nil, families: [family]))
+      }
+    }
+    for divider in folder.dividers where boxOf[ObjectIdentifier(divider)] == nil { placeEmpty(divider, in: &out, folder: folder) }
+    return out
+  }
+
+  /// Puts a divider without pages among the folder's items: before its anchor's `before` page (after the divider that
+  /// page is in, unless it's that one's first page; splitting a run of loose pages), else after its `after` page (after
+  /// the ones without pages already there, which come first in the folder's order). Neither page in the folder (gone
+  /// from it, or stored before dividers were boxes, when they all came after the folder's loose pages): right after
+  /// the divider before it, else before the first one, else at the end.
+  private static func placeEmpty(_ divider: PageDivider, in out: inout [Section], folder: PageFolder) {
+    let item = Section(divider: divider, families: [])
+    func find(_ id: UUID?) -> (section: Int, family: Int)? {
+      guard let id else { return nil }
+      for (i, section) in out.enumerated() {
+        if let j = section.families.firstIndex(where: { $0.root.id == id }) { return (i, j) }
+      }
+      return nil
+    }
+    /// Before family `j` of section `i` (`j` past the end: after it).
+    func insert(_ i: Int, _ j: Int) {
+      let section = out[i]
+      if j == 0 {
+        out.insert(item, at: i)
+      } else if j >= section.families.count || section.divider != nil {
+        var at = i + 1
+        while at < out.count, out[at].divider != nil, out[at].families.isEmpty { at += 1 }
+        out.insert(item, at: at)
+      } else {
+        out[i].families = Array(section.families[..<j])
+        out.insert(contentsOf: [item, Section(divider: nil, families: Array(section.families[j...]))], at: i + 1)
+      }
+    }
+    let anchor = divider.anchor
+    if let at = find(anchor.before) {
+      insert(at.section, at.family)
+    } else if let at = find(anchor.after) {
+      insert(at.section, at.family + 1)
+    } else if let previous = folder.dividers.firstIndex(of: divider).flatMap({ $0 > 0 ? folder.dividers[$0 - 1] : nil }),
+              let i = out.firstIndex(where: { $0.divider === previous }) {
+      out.insert(item, at: i + 1)
+    } else {
+      out.insert(item, at: out.firstIndex { $0.divider != nil } ?? out.count)
+    }
   }
 
   /// `workspace`'s Main pages as they show.
@@ -174,6 +231,18 @@ public enum FolderLayout {
       }
     }
     return out
+  }
+
+  /// `workspace`'s folders as they show, top to bottom.
+  public static func shownFolders(of workspace: Workspace) -> [PageFolder] {
+    entries(of: workspace).compactMap(\.folder)
+  }
+
+  /// The folder's items as they show, top to bottom.
+  public static func sections(of folder: PageFolder) -> [Section] {
+    guard let workspace = folder.workspace else { return [] }
+    for case .folder(let f, let sections) in entries(of: workspace) where f === folder { return sections }
+    return []
   }
 
   /// The folder's pages (subpages too), top to bottom.
@@ -211,9 +280,8 @@ public enum FolderLayout {
     public static func == (a: Gap, b: Gap) -> Bool { a.below === b.below && a.last === b.last && a.membership == b.membership }
   }
 
-  /// The top (`atEnd` false) or the end of a folder's section (`divider` nil: its own pages), leaving out `excluded`
-  /// (the dragged pages). The end of a section is the top of the next one; a folder without pages has its gap where it
-  /// shows.
+  /// The top (`atEnd` false) or the end of a divider's pages, or of the whole folder (`divider` nil, loose there),
+  /// leaving out `excluded` (the dragged pages). A divider or folder without pages has its gap where it shows.
   public static func gap(in folder: PageFolder, divider: PageDivider?, atEnd: Bool,
                          excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Gap? {
     guard let workspace = folder.workspace else { return nil }
@@ -222,12 +290,23 @@ public enum FolderLayout {
     guard let place = entries.firstIndex(where: { $0.folder === folder }), case .folder(_, let sections) = entries[place] else {
       return nil
     }
-    let target = sections.firstIndex { $0.divider === divider } ?? 0
+    var upTo = atEnd ? sections[...] : []
+    if let divider {
+      guard let target = sections.firstIndex(where: { $0.divider === divider }) else { return nil }
+      upTo = sections.prefix(atEnd ? target + 1 : target)
+    }
     let before = entries[..<place].reduce(0) { $0 + $1.families.count }
-    let upTo = sections.prefix(atEnd ? target + 1 : target).reduce(0) { $0 + $1.families.count }
-    let index = before + upTo
-    let membership = FolderMembership(folderID: folder.id, dividerID: sections[target].divider?.id)
+    let index = before + upTo.reduce(0) { $0 + $1.families.count }
+    let membership = FolderMembership(folderID: folder.id, dividerID: divider?.id)
     return Gap(below: flat[safe: index]?.root, last: index < flat.count ? nil : flat.last?.tabs.last, membership: membership)
+  }
+
+  /// Right after the divider's pages, loose in its folder (`excluding` the dragged pages): where a divider or folder
+  /// dropped among its pages goes (one level of dividers, 2026-10-30).
+  public static func gap(after divider: PageDivider, excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Gap? {
+    guard let folder = divider.folder, var gap = gap(in: folder, divider: divider, atEnd: true, excluding: excluded) else { return nil }
+    gap.membership = FolderMembership(folderID: folder.id)
+    return gap
   }
 
   /// The gap `slot` stands for as the list shows (`excluding` the dragged pages): above its page when it's above it and
@@ -285,9 +364,9 @@ public enum FolderLayout {
 
   // MARK: Keeping the order
 
-  /// Puts each folder's pages together in `Workspace.tabs` where they show (its own, then each divider's), leaving every
-  /// other page in its place, and notes where each folder is (its anchor, for when it's emptied, or loses the page it
-  /// was placed by while empty).
+  /// Puts each folder's pages together in `Workspace.tabs` where they show (each divider's together too), leaving every
+  /// other page in its place, and notes where each folder and divider is (their anchors, for when they're emptied, or
+  /// lose the page they were placed by while empty), with the folder's dividers in the order they show.
   public static func normalize(_ workspace: Workspace) {
     guard !workspace.folders.isEmpty else { return }
     let entries = entries(of: workspace)
@@ -311,9 +390,15 @@ public enum FolderLayout {
     }
     // Anchors: the pages around each folder, where it shows.
     for (i, entry) in entries.enumerated() {
-      guard let folder = entry.folder else { continue }
+      guard case .folder(let folder, let sections) = entry else { continue }
       folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first { !$0.families.isEmpty }?.families.first?.root.id,
                                     after: entries[..<i].last { !$0.families.isEmpty }?.families.last?.root.id))
+      folder.setDividerOrder(sections.compactMap(\.divider))
+      for (j, section) in sections.enumerated() {
+        guard let divider = section.divider else { continue }
+        divider.setAnchor(FolderAnchor(before: sections[(j + 1)...].first { !$0.families.isEmpty }?.families.first?.root.id,
+                                       after: sections[..<j].last { !$0.families.isEmpty }?.families.last?.root.id))
+      }
     }
   }
 
@@ -335,15 +420,17 @@ public enum FolderLayout {
 
   /// What moving a Main page one place up or down does around folders (nil: an ordinary move among its neighbours).
   public enum Move: Equatable {
-    /// It changes section where it is: into the folder or divider above or below, or out of it.
-    case join(FolderMembership?)
+    /// It changes section where it is: into the folder or divider above or below, or out of it. `leaving` is the divider
+    /// it leaves, which stays on the side it came from.
+    case join(FolderMembership?, leaving: PageDivider? = nil)
     /// It jumps over a closed folder.
     case jump(over: PageFolder, up: Bool)
   }
 
-  /// A page's move up (or down) at a folder's edge: the first page of a divider goes to the section above, the first of a
-  /// folder out above it; a page under an open (or empty) folder goes into it, at its end; over a closed one it jumps.
-  /// Subpages move among their siblings as before (nil).
+  /// A page's move up (or down) at a folder's or divider's edge: the first page of a divider goes out of it, loose above
+  /// it; a loose page goes into the divider above (at its end) or below (at its top), and at the folder's edge out of it;
+  /// a page under an open (or empty) folder goes into it, at its end; over a closed one it jumps. Subpages move among
+  /// their siblings as before (nil).
   public static func move(_ tab: BrowserTab, up: Bool) -> Move? {
     guard tab.parent == nil, let workspace = tab.workspace, isMain(tab) else { return nil }
     let entries = entries(of: workspace)
@@ -354,13 +441,14 @@ public enum FolderLayout {
       let families = sections[s].families
       let edge = up ? families.first?.root === tab : families.last?.root === tab
       guard edge else { return nil }
+      if let divider = sections[s].divider { return .join(FolderMembership(folderID: folder.id), leaving: divider) }
       let next = up ? s - 1 : s + 1
       guard sections.indices.contains(next) else { return .join(nil) }
       return .join(sections[next].membership(in: folder))
     case .page:
       guard let neighbour = entries[safe: up ? at - 1 : at + 1], case .folder(let folder, let sections) = neighbour else { return nil }
       if folder.isCollapsed && sections.contains(where: { !$0.families.isEmpty }) { return .jump(over: folder, up: up) }
-      // Up: at the end of the folder (its last section); down: at its top (its own pages).
+      // Up: at the end of the folder (its last item); down: at its top (its first).
       return .join((up ? sections.last : sections.first)?.membership(in: folder) ?? FolderMembership(folderID: folder.id))
     }
   }
