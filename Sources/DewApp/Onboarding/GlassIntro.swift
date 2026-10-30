@@ -8,7 +8,8 @@ import DewCore
 /// exactly where the window is about to open; a sunrise lights it from below and a drop's ring clears the dew on it;
 /// then the dimming lifts and the window takes the glass's place.
 /// `GlassIntroShader` draws it into a transparent window above everything, whose alpha darkens the real desktop (no
-/// screenshot or screen-recording permission). Any key (but ⌘ shortcuts) or mouse button skips it.
+/// screenshot or screen-recording permission). It can't be skipped: keys and clicks do nothing while it plays, but ⌘
+/// shortcuts work (⌘Q quits).
 @MainActor
 final class GlassIntro: NSObject, MTKViewDelegate {
   /// The look's length: the drop lands at 2.4 s, the desktop is back by 6 s.
@@ -95,14 +96,10 @@ final class GlassIntro: NSObject, MTKViewDelegate {
       self.pipeline = pipeline
       overlay.makeKeyAndOrderFront(nil)
       view.isPaused = false
-      Self.log.info("Glass intro: on screen (app active: \(NSApp.isActive, privacy: .public))")
-      // At the app's event entry, before any window: while the app isn't frontmost, a window takes a click only as the
-      // one that brings the app forward.
+      Self.log.info("Glass intro: on screen")
+      // Presses go nowhere until it ends, taken at the app's event entry before any window or key handling.
       (NSApp as? DewApplication)?.takesPress = { [weak self] event in
-        guard let self, !(event.type == .keyDown && event.modifierFlags.contains(.command)) else { return false }
-        Self.log.info("Glass intro: skipped (event type \(event.type.rawValue, privacy: .public))")
-        reveal(fading: 0.3)
-        return true
+        self != nil && !(event.type == .keyDown && event.modifierFlags.contains(.command))
       }
       // Never outstay the intro, even if no frames come (an asleep display draws none).
       Task { @MainActor [weak self] in
