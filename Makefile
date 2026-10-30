@@ -46,4 +46,5 @@ perf:
 	CONFIG=Release scripts/run-perf.sh
 
 clean:
+	scripts/dev-app.sh stop --all
 	rm -rf build Dew.xcodeproj

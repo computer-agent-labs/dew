@@ -33,7 +33,7 @@ The app lands at `build/DerivedData/Build/Products/Debug/Dew.app`. `make CONFIG=
 Without the patch, a second tab that Chrome itself creates while an earlier one is open (e.g. an extension's `chrome.tabs.create`) crashes the app. The engine logs a warning at startup when the patch is missing.
 
 **An isolated dev instance.** `scripts/dev-app.sh` (or `make try`) launches this checkout's build with its own profile
-in `/tmp/dew-dev/<checkout>` and its own mock Dew backend on a free port, signed in to a demo account
+in `build/dev-app/<name>` and its own mock Dew backend on a free port, signed in to a demo account
 (`demo@example.com`, Pro). Each checkout gets its own instance, so they never share data, sessions or
 ports, and nothing reaches the production backend:
 - it opens behind the app in front and never activates itself (`--no-activate`), so a scripted run doesn't take your
@@ -41,6 +41,9 @@ ports, and nothing reaches the production backend:
 - `--name N` starts another instance of the same checkout, with its own profile and mock;
 - `--signed-out` starts without a session; `--reset` starts from an empty profile;
 - `scripts/dev-app.sh stop [--all] [--purge]`, `status` and `list` manage them.
+
+Instances go with the checkout, their settings included (`--settings-in-profile` keeps them in the profile folder
+instead of `~/Library/Preferences`): removing the worktree or `make clean` deletes them.
 
 The mock keeps its data in memory, so each start is a fresh demo account with an empty sync.
 

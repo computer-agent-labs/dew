@@ -27,6 +27,9 @@ struct LaunchOptions: Sendable {
   /// `--dew-api=http://127.0.0.1:8765/mock-api --dew-files=http://127.0.0.1:8765/mock-files`).
   var dewAPIBase: URL?
   var dewFilesBase: URL?
+  /// Keep a `--user-data-dir` profile's settings in the profile folder (`settings.plist`) instead of a suite in
+  /// ~/Library/Preferences, so they go with the folder (`--settings-in-profile`, scripts/dev-app.sh).
+  var settingsInProfile = false
   /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium.
   var passthroughSwitches: [String: String?] = [:]
 
@@ -52,6 +55,7 @@ struct LaunchOptions: Sendable {
       case "reset-state": o.resetState = true
       case "dew-api": o.dewAPIBase = value.flatMap(URL.init(string:))
       case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
+      case "settings-in-profile": o.settingsInProfile = true
       case "NSDocumentRevisionsDebugMode", "ApplePersistenceIgnoreState": break
       default: o.passthroughSwitches[name] = value
       }

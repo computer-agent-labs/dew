@@ -42,7 +42,7 @@ enum EngineWiring {
       switches["disable-features"] = .some((passed + ["AsyncDns"]).joined(separator: ","))
     }
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
-    let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: AppDelegate.defaultsSuiteName(forProfile: $0)) } ?? .standard
+    let defaults = AppDelegate.profileDefaults(options)
     let features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))
     if !features.isEmpty {
       let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []

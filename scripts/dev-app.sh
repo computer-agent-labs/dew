@@ -3,6 +3,8 @@
 # backend on a free port (scripts/mock-dew), signed in to a demo account. Every checkout, and every --name within
 # one, is a separate instance, so checkouts never share data, sessions or ports, and nothing reaches
 # the real backend. The mock keeps its data in memory: each start is a fresh demo account with an empty sync.
+# An instance lives entirely in the checkout's build/dev-app/<name> (`default` without --name), its settings included
+# (`--settings-in-profile`): removing the worktree, or `make clean`, removes it too.
 # The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
@@ -10,16 +12,15 @@
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
-#        scripts/dev-app.sh list                          every instance on this Mac, running or not
+#        scripts/dev-app.sh list                          every instance in this repository's worktrees, running or not
 #   --name N       a second (third, …) instance of the same checkout
 #   --signed-out   start signed out (the mock still runs, so signing in by email works against it)
 #   --reset        start from an empty profile
 #   --foreground   open in front and let the app activate itself, as when the user opens it
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
-# Env: DEW_DEV_HOME (default /tmp/dew-dev) holds one folder per instance.
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
-HOME_DIR="${DEW_DEV_HOME:-/tmp/dew-dev}"
+INSTANCES="$ROOT/build/dev-app"
 DEMO_EMAIL=demo@example.com
 DEMO_ID=DE000000-0000-4000-8000-000000000001
 
@@ -43,19 +44,15 @@ while (( $# )); do
   shift
 done
 
-# <checkout folder>-<hash of its path>[-<name>]: readable, and unique even for two checkouts with the same folder name.
-instance_id() { print -r -- "${ROOT:t}-$(print -rn -- "$ROOT" | shasum -a 256 | cut -c1-8)${name:+-$name}" }
-INSTANCE="$HOME_DIR/$(instance_id)"
+[[ -n "$billing" && ! -f "$ROOT/Private/scripts/mock-dew/billing.mjs" ]] && { print -u2 -r -- "--billing needs Private/ (its mock billing, docs/public-repo.md)"; exit 2 }
+
+# <checkout folder>/<instance name>, as messages and `list` show it.
+label() { print -r -- "${1:h:h:h:t}/${1:t}" }
+INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
 APP="$ROOT/build/DerivedData/Build/Products/$config/Dew.app"
-# The app's per-profile defaults suite (AppDelegate.defaultsSuiteName: SHA-256 of the path, first 12 bytes).
-suite_for() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
-# A profile and its settings (`defaults delete` leaves an empty plist behind; as in run-e2e.sh, the file goes too).
-delete_profile() {
-  defaults delete "$(suite_for "$1")" >/dev/null 2>&1
-  rm -f "$HOME/Library/Preferences/$(suite_for "$1").plist"
-  rm -rf "$1"
-}
+# A profile, its settings included (<profile>/settings.plist).
+delete_profile() { rm -rf "$1" }
 
 # A recorded pid counts only while it is still this instance's process (pids are reused).
 app_pid() {
@@ -83,31 +80,33 @@ case "$cmd" in
   start) ;;
   stop)
     typeset -a dirs=("$INSTANCE"(N/))
-    (( all )) && { name=""; dirs=("$HOME_DIR/$(instance_id)"(N/) "$HOME_DIR/$(instance_id)"-*(N/)) }
+    (( all )) && dirs=("$INSTANCES"/*(N/))
     (( ${#dirs} )) || { print "no instance to stop"; exit 0 }
     for dir in $dirs; do
       stop_instance "$dir"
       if (( purge )); then
         delete_profile "$dir/profile"
         rm -rf "$dir"
-        print "stopped and deleted ${dir:t}"
+        print "stopped and deleted $(label "$dir")"
       else
-        print "stopped ${dir:t} (its profile stays in $dir/profile; --purge deletes it)"
+        print "stopped $(label "$dir") (its profile stays in $dir/profile; --purge deletes it)"
       fi
     done
     exit 0 ;;
   status)
-    [[ -d "$INSTANCE" ]] || { print "no instance $(instance_id)"; exit 1 }
-    print "instance: $(instance_id)"
+    [[ -d "$INSTANCE" ]] || { print "no instance $(label "$INSTANCE")"; exit 1 }
+    print "instance: $(label "$INSTANCE")"
     print "profile:  $PROFILE"
     print "app:      $(app_pid "$INSTANCE" || print 'not running')"
     print "backend:  $(mock_pid "$INSTANCE" >/dev/null && print -r -- "$(mock_url "$INSTANCE")/mock-api (mock)" || print 'not running')"
     exit 0 ;;
   list)
-    for dir in "$HOME_DIR"/*(N/); do
-      state=stopped
-      app_pid "$dir" >/dev/null && state="running, pid $(app_pid "$dir")"
-      print -r -- "${dir:t}  ($state)"
+    for worktree in ${(f)"$(git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p')"}; do
+      for dir in "$worktree/build/dev-app"/*(N/); do
+        state=stopped
+        app_pid "$dir" >/dev/null && state="running, pid $(app_pid "$dir")"
+        print -r -- "$(label "$dir")  ($state)  $dir"
+      done
     done
     exit 0 ;;
   *) print -u2 "unknown command: $cmd (start, stop, status, list)"; exit 2 ;;
@@ -117,7 +116,7 @@ build_cmd="make build"; [[ $config == Release ]] && build_cmd="CONFIG=Release ma
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { print -u2 "no build at $APP: run \`$build_cmd\` first"; exit 2 }
 command -v node >/dev/null || { print -u2 "the mock backend needs Node.js (brew install node)"; exit 2 }
 if pid="$(app_pid "$INSTANCE")"; then
-  print "$(instance_id) is already running (pid $pid); \`scripts/dev-app.sh stop${name:+ --name $name}\` quits it"
+  print "$(label "$INSTANCE") is already running (pid $pid); \`scripts/dev-app.sh stop${name:+ --name $name}\` quits it"
   exit 0
 fi
 # A mock left behind by an app that crashed or was killed.
@@ -150,7 +149,8 @@ fi
 # because the background downloader shares one session per bundle id and stalls while another instance runs.
 typeset -a open_flags=(-n -g) behind=(--no-activate)
 (( foreground )) && { open_flags=(-n); behind=() }
-open $open_flags "$APP" --args $behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store "--user-data-dir=$PROFILE" \
+open $open_flags "$APP" --args $behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store \
+  "--user-data-dir=$PROFILE" --settings-in-profile \
   "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads \
   "${app_args[@]}"
 pid=""
@@ -166,7 +166,7 @@ print -r -- "$pid" > "$INSTANCE/app.pid"
 mock="$(<"$INSTANCE/mock.pid")"
 nohup zsh -c "while kill -0 $pid 2>/dev/null; do sleep 2; done; kill $mock 2>/dev/null" >/dev/null 2>&1 &!
 
-print "started $(instance_id) (pid $pid)"
+print "started $(label "$INSTANCE") (pid $pid)"
 print "profile:  $PROFILE"
 print "backend:  $URL/mock-api (mock)"
 print "account:  $( (( signed_out )) && print 'signed out' || print "$DEMO_EMAIL (Pro)")"

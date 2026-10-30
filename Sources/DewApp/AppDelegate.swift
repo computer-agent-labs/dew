@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
     do {
-      let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
+      let defaults = Self.profileDefaults(options)
       let services = try AppServices(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
       self.services = services
       // The first window's state, active from the start: the systems below and the first side effects act on it.
@@ -189,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     installExtensionsSystem(app: app, commands: commands)
     let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
     // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
-    importer.defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
+    importer.defaults = Self.profileDefaults(options)
     importer.onImportApplied = { [weak app] _ in
       guard let app else { return }
       Task { @MainActor in
@@ -380,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// main.swift, once this copy holds the profile's lock and before the engine starts: this launch is the profile's
   /// latest run, so a crash while the engine starts is the next launch's to find.
   static func recordRun(options: LaunchOptions) {
-    let defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: defaultsSuiteName(forProfile: $0)) } ?? .standard
+    let defaults = profileDefaults(options)
     let run = CrashReports.currentRun()
     launchRun = (run, CrashReports.recordLaunch(run, in: defaults))
   }
@@ -405,6 +405,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
   static let crashLog = Logger(subsystem: "com.dewbrowser.macos", category: "crashes")
+
+  /// The settings of a `--user-data-dir` profile (the app's standard defaults without one): the suite
+  /// `defaultsSuiteName(forProfile:)` in ~/Library/Preferences, or with `--settings-in-profile` the profile's own
+  /// `settings.plist` (an absolute path as the suite name: UserDefaults keeps the domain in that file).
+  static func profileDefaults(_ options: LaunchOptions) -> UserDefaults {
+    guard let directory = options.userDataDirectory else { return .standard }
+    let suite = options.settingsInProfile
+      ? directory.appendingPathComponent("settings.plist").standardizedFileURL.path
+      : defaultsSuiteName(forProfile: directory)
+    return UserDefaults(suiteName: suite) ?? .standard
+  }
 
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).
   static func defaultsSuiteName(forProfile directory: URL) -> String {
