@@ -65,8 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // built, so it shows at once. Only then — the display image costs ~60 MB while held.
       if app.currentWorkspace.map({ $0.primaryTab == nil || $0.primaryTab?.isNewPage == true }) ?? true { WallpaperCache.prewarm() }
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
-      // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again). Decided before the
-      // window's content is built. Signed out, the sign-in card's intro plays instead (`SignInIntro`), and counts as the one.
+      // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
+      // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
+      // plays instead (`SignInIntro`), and counts as the one.
       let introStore = FirstLaunchIntroStore(defaults: app.defaults)
       let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
       let controller = MainWindowController(app: app)
@@ -90,7 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if playsGlassIntro, let window = controller.window,
          let intro = GlassIntro(over: window, reveal: { [weak controller] in controller?.showAndRestoreFullScreen() },
                                 // Played to the end, the window shown under it: only then is it the profile's one intro.
-                                done: { [weak self] in introStore.markPlayed(); self?.glassIntro = nil }) {
+                                done: { [weak self] in
+                                  if self?.glassIntro?.playedThrough == true { introStore.markPlayed() }
+                                  self?.glassIntro = nil
+                                }) {
         glassIntro = intro
         intro.play()
       } else {

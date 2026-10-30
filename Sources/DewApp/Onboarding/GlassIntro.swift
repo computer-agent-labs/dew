@@ -43,6 +43,8 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private let glass: [Float]
   private var onReveal: (() -> Void)?
   private var onDone: (() -> Void)?
+  /// Played on its own to its reveal (not cut short: no shader, no frames, a skip).
+  private(set) var playedThrough = false
   private var start: CFTimeInterval = 0
   private var frame = 0
   private var revealed = false
@@ -173,6 +175,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
       view.layer?.opacity = Float(opacity)
       if opacity <= 0, steppedTime == nil { return reveal(fading: 0) }
     } else if follow == nil, t >= Self.revealTime {
+      playedThrough = true
       reveal(fading: Self.fadeTime)
     }
     guard let pipeline, let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer(),
