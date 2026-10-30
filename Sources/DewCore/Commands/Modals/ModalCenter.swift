@@ -31,6 +31,9 @@ public final class ModalCenter {
   @ObservationIgnored public var keyboardShortcutModal: Bool?
   @ObservationIgnored public weak var delegate: (any ModalCenterDelegate)?
   @ObservationIgnored public var miniWindowTabID: () -> UUID? = { nil }
+  /// A backdrop click leaves this modal up (the import while it waits for a System Settings switch: the click that
+  /// brings the window back must not close it). Esc still closes it.
+  @ObservationIgnored public var keepsModalOnBackdropClick: (Modal) -> Bool = { _ in false }
 
   public init() {}
 
@@ -67,6 +70,7 @@ public final class ModalCenter {
 
   /// Esc (`keyboardShortcut: true`) or backdrop click (`false`).
   public func clickOut(keyboardShortcut: Bool) {
+    if !keyboardShortcut, let modal, keepsModalOnBackdropClick(modal) { return }
     switch modal {
     case .extensionPopup(let extensionID):
       delegate?.modalCenterToggleExtensionPopup(extensionID)

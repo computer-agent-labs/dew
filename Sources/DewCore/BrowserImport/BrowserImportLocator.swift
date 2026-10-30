@@ -14,53 +14,90 @@ public struct BrowserImportLocator: Sendable {
     homeDirectory.appendingPathComponent(browser.dataDirectoryPath, isDirectory: true)
   }
 
-  /// The browser has left data on this Mac (Safari always counts: its data may just be unreadable yet).
+  /// The browser has left data on this Mac (Safari always counts: its data may just be unreadable yet). Only looks at
+  /// the folder itself, never inside it: that would bring up macOS 27's prompt for a protected browser.
   public func hasData(for browser: ImportBrowser) -> Bool {
     browser == .safari || FileManager.default.fileExists(atPath: dataDirectory(for: browser).path)
   }
 
   // MARK: Profiles
 
-  /// Chromium: `Default` / `Profile N` directories (names from `Local State`, then `Preferences`), or the data directory
-  /// itself for single-profile browsers (Opera). Firefox: `profiles.ini`, default first, only profiles with
-  /// `places.sqlite`. Safari: one profile.
+  /// Chromium: the profiles in `Local State` and the `Default` / `Profile N` directories, the last used first (names
+  /// from `Local State`, then `Preferences`), or the data directory itself for single-profile browsers (Opera).
+  /// Firefox / Zen: `profiles.ini`, default first, only profiles with `places.sqlite`. Safari: one profile. Orion:
+  /// `Defaults`, then any other profile folder.
+  ///
+  /// Lists the browser's folder: for a browser macOS 27 protects (`ImportBrowser.dataFolderIsProtected`) that is what
+  /// brings up its "access data from …" prompt, so call it off the main actor, once the user chose to import.
   public func profiles(for browser: ImportBrowser) -> [ImportProfile] {
     switch browser.family {
     case .safari: return [ImportProfile(name: "Safari", directory: dataDirectory(for: .safari))]
     case .chromium: return chromiumProfiles(root: dataDirectory(for: browser))
-    case .firefox: return firefoxProfiles(root: dataDirectory(for: .firefox))
+    case .firefox: return firefoxProfiles(root: dataDirectory(for: browser))
+    case .orion: return orionProfiles(root: dataDirectory(for: .orion))
     }
   }
+
+  /// Profiles that are a browser's own plumbing, not the user's (Dia signs in through a temporary one).
+  static let internalChromiumProfileNames: Set<String> = ["Embedded_SSO_Temp"]
+  static let internalChromiumProfileDirectories: Set<String> = ["System Profile", "Guest Profile"]
 
   func chromiumProfiles(root: URL) -> [ImportProfile] {
     let fm = FileManager.default
     guard let contents = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [] }
-    let directories = contents
-      .filter { $0.lastPathComponent == "Default" || $0.lastPathComponent.hasPrefix("Profile ") }
-      .sorted { lhs, rhs in
-        if lhs.lastPathComponent == "Default" { return rhs.lastPathComponent != "Default" }
-        if rhs.lastPathComponent == "Default" { return false }
-        return lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
-      }
+    let localState = Self.jsonObject(at: root.appendingPathComponent("Local State"))?["profile"] as? [String: Any] ?? [:]
+    let infoCache = localState["info_cache"] as? [String: Any] ?? [:]
+    let markers = ["History", "Bookmarks", "Cookies", "Network/Cookies", "Login Data", "Preferences"]
+    func hasData(_ directory: URL) -> Bool { markers.contains { fm.fileExists(atPath: directory.appendingPathComponent($0).path) } }
+    // `Default` / `Profile N`, and any other profile `Local State` lists (ChatGPT Atlas: `user-<id>__<uuid>`).
+    var names = Set(contents.map(\.lastPathComponent).filter { $0 == "Default" || $0.hasPrefix("Profile ") })
+    names.formUnion(infoCache.keys)
+    let directories = names
+      .subtracting(Self.internalChromiumProfileDirectories)
+      .map { root.appendingPathComponent($0, isDirectory: true) }
+      .filter(hasData)
     if directories.isEmpty {
       // Opera keeps a single profile in the data directory itself.
-      let markers = ["History", "Bookmarks", "Cookies", "Network/Cookies", "Preferences"]
-      guard markers.contains(where: { fm.fileExists(atPath: root.appendingPathComponent($0).path) }) else { return [] }
+      guard hasData(root) else { return [] }
       return [ImportProfile(name: "Default", directory: root)]
     }
-    let infoCache = Self.jsonObject(at: root.appendingPathComponent("Local State"))
-      .flatMap { ($0["profile"] as? [String: Any])?["info_cache"] as? [String: Any] } ?? [:]
-    return directories.map { directory in
-      let key = directory.lastPathComponent
-      if let name = (infoCache[key] as? [String: Any])?["name"] as? String, !name.isEmpty {
-        return ImportProfile(name: name, directory: directory)
-      }
-      if let name = Self.jsonObject(at: directory.appendingPathComponent("Preferences"))
-        .flatMap({ ($0["profile"] as? [String: Any])?["name"] as? String }), !name.isEmpty {
-        return ImportProfile(name: name, directory: directory)
-      }
-      return ImportProfile(name: key, directory: directory)
+    let lastUsed = localState["last_used"] as? String
+    let order = localState["profiles_order"] as? [String] ?? []
+    func rank(_ key: String) -> (Int, Int) {
+      if key == lastUsed { return (0, 0) }
+      if let index = order.firstIndex(of: key) { return (1, index) }
+      return key == "Default" ? (2, 0) : (3, 0)
     }
+    return directories
+      .sorted { lhs, rhs in
+        let l = rank(lhs.lastPathComponent), r = rank(rhs.lastPathComponent)
+        if l != r { return l < r }
+        return lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
+      }
+      .compactMap { directory in
+        let key = directory.lastPathComponent
+        let name = ((infoCache[key] as? [String: Any])?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+          ?? Self.jsonObject(at: directory.appendingPathComponent("Preferences"))
+            .flatMap { ($0["profile"] as? [String: Any])?["name"] as? String }.flatMap { $0.isEmpty ? nil : $0 }
+          ?? key
+        if Self.internalChromiumProfileNames.contains(name) { return nil }
+        return ImportProfile(name: name, directory: directory)
+      }
+  }
+
+  func orionProfiles(root: URL) -> [ImportProfile] {
+    let fm = FileManager.default
+    func hasData(_ directory: URL) -> Bool {
+      ["history", "favourites.plist", "browser_state.plist"].contains { fm.fileExists(atPath: directory.appendingPathComponent($0).path) }
+    }
+    var result: [ImportProfile] = []
+    let defaults = root.appendingPathComponent("Defaults", isDirectory: true)
+    if hasData(defaults) { result.append(ImportProfile(name: "Default", directory: defaults)) }
+    let others = (try? fm.contentsOfDirectory(at: root.appendingPathComponent("profiles", isDirectory: true), includingPropertiesForKeys: nil)) ?? []
+    for directory in others.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where hasData(directory) {
+      result.append(ImportProfile(name: directory.lastPathComponent, directory: directory))
+    }
+    return result
   }
 
   func firefoxProfiles(root: URL) -> [ImportProfile] {
@@ -120,6 +157,9 @@ public struct BrowserImportLocator: Sendable {
     homeDirectory.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
   }
 
+  /// A folder only Full Disk Access opens (`~/Library/Safari`, there on every Mac). Listing it never prompts.
+  public var fullDiskAccessProbe: URL { dataDirectory(for: .safari) }
+
   /// Chromium moved the cookie store to `Network/Cookies` (Chrome 96); older profiles still have `Cookies`.
   public static func chromiumCookieDatabase(in profile: URL) -> URL {
     let network = profile.appendingPathComponent("Network/Cookies")
@@ -157,6 +197,12 @@ public enum ImportFileAccess {
       return .notFound(url.path)
     }
     return .unreadable(ns.localizedDescription)
+  }
+
+  /// Whether macOS lets Dew list the folder now. For a folder macOS 27 protects this is what asks the user (and
+  /// blocks until they answer): call it off the main actor.
+  public static func canList(_ folder: URL) -> Bool {
+    (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil
   }
 
   /// Whether the file can be read now (false when missing or blocked by privacy protection).

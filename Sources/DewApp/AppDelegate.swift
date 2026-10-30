@@ -84,6 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
+      } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
+        ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.resolvedUserDataDirectory,
+                              noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
+                              openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
+                              quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
       } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
         LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
                                         app: app, userDataDirectory: options.resolvedUserDataDirectory,
@@ -91,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       for url in pendingURLs { open(url) }
       pendingURLs = []
+      if app.onboarding == nil { importer?.resumePendingImport() }
     } catch {
       let alert = NSAlert()
       alert.messageText = "Dew couldn't open its database"
@@ -162,6 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menuBar = menu
     installExtensionsSystem(app: app, commands: commands)
     let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
+    // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
+    importer.defaults = options.userDataDirectory.flatMap { UserDefaults(suiteName: Self.defaultsSuiteName(forProfile: $0)) } ?? .standard
     importer.onImportApplied = { [weak app] _ in
       guard let app else { return }
       Task { @MainActor in
@@ -177,8 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.showQuickSearch()
       }
     }
-    let onboarding = OnboardingSystem(commands: commands, importer: ImportSystemSetupImporter(importer: importer, app: app),
-                                      userDataDirectory: options.resolvedUserDataDirectory)
+    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
     onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
@@ -203,6 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.resolvedUserDataDirectory)
     self.passwords = passwords
     app.passwords = passwords
+    importer?.savePasswords = { [weak passwords] logins in
+      await passwords?.importRows(logins.map { PasswordCSV.Row(host: $0.host, username: $0.username, password: $0.password) }) ?? 0
+    }
     passwords.browserForTab = { [weak app] id in app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } }
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }

@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -17,11 +18,13 @@ struct SyncBrowserModalView: View {
       if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Metrics.appCornerRadius, rimInset: 1) } else { theme.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true)
+    .onDisappear { importer.importViewDidClose(flow) }
   }
 }
 
 /// Old `MigrateBrowserView`: browser grid → "Import from {Browser}" (+ options popover) → extension offer. Also the
-/// onboarding "Magic import" page (`onSkip` shows "Maybe later").
+/// onboarding "Magic import" page (`onSkip` shows "Maybe later"). Says what macOS will ask before it asks, shows the
+/// progress, and when something was declined or stopped, says so with a way to retry or go on without it.
 struct MigrateBrowserView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -31,7 +34,6 @@ struct MigrateBrowserView: View {
   var onSkip: (() -> Void)?
 
   @State private var hoveredOptions = false
-  @State private var ellipsis = 0
 
   private let secondaryButtonColor: Color = .secondary.opacity(0.4)
 
@@ -73,9 +75,10 @@ struct MigrateBrowserView: View {
 
       VStack(spacing: 10) {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 150), alignment: .top), count: 3), alignment: .center, spacing: 10) {
-          ForEach(importer.browsers(for: flow)) { browser in
-            PrefGridTile(icon: importer.icon(for: browser), title: browser.displayName, selected: flow.browser == browser) {
-              importer.select(browser, in: flow)
+          ForEach(options) { option in
+            PrefGridTile(icon: importer.icon(for: option.browser), title: option.browser.displayName, text: tileText(option),
+                         selected: flow.browser == option.browser) {
+              importer.select(option.browser, in: flow)
             }
           }
           if importer.importLegacySigmaOS != nil, flow.presetTypes == nil {
@@ -88,9 +91,22 @@ struct MigrateBrowserView: View {
     }
   }
 
+  /// The browsers found on this Mac, else every one (nothing installed: the user may still have data elsewhere).
+  private var options: [ImportBrowserOption] {
+    flow.browsers.isEmpty
+      ? importer.browsers(for: flow).map { ImportBrowserOption(browser: $0, isInstalled: false, hasData: false, isDefault: false) }
+      : flow.browsers
+  }
+
+  private func tileText(_ option: ImportBrowserOption) -> String? {
+    if let summary = option.summary, !summary.isEmpty { return summary }
+    return option.permission == .fullDiskAccess ? "Needs Full Disk Access" : nil
+  }
+
   // MARK: Import from {Browser}
 
   private var importing: Bool { flow.stage == .importing }
+  private var busy: Bool { importing || flow.access == .checking }
 
   private var confirm: some View {
     let browser = flow.browser ?? .chrome
@@ -110,10 +126,10 @@ struct MigrateBrowserView: View {
             .frame(width: 45, height: 45)
 
             VStack(alignment: .leading) {
-              Text(importing ? "Import started\(String(repeating: ".", count: ellipsis))" : "Import from \(browser.displayName)")
+              Text(importing ? "Importing from \(browser.displayName)…" : "Import from \(browser.displayName)")
                 .font(.title2.weight(.semibold))
                 .foregroundColor(.primary)
-              Text(hasData ? "All your stuff: history, bookmarks, logins…" : "No \(browser.displayName) data found on this Mac")
+              Text(hasData ? subtitle(browser) : "No \(browser.displayName) data found on this Mac")
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             }
@@ -126,7 +142,8 @@ struct MigrateBrowserView: View {
         }
         .buttonStyle(.simple(importer.accent(for: browser) ?? theme.accent))
         .layoutPriority(2)
-        .disabled(importing || !hasData || flow.selectedTypes.isEmpty)
+        .disabled(busy || !hasData || flow.selectedTypes.isEmpty)
+        .accessibilityIdentifier("import.start")
 
         Button {
           flow.showOptions = true
@@ -142,40 +159,29 @@ struct MigrateBrowserView: View {
         .padding(.trailing, 13)
         .animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)
         .popover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
-          ImportOptionsView(flow: flow)
+          ImportOptionsView(importer: importer, flow: flow)
         }
-        .disabled(importing)
+        .disabled(busy)
         .frame(width: 50)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .smoothCornerRadius(10)
 
-      if let error = flow.errorMessage, !importing {
-        VStack(spacing: 8) {
-          Text(error)
-            .foregroundColor(.secondary)
-            .multilineTextAlignment(.center)
-          if flow.needsFullDiskAccess {
-            Button("Open System Settings") { importer.openFullDiskAccessSettings() }
-              .buttonStyle(.simple(theme.accent, slim: true))
-          }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, 5)
+      if importing {
+        progress
+      } else if let problem = flow.problem {
+        problemView(problem)
+      } else if flow.access == .waitingForFullDiskAccess {
+        waitingForFullDiskAccess
+      } else if flow.access == .waitingForBrowserData {
+        waitingForBrowserData(browser)
+      } else if flow.access == .checking {
+        note("Checking that macOS lets Dew see \(browser.appName)'s data…")
+      } else if hasData {
+        headsUp(browser)
       }
 
-      if importing {
-        VStack(alignment: .leading, spacing: 5) {
-          Text("For the import to succeed, you may be asked to **authorize access** to certain folders on your computer, and to **enter your password**.")
-          Text("All these operations are happening locally on your device.")
-        }
-        .frame(maxWidth: .infinity)
-        .foregroundColor(.secondary)
-        .padding(.bottom, 5)
-
-        Button("Reset import") { importer.resetImport(flow) }
-          .buttonStyle(.simple(secondaryButtonColor))
-      } else {
+      if !importing {
         HStack(spacing: 10) {
           Button {
             importer.chooseOtherBrowser(flow)
@@ -199,20 +205,159 @@ struct MigrateBrowserView: View {
         .font(.system(size: 17))
       }
     }
-    .task(id: importing) {
-      guard importing else { return }
-      while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        ellipsis = (ellipsis + 1) % 4
+  }
+
+  /// What will come in: Arc "2 spaces · 7 pinned · 6 favorites", else the kinds picked ("Logins, passwords and
+  /// history").
+  private func subtitle(_ browser: ImportBrowser) -> String {
+    if flow.problem == nil, let summary = flow.scan?.summary, browser.importsSpaces, !summary.isEmpty { return summary }
+    let names = flow.kinds.filter { flow.selectedTypes.contains($0.type) && $0.count != 0 }.map { $0.title.lowercased() }
+    guard let first = names.first else { return "Nothing selected" }
+    return ListFormatter.localizedString(byJoining: [first.prefix(1).uppercased() + first.dropFirst()] + names.dropFirst())
+  }
+
+  /// Before the import: what macOS will ask, so its prompts aren't a surprise.
+  @ViewBuilder private func headsUp(_ browser: ImportBrowser) -> some View {
+    let prompts = flow.upcomingPrompts
+    if !prompts.isEmpty {
+      VStack(alignment: .leading, spacing: 5) {
+        ForEach(Array(prompts.enumerated()), id: \.element) { index, prompt in
+          Text(.init(headsUpText(prompt, browser: browser, first: index == 0)))
+        }
+        Text("Everything stays on your Mac.")
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .foregroundColor(.secondary)
+      .padding(.bottom, 5)
+    }
+  }
+
+  private func headsUpText(_ prompt: ImportPermission, browser: ImportBrowser, first: Bool) -> String {
+    switch prompt {
+    case .fullDiskAccess:
+      return "Safari keeps its data private: Import opens System Settings, where you turn on **Dew** in Full Disk Access. The import goes on by itself."
+    case .browserData:
+      return "macOS keeps \(browser.appName)'s data from other apps: Import opens System Settings, where you turn on **\(browser.appName)** under Dew in Files & Folders. The import goes on when you come back."
+    case .keychain:
+      return "\(first ? "macOS" : "Then macOS") will ask for your Mac password to unlock \(browser.displayName)'s saved logins: enter it and choose **Allow**."
+    }
+  }
+
+  private var progress: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ProgressView(value: flow.progress?.fraction ?? 0)
+        .progressViewStyle(.linear)
+        .tint(theme.accent)
+      Text(.init(progressText))
+        .foregroundColor(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button(flow.progress?.cancelling == true ? "Stopping…" : "Stop import") { importer.cancelImport(flow) }
+        .buttonStyle(.simple(secondaryButtonColor))
+        .disabled(flow.progress?.cancelling == true)
+        .frame(maxWidth: .infinity)
+    }
+    .padding(.bottom, 5)
+  }
+
+  private var progressText: String {
+    let browser = flow.browser?.displayName ?? "your browser"
+    guard let progress = flow.progress else { return "" }
+    switch progress.phase {
+    case .waitingForKeychain:
+      return "Enter your Mac password in the Keychain prompt to bring \(browser)'s logins, then choose **Allow**."
+    case .saving:
+      return "Saving to Dew…"
+    case .reading:
+      guard let current = progress.current else { return "Starting…" }
+      return "Importing your \(current.title(for: flow.browser ?? .chrome).lowercased())…"
+    }
+  }
+
+  private var waitingForFullDiskAccess: some View {
+    VStack(spacing: 8) {
+      note("Waiting for Full Disk Access: turn on **Dew** in the list System Settings opened. The import goes on by itself.")
+      // macOS doesn't add an app to that list by itself: dragging the app in adds it (then its switch is turned on).
+      HStack(spacing: 10) {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+          .resizable()
+          .frame(width: 36, height: 36)
+          .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
+          .help("Drag into the Full Disk Access list")
+        Text("Not in the list? Drag this icon into it.")
+          .foregroundColor(.secondary)
+      }
+      HStack(spacing: 8) {
+        Button("Open System Settings") { importer.openSettings(for: .fullDiskAccess) }
+          .buttonStyle(.simple(theme.accent, slim: true))
+        if flow.mayNeedRelaunch {
+          Button("Turned it on? Quit & Reopen") { importer.relaunchToContinue(flow) }
+            .buttonStyle(.simple(secondaryButtonColor, slim: true))
+        }
       }
     }
+    .frame(maxWidth: .infinity)
+    .padding(.bottom, 5)
+  }
+
+  private func waitingForBrowserData(_ browser: ImportBrowser) -> some View {
+    VStack(spacing: 8) {
+      note("Turn on **\(browser.appName)** under Dew in System Settings › Privacy & Security › Files & Folders, then come back: the import goes on by itself.")
+      HStack(spacing: 8) {
+        Button("Open System Settings") { importer.openSettings(for: .browserData) }
+          .buttonStyle(.simple(theme.accent, slim: true))
+        Button("Try again") { importer.allowAccess(flow) { importer.startImport(flow) } }
+          .buttonStyle(.simple(secondaryButtonColor, slim: true))
+        if flow.mayNeedRelaunch {
+          Button("Turned it on? Quit & Reopen") { importer.relaunchToContinue(flow) }
+            .buttonStyle(.simple(secondaryButtonColor, slim: true))
+        }
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.bottom, 5)
+  }
+
+  private func problemView(_ problem: ImportProblem) -> some View {
+    VStack(spacing: 8) {
+      note(problem.message)
+      HStack(spacing: 8) {
+        if let permission = problem.settingsPermission {
+          Button("Open System Settings") {
+            if permission == .fullDiskAccess { importer.allowAccess(flow) { importer.startImport(flow) } } else { importer.openSettings(for: permission) }
+          }
+          .buttonStyle(.simple(theme.accent, slim: true))
+        }
+        if problem.canRetry {
+          Button("Try again") { importer.retryDeclined(flow) }
+            .buttonStyle(.simple(problem.settingsPermission == nil ? theme.accent : secondaryButtonColor, slim: true))
+            .accessibilityIdentifier("import.retry")
+        }
+        if problem.canContinueWithout {
+          Button("Continue without") { importer.finishWithoutDeclined(flow) }
+            .buttonStyle(.simple(secondaryButtonColor, slim: true))
+            .accessibilityIdentifier("import.continueWithout")
+        }
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.bottom, 5)
+  }
+
+  private func note(_ text: String) -> some View {
+    Text(.init(text))
+      .foregroundColor(.secondary)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: .infinity)
+      .padding(.bottom, 5)
   }
 }
 
-/// Options popover (old: profile picker "Import from:" + one toggle per data type), 280 pt wide.
+/// Options popover (old: profile picker "Import from:" + one toggle per data type), 280 pt wide. Each kind shows how
+/// much there is and what macOS asks for it. Esc closes it.
 struct ImportOptionsView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
+  let importer: ImportSystem
   @Bindable var flow: ImportFlow
 
   var body: some View {
@@ -223,7 +368,7 @@ struct ImportOptionsView: View {
           HStack(alignment: .center, spacing: 10) {
             Text("Import from:")
               .foregroundColor(.secondary)
-            Picker(selection: $flow.profile) {
+            Picker(selection: Binding(get: { flow.profile }, set: { profile in if let profile { importer.selectProfile(profile, in: flow) } })) {
               ForEach(flow.profiles) { profile in
                 Text(profile.name).tag(Optional(profile))
               }
@@ -234,11 +379,11 @@ struct ImportOptionsView: View {
           }
           .padding(.horizontal, 15)
         }
-        ForEach(flow.browser?.supportedTypes ?? [], id: \.self) { type in
-          PrefToggleRow(title: type.title, subtitle: type.subtitle, isOn: Binding(
-            get: { flow.selectedTypes.contains(type) },
+        ForEach(flow.kinds) { kind in
+          PrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind), isOn: Binding(
+            get: { flow.selectedTypes.contains(kind.type) },
             set: { on in
-              if on { flow.selectedTypes.insert(type) } else { flow.selectedTypes.remove(type) }
+              if on { flow.selectedTypes.insert(kind.type) } else { flow.selectedTypes.remove(kind.type) }
             }))
           .padding(5)
         }
@@ -247,6 +392,18 @@ struct ImportOptionsView: View {
       .padding(.horizontal, 5)
       .frame(width: 280)
     }
+    .onExitCommand { flow.showOptions = false }
+  }
+
+  private func countText(_ kind: ImportKindOption) -> String? {
+    guard let count = kind.count else { return nil }
+    return count == 0 ? "None" : count.formatted()
+  }
+
+  private func subtitle(_ kind: ImportKindOption) -> String? {
+    let asks = kind.permissions.contains(.keychain) && !flow.keychainAllowed ? "Asks for your Mac password once." : nil
+    let text = [kind.subtitle.isEmpty ? nil : kind.subtitle, asks].compactMap { $0 }.joined(separator: " ")
+    return text.isEmpty ? nil : text
   }
 }
 

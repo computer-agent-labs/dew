@@ -282,15 +282,22 @@ struct SetupRowBadge: View {
   }
 }
 
-/// What macOS is about to ask, said before it asks (or, green, what happened): a row with an icon on a disc, a bold line
-/// and a plain one (it takes **bold**).
+/// A small text button in a callout ("Try again", "Open Settings").
+struct SetupCalloutAction: Identifiable {
+  let title: String
+  let id: String
+  let run: () -> Void
+}
+
+/// What macOS is about to ask, said before it asks (or, green, what happened; or what went wrong and what to do): a row
+/// with an icon on a disc, a bold line and a plain one (it takes **bold**), and its actions under them.
 struct SetupPromptCallout: View {
   let icon: String
   let title: String
   let detail: String
   /// Green once it's done (the import's result), instead of the heads-up's mandarin.
   var done = false
-  var action: (title: String, run: () -> Void)?
+  var actions: [SetupCalloutAction] = []
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -306,15 +313,20 @@ struct SetupPromptCallout: View {
       VStack(alignment: .leading, spacing: 1) {
         Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
         Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if !actions.isEmpty {
+          HStack(spacing: 14) {
+            ForEach(actions) { action in
+              Button(action.title, action: action.run)
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SetupColors.mandarin)
+                .e2eFrame("setup.callout.\(action.id)")
+            }
+          }
+          .padding(.top, 5)
+        }
       }
       Spacer(minLength: 0)
-      if let action {
-        Button(action.title, action: action.run)
-          .buttonStyle(.plain)
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(SetupColors.mandarin)
-          .e2eFrame("setup.calloutAction")
-      }
     }
     .padding(.horizontal, 11)
     .padding(.vertical, 9)

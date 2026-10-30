@@ -50,10 +50,13 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        ToastStackView()
-          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-          .opacity(app.isKeyWindow ? 1 : 0)
-          .allowsHitTesting(true)
+        // Not over the sign-in and setup card: it says what happened itself (an import's result, a sign-in).
+        if !app.showsWelcomeCard {
+          ToastStackView()
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+            .opacity(app.isKeyWindow ? 1 : 0)
+            .allowsHitTesting(true)
+        }
         if !app.isKeyWindow {
           Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
         }

@@ -5,9 +5,9 @@ import SwiftUI
 
 /// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
 /// when the import brought none), the look, the basics, the default browser and the welcome card. `SetupView` draws it;
-/// this holds where it is and drives what each page sets: the import (through `SetupImporting`), the applets, the
-/// colour scheme, the search engine, the password manager and ad blocker, Dew Agent, the shortcut mode, the
-/// default browser and the Dock.
+/// this holds where it is and drives what each page sets: the import (an inline `ImportFlow` run by `ImportSystem`),
+/// the applets, the colour scheme, the search engine, the password manager and ad blocker, Dew Agent, the
+/// shortcut mode, the default browser and the Dock.
 @MainActor
 @Observable
 final class OnboardingSystem {
@@ -15,30 +15,21 @@ final class OnboardingSystem {
   @ObservationIgnored let store: OnboardingStateStore
   let model = OnboardingModel()
   /// Nil: no import page content (tests, a build without the importer): Start fresh only.
-  @ObservationIgnored let importer: (any SetupImporting)?
+  @ObservationIgnored let importer: ImportSystem?
+  /// The import pages' flow (inline: no modal, no alerts; problems shown on the page).
+  let importFlow: ImportFlow?
   /// The window setup runs in: its library (the preview, the applets).
   @ObservationIgnored weak var app: AppState?
 
   // MARK: Import
 
-  /// The browsers found (`SetupImporting.sources`), the system default first.
-  private(set) var sources: [SetupImportSource] = []
-  private(set) var loadingSources = false
-  var selectedSourceID: String? { didSet { if oldValue != selectedSourceID { updatePath() } } }
   /// "More browsers" opened: every browser in a scrolling list.
   var showsAllSources = false
-  /// What the browser picked can bring.
-  private(set) var items: [SetupImportItem] = []
-  private(set) var loadingItems = false
-  private(set) var selectedKinds: Set<SetupImportKind> = []
-  /// While bringing it over.
-  private(set) var progress: SetupImportProgress?
-  /// What landed (the done state, and the preview from then on).
-  private(set) var result: SetupImportResult?
-  /// Why nothing (or not everything) came over, in plain words.
-  private(set) var importProblem: String?
   /// "Start fresh": no import, Pick your apps next.
   private(set) var startedFresh = false
+  @ObservationIgnored private var importPrepared = false
+  /// Follows the flow while it imports, waits for a permission or shows a problem (`followImport`).
+  @ObservationIgnored private var importFollower: Task<Void, Never>?
 
   // MARK: Apps
 
@@ -101,10 +92,18 @@ final class OnboardingSystem {
 
   var env: CommandEnvironment { commands.env }
 
-  init(commands: CommandSystem, importer: (any SetupImporting)?, userDataDirectory: URL) {
+  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL) {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    if let importer {
+      let flow = ImportFlow(presetTypes: nil)
+      flow.inline = true
+      importFlow = flow
+      importer.inlineFlow = flow
+    } else {
+      importFlow = nil
+    }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
     refreshDefaultBrowser()
@@ -140,10 +139,8 @@ final class OnboardingSystem {
   func pageDidAppear() {
     switch model.page {
     case .importData:
-      Task {
-        if sources.isEmpty { await loadSources() }
-        await loadWallpaperAccent()
-      }
+      prepareImportIfNeeded()
+      Task { await loadWallpaperAccent() }
     case .look, .apps, .basics: Task { await loadWallpaperAccent() }
     case .defaultBrowser: refreshDefaultBrowser()
     case .welcome: isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
@@ -167,102 +164,155 @@ final class OnboardingSystem {
   /// import didn't, or there's no import.
   private func updatePath() {
     if startedFresh { model.showsApps = true; return }
-    if let result { model.showsApps = result.appletsAdded == 0 && libraryAppletCount == 0; return }
-    model.showsApps = !(selectedSource?.bringsApplets ?? false)
+    if let summary = importSummary { model.showsApps = summary.applets == 0 && libraryAppletCount == 0; return }
+    model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
   }
 
   private var libraryAppletCount: Int { app.map { $0.library.applets(for: $0.library.currentWorkspace).count } ?? 0 }
 
   // MARK: Import
 
-  var selectedSource: SetupImportSource? { sources.first { $0.id == selectedSourceID } }
+  /// Readies the import page once: the browsers on this Mac, and the one a "Quit & Reopen" left waiting (it goes on), else
+  /// the system default, else the first with something to bring. Reads nothing macOS protects.
+  func prepareImportIfNeeded() {
+    guard !importPrepared, let importer, let flow = importFlow else { return }
+    importPrepared = true
+    importer.loadAppIcons()
+    importer.refreshBrowsers(flow)
+    let pending = importer.takePendingImport().flatMap { $0.inline ? $0 : nil }
+    let sources = SetupImport.sources(flow)
+    if let browser = pending?.browser ?? sources.first(where: \.hasData)?.browser {
+      select(browser, types: pending?.types)
+    }
+    if pending != nil {
+      model.importStage = .what
+      bringItOver()
+    }
+  }
 
-  func loadSources() async {
-    guard let importer, !loadingSources else { return }
-    loadingSources = true
-    let found = await importer.sources()
-    sources = found
-    loadingSources = false
-    if selectedSourceID == nil || !found.contains(where: { $0.id == selectedSourceID }) { selectedSourceID = found.first?.id }
+  /// The browsers offered (`SetupImport.sources`).
+  var sources: [ImportBrowserOption] { importFlow.map(SetupImport.sources) ?? [] }
+  var selectedBrowser: ImportBrowser? { importFlow?.browser }
+  var selectedSourceName: String { importFlow?.browser?.displayName ?? "your browser" }
+
+  func chooseSource(_ browser: ImportBrowser) {
+    guard let flow = importFlow, flow.stage != .importing, flow.browser != browser else { return }
+    select(browser)
+  }
+
+  private func select(_ browser: ImportBrowser, types: [ImportDataType]? = nil) {
+    guard let importer, let flow = importFlow else { return }
+    flow.initialTypes = types ?? SetupImport.initialTypes(browser)
+    importer.select(browser, in: flow)
     updatePath()
   }
 
-  /// Continue on the browsers: what the one picked brings.
+  /// Continue on the browsers: what the one picked brings (it was picked, and counted where nothing protects it, already).
   func showWhatComesOver() async {
-    guard let source = selectedSource, let importer else {
+    guard importFlow?.browser != nil else {
       startFresh()
       return
     }
     model.importStage = .what
-    importProblem = nil
-    if loadedItemsSourceID != source.id {
-      items = []
-      loadingItems = true
-      let loaded = await importer.items(for: source)
-      guard selectedSourceID == source.id else { return }
-      items = loaded
-      loadedItemsSourceID = source.id
-      selectedKinds = Set(loaded.filter(\.isOnByDefault).map(\.kind))
-      loadingItems = false
-    }
   }
 
-  @ObservationIgnored private var loadedItemsSourceID: String?
+  /// The rows of what comes over (`SetupImport.rows`).
+  var importRows: [SetupImportRow] { importFlow.map(SetupImport.rows) ?? [] }
 
-  func toggle(_ kind: SetupImportKind) {
-    guard progress == nil else { return }
-    if selectedKinds.contains(kind) { selectedKinds.remove(kind) } else { selectedKinds.insert(kind) }
+  /// The row is ticked: all its kinds are.
+  func isOn(_ row: SetupImportRow) -> Bool {
+    guard let flow = importFlow else { return false }
+    return row.types.isSubset(of: flow.selectedTypes)
   }
 
-  /// The permission macOS will ask for first, among what's ticked (the heads-up before it does).
-  var upcomingPermission: SetupImportPermission? {
-    let asked = items.filter { selectedKinds.contains($0.kind) }.compactMap(\.permission)
-    for permission in [SetupImportPermission.fullDiskAccess, .browserData, .keychain] where asked.contains(permission) { return permission }
-    return nil
+  func toggle(_ row: SetupImportRow) {
+    guard let flow = importFlow, flow.stage != .importing else { return }
+    if isOn(row) { flow.selectedTypes.subtract(row.types) } else { flow.selectedTypes.formUnion(row.types) }
   }
 
-  /// "Bring it over": runs the import with progress, then shows what landed. Nothing landing keeps the page, says why
-  /// and lets the user try again or start fresh.
-  func bringItOver(only kinds: Set<SetupImportKind>? = nil) {
-    guard let source = selectedSource, let importer, progress == nil else { return }
-    let kinds = kinds ?? selectedKinds
-    guard !kinds.isEmpty else { return }
-    importProblem = nil
+  /// Something came over (the result, and the user's library in the preview from then on).
+  var importSummary: BrowserImportSummary? {
+    guard let summary = importFlow?.summary, !summary.succeeded.isEmpty else { return nil }
+    return summary
+  }
+
+  /// "Bring it over": the one call that gets what macOS needs first and imports with progress. The page then follows
+  /// the flow: bringing it over, waiting for a switch in System Settings, a problem with what to do, or what landed.
+  func bringItOver() {
+    guard let importer, let flow = importFlow, flow.browser != nil, flow.stage != .importing else { return }
     model.importStage = .importing
-    progress = SetupImportProgress(fraction: 0)
-    Task { @MainActor [weak self] in
-      let outcome = await importer.run(source, kinds: kinds) { [weak self] step in self?.progress = step }
-      guard let self else { return }
-      self.progress = nil
-      // A retry adds to what came over before.
-      var merged = outcome
-      if let previous = self.result, previous.sourceName == outcome.sourceName {
-        merged.landed.formUnion(previous.landed)
-        merged.appletsAdded += previous.appletsAdded
-        merged.failed = outcome.failed.filter { !previous.landed.contains($0.key) }
+    importer.startImport(flow)
+    followImport()
+  }
+
+  /// Mirrors the flow on the page until the import is over (or the page is left).
+  private func followImport() {
+    importFollower?.cancel()
+    importFollower = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        guard let self, let flow = self.importFlow, self.model.page == .importData else { return }
+        // The extensions it found: their Web Store pages open behind the setup (once each).
+        if flow.stage == .extensions { self.importer?.requestAllInstalls(flow) }
+        let stage = Self.stage(of: flow)
+        if self.model.importStage != stage { self.model.importStage = stage }
+        if stage == .done { self.updatePath() }
+        if flow.stage == .finished, flow.progress == nil { return }
+        try? await Task.sleep(for: .milliseconds(150))
       }
-      if merged.isEmpty {
-        self.importProblem = Self.problemText(outcome, source: source)
-        self.model.importStage = .what
-        return
-      }
-      self.result = merged
-      self.importProblem = merged.failed.isEmpty ? nil : Self.problemText(merged, source: source)
-      self.updatePath()
-      self.model.importStage = .done
     }
   }
 
-  /// Tries the kinds that failed again.
-  func retryFailed() {
-    guard let failed = result?.failed, !failed.isEmpty else { return }
-    bringItOver(only: Set(failed.keys))
+  /// The page's stage for the flow's state: bringing it over (or checking with macOS), what landed, else what comes over
+  /// (with its heads-up, the wait for a switch, or a problem).
+  static func stage(of flow: ImportFlow) -> OnboardingImportStage {
+    if flow.stage == .importing || flow.access == .checking { return .importing }
+    if let summary = flow.summary, !summary.succeeded.isEmpty { return .done }
+    return .what
   }
 
-  private static func problemText(_ result: SetupImportResult, source: SetupImportSource) -> String {
-    let reasons = Array(Set(result.failed.values)).sorted()
-    if reasons.isEmpty { return "Nothing came over from \(source.name). Try again, or start fresh." }
-    return reasons.joined(separator: " ")
+  /// Asks again for what was declined, or tries the wait's switch again.
+  func retryImport() {
+    guard let importer, let flow = importFlow else { return }
+    if flow.problem != nil {
+      importer.retryDeclined(flow)
+    } else {
+      importer.startImport(flow)
+    }
+    followImport()
+  }
+
+  /// Goes on without what's left: what came over stays (and the page shows it), or, with nothing, Start fresh.
+  func continueWithoutRest() {
+    guard let importer, let flow = importFlow else { return }
+    if flow.stage == .importing { importer.cancelImport(flow); return }
+    if importSummary != nil {
+      importer.finishWithoutDeclined(flow)
+      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
+      model.importStage = .done
+      updatePath()
+    } else {
+      importer.cancelImport(flow)
+      flow.problem = nil
+      startFresh()
+    }
+  }
+
+  /// Continue on what landed: what's left out stays out.
+  func leaveImport() {
+    if let importer, let flow = importFlow {
+      if flow.problem != nil { importer.finishWithoutDeclined(flow) }
+      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
+    }
+    importFollower?.cancel()
+    updatePath()
+    model.advance()
+  }
+
+  func openSettings(for permission: ImportPermission) { importer?.openSettings(for: permission) }
+
+  func relaunchToContinue() {
+    guard let importer, let flow = importFlow else { return }
+    importer.relaunchToContinue(flow)
   }
 
   /// "Start fresh": no import; the user's own (empty) library from now on, and Pick your apps next.
@@ -270,13 +320,6 @@ final class OnboardingSystem {
     startedFresh = true
     model.showsApps = true
     model.go(to: .apps)
-  }
-
-  /// Back from what landed or from Pick your apps to the browsers keeps what came over; picking another browser and
-  /// bringing it over adds to it.
-  func chooseSource(_ id: String) {
-    guard progress == nil else { return }
-    selectedSourceID = id
   }
 
   // MARK: Apps
@@ -324,9 +367,8 @@ final class OnboardingSystem {
 
   /// The passwords the import brought ("214" from "Arc"), for The basics.
   var importedPasswords: (count: String, source: String)? {
-    guard let result, result.landed.contains(.passwords),
-          let count = items.first(where: { $0.kind == .passwords })?.count else { return nil }
-    return (count, result.sourceName)
+    guard let summary = importSummary, summary.passwords > 0 else { return nil }
+    return (SetupImport.format(summary.passwords), summary.browser.displayName)
   }
 
   private func loadWallpaperAccent() async {
@@ -408,7 +450,7 @@ final class OnboardingSystem {
   /// The app on the right, as the page shows it: the example profile until an import landed or the user started fresh,
   /// then their own library; what the page sets marked on it.
   var previewSpec: SetupPreviewSpec {
-    let usesLibrary = startedFresh || result != nil
+    let usesLibrary = startedFresh || importSummary != nil
     let library = app.map { SetupPreviewSpec.library($0.library) } ?? .example
     var spec = usesLibrary ? library : .example
     switch model.page {
@@ -417,12 +459,12 @@ final class OnboardingSystem {
       case .pick:
         break
       case .what, .importing:
-        let targets = Set(items.filter { selectedKinds.contains($0.kind) }.compactMap(\.target))
+        let targets = Set(importRows.filter(isOn).compactMap(\.target))
         spec.highlights = spec.highlights(for: targets)
         spec.badges = true
       case .done:
         // The same rings and badges, turned green.
-        let landed = items.filter { result?.landed.contains($0.kind) == true }
+        let landed = importRows.filter { importSummary?.succeeded.isDisjoint(with: $0.types) == false }
         spec.highlights = spec.highlights(for: Set(landed.compactMap(\.target)))
         spec.badges = true
         spec.checkBadges = true

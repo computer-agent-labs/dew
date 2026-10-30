@@ -69,15 +69,13 @@ private struct ImportPickColumn: View {
 
   var body: some View {
     let sources = system.sources
-    let picked = system.selectedSource
+    let picked = system.selectedBrowser
     SetupColumn(header: header, title: "Bring it all over", subtitle: "Tabs, passwords and history, as you had them.",
-                primary: SetupPrimaryButton(title: picked.map { "Continue with \($0.name)" } ?? "Continue") {
+                primary: SetupPrimaryButton(title: picked.map { "Continue with \($0.displayName)" } ?? "Continue") {
                   if picked == nil { system.startFresh() } else { Task { await system.showWhatComesOver() } }
                 },
                 secondary: SetupSecondaryButton(title: "Start fresh", id: "setup.startFresh") { system.startFresh() }) {
-      if system.loadingSources && sources.isEmpty {
-        ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 60)
-      } else if sources.isEmpty {
+      if sources.isEmpty {
         Text("No other browser on this Mac has anything to bring. Start fresh, and pick your apps next.")
           .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       } else if system.showsAllSources || sources.count <= Self.shownBeforeMore + 1 {
@@ -95,25 +93,30 @@ private struct ImportPickColumn: View {
     }
   }
 
-  private func row(_ source: SetupImportSource) -> some View {
-    let selected = system.selectedSourceID == source.id
-    return Button { system.chooseSource(source.id) } label: {
-      SetupChoiceRow(selected: selected, title: source.name, detail: source.summary ?? (source.isSystemDefault ? "Your default browser" : nil)) {
-        SetupAppIcon(image: SetupIconCache.image(at: source.appURL), size: 32)
+  private func icon(_ browser: ImportBrowser) -> NSImage? {
+    system.importer.flatMap { SetupIconCache.image(at: SetupImport.appURL(browser, in: $0)) }
+  }
+
+  private func row(_ source: ImportBrowserOption) -> some View {
+    let selected = system.selectedBrowser == source.browser
+    return Button { system.chooseSource(source.browser) } label: {
+      SetupChoiceRow(selected: selected, title: source.browser.displayName, detail: SetupImport.detail(source)) {
+        SetupAppIcon(image: icon(source.browser), size: 32, fallback: source.browser.iconFallback)
       } trailing: {
         SetupRadio(on: selected)
       }
+      .opacity(source.hasData ? 1 : 0.6)
     }
     .buttonStyle(SignInPressStyle())
-    .e2eFrame("setup.source.\(source.id)")
+    .e2eFrame("setup.source.\(source.browser.rawValue)")
   }
 
-  private func moreRow(_ rest: [SetupImportSource]) -> some View {
-    let names = rest.prefix(4).map(\.name).joined(separator: ", ") + (rest.count > 4 ? " +\(rest.count - 4)" : "")
+  private func moreRow(_ rest: [ImportBrowserOption]) -> some View {
+    let names = rest.prefix(4).map(\.browser.displayName).joined(separator: ", ") + (rest.count > 4 ? " +\(rest.count - 4)" : "")
     return Button { withAppAnimation(.easeInOut(duration: 0.25)) { system.showsAllSources = true } } label: {
       SetupChoiceRow(title: "More browsers", detail: names) {
         // The first four, in the caption's order.
-        SetupIconGrid(images: rest.prefix(4).map { SetupIconCache.image(at: $0.appURL) })
+        SetupIconGrid(images: rest.prefix(4).map { icon($0.browser) })
       } trailing: {
         Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
       }
@@ -143,16 +146,18 @@ private struct ImportWhatColumn: View {
   let system: OnboardingSystem
   let header: SetupStepHeader
 
+  private var flow: ImportFlow? { system.importFlow }
   private var stage: OnboardingImportStage { system.model.importStage }
   private var done: Bool { stage == .done }
-  private var sourceName: String { system.selectedSource?.name ?? "your browser" }
+  private var sourceName: String { system.selectedSourceName }
 
   var body: some View {
+    let rows = system.importRows
     SetupColumn(header: header, title: done ? "All moved in" : "What comes over",
                 subtitle: done ? "Right where \(sourceName) had it." : "Untick anything you’d rather leave in \(sourceName).",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
-        list
+        list(rows)
         callout
       }
     }
@@ -161,25 +166,27 @@ private struct ImportWhatColumn: View {
   private var primary: SetupPrimaryButton {
     switch stage {
     case .done:
-      return SetupPrimaryButton(title: "Continue") { system.model.advance() }
+      return SetupPrimaryButton(title: "Continue") { system.leaveImport() }
     case .importing:
-      return SetupPrimaryButton(title: "Bringing it over…", progress: system.progress?.fraction ?? 0) {}
+      let progress = flow?.progress
+      let title = progress?.phase == .saving ? "Putting it in place…" : progress?.phase == .waitingForKeychain ? "Waiting for your password…"
+        : progress == nil ? "Checking with your Mac…" : "Bringing it over…"
+      return SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0) {}
     case .pick, .what:
-      if system.selectedKinds.isEmpty && !system.loadingItems {
+      if flow?.selectedTypes.isEmpty ?? true {
         return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
       }
       return SetupPrimaryButton(title: "Bring it over") { system.bringItOver() }
     }
   }
 
-  @ViewBuilder private var list: some View {
+  private func list(_ rows: [SetupImportRow]) -> some View {
     VStack(spacing: 0) {
-      if system.loadingItems {
+      if flow?.scanning == true && rows.allSatisfy({ $0.count == nil }) {
         ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 100)
       } else {
-        let items = system.items
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-          row(item, last: index == items.count - 1)
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+          self.row(row, last: index == rows.count - 1)
         }
       }
     }
@@ -188,26 +195,27 @@ private struct ImportWhatColumn: View {
     .e2eFrame("setup.importItems")
   }
 
-  private func row(_ item: SetupImportItem, last: Bool) -> some View {
-    let on = system.selectedKinds.contains(item.kind)
-    let landed = system.result?.landed.contains(item.kind) == true
-    let failed = done && system.result?.failed[item.kind] != nil
+  private func row(_ row: SetupImportRow, last: Bool) -> some View {
+    let on = system.isOn(row)
+    let summary = system.importSummary
+    let landed = summary?.succeeded.isDisjoint(with: row.types) == false
+    let failed = done && !landed && !(summary?.failures.filter { row.types.contains($0.key) && $0.value != .unsupported }.isEmpty ?? true)
     // Done: what landed is lit, the rest (skipped, left out) dimmed.
     let lit = done ? landed : on
-    return Button { system.toggle(item.kind) } label: {
+    return Button { system.toggle(row) } label: {
       HStack(spacing: 9) {
         // A disc where the row has its badge in the picture (green once it landed); a plain symbol otherwise.
-        if done ? landed : item.target != nil {
-          SetupRowBadge(symbol: item.symbol, done: done)
+        if done ? landed : row.target != nil {
+          SetupRowBadge(symbol: row.symbol, done: done)
         } else {
-          Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
+          Image(systemName: row.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
         }
         if done {
-          Text(verbatim: item.landsAs ?? item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+          Text(verbatim: row.landsAs ?? row.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
         } else {
           HStack(spacing: 5) {
-            Text(verbatim: item.title).font(.system(size: 13, weight: .semibold))
-            if let landsAs = item.landsAs {
+            Text(verbatim: row.title).font(.system(size: 13, weight: .semibold))
+            if let landsAs = row.landsAs {
               Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
               Text(verbatim: landsAs).font(.system(size: 13)).foregroundStyle(.secondary)
             }
@@ -215,7 +223,7 @@ private struct ImportWhatColumn: View {
           .lineLimit(1)
         }
         Spacer(minLength: 4)
-        trailing(item, on: on, landed: landed, failed: failed)
+        trailing(row, on: on, landed: landed, failed: failed)
       }
       .foregroundStyle(.primary)
       .opacity(lit ? 1 : 0.45)
@@ -228,24 +236,25 @@ private struct ImportWhatColumn: View {
     }
     .buttonStyle(.plain)
     .disabled(stage != .what)
-    .e2eFrame("setup.importItem.\(item.id)")
+    .e2eFrame("setup.importItem.\(row.id)")
   }
 
-  @ViewBuilder private func trailing(_ item: SetupImportItem, on: Bool, landed: Bool, failed: Bool) -> some View {
+  @ViewBuilder private func trailing(_ row: SetupImportRow, on: Bool, landed: Bool, failed: Bool) -> some View {
     if done {
       if failed {
         Text("Didn’t come over").font(.system(size: 12)).foregroundStyle(.secondary)
       } else if !landed {
         Text("Skipped").font(.system(size: 12)).foregroundStyle(.secondary)
-      } else if let count = item.count {
+      } else if let count = row.count {
         Text(verbatim: count).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
       }
     } else {
-      if let count = item.count { Text(verbatim: count).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary) }
+      if let count = row.count { Text(verbatim: count).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary) }
       Group {
-        if stage == .importing, on, system.progress?.done.contains(item.kind) == true {
+        let progress = flow?.progress
+        if stage == .importing, on, let progress, row.types.isSubset(of: Set(progress.done)) {
           Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).foregroundStyle(Color.green)
-        } else if stage == .importing, on, system.progress?.current == item.kind {
+        } else if stage == .importing, on, let current = progress?.current, row.types.contains(current) {
           ProgressView().controlSize(.mini)
         } else {
           SetupCheckbox(on: on)
@@ -256,28 +265,66 @@ private struct ImportWhatColumn: View {
     }
   }
 
+  /// One slot under the list: the heads-up for the first prompt the user will meet, the wait for a switch in System
+  /// Settings, what went wrong and what to do — never silent — or, done, that the browser kept everything.
   @ViewBuilder private var callout: some View {
-    if let problem = system.importProblem {
-      if done {
-        SetupPromptCallout(icon: "exclamationmark", title: "Not everything came over", detail: problem,
-                           action: (title: "Try again", run: { system.retryFailed() }))
-      } else {
-        SetupPromptCallout(icon: "exclamationmark", title: "Nothing came over", detail: problem)
-      }
-    } else if done {
-      SetupPromptCallout(icon: "checkmark", title: "\(sourceName) stays as it was", detail: "Nothing there was moved or deleted.", done: true)
-    } else if let permission = system.upcomingPermission {
-      switch permission {
-      case .keychain:
-        SetupPromptCallout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click Allow.")
-      case .browserData:
-        SetupPromptCallout(icon: "lock.fill", title: "Your Mac will ask to share \(sourceName)’s data", detail: "Click **Allow** when it asks.")
-      case .fullDiskAccess:
-        SetupPromptCallout(icon: "lock.shield.fill", title: "Allow Dew in Full Disk Access",
-                           detail: "macOS keeps \(sourceName)’s data private until you do.",
-                           action: (title: "Open", run: { system.importer?.openSettings(for: .fullDiskAccess) }))
+    if let flow, let browser = flow.browser {
+      let app = browser.appName
+      if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
+        SetupPromptCallout(icon: "exclamationmark", title: done ? "Not everything came over" : "Nothing came over", detail: problem.message,
+                           actions: problemActions(problem, flow: flow))
+          .e2eFrame("setup.importProblem")
+      } else if flow.access == .waitingForBrowserData {
+        SetupPromptCallout(icon: "lock.fill", title: "Turn on \(app) for Dew",
+                           detail: "In the settings that opened, turn on **\(app)**, then come back here",
+                           actions: waitActions(flow, settings: .browserData))
+          .e2eFrame("setup.importWaiting")
+      } else if flow.access == .waitingForFullDiskAccess {
+        SetupPromptCallout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access",
+                           detail: "Drag Dew into the list that opened, then turn it on",
+                           actions: waitActions(flow, settings: .fullDiskAccess))
+          .e2eFrame("setup.importWaiting")
+      } else if done {
+        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was moved or deleted",
+                           done: true)
+      } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
+        switch prompt {
+        case .keychain:
+          SetupPromptCallout(icon: "key.fill", title: "Your Mac will ask for your password",
+                             detail: "The one you unlock it with. Then click **Allow**")
+            .e2eFrame("setup.importHeadsUp")
+        case .browserData:
+          SetupPromptCallout(icon: "lock.fill", title: "Your Mac will ask to share \(browser.displayName)’s data",
+                             detail: "Turn on **\(app)** in the settings that open")
+            .e2eFrame("setup.importHeadsUp")
+        case .fullDiskAccess:
+          SetupPromptCallout(icon: "lock.shield.fill", title: "\(browser.displayName)’s data needs Full Disk Access",
+                             detail: "Drag Dew into the list that opens, then turn it on")
+            .e2eFrame("setup.importHeadsUp")
+        }
       }
     }
+  }
+
+  private func problemActions(_ problem: ImportProblem, flow: ImportFlow) -> [SetupCalloutAction] {
+    var actions: [SetupCalloutAction] = []
+    if problem.canRetry { actions.append(SetupCalloutAction(title: "Try again", id: "retry") { system.retryImport() }) }
+    if let permission = problem.settingsPermission {
+      actions.append(SetupCalloutAction(title: "Open Settings", id: "settings") { system.openSettings(for: permission) })
+    }
+    if flow.mayNeedRelaunch { actions.append(SetupCalloutAction(title: "Quit & Reopen", id: "relaunch") { system.relaunchToContinue() }) }
+    actions.append(SetupCalloutAction(title: problem.canContinueWithout ? "Continue without" : "Skip", id: "continue") {
+      system.continueWithoutRest()
+    })
+    return actions
+  }
+
+  private func waitActions(_ flow: ImportFlow, settings: ImportPermission) -> [SetupCalloutAction] {
+    var actions = [SetupCalloutAction(title: "Try again", id: "retry") { system.retryImport() },
+                   SetupCalloutAction(title: "Open Settings", id: "settings") { system.openSettings(for: settings) }]
+    if flow.mayNeedRelaunch { actions.append(SetupCalloutAction(title: "Quit & Reopen", id: "relaunch") { system.relaunchToContinue() }) }
+    actions.append(SetupCalloutAction(title: "Continue without", id: "continue") { system.continueWithoutRest() })
+    return actions
   }
 }
 
@@ -643,7 +690,7 @@ private struct DefaultBrowserColumn: View {
         // 15 pt above the button, as on the import's step.
         if system.defaultDeclined && !already {
           SetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",
-                             detail: "Try again, or pick it later in System Settings › Desktop & Dock.")
+                             detail: "Try again, or pick it later in System Settings › Desktop & Dock")
             .padding(.bottom, 5)
         } else if !already {
           SetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**")

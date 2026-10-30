@@ -103,11 +103,12 @@ extension BrowserLibrary {
     return places
   }
 
-  /// A shelf's pages for "Open" (`BrowserActions.openShelf`): its name and icon, and its pages.
+  /// A shelf's pages for "Open" (`BrowserActions.openShelf`): its name and icon, and each page with the folders it's in
+  /// below the shelf (its loose pages none).
   public func shelfOpenSource(_ shelfID: String) -> ImportedSessionWorkspace? {
     guard let shelf = shelfItems[shelfID], shelf.isShelf else { return nil }
     let tabs = shelfSections(shelfID).flatMap { section in
-      section.pages.compactMap { page in page.url.map { ImportedSessionTab(url: $0, title: page.displayTitle) } }
+      section.pages.compactMap { page in page.url.map { ImportedSessionTab(url: $0, title: page.displayTitle, folders: section.path) } }
     }
     let title = shelf.isUnsorted ? ShelfItem.unsortedTitle : Self.folderName(shelf)
     return ImportedSessionWorkspace(title: title, icon: shelf.icon ?? ShelfItem.defaultShelfIcon, tabs: tabs)

@@ -3,9 +3,9 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Supplies a Chromium browser's cookie-encryption password (the "<Browser> Safe Storage" Keychain item). Reading it
-/// shows the system Keychain prompt, so the app calls the Keychain provider only after the user starts a cookie
-/// import; tests inject a fixed password.
+/// Supplies a Chromium browser's cookie- and password-encryption password (the "<Browser> Safe Storage" Keychain
+/// item). Reading it shows the system Keychain prompt, so the importer asks only once per read, at the first encrypted
+/// value of a cookie or password import; tests inject a fixed password.
 public protocol SafeStorageKeyProvider: Sendable {
   func safeStoragePassword(for browser: ImportBrowser) throws(BrowserImportError) -> String
 }
@@ -94,6 +94,15 @@ public struct ChromiumCookieDecryptor: Sendable {
     if let value = String(data: plaintext, encoding: .utf8) { return value }
     // Unknown version but hashed (the hash is rarely valid UTF-8).
     return plaintext.count >= 32 ? String(data: plaintext.dropFirst(32), encoding: .utf8) : nil
+  }
+
+  /// A saved password (`Login Data`): "v10" / "v11" + AES-128-CBC, no domain hash.
+  public func decryptPassword(_ encrypted: Data) -> String? {
+    guard encrypted.count > 3 else { return nil }
+    let prefix = encrypted.prefix(3)
+    guard prefix == Data("v10".utf8) || prefix == Data("v11".utf8) else { return nil }
+    guard let plaintext = Self.aesCBC(encrypted.dropFirst(3), key: key, iv: Self.iv, operation: CCOperation(kCCDecrypt)) else { return nil }
+    return String(data: plaintext, encoding: .utf8)
   }
 
   /// "v10" + AES-128-CBC — the inverse of `decrypt`, for fixtures. `hashPrefix` adds the v24 domain hash.
