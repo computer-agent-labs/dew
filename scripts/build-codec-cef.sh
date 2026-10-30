@@ -33,7 +33,9 @@ case "${1:-}" in
   "") ;;
   *) echo "usage: ${0:t} [--official]" >&2; exit 2 ;;
 esac
-WORK="${CEF_SOURCE_BUILD_DIR:-$HOME/Developer/cef-chromium-build}"
+# The source build sits next to the main checkout (worktrees resolve to it too), unless CEF_SOURCE_BUILD_DIR says otherwise.
+MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
+WORK="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/cef-chromium-build}"
 SRC="$WORK/src/chromium/src"
 STOCK="$ROOT/ThirdParty/cef/cef_binary_154.0.28+g564dd6c+chromium-154.0.8037.58_macosarm64"
 DEST="${STOCK}_codecs_patched"
