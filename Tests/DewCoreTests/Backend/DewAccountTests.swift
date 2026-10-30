@@ -61,6 +61,7 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(refreshed.count, 1)
     XCTAssertEqual(refreshed.first?.0.syncHead?.version, 2)
     XCTAssertEqual(refreshed.first?.1, true, "after sign-in")
+    XCTAssertFalse(a.isNewAccount)
   }
 
   func testWrongCodeAndInvalidEmailSayPlainWords() async {
@@ -96,12 +97,15 @@ final class DewAccountTests: XCTestCase {
     await a.submitCode("123456")
     XCTAssertTrue(a.isSignedIn)
     XCTAssertEqual(a.signInStep, .askForName)
+    XCTAssertTrue(a.isNewAccount, "the server said it's new")
     a.resetSignIn()
     XCTAssertEqual(a.signInStep, .askForName, "Cancel doesn't drop the question: Skip does")
     await a.continueSignIn(name: "  Ann ")
     XCTAssertEqual(transport.requests("PATCH", "/v1/me").first?.jsonBody as? [String: String], ["name": "Ann"])
     XCTAssertEqual(a.profile?.name, "Ann")
     XCTAssertEqual(a.signInStep, .idle)
+    a.finishedSetup()
+    XCTAssertFalse(a.isNewAccount)
 
     serve(name: "", isNew: true)
     let b = account()
@@ -185,6 +189,25 @@ final class DewAccountTests: XCTestCase {
     XCTAssertTrue(a.isSignedIn)
     XCTAssertEqual(a.profile?.signInMethod, .google)
     XCTAssertEqual(transport.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "google.jwt.sig"])
+
+    transport.set("POST", "/v1/auth/google/code", .json(["error": ["code": "email_unverified",
+                                                              "message": "An account with this email already exists. Sign in with email, then connect this provider."]],
+                                                    status: 409))
+    a.logOut()
+    await a.signInWithGoogle(idToken: "x")
+    XCTAssertEqual(a.signInStep, .failed("An account with this email already exists. Sign in with email, then connect this provider."),
+                   "the server's words, when it has some")
+    a.reportSignInFailure(DewAPIError.invalidInput("Google sign-in was cancelled."))
+    XCTAssertEqual(a.signInStep, .idle, "cancelling isn't a failure")
+  }
+
+  func testSigningInAsSomeoneElseEndsThePreviousSession() async {
+    serve(token: "dew_second")
+    let a = account(token: "dew_first")
+    await a.signInWithGoogle(idToken: "g")
+    XCTAssertEqual(a.token, "dew_second")
+    for _ in 0..<50 where transport.requests("POST", "/v1/auth/logout").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/logout").first?.value(forHTTPHeaderField: "Authorization"), "Bearer dew_first")
   }
 
   func testCheckInLogsOutWhenTheTokenIsRefused() async {

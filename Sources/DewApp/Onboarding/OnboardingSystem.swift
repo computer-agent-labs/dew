@@ -123,6 +123,7 @@ final class OnboardingSystem {
     followSignIn(app)
     onFinished = { [weak app] in
       guard let app else { return }
+      app.backend?.account.finishedSetup()
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
     }

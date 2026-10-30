@@ -6,6 +6,7 @@ import DewCore
 /// `AppState+DewAgentChat.swift` (chat panel, explain, voice), `AppState+DewAgentReport.swift` (summaries) and
 /// `AppState+DewAgentRewrite.swift` (rewording and translating pages in place).
 extension AppState {
+  /// An existing account skips setup; one the server made during this setup's sign-in (`isNew`) goes through it.
   func reconcileAccountOnboarding() {
     guard let account = backend?.account, account.isSignedIn, account.profile != nil, !account.isNewAccount, let onboarding else { return }
     onboarding.completeForReturningAccount()
