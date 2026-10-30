@@ -8,7 +8,8 @@ import DewCore
 /// assistive client, so an accessibility walk never found the ✕.
 extension UISuites {
   func addToastTests(_ s: E2ESuite) {
-    s.test("toasts: hovering fans the stack out and the ✕ dismisses its toast", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    // Hover and clicks only: runs in background mode too (`E2EVirtualPointer`).
+    s.test("toasts: hovering fans the stack out and the ✕ dismisses its toast", requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)

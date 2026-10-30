@@ -225,7 +225,7 @@ extension UISuites {
     }
 
     s.test("sidebar: a section's label stays on its part's top edge while its pages scroll under it, and a page dragged onto it goes to the top of the pages in view",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
@@ -286,8 +286,10 @@ extension UISuites {
       await g.move(to: labelPoint, duration: 0.15)
       await g.hover(0.08)
       ctx.expect(container.main.label?.section == .main, "the label is stuck while dragging")
-      let under = try ctx.unwrap(order(long.ws, .main).first { $0 != dragged && (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 },
-                                 "the first page wholly under it")
+      @MainActor func firstWhollyUnder() -> String? {
+        order(long.ws, .main).first { $0 != dragged && (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }
+      }
+      let under = try ctx.unwrap(firstWhollyUnder(), "the first page wholly under it")
       /// The slot is the gap right above `id`: above it, or below the page before it (the same gap, named from the page
       /// the pointer came over).
       @MainActor func slotRightAbove(_ id: String) -> Bool {
@@ -306,11 +308,14 @@ extension UISuites {
       ctx.capture(w, "dragged-over-nothing")
       await g.move(to: labelPoint, duration: 0.15)
       await g.hover(0.08)
-      ctx.expect(slotRightAbove(under), "back on the label, the slot under it")
+      // Asked again: the capture above can outlast the label's scroll-zone wait (`DragEdgeScroll.startDelay`; slower in
+      // background mode), and the list then scrolls a few points under the held page.
+      let underNow = try ctx.unwrap(firstWhollyUnder(), "the first page wholly under it, back on it")
+      ctx.expect(slotRightAbove(underNow), "back on the label, the slot under it")
       await g.release()
       try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
       let after = order(long.ws, .main)
-      ctx.expectEqual(after.firstIndex(of: dragged).map { after[safe: $0 + 1] }, under, "dropped above it")
+      ctx.expectEqual(after.firstIndex(of: dragged).map { after[safe: $0 + 1] }, underNow, "dropped above it")
     }
 
     s.test("drag: the Side section's label scrolls Main down for a page coming down onto it and the Side section up for one coming up onto it, the list's bottom zone reaches past its edge, and Main's last pages have none",

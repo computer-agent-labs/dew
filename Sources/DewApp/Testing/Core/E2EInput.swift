@@ -28,6 +28,7 @@ enum E2EInput {
     let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(event.type)
     dispatchLog.append((e2eNowNs(), keyboard))
     if dispatchLog.count > 20_000 { dispatchLog.removeFirst(10_000) }
+    E2EVirtualPointer.track(event)
     switch via ?? delivery {
     case .post: NSApp.postEvent(event, atStart: false)
     case .send: NSApp.sendEvent(event)
@@ -66,7 +67,8 @@ enum E2EInput {
   /// re-check sends it mouseExited at the real cursor's position (measured: entered at the posted point, exited at the
   /// cursor's). The window-sized root hosting view doesn't notice (the real cursor stays inside it), which is why tile
   /// and toast hover seemed to work with posted moves. Warping needs no permission but only works while the app is
-  /// active; background runs never move the user's cursor (posted event only).
+  /// active; background runs never move the user's cursor: the posted event moves the test's own pointer there
+  /// (`E2EVirtualPointer`: the pointer location, tracking-area events, the window under it).
   static func hover(to point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
     if NSApp.isActive, !E2EBackground.enabled, let primary = NSScreen.screens.first {
       let screen = window.convertPoint(toScreen: point)

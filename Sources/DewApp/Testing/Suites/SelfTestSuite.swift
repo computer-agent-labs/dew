@@ -130,6 +130,51 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(abs(after - before) > 100, "scroll view moved", "before \(before) after \(after)")
       }
 
+      // Background mode's own pointer (`E2EVirtualPointer`) against AppKit's tracking-area contract (NSTrackingArea.h):
+      // without `.enabledDuringMouseDrag` an area isn't entered while a button is held, but on the mouse-up; an exit
+      // always follows an entered, dragging or not.
+      s.test("pointer (background mode): a drag across hovered views — the exit during the drag, the entered on the mouse-up") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("checks background mode's own pointer (E2EVirtualPointer)") }
+        let w = try await ctx.testWindow("hover drag")
+        let a = E2EHoverProbeView(frame: NSRect(x: 40, y: 200, width: 200, height: 100))
+        let c = E2EHoverProbeView(frame: NSRect(x: 400, y: 200, width: 200, height: 100))
+        w.contentView?.addSubview(a)
+        w.contentView?.addSubview(c)
+        try await ctx.waitUntil("the window is on the test desktop", timeout: 3) { w.alphaValue > 0 }
+        let pa = a.convert(NSPoint(x: a.bounds.midX, y: a.bounds.midY), to: nil)
+        let pc = c.convert(NSPoint(x: c.bounds.midX, y: c.bounds.midY), to: nil)
+        await E2EInput.hover(to: pa, in: w)
+        ctx.expectEqual(a.events, ["entered"], "A entered")
+        let g = await E2EDragGesture.begin(at: pa, in: w)
+        await g.move(to: pc, duration: 0.15)
+        ctx.expectEqual(a.events, ["entered", "exited"], "A's exit comes while dragging")
+        ctx.expectEqual(c.events, [], "C isn't entered while the button is held")
+        await g.release()
+        ctx.expectEqual(c.events, ["entered"], "C is entered on the mouse-up")
+        ctx.expectEqual(a.events, ["entered", "exited"], "nothing more for A")
+      }
+
+      // Rows rebuild their areas under the pointer. A removed area gets nothing more (AppKit sends no exit to it), the new
+      // one is entered on the next move. (The pointer holds the areas it entered, so a new area can't get the address of
+      // one it still tracks and be taken for it: this Mac's allocator never gave a freed area's address back in 50,000
+      // tries, so that case can't be forced here.)
+      s.test("pointer (background mode): an area rebuilt under a still pointer is entered on the next move, the old one gets nothing") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("checks background mode's own pointer (E2EVirtualPointer)") }
+        let w = try await ctx.testWindow("rebuilt area")
+        let v = E2EHoverProbeView(frame: NSRect(x: 40, y: 200, width: 300, height: 200))
+        w.contentView?.addSubview(v)
+        try await ctx.waitUntil("the window is on the test desktop", timeout: 3) { w.alphaValue > 0 }
+        let p = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        await E2EInput.hover(to: p, in: w)
+        for i in 1...5 {
+          v.rebuildArea()
+          await E2EInput.move(to: NSPoint(x: p.x + CGFloat(i), y: p.y), in: w)
+        }
+        ctx.expectEqual(v.events, Array(repeating: "entered", count: 6), "each area entered once, no exit to a removed one")
+        await E2EInput.move(to: NSPoint(x: 700, y: p.y), in: w)
+        ctx.expectEqual(v.events.last, "exited", "leaving the view, the last area is exited")
+      }
+
       s.test("capture: own window pixels without Screen Recording", requires: [.captures]) { ctx in
         let w = try await ctx.testWindow("capture")
         let colors: [(NSColor, String)] = [(.systemRed, "red"), (NSColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1), "green"), (NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), "blue")]
@@ -319,6 +364,29 @@ final class E2ETrackingView: NSView {
     finished = true
   }
   override func otherMouseDown(with event: NSEvent) { otherButtons.append(event.buttonNumber) }
+}
+
+/// One tracking area (entered / exited, active always) over the view; `events` lists what its areas got, in order.
+final class E2EHoverProbeView: NSView {
+  private(set) var events: [String] = []
+  private var area: NSTrackingArea?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    rebuildArea()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// A new area in place of the old one.
+  func rebuildArea() {
+    if let area { removeTrackingArea(area) }
+    let new = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+    addTrackingArea(new)
+    area = new
+  }
+
+  override func mouseEntered(with event: NSEvent) { events.append("entered") }
+  override func mouseExited(with event: NSEvent) { events.append("exited") }
 }
 
 extension E2EContext {

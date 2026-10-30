@@ -96,9 +96,10 @@ extension UISuites {
   }
 }
 
-/// The real pointer off the sidebar (a hovered row is tinted), and no row left hovered.
+/// The pointer off the sidebar (a hovered row is tinted), and no row left hovered. In background mode it's the test's own
+/// (`E2EVirtualPointer`), where the test before may have left it over a row.
 @MainActor private func embossPointerOffSidebar(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow) async throws {
-  if NSApp.isActive && !E2EBackground.enabled, let content = w.contentView {
+  if NSApp.isActive || E2EBackground.enabled, let content = w.contentView {
     await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
   }
   try await ctx.waitUntil("no row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab == nil }

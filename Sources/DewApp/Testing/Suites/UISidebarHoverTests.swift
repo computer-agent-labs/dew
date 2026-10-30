@@ -6,10 +6,11 @@ import DewCore
 ///
 /// The pointer is moved with `E2EInput.hover` (real cursor + posted move): the rows live in NSTableView cells, each its
 /// own NSHostingView, and AppKit re-checks those tracking areas against the hardware cursor — a posted move alone got
-/// "entered" at the row and "exited" at the real cursor's position right after, so the row never stayed hovered.
+/// "entered" at the row and "exited" at the real cursor's position right after, so the row never stayed hovered. In
+/// background mode the pointer is the test's own (`E2EVirtualPointer`), so these run without the foreground.
 extension UISuites {
   func addSidebarHoverTests(_ s: E2ESuite) {
-    s.test("sidebar: hovering a row's favicon or title counts as hovering the row", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("sidebar: hovering a row's favicon or title counts as hovering the row", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", [])])
@@ -104,7 +105,7 @@ extension UISuites {
     // hover and missed "exited" when they moved, were handed another page or were covered under a still pointer; a
     // parent's ✓ preview stayed on its sub-pages. The list now hands the hover to the row under the real pointer.
     s.test("sidebar: the hover follows the rows under a still pointer, and a ✓ preview ends with it",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Still pointer", tree: [("P", ["c"]), ("a", []), ("b", [])])
@@ -163,7 +164,7 @@ extension UISuites {
       ctx.log("row hover: \(samples) pointer samples, \(SidebarCellCounters.hoverMs / Double(max(1, samples))) ms each")
     }
 
-    s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let ids = try await ctx.workspace(d, "Lock hit area", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")

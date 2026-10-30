@@ -8,8 +8,10 @@ import DewCore
 /// screen's edge the corner itself is the tip.
 extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
+    // Hover only: runs in background mode too (`E2EVirtualPointer`), without the screen captures (the screen is the user's
+    // desktop there).
     s.test("tooltips: own bubble below, above and beside; the tip on the flat edge, the corner as the tip at the screen's edge",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let t = try await ctx.workspace(d, "Tips", tree: [("a", [])])
       try await ctx.clickRow(d, w, t["a"])

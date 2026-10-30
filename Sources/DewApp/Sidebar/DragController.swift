@@ -657,6 +657,7 @@ final class DragController {
       if let e = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                     windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: 1,
                                     pressure: type == .leftMouseUp ? 0 : 1) {
+        E2EVirtualPointer.track(e)
         NSApp.postEvent(e, atStart: false)
       }
     }

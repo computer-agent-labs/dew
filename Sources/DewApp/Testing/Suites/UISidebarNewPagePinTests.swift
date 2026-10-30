@@ -37,13 +37,13 @@ extension UISuites {
       let hit = w.contentView.flatMap { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) }
       ctx.expect(hit.map { $0.isDescendant(of: container) && !$0.isDescendant(of: container.scroll) } ?? false,
                  "a click there reaches the pinned row, not a page behind it", "\(hit.map { String(describing: type(of: $0)) } ?? "nil")")
-      if NSApp.isActive && !E2EBackground.enabled {
+      if NSApp.isActive || E2EBackground.enabled {   // background mode: the test's own pointer (`E2EVirtualPointer`)
         await E2EInput.hover(to: point, in: w)
         await ctx.sleep(0.3)
         let hovered = app.currentWorkspace?.liveState.hoveringTab
         ctx.expect(hovered == nil, "no page behind it is hovered", hovered.map { ctx.name(d, $0.id.uuidString) } ?? "")
       } else {
-        ctx.log("hover not checked (background mode: no real pointer)")
+        ctx.log("hover not checked (the app inactive: no real pointer)")
       }
 
       // A scroll with the pointer on the pinned row scrolls the list (the row is outside the scroll view).

@@ -10,8 +10,10 @@ extension UISuites {
   func addSidebarFooterTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
+    // Hover and clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too
+    // (`E2EVirtualPointer`).
     s.test("sidebar footer: sync and ⌘ in one row at the bottom; sync's tooltip above it; ⌘ opens the Command Line on the cheat sheet and feedback",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       _ = try await ctx.workspace(d, "Footer", tree: [("a", [])])
@@ -42,7 +44,11 @@ extension UISuites {
       let first = c.e2eCommandBarResults().prefix(2).map(\.title)
       ctx.expectEqual(first, ["Shortcuts cheat sheet", "Send feedback"], "the Command Line opens on the cheat sheet and feedback")
       _ = ctx.capture(w, "footer-command-line")
-      await E2EInput.press(.escape, in: w)
+      if ctx.canUseRealInput(w) {
+        await E2EInput.press(.escape, in: w)
+      } else {
+        try ctx.unwrap(E2ECommandDriver.system, "command system").env.modals.clickOut(keyboardShortcut: true)   // what Esc runs
+      }
       try await ctx.waitUntil("the Command Line closes", timeout: 3) { !c.e2eIsCommandBarOpen }
     }
 

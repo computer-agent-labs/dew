@@ -44,6 +44,7 @@ enum SyntheticInput {
     guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clickCount,
                                      pressure: type == .leftMouseDown || type == .rightMouseDown ? 1 : 0) else { return }
+    E2EVirtualPointer.track(e)
     if post { NSApp.postEvent(e, atStart: false) } else { NSApp.sendEvent(e) }
   }
 

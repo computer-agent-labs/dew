@@ -8,7 +8,8 @@ import QuartzCore
 ///   (NSWindow ordering is intercepted), plus a sweep for anything that got through — so nothing appears on the
 ///   user's desktop. Uses SkyLight's SLSMoveWindowsToManagedSpace on the process's own windows (dev/test only).
 /// - Tests that would switch Spaces (HTML fullscreen) or show a window on every desktop (video PiP) are reported ENV.
-/// Posted input stays app-local (`NSApp.postEvent`), so it never reaches other apps.
+/// Posted input stays app-local (`NSApp.postEvent`), so it never reaches other apps. Posted mouse events move the test's
+/// own pointer (`E2EVirtualPointer`), so hover and scroll work without the Mac's screen.
 /// - Trackpad haptics are skipped (`performHaptic`): they reach the trackpad from any desktop (during a background
 ///   sweep's drag tests).
 /// - A key nothing takes doesn't beep (`NSResponder.noResponder(for:)`). A posted key often has no field to go to in an
@@ -74,6 +75,7 @@ enum E2EBackground {
 
   @MainActor static func install() {
     log("install enabled=\(enabled) spaceID=\(spaceID.map(String.init) ?? "nil") args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
+    E2EVirtualPointer.install()
     guard enabled else { return }
     if let a = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.noResponder(for:))),
        let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
