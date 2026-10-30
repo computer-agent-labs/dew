@@ -8,8 +8,12 @@ import GRDB
 /// - bookmarks → history items: short titles
 ///   (< 3 words) become the page's overridden title; a bookmarks bar with fewer than 30 pages also becomes a
 ///   "Favorites" ⭐️ workspace;
-/// - open tabs → one workspace per window / Arc space (Arc folders → a locked parent page, split views → side);
-/// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches.
+/// - open tabs → one workspace per window / Arc or Zen space (pinned → locked pages, folders → folders, the folders in
+///   them → dividers, split views → side pages);
+/// - Arc favorites / Zen essentials → applets (the shared set; what doesn't fit goes in a "Favorites" folder of the
+///   first new workspace, locked);
+/// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches;
+/// - passwords → `passwordSink` (Dew Keychain).
 @MainActor
 public struct BrowserImportApplier {
   /// Old threshold for turning the bookmarks bar into a workspace.
@@ -24,8 +28,10 @@ public struct BrowserImportApplier {
     self.database = database
   }
 
-  /// Applies everything in `payload`. `cookieSink` receives `HTTPCookie`s and returns how many were stored.
-  public func apply(_ payload: BrowserImportPayload, cookieSink: (([HTTPCookie]) async -> Int)? = nil) async throws -> BrowserImportSummary {
+  /// Applies everything in `payload`. `cookieSink` receives `HTTPCookie`s and returns how many were stored;
+  /// `passwordSink` the logins, returning how many were saved.
+  public func apply(_ payload: BrowserImportPayload, cookieSink: (([HTTPCookie]) async -> Int)? = nil,
+                    passwordSink: (([ImportedPassword]) async -> Int)? = nil) async throws -> BrowserImportSummary {
     var summary = BrowserImportSummary(browser: payload.browser)
     summary.succeeded = payload.succeeded
     summary.failures = payload.failures
@@ -49,11 +55,23 @@ public struct BrowserImportApplier {
     var created: [Workspace] = []
     if let bookmarks, let favorites = favoritesWorkspace(bookmarks) { created.append(favorites) }
     created += payload.session.map(makeWorkspace)
+    let overflow = addApplets(payload.applets, summary: &summary)
+    if !overflow.isEmpty {
+      let target = created.first { !payload.session.isEmpty && $0.title != "Favorites" } ?? {
+        let workspace = Workspace(title: "Favorites", icon: "⭐️")
+        created.append(workspace)
+        return workspace
+      }()
+      addFavoritesFolder(overflow, to: target)
+    }
     var index = CreateWorkspaceUseCase.insertionIndex(in: library)
     for workspace in created {
       library.insertIntoWorkspaces(workspace, at: index)
       index += 1
       summary.tabs += workspace.tabs.count
+      summary.lockedPages += workspace.tabs.filter(\.locked).count
+      summary.sidePages += workspace.tabs.filter(\.displayInSideView).count
+      summary.folders += workspace.folders.count
     }
     summary.workspaces = created.count
     if library.currentWorkspace == nil, let first = created.first { library.currentWorkspace = first }
@@ -66,7 +84,52 @@ public struct BrowserImportApplier {
       }
       summary.cookies = stored
     }
+    if let passwordSink, !payload.passwords.isEmpty {
+      summary.passwords = await passwordSink(payload.passwords)
+    }
     return summary
+  }
+
+  // MARK: Applets
+
+  /// Arc favorites / Zen essentials into the shared applets (pages already there are skipped); returns the ones that
+  /// didn't fit.
+  func addApplets(_ sources: [ImportedSessionTab], summary: inout BrowserImportSummary) -> [ImportedSessionTab] {
+    var overflow: [ImportedSessionTab] = []
+    var known = Set(library.applets(in: .shared).compactMap { $0.url.map(Self.pageKey) })
+    for source in sources where known.insert(Self.pageKey(source.url)).inserted {
+      guard library.applets(in: .shared).count < BrowserLibrary.maxApplets else {
+        overflow.append(source)
+        continue
+      }
+      let tab = BrowserTab(url: source.url, title: source.title ?? "")
+      tab.overriddenTitle = source.overriddenTitle
+      library.insertApplet(tab, in: .shared)
+      summary.applets += 1
+    }
+    return overflow
+  }
+
+  /// Favorites past the applet places: locked pages in a "Favorites" folder at the top of `workspace`.
+  func addFavoritesFolder(_ sources: [ImportedSessionTab], to workspace: Workspace) {
+    let folder = PageFolder(name: "Favorites", icon: "star.fill")
+    workspace.insertFolder(folder)
+    for (offset, source) in sources.enumerated() {
+      let tab = BrowserTab(url: source.url, title: source.title ?? "")
+      tab.overriddenTitle = source.overriddenTitle
+      tab.locked = true
+      tab.lockedURL = source.url
+      workspace.insertIntoTabs(tab, at: offset)
+      tab.setMembership(FolderMembership(folderID: folder.id))
+    }
+    FolderLayout.normalize(workspace)
+    workspace.primaryTab = workspace.primaryTabs.first
+  }
+
+  nonisolated static func pageKey(_ url: URL) -> String {
+    var string = url.absoluteString.lowercased()
+    if string.hasSuffix("/") { string.removeLast() }
+    return string
   }
 
   // MARK: History
@@ -151,7 +214,7 @@ public struct BrowserImportApplier {
 
   // MARK: Open tabs
 
-  /// An Arc space (or a browser window). Arc's folders become folders (`PageFolder`), and the folders inside them
+  /// An Arc / Zen space (or a browser window). Their folders become folders (`PageFolder`), and the folders inside them
   /// dividers there (one level of folders; deeper ones are named by their path below the folder).
   func makeWorkspace(_ source: ImportedSessionWorkspace) -> Workspace {
     let workspace = Workspace(title: source.title, icon: source.icon)
@@ -163,7 +226,7 @@ public struct BrowserImportApplier {
       tab.locked = tabSource.locked
       if tabSource.locked { tab.lockedURL = tabSource.url }
       workspace.addToTabs(tab)
-      let path = (tabSource.folderPath ?? "").split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+      let path = tabSource.folders
       guard let name = path.first, !tab.displayInSideView else { continue }
       let folder: PageFolder
       if let existing = folders[name] {

@@ -502,7 +502,7 @@ struct ExtensionsStoreGrid: View {
     }
 
     private func openDetail() {
-      system.context.createTab(url: URL(string: "https://chromewebstore.google.com/detail/\(entry.id)")!, options: TabOpenOptions())
+      system.context.openWebStorePage(entry.id)
     }
   }
 }

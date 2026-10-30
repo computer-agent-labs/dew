@@ -468,6 +468,8 @@ extension AppState: CommandContext {
                       icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role))
   }
 
+  func dismissToast(id: String) { toasts.dismiss(id: id) }
+
   func terminateApp() { NSApp.terminate(nil) }
 
   // MARK: Preferences

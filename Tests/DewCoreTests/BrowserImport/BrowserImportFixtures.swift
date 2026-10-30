@@ -125,6 +125,25 @@ struct BrowserImportFixtureHome {
       }
     }
 
+    // Passwords: two logins (one in the account store), a never-save entry, a duplicate, one with another key.
+    for (file, rows) in [("Login Data", [("https://accounts.example.com/login", "ana@example.com", "hunter2", 0, decryptor),
+                                         ("https://never.example.com/", "x", "y", 1, decryptor),
+                                         ("https://other.test/", "bob", "zzz", 0, wrongKey)]),
+                         ("Login Data For Account", [("https://github.com/session", "octocat", "s3cret", 0, decryptor),
+                                                     ("https://accounts.example.com/", "ana@example.com", "older", 0, decryptor)])] {
+      try database("\(profile)/\(file)") { db in
+        try db.execute(sql: """
+          CREATE TABLE logins (origin_url VARCHAR NOT NULL, action_url VARCHAR, username_element VARCHAR, username_value VARCHAR,
+            password_element VARCHAR, password_value BLOB, signon_realm VARCHAR NOT NULL, date_created INTEGER NOT NULL,
+            blacklisted_by_user INTEGER NOT NULL, scheme INTEGER NOT NULL);
+          """)
+        for row in rows {
+          try db.execute(sql: "INSERT INTO logins VALUES (?, '', '', ?, '', ?, ?, 0, ?, 0)",
+                         arguments: [row.0, row.1, row.4.encrypt(row.2, hostKey: "", hashPrefix: false), row.0, row.3])
+        }
+      }
+    }
+
     // Session
     try write(Self.snss([
       (0, le32(1) + le32(10)), (0, le32(1) + le32(11)), (0, le32(1) + le32(12)), (0, le32(1) + le32(13)),
@@ -167,7 +186,8 @@ struct BrowserImportFixtureHome {
   func makeArc() throws {
     try makeChrome(root: "Library/Application Support/Arc/User Data")
     let items: [Any] = [
-      "fav", ["id": "fav", "childrenIds": ["f1"], "data": ["itemContainer": ["containerType": ["topApps": [:] as [String: Any]]]]],
+      "fav", ["id": "fav", "childrenIds": ["f1", "f2"], "data": ["itemContainer": ["containerType": ["topApps": [:] as [String: Any]]]]],
+      "f2", ["id": "f2", "title": "Mail", "childrenIds": [] as [String], "data": ["tab": ["savedTitle": "Inbox (3)", "savedURL": "https://mail.example.com/"]]],
       "f1", ["id": "f1", "title": NSNull(), "childrenIds": [] as [String], "data": ["tab": ["savedTitle": "Calendar", "savedURL": "https://calendar.example.com/"]]],
       "pin", ["id": "pin", "childrenIds": ["folder"], "data": ["itemContainer": [:] as [String: Any]]],
       "folder", ["id": "folder", "title": "Projects", "childrenIds": ["p1", "sub"], "data": ["list": [:] as [String: Any]]],
@@ -180,10 +200,14 @@ struct BrowserImportFixtureHome {
       "s2", ["id": "s2", "childrenIds": [] as [String], "data": ["tab": ["savedTitle": "Right", "savedURL": "https://right.example.com/"]]],
       "easel", ["id": "easel", "title": "Board", "childrenIds": [] as [String], "data": ["easel": ["easelID": "E1", "savedURL": "https://arc.net/e/E1"]]],
       "other", ["id": "other", "childrenIds": [] as [String], "data": ["mystery": [:] as [String: Any]]],
+      "pin0", ["id": "pin0", "childrenIds": [] as [String], "data": ["itemContainer": [:] as [String: Any]]],
+      "unpin0", ["id": "unpin0", "childrenIds": [] as [String], "data": ["itemContainer": [:] as [String: Any]]],
     ]
     let spaces: [Any] = [
-      "space1", ["id": "space1", "title": "Work", "customInfo": ["iconType": ["emoji_v2": "💼"]], "profile": ["default": [:] as [String: Any]],
+      "space1", ["id": "space1", "title": "Work", "customInfo": ["iconType": ["emoji_v2": "💼", "emoji": 128188]], "profile": ["default": [:] as [String: Any]],
                  "containerIDs": ["pinned", "pin", "unpinned", "unpin"]],
+      "space0", ["id": "space0", "title": "Empty", "customInfo": ["iconType": ["emoji": 127968]], "profile": ["default": [:] as [String: Any]],
+                 "containerIDs": ["pinned", "pin0", "unpinned", "unpin0"]],
       "space2", ["id": "space2", "title": "Other profile", "profile": ["custom": ["_0": ["directoryBasename": "Profile 1"]]],
                  "containerIDs": ["pinned", "pin", "unpinned", "unpin"]],
     ]
@@ -191,6 +215,138 @@ struct BrowserImportFixtureHome {
       ["global": [:] as [String: Any]],
       ["items": items, "spaces": spaces, "topAppsContainerIDs": [["default": [:] as [String: Any]], "fav"]],
     ]]], to: "Library/Application Support/Arc/StorableSidebar.json")
+  }
+
+  // MARK: Chromium variants (Dia, Atlas)
+
+  /// Dia: `Default` ("Work") and Dia's sign-in profile `Profile 1` ("Embedded_SSO_Temp"), cookies at `Cookies`.
+  func makeDia() throws {
+    let root = "Library/Application Support/Dia/User Data"
+    try writeJSON(["profile": ["info_cache": ["Default": ["name": "Work"], "Profile 1": ["name": "Embedded_SSO_Temp"]], "last_used": "Default"]],
+                  to: "\(root)/Local State")
+    for profile in ["Default", "Profile 1"] {
+      try writeJSON(["profile": ["name": "x"]], to: "\(root)/\(profile)/Preferences")
+      try database("\(root)/\(profile)/History") { db in
+        try db.execute(sql: """
+          CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR);
+          CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER NOT NULL, visit_time INTEGER NOT NULL);
+          INSERT INTO urls VALUES (1, 'https://dia.example.com/', 'Dia');
+          """)
+        try db.execute(sql: "INSERT INTO visits VALUES (1, 1, ?)", arguments: [Self.chromeTime(Self.now.addingTimeInterval(-60))])
+      }
+    }
+  }
+
+  /// ChatGPT Atlas: an empty `Default` and the signed-in `user-…__…` profile, the last used one.
+  func makeAtlas() throws {
+    let root = "Library/Application Support/com.openai.atlas/browser-data/host"
+    let user = "user-abcDEF__e7565863-0833-4465-b0af-5890b2674b15"
+    try writeJSON(["profile": ["info_cache": ["Default": ["name": "Your ChatGPT Atlas"], user: ["name": "Person 1"], "login-staging": ["name": "Person 1"]],
+                               "last_used": user]], to: "\(root)/Local State")
+    try writeJSON(["profile": [:] as [String: Any]], to: "\(root)/Default/Preferences")
+    try database("\(root)/\(user)/History") { db in
+      try db.execute(sql: """
+        CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR);
+        CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER NOT NULL, visit_time INTEGER NOT NULL);
+        INSERT INTO urls VALUES (1, 'https://chatgpt.com/', 'ChatGPT'), (2, 'https://openai.com/', 'OpenAI');
+        """)
+      try db.execute(sql: "INSERT INTO visits VALUES (1, 1, ?), (2, 2, ?)",
+                     arguments: [Self.chromeTime(Self.now.addingTimeInterval(-60)), Self.chromeTime(Self.now.addingTimeInterval(-30))])
+    }
+  }
+
+  // MARK: Zen
+
+  /// A Zen profile: `zen-sessions.jsonlz4` with two spaces (an emoji and one of Zen's own icons), two essentials, pinned
+  /// tabs in a folder with a sub-folder, a split view, an empty tab and a glance.
+  func makeZen(sidebarFile: Bool = true) throws {
+    let root = "Library/Application Support/zen"
+    try write(Data("""
+      [Install1]
+      Default=Profiles/zz.Default (release)
+
+      [Profile0]
+      Name=Default (release)
+      IsRelative=1
+      Path=Profiles/zz.Default (release)
+      """.utf8), to: "\(root)/profiles.ini")
+    let profile = "\(root)/Profiles/zz.Default (release)"
+    try database("\(profile)/places.sqlite") { db in try db.execute(sql: "CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT)") }
+    func tab(_ id: String, _ url: String, _ title: String, space: String?, pinned: Bool = false, essential: Bool = false,
+             group: String? = nil, label: String? = nil, empty: Bool = false) -> [String: Any] {
+      var tab: [String: Any] = ["entries": [["url": url, "title": title]], "index": 1, "zenSyncId": id, "pinned": pinned || essential,
+                                "zenEssential": essential, "zenIsEmpty": empty]
+      if let space { tab["zenWorkspace"] = space }
+      if let group { tab["groupId"] = group }
+      if let label { tab["zenStaticLabel"] = label }
+      return tab
+    }
+    let sidebar: [String: Any] = [
+      "spaces": [
+        ["uuid": "{s2}", "name": "Personal", "icon": "chrome://browser/skin/zen-icons/selectable/heart.svg", "position": 2000],
+        ["uuid": "{s1}", "name": "Work", "icon": "💼", "position": 1000],
+      ],
+      "tabs": [
+        tab("e1", "https://mail.example.com/", "Inbox", space: nil, essential: true),
+        tab("e2", "https://calendar.example.com/", "Calendar", space: "{s1}", essential: true, label: "Cal"),
+        tab("p1", "https://docs.example.com/roadmap", "Roadmap - Docs", space: "{s1}", pinned: true, group: "f1", label: "Roadmap"),
+        tab("p2", "https://docs.example.com/old", "Old", space: "{s1}", pinned: true, group: "f2"),
+        tab("p3", "https://linear.example.com/", "Linear", space: "{s1}", pinned: true),
+        tab("u1", "https://left.example.com/", "Left", space: "{s1}", group: "split1"),
+        tab("u2", "https://right.example.com/", "Right", space: "{s1}", group: "split1"),
+        tab("u3", "about:newtab", "New Tab", space: "{s1}", empty: true),
+        tab("u4", "https://news.example.com/", "News", space: "{s2}"),
+        tab("p4", "https://bank.example.com/", "Bank", space: "{s2}", pinned: true),
+      ],
+      "folders": [
+        ["id": "f1", "name": "Projects", "pinned": true, "parentId": NSNull(), "splitViewGroup": false, "workspaceId": "{s1}"],
+        ["id": "f2", "name": "Archive", "pinned": true, "parentId": "f1", "splitViewGroup": false, "workspaceId": "{s1}"],
+      ],
+      "splitViewData": [["groupId": "split1", "gridType": "vsep", "tabs": ["u1", "u2"]]],
+      "groups": [["id": "split1", "name": "", "pinned": false]],
+    ]
+    let data = MozLz4.encode(try JSONSerialization.data(withJSONObject: sidebar))
+    if sidebarFile {
+      try write(data, to: "\(profile)/zen-sessions.jsonlz4")
+    } else {
+      // Older Zen: the same keys on the window of Firefox's session file.
+      var window = sidebar
+      window["selected"] = 1
+      try write(MozLz4.encode(try JSONSerialization.data(withJSONObject: ["windows": [window]])), to: "\(profile)/sessionstore-backups/recovery.jsonlz4")
+    }
+  }
+
+  // MARK: Orion
+
+  func makeOrion() throws {
+    let profile = "Library/Application Support/Orion/Defaults"
+    try database("\(profile)/history") { db in
+      try db.execute(sql: """
+        CREATE TABLE history_items (ID INTEGER PRIMARY KEY AUTOINCREMENT, URL TEXT, TITLE TEXT, HOST TEXT, LAST_VISIT_TIME TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          VISIT_COUNT INTEGER, TYPED_COUNT INTEGER);
+        CREATE TABLE visits (ID INTEGER PRIMARY KEY AUTOINCREMENT, HISTORY_ITEM_ID INTEGER, VISIT_TIME TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          REFERRING_VISIT_ID INTEGER, TRANSITION_TYPE TEXT);
+        INSERT INTO history_items (ID, URL, TITLE) VALUES (1, 'https://kagi.example.com/', 'Kagi'), (2, 'orion://settings', 'Settings');
+        INSERT INTO visits (HISTORY_ITEM_ID, VISIT_TIME) VALUES (1, '2026-05-27 10:00:00'), (1, '2026-05-27 11:30:00'), (2, '2026-05-27 12:00:00');
+        """)
+    }
+    let favourites: [String: Any] = [
+      "0": ["id": "0", "title": "", "type": "folder", "index": 0, "unmodifiable": "managed"],
+      "1": ["id": "1", "parentId": "0", "title": "Favorites", "type": "folder", "index": 0, "unmodifiable": "managed"],
+      "2": ["id": "2", "parentId": "0", "title": "Bookmarks", "type": "folder", "index": 1, "unmodifiable": "managed"],
+      "10": ["id": "10", "parentId": "1", "title": "Kagi", "type": "bookmark", "url": "https://kagi.example.com/", "index": 0],
+      "11": ["id": "11", "parentId": "2", "title": "Reading", "type": "folder", "index": 0],
+      "12": ["id": "12", "parentId": "11", "title": "Essay", "type": "bookmark", "url": "https://essay.example.com/", "index": 0],
+    ]
+    try write(PropertyListSerialization.data(fromPropertyList: favourites, format: .binary, options: 0), to: "\(profile)/favourites.plist")
+    let state: [[String: Any]] = [
+      ["windowName": "", "isPrivate": false, "tabStates": [
+        ["url": "https://kagi.example.com/", "title": "Kagi", "isPinned": true],
+        ["url": "https://news.example.com/", "title": "News", "isPinned": false],
+      ]],
+      ["windowName": "", "isPrivate": true, "tabStates": [["url": "https://secret.example.com/", "title": "Secret", "isPinned": false]]],
+    ]
+    try write(PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0), to: "\(profile)/browser_state.plist")
   }
 
   // MARK: Safari
@@ -358,7 +514,7 @@ struct BrowserImportFixtureHome {
 
 func le32(_ value: UInt32) -> [UInt8] { withUnsafeBytes(of: value.littleEndian, Array.init) }
 
-/// Counts Keychain requests (must stay 0 unless cookies are imported).
+/// Counts Keychain requests (must stay 0 unless cookies or passwords are imported, and 1 at most per read).
 final class CountingKeyProvider: SafeStorageKeyProvider, @unchecked Sendable {
   private let lock = NSLock()
   private var _count = 0
@@ -371,6 +527,13 @@ final class CountingKeyProvider: SafeStorageKeyProvider, @unchecked Sendable {
   }
 }
 
-struct DenyingKeyProvider: SafeStorageKeyProvider {
-  func safeStoragePassword(for browser: ImportBrowser) throws(BrowserImportError) -> String { throw .keychainDenied }
+/// Says no, and counts how often it was asked.
+final class DenyingKeyProvider: SafeStorageKeyProvider, @unchecked Sendable {
+  private let lock = NSLock()
+  private var _count = 0
+  var count: Int { lock.withLock { _count } }
+  func safeStoragePassword(for browser: ImportBrowser) throws(BrowserImportError) -> String {
+    lock.withLock { _count += 1 }
+    throw .keychainDenied
+  }
 }

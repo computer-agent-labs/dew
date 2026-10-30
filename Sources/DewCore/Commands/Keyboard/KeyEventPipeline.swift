@@ -109,6 +109,8 @@ public final class KeyEventPipeline {
 
     // 8. Esc.
     if event.keyCode == KeyCode.escape {
+      // A small panel over the modal / page (the import options) closes first, not what's under it.
+      if flags.isEmpty, env.escapeClosesTransientPanel?() == true { return consumed(event) }
       // Only from the window the modal shows in (the main window's Help stays when Esc is pressed in a mini-window).
       if let modal = env.modals.modal, !modal.isPopup, env.modals.showingInMiniWindowTabID == snapshot.miniWindowTabID {
         env.modals.clickOut(keyboardShortcut: true)
