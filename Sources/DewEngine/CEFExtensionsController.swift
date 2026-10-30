@@ -6,6 +6,7 @@ import DewCore
 final class CEFExtensionsController: ExtensionsController {
   private weak var engine: CEFBrowserEngine?
   private(set) var installed: [ExtensionInfo] = []
+  private(set) var isInstalledListCurrent = false
   var onChange: (@MainActor () -> Void)?
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
 
@@ -23,6 +24,7 @@ final class CEFExtensionsController: ExtensionsController {
   func coreDidChange() {
     guard let core = engine?.core else { return }
     installed = core.installedExtensions.map(Self.info)
+    isInstalledListCurrent = core.installedExtensionsListed
     onChange?()
     scheduleIsolatedSync()  // installs / uninstalls reach the isolated profiles even without a scope change
   }

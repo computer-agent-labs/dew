@@ -160,6 +160,8 @@ NS_SWIFT_UI_ACTOR
 
 // MARK: Extensions
 @property(nonatomic, readonly, copy) NSArray<DewExtensionInfo*>* installedExtensions;
+/// The last listing succeeded (`installedExtensions` is Chrome's list, not empty for want of one).
+@property(nonatomic, readonly) BOOL installedExtensionsListed;
 /// Starts the (lazy) extension management page and publishes the installed list (engineExtensionsDidChange).
 - (void)warmUpExtensions;
 - (void)refreshExtensionsWithCompletion:(void (^)(void))completion;

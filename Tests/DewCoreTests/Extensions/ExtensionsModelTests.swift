@@ -184,4 +184,33 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(decoded.defaultAdBlocker, "dew")
     XCTAssertEqual(ExtensionDefaults.normalizedPasswordManager("bitwarden"), "nngceckbapebfimnlniiiahkandclblb")
   }
+
+  /// Owner: pins were gone after every restart. The model starts at launch before the engine has listed Chrome's
+  /// extensions (an empty list) and pruned every pin and scope against it.
+  func testPinsSurviveARelaunchBeforeTheEngineListsExtensions() {
+    let persistence = InMemoryExtensionSettingsPersistence()
+    let first = ExtensionsModel(controller: controller, persistence: persistence)
+    first.setPinned(onePassword, in: work, pinned: true)
+    first.move(grammar, to: .workspace(work), from: work)
+    first.setPinned(grammar, in: work, pinned: true)
+
+    let installed = controller.installed
+    controller.installed = []
+    controller.isInstalledListCurrent = false
+    let relaunched = ExtensionsModel(controller: controller, persistence: persistence)
+    XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "not listed yet: nothing pruned")
+    XCTAssertTrue(relaunched.isPinned(grammar, in: work))
+
+    controller.installed = installed
+    controller.isInstalledListCurrent = true
+    relaunched.reloadInstalled()
+    XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "listed: pins kept")
+    XCTAssertEqual(relaunched.scope(of: grammar, in: work), .workspace(work))
+    XCTAssertTrue(relaunched.isPinned(grammar, in: work))
+
+    controller.installed = installed.filter { $0.id != grammar }
+    relaunched.reloadInstalled()
+    XCTAssertFalse(relaunched.settings.workspacePinnedIDs.values.contains { $0.contains(grammar) }, "uninstalled: leaves the lists")
+    XCTAssertTrue(relaunched.isPinned(onePassword, in: work))
+  }
 }

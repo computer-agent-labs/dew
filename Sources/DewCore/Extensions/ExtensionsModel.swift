@@ -87,7 +87,13 @@ public final class ExtensionsModel {
         settings.globalActiveIDs.append(info.id)
       }
     }
-    // Uninstalled extensions leave every list.
+    // Uninstalled extensions leave every list, judged on Chrome's list only: before the engine's first listing (the
+    // model starts at launch with an empty list) and after a failed one, every pin and scope was dropped and saved,
+    // so restarts lost them.
+    guard controller.isInstalledListCurrent else {
+      if changed { save() }
+      return
+    }
     let ids = Set(installed.map(\.id))
     let before = settings
     settings.globalActiveIDs.removeAll { !ids.contains($0) }

@@ -555,6 +555,9 @@ public enum ExtensionPopupPresentation: Sendable {
 @MainActor public protocol ExtensionsController: AnyObject {
   /// Installed extensions for the shared profile.
   var installed: [ExtensionInfo] { get }
+  /// Whether `installed` is Chrome's list: false until the first listing after launch, and after a failed one (then
+  /// `installed` is empty, not "nothing installed").
+  var isInstalledListCurrent: Bool { get }
   /// Called on main after `installed` changes (install, uninstall, enable, update).
   var onChange: (@MainActor () -> Void)? { get set }
   func refresh() async

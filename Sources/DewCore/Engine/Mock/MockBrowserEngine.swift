@@ -796,6 +796,7 @@ public final class MockDownloadItem: DownloadItem {
 @MainActor
 public final class MockExtensionsController: ExtensionsController {
   public var installed: [ExtensionInfo]
+  public var isInstalledListCurrent = true
   public var onChange: (@MainActor () -> Void)?
   public var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
   public private(set) var openedActions: [String] = []

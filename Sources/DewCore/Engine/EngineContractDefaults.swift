@@ -55,6 +55,7 @@ public extension BrowserEngine {
 }
 
 public extension ExtensionsController {
+  var isInstalledListCurrent: Bool { true }
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
     get { nil }
     set {}
