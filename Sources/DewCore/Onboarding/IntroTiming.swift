@@ -96,7 +96,8 @@ public struct IntroTiming: Sendable, Equatable {
   public var sparkBack = 2.6
   public var sparkOpacityDur = 0.0
   /// The name and the line on the ripple's glass: their size (1 = their place on the card) and centres (card points; the
-  /// line's x is the card's middle, the name's a little left of it, so the mark and "welcome" share a left edge).
+  /// line's x is the card's middle; the name's is worked out from the line's width so the mark and "welcome" share a
+  /// left edge, `nameX` only until the line is laid out).
   public var nameScale = 1.7
   public var titleScale = 1.12
   public var nameX = 470.0

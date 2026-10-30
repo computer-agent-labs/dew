@@ -24,6 +24,17 @@ struct SignInCardReveal: Equatable {
 
 extension EnvironmentValues {
   @Entry var signInReveal = SignInCardReveal.shown
+  /// The line's place in the card ("welcome home", unmoved): the name lines up with it on the ripple's glass.
+  @Entry var signInIntroTitleFrame = CGRect.zero
+}
+
+/// The line's place in the card, up to the card for the name (`signInIntroTitleFrame`).
+struct SignInIntroTitleFrameKey: PreferenceKey {
+  static let defaultValue = CGRect.zero
+  static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+    let next = nextValue()
+    if next != .zero { value = next }
+  }
 }
 
 extension View {
@@ -72,18 +83,25 @@ enum SignInIntroWord { case name, title }
 private struct SignInIntroGlide: ViewModifier {
   let word: SignInIntroWord
   @Environment(\.signInReveal) private var reveal
+  @Environment(\.signInIntroTitleFrame) private var titleFrame
   /// Its place in the card, unmoved (read outside the move).
   @State private var frame = CGRect.zero
 
   func body(content: Content) -> some View {
     let timing = IntroTiming.current
     let m = reveal.isComplete ? 1 : timing.glide(at: reveal.frame.signTime)
-    let to = word == .name ? CGPoint(x: timing.nameX, y: timing.nameY) : CGPoint(x: Metrics.signInWindowSize.width / 2, y: timing.titleY)
+    let middle = Metrics.signInWindowSize.width / 2
+    // The name's left edge on the line's (the mark over "welcome"), whatever the wordmark's length; `nameX` until the line
+    // has a place.
+    let nameX = titleFrame == .zero ? timing.nameX
+      : middle - titleFrame.width * timing.titleScale / 2 + frame.width * timing.nameScale / 2
+    let to = word == .name ? CGPoint(x: nameX, y: timing.nameY) : CGPoint(x: middle, y: timing.titleY)
     let scale = word == .name ? timing.nameScale : timing.titleScale
     content
       .scaleEffect(scale + (1 - scale) * m)
       .offset(x: (to.x - frame.midX) * (1 - m), y: (to.y - frame.midY) * (1 - m))
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SignInCardMetrics.space)) } action: { frame = $0 }
+      .preference(key: SignInIntroTitleFrameKey.self, value: word == .title ? frame : .zero)
   }
 }
 
@@ -109,6 +127,7 @@ struct SignInCard<Middle: View, Slot: View>: View {
   let cornerRadius: CGFloat
   @ViewBuilder let middle: Middle
   @ViewBuilder let slot: Slot
+  @State private var titleFrame = CGRect.zero
 
   var body: some View {
     HStack(spacing: 0) {
@@ -122,6 +141,8 @@ struct SignInCard<Middle: View, Slot: View>: View {
       .frame(width: SignInCardMetrics.columnWidth)
       .padding(.horizontal, 34)
       .padding(.vertical, 30)
+      .onPreferenceChange(SignInIntroTitleFrameKey.self) { titleFrame = $0 }
+      .environment(\.signInIntroTitleFrame, titleFrame)
       slot
         .padding(20)
     }
@@ -248,7 +269,7 @@ struct SignInLogo: View {
     .accessibilityElement(children: .combine)
   }
 
-  /// "Dew", each letter in its own ink (glyphs 1–7 of the wipe; the mark is 0).
+  /// The wordmark, each letter in its own ink (glyphs 1–7 of the wipe at most; the mark is 0).
   private var inked: AttributedString {
     var text = AttributedString()
     for (i, letter) in "Dew".enumerated() {
