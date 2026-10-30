@@ -26,8 +26,9 @@ public enum FirstLaunchIntro {
     return reduceMotion || !canDrawRipple ? .fade : .ripple
   }
 
-  /// What skips it while it plays: a click (any button) or a key. Moving the pointer, scrolling or a modifier alone don't.
-  public static func skips(_ event: NSEvent.EventType) -> Bool {
+  /// A press, which goes nowhere while it plays (it can't be skipped, as the glass intro can't): a click (any button) or a
+  /// key. Moving the pointer, scrolling or a modifier alone pass.
+  public static func isPress(_ event: NSEvent.EventType) -> Bool {
     switch event {
     case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown: return true
     default: return false

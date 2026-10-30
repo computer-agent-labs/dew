@@ -121,20 +121,7 @@ final class SignInIntro: NSObject {
         fadeIn(window)
         return nil
       }
-      intro.skipAfter(arguments: arguments)
       return intro
-    }
-  }
-
-  /// A developer switch for checking the skip on a real launch (`--intro-skip-after=<seconds>`): a space key-down posted
-  /// into the app's event queue then, as a key press would come.
-  private func skipAfter(arguments: [String]) {
-    guard let seconds = arguments.first(where: { $0.hasPrefix("--intro-skip-after=") }).flatMap({ Double($0.dropFirst(19)) }) else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak window] in
-      guard let window, let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                   windowNumber: window.windowNumber, context: nil, characters: " ",
-                                                   charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49) else { return }
-      NSApp.postEvent(key, atStart: false)
     }
   }
 
@@ -241,11 +228,11 @@ final class SignInIntro: NSObject {
   fileprivate var cardWindow: NSWindow { window }
   fileprivate var glassForCapture: GlassIntro? { glass }
 
-  /// A click or a key, while it plays: straight to the end, and it goes no further.
+  /// A click or a key while it plays goes nowhere: it can't be skipped, as the glass intro can't. ⌘ shortcuts
+  /// still work (⌘Q quits).
   private func intercept(_ event: NSEvent) -> Bool {
-    guard !isFinished, capture == nil, FirstLaunchIntro.skips(event.type) else { return false }
-    skip()
-    return true
+    guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
+    return !(event.type == .keyDown && event.modifierFlags.contains(.command))
   }
 
   func skip() {

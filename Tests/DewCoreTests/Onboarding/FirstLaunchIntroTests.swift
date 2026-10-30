@@ -255,12 +255,12 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(IntroFrame.settled.glass, 1)
   }
 
-  func testAClickOrAKeySkips() {
+  func testAClickOrAKeyIsAPress() {
     for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown] {
-      XCTAssertTrue(FirstLaunchIntro.skips(type), "\(type)")
+      XCTAssertTrue(FirstLaunchIntro.isPress(type), "\(type)")
     }
     for type in [NSEvent.EventType.mouseMoved, .scrollWheel, .flagsChanged, .keyUp, .leftMouseUp, .leftMouseDragged] {
-      XCTAssertFalse(FirstLaunchIntro.skips(type), "\(type)")
+      XCTAssertFalse(FirstLaunchIntro.isPress(type), "\(type)")
     }
   }
 
