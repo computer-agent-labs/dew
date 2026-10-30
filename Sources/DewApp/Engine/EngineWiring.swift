@@ -41,6 +41,9 @@ enum EngineWiring {
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["disable-features"] = .some((passed + ["AsyncDns"]).joined(separator: ","))
     }
+    // Background E2E runs while someone uses the Mac: pages' sound stays off their speakers. The pages still play and
+    // `isAudible` still follows them (`engine/media: audible state + mute` passes muted).
+    if E2EBackground.enabled { switches["mute-audio"] = .some(nil) }
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
     let defaults = AppDelegate.profileDefaults(options)
     let features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))

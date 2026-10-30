@@ -410,7 +410,7 @@ final class DragController {
   private(set) var hapticCount = 0
   private func performHaptic() {
     hapticCount += 1
-    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    E2EBackground.performHaptic(.alignment)
   }
 
   /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).

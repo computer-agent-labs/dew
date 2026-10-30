@@ -135,7 +135,7 @@ struct EmptyTabsDropAreaView: View {
     .background(PageDropOutline(color: color, isLit: isTargeted))
     .padding(.vertical, Self.verticalInset)
     .onChange(of: isTargeted) { _, targeted in
-      if targeted { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+      if targeted { E2EBackground.performHaptic(.alignment) }
     }
   }
 }

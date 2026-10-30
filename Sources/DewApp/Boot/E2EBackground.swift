@@ -9,8 +9,18 @@ import QuartzCore
 ///   user's desktop. Uses SkyLight's SLSMoveWindowsToManagedSpace on the process's own windows (dev/test only).
 /// - Tests that would switch Spaces (HTML fullscreen) or show a window on every desktop (video PiP) are reported ENV.
 /// Posted input stays app-local (`NSApp.postEvent`), so it never reaches other apps.
+/// - Trackpad haptics are skipped (`performHaptic`): they reach the trackpad from any desktop (during a background
+///   sweep's drag tests).
+/// - A key nothing takes doesn't beep (`NSResponder.noResponder(for:)`). A posted key often has no field to go to in an
+///   inactive app. Text views calling `NSBeep()` themselves (⌫ in an empty field) still beep.
 enum E2EBackground {
   static let enabled = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+
+  /// A trackpad haptic, except in background mode (it would buzz the user's trackpad while they use the Mac).
+  static func performHaptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
+    guard !enabled else { return }
+    NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+  }
 
   /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`.
   static let spaceID: UInt64? = ProcessInfo.processInfo.arguments
@@ -58,9 +68,18 @@ enum E2EBackground {
   nonisolated(unsafe) private static var moved = Set<Int>()
 
   /// Call first thing in main (before any window exists, and before the engine hooks NSWindow subclasses).
+  /// Beeps for keys nothing took that background mode kept quiet (E2E: the beep can't be heard from inside).
+  @MainActor private(set) static var silencedBeeps = 0
+  @MainActor fileprivate static func silenceBeep() { silencedBeeps += 1 }
+
   @MainActor static func install() {
     log("install enabled=\(enabled) spaceID=\(spaceID.map(String.init) ?? "nil") args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
-    guard enabled, let space = spaceID else { return }
+    guard enabled else { return }
+    if let a = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.noResponder(for:))),
+       let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
+      method_exchangeImplementations(a, b)
+    }
+    guard let space = spaceID else { return }
     guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
           let connSym = dlsym(sky, "SLSMainConnectionID"), let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {
       // No way to keep windows off the user's desktop: refuse to show any (the run reports it).
@@ -196,6 +215,17 @@ enum E2EBackground {
   private static func swizzle(_ original: Selector, with replacement: Selector) {
     guard let a = class_getInstanceMethod(NSWindow.self, original), let b = class_getInstanceMethod(NSWindow.self, replacement) else { return }
     method_exchangeImplementations(a, b)
+  }
+}
+
+extension NSResponder {
+  /// The end of the responder chain: AppKit beeps for a key nothing took. In background mode it doesn't.
+  @objc fileprivate func e2eBackground_noResponder(for eventSelector: Selector) {
+    if eventSelector == #selector(NSResponder.keyDown(with:)) {
+      MainActor.assumeIsolated { E2EBackground.silenceBeep() }
+      return
+    }
+    e2eBackground_noResponder(for: eventSelector)
   }
 }
 
