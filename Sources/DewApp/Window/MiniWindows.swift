@@ -96,8 +96,8 @@ final class MiniWindowRegistry {
     guard let window = window(for: tabID) else { return }
     endBringForward()
     window.makeKeyAndOrderFront(nil)
-    // Background test runs keep the test app on its own desktop, behind the user's.
-    guard !E2EBackground.enabled, !Self.inFront else { return }
+    // Background test runs and dev instances keep the app behind the user's.
+    guard !AppActivation.suppressed, !Self.inFront else { return }
     frontRequest += 1
     let request = frontRequest
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -152,8 +152,8 @@ final class MiniWindowRegistry {
   /// this was granted every time. Should a later macOS refuse it too, `bringForward` still shows the
   /// mini-window over the app in front.
   static func requestActivation() {
-    // Background test runs keep the test app behind the user's.
-    guard !E2EBackground.enabled, !inFront else { return }
+    // Background test runs and dev instances keep the app behind the user's.
+    guard !AppActivation.suppressed, !inFront else { return }
     NSApp.activate(ignoringOtherApps: true)
   }
 

@@ -36,6 +36,8 @@ Without the patch, a second tab that Chrome itself creates while an earlier one 
 in `/tmp/dew-dev/<checkout>` and its own mock Dew backend on a free port, signed in to a demo account
 (`demo@example.com`, Pro). Each checkout gets its own instance, so they never share data, sessions or
 ports, and nothing reaches the production backend:
+- it opens behind the app in front and never activates itself (`--no-activate`), so a scripted run doesn't take your
+  focus; `--foreground` opens it in front, as when you open the app yourself;
 - `--name N` starts another instance of the same checkout, with its own profile and mock;
 - `--signed-out` starts without a session; `--reset` starts from an empty profile;
 - `scripts/dev-app.sh stop [--all] [--purge]`, `status` and `list` manage them.

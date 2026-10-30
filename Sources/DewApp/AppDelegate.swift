@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showAndRestoreFullScreen()
       }
       startUpdates(app: app)
-      if !E2EBackground.enabled { NSApp.activate() }
+      AppActivation.activate()
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))

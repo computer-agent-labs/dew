@@ -394,7 +394,7 @@ final class ImportSystem {
           flow.access = .ready
           flow.mayNeedRelaunch = false
           flow.accessWaiter = nil
-          NSApp.activate()
+          AppActivation.activate()
           self.scan(flow)
           then?()
           return

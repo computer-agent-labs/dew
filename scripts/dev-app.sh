@@ -3,8 +3,10 @@
 # backend on a free port (scripts/mock-dew), signed in to a demo account. Every checkout, and every --name within
 # one, is a separate instance, so checkouts never share data, sessions or ports, and nothing reaches
 # the real backend. The mock keeps its data in memory: each start is a fresh demo account with an empty sync.
+# The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
+# `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
-# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--release] [-- app args...]
+# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
@@ -12,6 +14,7 @@
 #   --name N       a second (third, …) instance of the same checkout
 #   --signed-out   start signed out (the mock still runs, so signing in by email works against it)
 #   --reset        start from an empty profile
+#   --foreground   open in front and let the app activate itself, as when the user opens it
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 # Env: DEW_DEV_HOME (default /tmp/dew-dev) holds one folder per instance.
 setopt no_unset pipe_fail
@@ -22,7 +25,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 config=Debug
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -30,6 +33,7 @@ while (( $# )); do
     --name=*) name="${1#*=}" ;;
     --signed-out) signed_out=1 ;;
     --reset) reset=1 ;;
+    --foreground) foreground=1 ;;
     --purge) purge=1 ;;
     --all) all=1 ;;
     --release) config=Release ;;
@@ -144,7 +148,9 @@ fi
 # by a build with the production bundle id: Chromium's mock keychain and the in-memory password store. Saved window
 # state is per bundle id, shared by every instance, so it is ignored; component downloads stay in the foreground
 # because the background downloader shares one session per bundle id and stalls while another instance runs.
-open -n "$APP" --args -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store "--user-data-dir=$PROFILE" \
+typeset -a open_flags=(-n -g) behind=(--no-activate)
+(( foreground )) && { open_flags=(-n); behind=() }
+open $open_flags "$APP" --args $behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store "--user-data-dir=$PROFILE" \
   "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads \
   "${app_args[@]}"
 pid=""

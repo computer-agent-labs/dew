@@ -75,7 +75,7 @@ enum EngineWiring {
     let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
     if !automated {
       NSApp.setActivationPolicy(.regular)
-      NSApp.activate(ignoringOtherApps: true)
+      AppActivation.activate(ignoringOtherApps: true)
       let alert = NSAlert()
       alert.alertStyle = .critical
       alert.messageText = "Dew couldn't start its web engine"

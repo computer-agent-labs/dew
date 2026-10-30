@@ -336,7 +336,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         app.services.windows?.showActiveWindow()
       }
       presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
-      if !E2EBackground.enabled { NSApp.activate() }
+      AppActivation.activate()
     } else {
       openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil)
       miniWindows.bringForward(tabID: tab.id)
@@ -560,7 +560,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// The "Choose download folder" panel, shown without blocking (a modal panel would stall Chromium's message pump).
   func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) {
     let panel = DownloadFolderPanel.make(message: "Choose download folder", directory: nil)
-    NSApp.activate()
+    AppActivation.activate()
     panel.begin { response in
       MainActor.assumeIsolated { completion(response == .OK ? panel.url : nil) }
     }
