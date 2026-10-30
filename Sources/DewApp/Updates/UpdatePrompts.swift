@@ -26,7 +26,7 @@ enum UpdatePrompt {
   /// Check for updates while the update waits for the restart. The Update ready card stays under the pages.
   static func readyToast(version: String, restart: @escaping Action) -> Toast {
     Toast(id: readyToastID, title: "Update ready", text: "Restart to get version \(version).", icon: "sparkles",
-          showsDismissButton: true, action: Toast.Action(title: "Restart", perform: restart))
+          showsDismissButton: true, action: Toast.Action(title: "Update now", perform: restart))
   }
 
   static func failed(tryAgain: @escaping Action, cancel: @escaping Action) -> ConfirmationRequest {

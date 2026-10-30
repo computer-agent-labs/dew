@@ -1,8 +1,9 @@
 import DewCore
 import SwiftUI
 
-/// "✨ Update ready  [Restart to update]" under the pages (`TabColumnView`, the design, 2026-10-14) while a
-/// downloaded update waits for a restart. It stays until the restart instead of popping up; the button installs the
+/// "Update ready  [Update now]" under the pages (`TabColumnView`, the design, 2026-10-14; icon and button text
+/// 2026-10-30) while a downloaded update waits for a restart. The icon plays when the card appears and when the pointer
+/// enters it (`UpdateReadyIcon`). It stays until the restart instead of popping up; the button installs the
 /// update and relaunches (`AppUpdater.restartToUpdate`). Quitting installs it too. Glass like the frame it sits on; the
 /// button in the browser's main-action colours (the theme's accent, the frame colour on it), like the modals' "Got it!".
 struct UpdateReadyCard: View {
@@ -10,30 +11,41 @@ struct UpdateReadyCard: View {
   let restart: () -> Void
   @Environment(Palette.self) private var palette
   @State private var hovering = false
+  @State private var iconPlays = 0
+  @State private var iconLead = 0.0
 
   var body: some View {
     // the design is 13 pt at 272 pt wide. The sidebar can be 210 to 350 pt wide (pages 142 to 282 pt), so narrower
-    // ones get 12 pt, then "Restart", then the button under the text.
+    // ones get 12 pt, then the button under the text. The button always says "Update now" (2026-10-30).
     ViewThatFits(in: .horizontal) {
-      row(size: 13, button: "Restart to update", inset: 12, buttonPadding: 9)
-      row(size: 12, button: "Restart to update", inset: 9, buttonPadding: 8)
-      row(size: 12, button: "Restart", inset: 10, buttonPadding: 9)
+      row(size: 13, inset: 12, buttonPadding: 9)
+      row(size: 12, inset: 9, buttonPadding: 8)
       VStack(alignment: .leading, spacing: 8) {
         label(size: 12)
-        restartButton("Restart to update", size: 12, padding: 8, fullWidth: true)
+        restartButton(size: 12, padding: 8, fullWidth: true)
       }
       .padding(10)
     }
     .background { EmbossedCardBackground() }
+    .onAppear {
+      // After the card's own entrance (about 0.3 s).
+      iconLead = 0.45
+      iconPlays += 1
+    }
+    .onHover { entered in
+      guard entered else { return }
+      iconLead = 0
+      iconPlays += 1
+    }
     .transition(.move(edge: .bottom).combined(with: .opacity))
     .accessibilityIdentifier("sidebar.updateReady")
   }
 
-  private func row(size: CGFloat, button: String, inset: CGFloat, buttonPadding: CGFloat) -> some View {
+  private func row(size: CGFloat, inset: CGFloat, buttonPadding: CGFloat) -> some View {
     HStack(spacing: 0) {
       label(size: size)
       Spacer(minLength: 6)
-      restartButton(button, size: size, padding: buttonPadding, fullWidth: false)
+      restartButton(size: size, padding: buttonPadding, fullWidth: false)
     }
     .padding(.horizontal, inset)
     .frame(height: 41)
@@ -41,7 +53,7 @@ struct UpdateReadyCard: View {
 
   private func label(size: CGFloat) -> some View {
     HStack(spacing: 6) {
-      Text("✨")
+      UpdateReadyIcon(play: iconPlays, lead: iconLead)
       Text("Update ready").foregroundStyle(Color.primary.opacity(0.8))
     }
     .font(.system(size: size))
@@ -49,10 +61,10 @@ struct UpdateReadyCard: View {
     .fixedSize()
   }
 
-  private func restartButton(_ title: String, size: CGFloat, padding: CGFloat, fullWidth: Bool) -> some View {
+  private func restartButton(size: CGFloat, padding: CGFloat, fullWidth: Bool) -> some View {
     let colors = ActionButtonStyle.colors(for: .mainAction, background: palette.background, accent: palette.accent)
     return Button(action: restart) {
-      Text(title)
+      Text("Update now")
         .font(.system(size: size, weight: .bold))
         .foregroundStyle(hovering ? colors.hoveredForeground : colors.foreground)
         .lineLimit(1)

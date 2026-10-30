@@ -159,7 +159,7 @@ enum UIScenarios {
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
-      wsextensions, whatsnew, updateready, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
@@ -232,26 +232,36 @@ enum UIScenarios {
           .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
         ]))
       case .updateready:
-        // On a Mac set to light, whatever this one is set to (the mockup is light).
+        // On a Mac set to light, whatever this one is set to (the mockup is light). The card's icon animation
+        // (about 2 s, `UpdateReadyIcon`) ends before the capture.
         NSApp.appearance = NSAppearance(named: .aqua)
         app.readyUpdateVersion = "0.0.4"
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(for: .milliseconds(2300))
+      case .updatereadyanim:
+        // The card's icon animation: the main window every ~80 ms after the card appears (`updatereadyanim-f<NN>.png`).
+        NSApp.appearance = NSAppearance(named: .aqua)
+        app.readyUpdateVersion = "0.0.4"
+        for i in 0..<30 {
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "updatereadyanim-f%02d.png", i)))
+          try? await Task.sleep(for: .milliseconds(80))
+        }
       case .updatereadydark, .updatereadylight:
         // The card in the Dark and Light themes (Magic: `updateready`, `updatereadymagicdark`).
         app.preferences.colorScheme = self == .updatereadydark ? .dark : .light
         app.updatePalette()
         app.readyUpdateVersion = "0.0.4"
+        try? await Task.sleep(for: .milliseconds(2300))
       case .updatereadymagicdark:
         NSApp.appearance = NSAppearance(named: .darkAqua)
         app.readyUpdateVersion = "0.0.4"
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(for: .milliseconds(2300))
       case .updatereadywide, .updatereadynarrow:
-        // The update card at the widest and narrowest sidebar (it shortens its text to fit).
+        // The update card at the widest and narrowest sidebar (it shrinks its text, then puts the button under it).
         UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
         app.layout.leftPanelWidth = self == .updatereadywide ? LayoutState.maxLeftPanelWidth : LayoutState.minLeftPanelWidth
         NSApp.appearance = NSAppearance(named: .aqua)
         app.readyUpdateVersion = "0.0.4"
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(for: .milliseconds(2300))
       case .commandbar:
         // Same path as the top bar's Lazy Search button.
         app.openCommandBar?(CommandBarRequest(mode: .search))
@@ -685,7 +695,7 @@ enum UIScenarios {
         NSApp.appearance = nil
       case .whatsnew:
         app.modals.remove(id: "whatsNew")
-      case .updateready:
+      case .updateready, .updatereadyanim:
         app.readyUpdateVersion = nil
         NSApp.appearance = nil
       case .updatereadydark, .updatereadylight:
