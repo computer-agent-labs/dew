@@ -24,6 +24,20 @@ extension UISuites {
         guard case .solid(let c)? = tab.liveState.toolbarAppearance else { return false }
         return c.r > 0.9 && c.g < 0.1 && c.b < 0.1
       }
+      // The band's red comes from the page's declared theme-color and can come before the page shows in the window. In
+      // background mode, after other tests in the launch, the document stays hidden until about 1.1 s after it starts
+      // and until then the window shows the card's empty background under the red band.
+      @MainActor func pageTop() -> E2ECapture.Pixel? {
+        guard let image = E2ECapture.windowImage(w) else { return nil }
+        let page = browser.view.convert(browser.view.bounds, to: nil)
+        return E2ERegion(image, NSRect(x: page.minX + 24, y: page.maxY - 12, width: page.width - 48, height: 8),
+                         windowHeight: w.frame.height, scale: CGFloat(image.width) / w.frame.width)?.dominant
+      }
+      let bandRed = e2eNowNs()
+      try await ctx.waitUntil("the page shows in the window (its top is red)", timeout: 8, poll: 0.1) {
+        pageTop()?.close(to: E2ECapture.Pixel(hex: "#ff0000"), tolerance: 24) ?? false
+      }
+      ctx.metric("topbar.page_shown_after_band", Double(e2eNowNs() - bandRed) / 1e6)
 
       for scheme in [ColorSchemeSetting.magic, .light] {
         app.preferences.colorScheme = scheme
