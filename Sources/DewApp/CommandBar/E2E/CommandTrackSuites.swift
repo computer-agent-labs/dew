@@ -377,6 +377,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try? FileManager.default.removeItem(at: home)
         }
         let historyBefore = system.env.context.historyEntries().count
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let emptyHome = ctx.givingBackEmptyHome(app: app)
+        // On its own, the test starts with nothing but that Home: it must give way, to a workspace the import brought.
+        let onlyHome = emptyHome.map { app.library.regularVisibleWorkspaces == [$0] } ?? false
+        let startedOnHome = emptyHome != nil && app.library.currentWorkspace === emptyHome
 
         try await ctx.step("Import from Chrome") {
           importer.presentImport(browser: .chrome)
@@ -410,9 +415,48 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let favorites = try ctx.unwrap(d.e2eWorkspaces().first { $0.title == "Favorites" }, "Favorites workspace")
           ctx.expectEqual(favorites.tabs.compactMap { $0.url?.host }, ["mail.example.com", "tracker.example.com"], "bookmarks bar pages")
           try await ctx.waitUntil("history index reloaded", timeout: 5) { system.env.context.historyEntries().count >= historyBefore + 2 }
+          let homeGone = emptyHome.map { !app.library.workspaces.contains($0) } ?? false
+          if onlyHome { ctx.expect(homeGone, "the empty Home gave way to the imported workspaces") }
+          if startedOnHome, homeGone {
+            let current = d.e2eWorkspaces().first { $0.id == d.e2eCurrentWorkspaceID() }?.title
+            ctx.expect(current == "Favorites" || current == "Chrome window 1", "on a workspace the import brought", current ?? "none")
+          }
           await d.e2eSelectWorkspace(id: favorites.id)
           await ctx.sleep(0.6)
           ctx.capture(w, "import-favorites-workspace")
+        }
+      }
+
+      // Only an empty Home gives way: one with pages stays, even when every other workspace has pages too.
+      s.test("import: a Home with pages stays", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (d, _, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let library = app.library
+        let homeWorkspace = try ctx.unwrap(library.regularVisibleWorkspaces.first { $0.title == "Home" && $0.icon == "🏠" }, "the Home workspace")
+        let home = try FixtureChromeHome.make()
+        let originalLocator = importer.locator
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        ctx.onCleanup {
+          importer.locator = originalLocator
+          try? FileManager.default.removeItem(at: home)
+        }
+        _ = await d.e2eCreateTab(url: try ctx.unwrap(URL(string: "about:blank"), "page"), workspaceID: homeWorkspace.id.uuidString, parentID: nil, select: false)
+        ctx.expect(!homeWorkspace.tabs.isEmpty, "Home has a page")
+
+        try await ctx.step("import workspaces, all of them with pages") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          try await ctx.waitUntil("profile counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+          flow.selectedTypes = [.bookmarks, .session]
+          importer.startImport(flow)
+          try await ctx.waitUntil("imported", timeout: 20) { system.env.modals.modal == nil && flow.stage != .importing }
+          let imported = library.regularVisibleWorkspaces.filter { $0 !== homeWorkspace }
+          ctx.expect(!imported.isEmpty && imported.allSatisfy { !$0.tabs.isEmpty }, "every other workspace has pages",
+                     imported.map { "\($0.title): \($0.tabs.count)" }.joined(separator: ", "))
+          ctx.expect(library.workspaces.contains(homeWorkspace), "Home is still there")
         }
       }
 
@@ -522,6 +566,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+        ctx.givingBackEmptyHome(app: try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state"))
         let home = try FixtureChromeHome.make()
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
         let originalLocator = importer.locator
@@ -622,6 +667,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        ctx.givingBackEmptyHome(app: try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state"))
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-safari-\(UUID().uuidString)")
         let safari = home.appendingPathComponent("Library/Safari")
@@ -735,6 +781,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let home = try FixtureSidebarHomes.make()
         let originalLocator = importer.locator
         let appletsBefore = app.library.applets(in: .shared)
+        ctx.givingBackEmptyHome(app: app)
         importer.locator = BrowserImportLocator(homeDirectory: home)
         ctx.onCleanup {
           for applet in app.library.applets(in: .shared) where !appletsBefore.contains(where: { $0 === applet }) { app.library.removeApplet(applet) }
@@ -901,6 +948,26 @@ extension E2EContext {
     let foreground = (try? await env.ensureForeground(w)) != nil
     if !foreground { log("app not frontmost (\(env.frontmostAppDescription)): programmatic fallbacks for clicks / keys") }
     return (d, w, foreground)
+  }
+
+  /// An import that brings workspaces deletes an empty "Home" (`ImportSystem.replaceEmptyStarterWorkspace`). A test calls
+  /// this before such an import to declare that one deletion: it puts that Home back before `CommandTrackState`'s restore
+  /// (cleanups run last registered first). Any other workspace a test deletes, a Home with pages included, still fails
+  /// the restore's "no workspace left behind". The deletion also drops link rules and "open in" preferences pointing at
+  /// that Home, which aren't put back, so the test fails if there are any.
+  @discardableResult
+  func givingBackEmptyHome(app: AppState) -> Workspace? {
+    let library = app.library
+    guard let home = library.regularVisibleWorkspaces.first(where: { $0.title == "Home" && $0.icon == "🏠" && $0.tabs.isEmpty && $0.folders.isEmpty }),
+          let index = library.workspaces.firstIndex(of: home) else { return nil }
+    let openIn = PagePreference.OpenInWorkspace.workspace(workspaceId: home.id.uuidString)
+    expect(!library.linkRules.contains { $0.workspaceID == home.id }, "no link rule points at the empty Home")
+    expect(!(library.pagePreferencesArray + [library.defaultPagePreference]).contains { $0.openInWorkspace == openIn },
+           "no \"open in\" preference points at the empty Home")
+    onCleanup {
+      if !library.workspaces.contains(home) { library.insertIntoWorkspaces(home, at: index) }
+    }
+    return home
   }
 
   /// Real input needs the app active with `w` key right now (the Mac may be in use: no per-step guard).
