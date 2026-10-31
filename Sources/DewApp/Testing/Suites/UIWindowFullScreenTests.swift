@@ -175,10 +175,12 @@ extension UISuites {
       @MainActor func press() async { await E2EInput.press("f", modifiers: [.control, .command], in: NSApp.keyWindow ?? mini) }
       // When macOS hands the keyboard to the browser window, against the exit's start and end (logged: the keeper's
       // window for taking it back, 1.5 s from the end, is meant to cover it).
-      @MainActor final class Times { var exitBegan = 0.0, exitEnded = 0.0, browserKey: [Double] = [] }
+      @MainActor final class Times { var entered = 0.0, exitBegan = 0.0, exitEnded = 0.0, browserKey: [Double] = [] }
       let times = Times()
       let center = NotificationCenter.default
       let timeTokens = [
+        center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: mini, queue: .main) { _ in
+          MainActor.assumeIsolated { times.entered = ProcessInfo.processInfo.systemUptime } },
         center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in
           MainActor.assumeIsolated { times.exitBegan = ProcessInfo.processInfo.systemUptime; times.browserKey = [] } },
         center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: mini, queue: .main) { _ in
@@ -190,15 +192,21 @@ extension UISuites {
       try await ctx.env.ensureForeground(mini)
       var failures: [String] = []
       // Round 1 starts from the key mini-window; later rounds start from wherever the keyboard went after the last exit.
+      // AppKit ignores ⌃⌘F during the animation, whose length swings with load (642–2914 ms in a VM on a busy Mac), so
+      // each press waits for the end of the last one's animation, not a fixed time.
       for round in 1...3 {
+        let pressedIn = ProcessInfo.processInfo.systemUptime
         await press()
-        guard await ctx.poll(timeout: 8, { mini.styleMask.contains(.fullScreen) }) else {
+        guard await ctx.poll(timeout: 8, { times.entered >= pressedIn }) else {
           failures.append("round \(round): ⌃⌘F (key: \(key())) didn't put the mini-window in full screen; browser window full screen \(w.styleMask.contains(.fullScreen))")
           break
         }
-        await ctx.sleep(1.2)
+        let pressedOut = ProcessInfo.processInfo.systemUptime
         await press()
-        _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) }
+        guard await ctx.poll(timeout: 8, { times.exitEnded >= pressedOut }) else {
+          failures.append("round \(round): ⌃⌘F (key: \(key())) didn't take the mini-window out of full screen")
+          break
+        }
         await ctx.sleep(1)
         let handoffs = times.browserKey.map { String(format: "%.0f ms", ($0 - times.exitBegan) * 1000) }
         ctx.log("round \(round): out of full screen, a second later the key window is \(key()); the exit took "
