@@ -197,7 +197,7 @@ public final class DewAccount {
 
   /// "Send a new code": the code screen stays up, whatever the answer.
   public func resendCode() async {
-    guard case .waitingForCode(let email) = signInStep else { return }
+    guard case .waitingForCode(let email) = signInStep, !isSubmittingCode else { return }
     clearCodeStatus()
     do {
       try await api.startEmailSignIn(email: email)
@@ -254,7 +254,9 @@ public final class DewAccount {
     signInStep = Self.message(error).hasSuffix("was cancelled.") ? .idle : .failed(Self.signInFailureMessage(error))
   }
 
+  /// Not while a code is being checked: its answer belongs to the address on screen, and it may already have signed in.
   public func resetSignIn() {
+    guard !isSubmittingCode else { return }
     clearCodeStatus()
     if case .confirmLink = signInStep {
       linkPromptDeclinedAt = Date()

@@ -64,6 +64,29 @@ final class DewAccountTests: XCTestCase {
     XCTAssertFalse(a.isNewAccount)
   }
 
+  func testBackingOutWaitsForTheCodeBeingChecked() async {
+    serve()
+    let a = account()
+    await a.signIn(email: "ann@x.com")
+    let (held, release) = AsyncStream<Void>.makeStream()
+    transport.gate = { key in
+      guard key == "POST /v1/auth/email/verify" else { return }
+      for await _ in held {}
+    }
+    let check = Task { await a.submitCode("123456") }
+    while !a.isSubmittingCode { await Task.yield() }
+
+    a.resetSignIn()
+    await a.resendCode()
+    XCTAssertEqual(a.signInStep, .waitingForCode(email: "ann@x.com"), "the code on screen is still being checked")
+    XCTAssertEqual(transport.requests("POST", "/v1/auth/email/start").count, 1)
+
+    release.finish()
+    await check.value
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.profile?.email, "ann@x.com")
+  }
+
   func testWrongCodeAndInvalidEmailSayPlainWords() async {
     serve()
     transport.set("POST", "/v1/auth/email/verify", .json(["error": ["code": "invalid_code", "message": "x"]], status: 401))

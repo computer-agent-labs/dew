@@ -20,6 +20,8 @@ final class FakeDewTransport: DewHTTPTransport, @unchecked Sendable {
   /// Lines served by `lines(_:)` (SSE).
   var sseLines: [String] = []
   var sseStatus = 200
+  /// Awaited before answering (`"POST /v1/…"`): holds a request open while a test does something else.
+  var gate: (@Sendable (String) async -> Void)?
 
   var requests: [URLRequest] { lock.withLock { _requests } }
 
@@ -37,6 +39,7 @@ final class FakeDewTransport: DewHTTPTransport, @unchecked Sendable {
       _requests.append(request)
       return routes[key]
     }
+    await gate?(key)
     guard let response else {
       return (Data(#"{"error":{"code":"not_found","message":"no route"}}"#.utf8),
               HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)

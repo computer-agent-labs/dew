@@ -232,6 +232,7 @@ struct SignInModalView: View {
           .keyboardShortcut(.cancelAction)
           .e2eFrame("signin.back")
       }
+      .disabled(account.isSubmittingCode)
       .buttonStyle(.plain)
       .font(.system(size: 12.5))
       .foregroundStyle(.secondary)
@@ -418,6 +419,7 @@ struct SignInModalView: View {
           .keyboardShortcut(.cancelAction)
           .e2eFrame("signin.back")
       }
+      .disabled(account.isSubmittingCode)
       .buttonStyle(.plain)
       .font(.callout)
       .foregroundColor(.secondary)
