@@ -57,45 +57,6 @@ public enum ToastStackLayout {
   }
 }
 
-/// The new-page wallpaper: one of the macOS desktop pictures installed on the machine, picked by day of year.
-public enum DailyWallpaper {
-  public static let systemDirectory = URL(fileURLWithPath: "/System/Library/Desktop Pictures", isDirectory: true)
-  public static let imageExtensions: Set<String> = ["heic", "jpg", "jpeg", "png"]
-
-  /// Full-size images directly inside `directory` (no sub-folders: thumbnails and solid colours are skipped),
-  /// sorted by file name so the daily pick is stable.
-  public static func candidates(in directory: URL = systemDirectory, fileManager: FileManager = .default) -> [URL] {
-    let urls = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey],
-                                                     options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants])) ?? []
-    return urls
-      .filter { imageExtensions.contains($0.pathExtension.lowercased()) }
-      .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
-      .sorted { $0.lastPathComponent < $1.lastPathComponent }
-  }
-
-  /// Today's wallpaper: `candidates[(dayOfYear − 1) mod count]`.
-  public static func pick(from candidates: [URL], on date: Date, calendar: Calendar = .current) -> URL? {
-    guard !candidates.isEmpty else { return nil }
-    return candidates[(dayOfYear(date, calendar: calendar) - 1) % candidates.count]
-  }
-
-  public static func dayOfYear(_ date: Date, calendar: Calendar = .current) -> Int {
-    calendar.ordinality(of: .day, in: .year, for: date) ?? 1
-  }
-
-  /// Longest edge (pixels) to decode an `image`-sized wallpaper at so that `scaledToFill` in a window no larger than any
-  /// of `screens` (pixel sizes) is never upscaled: filling w×h with a landscape image of aspect a shows its long edge at
-  /// max(w, h·a) (portrait: max(h, w·a)). Never more than the image itself or `cap`; `fallback` when there are no screens.
-  public static func decodeLongEdge(image: CGSize, screens: [CGSize], fallback: CGFloat = 3840, cap: CGFloat = .infinity) -> Int {
-    let imageLong = max(image.width, image.height), imageShort = min(image.width, image.height)
-    guard imageShort > 0 else { return 0 }
-    let aspect = imageLong / imageShort
-    let landscape = image.width >= image.height
-    let needed = screens.map { s in landscape ? max(s.width, s.height * aspect) : max(s.height, s.width * aspect) }.max() ?? fallback
-    return Int(min(imageLong, needed, cap).rounded(.up))
-  }
-}
-
 /// Relative time of download rows.
 public enum RelativeTimeCopy {
   public static func string(for date: Date, now: Date = Date(), locale: Locale = .current) -> String {

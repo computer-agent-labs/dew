@@ -45,50 +45,6 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(ToastStackLayout.bottomPadding(index: 2, count: 3, hovered: true, height: 80), 0)
   }
 
-  // MARK: Wallpaper
-
-  func testWallpaperPickByDayOfYear() throws {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "UTC")!
-    let urls = (0..<3).map { URL(fileURLWithPath: "/w/\($0).heic") }
-    let jan1 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12)))
-    let jan2 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 2, hour: 12)))
-    let jan4 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 4, hour: 12)))
-    XCTAssertEqual(DailyWallpaper.pick(from: urls, on: jan1, calendar: calendar), urls[0])
-    XCTAssertEqual(DailyWallpaper.pick(from: urls, on: jan2, calendar: calendar), urls[1])
-    XCTAssertEqual(DailyWallpaper.pick(from: urls, on: jan4, calendar: calendar), urls[0])
-    XCTAssertNil(DailyWallpaper.pick(from: [], on: jan1, calendar: calendar))
-  }
-
-  func testWallpaperDecodeSizeCoversScaledToFill() {
-    let square = CGSize(width: 6016, height: 6016)
-    // Square image: the screen's long edge.
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 3024, height: 1964)]), 3024)
-    // Largest of several screens; never more than the image.
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 3024, height: 1964), CGSize(width: 5120, height: 2880)]), 5120)
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 12288, height: 6912)]), 6016)
-    // 16:10 landscape image in a window as tall as a 3024×1964 screen: 1964 × 1.6 = 3142.4 → 3143.
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: CGSize(width: 6400, height: 4000), screens: [CGSize(width: 3024, height: 1964)]), 3143)
-    // Portrait image: max(h, w·a) = max(1964, 3024 × 1.5).
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: CGSize(width: 4000, height: 6000), screens: [CGSize(width: 3024, height: 1964)]), 4536)
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: []), 3840)
-    // Capped (memory): a 6K screen doesn't get the full 6016² picture.
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: square, screens: [CGSize(width: 6016, height: 3384)], cap: 3840), 3840)
-    XCTAssertEqual(DailyWallpaper.decodeLongEdge(image: .zero, screens: [CGSize(width: 100, height: 100)]), 0)
-  }
-
-  func testWallpaperCandidatesAreTopLevelImagesSorted() throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wallpapers-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir.appendingPathComponent("Solid Colors"), withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    for name in ["b.heic", "A.jpg", "c.madesktop", ".hidden.heic", "Solid Colors/x.png", "d.PNG"] {
-      try Data([0]).write(to: dir.appendingPathComponent(name))
-    }
-    let names = DailyWallpaper.candidates(in: dir).map(\.lastPathComponent)
-    XCTAssertEqual(names, ["A.jpg", "b.heic", "d.PNG"])
-    XCTAssertEqual(DailyWallpaper.candidates(in: dir.appendingPathComponent("missing")), [])
-  }
-
   // MARK: Relative time
 
   func testRelativeTime() {

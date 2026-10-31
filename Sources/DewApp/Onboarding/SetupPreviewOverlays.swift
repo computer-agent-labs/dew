@@ -130,7 +130,7 @@ struct SetupLookThumbnail: View {
   var width: CGFloat = 130
   @Environment(\.colorScheme) private var colorScheme
 
-  /// Magic's tint when there's no page colour to take (the setup before the wallpaper is read, Settings): a violet.
+  /// Magic's tint when there's no page colour to take (the setup, Settings): a violet.
   static let defaultMagicTint = Color(red: 0.36, green: 0.13, blue: 1.0)
 
   var body: some View {

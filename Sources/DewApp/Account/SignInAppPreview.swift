@@ -470,19 +470,14 @@ private struct PreviewHighlightRing: View {
   }
 }
 
-/// Dew's new page: today's wallpaper (the new page's own, `WallpaperCache`) and the search bar on glass.
+/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`) and the search bar on glass.
 private struct PreviewNewPage: View {
   let theme: PreviewTheme
-  @State private var wallpaper: CGImage? = WallpaperCache.ready?.image
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
     ZStack {
-      Color.black
-      if let wallpaper {
-        Image(decorative: wallpaper, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-          .overlay { if theme.dark { Color.black.opacity(0.38) } }
-      }
+      NewPageBackdropView(look: NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
       HStack(spacing: 12) {
         Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(theme.muted)
         Text("Search or ask a question…").font(.system(size: 20)).foregroundStyle(theme.muted)
@@ -496,10 +491,5 @@ private struct PreviewNewPage: View {
       }
     }
     .clipped()
-    .task {
-      WallpaperCache.backgroundAppeared()
-      if let decoded = await WallpaperCache.image() { wallpaper = decoded.image }
-    }
-    .onDisappear { WallpaperCache.backgroundDisappeared() }
   }
 }

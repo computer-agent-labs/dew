@@ -70,11 +70,6 @@ final class OnboardingSystem {
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
 
-  // MARK: Preview
-
-  /// The new page's wallpaper colour (Magic's tint in the preview).
-  private(set) var wallpaperAccent: Color?
-
   // MARK: Shell hooks
 
   /// Setup completed (persisted): the card gives way to the browser.
@@ -151,8 +146,6 @@ final class OnboardingSystem {
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
-      Task { await loadWallpaperAccent() }
-    case .look, .apps, .basics: Task { await loadWallpaperAccent() }
     case .defaultBrowser: refreshDefaultBrowser()
     case .welcome: isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
     default: break
@@ -416,14 +409,8 @@ final class OnboardingSystem {
     return (SetupImport.format(summary.passwords), summary.browser.displayName)
   }
 
-  private func loadWallpaperAccent() async {
-    guard wallpaperAccent == nil, let decoded = await WallpaperCache.image() else { return }
-    let colors = await WallpaperCache.colors(of: decoded)
-    wallpaperAccent = colors.accent.map { Color(red: $0.r, green: $0.g, blue: $0.b) }
-  }
-
-  /// Magic's tint: the page's colour (the new page's wallpaper), else a violet.
-  var magicTint: Color { wallpaperAccent ?? SetupLookThumbnail.defaultMagicTint }
+  /// Magic's tint in the preview: a violet (the new page's gradient leaves the brand accent as it is).
+  var magicTint: Color { SetupLookThumbnail.defaultMagicTint }
 
   // MARK: Basics
 
@@ -530,11 +517,6 @@ final class OnboardingSystem {
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }
-    // The user's library takes its page's colour for the selection (the new page's wallpaper), as Magic does.
-    if usesLibrary, let accent = wallpaperAccent {
-      spec.accent = Self.mix(accent, with: .white, 0.78)
-      spec.accentDark = Self.mix(accent, with: .black, 0.62)
-    }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
@@ -552,12 +534,6 @@ final class OnboardingSystem {
   }
 
   // MARK: Icons and names
-
-  /// `color` blended `fraction` of the way to `other`.
-  static func mix(_ color: Color, with other: NSColor, _ fraction: CGFloat) -> Color {
-    let base = NSColor(color).usingColorSpace(.sRGB) ?? .gray
-    return Color(nsColor: base.blended(withFraction: fraction, of: other) ?? base)
-  }
 
   /// A search engine's icon: bundled for the usual ones, else its site's.
   static func icon(for engine: SearchEngine) -> SetupPreviewSpec.Icon {

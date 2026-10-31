@@ -1,13 +1,13 @@
 import AppKit
 import DewCore
 
-/// UI track: an empty workspace shows its "New Page" row and the day's wallpaper from its first frames,
-/// not a dark gradient and a row that appears 2 s later.
-/// Proof on the screen image: the row is drawn 0.4 s after the workspace shows, and neither the row / sidebar nor the
-/// background changes between 0.4 s and 2.8 s.
+/// UI track: an empty workspace shows its "New Page" row and the day's gradient from its first frames,
+/// not a row that appears 2 s later. Proof on the screen image: the row is drawn 0.4 s after the workspace shows, neither
+/// the row / sidebar nor the background changes between 0.4 s and 2.8 s, and the background, up under the top bar, is
+/// today's gradient.
 extension UISuites {
   func addEmptyWorkspaceTests(_ s: E2ESuite) {
-    s.test("empty workspace: the New Page row and the wallpaper show at once", requires: [.shellDriver, .captures]) { ctx in
+    s.test("empty workspace: the New Page row and the gradient show at once", requires: [.shellDriver, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -34,67 +34,6 @@ final class UIEmptyWorkspaceProbes: E2ESuiteProvider {
   }
 }
 
-/// Diagnostics (explicit only; perf follow-up): main-process footprint of the new-page wallpaper —
-/// baseline with no new page on screen, an empty workspace shown, hidden, flipped 5×, released after
-/// `WallpaperCache.releaseDelay`, shown again. Run with `--release --no-capture` (no in-process GPU in the main process).
-final class UIWallpaperMemoryProbes: E2ESuiteProvider {
-  override func suites() -> [E2ESuite] {
-    [E2ESuite("uiprobe-wallpaper-memory", explicitOnly: true) { s in
-      s.test("wallpaper memory: empty workspace shown / hidden / flipped / released", timeout: 240, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
-        let (d, w) = try await ctx.shell()
-        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-        @MainActor func mainMB() -> Double { E2EProcess.snapshot().footprintByClass()["main"]?.mb ?? -1 }
-        @MainActor func showsNewPage() -> Bool { app.dragController.tabList?.rows.map(\.debugID) == ["create.empty"] }
-        // Launch state: the fresh profile's empty Home workspace, its wallpaper decoded at launch and on screen.
-        try await ctx.waitUntil("launch wallpaper on screen", timeout: 5, poll: 0.05) { WallpaperCache.ready?.image != nil && WallpaperCache.ready?.colors != nil }
-        await ctx.sleep(3)
-        let launchShown = mainMB()
-        ctx.metric("wallpaper.main_launch_home_shown_mb", launchShown, unit: "MB")
-        ctx.log(String(format: "launch, empty Home with its wallpaper: main %.1f MB (process up %.1f s)", launchShown, Date().timeIntervalSince(E2EProcessStart.date)))
-        let pages = try await ctx.workspace(d, "Pages", tree: [("a", [])])
-        try await ctx.clickRow(d, w, pages["a"])
-        _ = try await ctx.readyBrowser(d, w, pages["a"], fixtureReady: false)
-        // A fresh E2E profile opens on the empty Home workspace (decoded at launch); wait until that image is released.
-        try await ctx.waitUntil("launch wallpaper released", timeout: 45, poll: 0.5) { WallpaperCache.ready?.image == nil }
-        await ctx.sleep(3)
-        let base = mainMB()
-        let empty = try await ctx.workspace(d, "Empty", tree: [])
-        try await ctx.waitUntil("empty workspace shown", timeout: 3) { showsNewPage() }
-        try await ctx.waitUntil("wallpaper decoded and coloured", timeout: 5, poll: 0.01) { WallpaperCache.ready?.image != nil && WallpaperCache.ready?.colors != nil }
-        let shown0 = mainMB()
-        await ctx.sleep(3)
-        let shown3 = mainMB()
-        await d.e2eSelectWorkspace(id: pages.ws)
-        await ctx.sleep(3)
-        let hidden3 = mainMB()
-        for _ in 0..<5 {
-          await d.e2eSelectWorkspace(id: empty.ws)
-          await ctx.sleep(0.5)
-          await d.e2eSelectWorkspace(id: pages.ws)
-          await ctx.sleep(0.5)
-        }
-        await ctx.sleep(3)
-        let flipped = mainMB()
-        try await ctx.waitUntil("image released after the grace period", timeout: 45, poll: 0.5) { WallpaperCache.ready?.image == nil }
-        await ctx.sleep(3)
-        let released = mainMB()
-        await d.e2eSelectWorkspace(id: empty.ws)
-        try await ctx.waitUntil("decoded again", timeout: 5, poll: 0.01) { WallpaperCache.ready?.image != nil }
-        await ctx.sleep(3)
-        let again = mainMB()
-        await d.e2eSelectWorkspace(id: pages.ws)
-        let rows: [(String, Double)] = [("base", base), ("shown_0s", shown0), ("shown_3s", shown3), ("hidden_3s", hidden3), ("flipped_5x_3s", flipped),
-                                        ("released_3s", released), ("shown_again_3s", again)]
-        for (name, v) in rows { ctx.metric("wallpaper.main_\(name)_mb", v, unit: "MB") }
-        ctx.log(rows.map { String(format: "%@ %.1f (%+.1f)", $0.0, $0.1, $0.1 - base) }.joined(separator: " · "))
-        ctx.expect(shown3 - base <= 80, "showing an empty workspace adds ≤ 80 MB", String(format: "%+.1f MB", shown3 - base))
-        ctx.expect(flipped - shown3 <= 10, "flipping it 5× doesn't grow", String(format: "%+.1f MB", flipped - shown3))
-        ctx.expect(again - base <= 80, "showing it again after the release adds ≤ 80 MB", String(format: "%+.1f MB", again - base))
-      }
-    }]
-  }
-}
-
 enum E2EProcessStart {
   /// Process start time (kinfo_proc), for "how long after launch" logs.
   static var date: Date {
@@ -112,9 +51,8 @@ private func expectEmptyWorkspaceShowsAtOnce(_ ctx: E2EContext, _ app: AppState,
     app.dragController.tabList?.rows.map(\.debugID) == ["create.empty"]
   }
   await ctx.sleep(max(0, 0.4 - Date().timeIntervalSince(t0)))
-  let hasWallpaper = !DailyWallpaper.candidates().isEmpty
-  ctx.expect(!hasWallpaper || WallpaperCache.ready != nil, "the wallpaper is decoded 0.4 s after the workspace shows")
   ctx.expect(app.palette.showsWallpaper, "the new-page background is showing")
+  let backdrop = try ctx.unwrap(E2EViewFrames.frame("content.newPageBackground", in: w), "new-page background frame")
   let list = try ctx.unwrap(app.dragController.tabList?.table, "tab list")
   let row = try ctx.unwrap(app.dragController.tabList?.rows.firstIndex { $0.debugID == "create.empty" }, "New Page row")
   let rowRect = list.convert(list.rect(ofRow: row).intersection(list.visibleRect), to: nil)
@@ -139,7 +77,19 @@ private func expectEmptyWorkspaceShowsAtOnce(_ ctx: E2EContext, _ app: AppState,
   ctx.metric("ui.empty_row_ink_early", drawn * 100, unit: "%")
   ctx.expect(drawn > 0.01, "the New Page row is drawn 0.4 s after the workspace shows", String(format: "%.2f%% ink", drawn * 100))
   ctx.expect(rowChanged < 0.005, "the sidebar row does not change after 0.4 s (no delayed fade-in, no late theme tint)", String(format: "%.2f%% changed", rowChanged * 100))
-  ctx.expect(bandChanged < 0.005, "the page background does not change after 0.4 s (no gradient → wallpaper swap)", String(format: "%.2f%% changed", bandChanged * 100))
+  ctx.expect(bandChanged < 0.005, "the page background does not change after 0.4 s", String(format: "%.2f%% changed", bandChanged * 100))
+
+  // Today's gradient, in the middle of the page and up under the top bar (left of its controls).
+  let look = NewPageBackgroundView.look(app.palette)
+  let spots = [("middle", NSRect(x: backdrop.midX - 10, y: backdrop.midY - 3, width: 20, height: 6)),
+               ("under the top bar", NSRect(x: backdrop.minX + 24, y: backdrop.maxY - 12, width: 20, height: 6))]
+  for (name, spot) in spots {
+    let region = try ctx.unwrap(E2ERegion(late, spot, windowHeight: height, scale: scale), "\(name) region")
+    let c = look.color(at: CGPoint(x: spot.midX - backdrop.minX, y: backdrop.maxY - spot.midY), in: backdrop.size)
+    let expected = E2ECapture.Pixel(r: Int((c.r * 255).rounded()), g: Int((c.g * 255).rounded()), b: Int((c.b * 255).rounded()))
+    ctx.expect(region.dominant.close(to: expected, tolerance: 12), "the gradient shows \(name)",
+               "\(region.dominant) vs \(expected) (\(NSStringFromRect(spot)) in \(NSStringFromRect(backdrop)))")
+  }
 }
 
 /// RGBA pixels of a window-coordinates rect (bottom-left origin) cut out of a window capture.

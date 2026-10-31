@@ -1,0 +1,123 @@
+import CoreGraphics
+import Foundation
+
+/// The new page / empty workspace background: one of four soft gradients, a different one each day (picks,
+/// 2026-10-30, replacing the macOS desktop picture of the day, whose loud pictures tinted the whole window). Each has a
+/// light look and a dark partner; the window's appearance picks one. The gradients are CSS ones (sRGB interpolation),
+/// so `color(at:in:)` is exact and the drawing samples it densely.
+public struct NewPageBackdrop: Equatable, Sendable {
+  public var name: String
+  public var light: Look
+  public var dark: Look
+
+  public init(name: String, light: Look, dark: Look) {
+    self.name = name
+    self.light = light
+    self.dark = dark
+  }
+
+  public func look(dark isDark: Bool) -> Look { isDark ? dark : light }
+
+  /// A gradient over a box: CSS `linear-gradient(<angle>deg, …)` or `radial-gradient(<rx>% <ry>% at <cx>% <cy>%, …)`.
+  public struct Look: Equatable, Sendable {
+    public enum Shape: Equatable, Sendable {
+      /// CSS angle: 0 points up, 90 right, 180 down.
+      case linear(degrees: Double)
+      /// An ellipse centred at `center` with radii `radii`, both in fractions of the box (y down).
+      case radial(center: CGPoint, radii: CGSize)
+    }
+
+    public var shape: Shape
+    /// Along the gradient ray, 0...1; before the first and after the last the end colours carry on.
+    public var stops: [ToolbarAppearance.Stop]
+    /// The box's average colour (a 32 × 20 grid over a 16:10 box), `roundedToHPLuv` like a wallpaper's; worked out once,
+    /// as the top bar reads it on every redraw over a new page.
+    public private(set) var average = RGBA(r: 0, g: 0, b: 0)
+
+    public init(_ shape: Shape, _ stops: [(String, Double)]) {
+      self.shape = shape
+      self.stops = stops.map { ToolbarAppearance.Stop(location: $0.1, color: RGBA(hex: $0.0) ?? RGBA(r: 0, g: 0, b: 0)) }
+      average = Self.average(of: self)
+    }
+
+    /// The colour at gradient position `t` (0...1), mixed in encoded sRGB like CSS.
+    public func color(at t: Double) -> RGBA { ToolbarAppearance.gradient(stops).color(at: t) }
+
+    /// The gradient position of `point` in a `size` box (points, y down).
+    public func position(of point: CGPoint, in size: CGSize) -> Double {
+      switch shape {
+      case .linear(let degrees):
+        let (ray, length) = Self.ray(degrees: degrees, in: size)
+        guard length > 0 else { return 0 }
+        let dx = point.x - size.width / 2, dy = point.y - size.height / 2
+        return Double((dx * ray.dx + dy * ray.dy) / length) + 0.5
+      case let .radial(center, radii):
+        let rx = radii.width * size.width, ry = radii.height * size.height
+        guard rx > 0, ry > 0 else { return 0 }
+        let x = (point.x - center.x * size.width) / rx, y = (point.y - center.y * size.height) / ry
+        return Double((x * x + y * y).squareRoot())
+      }
+    }
+
+    public func color(at point: CGPoint, in size: CGSize) -> RGBA { color(at: position(of: point, in: size)) }
+
+    /// A linear gradient's ray in a `size` box: its unit direction and CSS gradient-line length (the line through the
+    /// centre whose ends' perpendiculars touch the box's corners).
+    public static func ray(degrees: Double, in size: CGSize) -> (direction: CGVector, length: CGFloat) {
+      let radians = degrees * .pi / 180
+      let dx = CGFloat(sin(radians)), dy = CGFloat(-cos(radians))
+      return (CGVector(dx: dx, dy: dy), abs(size.width * dx) + abs(size.height * dy))
+    }
+
+    private static func average(of look: Look) -> RGBA {
+      let size = CGSize(width: 16, height: 10), columns = 32, rows = 20
+      var r = 0.0, g = 0.0, b = 0.0
+      for row in 0..<rows {
+        for column in 0..<columns {
+          let c = look.color(at: CGPoint(x: (Double(column) + 0.5) / Double(columns) * size.width,
+                                         y: (Double(row) + 0.5) / Double(rows) * size.height), in: size)
+          r += c.r; g += c.g; b += c.b
+        }
+      }
+      let n = Double(columns * rows)
+      return RGBA(r: r / n, g: g / n, b: b / n).roundedToHPLuv()
+    }
+
+    /// What Magic takes from it while it shows: the frame takes its average colour; the accent stays the brand's.
+    public var wallpaperColors: WallpaperColors { WallpaperColors(average: average) }
+
+    /// The top bar over it takes light UI (dark symbols).
+    public var prefersLightScheme: Bool { average.prefersLightScheme }
+  }
+
+  // MARK: The set
+
+  public static let lavenderSky = NewPageBackdrop(
+    name: "Lavender to sky",
+    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)]),
+    dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)]))
+
+  public static let butterApricot = NewPageBackdrop(
+    name: "Butter to apricot",
+    light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)]),
+    dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)]))
+
+  /// landing-page sunrise (`#FBBC4E` into its cream), rising from below the bottom edge.
+  public static let sunriseGlow = NewPageBackdrop(
+    name: "Northwind Labs sunrise glow",
+    light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FBBC4E", 0), ("FFF8EB", 0.7)]),
+    dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("C27A1E", 0), ("201710", 0.72)]))
+
+  public static let skySage = NewPageBackdrop(
+    name: "Sky to sage",
+    light: Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)]),
+    dark: Look(.linear(degrees: 180), [("1A2636", 0), ("1C2B24", 1)]))
+
+  public static let all: [NewPageBackdrop] = [lavenderSky, butterApricot, sunriseGlow, skySage]
+
+  /// The backdrop for `date`'s day: `all[(day of year − 1) mod count]`.
+  public static func pick(on date: Date, calendar: Calendar = .current) -> NewPageBackdrop {
+    let day = calendar.ordinality(of: .day, in: .year, for: date) ?? 1
+    return all[(day - 1) % all.count]
+  }
+}

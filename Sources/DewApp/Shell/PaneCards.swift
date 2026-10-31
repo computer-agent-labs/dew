@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The main content card: the displayed page (browser view, error page, new-page wallpaper or mini-window
+/// The main content card: the displayed page (browser view, error page, new-page gradient or mini-window
 /// placeholder) clipped to the rounded card (concentric with the window's corners, 1 pt inset), 1 pt primary@5 %
 /// outline, typing ring; `RootView` draws the cards' levitation shadow under it (`shadowCard`). While the top bar shows,
 /// the card's top is the toolbar band the URL row sits on.
@@ -45,7 +45,7 @@ struct PaneCard: View {
         ToolbarBandFill(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width)
           .id(tab?.id)  // another page in the pane: its look at once, like its controls (fades are within a page)
           .frame(width: max(0, clip.width), height: band)
-          .overlay(alignment: .bottom) { ToolbarBandDivider(colorScheme: tint.colorScheme) }
+          .overlay(alignment: .bottom) { if !tint.overBackdrop { ToolbarBandDivider(colorScheme: tint.colorScheme) } }
           .allowsHitTesting(false)
           .transition(.opacity)
       }
@@ -178,10 +178,12 @@ struct PaneToolbarTint: Equatable {
   var colorScheme: ColorScheme?
   /// How the controls on the band are inked against its actual colours (`ToolbarInk`).
   var ink: ToolbarInk?
+  /// New Page: the band is clear over the new-page gradient, which runs up under it, and has no divider.
+  var overBackdrop = false
 
   /// A page card's band: the page's top (`TabLiveState.toolbarAppearance`). Before a new page's first colours: the
   /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
-  /// they're drawn on; New Page: the title-bar colour (the wallpaper's in Magic).
+  /// they're drawn on; New Page (or no page): clear over its gradient, with controls for the gradient's lightness.
   @MainActor init(tab: BrowserTab?, palette: Palette) {
     if palette.incognito {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
@@ -209,6 +211,16 @@ struct PaneToolbarTint: Equatable {
         self.appearance = appearance
         return
       }
+    }
+    if tab?.isNewPage ?? true {
+      let look = NewPageBackgroundView.look(palette)
+      self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
+      // Inked against the gradient along the band (its top edge, left to right, in a window-shaped box).
+      let box = CGSize(width: 16, height: 10)
+      ink = ToolbarInk(backgrounds: (0...8).map { look.color(at: CGPoint(x: Double($0) / 8 * box.width, y: 0), in: box) },
+                       isDark: !look.prefersLightScheme)
+      overBackdrop = true
+      return
     }
     self.init(color: palette.titleBar, colorScheme: palette.titleBarColorScheme ?? palette.preferredColorScheme, palette: palette)
   }
@@ -476,9 +488,9 @@ struct PaneContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, topInset)
     } else {
+      // Up under the toolbar band, which is clear over it (`PaneToolbarTint.overBackdrop`).
       NewPageBackgroundView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.top, topInset)
     }
   }
 }
