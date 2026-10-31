@@ -95,8 +95,10 @@ private struct SignInIntroGlide: ViewModifier {
     // has a place.
     let nameX = titleFrame == .zero ? timing.nameX
       : middle - titleFrame.width * timing.titleScale / 2 + frame.width * timing.nameScale / 2
-    let to = word == .name ? CGPoint(x: nameX, y: timing.nameY) : CGPoint(x: middle, y: timing.titleY)
     let scale = word == .name ? timing.nameScale : timing.titleScale
+    // `nameY` was tuned for a 22 pt logo: a taller one rises by its extra height, so its bottom keeps its gap to the line.
+    let nameY = timing.nameY - max(0, frame.height - 22) * scale / 2
+    let to = word == .name ? CGPoint(x: nameX, y: nameY) : CGPoint(x: middle, y: timing.titleY)
     content
       .scaleEffect(scale + (1 - scale) * m)
       .offset(x: (to.x - frame.midX) * (1 - m), y: (to.y - frame.midY) * (1 - m))
@@ -137,7 +139,7 @@ struct SignInCard<Middle: View, Slot: View>: View {
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 0) {
-        SignInLogo().signInIntroInkShadow().signInIntroGlide(.name).padding(.top, 34)
+        SignInLogo().signInIntroInkShadow().signInIntroGlide(.name).padding(.top, 37)
         Spacer()
         middle
         Spacer()
@@ -246,32 +248,51 @@ struct SignInIntroGlass: View {
   }
 }
 
-/// The Dew logo and name. In the intro the mark spins and springs in, then the name comes in beside it, written in
-/// the intro's ink.
+/// The Dew logo: the app's icon and its name. On the card it fills a 104 × 48.5 pt box at the column's top left:
+/// a 42 pt tile, the name at 25 pt, its capitals' middle on the tile's. The tile's cream plate melts into the
+/// glass, so a hairline and a soft shadow hold its edge. In the intro the mark spins and springs in, then the name comes
+/// in beside it, written in the intro's ink.
 struct SignInLogo: View {
-  var size: CGFloat = 22
+  var tile: CGFloat = 42
+  var nameSize: CGFloat = 25
+  var spacing: CGFloat = 9
   @Environment(\.signInReveal) private var reveal
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    HStack(spacing: 7) {
+    HStack(spacing: spacing) {
       if reveal.isComplete {
-        DewImage.logoIcon.resizable().scaledToFit().frame(height: size)
-        Text(verbatim: "Dew").font(DewFont.display(size * 0.82, weight: .semibold)).foregroundStyle(.primary)
+        mark
+        name(Text(verbatim: "Dew").foregroundStyle(.primary))
       } else {
         let timing = IntroTiming.current
         let t = reveal.frame.signTime
         let mark = timing.mark(at: t)
         let word = timing.word(at: t)
-        DewImage.logoIcon.resizable().scaledToFit().frame(height: size)
+        self.mark
           .rotationEffect(.degrees(mark.rotation))
           .scaleEffect(mark.scale)
           .opacity(mark.opacity)
-        Text(inked).font(DewFont.display(size * 0.82, weight: .semibold))
+        name(Text(inked))
           .modifier(SignInIntroWordReveal(word: word))
       }
     }
     .accessibilityElement(children: .combine)
+  }
+
+  private var mark: some View {
+    let shape = RoundedRectangle(cornerRadius: tile * 0.225, style: .continuous)
+    let dark = colorScheme == .dark
+    return DewImage.logoIcon.resizable().interpolation(.high).scaledToFit().frame(width: tile, height: tile)
+      .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.07), lineWidth: 0.5) }
+      .shadow(color: .black.opacity(dark ? 0.3 : 0.12), radius: tile / 24 + 0.6, y: tile / 40 + 0.3)
+  }
+
+  /// The name, its capitals centred on the tile (not its line box, which hangs below them).
+  private func name(_ text: Text) -> some View {
+    let capHeight = NSFont(name: DewFont.brandPostScriptName(for: .semibold), size: nameSize)?.capHeight ?? nameSize * 0.7
+    return text.font(DewFont.display(nameSize, weight: .semibold))
+      .alignmentGuide(VerticalAlignment.center) { $0[.firstTextBaseline] - capHeight / 2 }
   }
 
   /// The wordmark, each letter in its own ink (glyphs 1–7 of the wipe at most; the mark is 0).

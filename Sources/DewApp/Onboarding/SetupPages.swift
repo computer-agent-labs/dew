@@ -726,7 +726,7 @@ private struct WelcomeColumn: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       // The finale bookends the sign-in: its logo where the steps were, its hero type.
-      SignInLogo(size: 22).padding(.top, 34)
+      SignInLogo().padding(.top, 37)
       Spacer()
       Text(verbatim: "you’re in,\n\(system.firstName)")
         .font(DewFont.display(50, weight: .bold))
