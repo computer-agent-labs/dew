@@ -173,7 +173,8 @@ struct SignInModalView: View {
     Group {
       if providers.isWorking {
         HStack(spacing: 10) {
-          LoadingEllipsisText(text: providers.appleWebView != nil ? "Finish signing in with Apple" : "Waiting for Google")
+          LoadingEllipsisText(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari"
+            : providers.appleWebView != nil ? "Finish signing in with Apple" : "Waiting for Google")
           Button("Cancel") { providers.cancel() }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -362,7 +363,7 @@ struct SignInModalView: View {
   private func status(_ account: DewAccount) -> some View {
     if providers.isWorking && providers.appleWebView == nil {
       HStack {
-        LoadingEllipsisText(text: "Loading").font(.callout)
+        LoadingEllipsisText(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : "Loading").font(.callout)
         Button("Cancel") { providers.cancel() }.buttonStyle(.basic)
       }
     }
@@ -657,13 +658,16 @@ struct SignInModalView: View {
 final class SignInProviders {
   private(set) var isWorking = false
   private(set) var appleWebView: WKWebView?
+  private(set) var isWaitingForSafari = false
   private var appleWindow: AppleSignInWindow?
+  private var appleInSafari: AppleBrowserSignIn?
   private var googleSession: GoogleSignInSession?
 
   func apple(config: DewBackendConfig, over window: NSWindow?, embedded: Bool = false,
              completion: @escaping @MainActor (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
     guard !isWorking else { return }
     isWorking = true
+    if config.appleBrowserReturnURL != nil { return appleThroughSafari(config: config, completion: completion) }
     let flow = AppleSignInWindow(config: config)
     appleWindow = flow
     flow.start(over: window, embedded: embedded) { [weak self] result in
@@ -673,6 +677,28 @@ final class SignInProviders {
       completion(result)
     }
     if embedded { appleWebView = flow.embeddedWebView }
+  }
+
+  /// Safari by name, not the default browser: Dew is often the default, and Safari is where Apple offers Touch ID.
+  private func appleThroughSafari(config: DewBackendConfig, completion: @escaping @MainActor (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
+    let flow = AppleBrowserSignIn(config: config)
+    appleInSafari = flow
+    isWaitingForSafari = true
+    flow.start(open: { url in
+      guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else {
+        return flow.fail("Couldn't open Safari. Continue with email instead.")
+      }
+      NSWorkspace.shared.open([url], withApplicationAt: safari, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        guard error != nil else { return }
+        Task { @MainActor in flow.fail("Couldn't open Safari. Continue with email instead.") }
+      }
+    }, completion: { [weak self] result in
+      self?.appleInSafari = nil
+      self?.isWaitingForSafari = false
+      self?.isWorking = false
+      if case .success = result { NSApp.activate() }
+      completion(result)
+    })
   }
 
   func google(config: DewBackendConfig, over window: NSWindow?) async throws -> (idToken: String, nonce: String) {
@@ -686,6 +712,7 @@ final class SignInProviders {
 
   func cancel() {
     appleWindow?.cancel()
+    appleInSafari?.cancel()
     googleSession?.cancel()
   }
 }

@@ -137,9 +137,20 @@ export function createAccountRoutes(ctx) {
       const user = nextApple.name ? JSON.stringify({name: {firstName: nextApple.name.split(' ')[0], lastName: nextApple.name.split(' ').slice(1).join(' ')}}) : '';
       const esc = (s) => String(s).replace(/"/g, '&quot;');
       return sendHTML(res, 200, `<!doctype html><title>Sign in with Apple (mock)</title><h1>Sign in with Apple (mock)</h1>
-        <form id="f" method="POST" action="${esc(redirect)}"><input type="hidden" name="code" value="mock-code">
+        <form id="f" method="POST" action="${esc(redirect)}"><input type="hidden" name="code" value="mock-code"><input type="hidden" name="state" value="${esc(r.q.get('state') || '')}">
         <input type="hidden" name="id_token" value="${esc(idToken)}">${user ? `<input type="hidden" name="user" value="${esc(user)}">` : ''}
         <button id="continue" type="submit">Continue</button></form><script>setTimeout(()=>document.getElementById('f').submit(), ${Number(nextApple.autoSubmitMs) || 400})</script>`);
+    }
+    // Apple in a browser: the post goes on to the app listening on this Mac (the server's `appleReturn`).
+    if (m === 'POST' && path === '/auth/apple/return') {
+      const form = new URLSearchParams(r.text());
+      const port = /^(\d+)\./.exec(form.get('state') || '')?.[1];
+      if (!port) return sendHTML(res, 400, '<h1>Sign-in didn\'t finish</h1>');
+      const target = new URL(`http://127.0.0.1:${port}/apple-return`);
+      for (const key of ['state', 'id_token', 'user']) if (form.get(key)) target.searchParams.set(key, form.get(key));
+      res.writeHead(303, {Location: target.href, 'Cache-Control': 'no-store'});
+      res.end();
+      return true;
     }
     if (m === 'POST' && path === '/apple-sign-in') {
       // Reached only if the app failed to intercept the post (it must never let it through).

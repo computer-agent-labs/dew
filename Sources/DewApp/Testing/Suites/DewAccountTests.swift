@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import WebKit
 
 /// The Dew account against the mock server (`scripts/mock-dew`): sign-in flows (emailed code and link, Apple, Google),
 /// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, bringing a
@@ -76,6 +77,35 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(answers.count, 1, "closing after success cannot reply again")
         let exchange = try await E2EDew.requests(ctx, path: "/__google/token")
         ctx.expectEqual(exchange.count, 1, "one code exchange")
+      }
+
+      // A hidden WebKit view stands in for Safari, so the test stays off the screen and out of the person's browser.
+      s.test("Apple in a browser: Apple's post, the server's redirect and this Mac's listener sign in", requires: [.fixtures]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        defer { backend.account.logOut() }
+        try await E2EDew.mock(ctx, "POST", "/__mock/apple", body: [
+          "email": "browser-apple@example.com", "sub": "browser-apple", "name": "Apple Browser", "autoSubmitMs": 50,
+        ])
+        var config = backend.config
+        config.appleBrowserReturnURL = config.api("/auth/apple/return")
+        let browser = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        var answers: [Result<AppleSignInResponse.Identity, any Error>] = []
+        let flow = AppleBrowserSignIn(config: config)
+        ctx.onCleanup { flow.cancel() }
+        flow.start(open: { browser.load(URLRequest(url: $0)) }) { answers.append($0) }
+        try await ctx.waitUntil("the answer reaches the listener", timeout: 15) { !answers.isEmpty }
+        let identity = try ctx.unwrap(answers.first, "Apple's answer").get()
+        ctx.expectEqual(identity.name, "Apple Browser", "the name comes through, spaces and all")
+        await backend.account.signInWithApple(idToken: identity.idToken, nonce: try ctx.unwrap(identity.nonce, "nonce"), name: identity.name)
+        ctx.expect(backend.account.isSignedIn, "the token signs in to the mock server")
+        ctx.expectEqual(backend.account.profile?.email, "browser-apple@example.com", "Apple account")
+        try await ctx.waitUntil("the tab no longer shows the token in its address", timeout: 5) {
+          browser.url?.path == "/" && browser.url?.query == nil
+        }
+        flow.cancel()
+        ctx.expectEqual(answers.count, 1, "answers once")
       }
 
       s.test("Google browser fallback: cancel and a queued callback complete only once") { ctx in
