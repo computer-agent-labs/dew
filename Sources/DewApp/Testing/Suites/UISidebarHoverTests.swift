@@ -47,6 +47,59 @@ extension UISuites {
       try await ctx.waitUntil("⋯ and ✓ go away with the hover", timeout: 2) { control("options") == nil && control("done") == nil }
     }
 
+    // Found: clicking a page row's ⋯ showed nothing. It opens the page's menu (the right-click one), on
+    // screen, until an item is picked. Only a real click failed (a posted one opened it either way): this guards the menu
+    // itself; the fix is a pop-up button that opens the menu on the press.
+    s.test("sidebar: a page row's ⋯ opens the page's menu", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Row menu", tree: [("a", []), ("b", [])])
+      let id = try ctx.unwrap(ids["b"], "row b")
+      try await ctx.env.ensureForeground(w)
+      let menus = E2EMenuWatch()
+      defer { menus.stop() }
+      @MainActor func options() -> NSRect? { E2EViewFrames.frame("tabRow.options.\(id)", in: w) }
+      @MainActor func openMenu() async throws -> NSMenu {
+        let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
+        await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+        try await ctx.waitUntil("⋯ shows on the hovered row", timeout: 2) { options() != nil }
+        await ctx.sleep(0.4)   // the hover animations
+        let b = try ctx.unwrap(options(), "⋯ frame")
+        let point = NSPoint(x: b.midX, y: b.midY)
+        await E2EInput.hover(to: point, in: w)
+        await ctx.sleep(0.2)
+        ctx.capture(w, "row-options-hovered")
+        let opened = menus.opened.count
+        await E2EInput.click(at: point, in: w)
+        try await ctx.waitUntil("clicking ⋯ opens a menu", timeout: 2) { menus.opened.count > opened }
+        return try ctx.unwrap(menus.opened.last, "the ⋯ menu")
+      }
+
+      let menu = try await openMenu()
+      let closed = menus.closed
+      await ctx.sleep(0.8)
+      // The menu is a window of its own: the screen's picture has it over the row.
+      if let screen = w.screen { ctx.captureScreen(screen, "row-menu-open") }
+      ctx.expectEqual(menus.closed, closed, "the menu stays open")
+      ctx.expect(options() != nil, "⋯ stays while its menu is open")
+      ctx.expect(E2EMenuWatch.hasMenuWindow(), "the menu shows on screen", "\(E2EMenuWatch.menuWindows())")
+      let titles = menu.items.map(\.title)
+      ctx.log("⋯ menu: \(titles)")
+      for title in ["Mark as done", "Lock", "Rename", "Duplicate", "Move to…"] {
+        ctx.expect(titles.contains(title), "the menu has “\(title)”", "\(titles)")
+      }
+      menu.cancelTracking()
+      try await ctx.waitUntil("the menu closes", timeout: 2) { menus.closed > closed }
+
+      // An item picked from it acts on the page.
+      let again = try await openMenu()
+      let rename = try ctx.unwrap(again.items.firstIndex { $0.title == "Rename" }, "Rename item")
+      again.cancelTracking()
+      again.performActionForItem(at: rename)
+      try await ctx.waitUntil("Rename from ⋯ starts renaming the page", timeout: 2) { app.sidebar.renamingTabID?.uuidString == id }
+      app.sidebar.renamingTabID = nil
+    }
+
     // Found: a page's title stayed struck through, or its ✓ showed, with the pointer elsewhere. Rows kept their own
     // hover and missed "exited" when they moved, were handed another page or were covered under a still pointer; a
     // parent's ✓ preview stayed on its sub-pages. The list now hands the hover to the row under the real pointer.
@@ -220,4 +273,43 @@ extension UISuites {
       ctx.expectEqual(tab.overriddenTitle, "Blended rename", "Escape keeps the saved title")
     }
   }
+}
+
+/// Counts the app's menus opening and closing (`NSMenu` tracking).
+@MainActor
+final class E2EMenuWatch: NSObject {
+  private(set) var opened: [NSMenu] = []
+  private(set) var closed = 0
+
+  override init() {
+    super.init()
+    NotificationCenter.default.addObserver(self, selector: #selector(began), name: NSMenu.didBeginTrackingNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(ended), name: NSMenu.didEndTrackingNotification, object: nil)
+  }
+
+  func stop() { NotificationCenter.default.removeObserver(self) }
+
+  /// This app's on-screen windows above the normal level.
+  private static func raisedWindows() -> [[String: Any]] {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 }
+  }
+
+  /// An opaque menu window of this app is on screen.
+  static func hasMenuWindow() -> Bool {
+    raisedWindows().contains { ($0[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.popUpMenuWindow))
+      && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0.9 }
+  }
+
+  /// Level, bounds (screen, top-left origin) and alpha of this app's raised windows (menus).
+  static func menuWindows() -> [String] {
+    raisedWindows().map { info in
+      let b = info[kCGWindowBounds as String] as? [String: Any] ?? [:]
+      return "L\(info[kCGWindowLayer as String] ?? "?") \(b["X"] ?? "?"),\(b["Y"] ?? "?") \(b["Width"] ?? "?")×\(b["Height"] ?? "?") α\(info[kCGWindowAlpha as String] ?? "?")"
+    }
+  }
+
+  @objc private func began(_ note: Notification) { if let menu = note.object as? NSMenu { opened.append(menu) } }
+  @objc private func ended(_ note: Notification) { closed += 1 }
 }

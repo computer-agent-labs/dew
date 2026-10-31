@@ -230,9 +230,9 @@ struct FolderRowView: View {
   private var actions: some View {
     if hovered {
       HStack(spacing: 0) {
+        // AppKit's pop-up button, like a page row's ⋯.
         Menu { FolderMenuContent(folder: folder) } label: { Image(systemName: "ellipsis") }
-          .menuStyle(.button)
-          .buttonStyle(.plain)
+          .menuStyle(.borderlessButton)
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)

@@ -284,8 +284,9 @@ struct TabRowView: View {
           } label: {
             Image(systemName: "ellipsis")
           }
-          .menuStyle(.button)
-          .buttonStyle(.plain)
+          // AppKit's pop-up button, which opens on a real click (a SwiftUI-drawn `.button`
+          // menu here showed nothing).
+          .menuStyle(.borderlessButton)
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
