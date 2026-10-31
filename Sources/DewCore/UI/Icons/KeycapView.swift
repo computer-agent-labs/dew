@@ -82,7 +82,8 @@ public struct KeycapView: View {
     switch style {
     case .primary: return theme.accent.highlighted(highlighted ? .mild : nil)
     case .secondary: return theme.accentAlt.highlighted(highlighted ? .mild : nil)
-    case .plain: return Color.secondary.opacity(0.7)
+    // An outlined cap's glyph and outline take this colour too: secondary itself, not 70 % of it.
+    case .plain: return filled ? Color.secondary.opacity(0.7) : Color.secondary
     case .text, .actionButton: return .clear
     }
   }

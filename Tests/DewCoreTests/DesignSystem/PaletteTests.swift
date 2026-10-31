@@ -137,16 +137,44 @@ final class PaletteTests: XCTestCase {
 
   func testWallpaperDrivesColoursWhileShown() {
     let wallpaper = WallpaperColors(average: RGBA(hex: "1B2636"), neutral: RGBA(hex: "E9F0FC"), neutralDark: RGBA(hex: "1F2536"), accent: RGBA(hex: "FF6600"))
-    let palette = Palette(setting: .magic)
+    let palette = Palette(setting: .magic, systemIsDark: true)
     palette.apply(wallpaper: wallpaper)
     XCTAssertEqual(palette.accent, .accentMain, "wallpaper ignored until shown")
 
     palette.showsWallpaper = true
+    // A dark average on a dark Mac: the average is the frame.
     assertHex(palette.background.rgba(for: Appearances.dark), "1B2636", tolerance: 0)
     XCTAssertEqual(palette.preferredColorScheme, .dark)
     assertHex(palette.accent.rgba(for: Appearances.light), "FF6600", tolerance: 0)
-    assertHex(palette.titleBar.rgba(for: Appearances.light), RGBA(hex: "E9F0FC")!.highlighted(.low).hex)
+    // The title bar takes the dark neutral, with its appearance, whatever appearance resolves it.
+    assertHex(palette.titleBar.rgba(for: Appearances.light), RGBA(hex: "1F2536")!.highlighted(.low).hex)
     assertHex(palette.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)
+    XCTAssertEqual(palette.titleBarColorScheme, .dark)
+  }
+
+  /// With no website to follow, Magic follows the Mac: a wallpaper whose average disagrees with the Mac's appearance
+  /// gives the frame its neutral for the Mac's appearance (an empty workspace stayed light on a dark
+  /// Mac).
+  func testWallpaperFrameFollowsTheMac() {
+    let wallpaper = WallpaperColors(average: RGBA(hex: "E4E8EE"), neutral: RGBA(hex: "F2F4F8"), neutralDark: RGBA(hex: "1F2536"))
+    let dark = Palette(setting: .magic, systemIsDark: true, showsWallpaper: true)
+    dark.apply(wallpaper: wallpaper)
+    XCTAssertEqual(dark.preferredColorScheme, .dark)
+    assertHex(dark.background.rgba(for: Appearances.dark), "1F2536", tolerance: 0)
+    assertHex(dark.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)
+    XCTAssertEqual(dark.titleBarColorScheme, .dark)
+
+    let light = Palette(setting: .magic, systemIsDark: false, showsWallpaper: true)
+    light.apply(wallpaper: wallpaper)
+    XCTAssertEqual(light.preferredColorScheme, .light)
+    assertHex(light.background.rgba(for: Appearances.light), "E4E8EE", tolerance: 0)
+    XCTAssertEqual(light.titleBarColorScheme, .light)
+
+    // No neutral for the Mac's appearance: the static background, which follows the Mac.
+    let bare = Palette(setting: .magic, systemIsDark: true, showsWallpaper: true)
+    bare.apply(wallpaper: WallpaperColors(average: RGBA(hex: "E4E8EE")))
+    XCTAssertNil(bare.preferredColorScheme)
+    XCTAssertEqual(bare.resolvedColorScheme, .dark)
   }
 
   func testOutputsAreStableWhenInputsDoNotChange() {

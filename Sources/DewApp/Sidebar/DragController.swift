@@ -628,7 +628,12 @@ final class DragController {
     // One panel for the app's lifetime: creating a window per drag cost several ms at drag start.
     let panel = reusablePanel ?? DragPreviewPanel()
     reusablePanel = panel
-    panel.show(AnyView(view.environment(app).environment(app.palette).sidebarAnimationPolicy(app)), size: size, cursorOffsetFromTop: cursorOffsetFromTop)
+    // In the window's appearance, not the Mac's: a workspace tile dragged out of a dark window (Dark theme, Magic on a
+    // dark page, incognito) on a light Mac had dark glyphs over its dark tint.
+    let scheme = app.palette.resolvedColorScheme
+    panel.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    panel.show(AnyView(view.environment(app).environment(app.palette).environment(\.colorScheme, scheme).sidebarAnimationPolicy(app)),
+               size: size, cursorOffsetFromTop: cursorOffsetFromTop)
     panel.orderFront(nil)
     self.panel = panel
   }

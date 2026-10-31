@@ -24,6 +24,8 @@ public struct TopBarButtonStyle: ButtonStyle {
   public var minHeight: CGFloat?
   public var maxHeight: CGFloat?
   public var options: DisplayOptions
+  /// On a card's toolbar band: its ink (secondary, or primary on a mid-tone band, `ToolbarInk`).
+  @Environment(\.toolbarInk) private var ink
 
   public init(
     cornerRadius: CGFloat = Metrics.topBarButtonCornerRadius,
@@ -54,7 +56,7 @@ public struct TopBarButtonStyle: ButtonStyle {
       .font(options.contains(.useSystemIcon) ? .system(size: Metrics.topBarSymbolSize) : .body)
       .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: minHeight, maxHeight: maxHeight)
       .contentShape(Rectangle())
-      .foregroundStyle(Color.secondary)
+      .foregroundStyle(ink?.icon ?? Color.secondary)
       .modifier(HoverScale(disabled: disabled))
       .smoothCornerRadius(cornerRadius)
       .frame(alignment: .trailing)
@@ -437,8 +439,9 @@ private struct NavigationButtonBody: View {
 
 // MARK: - BrowserTab row actions (`View/LeftPanel/Tabs/TabStyles.swift`)
 
-/// BrowserTab-row action look: `.icon` (25 wide, bold 13, primary@60%, 66% until hovered) or `.text`
-/// (regular 13, primary@40% → 60% hovered); hover fill primary@8%, radius 6, easeInOut 0.1.
+/// BrowserTab-row action look: `.icon` (25 wide, bold 13, primary@60%, 85% until hovered) or `.text`
+/// (regular 13, primary@50% → 60% hovered); hover fill primary@8%, radius 6, easeInOut 0.1. (Fainter rests made an
+/// unselected row's lock and the mini-window's buttons all but vanish.)
 public enum TabActionStyle: Sendable {
   case icon, text
 
@@ -465,8 +468,9 @@ private struct TabActionModifier: ViewModifier {
     content
       .buttonStyle(.plain)
       .font(.system(size: 13, weight: style.weight))
-      .foregroundStyle(Color.primary.opacity(style == .icon || hovering ? 0.6 : 0.4))
-      .opacity(style == .text || hovering ? 1 : 0.66)
+      .foregroundStyle(Color.primary.opacity(style == .icon || hovering ? 0.6 : 0.5))
+      // Icons rest a little fainter than hovered; at 66 % (of primary 60 %) an unselected row's lock all but vanished.
+      .opacity(style == .text || hovering ? 1 : 0.85)
       .frame(maxWidth: style.width)
       .frame(maxHeight: .infinity)
       .background(Color.primary.opacity(hovering ? 0.08 : 0))

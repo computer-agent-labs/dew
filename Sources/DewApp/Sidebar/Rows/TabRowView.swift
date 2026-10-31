@@ -295,7 +295,8 @@ struct TabRowView: View {
           .e2eFrame("tabRow.options.\(tab.id.uuidString)")
         }
         if (isLongHovered && hovered) || tab.locked {
-          let opacity: Double = isActiveRow || hovered ? 1 : 0.2
+          // Quieter on rows that aren't active, but there: at 0.2 an unselected locked row's lock all but vanished.
+          let opacity: Double = isActiveRow || hovered ? 1 : 0.5
           LockToggle(tab: tab)
             .e2eFrame("tabRow.lock.\(tab.id.uuidString)")
             .zIndex(3)
@@ -510,6 +511,8 @@ struct TabFaviconView: View {
         .resizable()
         .frame(width: size, height: size)
         .smoothCornerRadius(cornerRadius)
+        // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
+        .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
         .onAppear { firstLoad?.wrappedValue = false }
     } else {
       // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.

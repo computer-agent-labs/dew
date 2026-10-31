@@ -480,11 +480,13 @@ const char kColorObserver[] = R"JS((function (report) {
     }
     bgOwn = false;
     // No background of its own: the default canvas (white; Chromium's dark canvas for a dark-scheme page), like
-    // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's colour).
-    return darkCanvas() ? '#121212' : '#ffffff';
+    // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's colour). The
+    // canvas of the root's used color-scheme (`canvasBase`): a page that is `color-scheme: dark` on a light Mac paints
+    // the dark canvas, which a test of the Mac's preference alone called white.
+    const root = document.documentElement;
+    if (!root) return '#ffffff';
+    return norm('rgb(' + canvasBase(getComputedStyle(root).colorScheme).join(', ') + ')') || '#ffffff';
   };
-  const darkCanvas = () => matchMedia('(prefers-color-scheme: dark)').matches &&
-    /dark/.test(getComputedStyle(document.documentElement).colorScheme || '');
   // The canvas: what the page's edge shows where nothing else paints (a strip the page grows by shows it until Chromium
   // paints it there). The root's background colour, else body's when the root paints no background at all (no colour,
   // no image: only then does CSS propagate body's), over the default canvas; as "rgb(r, g, b)" (oklch / color() read

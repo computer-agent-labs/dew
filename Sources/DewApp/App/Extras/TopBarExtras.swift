@@ -29,6 +29,7 @@ protocol TopBarExtras: AnyObject {
 @MainActor
 protocol TitleSummaryButton: NSView {
   var tab: BrowserTab? { get set }
+  var ink: ToolbarInk? { get set }
 }
 
 /// Translate's popover (`TopBarExtras.translatorPopover`).

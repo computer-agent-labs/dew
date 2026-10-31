@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -42,6 +43,14 @@ struct CredentialsListView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   @State private var scrollHeight: CGFloat = 0
 
+  /// The rows' ink on the accent panel (its glass and accent as they are): from macOS 26 light on a dark accent, dark on
+  /// a light one, the glass being nearly opaque there (white text on the dark appearance's light mandarin, or a light
+  /// Magic accent, was about 1.6:1). Before macOS 26 the accent is only a tint over dark vibrancy: light text.
+  private var inkScheme: ColorScheme {
+    guard LiquidGlass.isAvailable, let dark = NSAppearance(named: .darkAqua) else { return .dark }
+    return theme.accent.preferredColorScheme(for: dark)
+  }
+
   var body: some View {
     VStack(spacing: 6) {
       ScrollViewReader { scroller in
@@ -70,6 +79,7 @@ struct CredentialsListView: View {
             subtitle: "Import passwords from other browsers")
       }
     }
+    .environment(\.colorScheme, inkScheme)
     .padding(8)
     .background {
       if LiquidGlass.isAvailable {

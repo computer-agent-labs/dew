@@ -51,7 +51,7 @@ struct TopBarView: View {
         // through the panel's glass, and be found twice.
         let covered = geometry.sidebarPanelShown
         TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop)
-          .colorScheme(ifSet: sidebarVisible ? nil : mainTint.colorScheme)
+          .toolbarBand(sidebarVisible ? nil : mainTint)
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
           .accessibilityHidden(covered)
@@ -62,7 +62,7 @@ struct TopBarView: View {
         let sideWidth = sideRowWidth
         // Split screen: the main page's row; otherwise the focused page's (the main one).
         TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.mainPaneTab)
-          .colorScheme(ifSet: mainTint.colorScheme)
+          .toolbarBand(mainTint)
           // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
           .padding(.leading, sidebarVisible ? Self.cardInset : 0)
           .padding(.trailing, sideWidth == nil ? Self.buttonsSpacing : Self.cardInset)
@@ -96,7 +96,7 @@ struct TopBarView: View {
             .layoutPriority(1)
         }
         .frame(height: Metrics.topBarRowHeight)
-        .colorScheme(ifSet: sideWidth == nil ? mainTint.colorScheme : PaneToolbarTint.side(app, palette: palette).colorScheme)
+        .toolbarBand(sideWidth == nil ? mainTint : PaneToolbarTint.side(app, palette: palette))
         .padding(.leading, sideWidth == nil ? 0 : ShellGeometry.handleColumn + Self.cardInset)
         .padding(.trailing, 15)
         .padding(.top, rowTop)
@@ -153,6 +153,7 @@ struct TopBarView: View {
 /// fit instead of spilling onto the page's row, as a page's title does (report, 2026-10-13). The stoplights and the
 /// sidebar toggle stay: the segment grows past the sidebar to keep them, pushing the page's row along.
 struct TopBarLeftSegment: View {
+  @Environment(\.toolbarInk) private var ink
   let width: CGFloat?
   /// Row top in the strip (`TopBarView.rowTop`), in line with the URL row.
   let rowTop: CGFloat
@@ -273,7 +274,7 @@ struct TopBarLeftSegment: View {
         Image(systemName: "tornado")
           .font(.system(size: 16))
           .scaleEffect(hoveringCleanUp ? 1.05 : 1)
-          .foregroundColor(hoveringCleanUp ? .mildDanger : .secondary)
+          .foregroundColor(hoveringCleanUp ? ink?.accent(.mildDanger) ?? .mildDanger : ink?.icon ?? .secondary)
       }
       .padding(.leading, 2)
       .padding(6)
@@ -335,6 +336,7 @@ struct TopBarMainSegment: View {
 /// Right cluster (`TopBar.swift`): focus mode, Dew Agent, downloads, split screen. At the end of the main row, or of the side
 /// card's row while the right panel is open (`TopBarView`).
 struct TopBarRightButtons: View {
+  @Environment(\.toolbarInk) private var ink
   @Environment(AppState.self) private var app
 
   var body: some View {
@@ -356,7 +358,7 @@ struct TopBarRightButtons: View {
         Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
           DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
             .pulsing(rewording, intensity: .strong)
-            .foregroundColor(dewAgentActive || rewording ? .dewAgent : .secondary)
+            .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
         }
         .buttonStyle(TopBarButtonStyle())
         .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant), TopBarToolTip("Reword page/selection")])
@@ -462,6 +464,7 @@ struct BackForwardButtons: View {
 
 /// The TopBarButtonStyle look for glyphs whose clicks are handled by an AppKit overlay.
 struct TopBarGlyph: ViewModifier {
+  @Environment(\.toolbarInk) private var ink
   let hovering: Bool
   /// Held down: it shrinks under the pointer, springing back when let go.
   var pressed = false
@@ -470,7 +473,7 @@ struct TopBarGlyph: ViewModifier {
       .font(.system(size: Metrics.topBarSymbolSize))
       .frame(maxWidth: Metrics.topBarButtonMaxWidth, maxHeight: Metrics.topBarButtonHeight)
       .frame(minWidth: 28)
-      .foregroundColor(.secondary)
+      .foregroundColor(ink?.icon ?? .secondary)
       .scaleEffect(pressed ? 0.9 : hovering ? 1.2 : 1)
       .animationWrapper(.interactiveSpring(), value: hovering)
       .animationWrapper(pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: pressed)
@@ -524,6 +527,7 @@ final class HistoryMenuTarget: NSObject {
 /// summarize button's place (the mockup's "In the top bar", moved off the title; 3A: no summarize
 /// button there, Dew Agent being off in incognito).
 struct TitleBarPill: View {
+  @Environment(\.toolbarInk) private var ink
   let tab: BrowserTab
   /// The side page's pill (side accent, tooltips and shortcuts "in side").
   let side: Bool
@@ -578,7 +582,7 @@ struct TitleBarPill: View {
                 Text(ws.title ?? "").font(.system(.body).weight(.medium)).lineLimit(1)
                 Text("/").font(.system(size: 15, weight: .medium)).padding(.horizontal, 1)
               }
-              .foregroundColor(.primary.opacity(hoveringTitle != nil ? 0.7 : 0.5))
+              .foregroundColor(.primary.opacity(ink?.textOpacity(hoveringTitle != nil ? 0.7 : 0.5) ?? (hoveringTitle != nil ? 0.7 : 0.5)))
             }
             .buttonStyle(PressShrinkButtonStyle(scale: 0.95))
             .dewPointerStyle(.link)
@@ -592,7 +596,7 @@ struct TitleBarPill: View {
               Text(title)
                 .lineLimit(1)
                 .font(.system(.body).weight(.medium))
-                .foregroundColor(.primary.opacity(hoveringTitle != nil ? 1 : 0.8))
+                .foregroundColor(.primary.opacity(ink?.textOpacity(hoveringTitle != nil ? 1 : 0.8) ?? (hoveringTitle != nil ? 1 : 0.8)))
                 .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
             } else {
               URLTitle(url: tab.url, hovering: hoveringTitle == .center)
@@ -602,7 +606,8 @@ struct TitleBarPill: View {
           // Held: the title presses in; the click area over it (`titleClickArea`) stays put.
           .pressShrink(pressingTitle, scale: 0.97)
         }
-        .opacity(0.8)
+        // Faded on the band, unless its colour is a mid-tone the faded text doesn't read on (`ToolbarInk.strong`).
+        .opacity(ink?.textOpacity(0.8) ?? 0.8)
         Spacer(minLength: CGFloat(rightButtons.count) * iconWidth)
       }
       .frame(height: 30)
@@ -612,7 +617,7 @@ struct TitleBarPill: View {
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoveringTitle = $0 ? .left : nil }
         if showFocusIndicator {
           Image(systemName: tab.liveState.isEditableFocused ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
-            .foregroundColor(side ? palette.accentAlt : palette.accent)
+            .foregroundColor(ink?.accent(side ? palette.accentAlt : palette.accent) ?? (side ? palette.accentAlt : palette.accent))
             .font(.system(size: 15, weight: .semibold))
             .frame(width: iconWidth, height: 30)
             .topBarToolTip([TopBarToolTip(tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")])
@@ -731,6 +736,7 @@ struct TitleBarPill: View {
 }
 
 private struct TitleBarIconButton: View {
+  @Environment(\.toolbarInk) private var ink
   let icon: String
   let accent: Color
   var highlighted = false
@@ -741,7 +747,9 @@ private struct TitleBarIconButton: View {
     Button(action: action) {
       Image(systemName: icon)
         .font(.body.bold())
-        .foregroundColor(hovering || highlighted ? accent.opacity(0.8) : Color.secondary.opacity(0.5))
+        // At rest in the top bar's icon ink (it was secondary at 50 %, under 2:1 even on white); the accent, or the band's
+        // ink on a band the accent doesn't read on (`ToolbarInk.accent`).
+        .foregroundColor(hovering || highlighted ? ink?.accent(accent, opacity: 0.8) ?? accent.opacity(0.8) : ink?.icon ?? .secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
     }
@@ -832,19 +840,20 @@ struct IncognitoTag: View {
 /// URL mode ("Show website address", `TitleBar.urlTitleBar`): authority emphasised, scheme hidden unless hovering,
 /// path at 60 %, query/fragment at 62.5 % of that.
 private struct URLTitle: View {
+  @Environment(\.toolbarInk) private var ink
   let url: URL?
   let hovering: Bool
 
   var body: some View {
     if let url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
       HStack(spacing: 0) {
-        if hovering, let scheme = comps.scheme { Text("\(scheme)://").foregroundColor(.primary.opacity(0.6)) }
-        Text(comps.host ?? "").fontWeight(.medium).foregroundColor(.primary.opacity(0.8))
+        if hovering, let scheme = comps.scheme { Text("\(scheme)://").foregroundColor(.primary.opacity(ink?.textOpacity(0.6) ?? 0.6)) }
+        Text(comps.host ?? "").fontWeight(.medium).foregroundColor(.primary.opacity(ink?.textOpacity(0.8) ?? 0.8))
         if !comps.path.isEmpty && comps.path != "/" {
-          Text(comps.path).foregroundColor(.primary.opacity(0.6)).truncationMode(.middle)
+          Text(comps.path).foregroundColor(.primary.opacity(ink?.textOpacity(0.6) ?? 0.6)).truncationMode(.middle)
         }
-        if let q = comps.query { Text("?\(q)").foregroundColor(.primary.opacity(0.6 * 0.625)) }
-        if let f = comps.fragment { Text("#\(f)").foregroundColor(.primary.opacity(0.6 * 0.625)) }
+        if let q = comps.query { Text("?\(q)").foregroundColor(.primary.opacity(ink?.textOpacity(0.6 * 0.625) ?? 0.6 * 0.625)) }
+        if let f = comps.fragment { Text("#\(f)").foregroundColor(.primary.opacity(ink?.textOpacity(0.6 * 0.625) ?? 0.6 * 0.625)) }
       }
       .lineLimit(1)
       .font(.body)
@@ -857,6 +866,7 @@ private struct URLTitle: View {
 /// Downloads glyph (`DownloadProgressBar.swift`): arrow.down.circle with a 25×2 progress bar (track gray, fill accent)
 /// while downloads run; toggles the Downloads side view.
 struct DownloadsGlyph: View {
+  @Environment(\.toolbarInk) private var ink
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -870,7 +880,7 @@ struct DownloadsGlyph: View {
         if let progress = app.downloads.aggregateProgress {
           ZStack(alignment: .leading) {
             Capsule().fill(Color.gray.opacity(0.4)).frame(width: 25, height: 2)
-            Capsule().fill(palette.accent).frame(width: 25 * progress, height: 2)
+            Capsule().fill(ink?.accent(palette.accent) ?? palette.accent).frame(width: 25 * progress, height: 2)
           }
         }
       }

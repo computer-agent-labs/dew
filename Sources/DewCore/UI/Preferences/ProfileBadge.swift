@@ -34,7 +34,8 @@ public struct ProfileBadge: View {
       .overlay {
         Text(profile.initial)
           .font(.system(size: size * 0.55, weight: .semibold, design: .rounded))
-          .foregroundColor(.white)
+          // White where it reads: the light profile colours (blue #82b6f5) take a dark letter.
+          .foregroundColor(Color.white.readable(on: profile.color.color))
       }
       .frame(width: size, height: size)
       .accessibilityLabel(profile.name)

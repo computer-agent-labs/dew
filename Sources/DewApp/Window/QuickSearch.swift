@@ -143,7 +143,7 @@ final class QuickSearchPanel {
                                     })
       .environment(app)
       .environment(app.palette)
-      .preferredColorScheme(app.palette.resolvedColorScheme)
+      .modifier(QuickSearchColorScheme(palette: app.palette))
       .sidebarAnimationPolicy(app)
     let hosting = NSHostingView(rootView: root)
     hosting.sizingOptions = []
@@ -220,6 +220,17 @@ final class QuickSearchNSPanel: NSPanel {
   override func performClose(_ sender: Any?) { close() }
   override func close() {
     if let onClose { onClose() } else { orderOut(nil) }
+  }
+}
+
+/// The panel's appearance, read in a body so it follows the palette while the bar stays open (a page's colours arriving,
+/// the Mac's appearance flipping): read once in `show`, it stayed what it was then while the bar's glass took the new
+/// frame colour.
+private struct QuickSearchColorScheme: ViewModifier {
+  let palette: Palette
+
+  func body(content: Content) -> some View {
+    content.preferredColorScheme(palette.resolvedColorScheme)
   }
 }
 

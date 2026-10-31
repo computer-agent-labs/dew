@@ -171,7 +171,8 @@ struct CreatePageButtonView: View {
           .padding(.leading, Metrics.tabContentInset)
           .frame(height: Metrics.tabPillHeight)
           .contentShape(Rectangle())
-          .opacity(hovering ? 1 : 0.4)
+          // Quiet until hovered, but readable: 0.4 of secondary was pale grey on white (about 1.5:1).
+          .opacity(hovering ? 1 : 0.8)
           .background(iconColor.opacity(hovering ? 0.1 : 0))
           .smoothCornerRadius(10)
         }

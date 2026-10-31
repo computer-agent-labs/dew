@@ -176,13 +176,15 @@ struct PaneToolbarTint: Equatable {
   var appearance: ToolbarAppearance?
   /// nil = the window's appearance.
   var colorScheme: ColorScheme?
+  /// How the controls on the band are inked against its actual colours (`ToolbarInk`).
+  var ink: ToolbarInk?
 
   /// A page card's band: the page's top (`TabLiveState.toolbarAppearance`). Before a new page's first colours: the
   /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
   /// they're drawn on; New Page: the title-bar colour (the wallpaper's in Magic).
   @MainActor init(tab: BrowserTab?, palette: Palette) {
     if palette.incognito {
-      self.init(color: palette.titleBar, colorScheme: .dark)
+      self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
       return
     }
     if let live = tab?.liveState, tab?.isNewPage == false {
@@ -195,23 +197,35 @@ struct PaneToolbarTint: Equatable {
         switch appearance {
         case .solid(let rgba):
           self.init(color: Color(rgba: rgba), colorScheme: scheme)
+          ink = ToolbarInk(backgrounds: [rgba], isDark: scheme == .dark)
         case .gradient(let stops):
           // Static stops in sRGB, mixed like the page's CSS gradient; the card's band spans the page's width.
           self.init(color: Color(rgba: appearance.color(at: 0.5)),
                     gradient: Gradient(stops: stops.map { .init(color: Color(rgba: $0.color), location: $0.location) }),
                     colorScheme: scheme)
+          // Points along the whole ramp, as drawn: an accent can match a colour inside it, not only an end.
+          ink = ToolbarInk(backgrounds: (0...8).map { appearance.color(at: Double($0) / 8) }, isDark: scheme == .dark)
         }
         self.appearance = appearance
         return
       }
     }
-    self.init(color: palette.titleBar, colorScheme: palette.titleBarColorScheme ?? palette.preferredColorScheme)
+    self.init(color: palette.titleBar, colorScheme: palette.titleBarColorScheme ?? palette.preferredColorScheme, palette: palette)
   }
 
   init(color: Color, gradient: Gradient? = nil, colorScheme: ColorScheme?) {
     self.color = color
     self.gradient = gradient
     self.colorScheme = colorScheme
+  }
+
+  /// A band of a palette colour (the title bar, the frame), its ink worked out from that colour in the band's appearance.
+  @MainActor init(color: Color, colorScheme: ColorScheme?, palette: Palette) {
+    self.init(color: color, colorScheme: colorScheme)
+    let scheme = colorScheme ?? palette.resolvedColorScheme
+    if let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua) {
+      ink = ToolbarInk(backgrounds: [color.srgbRGBA(for: appearance)], isDark: scheme == .dark)
+    }
   }
 
   /// The band's fill; a gradient runs from `start` to `end` (fractions of the band's width) and carries its end colours on.
@@ -225,7 +239,7 @@ struct PaneToolbarTint: Equatable {
 
   /// A card drawn on the frame colour (side views, error page, mini-window placeholder).
   @MainActor static func frame(_ palette: Palette) -> PaneToolbarTint {
-    PaneToolbarTint(color: palette.background, colorScheme: palette.preferredColorScheme)
+    PaneToolbarTint(color: palette.background, colorScheme: palette.preferredColorScheme, palette: palette)
   }
 
   @MainActor static func main(_ app: AppState, palette: Palette) -> PaneToolbarTint {
@@ -243,7 +257,8 @@ struct PaneToolbarTint: Equatable {
 }
 
 /// A card's band fill. A new look fades in over the previous one (0.2 s), which stays opaque underneath, so the page never
-/// shows through midway; Reduce Motion switches at once. Only the fill fades: the controls' appearance switches at once.
+/// shows through midway; Reduce Motion switches at once. Only the fill fades, and only within one appearance: the
+/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too.
 /// Core Animation layers: the fade runs in the render server (a SwiftUI animation re-rendered the window's SwiftUI tree
 /// every frame on the main thread, about 5 points of main-thread CPU in the Magic perf churn phases).
 struct ToolbarBandFill: NSViewRepresentable {
@@ -312,8 +327,11 @@ final class ToolbarBandFillView: NSView {
     host.addSublayer(fill)
     CATransaction.commit()
     top = fill
-    // A new page in the pane, or only the gradient's span moved (a resize): at once.
-    guard fade, let previous, previous.tint != new.tint else {
+    // A new page in the pane, or only the gradient's span moved (a resize): at once. Also when the band turns from light to
+    // dark or back, or its ink changes (`ToolbarInk.strong`): the controls on it change at once, and over the old fill
+    // they'd be light on light (or dark on dark, or faint) for the whole fade.
+    guard fade, let previous, previous.tint != new.tint, resolvedScheme(previous.tint) == resolvedScheme(new.tint),
+          previous.tint.ink?.strong == new.tint.ink?.strong else {
       removeLayers(under: fill)
       return
     }
@@ -329,6 +347,11 @@ final class ToolbarBandFillView: NSView {
     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     fill.add(animation, forKey: "fadeIn")
     CATransaction.commit()
+  }
+
+  /// The appearance the band's controls take (the window's when the tint sets none).
+  private func resolvedScheme(_ tint: PaneToolbarTint) -> ColorScheme {
+    tint.colorScheme ?? (ColorMath.isDark(effectiveAppearance) ? .dark : .light)
   }
 
   private func removeLayers(under fill: CALayer) {
@@ -385,6 +408,12 @@ extension View {
   /// Forces an appearance on the subtree; nil keeps the inherited one (the view's identity is kept either way).
   func colorScheme(ifSet scheme: ColorScheme?) -> some View {
     transformEnvironment(\.colorScheme) { if let scheme { $0 = scheme } }
+  }
+
+  /// Controls on a card's toolbar band: the band's appearance and ink (`ToolbarInk`). nil: off the band (on the frame),
+  /// the window's appearance and no band ink.
+  func toolbarBand(_ tint: PaneToolbarTint?) -> some View {
+    colorScheme(ifSet: tint?.colorScheme).environment(\.toolbarInk, tint?.ink)
   }
 }
 

@@ -67,7 +67,8 @@ struct LazySearchRow: View {
             ForEach(Array(keycaps.enumerated()), id: \.offset) { _, key in
               KeycapView(token: key, highlighted: highlighted, size: option.style.keycapSize, style: option.shiftOption ? .secondary : .plain,
                          filled: highlighted)
-                .opacity(highlighted ? 1 : 0.5)
+                // Unselected rows' caps are quieter, not gone (at 50 % of a 70 % secondary outline: about 1.4:1).
+                .opacity(highlighted ? 1 : 0.8)
             }
           }
           .padding(.leading, 5)
@@ -105,12 +106,14 @@ struct LazySearchRow: View {
 
   private func secondaryPill(_ secondary: LazySearchSecondaryAction) -> some View {
     HStack(spacing: 4) {
+      // Not chosen: the row's secondary ink on the pill's accent tint. 40 % of the highlight colour sank into the tinted
+      // row (a green New Page wallpaper in Magic).
       Text(model.secondaryText(secondary))
-        .foregroundColor(secondarySelected ? .primary : highlightColor.opacity(0.4))
+        .foregroundColor(secondarySelected ? .primary : .secondary)
         .fontWeight(.medium)
       Image(systemName: "command")
         .font(.body.weight(.semibold))
-        .foregroundColor(secondarySelected ? .primary : highlightColor.opacity(0.4))
+        .foregroundColor(secondarySelected ? .primary : .secondary)
         .frame(width: 16, height: 16)
     }
     .padding(.horizontal, 10)
@@ -168,13 +171,22 @@ struct ModifierChip: View {
     return 0
   }
 
+  /// The label's ink, made to read on what's under it: the modifier's colour on its tint, the frame colour on the locked
+  /// fill (a light accent under a light frame colour in Magic), and the idle hint at secondary (it was 30 % of it, about
+  /// 1.3:1).
+  private var ink: Color {
+    guard hovered || locked || pressed else { return .secondary }
+    let fill = color.opacity(backgroundOpacity).flattened(over: theme.background)
+    return (locked ? theme.background : color).readable(on: fill)
+  }
+
   var body: some View {
     Button(action: toggle) {
       Text("\(modifier.symbol) \(modifier.shortText)")
         .font(.system(.body, design: .default).weight(.medium))
         .kerning(0.3)
         .lineLimit(1)
-        .foregroundColor(hovered || locked || pressed ? (locked ? theme.background : color) : Color.secondary.opacity(0.3))
+        .foregroundColor(ink)
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .padding(2)

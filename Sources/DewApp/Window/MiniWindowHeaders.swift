@@ -125,7 +125,7 @@ private struct MiniWindowActions: View {
       .frame(maxWidth: 240)
       .contentShape(Rectangle())
     }
-    // A page row's text action (13 pt, primary 40 % → 60 % hovered, the same hover fill as the icons).
+    // A page row's text action (13 pt, primary 50 % → 60 % hovered, the same hover fill as the icons).
     .buttonStyle(MiniWindowActionButtonStyle(style: .text, hovering: $hoveringKeep))
     .topBarToolTip([TopBarToolTip("Keep it in the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
     .accessibilityIdentifier("miniWindow.openIn")
@@ -192,7 +192,8 @@ struct MiniWindowExternalTip: View {
         .font(.callout)
         .opacity(0.9)
     }
-    .foregroundStyle(.white)
+    // White where it reads on the accent; a light accent (Magic: a yellow or lime page) takes a dark ink.
+    .foregroundStyle(Color.white.readable(on: palette.accent))
     .padding(.vertical, 9)
     .padding(.leading, 12)
     .padding(.trailing, 26)
@@ -201,7 +202,7 @@ struct MiniWindowExternalTip: View {
     .overlay(alignment: .topTrailing) {
       Button(action: dismiss) { Image(systemName: "xmark").font(.caption.weight(.bold)) }
         .buttonStyle(.plain)
-        .foregroundStyle(.white.opacity(0.8))
+        .foregroundStyle(Color.white.readable(on: palette.accent, minimum: Contrast.icon, opacity: 0.8).opacity(0.8))
         .padding(8)
         .accessibilityIdentifier("miniWindow.tip.dismiss")
         .e2eFrame("miniWindow.tip.dismiss")

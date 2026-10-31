@@ -655,7 +655,9 @@ struct FooterButton: View {
     Button(action: action) {
       Image(systemName: icon)
         .font(.system(size: 14, weight: .semibold))
-        .foregroundColor(Color.secondary.opacity(hovering ? 0.7 : 0.25))
+        // Quiet at rest, but there: at 25 % of secondary (about 12 % ink) the sync and command buttons vanished, most
+        // of all on a dark sidebar.
+        .foregroundColor(Color.secondary.opacity(hovering ? 1 : 0.8))
         .rotationEffect(.degrees(rotation))
         .animationWrapper(.easeInOut(duration: 1), value: rotation)
         .scaleEffect(hovering ? 1.05 : 1)

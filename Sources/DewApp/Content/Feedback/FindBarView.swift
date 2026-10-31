@@ -84,6 +84,9 @@ struct FindBarView: View {
         palette.titleBar
       }
     }
+    // On the title-bar colour, in its appearance: in Magic it is the page's (a white page's on a dark Mac, under the dark
+    // frame), so the frame's appearance left the count and the arrows light on white.
+    .colorScheme(ifSet: palette.titleBarColorScheme)
     .onExitCommand(perform: done)
     .onAppear { isFocused = true }
     .accessibilityIdentifier("findBar")

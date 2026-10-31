@@ -350,7 +350,7 @@ public final class Palette {
 
   private func recompute() {
     let activeWallpaper = showsWallpaper ? wallpaper : nil
-    let effectivePageColor: PageColor? = activeWallpaper?.average.map(PageColor.color) ?? pageColor ?? lastPageColor
+    let effectivePageColor: PageColor? = activeWallpaper.flatMap(wallpaperFrame) ?? pageColor ?? lastPageColor
 
     var titleSource: TitleSource?
     if let neutral = activeWallpaper?.neutral {
@@ -420,16 +420,6 @@ public final class Palette {
       background = Self.isStaticBackground(color) ? Color.staticBackground.matchHue(to: accent) : Color(rgba: color)
     }
 
-    // titleBar: page title colour ?? background.highlighted(.low)
-    switch titleSource {
-    case nil:
-      titleBar = background.highlighted(.low)
-    case .color(let color)?:
-      titleBar = Color(rgba: color)
-    case let .neutral(light, dark)?:
-      titleBar = .dynamic(light: light.highlighted(.low), dark: dark.highlighted(.low))
-    }
-
     // Appearance: from page colour lightness; static background (or none) follows the system.
     switch effectivePageColor {
     case .color(let color)?:
@@ -437,15 +427,37 @@ public final class Palette {
     case .staticBackground?, nil:
       preferredColorScheme = nil
     }
+
+    // titleBar: page title colour ?? background.highlighted(.low), and the appearance on it.
     switch titleSource {
     case nil:
+      titleBar = background.highlighted(.low)
       titleBarColorScheme = nil
     case .color(let color)?:
+      titleBar = Color(rgba: color)
       titleBarColorScheme = color.prefersLightScheme ? .light : .dark
     case let .neutral(light, dark)?:
-      let resolved = (systemIsDark ? dark : light).highlighted(.low)
+      // The wallpaper's neutral for the window's appearance (the wallpaper average's, else the Mac's), chosen here with
+      // its own appearance: a light/dark pair resolved by the window while the appearance came from the Mac gave dark
+      // controls on the dark neutral of a dark wallpaper on a light Mac (and the reverse).
+      let windowIsDark = preferredColorScheme.map { $0 == .dark } ?? systemIsDark
+      let resolved = (windowIsDark ? dark : light).highlighted(.low)
+      titleBar = Color(rgba: resolved)
       titleBarColorScheme = resolved.prefersLightScheme ? .light : .dark
     }
+  }
+
+  /// The frame colour from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light
+  /// Mac or dark on a dark one, else its neutral for the Mac's appearance, else the static background. With no website to
+  /// follow, Magic follows the Mac (an empty workspace stayed light on a dark Mac under a light
+  /// wallpaper).
+  private func wallpaperFrame(_ wallpaper: WallpaperColors) -> PageColor? {
+    guard let average = wallpaper.average else { return nil }
+    if average.prefersLightScheme != systemIsDark { return .color(average) }
+    if let neutral = systemIsDark ? wallpaper.neutralDark : wallpaper.neutral, neutral.prefersLightScheme != systemIsDark {
+      return .color(neutral)
+    }
+    return .staticBackground
   }
 
   private static let staticTitleBar = Color.staticBackground.highlighted(.low)

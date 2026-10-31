@@ -284,7 +284,7 @@ private struct AppletPinnedCheck: View {
   var body: some View {
     Image(systemName: "checkmark")
       .font(.system(size: 7.5, weight: .heavy))
-      .foregroundColor(.white)
+      .foregroundColor(Color.white.readable(on: color, minimum: Contrast.icon))
       .frame(width: 14, height: 14)
       .background(Circle().fill(color))
   }

@@ -263,7 +263,7 @@ public struct IconGlyph: View {
         .foregroundColor(color)
         .frame(width: size, height: height, alignment: .center)
     case .favicon(let page, let fallback):
-      remote(FaviconURL.forPage(page), fallback: fallback)
+      remote(FaviconURL.forPage(page), fallback: fallback, plate: true)
     case .image(let url, let fallback):
       remote(url, fallback: fallback)
     case .shortcuts(let keys, let changedTo):
@@ -322,13 +322,16 @@ public struct IconGlyph: View {
     return AnyShape(Rectangle())
   }
 
-  @ViewBuilder private func remote(_ url: URL?, fallback: String) -> some View {
+  /// `plate`: a page's site icon (`.favicon`), which may get a plate (`FaviconPlate`); not avatars or uploaded images.
+  @ViewBuilder private func remote(_ url: URL?, fallback: String, plate: Bool = false) -> some View {
     if let url, let image = cache?.image(for: url, wantsAccent: wantsAccent, offline: offline) {
       Image(nsImage: image)
         .resizable()
         .aspectRatio(contentMode: .fill)
         .frame(width: size, height: height)
         .clipShape(imageShape)
+        // A black (or white) see-through site icon on a surface of its own lightness gets a faint plate.
+        .applyIf(plate) { $0.modifier(FaviconPlate(image: image, cornerRadius: imageCornerRadius ?? 3)) }
     } else {
       textIcon(fallback)
     }
