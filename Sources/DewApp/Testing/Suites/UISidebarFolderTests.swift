@@ -344,7 +344,9 @@ extension E2EContext {
       await g.move(to: NSPoint(x: f.midX, y: f.maxY - f.height * fromTop), duration: attempt == 0 ? 0.45 : 0.08)
       await g.hover(0.08)
       let hovered = adapter?.dragHoveredTarget()
-      if hovered == target && (target != nil || d.e2eDragProjection()?.anchorTabID != nil) {
+      // The list opens its gap as the drag goes: while the row is still moving, the pointer may be over the slot next to it.
+      let inPlace = frame() == f || attempt == 5
+      if inPlace && hovered == target && (target != nil || d.e2eDragProjection()?.anchorTabID != nil) {
         matched = true
         break
       }

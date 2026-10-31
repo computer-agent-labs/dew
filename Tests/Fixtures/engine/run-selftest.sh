@@ -6,14 +6,15 @@
 set -u
 setopt nullglob
 ROOT="${0:A:h:h:h:h}"
-# Retain ownership through crash/process checks and profile cleanup. Otherwise the next launch of the same signed
-# bundle can be mistaken for surviving processes from this run.
+# Keep the place in the GUI queue through crash/process checks and profile cleanup. In background mode, other background
+# runs go side by side.
 if [[ "${1:-}" != "--locked" ]]; then
-  exec "$ROOT/scripts/with-gui-lock.sh" "$0" --locked "$@"
+  source "$ROOT/scripts/e2e-background.sh"
+  exec "$ROOT/scripts/with-gui-lock.sh" ${${DEW_BG:#0}:+--background} "$0" --locked "$@"
 fi
 shift
 SUITE="${1:-smoke}"
-OUT="${2:-/tmp/dew-engine-selftest-$SUITE}"
+OUT="${2:-/tmp/dew-engine-selftest-$SUITE-$$}"
 # Launch Services does not preserve this shell's working directory for app arguments.
 OUT="${OUT:A}"
 (( $# >= 2 )) && shift 2 || shift $#
@@ -27,7 +28,7 @@ cp "$DATA/Chromium/dew-engine.log" "$OUT/dew-engine.log" 2>/dev/null
 cp "$DATA/Chromium/chromium.log" "$OUT/chromium.log" 2>/dev/null
 # Crash reports written for this app process (or its helpers) — quitting must not crash.
 sleep 4
-python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}" "$OUT/process-drain.json" || rc=1
+python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}" "$OUT/process-drain.json" --profile "$DATA" || rc=1
 python3 "$ROOT/Tests/Fixtures/engine/check-crash-reports.py" "$OUT" || rc=1
 for f in "$OUT"/engine-selftest-*.json; do
   python3 - "$f" <<'PY'

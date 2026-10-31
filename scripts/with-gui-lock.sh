@@ -1,33 +1,100 @@
 #!/bin/zsh
-# Serialises GUI-driving runs across checkouts (one app on screen at a time).
-# Usage: scripts/with-gui-lock.sh <command...>   (waits up to 20 min for the lock)
-LOCK="$HOME/Developer/dew-gui/.gui.lock"
+# The queue for GUI-driving runs across checkouts, first come first served.
+# Usage: scripts/with-gui-lock.sh [--background] <command...>
+#   (default)     exclusive: runs alone, once everything ahead of it has finished. Foreground, perf and stress runs, the
+#                 update gate, snapshots, anything not checked against what runs share.
+#   --background  one of DEW_GUI_SLOTS (default 2) side by side, after any exclusive run ahead of it. Only for a launch
+#                 in background mode with its own profile and output folder (run-e2e.sh, run-selftest.sh).
+# Waits up to DEW_GUI_LOCK_WAIT seconds (default 3600), then exits 75. The .gui-paused marker refuses a run, also
+# one still waiting. Each run keeps the Mac awake while it runs.
+zmodload zsh/system
+DIR="${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}"
+LOCK="$DIR/.gui.lock"     # held by the exclusive run (run-perf.sh reads it; checkouts from before the queue only know this)
+QUEUE="$DIR/.gui-queue"   # every run waiting or running: <number>-<x|b>-<pid>, oldest first
+SLOTS="${DEW_GUI_SLOTS:-2}"
+WAIT="${DEW_GUI_LOCK_WAIT:-3600}"
+POLL="${DEW_GUI_LOCK_POLL:-1}"
+MODE=x
+[[ "${1:-}" == --background ]] && { MODE=b; shift }
+
 # Someone is using the Mac: no GUI runs at all (remove the marker to allow them again).
-if [[ -e "$HOME/Developer/dew-gui/.gui-paused" ]]; then
-  echo "GUI runs are paused (~/Developer/dew-gui/.gui-paused): someone is using the Mac" >&2
+refuse_if_paused() {
+  [[ -e "$DIR/.gui-paused" ]] || return 0
+  echo "GUI runs are paused (${DIR/#$HOME/\~}/.gui-paused): someone is using the Mac" >&2
   exit 75
-fi
-mkdir -p "${LOCK:h}"
-for i in {1..1200}; do
-  if mkdir "$LOCK" 2>/dev/null; then
-    echo "$$ $(date +%s) $*" > "$LOCK/owner"
-    caffeinate -dimsu -w $$ &
-    awake_pid=$!
-    trap 'kill "$awake_pid" 2>/dev/null; wait "$awake_pid" 2>/dev/null; rm -rf "$LOCK"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    kill -0 "$awake_pid" 2>/dev/null || { echo "Could not keep the Mac awake for this test" >&2; exit 75; }
-    "$@"; rc=$?
-    exit $rc
+}
+refuse_if_paused
+
+mkdir -p "$QUEUE"
+TICKET=""; HOLDS_LOCK=0; awake_pid=""
+trap '[[ -n "$awake_pid" ]] && { kill "$awake_pid" 2>/dev/null; wait "$awake_pid" 2>/dev/null }; (( HOLDS_LOCK )) && rm -rf "$LOCK"; [[ -n "$TICKET" ]] && rm -f "$TICKET"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# A number above every ticket in the queue: that order alone decides who may run, so no two runs can both think it's their turn.
+: >> "$QUEUE/.number"
+zsystem flock -t 30 -f number_fd "$QUEUE/.number" || { echo "GUI lock: couldn't take a place in the queue" >&2; exit 75 }
+number=$(( $(<"$QUEUE/.number") + 1 ))
+print -r -- "$number" > "$QUEUE/.number"
+TICKET="$QUEUE/$(printf %010d "$number")-$MODE-$$"
+print -r -- "$$ $(date +%s) $*" > "$TICKET"
+zsystem flock -u "$number_fd"
+
+# Counts the live runs ahead of this one. A ticket whose run is gone is removed: it died without its EXIT trap, and after
+# a reboot its pid may be some other process, so the pid must still be this script.
+ahead_exclusive=0; ahead_background=0
+count_ahead() {
+  local t name pid
+  ahead_exclusive=0; ahead_background=0
+  for t in "$QUEUE"/<->-*(N); do
+    [[ "$t" == "$TICKET" ]] && break
+    name="${t:t}"; pid="${name##*-}"
+    if [[ "$(ps -o command= -p "$pid" 2>/dev/null)" != *with-gui-lock* ]]; then rm -f "$t"; continue; fi
+    if [[ "$name" == *-x-* ]]; then (( ahead_exclusive++ )); else (( ahead_background++ )); fi
+  done
+}
+
+# A long test still holds the lock: age alone must never steal it, only its owner being gone.
+lock_is_free() {
+  [[ -e "$LOCK" ]] || return 0
+  local owner_pid
+  [[ -f "$LOCK/owner" ]] && owner_pid=$(awk '{print $1}' "$LOCK/owner")
+  if [[ "$owner_pid" == <-> ]] && ! kill -0 "$owner_pid" 2>/dev/null; then rm -rf "$LOCK"; return 0; fi
+  return 1
+}
+
+take_turn() {
+  count_ahead
+  lock_is_free || return 1
+  if [[ "$MODE" == x ]]; then
+    (( ahead_exclusive + ahead_background == 0 )) && mkdir "$LOCK" 2>/dev/null || return 1
+    HOLDS_LOCK=1
+    print -r -- "$$ $(date +%s) $*" > "$LOCK/owner"
+  else
+    (( ahead_exclusive == 0 && ahead_background < SLOTS )) || return 1
   fi
-  # A long test is still the desktop owner. Age alone must never steal its lock.
-  if [[ -f "$LOCK/owner" ]]; then
-    owner_pid=$(awk '{print $1}' "$LOCK/owner")
-    if [[ "$owner_pid" == <-> ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-      rm -rf "$LOCK"
-      continue
+}
+
+start=$SECONDS; said=0
+until take_turn "$@"; do
+  refuse_if_paused
+  if (( SECONDS - start >= WAIT )); then
+    echo "GUI lock timeout after ${WAIT}s: $(( ahead_exclusive + ahead_background )) run(s) ahead; $(cat "$LOCK/owner" 2>/dev/null || echo "no exclusive run holds the lock")" >&2
+    exit 75
+  fi
+  if (( ! said )); then
+    if (( ahead_exclusive + ahead_background )); then
+      echo "GUI lock: waiting for $(( ahead_exclusive + ahead_background )) run(s) ahead" >&2
+    else
+      echo "GUI lock: waiting for a run from a checkout without the queue" >&2
     fi
+    said=1
   fi
-  sleep 1
+  sleep "$POLL"
 done
-echo "GUI lock timeout: held by $(cat "$LOCK/owner" 2>/dev/null || echo "an unknown run")" >&2; exit 75
+
+caffeinate -dimsu -w $$ &
+awake_pid=$!
+kill -0 "$awake_pid" 2>/dev/null || { echo "Could not keep the Mac awake for this test" >&2; exit 75; }
+"$@"; rc=$?
+exit $rc

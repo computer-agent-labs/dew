@@ -131,7 +131,7 @@ run_app() {
     node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const b=JSON.parse(t.slice(t.indexOf("\n")+1));process.exit(String(b.pid)===process.argv[2]||String(b.parentPid)===process.argv[2]?0:1)' "$f" "$pid" 2>/dev/null \
       && { (( crash_count++ )); crash_names+=("${f:t}"); [[ -z "$DEW_E2E_REAL_PROFILE" ]] && cp "$f" "$out/crash-external/"; }
   done
-  python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "$APP" "$out/process-drain.json"
+  python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "$APP" "$out/process-drain.json" --profile "$PROFILE"
   # External assertions (things the app can't judge about itself): clean exit after a real quit, no crash reports.
   local crashes=($out/crash-external/*(N))
   node -e '
@@ -183,17 +183,22 @@ run_app() {
 
 # Internal phase: invoked as `with-gui-lock.sh run-e2e.sh --launch-phase SPEC OUT RESET` with env from the parent.
 if (( ${#PHASE_ARGS} )); then
-  LOCK_OWNER="$HOME/Developer/dew-gui/.gui.lock/owner"
+  LOCK_OWNER="${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}/.gui.lock/owner"
   PROFILE="$DEW_E2E_PROFILE"; FX_URL="$DEW_E2E_FX_URL"
   run_app "${PHASE_ARGS[1]}" "${PHASE_ARGS[2]}" "${PHASE_ARGS[3]}"
   exit $?
 fi
 
 TS="$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$ROOT/artifacts/e2e"
+# Runs can start in the same second: background runs go side by side, from one checkout too.
 DEST="$ROOT/artifacts/e2e/$TS"
+for n in {2..100}; do
+  mkdir "$DEST" 2>/dev/null && break
+  DEST="$ROOT/artifacts/e2e/$TS-$n"
+done
 WORK="$(mktemp -d /tmp/dew-e2e-$TS-XXXX)"
-PROFILE="/tmp/dew-e2e-profile-$TS"
-mkdir -p "$DEST"
+PROFILE="$(mktemp -d /tmp/dew-e2e-profile-$TS-XXXX)"
 
 # ---- real-profile mode: a private clone of the source profile + its preferences suite ----
 suite_for() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
@@ -214,6 +219,7 @@ trap 'exit 143' TERM HUP
 if [[ -n "$SOURCE_PROFILE" ]]; then
   [[ -f "$SOURCE_PROFILE/Dew.sqlite" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
   pgrep -f -- "--user-data-dir=$SOURCE_PROFILE" >/dev/null && { log "--profile: the source profile is open in an app; quit it first"; exit 2; }
+  rmdir "$PROFILE"
   PROFILE="$(mktemp -d /tmp/dew-e2e-real-$TS-XXXX)" && chmod 700 "$PROFILE" || exit 2
   cp -cR "$SOURCE_PROFILE/." "$PROFILE/" || { log "--profile: clone failed"; rm -rf "$PROFILE"; exit 2; }
   for p in "$PROFILE" "/private$PROFILE"; do
@@ -260,8 +266,11 @@ RESULTS=()
 for phase in "${PHASES[@]}"; do
   spec="${phase%:*}"; reset="${phase##*:}"
   out="$WORK/out-$(phase_dir "$spec")"
-  # Only the app launch holds the GUI lock (shared with other runs via scripts/with-gui-lock.sh).
-  "$ROOT/scripts/with-gui-lock.sh" "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
+  # Only the app launch holds its place in the GUI queue (shared with other runs via scripts/with-gui-lock.sh): alone
+  # in the foreground, side by side with other background runs in background mode. Stress and perf suites run alone
+  # either way (`all` has stress in it).
+  queue_mode=(); [[ "$DEW_BG" != 0 && ",$spec," != *,(all|stress|perf|uiperf)* ]] && queue_mode=(--background)
+  "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
   (( prc > RC )) && RC=$prc
   [[ $prc == 4 || $prc == 75 ]] && break
@@ -294,7 +303,7 @@ else
 fi
 EXT_CRASH=($DEST/*/crash-external/*(N))
 (( ${#EXT_CRASH} )) && { log "CRASH REPORTS: ${EXT_CRASH[*]}"; (( RC < 1 )) && RC=1; }
-ln -sfn "$TS" "$ROOT/artifacts/e2e/latest"
+ln -sfn "${DEST:t}" "$ROOT/artifacts/e2e/latest"
 log "artifacts: $DEST (exit $RC)"
 (( OPEN )) && open "$DEST"
 rm -rf "$WORK"

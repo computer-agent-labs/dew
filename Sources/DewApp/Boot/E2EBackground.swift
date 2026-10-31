@@ -14,6 +14,9 @@ import QuartzCore
 ///   sweep's drag tests).
 /// - A key nothing takes doesn't beep (`NSResponder.noResponder(for:)`). A posted key often has no field to go to in an
 ///   inactive app. Text views calling `NSBeep()` themselves (⌫ in an empty field) still beep.
+/// - The clipboard and the find pasteboard are this process's own (`NSPasteboard.general`, `.find`; Chromium asks for
+///   the same ones). The real ones are shared across the Mac: tests copying would overwrite what the user copied, and
+///   runs side by side would read each other's text.
 enum E2EBackground {
   static let enabled = ProcessInfo.processInfo.arguments.contains("--e2e-background")
 
@@ -39,6 +42,31 @@ enum E2EBackground {
       return "background mode (--e2e-background): fullscreen switches Spaces"
     }
     return nil
+  }
+
+  // MARK: The clipboard
+
+  /// The Mac's real clipboard, kept only so a test can see nothing wrote to it (`changeCount`): what's on it is the user's.
+  nonisolated(unsafe) private(set) static var systemClipboard: NSPasteboard?
+  nonisolated(unsafe) fileprivate static var privatePasteboards: [NSPasteboard.Name: NSPasteboard] = [:]
+
+  @MainActor private static func installPrivatePasteboards() {
+    systemClipboard = NSPasteboard.general
+    let process = ProcessInfo.processInfo.processIdentifier
+    for name in [NSPasteboard.Name.general, .find] {
+      privatePasteboards[name] = NSPasteboard(name: NSPasteboard.Name("com.dewbrowser.e2e.\(process).\(name.rawValue)"))
+    }
+    let type: AnyClass = NSPasteboard.self
+    for (original, replacement) in [("generalPasteboard", #selector(NSPasteboard.e2eBackground_general)),
+                                    ("pasteboardWithName:", #selector(NSPasteboard.e2eBackground_pasteboard(name:)))] {
+      if let a = class_getClassMethod(type, NSSelectorFromString(original)), let b = class_getClassMethod(type, replacement) {
+        method_exchangeImplementations(a, b)
+      }
+    }
+    // The pasteboard server keeps a named pasteboard until it's released.
+    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+      for pasteboard in privatePasteboards.values { pasteboard.releaseGlobally() }
+    }
   }
 
   // MARK: Keeping every window on the test desktop
@@ -81,6 +109,7 @@ enum E2EBackground {
        let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
       method_exchangeImplementations(a, b)
     }
+    installPrivatePasteboards()
     guard let space = spaceID else { return }
     guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
           let connSym = dlsym(sky, "SLSMainConnectionID"), let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {
@@ -228,6 +257,17 @@ extension NSResponder {
       return
     }
     e2eBackground_noResponder(for: eventSelector)
+  }
+}
+
+extension NSPasteboard {
+  @objc fileprivate class func e2eBackground_general() -> NSPasteboard {
+    E2EBackground.privatePasteboards[.general]!
+  }
+
+  // Calls the original implementation (the selectors were exchanged).
+  @objc fileprivate class func e2eBackground_pasteboard(name: NSPasteboard.Name) -> NSPasteboard {
+    E2EBackground.privatePasteboards[name] ?? e2eBackground_pasteboard(name: name)
   }
 }
 

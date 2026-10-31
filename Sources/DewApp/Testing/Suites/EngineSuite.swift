@@ -69,6 +69,22 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(reached, 5, "the first click after load reaches the page every time")
       }
 
+      s.test("clipboard: a page's copy stays in this app in background mode", requires: web) { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        let system = try ctx.unwrap(E2EBackground.systemClipboard, "the Mac's clipboard")
+        let changes = system.changeCount
+        let text = "e2e-\(UUID().uuidString)"
+        NSPasteboard.general.clearContents()
+        let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html", ["via": "clipboard"]))
+        ctx.onCleanup { br.handle.close(force: true); br.host.close() }
+        let copied = try await ctx.js(br.handle, """
+          (() => { const t = document.createElement('textarea'); t.value = '\(text)'; document.body.append(t); t.select(); return document.execCommand('copy') })()
+          """, userGesture: true).bool
+        ctx.expect(copied == true, "the page's copy command ran")
+        try await ctx.waitUntil("the page's text is on this app's clipboard", timeout: 3) { NSPasteboard.general.string(forType: .string) == text }
+        ctx.expectEqual(system.changeCount, changes, "the Mac's clipboard wasn't written to")
+      }
+
       // MARK: Navigation & state
       s.test("nav: load, title/url/loading state, back/forward/reload, history, same-document", requires: web) { ctx in
         let f = ctx.fixtures!
@@ -1264,6 +1280,7 @@ final class EngineSuites: E2ESuiteProvider {
         }
         let crashed = await ctx.poll(timeout: 8) { br.state.isCrashed || !br.probe.renderTerminations.isEmpty }
         if !crashed { try ctx.skip("chrome://crash not honoured by this engine build") }
+        _ = await ctx.poll(timeout: 2) { br.state.isCrashed && !br.probe.renderTerminations.isEmpty }   // two callbacks, one after the other
         ctx.expect(br.state.isCrashed, "state.isCrashed")
         ctx.expect(!br.probe.renderTerminations.isEmpty, "renderProcessTerminated delivered", "\(br.probe.renderTerminations)")
         let a = try ctx.fixture("/nav/b.html")

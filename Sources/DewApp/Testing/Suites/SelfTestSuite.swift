@@ -70,6 +70,20 @@ final class SelfTestSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the beep for the unhandled key is kept quiet", timeout: 2) { E2EBackground.silencedBeeps > before }
       }
 
+      s.test("background: the clipboard and find pasteboard are this app's own") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        let system = try ctx.unwrap(E2EBackground.systemClipboard, "the Mac's clipboard")
+        let changes = system.changeCount
+        ctx.expect(NSPasteboard.general.name != .general, "NSPasteboard.general isn't the Mac's clipboard")
+        ctx.expect(NSPasteboard(name: .general) === NSPasteboard.general, "asking for it by name gives the same one")
+        ctx.expect(NSPasteboard(name: .find).name != .find, "the find pasteboard isn't the Mac's")
+        let text = "e2e-\(UUID().uuidString)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        ctx.expectEqual(NSPasteboard.general.string(forType: .string), text, "copied here, read back here")
+        ctx.expectEqual(system.changeCount, changes, "the Mac's clipboard wasn't written to")
+      }
+
       s.test("input: modifier shortcuts carry flags + flagsChanged") { ctx in
         let w = try await ctx.testWindow("modifiers")
         var keys: [(String, NSEvent.ModifierFlags)] = []
