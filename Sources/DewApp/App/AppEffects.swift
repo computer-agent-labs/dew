@@ -311,8 +311,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// none: the preferred one, "Shared with me" by default, where the page goes last). A page already open there at that
   /// address is shown instead of a copy (another workspace picked for it gets one). It previews in a link's mini-window
   /// ("Keep in <workspace>") unless Preferences › External links says otherwise; then it shows in the main window, with
-  /// a toast to change where it went.
-  func openLinkFromOtherApp(_ url: URL) {
+  /// a toast to change where it went. The mini-window opens on `screen` (⌥⌘N's bar's), else on the display in use.
+  func openLinkFromOtherApp(_ url: URL, screen: NSScreen? = nil) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     let tab: BrowserTab
@@ -338,22 +338,26 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
       AppActivation.activate()
     } else {
-      openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil)
+      openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil, screen: screen)
       miniWindows.bringForward(tabID: tab.id)
     }
   }
 
   /// Links from other apps share one mini-window (2026-10-29): a new one takes the place of the one open, whose
-  /// page stays where its Keep said, as if it had been closed.
-  private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool) {
+  /// page stays where its Keep said, as if it had been closed. Its place too, unless that's on another display than
+  /// `screen` (nil: the display in use): then the new one opens in the middle of `screen`.
+  private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool, screen: NSScreen? = nil) {
+    let screen = screen ?? MiniWindowRegistry.screenInUse
     var frame: NSRect?
     for other in miniWindows.externalTabs where other !== tab {
-      frame = frame ?? miniWindows.window(for: other.id)?.frame
+      if frame == nil, let window = miniWindows.window(for: other.id), screen.map({ MiniWindowRegistry.isOn($0, window.screen) }) ?? true {
+        frame = window.frame
+      }
       // It stays where it is: a late redirect doesn't take the main window to it.
       other.liveState.openingFromExternalLink = false
       closeMiniWindow(other)
     }
-    miniWindows.open(tab: tab, app: app, index: 0, external: true, frame: frame, alreadyOpen: alreadyOpen)
+    miniWindows.open(tab: tab, app: app, index: 0, external: true, frame: frame, alreadyOpen: alreadyOpen, screen: screen)
     app.refreshDisplayedTabs(immediately: true)
   }
 
@@ -382,9 +386,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return (true, true)
   }
 
-  /// An open page picked in ⌥⌘N's bar: shown in a mini-window, Dew brought forward with it.
-  func openInMiniWindow(_ tab: BrowserTab) {
-    openMiniWindows(for: [tab])
+  /// An open page picked in ⌥⌘N's bar: shown in a mini-window on `screen` (the bar's), Dew brought forward with it.
+  func openInMiniWindow(_ tab: BrowserTab, screen: NSScreen? = nil) {
+    miniWindows.open(tab: tab, app: app, index: 0, screen: screen)
+    app.refreshDisplayedTabs(immediately: true)
     miniWindows.bringForward(tabID: tab.id)
   }
 

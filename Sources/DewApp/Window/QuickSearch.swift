@@ -116,6 +116,13 @@ final class QuickSearchPanel {
 
   var isShown: Bool { panel?.isVisible == true }
   var window: NSWindow? { panel }
+  /// The display the bar was last shown on, while it's still connected: what's picked in it opens there
+  /// (2026-10-30), though the panel is gone by then.
+  var screen: NSScreen? {
+    guard let shownOn else { return nil }
+    return NSScreen.screens.first { MiniWindowRegistry.isOn(shownOn, $0) }
+  }
+  private var shownOn: NSScreen?
 
   /// Shows the panel on the screen with the pointer, with a fresh bar. Keys typed right after ⌥⌘N go to its field: the
   /// bar is presented, laid out and focused before the panel shows, not on a later pass (the "ttp://" loss).
@@ -129,6 +136,7 @@ final class QuickSearchPanel {
     system.env.presentQuickSearch()
     let mouse = NSEvent.mouseLocation
     let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    shownOn = screen
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let root = QuickSearchPanelView(system: system, maxHeight: visible.height - 2 * Self.cornerInset,
                                     resized: { [weak self] size in

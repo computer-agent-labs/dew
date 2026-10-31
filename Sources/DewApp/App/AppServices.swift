@@ -66,6 +66,8 @@ final class AppServices {
   @ObservationIgnored var showQuickSearch: (@MainActor () -> Void)?
   /// Closes ⌥⌘N's bar (`QuickSearchPanel.hide`), before what was picked in it opens.
   @ObservationIgnored var hideQuickSearch: (@MainActor () -> Void)?
+  /// The display ⌥⌘N's bar was last shown on (`QuickSearchPanel.screen`): what's picked in it opens there.
+  @ObservationIgnored var quickSearchScreen: (@MainActor () -> NSScreen?)?
 
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard) throws {
     self.engine = engine

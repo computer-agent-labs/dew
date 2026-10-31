@@ -21,10 +21,18 @@ final class MiniWindowRegistry {
   ///     centred, cascaded by `index`.
   ///   - alreadyOpen: a link from another app showing the page it found open (2026-10-29): another workspace
   ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
-  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, frame: NSRect? = nil, alreadyOpen: Bool = false) {
+  ///   - screen: the display it opens on (⌥⌘N's bar's); nil: `screenInUse`. Unused with `frame`.
+  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, frame: NSRect? = nil, alreadyOpen: Bool = false,
+            screen: NSScreen? = nil) {
     guard !app.requiresSignIn else { return }
     if let existing = controllers[tab.id] {
-      // The same link again while its page shows here: still the link's own page (or still the one found open).
+      // The same link again while its page shows here: still the link's own page (or still the one found open). Asked
+      // for on another display (⌥⌘N's bar there, or a link with the display in use there), it moves there — not out of
+      // full screen or the Dock.
+      if let screen, let window = existing.window, !Self.isOn(screen, window.screen),
+         !window.styleMask.contains(.fullScreen), !window.isMiniaturized {
+        window.setFrameOrigin(Self.centeredOrigin(for: window.frame.size, on: screen))
+      }
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
@@ -32,7 +40,8 @@ final class MiniWindowRegistry {
     // (BrowserHostView only takes a popped-out page when it is the mini-window's).
     let id = UUID()
     tab.liveState.miniWindowID = id
-    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external) { [weak self] app in
+    let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external,
+                                          screen: frame == nil ? screen ?? Self.screenInUse : nil) { [weak self] app in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
@@ -49,6 +58,34 @@ final class MiniWindowRegistry {
       controller.state.showsTip = true
     }
     controller.showWindow(nil)
+  }
+
+  /// The display in use: the key Dew window's while Dew is in front, else the pointer's (a link clicked in another
+  /// app). A new mini-window opens there, not on the main display (⌥⌘N's picks on an external display
+  /// opened on the laptop's).
+  static var screenInUse: NSScreen? {
+    if NSApp.isActive, let screen = NSApp.keyWindow?.screen { return screen }
+    let mouse = NSEvent.mouseLocation
+    return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+  }
+
+  /// A window of `size` centred on `screen` as `NSWindow.center()` places it on its own (across the middle, a little above
+  /// it), inside the screen's visible frame.
+  static func centeredOrigin(for size: NSSize, on screen: NSScreen) -> NSPoint {
+    let visible = screen.visibleFrame
+    let x = visible.midX - size.width / 2
+    let y = visible.minY + max(0, visible.height - size.height) * 2 / 3
+    return NSPoint(x: max(visible.minX, x).rounded(), y: min(y, visible.maxY - size.height).rounded())
+  }
+
+  /// A window's `windowScreen` is `screen`'s display (AppKit may hand out a new `NSScreen` for the same one).
+  static func isOn(_ screen: NSScreen, _ windowScreen: NSScreen?) -> Bool {
+    guard let windowScreen else { return false }
+    let key = NSDeviceDescriptionKey("NSScreenNumber")
+    guard let a = screen.deviceDescription[key] as? NSNumber, let b = windowScreen.deviceDescription[key] as? NSNumber else {
+      return screen == windowScreen
+    }
+    return a == b
   }
 
   /// M in a mini-window: its "Keep in" ⌄ list (a link from another app's; a popped-out page has none).
@@ -260,7 +297,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// window's state lives on while its mini-windows do.
   private(set) var app: AppState
 
-  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, onClose: @escaping (AppState) -> Void) {
+  /// - Parameter screen: the display it's centred on (`MiniWindowRegistry.screenInUse`); nil: the main one.
+  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, screen: NSScreen?, onClose: @escaping (AppState) -> Void) {
     self.id = id
     self.tab = tab
     self.app = app
@@ -295,7 +333,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     if external { workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app) }
     window.contentView = makeRootView(tab: tab)
     workspaceList?.prepareSoon()
-    window.center()
+    // On the display in use, not the main one `center()` picks for a window not yet shown.
+    if let screen { window.setFrameOrigin(MiniWindowRegistry.centeredOrigin(for: window.frame.size, on: screen)) } else { window.center() }
     var origin = window.frame.origin
     origin.x += CGFloat(20 * index)
     origin.y -= CGFloat(44 * index)

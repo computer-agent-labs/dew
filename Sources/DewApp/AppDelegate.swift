@@ -179,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     app.services.showQuickSearch = { [weak self] in self?.showQuickSearch() }
     app.services.hideQuickSearch = { [weak self] in self?.quickSearch.hide() }
+    app.services.quickSearchScreen = { [weak self] in self?.quickSearch.screen }
     app.openCommandBar = { [weak env] request in
       guard let env else { return }
       switch request.mode {
