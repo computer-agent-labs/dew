@@ -10,6 +10,24 @@ import SwiftUI
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
   static let sizeKey = "popoutInitialFrameSize"
+  /// Dew's window that was key last (`lastKeyMiniWindowTabID`).
+  private weak var lastKeyWindow: NSWindow?
+  private var keyObserver: NSObjectProtocol?
+
+  init() {
+    keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+      let window = note.object as? NSWindow
+      MainActor.assumeIsolated { self?.lastKeyWindow = window }
+    }
+  }
+
+  /// The page of the mini-window that was key last, when it's still on screen and no other window has been key since.
+  /// Dew behind another app has no key window, and `NSApp.orderedWindows` can't say which is in front: off the active
+  /// Space it's creation order.
+  var lastKeyMiniWindowTabID: UUID? {
+    guard let window = lastKeyWindow, window.isVisible, !window.isMiniaturized else { return nil }
+    return tabID(for: window)
+  }
 
   var tabs: [BrowserTab] { controllers.values.compactMap(\.tab) }
 

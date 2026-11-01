@@ -524,7 +524,7 @@ extension BrowserWindows: TabRuntimeHost {
     return (keyMini ?? activeEffects).pageWithPopupShown()
   }
 
-  func pageInKeyMiniWindow() -> BrowserTab? { activeEffects.pageInKeyMiniWindow() }
+  func pageInFocusedMiniWindow() -> BrowserTab? { activeEffects.pageInFocusedMiniWindow() }
 
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { effects(for: tab).present(jsDialog: jsDialog, for: tab) }
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { effects(for: tab).present(permission: permission, for: tab) }

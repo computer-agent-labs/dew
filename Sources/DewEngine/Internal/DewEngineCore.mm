@@ -1325,7 +1325,7 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
         [browser close:YES];
         return;
       }
-      [s.delegate engine:s didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
+      [s deliverUnparentedBrowser:browser];
     });
     return;
   }
@@ -1339,8 +1339,24 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
       [browser close:YES];
       return;
     }
-    [self.delegate engine:self didCreateUnparentedBrowser:browser disposition:DewDispositionNewForegroundTab];
+    [self deliverUnparentedBrowser:browser];
   });
+}
+
+// The app decides where it shows by what it is (an extension's popup window or a tab), so it waits for Chrome's window:
+// usually tens of milliseconds, the time Chrome takes to show it.
+- (void)deliverUnparentedBrowser:(DewBrowser*)browser {
+  __weak DewEngineCore* weakSelf = self;
+  __weak DewBrowser* weakBrowser = browser;
+  [browser whenForeignWindowKnown:^{
+    DewEngineCore* s = weakSelf;
+    DewBrowser* b = weakBrowser;
+    if (!s || !b || b.isClosed) {
+      return;
+    }
+    [s.delegate engine:s didCreateUnparentedBrowser:b
+           disposition:b.foreignWindowIsPopup ? DewDispositionNewPopup : DewDispositionNewForegroundTab];
+  }];
 }
 
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds {

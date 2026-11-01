@@ -669,6 +669,9 @@ struct ProcessQuery {
   double _topEdgeMeasureMicros;    // of which the column measurement
   NSInteger _fillCorrections;
   BOOL _foreignWindow;  // lives in a Chrome-created (adopted) window, not our own CefWindow
+  BOOL _foreignWindowKnown;
+  BOOL _foreignWindowIsPopup;
+  void (^_foreignWindowKnownBlock)(void);
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -1069,6 +1072,27 @@ struct ProcessQuery {
   return _foreignWindow;
 }
 
+- (BOOL)foreignWindowIsPopup {
+  return _foreignWindowIsPopup;
+}
+
+- (void)whenForeignWindowKnown:(void (^)(void))block {
+  if (_foreignWindowKnown) {
+    block();
+  } else {
+    _foreignWindowKnownBlock = [block copy];
+  }
+}
+
+- (void)foreignWindowBecameKnown {
+  _foreignWindowKnown = YES;
+  void (^block)(void) = _foreignWindowKnownBlock;
+  _foreignWindowKnownBlock = nil;
+  if (block) {
+    block();
+  }
+}
+
 - (void)beginForeignWindowAdoption {
   _foreignWindow = YES;
   if (!getenv("DEW_ENGINE_NO_EARLY_ADOPT")) {  // kill switch: adopt only by polling (window shown by Chrome first)
@@ -1132,6 +1156,7 @@ struct ProcessQuery {
     } else {
       [PendingForeignAdoptions() removeObject:self];
       Log("adoptForeignBrowser: no window after %d attempts", attempt);
+      [self foreignWindowBecameKnown];
     }
     return;
   }
@@ -1140,6 +1165,10 @@ struct ProcessQuery {
 
 - (void)adoptForeignWindow:(NSWindow*)w how:(NSString*)how {
   [PendingForeignAdoptions() removeObject:self];
+  // CEF says the same for every Chrome-created browser (IsPopup, GetOpenerIdentifier). Chrome's window tells: tabs and
+  // normal windows are BrowserNativeWidgetWindow (immersive full screen), popups the plain widget. A new name in Chromium
+  // reads as "not a popup": self-test chrometabs and E2E ui/mini-window catch it.
+  _foreignWindowIsPopup = [NSStringFromClass(w.class) isEqualToString:@"NativeWidgetMacNSWindow"];
   Log("adoptForeignBrowser: window=%s %s: visible=%d alpha=%.2f key=%d", NSStringFromClass(w.class).UTF8String,
       how.UTF8String, w.isVisible, w.alphaValue, w.isKeyWindow);
   {
@@ -1158,6 +1187,7 @@ struct ProcessQuery {
     [self tryReparent];
     [self updateGhostVisibility];
   }
+  [self foreignWindowBecameKnown];
 }
 
 - (void)popupChildReady:(DewBrowser*)child {

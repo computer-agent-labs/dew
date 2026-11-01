@@ -74,6 +74,7 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
   var downloads: [Int: any DownloadItem] = [:]
   var downloadEvents: [String] = []
   var unparented: [any BrowserHandle] = []
+  var lastUnparentedDisposition: OpenDisposition?
   var closedIDs: [BrowserID] = []
   var requestedCloseIDs: [BrowserID] = []
   var childOpens: [(parent: BrowserID, child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)] = []
@@ -498,6 +499,7 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {
     record("unparented \(browser.id)")
+    lastUnparentedDisposition = disposition
     unparented.append(browser)
     adopt(browser, select: true)
   }

@@ -171,6 +171,36 @@ extension UISuites {
       ctx.expectEqual(sidebarPages(), pagesBefore, "still no page in the sidebar")
     }
 
+    s.test("mini-window: with no window key, an extension's popup window shows over the mini-window that was key last; its tab is a page",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      guard NSApp.keyWindow == nil else { try ctx.skip("a window is key: this is for Dew behind another app") }
+      _ = try await ctx.probeExtension()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html", makeKey: false)
+      // It can't become key behind another app: what `MiniWindowRegistry` hears when it does.
+      NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: mini)
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+      try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+
+      let tabURL = try ctx.fixture("/popup/child.html", ["via": "chrome-tabs-create"])
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: '\(tabURL.absoluteString)'}, '*'), true)")
+      @MainActor func extensionTab() -> BrowserTab? { app.library.workspaces.flatMap(\.tabs).first { $0.url == tabURL } }
+      try await ctx.waitUntil("the extension's tab is a page in the sidebar", timeout: 15) { extensionTab() != nil }
+      ctx.expect(questions.current == nil, "no card over the page")
+      app.actions.removeTab(try ctx.unwrap(extensionTab(), "the extension's tab"), canUndo: false)
+
+      let windowURL = try ctx.fixture("/popup/child.html", ["via": "chrome-windows-create"])
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-window', url: '\(windowURL.absoluteString)'}, '*'), true)")
+      try await ctx.waitUntil("the extension's window shows in the mini-window", timeout: 15) { questions.current?.isPopup == true }
+      let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID() ?? ""), "extension window browser")
+      try await ctx.waitUntil("it's hosted in the mini-window", timeout: 5) { ext.view.window === mini }
+      ctx.expect(app.library.workspaces.flatMap(\.tabs).allSatisfy { $0.url != windowURL }, "not a page in the sidebar")
+
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'close-window'}, '*'), true)")
+      try await ctx.waitUntil("its card goes", timeout: 10) { questions.current == nil }
+    }
+
     s.test("mini-window: Done answers what its page was asking no; nothing moves to the main window",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, _) = try await ctx.shell()

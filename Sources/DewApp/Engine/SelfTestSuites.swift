@@ -2314,6 +2314,9 @@ extension SelfTestRunner {
     ]
     for (name, js, expect) in cases {
       let r = await chromeTab(name, control: control, expect: expect) { await self.eval(control.handle, js, gesture: true) }
+      // Only a popup window reaches the app as one (`TabRuntime.unparented`: a card over the page in focus).
+      let disposition = harness.lastUnparentedDisposition
+      check("chrometab-\(name)-disposition", disposition == (name == "windows-create-popup" ? .newPopup : .newForegroundTab), "\(String(describing: disposition))")
       let closed = await closeChromeTab(r, control: control)
       check("chrometab-\(name)", r.ok && closed, (r.ok ? "adopted as a Dew tab, no Chrome window; " : "") + r.detail.joined(separator: " | ") + " closed=\(closed)")
     }

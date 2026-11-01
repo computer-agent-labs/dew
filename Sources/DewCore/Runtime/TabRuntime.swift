@@ -19,8 +19,9 @@ public protocol TabRuntimeHost: AnyObject {
   /// The page whose popup (a sign-in window, a Peek) is on top in the key window, if any: a page an extension opens
   /// then shows over that popup (`TabRuntime.unparented`).
   func pageWithPopupShown() -> BrowserTab?
-  /// The page in the key mini-window, if any: a page an extension opens then shows over it (`TabRuntime.unparented`).
-  func pageInKeyMiniWindow() -> BrowserTab?
+  /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
+  /// extension's popup window then shows over it (`TabRuntime.unparented`).
+  func pageInFocusedMiniWindow() -> BrowserTab?
   /// A page's questions; `tab` is the asking page's (`TabRuntime.askingTab(for:)`: a popup's are its opener's).
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
@@ -48,7 +49,7 @@ public extension TabRuntimeHost {
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
   func pageWithPopupShown() -> BrowserTab? { nil }
-  func pageInKeyMiniWindow() -> BrowserTab? { nil }
+  func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
@@ -1800,11 +1801,12 @@ public final class TabRuntime {
   }
 
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
-    // A window an extension opens while a popup is up (a password manager's passkey or unlock window during a sign-in
-    // popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind it. Its
-    // popup's page is the asker; the popup below comes back once the extension closes its window. The same over a page
-    // in a mini-window, popup or not: the sidebar is in the main window, behind it.
-    if disposition != .newBackgroundTab, let source = host?.pageWithPopupShown() ?? host?.pageInKeyMiniWindow(),
+    // A popup window an extension opens while a popup is up (a password manager's passkey or unlock window during a
+    // sign-in popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind
+    // it. Its popup's page is the asker; the popup below comes back once the extension closes its window. The same over
+    // a page in a mini-window, popup or not: the sidebar is in the main window, behind it. An extension's tab or normal
+    // window is a page, wherever the person is.
+    if disposition == .newPopup, let source = host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow(),
        !source.isPrivatePage || browser.profile.isIncognito {
       popups[browser.id] = source.id
       popupHandles[browser.id] = browser

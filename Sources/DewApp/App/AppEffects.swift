@@ -450,15 +450,21 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
-  /// The page whose popup is on top in the key window (this window's, or one of its mini-windows').
+  /// The mini-window in focus: the key one; behind another app (no key window), the one that was key last.
+  private var focusedMiniWindowTabID: UUID? {
+    NSApp.keyWindow == nil ? miniWindows.lastKeyMiniWindowTabID : app.miniWindowTabID
+  }
+
+  /// The page whose popup is on top in the window in focus (this window, or one of its mini-windows).
   func pageWithPopupShown() -> BrowserTab? {
-    guard case .popup(_, let sourceID) = app.keyWindowModals.current else { return nil }
+    let modals = focusedMiniWindowTabID.flatMap { miniWindows.modals(for: $0) } ?? app.modals
+    guard case .popup(_, let sourceID) = modals.current else { return nil }
     return app.library.tab(withID: sourceID)
   }
 
-  /// The page in the key mini-window.
-  func pageInKeyMiniWindow() -> BrowserTab? {
-    app.miniWindowTabID.flatMap(app.library.tab(withID:))
+  /// The page in the mini-window in focus.
+  func pageInFocusedMiniWindow() -> BrowserTab? {
+    focusedMiniWindowTabID.flatMap(app.library.tab(withID:))
   }
 
   func popupDidClose(_ popup: any BrowserHandle) {

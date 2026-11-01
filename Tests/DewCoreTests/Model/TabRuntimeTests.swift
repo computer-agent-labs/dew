@@ -19,8 +19,8 @@ final class TabRuntimeTests: XCTestCase {
     func externalLinkDidRedirect(_ tab: BrowserTab) { redirected.append(tab) }
     var shownPopupPage: BrowserTab?
     func pageWithPopupShown() -> BrowserTab? { shownPopupPage }
-    var keyMiniWindowPage: BrowserTab?
-    func pageInKeyMiniWindow() -> BrowserTab? { keyMiniWindowPage }
+    var focusedMiniWindowPage: BrowserTab?
+    func pageInFocusedMiniWindow() -> BrowserTab? { focusedMiniWindowPage }
   }
 
   var engine: MockBrowserEngine!
@@ -1084,7 +1084,7 @@ final class TabRuntimeTests: XCTestCase {
     await nextTurn()
     let signIn = host.popups[0].0 as! MockBrowserHandle
     host.shownPopupPage = source
-    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!)
+    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
     XCTAssertEqual(ws.tabs.count, 1, "not a page in the sidebar, behind the popup")
     XCTAssertEqual(host.popups.count, 2)
     let ext = host.popups[1].0
@@ -1097,10 +1097,26 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(signIn.isClosed)
   }
 
+  func testUnparentedTabIsAPageEvenOverAPopupOrMiniWindow() {
+    let source = openTab("https://a.com")
+    host.shownPopupPage = source
+    host.focusedMiniWindowPage = source
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
+    XCTAssertEqual(ws.tabs.count, 2, "an extension's tab is a page in the sidebar")
+    XCTAssertTrue(host.popups.isEmpty, "no card over the page")
+  }
+
+  func testUnparentedPopupWindowIsAPageWithNothingInFocus() {
+    _ = openTab("https://a.com")
+    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    XCTAssertEqual(ws.tabs.count, 2)
+    XCTAssertTrue(host.popups.isEmpty)
+  }
+
   func testUnparentedBrowserShowsOverAMiniWindowPage() {
     let source = openTab("https://a.com")
-    host.keyMiniWindowPage = source
-    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!)
+    host.focusedMiniWindowPage = source
+    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
     XCTAssertEqual(ws.tabs.count, 1, "not a page in the sidebar, in the main window behind the mini-window")
     XCTAssertEqual(host.popups.count, 1)
     let ext = host.popups[0].0

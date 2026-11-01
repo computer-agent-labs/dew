@@ -263,6 +263,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser;
 /// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
 - (void)beginForeignWindowAdoption;
+/// Runs `block` once this browser's Chrome window is known, or Chrome never made one (≤ 5 s); not if it closes first.
+- (void)whenForeignWindowKnown:(void (^)(void))block;
+/// Its Chrome window is a popup one (`chrome.windows.create({type: 'popup'})`), not a tab's or a normal window's. Valid
+/// from `whenForeignWindowKnown:`.
+@property(nonatomic, readonly) BOOL foreignWindowIsPopup;
 /// YES when hosted by a CefBrowserView (our own tabs and their views-hosted popups); NO for Chrome-created ones.
 - (BOOL)isViewsHosted;
 - (void)popupChildReady:(DewBrowser*)child;
