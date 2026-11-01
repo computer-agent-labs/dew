@@ -20,6 +20,7 @@ fixtures are synthetic.
 | flush | `BrowserEngine.flushCookies(profile:)` | CefCookieManager::FlushStore |
 | where stores are | `WebKitCookieStores`, `LegacyStoreLocator`, `LegacyCookieImportPlan` | |
 | SigmaOS import | `LegacyCookieImportPlan` + `LegacyCookieImporter` (`Import/LegacyCookieImport.swift`), `LegacyImportFlow` | counts only |
+| cloud session | `SyncDump.Cookie` ↔ `CookieRecord` (`SyncDumpBuilder.cookieDumps`, `SyncDumpReader`), then `ChromiumCookieRules.prepare` and `importCookies` (`SyncSessionReplacer.mergeCookies`) | partitioned cookies arrive unpartitioned (Limitations) |
 
 Readers describe the source faithfully; target-specific changes happen only in `ChromiumCookieRules`,
 which returns a `CookieConversionReport` (counts) explaining every cookie that doesn't arrive.
@@ -115,7 +116,7 @@ profile's own, newer cookie wins; a re-run imports nothing twice), applies `Chro
 | creation | Float64 since 2001 | `Date?` | **CEF 154 ignores it on SetCookie**: becomes the import time (readback verified) |
 | last access | `AccessTime` in the trailing plist | `Date?` | ignored by CEF on SetCookie; reported on read |
 | partition (CHIPS) | `StoragePartition` in the plist | `partitionKey` | CefCookie has no partition field: partitioned cookies are **dropped on import** (`skippedPartitioned`, never widened) and **reported without their key on read** |
-| priority | — | `.medium` default | ignored by CEF on SetCookie (stores medium) |
+| priority | — | `.medium` default | kept: high and low read back from the engine (`sync` E2E, download). A cookie from a WebKit store has none, so it arrives at medium |
 | source scheme | — | — | the import URL's scheme: `https` except `localhost`/`*.localhost`/`127.0.0.1` non-Secure cookies (`ChromiumCookieRules.setURL`). Scheme-bound cookies are off in CEF 154 (verified), so this only future-proofs |
 | name prefixes | — | `namePrefix`, `prefixViolation` | `__Secure-` needs Secure; `__Host-` needs Secure, host-only, path `/` (case-insensitive) → `skippedPrefix` |
 | ports, comment, set-by-JS | not persisted / bit 6 | not modelled | — |
@@ -161,12 +162,13 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
   `allCookies` must return every attribute, domain vs host-only via the engine's URL cookie lookup, a re-run imports
   nothing. Observed: Secure cookies are sent to `http://127.0.0.1` (loopback counts as secure); a non-Secure cookie
   imported through an https URL is still sent to http (no scheme binding); a CDP-set partitioned cookie is visible to
-  CEF's visitor without its key; creation time and priority are not kept by CEF.
+  CEF's visitor without its key; creation time is not kept by CEF.
 
 ## Limitations
 
-- Chromium side via CEF: creation / last-access time become the import time, priority becomes medium, partition keys
-  can be neither written nor read. Partitioned cookies are skipped on import and would read back as unpartitioned.
+- Chromium side via CEF: creation / last-access time become the import time, partition keys
+  can be neither written nor read. Partitioned cookies are skipped on import and would read back as unpartitioned, which
+  is how one reaches a cloud session: without its key, so it loads as an ordinary cookie on the other Mac.
 - WebKit → Chromium SameSite: WebKit sent unspecified-SameSite cookies cross-site; Chromium treats them as Lax. Embedded
   cross-site logins that relied on such cookies (or on non-Secure `SameSite=None` ones) need a new sign-in there.
 - Cookies Chromium refuses (values with `;`, public-suffix domains, broken prefixes) are counted, not converted.

@@ -89,8 +89,8 @@ NS_SWIFT_UI_ACTOR
            profile:(DewProfileKind)kind
          profileID:(nullable NSString*)profileID
         completion:(void (^)(NSInteger imported))completion;
-/// Stores cookies (host-only vs domain, path, Secure, HttpOnly, SameSite, expiry; CEF drops creation / last-access time
-/// and priority). `completion` receives how many Chromium accepted.
+/// Stores cookies (host-only vs domain, path, Secure, HttpOnly, SameSite, expiry, priority; CEF drops creation /
+/// last-access time). `completion` receives how many Chromium accepted.
 - (void)importCookies:(NSArray<DewCookie*>*)cookies
               profile:(DewProfileKind)kind
             profileID:(nullable NSString*)profileID

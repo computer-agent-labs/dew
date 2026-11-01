@@ -1624,7 +1624,7 @@ static NSString* const kWebStoreLabelScript =
       cc.has_expires = 1;
       cc.expires = DewCookieTime(c.expires);
     }
-    // CEF 154's SetCookie ignores creation / last-access (and priority): Chromium stamps the import time. Passed anyway
+    // CEF 154's SetCookie ignores creation / last-access: Chromium stamps the import time. Passed anyway
     // (a creation time must accompany a last-access time in CreateSanitizedCookie) should a later CEF honour them.
     if (c.creation) {
       cc.creation = DewCookieTime(c.creation);

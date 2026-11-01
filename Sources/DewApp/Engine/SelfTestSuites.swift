@@ -1668,7 +1668,6 @@ extension SelfTestRunner {
     let old = byName["s-old"]
     check("readback-lifetime", near(old?.expiresDate, now + 30 * day),
           "cookie created 730 days ago: expires in \(old?.expiresDate.map { $0.timeIntervalSince(now) / day } ?? .nan) days")
-    notes.append("cookieimport: priority kept by CEF: \(byName["s-strict"]?.priority == .high) (CEF 154 stores medium)")
     let isoBack = Set(await engine.allCookies(profile: isolated).map(\.name))
     check("readback-no-leak", !back.contains { $0.name.hasPrefix("i-") } && isoBack == ["i-host", "i-alt"], "shared=\(back.count) isolated=\(isoBack.count)")
     // Domain vs host-only without a network: the cookies Chromium would send to a subdomain.
