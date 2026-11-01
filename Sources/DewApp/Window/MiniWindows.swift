@@ -798,8 +798,9 @@ struct MiniWindowRootView: View {
           .opacity(window.looksKey ? 1 : 0)
           .allowsHitTesting(window.looksKey)
           .animationWrapper(.easeInOut(duration: 0.2), value: window.looksKey)
-        // The first link from another app: under the header's right end, pointing at its ways out.
-        if window.showsTip, !fullscreen, !commandModalShowing, !window.showWorkspaceList {
+        // The first link from another app: under the header's right end, pointing at its ways out. Back once a card or
+        // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
+        if window.showsTip, !fullscreen, !pageQuestionShowing, !commandModalShowing, !window.showWorkspaceList {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }
             .frame(width: proxy.size.width - 10, alignment: .trailing)
             .offset(y: header + 4)

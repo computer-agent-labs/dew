@@ -197,7 +197,7 @@ extension UISuites {
 
 extension E2EContext {
   /// A fixture page opened from another app: its mini-window, key, with the page in it.
-  func externalMiniWindow(_ d: any E2EShellDriving, _ path: String) async throws -> (AppState, BrowserTab, NSWindow) {
+  func externalMiniWindow(_ d: any E2EShellDriving, _ path: String, makeKey: Bool = true) async throws -> (AppState, BrowserTab, NSWindow) {
     let delegate = try unwrap(NSApp.delegate as? AppDelegate, "app delegate")
     let app = try unwrap(delegate.appState, "app state")
     let url = try fixture(path, ["via": "external-\(UUID().uuidString.prefix(8))"])
@@ -210,8 +210,10 @@ extension E2EContext {
     onCleanup { app.actions.removeTab(tab, canUndo: false) }
     let mini = try unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "mini-window")
     env.registerOwnWindow(mini)
-    mini.makeKeyAndOrderFront(nil)
-    try await waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
+    if makeKey {
+      mini.makeKeyAndOrderFront(nil)
+      try await waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
+    }
     let b = try unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
     try await waitUntil("the page shows in the mini-window", timeout: 3) { b.view.window === mini }
     return (app, tab, mini)

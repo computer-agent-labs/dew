@@ -241,6 +241,35 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("miniWindow.tip.\(second.id.uuidString)", in: secondMini) == nil, "not again")
     }
 
+    s.test("mini-window: the first-link tip steps aside while a card is over the page; it's back when the card goes",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let key = MiniWindowRegistry.externalTipShownKey
+      let before = app.defaults.bool(forKey: key)
+      app.defaults.set(false, forKey: key)
+      ctx.onCleanup { app.defaults.set(before, forKey: key) }
+
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html", makeKey: false)
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+      let id = tab.id.uuidString
+      try await ctx.waitUntil("the tip shows", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }
+
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: mini)
+      try await ctx.waitUntil("the pop-up's card shows", timeout: 5) { questions.current?.isPopup == true }
+      try await ctx.waitUntil("the tip steps aside", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) == nil }
+      await ctx.sleep(0.4)
+      ctx.capture(mini, "mini-window-card-no-tip")
+
+      guard case .popup(let handle, _)? = questions.current else { try ctx.fail("no pop-up to close") }
+      app.runtime.closePopup(handle)
+      questions.dismissPopup(browserID: handle.id)
+      try await ctx.waitUntil("the card goes", timeout: 5) { questions.current == nil }
+      try await ctx.waitUntil("the tip is back", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }
+    }
+
     s.test("mini-window: ⌥⌘N's quick search: the bar floats alone; Esc opens nothing; an address opens in a mini-window",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
