@@ -3,9 +3,9 @@ import DewCore
 import SwiftUI
 
 /// Find-in-page bar. The shell places
-/// it above the page content and slides it in from the top; this view owns its own `palette.titleBar` background
-/// and the right-aligned field/count/step/Done row. From macOS 26 the background is the frame's glass with that fill,
-/// the page's top blurring through it (2026-10-29).
+/// it above the page content and slides it in from the top; this view owns its own background (`tint`) and the
+/// right-aligned field/count/step/Done row. From macOS 26 the background is the frame's glass with that fill, the page's
+/// top blurring through it (2026-10-29).
 struct FindBarView: View {
   let tab: BrowserTab
 
@@ -15,6 +15,15 @@ struct FindBarView: View {
   @State private var pendingFind: Task<Void, Never>?
 
   private var browser: (any BrowserHandle)? { app.runtime.browser(for: tab) }
+
+  /// In Magic the bar is this page's: it sits under the toolbar band, so it takes the band's look. The palette's title
+  /// bar is the focused pane's, and until the page's top is sampled (a few seconds) it has only the Mac's or the
+  /// previous page's colours, while the band already has the page's `theme-color`.
+  private var followsBand: Bool { palette.setting == .magic && !palette.incognito }
+
+  private var tint: PaneToolbarTint {
+    followsBand ? PaneToolbarTint(tab: tab, palette: palette) : PaneToolbarTint(color: palette.titleBar, colorScheme: palette.titleBarColorScheme)
+  }
 
   private var queryBinding: Binding<String> {
     Binding(
@@ -69,7 +78,7 @@ struct FindBarView: View {
           .frame(height: 30)
         }
 
-        ContentNavigationButton(title: "Done", style: .cancel, inModal: true, action: done)
+        ContentNavigationButton(title: "Done", style: followsBand ? .cancelOn(tint.color) : .cancel, inModal: true, action: done)
           .frame(width: 60)
           .accessibilityIdentifier("findBar.done")
       }
@@ -78,15 +87,15 @@ struct FindBarView: View {
     }
     .background {
       if LiquidGlass.isAvailable {
-        FrameGlass(fill: palette.titleBar, shape: Rectangle(),
+        FrameGlass(fill: tint.color, shape: Rectangle(),
                    fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
       } else {
-        palette.titleBar
+        tint.color
       }
     }
-    // On the title-bar colour, in its appearance: in Magic it is the page's (a white page's on a dark Mac, under the dark
+    // On its colour, in that colour's appearance: in Magic it is the page's (a white page's on a dark Mac, under the dark
     // frame), so the frame's appearance left the count and the arrows light on white.
-    .colorScheme(ifSet: palette.titleBarColorScheme)
+    .colorScheme(ifSet: tint.colorScheme)
     .onExitCommand(perform: done)
     .onAppear { isFocused = true }
     .accessibilityIdentifier("findBar")

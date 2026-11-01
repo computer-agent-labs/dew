@@ -7,6 +7,8 @@ import SwiftUI
 struct ContentNavigationButton: View {
   enum Style {
     case main, mainAlt, cancel
+    /// `cancel` on a surface of this colour rather than the frame's.
+    case cancelOn(Color)
     case plainFilled(Color)
   }
 
@@ -29,6 +31,8 @@ struct ContentNavigationButton: View {
     case .mainAlt: return palette.accentAlt.highlighted(hovered ? .low : nil)
     case .cancel:
       return inModal ? palette.background.highlighted(.low).highlighted(hovered ? .low : nil) : palette.background
+    case .cancelOn(let color):
+      return color.highlighted(.low).highlighted(hovered ? .low : nil)
     case .plainFilled(let color):
       return color == Color.secondary ? color.opacity(hovered ? 0.5 : 0.3) : color.highlighted(hovered ? .low : nil)
     }
@@ -37,7 +41,7 @@ struct ContentNavigationButton: View {
   private var textColor: Color {
     switch style {
     case .main, .mainAlt, .plainFilled: return palette.background
-    case .cancel: return .secondary
+    case .cancel, .cancelOn: return .secondary
     }
   }
 

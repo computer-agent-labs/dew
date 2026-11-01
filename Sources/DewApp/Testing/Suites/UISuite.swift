@@ -811,6 +811,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
 
+      // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
+      addFindBarTests(s)
+
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)
 
