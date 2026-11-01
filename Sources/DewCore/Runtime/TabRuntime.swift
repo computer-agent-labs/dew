@@ -131,6 +131,8 @@ public final class TabRuntime {
   public var openInOtherApp: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
   public private(set) var visibleTabIDs: Set<UUID> = []
+  /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
+  public private(set) lazy var comebacks = PageComebacks(runtime: self)
   private var lastRecordedURL: [UUID: URL] = [:]
   /// Same-site navigation: the band keeps the previous page's look until the next page's top has been sampled, for at most
   /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
@@ -285,6 +287,8 @@ public final class TabRuntime {
   /// finds its logins again). Returns the pages moved.
   @discardableResult
   public func workspaceProfileDidChange(_ workspace: Workspace) -> [BrowserTab] {
+    // Pictures taken in the old cookie jar never show in the new one: every page's goes, loaded or not.
+    comebacks.profileChanged(for: workspace.tabs)
     let moved = browsers.compactMap { id, handle -> BrowserTab? in
       guard let tab = findTab(id), tab.workspace === workspace, !handle.profile.isSameJar(as: expectedProfile(for: tab)) else { return nil }
       return tab
@@ -309,6 +313,7 @@ public final class TabRuntime {
 
   /// Drops the tab's browser (done, suspension, archive). The tab keeps its URL (URL-only restore).
   public func unload(_ tab: BrowserTab) {
+    comebacks.unloaded(tab)
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
@@ -395,6 +400,7 @@ public final class TabRuntime {
     live.startedFirstLoad = false
     live.findResult = nil
     live.isFinding = false
+    comebacks.freed(tab, inPlace: true)
     return true
   }
 
@@ -405,7 +411,16 @@ public final class TabRuntime {
     if discard(tab) { return true }
     guard orClose else { return false }
     unload(tab)
+    comebacks.freed(tab, inPlace: false)
     return true
+  }
+
+  /// Frees `tab`'s hidden page as the automatic passes do (in place when the engine can, else by closing its browser),
+  /// whatever the passes' rules say (E2E: a page's comeback). False when it's shown, loading or can't be freed in place.
+  @discardableResult
+  public func freeHiddenPage(_ tab: BrowserTab) -> Bool {
+    guard browsers[tab.id] != nil, !visibleTabIDs.contains(tab.id), !tab.isApplet else { return false }
+    return free(tab, orClose: true)
   }
 
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
@@ -425,6 +440,7 @@ public final class TabRuntime {
       handle.setVisible(true)
       visibleTabIDs.insert(tab.id)
     }
+    comebacks.visibleTabsChanged(tabs)
     errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
   }
 
@@ -1148,6 +1164,13 @@ public final class TabRuntime {
       if state.isEditableFocused { editableTabs.insert(tab.id) }
     }
     live.isSecure = state.isSecure
+    // A coming-back page may be live now; a shown page's picture may be due once it settles, or held back (media).
+    if live.comeback != nil || visibleTabIDs.contains(tab.id) {
+      if !changed.isDisjoint(with: [.url, .content, .loading, .crash, .zoom, .audio, .media, .capture, .fullscreen]) {
+        comebacks.stateChanged(tab)
+      }
+      if changed.contains(.scroll) { comebacks.scrollSettled(tab, count: state.scrollSettles) }
+    }
   }
 
   /// The band's look from the page's colours (`PageColors.toolbarAppearance(edge:)`). Until the page's top is sampled:
@@ -1555,6 +1578,7 @@ public final class TabRuntime {
       crashedWhileHidden.remove(tab.id)
       tab.liveState.troublePicture = picture(of: browser)
       tab.liveState.trouble = .crashed(again: again)
+      comebacks.stateChanged(tab)  // its card wins over a comeback's picture
     } else {
       crashedWhileHidden.insert(tab.id)
     }
@@ -1633,6 +1657,7 @@ public final class TabRuntime {
     reloadingCoverLimits.removeValue(forKey: tab.id)?.cancel()
     tab.liveState.trouble = .notResponding
     tab.liveState.troublePicture = nil  // the stuck card shows the page itself; a picture goes with the trouble it was for
+    comebacks.stateChanged(tab)  // its card wins: a comeback's picture ends, and doesn't come back after Wait
   }
 
   /// The page answers again (or was hidden: the engine doesn't watch hidden pages): the frost goes, the spell is over.
@@ -1663,6 +1688,7 @@ public final class TabRuntime {
     guard tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil else { return }
     hangSpells[tab.id] = nil
     tab.liveState.trouble = .reloading
+    comebacks.stateChanged(tab)
     guard let request = hangRequests.removeValue(forKey: tab.id) else {
       recreateStuckPage(tab)
       return
@@ -1690,6 +1716,7 @@ public final class TabRuntime {
   /// The frost stays over the page (no card) until it's in again, at most `reloadingCoverLimit`.
   private func coverWhileReloading(_ tab: BrowserTab) {
     tab.liveState.trouble = .reloading
+    comebacks.stateChanged(tab)
     let limit = reloadingCoverLimit
     reloadingCoverLimits[tab.id]?.cancel()
     reloadingCoverLimits[tab.id] = Task { @MainActor [weak tab] in

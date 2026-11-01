@@ -35,6 +35,8 @@ public enum CrashReports {
     /// When the crashed process started.
     public var launchedAt: Date?
     public var bootSession: String?
+    /// The report's file, as it was found (macOS moves it to Retired later: `reportFile(at:)`).
+    public var file: URL?
   }
 
   /// What crashed in a run.
@@ -43,6 +45,8 @@ public enum CrashReports {
     public var launchedAt: Date
     /// When Dew itself crashed (its crash report), if it did.
     public var appCrashedAt: Date?
+    /// That crash report's path, as found (the note's Show report, `CrashNote`).
+    public var reportPath: String?
     /// Pages whose renderer crashed, and the last time.
     public var pageCrashes: Int
     public var lastPageCrash: Date?
@@ -92,9 +96,10 @@ public enum CrashReports {
 
   /// What crashed in `run`: Dew itself (its report among `crashes`) and the pages it counted; nil if nothing did.
   public static func summary(of crashes: [Crash], in run: Run) -> Summary? {
-    let appCrashedAt = crashes.filter { isRun($0, run) }.map(\.time).min()
-    guard appCrashedAt != nil || run.pageCrashes > 0 else { return nil }
-    return Summary(launchedAt: run.launchedAt, appCrashedAt: appCrashedAt, pageCrashes: run.pageCrashes, lastPageCrash: run.lastPageCrash)
+    let appCrash = crashes.filter { isRun($0, run) }.min { $0.time < $1.time }
+    guard appCrash != nil || run.pageCrashes > 0 else { return nil }
+    return Summary(launchedAt: run.launchedAt, appCrashedAt: appCrash?.time, reportPath: appCrash?.file?.path,
+                   pageCrashes: run.pageCrashes, lastPageCrash: run.lastPageCrash)
   }
 
   /// `run`'s summary, its report looked for in `directories` within `limits`.
@@ -135,10 +140,22 @@ public enum CrashReports {
       defer { try? handle.close() }
       read += 1
       guard let data = try? handle.read(upToCount: limits.bytesPerReport),
-            let crash = crash(in: Substring(String(decoding: data, as: UTF8.self)), appBundleID: appBundleID) else { continue }
+            var crash = crash(in: Substring(String(decoding: data, as: UTF8.self)), appBundleID: appBundleID) else { continue }
+      crash.file = url
       crashes.append(crash)
     }
     return (crashes, entries, read)
+  }
+
+  /// The report found at `path`, where it is now: macOS moves reports from DiagnosticReports into its Retired folder after a
+  /// while. nil when it's in neither (deleted).
+  public static func reportFile(at path: String, fileManager: FileManager = .default) -> URL? {
+    let found = URL(fileURLWithPath: path)
+    if fileManager.fileExists(atPath: found.path) { return found }
+    let folder = found.deletingLastPathComponent()
+    let retired = folder.lastPathComponent == "Retired" ? folder.deletingLastPathComponent() : folder.appendingPathComponent("Retired", isDirectory: true)
+    let moved = retired.appendingPathComponent(found.lastPathComponent)
+    return fileManager.fileExists(atPath: moved.path) ? moved : nil
   }
 
   // MARK: The profile's runs

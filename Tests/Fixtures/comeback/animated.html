@@ -1,0 +1,55 @@
+<!doctype html>
+<html data-fixture="comeback.animated">
+<head>
+<meta charset="utf-8">
+<title>Comeback animated</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  html, body { margin: 0; background: #ffffff; color: #1f2328; font: 14px -apple-system, system-ui, sans-serif; }
+  header { height: 64px; background: #24292f; color: #fff; display: flex; align-items: center; padding: 0 20px; }
+  .spin { width: 120px; height: 120px; margin: 24px; border-radius: 12px; background: linear-gradient(135deg, #4FB6CA, #fd8c73);
+          animation: spin 2s linear infinite; }
+  .bar { height: 18px; margin: 10px 24px; border-radius: 6px; background: linear-gradient(90deg, #e5edf8, #4FB6CA, #e5edf8);
+         background-size: 200% 100%; animation: slide 1.5s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes slide { to { background-position: -200% 0; } }
+  p { margin: 12px 24px; }
+  .tall { height: 2400px; }
+</style>
+</head>
+<body>
+<header><b>An animated page</b></header>
+<div class="spin"></div>
+<div class="bar"></div><div class="bar"></div><div class="bar"></div>
+<p id="ticker">0</p>
+<div class="tall"></div>
+<script>
+// Frames as the page's main thread produces them (requestAnimationFrame), and a ticker it updates every frame: the
+// E2E reads how many came, and how many took over 1.5× the usual frame time, since a mark.
+const times = [];
+let mark = 0;
+const ticker = document.getElementById('ticker');
+function frame(t) {
+  times.push(t);
+  if (times.length > 20000) { times.splice(0, 10000); mark = Math.max(0, mark - 10000); }
+  ticker.textContent = String(times.length);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__markFrames = () => { mark = times.length; return mark; };
+window.__frameStats = () => {
+  const all = [];
+  for (let i = 1; i < times.length; i++) all.push(times[i] - times[i - 1]);
+  const usual = all.slice().sort((a, b) => a - b)[Math.floor(all.length / 2)] || 16.7;
+  const since = [];
+  for (let i = Math.max(1, mark); i < times.length; i++) since.push(times[i] - times[i - 1]);
+  const long = since.filter(d => d > usual * 1.5);
+  return JSON.stringify({ frames: since.length, usual: Math.round(usual * 10) / 10, long: long.length,
+                          dropped: long.reduce((n, d) => n + Math.round(d / usual) - 1, 0),
+                          worst: Math.round(Math.max(0, ...since) * 10) / 10 });
+};
+F.ready();
+</script>
+</body>
+</html>

@@ -63,6 +63,11 @@ final class AppState {
     get { services.readyUpdateVersion }
     set { services.readyUpdateVersion = newValue }
   }
+  /// The note after the app (or a page) quit unexpectedly in an earlier run (`CrashNoteCard`).
+  var crashNote: CrashNote? {
+    get { services.crashNote }
+    set { services.crashNote = newValue }
+  }
   /// The setup after sign-in, in the window's card (`SetupView`; nil once finished / skipped).
   var onboarding: OnboardingSystem? {
     get { services.onboarding }

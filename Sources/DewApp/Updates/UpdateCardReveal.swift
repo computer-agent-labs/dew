@@ -5,13 +5,15 @@ import DewCore
 /// card answers where it can be seen, and when it can't, a main window comes forward and a floating sidebar comes out:
 ///
 /// - a mini-window in front, the main window minimized, or none open: the active main window comes forward (or opens);
-/// - for `UpdateCardState.answerTime` after the card's latest answer (and all through Checking…, however long), the
-///   reveal holds on;
+/// - for `UpdateCardState.answerTime` after the card's latest answer (and all through Checking…, however long), the card
+///   takes the sidebar's card place over a crash note, a nudge or a tip
+///   (`AppServices.updateCardAnswering`), so the answer is what shows;
 /// - a page in fullscreen, or Dew not the active app (a download someone waited for finishing while they're in another
 ///   app): nothing comes forward; the card is right when they look.
 ///
-/// "You're up to date", "Couldn't check" and Check for updates' "Couldn't download" go after the same time. One per
-/// account's services (`AppDelegate.attachUpdater`): held weakly, an account switch lets them go.
+/// "You're up to date", "Couldn't check" and Check for updates' "Couldn't download" go after the same time, unless the
+/// pointer is over the card. One per account's services (`AppDelegate.attachUpdater`): held weakly, an account switch
+/// lets them go.
 @MainActor
 final class UpdateCardReveal {
   private weak var services: AppServices?
@@ -32,6 +34,8 @@ final class UpdateCardReveal {
     guard let services, appIsActive(), !(NSApp.keyWindow is HTMLFullscreenWindow) else { return }
     if !(NSApp.keyWindow is MainWindow) { services.windows.showActiveWindow() }
     revealing = true
+    services.updateCardAnswering = true
+    services.updateCardReveals += 1
     // After `showActiveWindow`: a window it opened is the active one once it's set up.
     DispatchQueue.main.async { [weak self] in self?.holdCard() }
   }
@@ -47,6 +51,10 @@ final class UpdateCardReveal {
     guard state.goesByItself else { return }
     answerTask = Task { [weak self] in
       try? await Task.sleep(for: UpdateCardState.answerTime)
+      // The pointer over the card keeps the answer: looked at again each second.
+      while !Task.isCancelled, self?.services?.updateCardHovered == true {
+        try? await Task.sleep(for: .seconds(1))
+      }
       guard !Task.isCancelled, let self else { return }
       self.answerTask = nil
       self.services?.updater?.answerSeen()
@@ -75,5 +83,6 @@ final class UpdateCardReveal {
 
   private func finish() {
     revealing = false
+    services?.updateCardAnswering = false
   }
 }

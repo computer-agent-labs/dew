@@ -48,6 +48,19 @@ final class AppServices {
   @ObservationIgnored var updater: AppUpdater?
   /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
   var readyUpdateVersion: String?
+  /// What that card shows: Update ready, Restarting…, Downloading…, Couldn't download, or Check for updates' answers
+  /// (`ReadyUpdateFlow`). With no update ready it shows only for a state other than `.ready`.
+  var updateCardState = UpdateCardState.ready
+  /// The card was brought into sight for Check for updates (`UpdateCardReveal`): Update ready's icon plays again.
+  var updateCardReveals = 0
+  /// Check for updates' answer is being brought into sight (`UpdateCardReveal`): for that time the card takes the card
+  /// place over a crash note, a nudge or a tip.
+  var updateCardAnswering = false
+  /// The pointer is over the card: an answer that goes by itself stays (`UpdateCardReveal`).
+  @ObservationIgnored var updateCardHovered = false
+  /// The note after the app (or a page) quit unexpectedly in an earlier run, until acted on: the card under the pages
+  /// (`CrashNoteCard`, `AppDelegate.lookForPreviousRunCrashes`).
+  var crashNote: CrashNote?
   /// The private side's objects whose coming and going views follow (`tidyTabs`, `dewAgentChat` in `Private/`), by
   /// name: kept here so reading one is observed.
   var observedExtras: [String: AnyObject] = [:]

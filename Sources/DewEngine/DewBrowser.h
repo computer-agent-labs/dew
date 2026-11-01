@@ -104,6 +104,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleBackgroundColor;
 /// The page is scrolled away from its top: its top colour (sampled only at the top of the document) isn't measured.
 @property(nonatomic, readonly) BOOL pageScrolledFromTop;
+/// Scrolls of the page that ended (the renderer's settle report), counted; `DewStateFieldScroll` when it grows.
+@property(nonatomic, readonly) NSUInteger scrollSettles;
 /// Scrolled from the top: the colour under the top bar, from the page's layout (nil: unknown, or `underBarShowsTop`).
 @property(nonatomic, readonly, nullable) NSColor* underBarColor;
 /// Scrolled from the top, what was under the top bar at the top is under it again (a header still in view, a sticky one).

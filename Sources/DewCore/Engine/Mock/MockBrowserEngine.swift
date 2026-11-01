@@ -145,7 +145,7 @@ public final class MockBrowserEngine: BrowserEngine {
 // MARK: - Browser
 
 @MainActor
-public final class MockBrowserHandle: BrowserHandle {
+public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   private static var nextID = 1
   private let registeredID: BrowserID
   private var identifierDetached = false
@@ -491,6 +491,8 @@ public final class MockBrowserHandle: BrowserHandle {
       while Date() < busyUntil {}
     }
     if let scriptResult, let result = scriptResult(script) { return result }
+    // A comeback's wait for two frames (`PageComebacks.twoFrames`): drawn, unless the page has no document.
+    if script == PageComebacks.twoFrames { return state.isDiscarded || isClosed ? nil : "1" }
     if script.contains("document.title") { return "\"\(state.title)\"" }
     if script.contains("location.href") { return "\"\(state.url?.absoluteString ?? "")\"" }
     return nil
@@ -503,6 +505,19 @@ public final class MockBrowserHandle: BrowserHandle {
     state.isInPictureInPicture.toggle()
     notify(.media)
   }
+  /// Pictures taken (`PagePictureCapturing`); `pictureResult` decides what each gives (default: a small JPEG-sized blob
+  /// of `pictureBytes`, none while hidden like a page that draws nothing).
+  public private(set) var pictureCaptures = 0
+  public var pictureBytes = 300_000
+  public var pictureResult: (@MainActor (MockBrowserHandle) -> PagePictureResult)?
+  public func capturePicture(quality: Int, timeout: TimeInterval) async -> PagePictureResult {
+    pictureCaptures += 1
+    if let pictureResult { return pictureResult(self) }
+    guard isVisible, !isClosed, !state.isDiscarded else { return .failed }
+    let size = view.bounds.size
+    return .picture(PagePictureCapture(jpeg: Data(repeating: 0xFF, count: pictureBytes), pixelSize: CGSize(width: size.width * 2, height: size.height * 2)))
+  }
+
   public func captureSnapshot() async -> NSImage? {
     let bounds = view.bounds
     guard bounds.width > 0, bounds.height > 0, let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
@@ -567,6 +582,12 @@ public final class MockBrowserHandle: BrowserHandle {
     if deliver { notify(.colors) }
   }
   /// The page scrolled from its top (or back), and what's under the top bar then (the renderer's colour report).
+  /// A scroll of the page ended (the renderer's settle report: the wheel, the scrollbar, the keyboard).
+  public func simulateScrollEnd() {
+    state.scrollSettles += 1
+    notify(.scroll)
+  }
+
   public func simulateScroll(fromTop scrolled: Bool, underBar: PageUnderBar? = nil) {
     state.pageScrolledFromTop = scrolled
     state.pageUnderBar = scrolled ? underBar : nil

@@ -32,6 +32,12 @@ final class DewApplication: DewEngineApplication {
   /// skipping on a click or a key, `SignInIntro`).
   @MainActor var interceptsEvent: ((NSEvent) -> Bool)?
 
+  private static let pictureInput: [NSEvent.EventType: PageComebacks.Input] = [
+    .scrollWheel: .scroll, .keyDown: .key, .keyUp: .key, .leftMouseDown: .pointer, .leftMouseUp: .pointer,
+    .leftMouseDragged: .pointer, .rightMouseDown: .pointer, .rightMouseUp: .pointer, .otherMouseDown: .pointer,
+    .otherMouseUp: .pointer,
+  ]
+
   override func sendEvent(_ event: NSEvent) {
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
@@ -40,6 +46,12 @@ final class DewApplication: DewEngineApplication {
        event.charactersIgnoringModifiers?.lowercased() == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
+    // The person scrolling, typing, clicking or dragging: no page picture until a second after (`PageComebacks`).
+    if let input = Self.pictureInput[event.type] {
+      MainActor.assumeIsolated {
+        PageComebacks.noteInput(input, at: event.timestamp, window: event.window, location: event.locationInWindow)
+      }
+    }
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
     super.sendEvent(event)
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }

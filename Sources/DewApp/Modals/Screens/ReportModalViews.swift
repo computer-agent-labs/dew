@@ -156,7 +156,7 @@ struct ReportSheetView: View {
       }.value
       crash = found
       // Ticked only for the note's own report: a page crash has none, and Dew's latest crash may be another one.
-      let own = path.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
+      let own = path.flatMap { CrashReports.reportFile(at: $0)?.resolvingSymlinksInPath() }
       includeCrash = fromNote && own != nil && found?.url.resolvingSymlinksInPath() == own && found?.tooLarge == false
     }
   }
@@ -173,14 +173,14 @@ struct ReportSheetView: View {
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let file = folder.appendingPathComponent(crash.name)
     guard (try? crash.redacted.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
-    NSWorkspace.shared.activateFileViewerSelecting([file])
+    CrashNoteFinder.show(file, true)
   }
 
   /// What the person wrote, by kind, kept until it's sent (this build's backend keeps no reports of its own).
   static var drafts: [DewReportKind: String] = [:]
 
   /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
-  static var crashDirectories: [URL] = ReportCrashAttachment.crashDirectories
+  static var crashDirectories: [URL] = CrashReports.directories
 
   private func send() {
     guard canSend, let backend, let token = backend.account.token else { return }
@@ -190,10 +190,12 @@ struct ReportSheetView: View {
     sending = true
     error = nil
     let env = self.env
+    let fromNote = request.fromCrashNote
     Task {
       do {
         let report = try await backend.api.sendReport(submission, token: token)
         ReportSheetView.drafts[submission.kind] = nil
+        if fromNote { (env?.context as? AppState)?.crashNoteReported() }
         env?.modals.dismiss()
         backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.reference)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch {

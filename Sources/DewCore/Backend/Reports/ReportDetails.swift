@@ -49,18 +49,19 @@ public struct ReportCrashAttachment: Equatable, Sendable {
   public static let window: TimeInterval = 7 * 24 * 60 * 60
 
   /// Dew's newest crash report in `directories` from the last 7 days, or the one at `path` (the crash note's).
-  public static func find(path: String? = nil, in directories: [URL] = crashDirectories, appName: String, appBundleID: String,
+  public static func find(path: String? = nil, in directories: [URL] = CrashReports.directories, appName: String, appBundleID: String,
                           now: Date = Date(), home: String = NSHomeDirectory(), userName: String = NSUserName(),
                           fullName: String = NSFullUserName()) -> ReportCrashAttachment? {
     let url: URL
     let time: Date
-    if let path, let file = reportFile(at: path) {
+    if let path, let file = CrashReports.reportFile(at: path) {
       url = file
-      time = modified(file) ?? now
+      time = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
     } else {
-      guard let newest = newestReport(in: directories, since: now.addingTimeInterval(-window), appName: appName,
-                                      appBundleID: appBundleID) else { return nil }
-      url = newest.url
+      let found = CrashReports.reports(in: directories, since: now.addingTimeInterval(-window), appName: appName, appBundleID: appBundleID,
+                                       limits: CrashReports.Limits()).crashes
+      guard let newest = found.max(by: { $0.time < $1.time }), let file = newest.file else { return nil }
+      url = file
       time = newest.time
     }
     // Twice the limit is read at most: past that, it couldn't be sent anyway.
@@ -70,50 +71,6 @@ public struct ReportCrashAttachment: Equatable, Sendable {
     let text = String(decoding: data, as: UTF8.self)
     return ReportCrashAttachment(name: url.lastPathComponent, url: url, time: time,
                                  redacted: redact(text, home: home, userName: userName, fullName: fullName))
-  }
-
-  /// `~/Library/Logs/DiagnosticReports` and its Retired folder.
-  public static var crashDirectories: [URL] {
-    let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
-    return [reports, reports.appendingPathComponent("Retired", isDirectory: true)]
-  }
-
-  /// The report found at `path`, where it is now: macOS moves reports from DiagnosticReports into its Retired folder after a
-  /// while. nil when it's in neither (deleted).
-  static func reportFile(at path: String, fileManager: FileManager = .default) -> URL? {
-    let found = URL(fileURLWithPath: path)
-    if fileManager.fileExists(atPath: found.path) { return found }
-    let folder = found.deletingLastPathComponent()
-    let retired = folder.lastPathComponent == "Retired" ? folder.deletingLastPathComponent() : folder.appendingPathComponent("Retired", isDirectory: true)
-    let moved = retired.appendingPathComponent(found.lastPathComponent)
-    return fileManager.fileExists(atPath: moved.path) ? moved : nil
-  }
-
-  /// Dew's newest crash report in `directories` written since `since`: a file named after the app's process
-  /// (`<appName>-<date>.ips`; its helpers' are "<appName> Helper…") whose first line says it's a crash of `appBundleID`.
-  static func newestReport(in directories: [URL], since: Date, appName: String, appBundleID: String) -> (url: URL, time: Date)? {
-    var found: [(url: URL, time: Date)] = []
-    for directory in directories {
-      let items = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey],
-                                                                options: [.skipsHiddenFiles])) ?? []
-      for url in items where url.pathExtension == "ips" && url.lastPathComponent.hasPrefix(appName + "-") {
-        if let time = modified(url), time >= since { found.append((url, time)) }
-      }
-    }
-    return found.sorted { $0.time > $1.time }.first { isCrash($0.url, appBundleID: appBundleID) }
-  }
-
-  /// The report's first line (JSON) says it's a crash (`bug_type` 309) of `appBundleID`, not of a helper or another app.
-  static func isCrash(_ url: URL, appBundleID: String) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-    defer { try? handle.close() }
-    guard let data = try? handle.read(upToCount: 4096), let newline = data.firstIndex(of: UInt8(ascii: "\n")),
-          let header = try? JSONSerialization.jsonObject(with: data[..<newline]) as? [String: Any] else { return false }
-    return header["bug_type"] as? String == "309" && header["bundleID"] as? String == appBundleID
-  }
-
-  static func modified(_ url: URL) -> Date? {
-    (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
   }
 
   /// The person's home folder becomes `~`, their user name and full name `<user>`, a volume's name (`/Volumes/<name>`)

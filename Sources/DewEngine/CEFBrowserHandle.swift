@@ -42,6 +42,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.topEdgeIsProvisional = core.topEdgeIsProvisional
     s.documentURL = core.documentURL
     s.pageScrolledFromTop = core.pageScrolledFromTop
+    s.scrollSettles = Int(core.scrollSettles)
     s.pageUnderBar = core.underBarShowsTop ? .top : core.underBarColor.flatMap(Self.rgba).map { .color($0) }
     if core.topEdgeSampleSerial > 0 {
       s.topEdgeSample = TopEdgeSample(serial: Int(core.topEdgeSampleSerial), pageURL: core.topEdgePageURL,

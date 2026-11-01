@@ -813,6 +813,12 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
       addDiscardTests(s)
+      // MARK: A freed page comes back with its last picture (UICrashNoteComebackTests.swift)
+      addComebackTests(s)
+      // MARK: The note after a crash, under the pages (UICrashNoteComebackTests.swift)
+      addCrashNoteTests(s)
+      // MARK: Help's reports: the send sheet, Your reports, the crash note's Report it (UIReportsTests.swift)
+      addReportsTests(s)
 
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)

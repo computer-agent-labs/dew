@@ -1,0 +1,41 @@
+<!doctype html>
+<html data-fixture="comeback.page">
+<head>
+<meta charset="utf-8">
+<title>Comeback</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  html, body { margin: 0; background: #ffffff; color: #1f2328; font: 14px -apple-system, system-ui, sans-serif; }
+  header { height: 64px; background: #24292f; color: #fff; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+  header b { font-size: 17px; }
+  nav { height: 44px; border-bottom: 1px solid #d1d9e0; display: flex; gap: 18px; align-items: center; padding: 0 20px; background: #f6f8fa; }
+  nav span.on { font-weight: 600; border-bottom: 2px solid #fd8c73; padding: 11px 0; }
+  main { padding: 16px 20px; }
+  .row { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid #d1d9e0; border-top: 0; }
+  .row:first-child { border-top: 1px solid #d1d9e0; border-radius: 6px 6px 0 0; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #1a7f37; margin-top: 2px; flex: none; }
+  .row b { display: block; font-size: 15px; }
+  .row small { color: #59636e; }
+</style>
+</head>
+<body>
+<header><b>dew / browser</b><span>Pull requests</span></header>
+<nav><span>Code</span><span>Issues 12</span><span class="on">Pull requests 5</span><span>Actions</span></nav>
+<main id="list"></main>
+<script>
+const titles = ['Glass panels: a faint shadow around them', 'Mini-window: no “Open a copy”', 'Lazy Search and dialogs are frosted',
+  'Air Traffic: “always open in” rules in one list', 'Toasts are Liquid Glass on the glass frame', 'Stability groundwork',
+  'Memory: a page freed to save memory keeps its history', 'Page load: a load error clears when the page then loads'];
+const list = document.getElementById('list');
+for (let i = 0; i < 40; i++) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.innerHTML = `<span class="dot"></span><div><b>${titles[i % titles.length]}</b><small>#${120 - i} opened ${i + 1} hours ago</small></div>`;
+  list.appendChild(row);
+}
+F.report('wasDiscarded', document.wasDiscarded === true);
+F.ready();
+</script>
+</body>
+</html>

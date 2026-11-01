@@ -613,6 +613,7 @@ struct ProcessQuery {
   BOOL _pageBackgroundDefault;  // the reported background is the default canvas (the page sets none)
   BOOL _scrollStateKnown;     // the document has said whether it's at its top (nothing is sampled before)
   BOOL _pageScrollSettled;    // the renderer: no scroll of a top-moving scroller lately (and two stable frames)
+  NSUInteger _scrollSettles;  // scrolls that ended (settled after moving), counted for the comeback pictures
   BOOL _topDirty;             // the renderer: something at the page's top changed; its new signature is on the way
   NSTimeInterval _topDirtyAt;
   NSTimeInterval _lastDirtyAt, _topChurnSince;  // changes at the top arriving without a pause since then
@@ -903,6 +904,10 @@ struct ProcessQuery {
 - (NSColor*)topEdgeSampleBackgroundColor {
   return _topEdgeSampleBackgroundColor;
 }
+- (NSUInteger)scrollSettles {
+  return _scrollSettles;
+}
+
 - (BOOL)pageScrolledFromTop {
   return _pageScrolledFromTop;
 }
@@ -3082,8 +3087,16 @@ static NSColor* ParseCSSColor(NSString* s) {
         _underBarColor = underColor;
         changed = YES;
       }
+      // A scroll that ended: told on its own field (the colours above are unchanged by it).
+      const BOOL scrollEnded = _scrollStateKnown && settled && !_pageScrollSettled;
+      if (scrollEnded) {
+        ++_scrollSettles;
+      }
       _pageScrollSettled = settled;
       _scrollStateKnown = YES;
+      if (scrollEnded) {
+        [self notify:DewStateFieldScroll];
+      }
       _topDirty = NO;
       if (signature.length) {
         _topSignature = signature;

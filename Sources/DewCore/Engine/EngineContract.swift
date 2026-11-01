@@ -148,6 +148,9 @@ public struct BrowserState: Equatable, Sendable {
   /// The page is scrolled away from its top. The page's top colour is the top of the document (as in WebKit):
   /// it isn't sampled meanwhile, and the colours sampled at the top stay (Magic's).
   public var pageScrolledFromTop: Bool = false
+  /// Scrolls of the page that ended (the renderer's own: wheel, scrollbar, keyboard or script, of a scroller that moves
+  /// the page's top), counted: a freed page's picture is taken again after one (`PageComebacks`).
+  public var scrollSettles: Int = 0
   /// Scrolled from the top: what's under the top bar now (the band follows it); nil when it can't be told (an image, a
   /// gradient), or at the top.
   public var pageUnderBar: PageUnderBar?
@@ -213,6 +216,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize
     public static let content = Fields(rawValue: 1 << 14)   // mainContentLoadedAt / navigationPendingSince
     public static let discard = Fields(rawValue: 1 << 15)   // isDiscarded
+    public static let scroll = Fields(rawValue: 1 << 16)    // scrollSettles
     public static let all = Fields(rawValue: ~0)
   }
 }

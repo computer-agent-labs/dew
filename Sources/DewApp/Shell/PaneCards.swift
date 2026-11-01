@@ -473,6 +473,9 @@ struct PaneContent: View {
           if !tab.liveState.startedFirstLoad {
             palette.titleBar.allowsHitTesting(false)
           }
+          // Freed to save memory and coming back: its last picture until the live page has painted. Under the cards
+          // below: a slow page's or a stuck or crashed page's card always shows over it.
+          PageComebackOverlay(tab: tab, contentFrame: contentFrame)
           // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
           // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
           if tab.liveState.trouble == nil {

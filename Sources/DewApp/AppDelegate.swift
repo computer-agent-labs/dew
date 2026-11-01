@@ -390,23 +390,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     launchRun = (run, CrashReports.recordLaunch(run, in: defaults))
   }
 
-  /// What crashed in this profile's previous run (`CrashReports`; kept for a later note, no UI yet): Dew's own crash
-  /// report, looked for off the main actor 10 s after launch (macOS writes it a few seconds after a crash, and a relaunch
-  /// right after one still finds it), and the page crashes that run counted. This run counts its own as they happen.
+  /// What crashed in this profile's previous run (`CrashReports`): Dew's own crash report, looked for off the main
+  /// actor 10 s after launch (macOS writes it a few seconds after a crash, and a relaunch right after one still finds it),
+  /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
+  /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
+    app.crashNote = CrashNote.pending(in: defaults)
     guard let launch = Self.launchRun else { return }
     app.runtime.onPageCrash = { CrashReports.notePageCrash(in: launch.run, defaults: defaults) }
     guard let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in
       try? await Task.sleep(for: .seconds(10))
-      let summary = await Task.detached(priority: .utility) {
-        CrashReports.scan(CrashReports.directories, for: previous, appName: appName, appBundleID: bundleID)
-      }.value
-      CrashReports.storePreviousRunSummary(summary, in: defaults)
-      if let summary {
-        Self.crashLog.info("previous run: Dew crashed: \(summary.appCrashed, privacy: .public), page crashes: \(summary.pageCrashes, privacy: .public)")
-      }
+      await Self.lookAtPreviousRun(previous, in: CrashReports.directories, appName: appName, appBundleID: bundleID, app: app)
+    }
+  }
+
+  /// The look itself (E2E runs it on a made-up run and reports folder): the summary is kept, and the note to show now set.
+  static func lookAtPreviousRun(_ previous: CrashReports.Run, in directories: [URL], appName: String, appBundleID: String,
+                                app: AppState) async {
+    let summary = await Task.detached(priority: .utility) {
+      CrashReports.scan(directories, for: previous, appName: appName, appBundleID: appBundleID)
+    }.value
+    CrashReports.storePreviousRunSummary(summary, in: app.defaults)
+    app.crashNote = CrashNote.previousRunLooked(at: summary, in: app.defaults)
+    if let summary {
+      crashLog.info("previous run: Dew crashed: \(summary.appCrashed, privacy: .public), page crashes: \(summary.pageCrashes, privacy: .public)")
     }
   }
   static let crashLog = Logger(subsystem: "com.dewbrowser.macos", category: "crashes")

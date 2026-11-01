@@ -172,7 +172,7 @@ enum UIScenarios {
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
-      wsextensions, whatsnew, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
@@ -275,6 +275,27 @@ enum UIScenarios {
         app.layout.leftPanelWidth = self == .updatereadywide ? LayoutState.maxLeftPanelWidth : LayoutState.minLeftPanelWidth
         NSApp.appearance = NSAppearance(named: .aqua)
         app.readyUpdateVersion = "0.0.4"
+        try? await Task.sleep(for: .milliseconds(2300))
+      case .updaterestarting, .updatedownloading, .updatedownloadingdark, .updatecouldntdownload, .updatecouldntdownloaddark:
+        // The card's answer to Restart (`ReadyUpdateFlow`), in light (Magic) or dark.
+        let dark = self == .updatedownloadingdark || self == .updatecouldntdownloaddark
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.readyUpdateVersion = "0.0.4"
+        switch self {
+        case .updaterestarting: app.services.updateCardState = .restarting
+        case .updatedownloading, .updatedownloadingdark: app.services.updateCardState = .downloading(version: "0.0.5")
+        default: app.services.updateCardState = .failed(version: "0.0.5", restarts: true)
+        }
+        try? await Task.sleep(for: .milliseconds(2300))
+      case .updatechecking, .updatecheckingdark, .updateuptodate, .updateuptodatedark, .updatecouldntcheck, .updatecouldntcheckdark:
+        // Check for updates' answers in the card, with no update ready (`ReadyUpdateFlow`), in light (Magic) or dark.
+        let dark = [.updatecheckingdark, .updateuptodatedark, .updatecouldntcheckdark].contains(self)
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        switch self {
+        case .updatechecking, .updatecheckingdark: app.services.updateCardState = .checking
+        case .updateuptodate, .updateuptodatedark: app.services.updateCardState = .upToDate(version: "0.0.4")
+        default: app.services.updateCardState = .checkFailed
+        }
         try? await Task.sleep(for: .milliseconds(2300))
       case .commandbar:
         // Same path as the top bar's Lazy Search button.
@@ -726,6 +747,11 @@ enum UIScenarios {
         app.updatePalette()
       case .updatereadymagicdark:
         app.readyUpdateVersion = nil
+        NSApp.appearance = nil
+      case .updaterestarting, .updatedownloading, .updatedownloadingdark, .updatecouldntdownload, .updatecouldntdownloaddark,
+           .updatechecking, .updatecheckingdark, .updateuptodate, .updateuptodatedark, .updatecouldntcheck, .updatecouldntcheckdark:
+        app.readyUpdateVersion = nil
+        app.services.updateCardState = .ready
         NSApp.appearance = nil
       case .updatereadywide, .updatereadynarrow:
         app.readyUpdateVersion = nil

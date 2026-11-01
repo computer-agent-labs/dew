@@ -181,8 +181,13 @@ struct TabColumnView: View {
           }
           return true
         }
-      // A downloaded update waits here until the restart (`UpdateReadyCard`).
-      if let version = app.readyUpdateVersion {
+      // The note after a crash shows here until acted on (`CrashNoteCard`); then a downloaded update waits here until the
+      // restart (`UpdateReadyCard`). One card at a time: the update installs on quit anyway.
+      if let note = app.crashNote {
+        CrashNoteCard(note: note, act: { showReport in app.actOnCrashNote(note, showReport: showReport) },
+                      report: { app.reportCrashNote(note) })
+          .padding(.top, 8)
+      } else if let version = app.readyUpdateVersion {
         UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
           .padding(.top, 8)
       }
@@ -190,6 +195,7 @@ struct TabColumnView: View {
         .padding(.top, 5)
     }
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
+    .animationWrapper(.fastSnap, value: app.crashNote)
   }
 }
 

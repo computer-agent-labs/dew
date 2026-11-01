@@ -9,4 +9,5 @@ FOUNDATION_EXPORT const unsigned char DewEngineVersionString[];
 #import <DewEngine/DewEngineApplication.h>
 #import <DewEngine/DewTypes.h>
 #import <DewEngine/DewBrowser.h>
+#import <DewEngine/DewBrowser+Picture.h>
 #import <DewEngine/DewEngineCore.h>

@@ -72,6 +72,8 @@ public final class TabLiveState {
   /// Freed in place to save memory (`TabRuntime.discard`): the browser keeps the page's history and page state and
   /// loads it again when it's shown; `loadState` is `.notLoaded` meanwhile.
   public var isDiscarded = false
+  /// Freed to save memory and coming back with its last picture (`PageComebacks`), until the live page has painted.
+  public var comeback: PageComeback?
   public var isEditableFocused = false
   public var isFullscreen = false
   public var zoomLevel: Double = 0
