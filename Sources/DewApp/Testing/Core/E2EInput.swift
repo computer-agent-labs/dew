@@ -1,63 +1,21 @@
 import AppKit
-import Carbon.HIToolbox
 
-/// Synthetic input that goes through the real AppKit paths.
-///
-/// Default delivery is `NSApp.postEvent(_:atStart:)`: events enter the app's event queue, so local NSEvent
-/// monitors (shortcut pipeline, sidebar drag engine), tracking loops (`nextEvent(matching:)`) and
-/// `-[NSApplication sendEvent:]` (→ SwiftUI / Chromium) all see them. `.send` dispatches directly with
-/// `NSApp.sendEvent` which BYPASSES local monitors (kept for comparison / special cases).
-///
-/// Caveat for product code: `NSEvent.mouseLocation` and `NSEvent.pressedMouseButtons` reflect
-/// the hardware and do not change for synthetic events — drag/hover engines must use the event's own
-/// `locationInWindow` / type instead, or E2E results are meaningless.
+/// The tests' name for `WindowInput`, with the gestures only they use.
+typealias E2EInput = WindowInput
+
 @MainActor
-enum E2EInput {
-  enum Delivery: String, Sendable { case post, send }
-  enum Button: Sendable { case left, right, middle }
-
-  static var delivery: Delivery = .post
-  /// Count of events injected (for diagnostics).
-  static private(set) var injected = 0
+extension WindowInput {
   /// Recent injected events (monotonic time, keyboard or not): the runner uses them to tell whether a failing step
   /// depended on the foreground (key / mouse input needs the app active and the window key).
   static private(set) var dispatchLog: [(ns: UInt64, keyboard: Bool)] = []
 
-  static func dispatch(_ event: NSEvent, via: Delivery? = nil) {
-    injected += 1
-    let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(event.type)
-    dispatchLog.append((e2eNowNs(), keyboard))
-    if dispatchLog.count > 20_000 { dispatchLog.removeFirst(10_000) }
-    E2EVirtualPointer.track(event)
-    switch via ?? delivery {
-    case .post: NSApp.postEvent(event, atStart: false)
-    case .send: NSApp.sendEvent(event)
+  /// Starts `dispatchLog`.
+  static func logDispatches() {
+    onDispatch = { event in
+      let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(event.type)
+      dispatchLog.append((e2eNowNs(), keyboard))
+      if dispatchLog.count > 20_000 { dispatchLog.removeFirst(10_000) }
     }
-  }
-
-  static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
-
-  /// Hardware mouse events carry increasing event numbers; code de-duplicating on `eventNumber` (e.g. a drag engine
-  /// ignoring a repeated mouse-up) would otherwise see every synthetic event as the same one.
-  private static var eventCounter = Int(Int32.max / 2) + Int.random(in: 0..<100_000)
-  static func nextEventNumber() -> Int { eventCounter += 1; return eventCounter }
-
-  /// Lets the run loop drain posted events (a posted event is handled on the next run-loop pass).
-  static func settle(_ seconds: TimeInterval = 0.016) async {
-    try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-  }
-
-  // MARK: Mouse
-
-  static func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = [],
-                         clickCount: Int = 1, pressure: Float = 1) -> NSEvent? {
-    NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: now, windowNumber: window.windowNumber,
-                       context: nil, eventNumber: nextEventNumber(), clickCount: clickCount, pressure: pressure)
-  }
-
-  static func move(to point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = [], via: Delivery? = nil) async {
-    if let e = mouseEvent(.mouseMoved, at: point, in: window, modifiers: modifiers, clickCount: 0, pressure: 0) { dispatch(e, via: via) }
-    await settle()
   }
 
   /// Moves the pointer the way a person does: the real cursor goes to `point` too, then a mouseMoved is posted there.
@@ -75,49 +33,6 @@ enum E2EInput {
       CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))
     }
     await move(to: point, in: window, modifiers: modifiers)
-  }
-
-  /// Posts flagsChanged for each modifier going down (true) or up, like hardware does around a modified click.
-  static func modifierTransitions(_ modifiers: NSEvent.ModifierFlags, down: Bool, in window: NSWindow, via: Delivery? = nil) {
-    let mods = modifiers.intersection([.command, .shift, .option, .control])
-    guard !mods.isEmpty else { return }
-    var current: NSEvent.ModifierFlags = down ? [] : mods
-    let order = down ? modifierKeyCodes : modifierKeyCodes.reversed()
-    for (flag, code) in order where mods.contains(flag) {
-      if down { current.insert(flag) } else { current.remove(flag) }
-      if let e = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: current, timestamp: now, windowNumber: window.windowNumber,
-                                  context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
-        dispatch(e, via: via)
-      }
-    }
-  }
-
-  static func click(at point: NSPoint, in window: NSWindow, button: Button = .left, modifiers: NSEvent.ModifierFlags = [],
-                    clickCount: Int = 1, holdFor: TimeInterval = 0.05, via: Delivery? = nil) async {
-    modifierTransitions(modifiers, down: true, in: window, via: via)
-    defer { modifierTransitions(modifiers, down: false, in: window, via: via) }
-    await move(to: point, in: window, modifiers: modifiers, via: via)
-    for n in 1...max(1, clickCount) {
-      switch button {
-      case .left, .right:
-        let (down, up): (NSEvent.EventType, NSEvent.EventType) = button == .left ? (.leftMouseDown, .leftMouseUp) : (.rightMouseDown, .rightMouseUp)
-        if let e = mouseEvent(down, at: point, in: window, modifiers: modifiers, clickCount: n) { dispatch(e, via: via) }
-        await settle(holdFor)
-        if let e = mouseEvent(up, at: point, in: window, modifiers: modifiers, clickCount: n, pressure: 0) { dispatch(e, via: via) }
-      case .middle:
-        // NSEvent(cgEvent:) of a fresh Quartz event loses the window; round-trip an AppKit event instead and set the
-        // button number (2 = middle) on its CGEvent, which keeps windowNumber + locationInWindow.
-        for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] {
-          guard let base = mouseEvent(type, at: point, in: window, modifiers: modifiers, clickCount: n, pressure: type == .otherMouseDown ? 1 : 0),
-                let cg = base.cgEvent else { continue }
-          cg.setIntegerValueField(.mouseEventButtonNumber, value: 2)
-          if let e = NSEvent(cgEvent: cg) { dispatch(e, via: via) }
-          await settle(type == .otherMouseDown ? holdFor : 0.016)
-        }
-      }
-      await settle(0.03)
-    }
-    await settle(0.03)
   }
 
   enum Easing: Sendable { case linear, easeInOut }
@@ -179,26 +94,6 @@ enum E2EInput {
     return posted
   }
 
-  /// Scroll-wheel event at a window point. Built by retyping an AppKit mouse event's CGEvent (keeps windowNumber and
-  /// locationInWindow; a fresh Quartz scroll event would be window-less and dropped). `precise` = trackpad-style pixels.
-  /// `momentum`: Quartz momentum phase (1 begin, 2 continue, 3 end), as after a trackpad fling.
-  static func scroll(dx: CGFloat = 0, dy: CGFloat, at point: NSPoint, in window: NSWindow, precise: Bool = true,
-                     phase: NSEvent.Phase = [], momentum: Int64? = nil, via: Delivery? = nil) {
-    guard let base = mouseEvent(.mouseMoved, at: point, in: window, clickCount: 0, pressure: 0), let cg = base.cgEvent else { return }
-    cg.type = .scrollWheel
-    let lines = { (v: CGFloat) -> Int64 in Int64((v / 10).rounded(.towardZero)) }
-    cg.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: precise ? lines(dy) : Int64(dy.rounded()))
-    cg.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: precise ? lines(dx) : Int64(dx.rounded()))
-    cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy.rounded()))
-    cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx.rounded()))
-    cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(dy))
-    cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(dx))
-    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: precise ? 1 : 0)
-    if !phase.isEmpty { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
-    if let momentum { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum) }
-    if let e = NSEvent(cgEvent: cg) { dispatch(e, via: via) }
-  }
-
   /// Smooth scroll of `total` points over `duration` at `hz` (real-time paced).
   /// `phases` adds trackpad gesture phases (began/changed/ended); off by default (phase-less precise deltas are
   /// applied directly by NSScrollView, like a smooth-scrolling mouse).
@@ -213,107 +108,6 @@ enum E2EInput {
       if wait > 0 { await settle(wait) } else { await Task.yield() }
     }
     if phases { scroll(dy: 0, at: point, in: window, phase: .ended, via: via) }
-  }
-
-  // MARK: Keyboard
-
-  struct Key: Sendable, Equatable {
-    var keyCode: UInt16
-    var characters: String
-    var charactersIgnoringModifiers: String
-    var impliedModifiers: NSEvent.ModifierFlags = []
-
-    static let returnKey = Key(keyCode: UInt16(kVK_Return), characters: "\r", charactersIgnoringModifiers: "\r")
-    static let tab = Key(keyCode: UInt16(kVK_Tab), characters: "\t", charactersIgnoringModifiers: "\t")
-    static let space = Key(keyCode: UInt16(kVK_Space), characters: " ", charactersIgnoringModifiers: " ")
-    static let delete = Key(keyCode: UInt16(kVK_Delete), characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}")
-    static let forwardDelete = fn(UInt16(kVK_ForwardDelete), NSDeleteFunctionKey)
-    static let escape = Key(keyCode: UInt16(kVK_Escape), characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}")
-    static let upArrow = arrow(UInt16(kVK_UpArrow), NSUpArrowFunctionKey)
-    static let downArrow = arrow(UInt16(kVK_DownArrow), NSDownArrowFunctionKey)
-    static let leftArrow = arrow(UInt16(kVK_LeftArrow), NSLeftArrowFunctionKey)
-    static let rightArrow = arrow(UInt16(kVK_RightArrow), NSRightArrowFunctionKey)
-    static let home = fn(UInt16(kVK_Home), NSHomeFunctionKey)
-    static let end = fn(UInt16(kVK_End), NSEndFunctionKey)
-    static let pageUp = fn(UInt16(kVK_PageUp), NSPageUpFunctionKey)
-    static let pageDown = fn(UInt16(kVK_PageDown), NSPageDownFunctionKey)
-
-    private static func fn(_ code: UInt16, _ scalar: Int) -> Key {
-      let s = String(Character(UnicodeScalar(UInt32(scalar))!))
-      return Key(keyCode: code, characters: s, charactersIgnoringModifiers: s, impliedModifiers: [.function])
-    }
-    private static func arrow(_ code: UInt16, _ scalar: Int) -> Key {
-      var k = fn(code, scalar); k.impliedModifiers = [.function, .numericPad]; return k
-    }
-
-    /// US-ANSI mapping for printable characters (uppercase / shifted symbols imply ⇧).
-    static func character(_ c: Character) -> Key? {
-      let s = String(c)
-      if let code = usBase[s] { return Key(keyCode: code, characters: s, charactersIgnoringModifiers: s) }
-      if let base = usShifted[s], let code = usBase[base] {
-        return Key(keyCode: code, characters: s, charactersIgnoringModifiers: s, impliedModifiers: [.shift])
-      }
-      let lower = s.lowercased()
-      if lower != s, let code = usBase[lower] {
-        return Key(keyCode: code, characters: s, charactersIgnoringModifiers: s, impliedModifiers: [.shift])
-      }
-      return nil
-    }
-
-    static let usBase: [String: UInt16] = [
-      "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14,
-      "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27,
-      "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
-      "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, " ": 49, "`": 50,
-    ]
-    static let usShifted: [String: String] = [
-      "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0", "_": "-", "+": "=",
-      "{": "[", "}": "]", "|": "\\", ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/", "~": "`",
-    ]
-  }
-
-  private static let modifierKeyCodes: [(NSEvent.ModifierFlags, UInt16)] = [
-    (.command, UInt16(kVK_Command)), (.shift, UInt16(kVK_Shift)), (.option, UInt16(kVK_Option)), (.control, UInt16(kVK_Control)),
-  ]
-
-  static func keyEvent(_ type: NSEvent.EventType, key: Key, modifiers: NSEvent.ModifierFlags, in window: NSWindow, isRepeat: Bool = false) -> NSEvent? {
-    let flags = modifiers.union(key.impliedModifiers)
-    // With ⌘/⌃ the "characters" of a letter stay the base letter (AppKit behaviour for shortcuts).
-    var chars = key.characters
-    var ignoring = key.charactersIgnoringModifiers
-    if flags.contains(.shift), key.characters.count == 1, let c = key.characters.first, c.isLetter {
-      chars = c.uppercased(); ignoring = c.uppercased()
-    }
-    if flags.contains(.control), let c = chars.unicodeScalars.first, c.isASCII, CharacterSet.letters.contains(c) {
-      chars = String(UnicodeScalar(UInt8(c.value & 0x1f)))   // ⌃a → U+0001
-    }
-    return NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: now, windowNumber: window.windowNumber,
-                            context: nil, characters: chars, charactersIgnoringModifiers: ignoring, isARepeat: isRepeat,
-                            keyCode: key.keyCode)
-  }
-
-  static func flagsChanged(_ flags: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow) -> NSEvent? {
-    NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: now, windowNumber: window.windowNumber,
-                     context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: keyCode)
-  }
-
-  /// Press and release one key. Modifier keys get their own flagsChanged events (like real hardware).
-  static func press(_ key: Key, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow, hold: TimeInterval = 0.03,
-                    via: Delivery? = nil) async {
-    let mods = modifiers.intersection([.command, .shift, .option, .control])
-    var current: NSEvent.ModifierFlags = []
-    for (flag, code) in modifierKeyCodes where mods.contains(flag) {
-      current.insert(flag)
-      if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: via) }
-    }
-    if let e = keyEvent(.keyDown, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }
-    await settle(hold)
-    if let e = keyEvent(.keyUp, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }
-    for (flag, code) in modifierKeyCodes.reversed() where mods.contains(flag) {
-      current.remove(flag)
-      if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: via) }
-    }
-    await settle(0.02)
   }
 
   /// Press and release one key at once (`NSApp.sendEvent`, no yield): presses sent back to back are all handled before

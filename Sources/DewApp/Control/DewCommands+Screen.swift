@@ -48,7 +48,7 @@ extension DewCommands {
 
   func write(_ image: CGImage, to url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    guard let data = E2ECapture.pngData(image) else { throw Failure("couldn't encode the image") }
+    guard let data = WindowServerCapture.pngData(image) else { throw Failure("couldn't encode the image") }
     do { try data.write(to: url, options: .atomic) } catch { throw Failure("couldn't write \(url.path): \(error.localizedDescription)") }
   }
 
@@ -112,7 +112,7 @@ extension DewCommands {
   /// the page's own picture goes there instead (`Page.captureScreenshot`).
   func windowImage(_ window: NSWindow) async throws -> CGImage {
     let app = try app
-    guard let chrome = E2ECapture.windowImage(window) else {
+    guard let chrome = WindowServerCapture.windowImage(window) else {
       throw Failure("couldn't capture the window (it may be minimized or on a display that's asleep)")
     }
     let scale = CGFloat(chrome.width) / max(window.frame.width, 1)
@@ -148,7 +148,7 @@ extension DewCommands {
   }
 
   static func isSeeThrough(_ image: CGImage, at point: CGPoint) -> Bool {
-    guard let pixel = E2ECapture.pixel(image, atTopLeftPoint: point, scale: 1) else { return false }
+    guard let pixel = WindowServerCapture.pixel(image, atTopLeftPoint: point, scale: 1) else { return false }
     return pixel.a < 16
   }
 
@@ -159,7 +159,7 @@ extension DewCommands {
     for i in 0..<9 {
       for j in 0..<9 {
         let point = CGPoint(x: inset.minX + inset.width * CGFloat(i) / 8, y: inset.minY + inset.height * CGFloat(j) / 8)
-        guard let p = E2ECapture.pixel(image, atTopLeftPoint: point, scale: 1) else { continue }
+        guard let p = WindowServerCapture.pixel(image, atTopLeftPoint: point, scale: 1) else { continue }
         colors.insert((p.r / 16) << 16 | (p.g / 16) << 8 | (p.b / 16) << 4 | (p.a / 64))
       }
     }
@@ -223,7 +223,7 @@ extension DewCommands {
     guard x >= 0, y >= 0, x <= window.frame.width, y <= window.frame.height else {
       throw Failure("\(Int(x)),\(Int(y)) is outside the window (\(Int(window.frame.width))×\(Int(window.frame.height)))")
     }
-    await E2EInput.click(at: NSPoint(x: x, y: window.frame.height - y), in: window, via: .send)
+    await WindowInput.click(at: NSPoint(x: x, y: window.frame.height - y), in: window, via: .send)
     return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
   }
 
@@ -236,7 +236,7 @@ extension DewCommands {
       guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("--at needs x,y (window points from the top-left)", code: 2) }
       point = NSPoint(x: x, y: window.frame.height - y)
     }
-    E2EInput.scroll(dy: -dy, at: point, in: window)
+    WindowInput.scroll(dy: -dy, at: point, in: window)
     try? await Task.sleep(for: .milliseconds(150))
     return Output("scrolled the window by \(Int(dy)) at \(Int(point.x)),\(Int(window.frame.height - point.y))", data: ["dy": dy])
   }
@@ -263,18 +263,18 @@ extension DewCommands {
         try? await Task.sleep(for: .milliseconds(30))
         continue
       }
-      guard let key = Self.e2eKey(shortcut.key) else { throw Failure("can't press \(shortcut.dewDescription) in the app") }
+      guard let key = Self.inputKey(shortcut.key) else { throw Failure("can't press \(shortcut.dewDescription) in the app") }
       var flags: NSEvent.ModifierFlags = []
       if shortcut.modifiers.contains(.command) { flags.insert(.command) }
       if shortcut.modifiers.contains(.shift) { flags.insert(.shift) }
       if shortcut.modifiers.contains(.option) { flags.insert(.option) }
       if shortcut.modifiers.contains(.control) { flags.insert(.control) }
       if NSApp.keyWindow === window {
-        await E2EInput.press(key, modifiers: flags, in: window, via: .send)
+        await WindowInput.press(key, modifiers: flags, in: window, via: .send)
       } else {
         // Not the key window: straight to the window (the app's key monitors don't see it; dew press runs Dew's shortcuts).
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-          if let event = E2EInput.keyEvent(type, key: key, modifiers: flags, in: window) { window.sendEvent(event) }
+          if let event = WindowInput.keyEvent(type, key: key, modifiers: flags, in: window) { window.sendEvent(event) }
         }
         try? await Task.sleep(for: .milliseconds(30))
       }
@@ -290,7 +290,7 @@ extension DewCommands {
     .delete: #selector(NSResponder.deleteBackward(_:)), .deleteForward: #selector(NSResponder.deleteForward(_:)),
   ]
 
-  static func e2eKey(_ key: ShortcutKey) -> E2EInput.Key? {
+  static func inputKey(_ key: ShortcutKey) -> WindowInput.Key? {
     switch key {
     case .return: return .returnKey
     case .tab: return .tab
@@ -306,7 +306,7 @@ extension DewCommands {
     case .end: return .end
     case .pageUp: return .pageUp
     case .pageDown: return .pageDown
-    default: return E2EInput.Key.character(key.character)
+    default: return WindowInput.Key.character(key.character)
     }
   }
 
