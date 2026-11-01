@@ -325,8 +325,10 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
         try await Self.waitForCard(w, controller, ctx)
         ctx.expect(!w.styleMask.contains(.resizable), "the card isn't resizable")
-        ctx.expect(w.standardWindowButton(.closeButton)?.isHidden == false && w.standardWindowButton(.zoomButton)?.isHidden == false
-                   && w.standardWindowButton(.zoomButton)?.isEnabled == false, "the card has the system's stoplights, zoom greyed out")
+        let close = w.standardWindowButton(.closeButton), zoom = w.standardWindowButton(.zoomButton)
+        ctx.expect(close?.isHidden == false && zoom?.isHidden == false, "the card has the system's stoplights",
+                   "close hidden: \(String(describing: close?.isHidden)), zoom hidden: \(String(describing: zoom?.isHidden))")
+        ctx.expect(w.standardWindowButton(.zoomButton)?.isEnabled == false, "the card's zoom light is greyed out")
         ctx.expect(!w.collectionBehavior.contains(.fullScreenPrimary), "the card can't go full screen")
         let card = try await ctx.visibleControl("signin.welcomeWindow", in: w, "card")
         ctx.expectEqual(card.size, Metrics.signInWindowSize, "the card fills the window")

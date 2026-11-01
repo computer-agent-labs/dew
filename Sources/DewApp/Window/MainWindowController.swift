@@ -181,9 +181,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.styleMask.remove(.resizable)
     window.collectionBehavior.remove(.fullScreenPrimary)
     window.setStandardButtonsHidden(false)
-    window.isMovableByWindowBackground = true
     window.setFrame(centeredFrame(contentSize: Metrics.signInWindowSize), display: true)
+    setMovableByBackground(true)
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
+  }
+
+  /// Every NSHostingView in the window hears of this flag (KVO) and writes it into its graph. A nested one going away (a
+  /// sidebar row, on sign-out) loses its graph when SwiftUI's update drops the branch it's in, but stays in the window,
+  /// and hears, until the root's next layout takes it out; the write then crashes (EXC_BAD_ACCESS in
+  /// `AG::Graph::value_set_internal`). So that layout first. Setting the flag earlier doesn't help: the update may have
+  /// run before `followSignInGate`'s task.
+  private func setMovableByBackground(_ movable: Bool) {
+    guard let window else { return }
+    window.contentView?.layoutSubtreeIfNeeded()
+    window.isMovableByWindowBackground = movable
   }
 
   /// The card's size again, if something else moved the window.
@@ -198,7 +209,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.styleMask.insert(.resizable)
     window.collectionBehavior.insert(.fullScreenPrimary)
     window.setStandardButtonsHidden(true)
-    window.isMovableByWindowBackground = false
+    setMovableByBackground(false)
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     if card.fullScreen {
       window.setFrame(card.frame, display: true)
