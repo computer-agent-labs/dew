@@ -464,8 +464,8 @@ extension UISuites {
     }
 
     // report (a screenshot on a development Mac): in full screen the menu bar, and the title bar macOS slides down
-    // under it, covered the docked top bar (only a floating bar moved down); and that title bar had no green
-    // button to leave full screen with: AppKit hid it again on the way in. The pointer goes to the screen's top for real
+    // under it, covered the docked top bar (only a floating bar moved down); and that title bar had no
+    // green button to leave full screen with. The pointer goes to the screen's top for real
     // (`E2EInput.hover`).
     s.test("window full screen: the menu bar showing takes a docked top bar below the title bar, which has the green button",
            timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
@@ -493,7 +493,7 @@ extension UISuites {
 
       @MainActor func screenRect(_ view: NSView) -> NSRect? { view.window?.convertToScreen(view.convert(view.bounds, to: nil)) }
       @MainActor func describe(_ kind: NSWindow.ButtonType) -> String {
-        guard let b = w.standardWindowButton(kind) else { return "none" }
+        guard let b = kind == .zoomButton ? w.titleBarZoomButton : w.standardWindowButton(kind) else { return "none" }
         let chain = sequence(first: b as NSView, next: \.superview).filter(\.isHidden).map { String(describing: type(of: $0)) }
         return "hidden \(b.isHidden) (hidden in chain: \(chain)) alpha \(b.alphaValue) enabled \(b.isEnabled) "
           + "window \(b.window.map { String(describing: type(of: $0)) } ?? "nil") on screen \(screenRect(b).map { NSStringFromRect($0) } ?? "nil")"
@@ -529,7 +529,7 @@ extension UISuites {
       } else {
         ctx.log("macOS showed no title bar with the stoplights")
       }
-      let zoom = w.standardWindowButton(.zoomButton)
+      let zoom = w.titleBarZoomButton
       ctx.expect(zoom.map { !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 && $0.isEnabled } ?? false,
                  "the title bar has the green button, to leave full screen with", describe(.zoomButton))
 
@@ -539,6 +539,92 @@ extension UISuites {
       await ctx.sleep(0.5)
       let barAfter = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
       ctx.expect(abs(barAfter.minY - barBefore.minY) < 1, "the top bar is back at the top")
+    }
+
+    // The fig light carries a system zoom button (`NativeZoomButtonNSView`), and while it's in the window the title bar's
+    // own stays hidden: only the fig light shows. Its hover opens macOS's window menu, its click goes full screen, and
+    // there the title bar has the green button: at the entry the fig light's button is still there, and
+    // `standardWindowButton(.zoomButton)` answers with it (`titleBarZoomButton`).
+    @MainActor func checkFigLight(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async throws {
+      try await ctx.env.ensureForeground(window)
+      try await ctx.waitUntil("\(name): a fig light's button is in the window", timeout: 5) {
+        window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
+      }
+      let titleBar = [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton]
+      ctx.expect(titleBar.allSatisfy { $0?.isHidden == true }, "\(name): the title bar's stoplights are hidden")
+      ctx.expect(window.standardWindowButton(.zoomButton)?.isHidden == false, "\(name): the fig light's button isn't")
+      ctx.capture(window, "\(name)-fig-light-only")
+      let fig = try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button")
+      let light = fig.convert(fig.bounds, to: nil)
+      let centre = NSPoint(x: light.midX, y: light.midY)
+      let content = try ctx.unwrap(window.contentView, "\(name): content view")
+      ctx.expect(content.hitTest(content.superview?.convert(centre, from: nil) ?? centre) === fig, "\(name): the fig light's button is what the pointer finds there")
+
+      // macOS draws the menu in a process of its own (ThemeWidgetControlViewService): a window above the rest on screen,
+      // no NSMenu of ours, and the app's own captures leave it out.
+      @MainActor func menuWindows() -> [[String: Any]] {
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
+          ($0[kCGWindowOwnerName as String] as? String) == "ThemeWidgetControlViewService"
+            && ($0[kCGWindowLayer as String] as? Int ?? 0) >= NSWindow.Level.popUpMenu.rawValue
+        }
+      }
+      await E2EInput.hover(to: centre, in: window)
+      let opened = await ctx.poll(timeout: 4) { !menuWindows().isEmpty }
+      ctx.expect(opened, "\(name): hovering the fig light opens macOS's window menu")
+      let bounds = menuWindows().first.flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
+      ctx.log("\(name): the window menu at \(bounds.map { NSStringFromRect($0) } ?? "nil"), the fig light at \(NSStringFromRect(window.convertToScreen(light)))")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
+      _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
+      await E2EInput.hover(to: centre, in: window)
+      await E2EInput.click(at: centre, in: window)
+      try await ctx.waitUntil("\(name): the fig light's click goes full screen", timeout: 8) { window.styleMask.contains(.fullScreen) }
+      await ctx.sleep(1.5)
+      let zoom = try ctx.unwrap(window.titleBarZoomButton, "\(name): the title bar's zoom button")
+      ctx.expect(!zoom.isHiddenOrHasHiddenAncestor && zoom.alphaValue > 0 && zoom.isEnabled, "\(name): in full screen the title bar has the green button",
+                 "hidden \(zoom.isHidden), alpha \(zoom.alphaValue), enabled \(zoom.isEnabled)")
+      let screen = try ctx.unwrap(window.screen, "\(name): the window's screen")
+      await E2EInput.hover(to: window.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: window)
+      await ctx.sleep(1.5)
+      ctx.captureScreen(screen, "\(name)-full-screen-title-bar")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
+    }
+
+    s.test("window full screen: the fig light's hover opens the window menu, its click goes full screen, where the title bar has the green button",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      ctx.onCleanup {
+        if w.styleMask.contains(.fullScreen) {
+          w.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1)
+        }
+      }
+      try await checkFigLight(ctx, w, "browser")
+    }
+
+    s.test("window full screen: a mini-window's fig light opens the window menu and goes full screen, where its title bar has the green button",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Mini fig light", tree: [("m", [])], urls: [try ctx.fixture("/tab", ["n": "76"])])
+      let id = t["m"]
+      let tabID = try ctx.unwrap(UUID(uuidString: id), "page id")
+      try await ctx.clickRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      await d.e2eOpenMiniWindow(tabID: id)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: id) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
+      try await ctx.waitUntil("page shown in the mini-window", timeout: 3) { b.view.window === mini }
+      ctx.onCleanup {
+        if mini.styleMask.contains(.fullScreen) {
+          mini.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !mini.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1)
+        }
+        app.effects.miniWindows.close(tabID: tabID)
+      }
+      mini.makeKeyAndOrderFront(nil)
+      try await checkFigLight(ctx, mini, "mini-window")
     }
   }
 }

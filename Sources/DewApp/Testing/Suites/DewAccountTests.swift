@@ -325,10 +325,10 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
         try await Self.waitForCard(w, controller, ctx)
         ctx.expect(!w.styleMask.contains(.resizable), "the card isn't resizable")
-        let close = w.standardWindowButton(.closeButton), zoom = w.standardWindowButton(.zoomButton)
+        let close = w.standardWindowButton(.closeButton), zoom = w.titleBarZoomButton
         ctx.expect(close?.isHidden == false && zoom?.isHidden == false, "the card has the system's stoplights",
                    "close hidden: \(String(describing: close?.isHidden)), zoom hidden: \(String(describing: zoom?.isHidden))")
-        ctx.expect(w.standardWindowButton(.zoomButton)?.isEnabled == false, "the card's zoom light is greyed out")
+        ctx.expect(zoom?.isEnabled == false, "the card's zoom light is greyed out")
         ctx.expect(!w.collectionBehavior.contains(.fullScreenPrimary), "the card can't go full screen")
         let card = try await ctx.visibleControl("signin.welcomeWindow", in: w, "card")
         ctx.expectEqual(card.size, Metrics.signInWindowSize, "the card fills the window")
@@ -388,7 +388,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await ctx.waitUntil("signed in, the window goes back to its frame", timeout: 5) {
           !controller.showsSignInCard && w.frame == frame && w.styleMask.contains(.resizable)
         }
-        ctx.expect(w.standardWindowButton(.closeButton)?.isHidden == true, "the app's own stoplights again")
+        ctx.expect(w.standardWindowButton(.closeButton)?.isHidden == true && w.titleBarZoomButton?.isHidden == true,
+                   "the app's own stoplights again")
         let popout = try ctx.unwrap(app.actions.createTab(in: app.library.currentWorkspace,
           url: try ctx.fixture("/tab"), switchToTab: true), "pop-out test page")
         defer { app.effects.miniWindows.close(tabID: popout.id); app.actions.removeTab(popout, canUndo: false) }
@@ -401,6 +402,78 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await Self.waitForCard(w, controller, ctx)
         _ = try await ctx.visibleControl("signin.google", in: w, "Continue with Google after logout")
         ctx.expect(app.requiresSignIn, "logout returns to the sign-in card")
+      }
+
+      // The order a sign-out can take: the card's task before the browser is taken out, its fig light still there.
+      s.test("welcome: the stoplights change on the title bar while a fig light is in the window", requires: ui) { ctx in
+        let (_, w) = try await ctx.shell()
+        let window = try ctx.unwrap(w as? MainWindow, "main window")
+        try await ctx.waitUntil("a fig light's button is in the window", timeout: 5) {
+          w.standardWindowButton(.zoomButton) !== w.titleBarZoomButton
+        }
+        let zoom = try ctx.unwrap(w.titleBarZoomButton, "the title bar's zoom button")
+        let fig = try ctx.unwrap(w.standardWindowButton(.zoomButton), "the fig light's button")
+        defer { window.setStandardButtonsHidden(true) }
+        window.setStandardButtonsHidden(false)
+        ctx.expect(!zoom.isHidden, "shown: the title bar's zoom button shows")
+        window.setStandardButtonsHidden(true)
+        ctx.expect(zoom.isHidden, "hidden: the title bar's zoom button hides")
+        ctx.expect(!fig.isHidden, "the fig light's button stays, so the light keeps opening the window menu")
+      }
+
+      // Out of full screen for the card, whose green light is greyed out; signed in, back into full screen, where the title
+      // bar has it again.
+      s.test("welcome: signed out in full screen, the card's green light is greyed out; signed in, the window goes back in",
+             timeout: 60, requires: ui.union([.foreground])) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        let oldGate = app.enforcesAccountGate
+        let oldOnboarding = app.onboarding
+        await Self.waitForWindowToSettle(w, ctx)
+        let frame = w.frame
+        ctx.onCleanup {
+          app.enforcesAccountGate = oldGate
+          app.onboarding = oldOnboarding
+          backend.account.resetSignIn()
+          backend.account.logOut()
+          if w.styleMask.contains(.fullScreen) {
+            w.toggleFullScreen(nil)
+            _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+            await ctx.sleep(1)
+          }
+          w.setFrame(frame, display: true)
+          await Self.waitForWindowToSettle(w, ctx)
+        }
+        try await ctx.env.ensureForeground(w)
+        w.toggleFullScreen(nil)
+        try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+        await ctx.sleep(1.5)
+
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        try await ctx.waitUntil("out of full screen for the card", timeout: 10) { !w.styleMask.contains(.fullScreen) && controller.showsSignInCard }
+        _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
+        try await Self.waitForCard(w, controller, ctx)
+        let close = w.standardWindowButton(.closeButton), zoom = w.titleBarZoomButton
+        ctx.expect(close?.isHidden == false && zoom?.isHidden == false, "the card has the system's stoplights",
+                   "close hidden: \(String(describing: close?.isHidden)), zoom hidden: \(String(describing: zoom?.isHidden))")
+        ctx.expect(zoom?.isEnabled == false, "the card's zoom light is greyed out")
+        ctx.capture(w, "signin-card-from-full-screen")
+
+        app.enforcesAccountGate = false
+        try await ctx.waitUntil("back in full screen", timeout: 10) { w.styleMask.contains(.fullScreen) && !controller.showsSignInCard }
+        await ctx.sleep(1.5)
+        let green = try ctx.unwrap(w.titleBarZoomButton, "the title bar's zoom button")
+        ctx.expect(!green.isHiddenOrHasHiddenAncestor && green.isEnabled, "back in full screen, the title bar has the green button",
+                   "hidden \(green.isHidden), enabled \(green.isEnabled)")
+        let screen = try ctx.unwrap(w.screen, "the window's screen")
+        await E2EInput.hover(to: w.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: w)
+        await ctx.sleep(1.5)
+        ctx.captureScreen(screen, "full-screen-title-bar-after-sign-in")
       }
 
       s.test("welcome: Apple signs in inside the sign-in card", requires: ui) { ctx in

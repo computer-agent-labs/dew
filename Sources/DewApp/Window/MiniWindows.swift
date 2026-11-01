@@ -475,7 +475,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
 
   private func setStandardButtonsHidden(_ hidden: Bool) {
-    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window?.standardWindowButton(kind)?.isHidden = hidden }
+    window?.setStandardButtonsHidden(hidden)
   }
 
   func windowDidResize(_ notification: Notification) {
