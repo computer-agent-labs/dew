@@ -778,6 +778,8 @@ final class AppletRuntimeTests: XCTestCase {
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
     host = Host()
     runtime.host = host
+    // Its default reads the keys held right now on this Mac: a ⌘ pressed anywhere during a run changes where links open.
+    runtime.linkClickModifiers = { [] }
   }
 
   func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
@@ -904,6 +906,7 @@ final class AppletRuntimeTests: XCTestCase {
     let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-rt-\(UUID())")!),
                                  effects: showing)
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
+    runtime.linkClickModifiers = { [] }
     showing.runtime = runtime
     actions.preferences.peekAppletLinks = false
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!

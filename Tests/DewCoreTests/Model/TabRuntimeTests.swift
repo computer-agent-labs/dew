@@ -44,6 +44,8 @@ final class TabRuntimeTests: XCTestCase {
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
     host = Host()
     runtime.host = host
+    // Its default reads the keys held right now on this Mac: a ⌘⌥ or a ⇧ pressed anywhere during a run changes where links open.
+    runtime.linkClickModifiers = { [] }
   }
 
   private func openTab(_ url: String) -> BrowserTab {
@@ -2150,7 +2152,8 @@ final class TabRuntimeTests: XCTestCase {
     let dropped = await runtime.relieveMemoryPressure(.critical, census: snapshot)
     XCTAssertTrue(dropped.freed.isEmpty, "a pass is running")
     _ = await budget.value
-    let ranAfter = await pollUntil(timeout: 5) { self.runtime.pressurePassesFinished >= 2 }
+    // Its census is taken at utility priority: usually a fraction of a second, over 5 s on a very busy Mac.
+    let ranAfter = await pollUntil(timeout: 30) { self.runtime.pressurePassesFinished >= 2 }
     XCTAssertTrue(ranAfter, "a second pass ran")
     XCTAssertTrue(pages.allSatisfy { runtime.browser(for: $0) == nil }, "critical ran after it")
     XCTAssertNotNil(runtime.browser(for: shown))

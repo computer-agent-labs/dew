@@ -34,6 +34,8 @@ final class LeftoverPagesTests: XCTestCase {
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
     host = Host()
     runtime.host = host
+    // Its default reads the keys held right now on this Mac: a ⌘ pressed anywhere during a run changes where links open.
+    runtime.linkClickModifiers = { [] }
     runtime.signInGrace = 0.05
     opened = []
     runtime.openInOtherApp = { [weak self] url in self?.opened.append(url); return true }
