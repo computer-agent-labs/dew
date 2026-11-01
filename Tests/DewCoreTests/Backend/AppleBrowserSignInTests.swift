@@ -104,6 +104,42 @@ final class AppleBrowserSignInTests: XCTestCase {
     await fulfillment(of: [timedOut], timeout: 5)
   }
 
+  func testOnlyAnAnswerFromSafariCountsAsComingBack() async throws {
+    var returns = 0
+    let flow = AppleBrowserSignIn(config: config)
+    let opened = expectation(description: "Apple's page opens")
+    let answered = expectation(description: "answered")
+    var page: URL?
+    flow.start(open: { page = $0; opened.fulfill() }, returned: { returns += 1 }, completion: { _ in
+      XCTAssertEqual(returns, 1, "before the sign-in goes on")
+      answered.fulfill()
+    })
+    await fulfillment(of: [opened], timeout: 5)
+    let (state, port) = try state(of: try XCTUnwrap(URLComponents(url: try XCTUnwrap(page), resolvingAgainstBaseURL: false)))
+    _ = try await visit(port: port, "state=\(port).not-the-secret&id_token=evil.b.c")
+    XCTAssertEqual(returns, 0)
+    _ = try await visit(port: port, "state=\(state)&error=cancelled")
+    await fulfillment(of: [answered], timeout: 5)
+
+    let stopped = AppleBrowserSignIn(config: config)
+    let cancelled = expectation(description: "cancelled")
+    stopped.start(open: { _ in }, returned: { XCTFail("nothing came back from Safari") }, completion: { _ in cancelled.fulfill() })
+    stopped.cancel()
+    await fulfillment(of: [cancelled], timeout: 5)
+  }
+
+  func testTheReturnPageNeedsNothingFromTheListenerAndForgetsTheToken() {
+    for page in [AppleReturnPage.finishing, AppleReturnPage.stopped] {
+      XCTAssertTrue(page.contains("history.replaceState(null, '', '/')"))
+      XCTAssertTrue(page.contains("@font-face{font-family:BrandDisplay"), "the listener stops right after this page")
+      XCTAssertTrue(page.contains("src=\"data:image/png;base64,"))
+      XCTAssertFalse(page.contains("http://"))
+      XCTAssertFalse(page.contains("https://"))
+    }
+    XCTAssertTrue(AppleReturnPage.finishing.contains("almost<br>home"))
+    XCTAssertTrue(AppleReturnPage.stopped.contains("sign-in<br>stopped"))
+  }
+
   func testNoReturnAddressMeansNoBrowserPage() {
     let plain = DewBackendConfig(apiBase: URL(string: "https://api.example.test")!, deviceID: "d", appleBrowserReturnURL: nil)
     XCTAssertNil(plain.appleBrowserAuthorizeRequestURL(nonceHash: "h", state: "1.s"))

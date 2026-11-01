@@ -53,9 +53,8 @@ public struct DewBackendConfig: Sendable, Equatable {
   public static let productionAPI = URL(string: "https://api.dewbrowser.com")!
   public static let productionAppleAuthorize = URL(string: "https://appleid.apple.com/auth/authorize")!
   public static let productionAppleRedirect = URL(string: "https://api.backend.example/apple-sign-in")!
-  /// `https://api.dewbrowser.com/auth/apple/return` once that address is registered on the Services ID: Apple refuses an
-  /// address it doesn't know, so until then Apple's page stays in the app.
-  public static let productionAppleBrowserReturn: URL? = nil
+  /// Registered on the Services ID: Apple refuses an address it doesn't know.
+  public static let productionAppleBrowserReturn: URL? = URL(string: "https://api.dewbrowser.com/auth/apple/return")!
   public static let productionGoogleAuthorize = URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!
   public static let productionGoogleToken = URL(string: "https://oauth2.googleapis.com/token")!
   public static let googleClientID = "000000000000-backendexample.apps.googleusercontent.com"

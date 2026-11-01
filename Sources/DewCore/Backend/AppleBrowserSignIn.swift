@@ -14,15 +14,19 @@ public final class AppleBrowserSignIn {
   private let secret = GoogleSignIn.makeVerifier()
   private var listener: NWListener?
   private var completion: Completion?
+  private var returned: (@MainActor () -> Void)?
   private var timeout: Task<Void, Never>?
 
   public init(config: DewBackendConfig) {
     self.config = config
   }
 
-  /// Listens, then hands `open` Apple's page for this sign-in. An answer or `cancel()` calls `completion` once.
-  public func start(timeout seconds: TimeInterval = 300, open: @escaping @MainActor (URL) -> Void, completion: @escaping Completion) {
+  /// Listens, then hands `open` Apple's page for this sign-in. An answer or `cancel()` calls `completion` once;
+  /// `returned` is called first when the answer came from Safari (not on `cancel()` or the timeout).
+  public func start(timeout seconds: TimeInterval = 300, open: @escaping @MainActor (URL) -> Void, returned: @escaping @MainActor () -> Void = {},
+                    completion: @escaping Completion) {
     self.completion = completion
+    self.returned = returned
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
     parameters.acceptLocalOnly = true
@@ -32,7 +36,11 @@ public final class AppleBrowserSignIn {
     listener.newConnectionHandler = { [weak self] connection in
       connection.start(queue: .global(qos: .userInitiated))
       Self.receive(connection, buffer: Data(), secret: secret) { answer in
-        Task { @MainActor in self?.finish(answer) }
+        Task { @MainActor in
+          guard let self, self.completion != nil else { return }
+          self.returned?()
+          self.finish(answer)
+        }
       }
     }
     listener.stateUpdateHandler = { [weak self] state in
@@ -88,14 +96,14 @@ public final class AppleBrowserSignIn {
         let line = String(decoding: buffer.prefix { $0 != 13 }, as: UTF8.self)
         switch AppleSignInResponse.parseBrowserReturn(requestLine: line, secret: secret) {
         case .some(.success(let identity)):
-          respond(connection, status: "200 OK", title: "Back to Dew", text: "Sign-in continues in Dew. You can close this tab.")
+          respond(connection, status: "200 OK", page: AppleReturnPage.finishing)
           answer(.success(identity))
         case .some(.failure(let error)):
-          respond(connection, status: "200 OK", title: "Sign-in didn't finish", text: "Go back to Dew and try again.")
+          respond(connection, status: "200 OK", page: AppleReturnPage.stopped)
           answer(.failure(error))
         case .none:
           // Not this sign-in's answer (a favicon, a stray request): the sign-in keeps waiting.
-          respond(connection, status: "404 Not Found", title: "Dew", text: "Nothing here.")
+          respond(connection, status: "404 Not Found", page: "")
         }
       } else if done || error != nil || buffer.count > 32 * 1024 {
         connection.cancel()
@@ -105,13 +113,7 @@ public final class AppleBrowserSignIn {
     }
   }
 
-  /// The script takes the token out of the address Safari remembers.
-  private nonisolated static func respond(_ connection: NWConnection, status: String, title: String, text: String) {
-    let page = """
-      <!doctype html><html><head><meta charset="utf-8"><title>\(title)</title><script>history.replaceState(null, '', '/')</script></head>
-      <body style="font-family:-apple-system,sans-serif;max-width:420px;margin:15vh auto;padding:0 24px;color:#111">
-      <h1 style="font-size:22px">\(title)</h1><p style="font-size:15px;line-height:1.5;color:#444">\(text)</p></body></html>
-      """
+  private nonisolated static func respond(_ connection: NWConnection, status: String, page: String) {
     let body = Data(page.utf8)
     let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })

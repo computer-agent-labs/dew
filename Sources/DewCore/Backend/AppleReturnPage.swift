@@ -1,0 +1,65 @@
+import AppKit
+import Foundation
+
+/// What Safari shows when Apple's sign-in comes back to this Mac: the signed-out card's column (`SignInCard`: the logo,
+/// a brand-font line with the brand's three strokes, the card's text) on the card's colour, with the intro's sunrise low in
+/// the window. It's the listener's only answer (the listener stops right after), so the font and logo are in the page.
+enum AppleReturnPage {
+  /// Safari's tab, while the app finishes signing in. Not "you're in": the server hasn't seen the token yet.
+  static let finishing = html(title: "Back to Dew", heading: "almost<br>home", spark: true, text: "Dew is finishing your sign-in.<br>You can close this tab.")
+  static let stopped = html(title: "Sign-in didn't finish", heading: "sign-in<br>stopped", spark: false, text: "Go back to Dew to try again,<br>or continue with email.")
+
+  private static let brandFontFace: String = {
+    guard let url = Bundle.dewCore.url(forResource: "BrandDisplay", withExtension: "ttf"),
+          let data = try? Data(contentsOf: url) else { return "" }
+    return "@font-face{font-family:BrandDisplay;font-weight:100 900;src:url(data:font/ttf;base64,\(data.base64EncodedString()))}"
+  }()
+
+  private static let logo: String = {
+    guard let tiff = Bundle.dewCore.image(forResource: "logo_icon")?.tiffRepresentation,
+          let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return "" }
+    return "data:image/png;base64," + png.base64EncodedString()
+  }()
+
+  /// The script takes the token out of the address Safari remembers.
+  private static func html(title: String, heading: String, spark: Bool, text: String) -> String {
+    """
+    <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>\(title)</title><link rel="icon" href="\(logo)"><script>history.replaceState(null, '', '/')</script>
+    <style>\(brandFontFace)
+    :root{color-scheme:light dark;--paper:#FFFCFA;--ink:rgba(0,0,0,.85);--soft:rgba(0,0,0,.6);
+      --sun:radial-gradient(ellipse 62vmax 36vmax at 50% 112%,rgba(255,158,77,.95),rgba(255,115,102,.34) 50%,transparent)}
+    @media (prefers-color-scheme:dark){:root{--paper:#15171E;--ink:rgba(255,255,255,.92);--soft:rgba(255,255,255,.6);
+      --sun:radial-gradient(ellipse 62vmax 36vmax at 50% 112%,rgba(255,150,80,.82),rgba(255,77,112,.2) 50%,transparent)}}
+    *{box-sizing:border-box;margin:0}
+    body{min-height:100vh;display:grid;place-items:center;padding:34px;background:var(--paper);color:var(--ink);
+      font:14px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;-webkit-font-smoothing:antialiased}
+    body::before{content:"";position:fixed;inset:0;background:var(--sun);pointer-events:none}
+    main{position:relative;width:min(310px,100%)}
+    .logo{display:flex;align-items:center;gap:7px;margin-bottom:44px;font:617 18px BrandDisplay,-apple-system,sans-serif}
+    .logo img{width:22px;height:22px}
+    h1{position:relative;width:fit-content;margin-bottom:14px;font:767 50px/1.03 BrandDisplay,-apple-system,sans-serif}
+    p{color:var(--soft)}
+    .spark{position:absolute;top:0;right:0;width:.06em;height:.22em;translate:.22em -.08em}
+    .spark i{position:absolute;left:50%;top:50%;width:.06em;border-radius:1em}
+    .spark i:nth-child(1){height:.22em;background:#8F6BFF;transform:translate(calc(-50% - .06em),calc(-50% - .04em)) rotate(10deg)}
+    .spark i:nth-child(2){height:.2em;background:#FF4D70;transform:translate(calc(-50% + .06em),calc(-50% + .04em)) rotate(55deg)}
+    .spark i:nth-child(3){height:.16em;background:#FF9638;transform:translate(calc(-50% + .1em),calc(-50% + .2em)) rotate(95deg)}
+    @media (prefers-reduced-motion:no-preference){
+      body::before{animation:rise 1.5s cubic-bezier(.2,.7,.2,1) both}
+      .spark i{animation:pop .4s cubic-bezier(.3,1.5,.5,1) both}
+      .spark i:nth-child(1){animation-delay:.45s}
+      .spark i:nth-child(2){animation-delay:.57s}
+      .spark i:nth-child(3){animation-delay:.69s}
+    }
+    @keyframes rise{from{opacity:0;transform:translateY(12vh)}}
+    @keyframes pop{from{opacity:0;scale:.2}}
+    </style></head>
+    <body><main>
+    <div class="logo"><img src="\(logo)" alt="">Dew</div>
+    <h1>\(heading)\(spark ? #"<span class="spark" aria-hidden="true"><i></i><i></i><i></i></span>"# : "")</h1>
+    <p>\(text)</p>
+    </main></body></html>
+    """
+  }
+}

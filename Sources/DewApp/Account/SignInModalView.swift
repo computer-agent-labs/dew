@@ -692,11 +692,13 @@ final class SignInProviders {
         guard error != nil else { return }
         Task { @MainActor in flow.fail("Couldn't open Safari. Continue with email instead.") }
       }
+    }, returned: {
+      // Safari is in front and the rest happens here. `NSApp.activate()` is refused from behind (`requestActivation`).
+      AppActivation.activate(ignoringOtherApps: true)
     }, completion: { [weak self] result in
       self?.appleInSafari = nil
       self?.isWaitingForSafari = false
       self?.isWorking = false
-      if case .success = result { NSApp.activate() }
       completion(result)
     })
   }
