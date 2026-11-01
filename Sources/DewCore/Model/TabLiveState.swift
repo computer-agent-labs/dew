@@ -64,6 +64,11 @@ public final class TabLiveState {
   public var hasVideo = false
   public var isInPictureInPicture = false
   public var isCrashed = false
+  /// What the page area says over the page while it doesn't work (stuck, crashed, reloading from either); nil when it
+  /// works (`TabRuntime`).
+  public var trouble: PageTrouble?
+  /// The crashed page's last picture, shown behind the frost (nil: none of this page, the card stands on its own).
+  public var troublePicture: CGImage?
   /// Freed in place to save memory (`TabRuntime.discard`): the browser keeps the page's history and page state and
   /// loads it again when it's shown; `loadState` is `.notLoaded` meanwhile.
   public var isDiscarded = false

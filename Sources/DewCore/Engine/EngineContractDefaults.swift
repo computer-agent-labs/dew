@@ -23,6 +23,8 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) {}
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {}
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {}
+  func browser(_ browser: any BrowserHandle, becameUnresponsive request: any UnresponsivePageRequest) {}
+  func browserBecameResponsive(_ browser: any BrowserHandle) {}
   func browserUserDidEdit(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool { false }
   func browser(_ browser: any BrowserHandle, findResult: FindResult) {}
@@ -71,5 +73,6 @@ public extension BrowserHandle {
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }
   func reloadIfDiscarded() {}
+  var lastPicture: PagePicture? { nil }
   func retryFailedLoad() {}
 }

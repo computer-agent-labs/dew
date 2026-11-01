@@ -198,6 +198,16 @@ NS_SWIFT_UI_ACTOR
 - (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember;
 @end
 
+/// A page whose renderer stopped answering (15 s after a person's input). `keepWaiting` once; `terminate` also after it
+/// (the page may still be stuck); dropping the object answers nothing (the engine keeps waiting, without asking).
+NS_SWIFT_UI_ACTOR
+@interface DewUnresponsiveRequest : NSObject
+/// Keep waiting: still stuck after the hang delay, the page is reported again (a new request).
+- (void)keepWaiting;
+/// Ends the renderer (`renderProcessTerminated` follows, for every page in it).
+- (void)terminate;
+@end
+
 NS_SWIFT_UI_ACTOR
 @interface DewJSDialogRequest : NSObject
 @property(nonatomic, readonly) DewJSDialogKind kind;

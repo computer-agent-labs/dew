@@ -37,6 +37,10 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser requestsActivation:(DewActivationReason)reason detail:(NSString*)detail;
 - (void)browser:(DewBrowser*)browser didHoverLink:(nullable NSURL*)url;
 - (void)browser:(DewBrowser*)browser renderProcessTerminated:(NSString*)reason;
+/// The page stopped taking input (`DewUnresponsiveRequest`); Chrome's own "Page unresponsive" dialog never shows.
+- (void)browser:(DewBrowser*)browser becameUnresponsive:(DewUnresponsiveRequest*)request;
+/// A page reported unresponsive takes input again (or was hidden: the hang monitor doesn't watch hidden pages).
+- (void)browserBecameResponsive:(DewBrowser*)browser;
 /// The user changed a field in one of the page's frames (a trusted `input` event), once per frame document.
 - (void)browserUserDidEdit:(DewBrowser*)browser;
 - (BOOL)browser:(DewBrowser*)browser requestsJSDialog:(DewJSDialogRequest*)request;
@@ -189,6 +193,10 @@ NS_SWIFT_UI_ACTOR
 - (void)togglePictureInPicture;
 - (void)exitFullscreen;
 - (void)captureSnapshotWithCompletion:(void (^)(NSImage* _Nullable image))completion;
+/// The page's last picture (a JPEG, 256 px wide at most) from the top colour's captures, and the address it showed
+/// then. Kept after a crash (a crashed page shows it behind frost); nil until a capture of a painted page.
+@property(nonatomic, readonly, nullable) NSData* lastPictureData;
+@property(nonatomic, readonly, nullable) NSURL* lastPictureURL;
 /// Frees the hidden page in place, keeping its history and each entry's page state; it loads again once shown or on
 /// -reloadIfDiscarded. NO when the framework lacks patch 0009 or the page refuses (shown, a navigation about to commit).
 - (BOOL)discard;
@@ -198,6 +206,8 @@ NS_SWIFT_UI_ACTOR
 /// Test hook: the next context menu is not shown; the item titled `title` is chosen instead
 /// (nil title == dismiss). The menu's item titles are recorded in debugInfo[@"lastContextMenu"].
 - (void)setContextMenuTestAutoSelect:(nullable NSString*)title;
+/// Test hook: asks the page to answer now (the "not responding" watch's question), as after a person's input.
+- (void)testAskPageToAnswer;
 
 /// Diagnostics for tests: number of subviews Chromium re-attached to the ghost window, ghost frame, etc.
 - (NSDictionary<NSString*, id>*)debugInfo;

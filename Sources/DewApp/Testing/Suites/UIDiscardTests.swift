@@ -42,7 +42,7 @@ extension UISuites {
       ctx.expect(tab.liveState.canGoBack, "its history stays")
       ctx.expect(isRed(band()), "its look stays")
       await ctx.sleep(1)
-      ctx.expect(tab.liveState.isDiscarded && !tab.liveState.isCrashed, "still freed while hidden, no crash state")
+      ctx.expect(tab.liveState.isDiscarded && !tab.liveState.isCrashed && tab.liveState.trouble == nil, "still freed while hidden, no crash state")
 
       // Shown again: it loads again in the same browser; the band never shows another colour meanwhile.
       var looks: [String] = []

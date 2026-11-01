@@ -315,6 +315,8 @@ struct HTMLFullscreenRootView: View {
           BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: proxy.size), cornerRadius: 0,
                           isFullscreenWindow: true, browserGeneration: tab.liveState.browserGeneration)
             .frame(width: proxy.size.width, height: proxy.size.height)
+          PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: proxy.size))
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
       }
       .frame(width: proxy.size.width, height: proxy.size.height)

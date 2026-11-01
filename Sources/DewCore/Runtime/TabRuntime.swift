@@ -311,6 +311,7 @@ public final class TabRuntime {
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
     crashedWhileHidden.remove(tab.id)
+    forgetTrouble(of: tab.id)
     openedAt[tab.id] = nil
     toolbarHolds[tab.id] = nil
     toolbarOrigins[tab.id] = nil
@@ -343,6 +344,8 @@ public final class TabRuntime {
     live.isFinding = false
     live.openingFromExternalLink = false
     live.externalLinkRedirected = false
+    live.trouble = nil
+    live.troublePicture = nil
   }
 
   /// Frees hidden pages in place when the engine can (`BrowserEngine.canDiscardPages`, Chromium patch 0009). Off: the
@@ -412,9 +415,9 @@ public final class TabRuntime {
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
     visibleTabIDs = ids
-    // A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`).
+    // A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`), in place.
     for tab in tabs where crashedWhileHidden.contains(tab.id) {
-      reloadCrashed(tab)
+      reloadCrashed(tab, followed: endedWhileHidden.remove(tab.id) == nil)
       guard let handle = browsers[tab.id] else { continue }
       handle.setVisible(true)
       visibleTabIDs.insert(tab.id)
@@ -460,6 +463,7 @@ public final class TabRuntime {
   }
 
   public func goBack(_ tab: BrowserTab) {
+    crashReloads[tab.id] = nil
     if let b = browsers[tab.id], b.state.canGoBack { b.goBack(); return }
     // "Back" on a tab opened from another tab closes it and returns to the opener.
     if let opener = tab.liveState.opener, opener.workspace != nil {
@@ -467,8 +471,16 @@ public final class TabRuntime {
       actions.goToTab(opener)
     }
   }
-  public func goForward(_ tab: BrowserTab) { browsers[tab.id]?.goForward() }
+  public func goForward(_ tab: BrowserTab) {
+    crashReloads[tab.id] = nil
+    browsers[tab.id]?.goForward()
+  }
+  /// A crashed page reloads as `reloadCrashed` does (in place; a crash within `crashRetryWindow` of it is a crash again);
+  /// a page stuck since its last report (its card showing, or waited on), as the card's Reload does (a plain reload can't
+  /// commit in the stuck renderer).
   public func reload(_ tab: BrowserTab, ignoringCache: Bool = false) {
+    if tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil { reloadUnresponsivePage(tab); return }
+    if tab.liveState.isCrashed, browsers[tab.id] != nil { reloadCrashed(tab); return }
     crashReloads[tab.id] = nil
     guard let b = browsers[tab.id] else { ensureBrowser(for: tab); return }
     // A page whose browser is in another cookie jar than its workspace's (moved from a workspace
@@ -1069,6 +1081,7 @@ public final class TabRuntime {
     } else if changed.contains(.loading) {
       let wasLoading = live.loadState.isLoading
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
+      if wasLoading, !state.isLoading { endReloadingCover(of: tab, state: state) }
       if let error = state.lastError, error.code != -3 {
         live.loadState = .loaded(error)
       } else if state.isLoading {
@@ -1100,6 +1113,7 @@ public final class TabRuntime {
     }
     if changed.contains(.content) {
       if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
+      if state.mainContentLoadedAt != nil { endReloadingCover(of: tab, state: state) }
       if live.navigationPendingSince != state.navigationPendingSince { live.navigationPendingSince = state.navigationPendingSince }
     }
     if changed.contains(.loading) || changed.contains(.content), live.loadState.hasError || errorRetry.tracks(tab.id) {
@@ -1121,7 +1135,9 @@ public final class TabRuntime {
     if changed.contains(.crash) {
       live.isCrashed = state.isCrashed
       // Recovered some other way (reloaded, gone to another address): nothing to reload when shown.
-      if !state.isCrashed { crashedWhileHidden.remove(tab.id) }
+      if !state.isCrashed { crashedWhileHidden.remove(tab.id); endedWhileHidden.remove(tab.id) }
+      // Loading again from its crash card (Reload, Go Back, an address): the frost stays until the page is in.
+      if !state.isCrashed, live.trouble?.isCrashed == true { coverWhileReloading(tab) }
     }
     if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
     if changed.contains(.focus) {
@@ -1448,9 +1464,11 @@ public final class TabRuntime {
       errorRetry.forget(id)
       onBrowserGone?(id)
     }
+    forgetTrouble(of: id)
     if let tab = findTab(id) {
       tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
+      tab.liveState.trouble = nil; tab.liveState.troublePicture = nil
     }
     pendingTabs[id] = nil
   }
@@ -1502,32 +1520,189 @@ public final class TabRuntime {
   private var crashedWhileHidden: Set<UUID> = []
 
   /// The page's renderer crashed (or was killed by something other than Dew: Dew frees a page by closing its
-  /// browser, or in place, `discard`, whose renderer ends normally; neither comes here). On screen, it's recreated now,
-  /// every time, as before (until there's a crash screen). Hidden, it's reloaded when next shown, unless it crashed
-  /// again within `crashRetryWindow` of a crash reload: then it's left crashed.
+  /// browser, or in place, `discard`, whose renderer ends normally; neither comes here). On screen, the crash card shows
+  /// over the page's last picture (since 2026-10-30; until then it was recreated at once and lost its
+  /// history). Hidden, it's reloaded when next shown. Crashing again within `crashRetryWindow` of a reload of the
+  /// crashed page, it says "It crashed again" and isn't reloaded by itself (no crash loops).
   fileprivate func renderProcessTerminated(_ browser: any BrowserHandle, reason: String) {
     guard let tab = tab(for: browser) else { return }
     // A page freed in place has no document to lose (a renderer it shared with another page crashed): not a page crash,
     // it loads again when shown, with its history. The engine doesn't report it either (`DewBrowser`).
     guard !tab.liveState.isDiscarded else { return }
     tab.liveState.isCrashed = true
+    hangSpells[tab.id] = nil
+    hangRequests[tab.id] = nil
+    let askedReload = hangReloads.remove(tab.id) != nil
+    if askedReload || reason == RenderTermination.endedStuck {
+      // Dew ended a stuck renderer for a card's Reload: not a crash, for this page or any other in that renderer
+      // (it was stuck with it). Shown, it reloads now; hidden, when it's shown.
+      hangReloadFallbacks.removeValue(forKey: tab.id)?.cancel()
+      if askedReload || visibleTabIDs.contains(tab.id) {
+        reloadCrashed(tab, followed: false)
+      } else {
+        crashedWhileHidden.insert(tab.id)
+        endedWhileHidden.insert(tab.id)
+      }
+      return
+    }
     onPageCrash?()
-    if visibleTabIDs.contains(tab.id) {
-      reloadCrashed(tab)
-    } else if let last = crashReloads[tab.id], crashClock() - last.at < crashRetryWindow {
-      log.info("hidden page renderer \(reason, privacy: .public) again soon after its crash reload: left crashed")
+    let again = crashReloads[tab.id].map { crashClock() - $0.at < crashRetryWindow } ?? false
+    if visibleTabIDs.contains(tab.id) || again {
+      if again { log.info("page renderer \(reason, privacy: .public) again soon after its reload: left crashed") }
+      crashedWhileHidden.remove(tab.id)
+      tab.liveState.troublePicture = picture(of: browser)
+      tab.liveState.trouble = .crashed(again: again)
     } else {
       crashedWhileHidden.insert(tab.id)
     }
   }
 
-  /// Recreates a crashed page's browser at its URL.
-  private func reloadCrashed(_ tab: BrowserTab) {
-    unload(tab)
+  /// Reloads a crashed page in place, keeping its history: content loads its entry again in a new renderer. Recreated
+  /// at its URL only when that can't be (its browser is in another cookie jar than its workspace's, `reload`). The
+  /// frost stays meanwhile (`PageTrouble.reloading`). `followed`: a crash within `crashRetryWindow` is a crash again.
+  private func reloadCrashed(_ tab: BrowserTab, followed: Bool = true) {
     let now = crashClock()
     crashReloads = crashReloads.filter { now - $0.value.at < crashRetryWindow }
-    crashReloads[tab.id] = CrashReload(at: now, host: tab.url?.host())
-    ensureBrowser(for: tab)
+    crashReloads[tab.id] = followed ? CrashReload(at: now, host: tab.url?.host()) : nil
+    crashedWhileHidden.remove(tab.id)
+    guard let handle = browsers[tab.id], handle.profile.isSameJar(as: expectedProfile(for: tab)) else {
+      let follow = crashReloads[tab.id]
+      recreateBrowser(for: tab)
+      if browsers[tab.id] == nil { ensureBrowser(for: tab) }
+      crashReloads[tab.id] = follow
+      return
+    }
+    if tab.liveState.troublePicture == nil { tab.liveState.troublePicture = picture(of: handle) }
+    coverWhileReloading(tab)
+    handle.reload(ignoringCache: false)
+  }
+
+  /// The page's last picture, if it's of the page it shows (an older address's would be another page).
+  private func picture(of browser: any BrowserHandle) -> CGImage? {
+    guard let picture = browser.lastPicture, let url = browser.state.url, Self.samePage(picture.url, url) else { return nil }
+    return picture.image
+  }
+
+  static func samePage(_ a: URL?, _ b: URL?) -> Bool {
+    func page(_ u: URL?) -> String? {
+      guard let u, var c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+      c.fragment = nil
+      return c.string
+    }
+    guard let a = page(a) else { return false }
+    return a == page(b)
+  }
+
+  // MARK: Pages that stop working (2026-10-30)
+
+  /// How long the frost may stay over a reloading page whose main content doesn't come (a stalled server).
+  public var reloadingCoverLimit: Duration = .seconds(10)
+  /// How long the card's Reload waits for the stuck renderer to go before the page is recreated instead.
+  public var hangReloadLimit: Duration = .seconds(5)
+  private var hangSpells: [UUID: HangSpell] = [:]
+  /// The engine's request for each page reported stuck, until answered.
+  private var hangRequests: [UUID: any UnresponsivePageRequest] = [:]
+  /// Pages whose stuck renderer Dew ended for a Reload: its termination isn't a crash.
+  private var hangReloads: Set<UUID> = []
+  /// Hidden pages in a stuck renderer Dew ended: reloaded when shown, as a new start (`crashedWhileHidden`).
+  private var endedWhileHidden: Set<UUID> = []
+  private var hangReloadFallbacks: [UUID: Task<Void, Never>] = [:]
+  private var reloadingCoverLimits: [UUID: Task<Void, Never>] = [:]
+
+  private func forgetTrouble(of id: UUID) {
+    hangSpells[id] = nil
+    hangRequests[id] = nil
+    hangReloads.remove(id)
+    endedWhileHidden.remove(id)
+    hangReloadFallbacks.removeValue(forKey: id)?.cancel()
+    reloadingCoverLimits.removeValue(forKey: id)?.cancel()
+  }
+
+  /// The page's renderer stopped answering (the engine's watch). The card shows, at most twice in a spell.
+  fileprivate func becameUnresponsive(_ browser: any BrowserHandle, request: any UnresponsivePageRequest) {
+    guard let tab = tab(for: browser), !tab.liveState.isCrashed, !hangReloads.contains(tab.id) else { return }
+    var spell = hangSpells[tab.id] ?? HangSpell()
+    let ask = spell.reported()
+    hangSpells[tab.id] = spell
+    hangRequests[tab.id] = request
+    log.info("page not responding (ask \(spell.asked)\(ask ? "" : ", not shown", privacy: .public))")
+    guard ask, tab.liveState.trouble == nil || tab.liveState.trouble == .reloading else { return }
+    reloadingCoverLimits.removeValue(forKey: tab.id)?.cancel()
+    tab.liveState.trouble = .notResponding
+    tab.liveState.troublePicture = nil  // the stuck card shows the page itself; a picture goes with the trouble it was for
+  }
+
+  /// The page answers again (or was hidden: the engine doesn't watch hidden pages): the frost goes, the spell is over.
+  fileprivate func becameResponsive(_ browser: any BrowserHandle) {
+    guard let tab = tab(for: browser), !hangReloads.contains(tab.id) else { return }
+    hangSpells[tab.id] = nil
+    hangRequests[tab.id] = nil
+    if tab.liveState.trouble == .notResponding {
+      tab.liveState.trouble = nil
+      tab.liveState.troublePicture = nil
+    }
+  }
+
+  /// The stuck-page card's Wait: the card goes and the page stays as it is. The engine keeps watching while one more
+  /// ask can follow: still stuck 15 s later, it asks again; after that, not until the page answers.
+  public func waitForUnresponsivePage(_ tab: BrowserTab) {
+    guard tab.liveState.trouble == .notResponding else { return }
+    tab.liveState.trouble = nil
+    tab.liveState.troublePicture = nil
+    // Kept (until the page answers): Reload by hand can still end the stuck renderer after a Wait.
+    if hangSpells[tab.id]?.watchesAfterWait == true { hangRequests[tab.id]?.wait() }
+  }
+
+  /// The stuck-page card's Reload (and Reload by hand while the page is stuck, `reload`): its renderer is ended
+  /// (`renderProcessTerminated` reloads it in place, not as a crash). Recreated if there's no request to end it with or
+  /// the renderer doesn't go within `hangReloadLimit`.
+  public func reloadUnresponsivePage(_ tab: BrowserTab) {
+    guard tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil else { return }
+    hangSpells[tab.id] = nil
+    tab.liveState.trouble = .reloading
+    guard let request = hangRequests.removeValue(forKey: tab.id) else {
+      recreateStuckPage(tab)
+      return
+    }
+    hangReloads.insert(tab.id)
+    let limit = hangReloadLimit
+    hangReloadFallbacks[tab.id]?.cancel()
+    hangReloadFallbacks[tab.id] = Task { @MainActor [weak self, weak tab] in
+      do { try await Task.sleep(for: limit) } catch { return }
+      guard let self, let tab, self.hangReloads.remove(tab.id) != nil else { return }
+      self.log.info("stuck page's renderer didn't go: recreated")
+      self.recreateStuckPage(tab)
+    }
+    request.terminate()
+  }
+
+  private func recreateStuckPage(_ tab: BrowserTab) {
+    hangReloadFallbacks.removeValue(forKey: tab.id)?.cancel()
+    recreateBrowser(for: tab)
+    if browsers[tab.id] == nil { ensureBrowser(for: tab) }
+    tab.liveState.trouble = nil
+    tab.liveState.troublePicture = nil
+  }
+
+  /// The frost stays over the page (no card) until it's in again, at most `reloadingCoverLimit`.
+  private func coverWhileReloading(_ tab: BrowserTab) {
+    tab.liveState.trouble = .reloading
+    let limit = reloadingCoverLimit
+    reloadingCoverLimits[tab.id]?.cancel()
+    reloadingCoverLimits[tab.id] = Task { @MainActor [weak tab] in
+      do { try await Task.sleep(for: limit) } catch { return }
+      guard let tab, tab.liveState.trouble == .reloading else { return }
+      tab.liveState.trouble = nil
+      tab.liveState.troublePicture = nil
+    }
+  }
+
+  /// The reloaded page is in (its main content, or its load ended, with an error too): the frost goes.
+  private func endReloadingCover(of tab: BrowserTab, state: BrowserState) {
+    guard tab.liveState.trouble == .reloading, !state.isCrashed, !hangReloads.contains(tab.id) else { return }
+    reloadingCoverLimits.removeValue(forKey: tab.id)?.cancel()
+    tab.liveState.trouble = nil
+    tab.liveState.troublePicture = nil
   }
 
   fileprivate func mainDocumentStarted(in tab: BrowserTab, url: URL?) {
@@ -1841,6 +2016,10 @@ public final class TabRuntime {
       runtime?.host?.linkHovered(url, in: tab)
     }
     func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { runtime?.renderProcessTerminated(browser, reason: reason) }
+    func browser(_ browser: any BrowserHandle, becameUnresponsive request: any UnresponsivePageRequest) {
+      runtime?.becameUnresponsive(browser, request: request)
+    }
+    func browserBecameResponsive(_ browser: any BrowserHandle) { runtime?.becameResponsive(browser) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
       runtime?.host?.present(jsDialog: request, for: runtime?.askingTab(for: browser)) ?? false
     }

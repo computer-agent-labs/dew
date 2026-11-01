@@ -132,6 +132,11 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.debugInfo() ?? [:]
   }
 
+  /// Test hook: `handle`'s page is asked to answer now, as the "not responding" watch does after a person's input.
+  @MainActor public static func testAskPageToAnswer(_ handle: any BrowserHandle) {
+    (handle as? CEFBrowserHandle)?.core.testAskPageToAnswer()
+  }
+
   /// Test hook: the next context menu of `handle` isn't shown; the item titled `title` is chosen (nil = dismiss).
   @MainActor public static func testAutoSelectNextContextMenu(_ handle: any BrowserHandle, title: String?) {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)

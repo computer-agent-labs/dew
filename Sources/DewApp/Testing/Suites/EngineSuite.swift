@@ -1290,6 +1290,97 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(!br.state.isCrashed, "isCrashed cleared")
       }
 
+      // MARK: Not responding (CEF's hang monitor, 2026-10-30)
+      s.test("hang: a page stuck in its script is reported, never in Chrome's dialog; waiting asks again 15 s on; ending its renderer reports it gone; a reload brings it back with its history",
+             timeout: 150, requires: web) { ctx in
+        let a = try ctx.fixture("/nav/a.html")
+        let br = try await ctx.openBrowser(a)
+        let stuck = try ctx.fixture("/stuck/index.html")
+        br.handle.load(stuck)
+        try await ctx.waitForLoad(br, url: stuck)
+        let crashStart = Date().addingTimeInterval(-1)
+        // Ending the stuck renderer is intended: a report it may leave (written up to ~20 s later) isn't a finding.
+        ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
+        let point = try await ctx.windowPoint(for: "#target", in: br)
+        let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        _ = try await ctx.js(br.handle, "stickFor(0)")
+        await ctx.sleep(0.3)
+        let stuckAt = Date()
+        // An input the page never takes starts the hang monitor.
+        await E2EInput.click(at: point, in: br.window)
+        try await ctx.waitUntil("reported not responding", timeout: 30) { !br.probe.unresponsive.isEmpty }
+        let first = br.probe.unresponsive[0]
+        let firstAfter = first.at.timeIntervalSince(stuckAt)
+        ctx.metric("hang.first_report", firstAfter * 1000)
+        ctx.expect(firstAfter > 12, "after the hang delay (15 s), not before", "\(firstAfter) s")
+        await ctx.sleep(0.5)
+        // Chrome's dialogs are views widgets (NativeWidgetMacNSWindow); CEF's own browser windows are CefNSWindow.
+        let opened = NSApp.windows.filter { !windows.contains(ObjectIdentifier($0)) }.map { String(describing: type(of: $0)) }
+        ctx.log("windows opened meanwhile: \(opened)")
+        ctx.expect(!opened.contains { $0.contains("NativeWidget") }, "Chrome's own dialog never opened", "\(opened)")
+        first.request.wait()
+        let waitedAt = Date()
+        try await ctx.waitUntil("reported again, still stuck", timeout: 30) { br.probe.unresponsive.count >= 2 }
+        let again = br.probe.unresponsive[1].at.timeIntervalSince(waitedAt)
+        ctx.metric("hang.second_report", again * 1000)
+        ctx.expect(again > 12 && again < 22, "about 15 s after waiting", "\(again) s")
+        ctx.expect(br.probe.renderTerminations.isEmpty && !br.state.isCrashed, "waiting ended nothing")
+        br.probe.unresponsive[1].request.terminate()
+        try await ctx.waitUntil("its renderer ended", timeout: 10) { !br.probe.renderTerminations.isEmpty }
+        ctx.log("ended: \(br.probe.renderTerminations)")
+        ctx.expect(br.state.isCrashed, "state.isCrashed")
+        br.handle.reload(ignoringCache: false)
+        try await ctx.waitForLoad(br, url: stuck)
+        ctx.expect(!br.state.isCrashed, "back in place")
+        ctx.expect(br.state.canGoBack, "with its history")
+        br.handle.goBack()
+        try await ctx.waitForLoad(br, url: a)
+      }
+
+      s.test("hang: a click whose own handler sticks is reported; ending a stuck renderer tells every page in it it was ended, not crashed",
+             timeout: 120, requires: web) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/stuck/index.html"))
+        let crashStart = Date().addingTimeInterval(-1)
+        ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
+        var child: E2EBrowser?
+        br.probe.onChild = { c in child = ctx.adoptChild(c, name: "same-site") }
+        // A page it opens keeps it as its opener: same site, same browsing context group, the same renderer.
+        _ = try await ctx.js(br.handle, "(window.open('/nav/b.html'), true)", userGesture: true)
+        try await ctx.waitUntil("the page it opened", timeout: 10) { child != nil }
+        let other = try ctx.unwrap(child, "opened page")
+        try await ctx.waitForLoad(other, url: try ctx.fixture("/nav/b.html"))
+        let pids = await br.handle.rendererProcessIDs(), otherPIDs = await other.handle.rendererProcessIDs()
+        ctx.log("renderers: \(pids), opened page \(otherPIDs)")
+        if Set(pids).isDisjoint(with: otherPIDs) { try ctx.envBlocked("the two pages got separate renderers") }
+        let point = try await ctx.windowPoint(for: "#freeze", in: br)
+        // The page answers until this click: its `click` handler is what sticks.
+        let clickedAt = Date()
+        await E2EInput.click(at: point, in: br.window)
+        try await ctx.waitUntil("reported not responding", timeout: 30) { !br.probe.unresponsive.isEmpty }
+        let after = br.probe.unresponsive[0].at.timeIntervalSince(clickedAt)
+        ctx.metric("hang.click_freezes_report", after * 1000)
+        ctx.expect(after > 12, "after the hang delay", "\(after) s")
+        br.probe.unresponsive[0].request.terminate()
+        try await ctx.waitUntil("both pages' renderer ended", timeout: 10) {
+          !br.probe.renderTerminations.isEmpty && !other.probe.renderTerminations.isEmpty
+        }
+        ctx.expectEqual(br.probe.renderTerminations, [RenderTermination.endedStuck], "the stuck page: ended, not crashed")
+        ctx.expectEqual(other.probe.renderTerminations, [RenderTermination.endedStuck], "the other page in it: ended, not crashed")
+      }
+
+      s.test("hang: a stuck page that gets going again is reported responsive", timeout: 90, requires: web) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/stuck/index.html"))
+        let point = try await ctx.windowPoint(for: "#target", in: br)
+        _ = try await ctx.js(br.handle, "stickFor(22000)")
+        await ctx.sleep(0.3)
+        await E2EInput.click(at: point, in: br.window)
+        try await ctx.waitUntil("reported not responding", timeout: 30) { !br.probe.unresponsive.isEmpty }
+        try await ctx.waitUntil("reported responsive once its script ends", timeout: 20) { br.probe.responsiveReports > 0 }
+        ctx.expect(br.probe.renderTerminations.isEmpty, "nothing ended")
+        let ended = try await ctx.js(br.handle, "window.__result.busyEnded || 0")
+        ctx.expect((ended.double ?? 0) > 0, "the page ran on", ended.brief())
+      }
+
       s.test("lifecycle: close(force:true) → browserDidClose", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
         br.handle.close(force: true)

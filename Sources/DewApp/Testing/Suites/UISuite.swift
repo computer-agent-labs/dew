@@ -876,6 +876,7 @@ final class UISuites: E2ESuiteProvider {
       addMemoryPressureTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)
       addStabilityTests(s)
+      addPageTroubleTests(s)
       // MARK: Page switch, tile click and resize lag (UILagTests.swift)
       addLagTests(s)
     }

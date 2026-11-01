@@ -200,6 +200,39 @@ const PageDiscardExports& PageDiscard() {
 
 // MARK: - JS dialogs
 
+@implementation DewUnresponsiveRequest {
+  void (^_wait)(void);
+  void (^_terminate)(void);
+}
+
+- (instancetype)initWithWait:(void (^)(void))wait terminate:(void (^)(void))terminate {
+  if ((self = [super init])) {
+    _wait = [wait copy];
+    _terminate = [terminate copy];
+  }
+  return self;
+}
+
+// Waiting once doesn't take Reload away: the page may still be stuck later (terminate works until the page answers).
+- (void)keepWaiting {
+  void (^wait)(void) = _wait;
+  _wait = nil;
+  if (wait) {
+    wait();
+  }
+}
+
+- (void)terminate {
+  void (^terminate)(void) = _terminate;
+  _wait = nil;
+  _terminate = nil;
+  if (terminate) {
+    terminate();
+  }
+}
+
+@end
+
 @implementation DewJSDialogRequest {
   CefRefPtr<CefJSDialogCallback> _callback;
 }

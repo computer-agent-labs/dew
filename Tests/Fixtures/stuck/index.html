@@ -1,0 +1,61 @@
+<!doctype html>
+<html data-fixture="stuck">
+<head>
+<meta charset="utf-8">
+<title>Stuck page</title>
+<link rel="icon" href="/favicon.png?color=16a34a">
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  /* A page with shapes to frost: a coloured header, a toolbar and a list (like the design page's GitHub page). */
+  body { padding: 0; }
+  header { height: 48px; background: #24292f; color: #fff; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  header .logo { width: 28px; height: 28px; border-radius: 50%; background: #fff; }
+  nav { height: 40px; background: #f6f8fa; border-bottom: 1px solid #d1d9e0; display: flex; gap: 20px; align-items: center; padding: 0 16px; }
+  nav span.on { border-bottom: 2px solid #fd8c73; font-weight: 600; padding: 9px 0; }
+  main { padding: 16px; }
+  .bar { display: flex; gap: 8px; }
+  .bar .in { flex: 1; height: 30px; border: 1px solid #d1d9e0; border-radius: 6px; background: #f6f8fa; }
+  .bar .new { width: 150px; height: 30px; border-radius: 6px; background: #1f883d; }
+  .box { margin-top: 12px; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden; }
+  .row { margin: 0; padding: 10px 14px; border-top: 1px solid #d1d9e0; }
+  .row:first-child { border-top: 0; background: #f6f8fa; }
+  .row b { display: block; font-size: 14px; }
+  .row small { color: #59636e; }
+  #target { position: absolute; left: 50%; top: 60%; width: 200px; height: 60px; margin-left: -100px; }
+  #freeze { position: absolute; left: 50%; top: 75%; width: 200px; height: 60px; margin-left: -100px; }
+</style>
+</head>
+<body>
+<header><span class="logo"></span><b>dew / dew-browser</b></header>
+<nav><span>Code</span><span>Issues</span><span class="on">Pull requests</span><span>Actions</span></nav>
+<main>
+  <div class="bar"><span class="in"></span><span class="new"></span></div>
+  <div class="box">
+    <p class="row"><b>5 Open</b></p>
+    <p class="row"><b>Glass panels: a faint shadow around them</b><small>#98 opened 2 hours ago</small></p>
+    <p class="row"><b>Mini-window: no “Open a copy”</b><small>#97 opened 5 hours ago</small></p>
+    <p class="row"><b>Lazy Search and dialogs are frosted Liquid Glass</b><small>#96 opened yesterday</small></p>
+    <p class="row"><b>Air Traffic: “always open in” rules in one list</b><small>#95 opened 2 days ago</small></p>
+  </div>
+</main>
+<button id="target">Click me</button>
+<button id="freeze">Freeze</button>
+<script>
+// Keeps the page's main thread busy: `ms` milliseconds, or for ever without it (the renderer is stuck until it's ended).
+window.busy = function (ms) {
+  const end = ms ? performance.now() + ms : Infinity;
+  while (performance.now() < end) {}
+  F.report('busyEnded', Date.now());
+};
+// Started on the next turn, so the script that asks for it gets its answer first.
+window.stickFor = function (ms) { setTimeout(function () { window.busy(ms); }, 50); return true; };
+// A click whose own handler sticks (the input that starts it is what goes unanswered): for `freezeFor` ms, or for ever.
+window.freezeFor = 0;
+document.getElementById('freeze').addEventListener('click', function () { window.busy(window.freezeFor); });
+F.report('page', 'stuck');
+F.ready();
+</script>
+</body>
+</html>

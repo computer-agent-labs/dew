@@ -845,30 +845,44 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.browser(for: tab))
   }
 
-  func testCrashOfVisibleTabRecreatesBrowser() {
+  func testACrashedPageOnScreenShowsTheCrashCardAndItsReloadKeepsItsHistory() {
     let tab = openTab("https://a.com")
+    mock(tab).load(URL(string: "https://a.com/two")!)
     runtime.setVisibleTabs([tab])
-    let before = runtime.browser(for: tab)!.id
-    mock(tab).simulateCrash()
-    XCTAssertNotEqual(runtime.browser(for: tab)?.id, before)
-    XCTAssertTrue(tab.liveState.hasBrowser)
+    let handle = mock(tab)
+    handle.simulateCrash()
+    XCTAssertTrue(runtime.browser(for: tab) === handle, "not recreated: the card shows")
+    XCTAssertEqual(handle.reloadCount, 0, "not reloaded by itself")
+    XCTAssertTrue(tab.liveState.isCrashed)
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false))
+    runtime.reload(tab)   // the card's Reload
+    XCTAssertTrue(runtime.browser(for: tab) === handle, "reloaded in place")
+    XCTAssertEqual(handle.reloadCount, 1)
+    XCTAssertFalse(tab.liveState.isCrashed)
+    XCTAssertNil(tab.liveState.trouble, "the frost went once the page was in")
+    XCTAssertTrue(tab.liveState.canGoBack, "Back still works")
+    XCTAssertEqual(tab.url?.absoluteString, "https://a.com/two")
   }
 
-  func testAPageThatCrashedWhileHiddenReloadsWhenShown() {
+  func testAPageThatCrashedWhileHiddenReloadsInPlaceWhenShown() {
     let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    mock(hidden).load(URL(string: "https://b.com/two")!)
     runtime.setVisibleTabs([shown])
-    let crashed = runtime.browser(for: hidden)!.id
-    mock(hidden).simulateCrash()
-    XCTAssertEqual(runtime.browser(for: hidden)?.id, crashed, "hidden: not reloaded yet")
+    let handle = mock(hidden)
+    handle.simulateCrash()
+    XCTAssertEqual(handle.reloadCount, 0, "hidden: not reloaded yet")
     XCTAssertTrue(hidden.liveState.isCrashed)
+    XCTAssertNil(hidden.liveState.trouble, "no card: it reloads when shown")
     runtime.setVisibleTabs([hidden])
-    XCTAssertNotEqual(runtime.browser(for: hidden)?.id, crashed, "reloaded as it's shown")
+    XCTAssertTrue(runtime.browser(for: hidden) === handle, "in place")
+    XCTAssertEqual(handle.reloadCount, 1, "reloaded as it's shown")
     XCTAssertFalse(hidden.liveState.isCrashed)
-    XCTAssertTrue(mock(hidden).isVisible)
-    let reloaded = runtime.browser(for: hidden)!.id
+    XCTAssertNil(hidden.liveState.trouble)
+    XCTAssertTrue(hidden.liveState.canGoBack, "with its history")
+    XCTAssertTrue(handle.isVisible)
     runtime.setVisibleTabs([shown])
     runtime.setVisibleTabs([hidden])
-    XCTAssertEqual(runtime.browser(for: hidden)?.id, reloaded, "once")
+    XCTAssertEqual(handle.reloadCount, 1, "once")
   }
 
   /// A clock the crash window is measured on, moved by hand.
@@ -881,28 +895,54 @@ final class TabRuntimeTests: XCTestCase {
   @discardableResult
   private func crashWhileHiddenThenShow(_ tab: BrowserTab, besides shown: BrowserTab) -> Bool {
     runtime.setVisibleTabs([shown])
-    let before = runtime.browser(for: tab)!.id
+    let before = mock(tab).reloadCount
     mock(tab).simulateCrash()
     runtime.setVisibleTabs([tab])
-    let reloaded = runtime.browser(for: tab)?.id != before
+    let reloaded = mock(tab).reloadCount != before
     runtime.setVisibleTabs([shown])
     return reloaded
   }
 
-  func testAPageOnScreenIsRecreatedOnEveryCrashAsBefore() {
+  func testAPageOnScreenThatCrashesAgainSoonAfterItsReloadSaysItCrashedAgain() {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
     let tab = openTab("https://a.com")
     runtime.setVisibleTabs([tab])
-    var ids = [runtime.browser(for: tab)!.id]
-    for _ in 0..<3 {
-      mock(tab).simulateCrash()
-      runtime.setVisibleTabs([tab])   // the window shows the new browser (`BrowserWindows.syncVisibility`)
-      ids.append(runtime.browser(for: tab)!.id)
-      XCTAssertFalse(tab.liveState.isCrashed)
-    }
-    XCTAssertEqual(Set(ids).count, 4, "recreated each time, however soon")
+    let handle = mock(tab)
+    handle.simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false))
+    runtime.reload(tab)
+    clock.advance(.seconds(29))
+    handle.simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: true), "29 s after its reload: it crashed again")
+    XCTAssertEqual(handle.reloadCount, 1, "and isn't reloaded by itself")
+    runtime.reload(tab)
+    clock.advance(.seconds(31))
+    handle.simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false), "31 s on the crash clock: a new crash")
+    XCTAssertTrue(runtime.browser(for: tab) === handle, "never recreated")
   }
 
-  func testAHiddenPageThatCrashesAgainSoonAfterItsCrashReloadIsLeftCrashed() {
+  func testTheCrashedAgainCardsGoBackGoesToThePreviousPageAndStartsTheWindowAfresh() {
+    let clock = TestClock()
+    runtime.crashClock = { clock.now }
+    let tab = openTab("https://a.com")
+    mock(tab).load(URL(string: "https://b.com")!)
+    runtime.setVisibleTabs([tab])
+    mock(tab).simulateCrash()
+    runtime.reload(tab)
+    mock(tab).simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: true))
+    XCTAssertTrue(runtime.canGoBack(tab))
+    runtime.goBack(tab)
+    XCTAssertEqual(tab.url?.host(), "a.com")
+    XCTAssertFalse(tab.liveState.isCrashed)
+    XCTAssertNil(tab.liveState.trouble)
+    mock(tab).simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false), "the page went back to isn't the one that crashed")
+  }
+
+  func testAHiddenPageThatCrashesAgainSoonAfterItsCrashReloadIsLeftCrashedWithTheCard() {
     let clock = TestClock()
     runtime.crashClock = { clock.now }
     let shown = openTab("https://a.com"), tab = openTab("https://b.com")
@@ -910,14 +950,17 @@ final class TabRuntimeTests: XCTestCase {
     clock.advance(.seconds(29))
     XCTAssertFalse(crashWhileHiddenThenShow(tab, besides: shown), "crashed again 29 s after its crash reload: left crashed")
     XCTAssertTrue(tab.liveState.isCrashed)
-    // On screen it's still recreated on a crash, as before.
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: true), "shown, it says it crashed again")
+    // Its Reload follows it again: on screen, a crash then is a crash again too.
     runtime.setVisibleTabs([tab])
-    let crashed = runtime.browser(for: tab)!.id
+    runtime.reload(tab)
     mock(tab).simulateCrash()
-    XCTAssertNotEqual(runtime.browser(for: tab)?.id, crashed)
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: true))
     // The window is measured on the crash clock, not the wall clock: 31 s on it is past the window.
+    runtime.reload(tab)
     clock.advance(.seconds(31))
     XCTAssertTrue(crashWhileHiddenThenShow(tab, besides: shown), "31 s later it's a new crash")
+    XCTAssertNil(tab.liveState.trouble)
   }
 
   func testGoingToAnotherPageOrReloadingByHandStartsTheCrashWindowAfresh() throws {
@@ -1640,6 +1683,249 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(mock(history).discardCount, 0)
   }
 
+  // MARK: Pages that stop working (2026-10-30)
+
+  func testAStuckPageShowsTheCardWaitHidesItAndItsAskedOnceMoreThenNotUntilItRecovers() {
+    let tab = openTab("https://a.com")
+    runtime.setVisibleTabs([tab])
+    let first = mock(tab).simulateUnresponsive()
+    XCTAssertEqual(tab.liveState.trouble, .notResponding)
+    runtime.waitForUnresponsivePage(tab)
+    XCTAssertNil(tab.liveState.trouble, "Wait hides the card")
+    XCTAssertEqual(first.waits, 1, "the engine keeps watching")
+    let second = mock(tab).simulateUnresponsive()   // still stuck 15 s later
+    XCTAssertEqual(tab.liveState.trouble, .notResponding, "asked once more")
+    runtime.waitForUnresponsivePage(tab)
+    XCTAssertEqual(second.waits, 0, "not watched for another ask")
+    mock(tab).simulateUnresponsive()
+    XCTAssertNil(tab.liveState.trouble, "not asked a third time")
+    mock(tab).simulateResponsive()
+    mock(tab).simulateUnresponsive()
+    XCTAssertEqual(tab.liveState.trouble, .notResponding, "recovered, then stuck again: a new spell")
+    mock(tab).simulateResponsive()
+    XCTAssertNil(tab.liveState.trouble, "the frost goes when it answers")
+    XCTAssertEqual(mock(tab).reloadCount, 0)
+  }
+
+  func testTheStuckCardsReloadEndsTheRendererAndReloadsInPlaceNotAsACrash() {
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    let tab = openTab("https://a.com")
+    mock(tab).load(URL(string: "https://a.com/two")!)
+    runtime.setVisibleTabs([tab])
+    let handle = mock(tab)
+    let request = handle.simulateUnresponsive()
+    runtime.reloadUnresponsivePage(tab)
+    XCTAssertEqual(request.terminations, 1, "its renderer is ended")
+    XCTAssertTrue(runtime.browser(for: tab) === handle, "in place")
+    XCTAssertEqual(handle.reloadCount, 1)
+    XCTAssertEqual(crashes, 0, "not a crash")
+    XCTAssertNil(tab.liveState.trouble)
+    XCTAssertFalse(tab.liveState.isCrashed)
+    XCTAssertTrue(tab.liveState.canGoBack, "Back still works")
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: tab), "a crash later isn't a crash again")
+    handle.simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false))
+  }
+
+  func testEndingAStuckRendererIsNoCrashForAnyPageThatSharedIt() {
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    // Pages of one site can share a renderer: two on screen (split screen), one hidden.
+    let stuck = openTab("https://a.com/one"), shown = openTab("https://a.com/two"), hidden = openTab("https://a.com/three")
+    runtime.setVisibleTabs([stuck, shown])
+    let request = mock(stuck).simulateUnresponsive()
+    runtime.reloadUnresponsivePage(stuck)
+    XCTAssertEqual(request.terminations, 1)
+    // The engine tells every page in that renderer it was ended, not crashed.
+    mock(shown).simulateCrash(reason: RenderTermination.endedStuck)
+    mock(hidden).simulateCrash(reason: RenderTermination.endedStuck)
+    XCTAssertEqual(crashes, 0, "no page crash counted")
+    for tab in [stuck, shown, hidden] { XCTAssertNil(tab.liveState.trouble, "no crash card") }
+    XCTAssertEqual(mock(stuck).reloadCount, 1)
+    XCTAssertEqual(mock(shown).reloadCount, 1, "the other page on screen reloads now")
+    XCTAssertEqual(mock(hidden).reloadCount, 0, "the hidden one when it's shown")
+    runtime.setVisibleTabs([hidden])
+    XCTAssertEqual(mock(hidden).reloadCount, 1)
+    XCTAssertFalse(hidden.liveState.isCrashed)
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: hidden), "a new start: a crash later isn't a crash again")
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(hidden.liveState.trouble, .crashed(again: false))
+    XCTAssertEqual(crashes, 1, "a real crash still counts")
+  }
+
+  /// An engine request whose answers change nothing (the renderer never goes).
+  private final class StuckRequest: UnresponsivePageRequest {
+    var waits = 0, terminations = 0
+    func wait() { waits += 1 }
+    func terminate() { terminations += 1 }
+  }
+
+  func testTheStuckCardsReloadRecreatesThePageWhenItsRendererDoesntGo() async {
+    runtime.hangReloadLimit = .milliseconds(20)
+    let tab = openTab("https://a.com")
+    runtime.setVisibleTabs([tab])
+    let handle = mock(tab)
+    let request = StuckRequest()
+    handle.delegate?.browser(handle, becameUnresponsive: request)
+    runtime.reloadUnresponsivePage(tab)
+    XCTAssertEqual(request.terminations, 1)
+    XCTAssertEqual(tab.liveState.trouble, .reloading, "the frost stays meanwhile")
+    let deadline = Date().addingTimeInterval(2)
+    while runtime.browser(for: tab) === handle, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertFalse(runtime.browser(for: tab) === handle, "recreated")
+    XCTAssertNotNil(runtime.browser(for: tab))
+    XCTAssertNil(tab.liveState.trouble)
+  }
+
+  func testAStuckPageThatCrashesShowsTheCrashCard() {
+    let tab = openTab("https://a.com")
+    runtime.setVisibleTabs([tab])
+    mock(tab).simulateUnresponsive()
+    mock(tab).simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false))
+    mock(tab).simulateResponsive()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false), "an old answer doesn't take the crash card down")
+    runtime.waitForUnresponsivePage(tab)
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: false))
+  }
+
+  private func picture() -> CGImage {
+    let context = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    return context.makeImage()!
+  }
+
+  func testACrashedPagesCardShowsItsLastPictureOnlyWhenItsOfThatPage() {
+    let tab = openTab("https://a.com/x")
+    runtime.setVisibleTabs([tab])
+    let image = picture()
+    mock(tab).lastPicture = PagePicture(image: image, url: URL(string: "https://a.com/x#top"))
+    mock(tab).simulateCrash()
+    XCTAssertTrue(tab.liveState.troublePicture === image, "the same page (another #part of it)")
+    runtime.reload(tab)
+    XCTAssertNil(tab.liveState.troublePicture, "gone with the frost")
+    mock(tab).lastPicture = PagePicture(image: image, url: URL(string: "https://a.com/other"))
+    mock(tab).simulateCrash()
+    XCTAssertEqual(tab.liveState.trouble, .crashed(again: true))
+    XCTAssertNil(tab.liveState.troublePicture, "another page's picture isn't shown: the card stands on its own")
+  }
+
+  func testAfterBothWaitsReloadByHandStillEndsTheStuckRendererKeepingBack() {
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    let tab = openTab("https://a.com")
+    mock(tab).load(URL(string: "https://a.com/two")!)
+    runtime.setVisibleTabs([tab])
+    let handle = mock(tab)
+    let first = handle.simulateUnresponsive()
+    runtime.waitForUnresponsivePage(tab)
+    let second = handle.simulateUnresponsive()
+    runtime.waitForUnresponsivePage(tab)
+    XCTAssertNil(tab.liveState.trouble, "no card any more, though it's still stuck")
+    runtime.reload(tab)   // ⌘R, the top bar's Reload
+    XCTAssertEqual(second.terminations, 1, "the stuck renderer is ended, with the latest request")
+    XCTAssertEqual(first.terminations, 0)
+    XCTAssertTrue(runtime.browser(for: tab) === handle, "in place, not recreated")
+    XCTAssertEqual(handle.reloadCount, 1)
+    XCTAssertNil(tab.liveState.trouble)
+    XCTAssertEqual(crashes, 0)
+    XCTAssertTrue(tab.liveState.canGoBack, "Back is there")
+    // After one Wait too.
+    let again = handle.simulateUnresponsive()
+    runtime.waitForUnresponsivePage(tab)
+    runtime.reload(tab)
+    XCTAssertEqual(again.terminations, 1)
+    XCTAssertEqual(handle.reloadCount, 2)
+    // Answered since: Reload is a plain reload again.
+    handle.simulateUnresponsive()
+    handle.simulateResponsive()
+    runtime.reload(tab)
+    XCTAssertEqual(handle.reloadCount, 3)
+    XCTAssertEqual(crashes, 0)
+  }
+
+  func testAPictureGoesWithTheTroubleItWasFor() {
+    let shown = openTab("https://a.com")
+    let tab = openTab("https://nocontent.test/x")
+    runtime.setVisibleTabs([tab])
+    let image = picture()
+    mock(tab).lastPicture = PagePicture(image: image, url: URL(string: "https://nocontent.test/x"))
+    mock(tab).simulateCrash()
+    runtime.reload(tab)   // its main content never comes: the frost stays, over its picture
+    XCTAssertEqual(tab.liveState.trouble, .reloading)
+    XCTAssertTrue(tab.liveState.troublePicture === image)
+    // It gets stuck while reloading, and the person waits: the card and the picture go.
+    mock(tab).simulateUnresponsive()
+    XCTAssertEqual(tab.liveState.trouble, .notResponding)
+    runtime.waitForUnresponsivePage(tab)
+    XCTAssertNil(tab.liveState.trouble)
+    XCTAssertNil(tab.liveState.troublePicture, "gone with the trouble it was for")
+    // At another address it crashes while hidden: reloaded when shown under its own picture or none, never the old one.
+    mock(tab).lastPicture = nil
+    runtime.navigate(tab, to: URL(string: "https://nocontent.test/y")!)
+    runtime.setVisibleTabs([shown])
+    mock(tab).simulateCrash()
+    runtime.setVisibleTabs([tab])
+    XCTAssertEqual(tab.liveState.trouble, .reloading)
+    XCTAssertNil(tab.liveState.troublePicture)
+    // The same after the page answers again.
+    mock(tab).simulateUnresponsive()
+    mock(tab).simulateResponsive()
+    XCTAssertNil(tab.liveState.trouble)
+    XCTAssertNil(tab.liveState.troublePicture)
+  }
+
+  func testReloadingAStuckPageByHandEndsItsRendererLikeItsCardsReload() {
+    var crashes = 0
+    runtime.onPageCrash = { crashes += 1 }
+    let tab = openTab("https://a.com")
+    mock(tab).load(URL(string: "https://a.com/two")!)
+    runtime.setVisibleTabs([tab])
+    let request = mock(tab).simulateUnresponsive()
+    runtime.reload(tab)   // ⌘R, the top bar's Reload
+    XCTAssertEqual(request.terminations, 1, "its renderer is ended: a plain reload can't commit in it")
+    XCTAssertEqual(mock(tab).reloadCount, 1)
+    XCTAssertNil(tab.liveState.trouble)
+    XCTAssertEqual(crashes, 0)
+    XCTAssertTrue(tab.liveState.canGoBack)
+  }
+
+  func testTheFrostStaysOverAReloadingCrashedPageUntilItsMainContentIsInOrForAWhileAtMost() async {
+    let tab = openTab("https://stalled.test/")
+    runtime.setVisibleTabs([tab])
+    mock(tab).simulateCrash()
+    runtime.reload(tab)
+    XCTAssertTrue(tab.liveState.loadState.isLoading, "one of its resources never finishes")
+    XCTAssertNil(tab.liveState.trouble, "its main content is in: the frost went")
+
+    runtime.reloadingCoverLimit = .milliseconds(30)
+    let never = openTab("https://nocontent.test/")
+    runtime.setVisibleTabs([never])
+    mock(never).simulateCrash()
+    runtime.reload(never)
+    XCTAssertEqual(never.liveState.trouble, .reloading, "no main content yet")
+    let deadline = Date().addingTimeInterval(2)
+    while never.liveState.trouble != nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertNil(never.liveState.trouble, "not for ever")
+  }
+
+  func testHangSpellAsksTwiceAndWatchesAfterTheFirstWaitOnly() {
+    var spell = HangSpell()
+    XCTAssertTrue(spell.reported())
+    XCTAssertTrue(spell.watchesAfterWait)
+    XCTAssertTrue(spell.reported())
+    XCTAssertFalse(spell.watchesAfterWait)
+    XCTAssertFalse(spell.reported())
+    XCTAssertEqual(spell.asked, 2)
+  }
+
+  func testSamePageIgnoresTheFragmentOnly() {
+    XCTAssertTrue(TabRuntime.samePage(URL(string: "https://a.com/x#one"), URL(string: "https://a.com/x")))
+    XCTAssertFalse(TabRuntime.samePage(URL(string: "https://a.com/x?q=1"), URL(string: "https://a.com/x")))
+    XCTAssertFalse(TabRuntime.samePage(nil, URL(string: "https://a.com/x")))
+  }
+
   // MARK: Freed in place vs crashed while hidden
 
   func testAFreedPageIsNeverCountedAsCrashed() {
@@ -1654,6 +1940,7 @@ final class TabRuntimeTests: XCTestCase {
     let handle = mock(page)
     handle.simulateCrash()   // a renderer it shared with another page went: the engine doesn't report it (DewBrowser)
     XCTAssertFalse(page.liveState.isCrashed, "not shown as crashed")
+    XCTAssertNil(page.liveState.trouble, "no crash card")
     XCTAssertEqual(crashes, 0, "not a page crash")
     runtime.setVisibleTabs([page])
     XCTAssertTrue(runtime.browser(for: page) === handle, "loaded again in place, not recreated as a crashed page")
@@ -1675,7 +1962,8 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(page.liveState.isDiscarded)
     XCTAssertEqual(runtime.browser(for: page)?.id, crashed, "kept: its history keeps it from being closed")
     runtime.setVisibleTabs([page])
-    XCTAssertNotEqual(runtime.browser(for: page)?.id, crashed, "recovered as it's shown")
+    XCTAssertEqual(runtime.browser(for: page)?.id, crashed, "recovered in place as it's shown")
+    XCTAssertEqual(mock(page).reloadCount, 1)
     XCTAssertTrue(runtime.isFollowingCrashReload(of: page))
     XCTAssertFalse(page.liveState.isDiscarded)
     XCTAssertEqual(mock(page).discardCount, 0)
@@ -1704,7 +1992,8 @@ final class TabRuntimeTests: XCTestCase {
     let other = openTab("https://a.com")
     let page = openTab("https://b.test/")
     runtime.setVisibleTabs([page])
-    mock(page).simulateCrash()   // on screen: recreated now, its crash reload followed
+    mock(page).simulateCrash()   // on screen: the card; its Reload is followed
+    runtime.reload(page)
     XCTAssertTrue(runtime.isFollowingCrashReload(of: page))
     XCTAssertFalse(page.liveState.isDiscarded, "a crash reload isn't a discard's")
     XCTAssertEqual(mock(page).discardCount, 0)
@@ -1715,10 +2004,10 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(runtime.isFollowingCrashReload(of: page))
     // Crashing again while hidden, within the crash window of the old crash reload: a new crash, reloaded when shown.
     runtime.setVisibleTabs([other])
-    let before = runtime.browser(for: page)!.id
+    let before = mock(page).reloadCount
     mock(page).simulateCrash()
     runtime.setVisibleTabs([page])
-    XCTAssertNotEqual(runtime.browser(for: page)?.id, before, "reloaded as it's shown, not left crashed")
+    XCTAssertEqual(mock(page).reloadCount, before + 1, "reloaded as it's shown, not left crashed")
   }
 
   func testAFreedPageHasNoMainContentUntilItLoadsAgain() {

@@ -7,7 +7,10 @@
 // - editable-focus tracking via CefRenderProcessHandler::OnFocusedNodeChanged (unspoofable) → "dew.focus"
 // - media (audible / video / PiP) and page colours (theme-color, background, MIME type) → "dew.media" / "dew.colors".
 //   The reporting functions are captured in closures and never exposed on window.
-// - the main frame's document reached DOMContentLoaded, asked by the engine at each commit → "dew.content".
+// - the main frame's document reached DOMContentLoaded, asked by the engine at each commit → "dew.content" (with this
+//   renderer's pid).
+// - "dew.ping" after a person's input to the page, answered at once on this (main) thread: a page stuck in its script
+//   answers only once it gets going again (Dew's "not responding" watch, DewBrowser).
 #include "helper_app.h"
 
 #include <unistd.h>
@@ -33,6 +36,7 @@ constexpr char kMsgPopupTarget[] = "dew.popuptarget";
 constexpr char kMsgProcess[] = "dew.pid";
 constexpr char kMsgEdited[] = "dew.edited";
 constexpr char kMsgContent[] = "dew.content";
+constexpr char kMsgPing[] = "dew.ping";
 
 struct UserScript {
   std::string name;
@@ -1333,6 +1337,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       return true;
     }
+    if (name == kMsgPing && frame) {
+      CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgPing);
+      reply->GetArgumentList()->SetInt(0, message->GetArgumentList()->GetInt(0));
+      reply->GetArgumentList()->SetInt(1, static_cast<int>(getpid()));
+      frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
     if (name == kMsgProcess && frame) {
       // Which renderer process this frame lives in (the browser counts a page's processes: its iframes' too).
       CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgProcess);
@@ -1371,6 +1382,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   static void SendMainContent(CefRefPtr<CefFrame> frame, int generation) {
     CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgContent);
     msg->GetArgumentList()->SetInt(0, generation);
+    msg->GetArgumentList()->SetInt(1, static_cast<int>(getpid()));
     frame->SendProcessMessage(PID_BROWSER, msg);
   }
 

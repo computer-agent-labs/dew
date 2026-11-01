@@ -65,6 +65,9 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var activationRequests: [ActivationReason] = []
   private(set) var hoveredLinks: [URL?] = []
   private(set) var renderTerminations: [String] = []
+  /// "Not responding" reports (CEF's hang monitor), each with when it came; answered by the test.
+  private(set) var unresponsive: [(at: Date, request: any UnresponsivePageRequest)] = []
+  private(set) var responsiveReports = 0
   private(set) var dialogs: [Dialog] = []
   private(set) var findResults: [FindResult] = []
   private(set) var keyEvents: [KeyRecord] = []
@@ -144,6 +147,10 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { activationRequests.append(reason) }
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) { hoveredLinks.append(url) }
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { renderTerminations.append(reason) }
+  func browser(_ browser: any BrowserHandle, becameUnresponsive request: any UnresponsivePageRequest) {
+    unresponsive.append((Date(), request))
+  }
+  func browserBecameResponsive(_ browser: any BrowserHandle) { responsiveReports += 1 }
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
     let d = Dialog(kind: request.kind, message: request.message, defaultPrompt: request.defaultPrompt, origin: request.origin)
     dialogs.append(d)

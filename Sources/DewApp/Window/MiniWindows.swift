@@ -739,9 +739,17 @@ struct MiniWindowRootView: View {
           .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
           .withElevation(fullscreen ? .base : .low)
           .offset(x: cardFrame.minX, y: cardFrame.minY)
-        // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift).
-        SlowPageOverlay(tab: tab)
-          .id(tab.id)
+        // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
+        // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
+        if tab.liveState.trouble == nil {
+          SlowPageOverlay(tab: tab)
+            .id(tab.id)
+            .frame(width: cardFrame.width, height: cardFrame.height)
+            .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
+            .offset(x: cardFrame.minX, y: cardFrame.minY)
+        }
+        // Stuck or crashed: only this page frosts over, with its card.
+        PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: cardFrame.size))
           .frame(width: cardFrame.width, height: cardFrame.height)
           .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
           .offset(x: cardFrame.minX, y: cardFrame.minY)

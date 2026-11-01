@@ -1,6 +1,7 @@
 #import "DewEngineApplication.h"
 
 #include "include/cef_application_mac.h"
+#import "Internal/DewPersonInput.h"
 #import "Internal/DewScrollInput.h"
 
 @interface DewEngineApplication () <CefAppProtocol> {
@@ -22,8 +23,23 @@
   if (event.type == NSEventTypeScrollWheel) {
     DewNoteScrollInput(event);  // the page's top colour waits for scrolling (and a rubber-band) to settle
   }
-  CefScopedSendingEvent sendingEventScoper;
-  [super sendEvent:event];
+  {
+    CefScopedSendingEvent sendingEventScoper;
+    [super sendEvent:event];
+  }
+  switch (event.type) {
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeLeftMouseUp:
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeRightMouseUp:
+    case NSEventTypeOtherMouseDown:
+    case NSEventTypeOtherMouseUp:
+      // Once the page has it (a click's handler runs on mouse-up): a page that doesn't answer in time is "not responding".
+      DewNotePersonInput(event);
+      break;
+    default:
+      break;
+  }
 }
 
 // -[NSApplication terminate:] runs applicationShouldTerminate: / applicationWillTerminate: (engine shutdown ->

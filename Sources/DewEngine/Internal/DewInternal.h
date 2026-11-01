@@ -37,7 +37,8 @@
 #define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]
 #define DEW_MSG_EDITED "dew.edited"         // [] the user changed a field of the frame (trusted input event)
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
-#define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation] once that document reached DOMContentLoaded
+#define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
+#define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -301,6 +302,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onMainFrameNavigationAborted:(NSURL* _Nullable)url;
 - (void)onMainFrameNavigationCancelled;
 - (void)onRenderProcessTerminated:(int)status;
+- (void)onRenderProcessUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback;
+- (void)onRenderProcessResponsive;
+/// A person clicked the page or pressed a key for it (DewEngineApplication, the keyboard handler).
+- (void)notePersonInput;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
 - (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
                        disposition:(DewDisposition)disposition
@@ -410,6 +415,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
                             callback:(CefRefPtr<CefPermissionPromptCallback>)callback;
 @property(nonatomic, readonly) uint64_t promptId;
 - (void)dismissFromEngine;
+@end
+
+@interface DewUnresponsiveRequest ()
+/// `keepWaiting` runs once; `terminate` runs once, after a wait too; nothing runs after `terminate`.
+- (instancetype)initWithWait:(void (^)(void))wait terminate:(void (^)(void))terminate;
 @end
 
 @interface DewJSDialogRequest ()

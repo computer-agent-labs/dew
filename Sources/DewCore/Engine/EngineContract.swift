@@ -296,6 +296,34 @@ public enum DownloadDanger: Sendable, Equatable { case none, dangerous, uncommon
 
 public enum JSDialogKind: Sendable { case alert, confirm, prompt, beforeUnload }
 
+/// A page whose renderer stopped answering: no answer 15 s after a person's click or key press for it (the engine's own
+/// watch; Chromium's hang monitor too, when it reports). The app asks the person; Chrome's own "Page unresponsive"
+/// dialog never shows.
+@MainActor public protocol UnresponsivePageRequest: AnyObject {
+  /// Keep waiting: if the page is still stuck after the engine's hang delay, it asks again (a new request).
+  func wait()
+  /// Ends the page's renderer (`renderProcessTerminated` follows); pages sharing that renderer go with it. Works after
+  /// `wait()` too, until the page answers.
+  func terminate()
+}
+
+/// `BrowserHandleDelegate.browser(_:renderProcessTerminated:)` reasons that aren't crashes.
+public enum RenderTermination {
+  /// Dew ended a stuck page's renderer (its card's Reload, `UnresponsivePageRequest.terminate`): every page in that
+  /// renderer (pages of one site can share one) hears this, and none of them crashed.
+  public static let endedStuck = "ended-stuck"
+}
+
+/// The page's last picture the engine took (small: it's shown behind frost), and the address it showed then.
+public struct PagePicture {
+  public let image: CGImage
+  public let url: URL?
+  public init(image: CGImage, url: URL?) {
+    self.image = image
+    self.url = url
+  }
+}
+
 @MainActor public protocol JSDialogRequest: AnyObject {
   var kind: JSDialogKind { get }
   var origin: URL? { get }
@@ -469,6 +497,9 @@ public enum ActivationReason: Sendable, Equatable {
   func togglePictureInPicture()
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
+  /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the
+  /// crashed page can show behind frost. Nil when there's none.
+  var lastPicture: PagePicture? { get }
 
   /// Frees the hidden page in place (`BrowserEngine.canDiscardPages`): its document and, when nothing else uses it,
   /// its renderer go; the browser keeps its history and each entry's page state (scroll position, typed form fields)
@@ -520,6 +551,10 @@ public enum ActivationReason: Sendable, Equatable {
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?)
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String)
+  /// The page stopped answering input (`UnresponsivePageRequest`); the request is answered by the app, or kept.
+  func browser(_ browser: any BrowserHandle, becameUnresponsive request: any UnresponsivePageRequest)
+  /// A page reported unresponsive answers again (or was hidden: the engine stops watching hidden pages).
+  func browserBecameResponsive(_ browser: any BrowserHandle)
   /// The user changed a field of the page (a trusted `input` event: typing, paste, drop, dictation, autofill), once per
   /// frame document.
   func browserUserDidEdit(_ browser: any BrowserHandle)

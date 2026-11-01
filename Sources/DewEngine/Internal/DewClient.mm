@@ -659,6 +659,26 @@ void Client::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
   }
 }
 
+// Chromium's hang monitor: a page's renderer hasn't taken an input for 15 s. Always handled here (true), so Chrome's own
+// "Page unresponsive" dialog never opens (it would go to the browser's hidden ghost window). A page of ours asks the
+// person (`DewBrowser`); any other browser (an extension popup, DevTools) just keeps waiting. Chromium drops the report
+// while a DevTools session is attached to the page, which every page of ours has: DewBrowser's own watch reports those.
+bool Client::OnRenderProcessUnresponsive(CefRefPtr<CefBrowser> browser,
+                                         CefRefPtr<CefUnresponsiveProcessCallback> callback) {
+  Log("OnRenderProcessUnresponsive id=%d", browser->GetIdentifier());
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onRenderProcessUnresponsive:callback];
+  }
+  return true;
+}
+
+void Client::OnRenderProcessResponsive(CefRefPtr<CefBrowser> browser) {
+  Log("OnRenderProcessResponsive id=%d", browser->GetIdentifier());
+  if (DewBrowser* b = Resolve(browser)) {
+    [b onRenderProcessResponsive];
+  }
+}
+
 // MARK: Permissions
 
 bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
@@ -831,6 +851,7 @@ bool Client::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
     if (swallowed_keys_.erase(event.native_key_code)) {
       return true;
     }
+    [b notePersonInput];  // the key's handlers have it by now (asked after it, DewBrowser)
     return false;
   }
   if (event.type == KEYEVENT_CHAR) {
@@ -839,6 +860,9 @@ bool Client::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
   if ([b onKeyEvent:ns pre:YES]) {
     swallowed_keys_.insert(event.native_key_code);
     return true;
+  }
+  if (event.type == KEYEVENT_RAWKEYDOWN) {
+    [b notePersonInput];  // the key goes to the page: a page that doesn't take it in time is "not responding"
   }
   return false;
 }

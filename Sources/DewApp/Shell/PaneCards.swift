@@ -473,8 +473,13 @@ struct PaneContent: View {
           if !tab.liveState.startedFirstLoad {
             palette.titleBar.allowsHitTesting(false)
           }
-          // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift).
-          SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
+          // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
+          // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
+          if tab.liveState.trouble == nil {
+            SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
+          }
+          // Stuck or crashed: only this page frosts over, with its card.
+          PageTroubleOverlay(tab: tab, contentFrame: contentFrame, topInset: topInset)
           if tab.liveState.isFinding {
             FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
           }

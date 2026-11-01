@@ -655,13 +655,27 @@ public final class MockBrowserHandle: BrowserHandle {
   /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
   public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
 
-  public func simulateCrash() {
+  public func simulateCrash(reason: String = "crashed") {
     // Like DewBrowser: a page freed in place has no document to lose, its renderer going isn't reported.
     guard !state.isDiscarded else { return }
     state.isCrashed = true
     notify(.crash)
-    delegate?.browser(self, renderProcessTerminated: "crashed")
+    delegate?.browser(self, renderProcessTerminated: reason)
   }
+
+  /// The page stopped answering input, as the engine reports it. Terminating the request ends the renderer
+  /// (`simulateCrash(reason: RenderTermination.endedStuck)`; a page sharing it: call that on it too).
+  @discardableResult
+  public func simulateUnresponsive() -> MockUnresponsiveRequest {
+    let request = MockUnresponsiveRequest(browser: self)
+    delegate?.browser(self, becameUnresponsive: request)
+    return request
+  }
+
+  public func simulateResponsive() { delegate?.browserBecameResponsive(self) }
+
+  /// The page's last picture (`BrowserHandle.lastPicture`), set by tests.
+  public var lastPicture: PagePicture?
 
   public func simulateHTMLFullscreen(_ on: Bool) {
     state.isFullscreen = on
@@ -845,6 +859,19 @@ public enum MockPage {
 }
 
 // MARK: - Prompts / downloads / extensions
+
+@MainActor
+public final class MockUnresponsiveRequest: UnresponsivePageRequest {
+  public private(set) var waits = 0
+  public private(set) var terminations = 0
+  weak var browser: MockBrowserHandle?
+  init(browser: MockBrowserHandle) { self.browser = browser }
+  public func wait() { waits += 1 }
+  public func terminate() {
+    terminations += 1
+    browser?.simulateCrash(reason: RenderTermination.endedStuck)
+  }
+}
 
 @MainActor
 public final class MockJSDialogRequest: JSDialogRequest {

@@ -15,7 +15,10 @@
 #import <ImageIO/ImageIO.h>
 #include <cmath>
 #import "DewClient.h"
+#import "DewPersonInput.h"
 #import "DewScrollInput.h"
+#include <libproc.h>
+#include <signal.h>
 
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -45,6 +48,11 @@ static constexpr double kTopSampleDynamicRefresh = 5;
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
 }
+
+// Renderers Dew ended for a stuck page ("Not responding" below).
+static void DewNoteRendererEndedOnPurpose(int pid);
+static BOOL DewRendererEndedOnPurpose(int pid);
+static BOOL DewRendererEndedRecently(NSTimeInterval seconds);
 
 // MARK: - Ghost NSWindow runtime subclass
 
@@ -166,6 +174,12 @@ static BOOL ShouldSuppressOverlay(NSWindow* child) {
   Log("adopted Chrome window: hiding its non-interactive overlay %s %s", NSStringFromClass(child.class).UTF8String,
       NSStringFromRect(child.frame).UTF8String);
   return YES;
+}
+
+// Every live browser (weak): pages that share a renderer see each other's JS dialogs ("Not responding").
+static NSHashTable<DewBrowser*>* LiveBrowsers() {
+  static NSHashTable<DewBrowser*>* live = [NSHashTable weakObjectsHashTable];
+  return live;
 }
 
 static NSHashTable<DewBrowser*>* PendingForeignAdoptions() {
@@ -631,6 +645,26 @@ struct ProcessQuery {
   NSUInteger _topSampleGeometryDiscards;
   NSUInteger _topSampleScrollDiscards;
   double _topStripAnalysisMicros;  // off-main decode + analysis, cumulative
+  // The page's last picture (a small JPEG made off the main thread from the top-colour captures) and its address: kept
+  // after a crash, shown behind the crash card's frost (`lastPictureData`).
+  NSData* _lastPictureData;
+  NSURL* _lastPictureURL;
+  NSUInteger _pagePictureCount;
+  double _pagePictureMicros;  // off-main, cumulative
+  NSUInteger _unresponsiveReports;
+  // Dew's own "not responding" watch (Chromium's hang monitor drops its report while a DevTools session is attached
+  // to the page, `WebContentsImpl::ShouldIgnoreUnresponsiveRenderer`, and every page here has one: the top colour's
+  // captures). After a person's click or key press for the shown page its main frame is asked to answer ("dew.ping");
+  // no answer within kUnresponsiveDelay and the page is reported stuck.
+  int _pingID;                // the question waiting for its answer (0: none)
+  NSUInteger _pingDeadline;   // bumped to call off the pending deadline
+  BOOL _awaitingHangAnswer;   // reported stuck and the app hasn't answered (Wait / Reload) yet
+  BOOL _toldUnresponsive;     // the delegate heard "stuck" and not "responsive" since
+  int _mainRendererPID;       // the main frame's renderer, from its last answer ("dew.ping", "dew.content")
+  std::string _mainRendererFrame;  // ...and the main frame it came from (`currentMainRendererPID`)
+  BOOL _pingScheduled;        // a question goes out shortly, once the input has reached the page
+  BOOL _inputSincePing;       // input came while a question was out: asked again once its answer is back
+  CefRefPtr<CefUnresponsiveProcessCallback> _cefHangCallback;  // Chromium's own report, when it comes
   double _topEdgeMeasureMicros;    // of which the column measurement
   NSInteger _fillCorrections;
   BOOL _foreignWindow;  // lives in a Chrome-created (adopted) window, not our own CefWindow
@@ -744,6 +778,7 @@ struct ProcessQuery {
     _pendingMediaPrompts = [NSHashTable weakObjectsHashTable];
     _client = new Client(self);
     _bvDelegate = new BrowserViewDelegate(self);
+    [LiveBrowsers() addObject:self];
     _hostView = [[DewHostView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
     _hostView.owner = self;
     _hostView.layer.backgroundColor = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].CGColor;
@@ -1554,6 +1589,7 @@ static void ScheduleChromiumOcclusionUpdate() {
   _container.hidden = !visible;
   if (!visible) {
     _wantsFocus = NO;
+    ++_pingDeadline;  // a hidden page isn't reported; its question stays out (the answer still means it recovered)
   }
   [self updateGhostVisibility];
   if (visible && !_discarded && [self discardedElsewhere]) {
@@ -1562,6 +1598,12 @@ static void ScheduleChromiumOcclusionUpdate() {
   }
   if (visible && _discarded) {
     [self reloadIfDiscarded];
+  }
+  if (visible && _pingID) {
+    [self armPingDeadline];  // shown again, still unanswered: watched again (the app keeps its count of asks)
+  }
+  if (visible) {
+    [self askMainRendererPIDIfUnknown];
   }
   if (visible) {
     // Shown again: measured once it has painted, unless the accepted measurement still stands (or one is due anyway).
@@ -1857,6 +1899,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _closed = YES;
   Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
+  _pingID = 0;
+  ++_pingDeadline;
+  _cefHangCallback = nullptr;
   for (DewPermissionRequest* r in _pendingPermissions) {
     [r dismissFromEngine];
   }
@@ -2551,6 +2596,14 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 /// browser's about:blank commits while its first real navigation is already under way: that one stays pending (else
 /// the blank page would count as the page's content).
 - (void)mainDocumentCommitted:(NSURL*)documentURL {
+  [self callOffPing];  // asked of the previous document: its answer may never come
+  if (_mainRendererPID && [self currentMainRendererPID] == 0) {
+    _mainRendererPID = 0;  // another main frame (another renderer): its pid isn't known yet
+    _mainRendererFrame.clear();
+  }
+  // Asked now: Reload needs it to end that renderer. A page that sticks before DOMContentLoaded can usually still be
+  // ended in place (when this answer comes before its scripts stick); otherwise Reload recreates it.
+  [self askMainRendererPIDIfUnknown];
   const BOOL blankBeforePending = [documentURL.absoluteString hasPrefix:@"about:blank"] && _pendingNavigationURL &&
                                   ![_pendingNavigationURL.absoluteString hasPrefix:@"about:blank"];
   if (DewStateFields f = [self resetMainContentKeepingPending:blankBeforePending]) {
@@ -2606,6 +2659,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
+  [self askMainRendererPIDIfUnknown];
   [self observeContentFrames];  // a cross-process navigation brings a new RWHV
   [self scheduleContentFill];
   // The first frame of the new page may not be on the surface yet at 0.25 s: sample again once it has painted.
@@ -2662,8 +2716,23 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   static NSString* const names[] = {@"abnormal", @"killed", @"crashed", @"oom", @"launch-failed", @"integrity-failure"};
   NSString* reason = (status >= 0 && status < 6) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
+  const int rendererPID = [self currentMainRendererPID];
+  // Its renderer is one Dew ended; or, not knowing its pid, killed moments after Dew ended one (a page sharing it
+  // whose answer hadn't come yet).
+  if ((rendererPID && DewRendererEndedOnPurpose(rendererPID)) || (!rendererPID && status == 1 && DewRendererEndedRecently(2))) {
+    reason = @"ended-stuck";  // RenderTermination.endedStuck: Dew ended it for a stuck page, maybe another one
+  }
+  Log("browser %ld: renderer gone (%s, pid %d)", (long)_handleIdentifier, reason.UTF8String, rendererPID);
   _isCrashed = YES;
   _capCamera = _capMic = _capScreen = NO;
+  // Its stuck spell, if any, ends with it (the app forgets it at the crash).
+  _pingID = 0;
+  _inputSincePing = NO;
+  ++_pingDeadline;
+  _awaitingHangAnswer = _toldUnresponsive = NO;
+  _mainRendererPID = 0;
+  _mainRendererFrame.clear();
+  _cefHangCallback = nullptr;
   __weak DewBrowser* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
@@ -2877,10 +2946,19 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == DEW_MSG_EDITED) {
     [self.delegate browserUserDidEdit:self];
+  } else if (name == DEW_MSG_PING) {
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (args && args->GetSize() >= 2 && frame && main && frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
+      [self learnMainRendererPID:args->GetInt(1) frame:frame];
+      [self pingAnswered:args->GetInt(0)];
+    }
   } else if (name == DEW_MSG_CONTENT) {
     // The main frame's document that was current when its commit's generation reached the renderer has reached
     // DOMContentLoaded: taken only from the current main frame, for the current generation, with no error shown.
     CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (args && args->GetSize() >= 2 && frame && main && frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
+      [self learnMainRendererPID:args->GetInt(1) frame:frame];
+    }
     if (!args || args->GetSize() < 1 || !frame || !main || _awaitingDocument ||
         frame->GetIdentifier().ToString() != main->GetIdentifier().ToString() || args->GetInt(0) != (int)_contentGeneration) {
       return;  // (freed in place, no document committed since: the empty document's never counts)
@@ -3253,6 +3331,8 @@ static NSColor* ParseCSSColor(NSString* s) {
                        DewTopEdge* edge = nil;
                        double measureMicros = 0;
                        size_t surfaceWidth = 0;
+                       NSData* picture = nil;
+                       double pictureMicros = 0;
                        const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
                        const BOOL decoded = [DewBrowser topStripFromScreenshotJSON:json
                                                                         pageWidth:pageWidth
@@ -3262,8 +3342,10 @@ static NSColor* ParseCSSColor(NSString* s) {
                                                                             color:&c
                                                                              edge:&edge
                                                                      surfaceWidth:&surfaceWidth
-                                                                    measureMicros:&measureMicros];
-                       const double micros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
+                                                                    measureMicros:&measureMicros
+                                                                          picture:&picture
+                                                                    pictureMicros:&pictureMicros];
+                       const double micros = (CFAbsoluteTimeGetCurrent() - started) * 1e6 - pictureMicros;
                        dispatch_async(dispatch_get_main_queue(), ^{
                          DewBrowser* s2 = weakSelf;
                          if (!s2) {
@@ -3271,6 +3353,7 @@ static NSColor* ParseCSSColor(NSString* s) {
                          }
                          s2->_topStripAnalysisMicros += micros;
                          s2->_topEdgeMeasureMicros += measureMicros;
+                         s2->_pagePictureMicros += pictureMicros;
                          if (s2->_closed || s2->_documentGeneration != generation) {
                            [s2 finishTopColorSample];
                            return;  // an old document's
@@ -3279,6 +3362,12 @@ static NSColor* ParseCSSColor(NSString* s) {
                            [s2 finishTopColorSample];
                            [s2 topSampleFailed];  // not painted yet, or unreadable
                            return;
+                         }
+                         // Painted: the page's last picture (nothing else reads it; a page that crashes shows it).
+                         if (picture) {
+                           s2->_lastPictureData = picture;
+                           s2->_lastPictureURL = pageURL;
+                           ++s2->_pagePictureCount;
                          }
                          s2->_topSampleFailures = 0;
                          // Moved (scrolled, a rubber-band, the top changing, a resize) since the capture began: it may
@@ -3448,11 +3537,15 @@ static NSColor* ParseCSSColor(NSString* s) {
                              color:(NSColor**)color
                               edge:(DewTopEdge**)edge
                       surfaceWidth:(size_t*)surfaceWidth
-                     measureMicros:(double*)measureMicros {
+                     measureMicros:(double*)measureMicros
+                           picture:(NSData**)picture
+                     pictureMicros:(double*)pictureMicros {
   *color = nil;
   *edge = nil;
   *surfaceWidth = 0;
   *measureMicros = 0;
+  *picture = nil;
+  *pictureMicros = 0;
   NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
   NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
   if (!png.length) {
@@ -3470,6 +3563,9 @@ static NSColor* ParseCSSColor(NSString* s) {
   *surfaceWidth = w;
   const size_t rows = MAX((size_t)2, (size_t)ceil(4.0 * (double)h / pageHeight));  // 4 CSS px at the surface's scale
   CGImageRef strip = CGImageCreateWithImageInRect(full, CGRectMake(0, 0, w, MIN(rows, h)));
+  const CFAbsoluteTime pictureStarted = CFAbsoluteTimeGetCurrent();
+  *picture = [DewBrowser pagePictureFrom:full screenSpace:screenSpace];
+  *pictureMicros = (CFAbsoluteTimeGetCurrent() - pictureStarted) * 1e6;
   CGImageRelease(full);
   if (!strip) {
     return NO;
@@ -3504,6 +3600,352 @@ static NSColor* ParseCSSColor(NSString* s) {
     *measureMicros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
   }
   return painted;
+}
+
+// The page's last picture from a capture: 256 px wide at most, a JPEG of a few kB. It's only ever shown behind frost (a
+// crashed page's card), where finer detail can't be seen; kept compressed so a page costs next to no memory for it.
+// The capture is untagged in the screen's space (`sRGBStrip:`): tagged so, drawn into sRGB.
++ (NSData*)pagePictureFrom:(CGImageRef)full screenSpace:(NSColorSpace*)screenSpace {
+  const size_t w = CGImageGetWidth(full), h = CGImageGetHeight(full);
+  if (w == 0 || h == 0) {
+    return nil;
+  }
+  const double scale = MIN(1.0, 256.0 / (double)w);
+  const size_t pw = MAX((size_t)1, (size_t)llround((double)w * scale)), ph = MAX((size_t)1, (size_t)llround((double)h * scale));
+  CGImageRef source = full;
+  CGImageRef tagged = nullptr;
+  if (screenSpace.CGColorSpace && CGColorSpaceGetNumberOfComponents(screenSpace.CGColorSpace) == 3) {
+    tagged = CGImageCreateCopyWithColorSpace(full, screenSpace.CGColorSpace);
+    if (tagged) {
+      source = tagged;
+    }
+  }
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(nullptr, pw, ph, 8, 0, srgb, kCGImageAlphaNoneSkipLast);
+  CGColorSpaceRelease(srgb);
+  NSMutableData* data = nil;
+  if (ctx) {
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)pw, (CGFloat)ph), source);
+    if (CGImageRef small = CGBitmapContextCreateImage(ctx)) {
+      data = [NSMutableData data];
+      CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, nullptr);
+      if (dest) {
+        NSDictionary* options = @{(__bridge NSString*)kCGImageDestinationLossyCompressionQuality : @0.6};
+        CGImageDestinationAddImage(dest, small, (__bridge CFDictionaryRef)options);
+        if (!CGImageDestinationFinalize(dest)) {
+          data = nil;
+        }
+        CFRelease(dest);
+      } else {
+        data = nil;
+      }
+      CGImageRelease(small);
+    }
+    CGContextRelease(ctx);
+  }
+  if (tagged) {
+    CGImageRelease(tagged);
+  }
+  return data.length ? data : nil;
+}
+
+// Renderers Dew ended for a stuck page (pid → when): every page in one hears `ended-stuck`, not a crash. Kept a
+// minute (the termination is reported within moments).
+static NSMutableDictionary<NSNumber*, NSNumber*>* EndedOnPurpose() {
+  static NSMutableDictionary<NSNumber*, NSNumber*>* ended = [NSMutableDictionary dictionary];
+  return ended;
+}
+
+static void DewNoteRendererEndedOnPurpose(int pid) {
+  NSMutableDictionary<NSNumber*, NSNumber*>* ended = EndedOnPurpose();
+  const NSTimeInterval now = DewUptime();
+  for (NSNumber* key in ended.allKeys) {
+    if (now - ended[key].doubleValue > 60) {
+      [ended removeObjectForKey:key];
+    }
+  }
+  ended[@(pid)] = @(now);
+}
+
+static BOOL DewRendererEndedOnPurpose(int pid) {
+  NSNumber* at = EndedOnPurpose()[@(pid)];
+  return at && DewUptime() - at.doubleValue <= 60;
+}
+
+static BOOL DewRendererEndedRecently(NSTimeInterval seconds) {
+  const NSTimeInterval now = DewUptime();
+  for (NSNumber* at in EndedOnPurpose().allValues) {
+    if (now - at.doubleValue <= seconds) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+void DewNotePersonInput(NSEvent* event) {
+  NSView* content = event.window.contentView;
+  if (!content) {
+    return;
+  }
+  NSView* hit = [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
+  for (NSView* v = hit; v; v = v.superview) {
+    if ([v isKindOfClass:DewHostView.class]) {
+      [((DewHostView*)v).owner notePersonInput];
+      return;
+    }
+  }
+}
+
+- (NSData*)lastPictureData {
+  return _lastPictureData;
+}
+
+- (NSURL*)lastPictureURL {
+  return _lastPictureURL;
+}
+
+// MARK: Not responding
+
+static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (kHungRendererDelay)
+
+// A person clicked the shown page or pressed a key for it (mouse and key, down and up, after the page was sent it): its
+// main frame is asked to answer, unless a question is already out (one at a time, as for Chromium's hang monitor).
+// Asked a moment later, so the question queues behind the input: a click whose own handler sticks (`click` runs on
+// mouse-up) is answered only once that handler ends.
+- (void)notePersonInput {
+  if (_closed || !_cefBrowser || _isCrashed || _discarded || !_active || !_ghostVisible || _pendingJSDialog) {
+    return;
+  }
+  if (_pingID) {
+    // The answer to the question out may already be on its way, from before this input reached the page: asked again
+    // once it's back, so the newest input is always watched (`pingAnswered:`).
+    _inputSincePing = YES;
+    return;
+  }
+  if (_pingScheduled) {
+    return;  // the question goes out after this input anyway
+  }
+  _pingScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s) {
+      s->_pingScheduled = NO;
+      [s askPageToAnswer];
+    }
+  });
+}
+
+- (void)testAskPageToAnswer {
+  [self askPageToAnswer];
+}
+
+- (void)askPageToAnswer {
+  if (_pingID || _closed || !_cefBrowser || _isCrashed || _discarded || !_active || !_ghostVisible || _pendingJSDialog) {
+    return;
+  }
+  CefRefPtr<CefFrame> main = _cefBrowser->GetMainFrame();
+  if (!main || !main->IsValid()) {
+    return;
+  }
+  static int nextPing = 0;
+  _pingID = ++nextPing;
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_PING);
+  msg->GetArgumentList()->SetInt(0, _pingID);
+  main->SendProcessMessage(PID_RENDERER, msg);
+  [self armPingDeadline];
+}
+
+- (void)armPingDeadline {
+  const NSUInteger deadline = ++_pingDeadline;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kUnresponsiveDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_pingDeadline == deadline && s->_pingID) {
+      [s pingUnanswered];
+    }
+  });
+}
+
+// No answer in time. Not when Dew itself has the page waiting (a JS dialog, a modal window or a sheet over its
+// window: the renderer can be waiting for those, e.g. a print dialog), or while its DevTools window is open (it may be
+// paused in the debugger): then the question is called off.
+- (void)pingUnanswered {
+  if (!_active) {
+    return;  // hidden: watched again once shown (-setVisible:)
+  }
+  if (!_ghostVisible) {
+    [self armPingDeadline];  // its window is out of sight (minimised): looked at again later
+    return;
+  }
+  NSWindow* window = _hostView.window;
+  if (_closed || _isCrashed || [self rendererWaitsForADialog] || NSApp.modalWindow || window.attachedSheet ||
+      (_cefBrowser && _cefBrowser->GetHost()->HasDevTools())) {
+    [self callOffPing];
+    return;
+  }
+  [self reportUnresponsive];
+}
+
+// A JS dialog keeps its renderer waiting for the person: this page's, or another page's in the same renderer (one main
+// thread for all of them, e.g. a page and the one it opened). Not knowing either pid, another page's dialog counts too:
+// better no card than a false one.
+- (BOOL)rendererWaitsForADialog {
+  if (_pendingJSDialog) {
+    return YES;
+  }
+  const int pid = [self currentMainRendererPID];
+  for (DewBrowser* b in LiveBrowsers()) {
+    if (b == self || !b->_pendingJSDialog) {
+      continue;
+    }
+    const int other = [b currentMainRendererPID];
+    if (!pid || !other || other == pid) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+// Says the page is stuck, unless a report is already waiting for the app's answer (both watches can report).
+- (void)reportUnresponsive {
+  if (_awaitingHangAnswer || _closed) {
+    return;
+  }
+  _awaitingHangAnswer = YES;
+  _toldUnresponsive = YES;
+  ++_unresponsiveReports;
+  Log("browser %ld: not responding (report %lu)", (long)_handleIdentifier, (unsigned long)_unresponsiveReports);
+  __weak DewBrowser* weakSelf = self;
+  DewUnresponsiveRequest* request = [[DewUnresponsiveRequest alloc]
+      initWithWait:^{
+        [weakSelf keepWaitingForStuckPage];
+      }
+      terminate:^{
+        [weakSelf endStuckRenderer];
+      }];
+  [self.delegate browser:self becameUnresponsive:request];
+}
+
+// Wait: still unanswered after another kUnresponsiveDelay, it's reported again.
+- (void)keepWaitingForStuckPage {
+  _awaitingHangAnswer = NO;
+  if (_cefHangCallback) {
+    CefRefPtr<CefUnresponsiveProcessCallback> callback = _cefHangCallback;
+    _cefHangCallback = nullptr;
+    callback->Wait();
+  }
+  if (_pingID && !_closed) {
+    [self armPingDeadline];
+  }
+}
+
+// Reload: the stuck renderer is ended (`renderProcessTerminated` follows; pages sharing it go with it): through
+// Chromium's own callback when it reported, else by its pid (only a child process of this app). Unknown: nothing
+// ends, and the app recreates the page.
+- (void)endStuckRenderer {
+  _awaitingHangAnswer = NO;
+  // The renderer of the main frame there is now, never one a navigation left behind.
+  const int pid = [self currentMainRendererPID];
+  if (_cefHangCallback) {
+    CefRefPtr<CefUnresponsiveProcessCallback> callback = _cefHangCallback;
+    _cefHangCallback = nullptr;
+    if (pid) {
+      DewNoteRendererEndedOnPurpose(pid);
+    }
+    callback->Terminate();
+    return;
+  }
+  struct proc_bsdinfo info = {};
+  if (pid <= 1 || pid == getpid() ||
+      proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info) || (int)info.pbi_ppid != getpid()) {
+    Log("browser %ld: stuck renderer unknown (pid %d): not ended", (long)_handleIdentifier, pid);
+    return;
+  }
+  Log("browser %ld: ending its stuck renderer (pid %d)", (long)_handleIdentifier, pid);
+  DewNoteRendererEndedOnPurpose(pid);
+  kill(pid, SIGKILL);
+}
+
+// The main frame's renderer pid, tied to that frame: a navigation into another renderer replaces the main frame (a
+// new identifier), and a pid learned from the old one no longer counts.
+- (void)learnMainRendererPID:(int)pid frame:(CefRefPtr<CefFrame>)frame {
+  if (pid > 1 && frame) {
+    _mainRendererPID = pid;
+    _mainRendererFrame = frame->GetIdentifier().ToString();
+  }
+}
+
+// The main frame's renderer pid when no answer has told it yet (a page another page opened can commit and load before
+// this browser hears of it): asked at a main-frame load end and when the page is shown. The answer is a ping's, with an
+// id no question has (-1).
+- (void)askMainRendererPIDIfUnknown {
+  if (_closed || !_cefBrowser || _isCrashed || _discarded || [self currentMainRendererPID]) {
+    return;
+  }
+  CefRefPtr<CefFrame> main = _cefBrowser->GetMainFrame();
+  if (!main || !main->IsValid()) {
+    return;
+  }
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_PING);
+  msg->GetArgumentList()->SetInt(0, -1);
+  main->SendProcessMessage(PID_RENDERER, msg);
+}
+
+- (int)currentMainRendererPID {
+  CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+  if (_mainRendererPID <= 1 || !main || main->GetIdentifier().ToString() != _mainRendererFrame) {
+    return 0;
+  }
+  return _mainRendererPID;
+}
+
+- (void)pingAnswered:(int)ping {
+  if (ping != _pingID) {
+    return;
+  }
+  const BOOL followUp = _inputSincePing;
+  [self callOffPing];
+  if (followUp) {
+    // Input since then: asked again the way input is (a moment later: input and questions take separate ways to the
+    // page, so the question must not overtake it).
+    [self notePersonInput];
+  }
+}
+
+// The question is answered, or no answer is coming (hidden, another document, a dialog): a page reported stuck isn't
+// any more.
+- (void)callOffPing {
+  _pingID = 0;
+  _inputSincePing = NO;
+  ++_pingDeadline;
+  _awaitingHangAnswer = NO;
+  _cefHangCallback = nullptr;
+  if (_toldUnresponsive) {
+    _toldUnresponsive = NO;
+    if (!_closed) {
+      [self.delegate browserBecameResponsive:self];
+    }
+  }
+}
+
+// Chromium's hang monitor, when it reports (a page without a DevTools session): the same report, and its callback
+// ends the renderer on Reload.
+- (void)onRenderProcessUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback {
+  if (_closed) {
+    return;  // nobody to ask: it keeps waiting
+  }
+  _cefHangCallback = callback;
+  [self reportUnresponsive];
+}
+
+- (void)onRenderProcessResponsive {
+  if (!_active) {
+    _cefHangCallback = nullptr;  // Chromium stops watching a hidden page and says so: not an answer
+    return;
+  }
+  [self callOffPing];
 }
 
 // CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: #ffcc00 read raw as
@@ -3663,6 +4105,7 @@ static NSColor* ParseCSSColor(NSString* s) {
   BOOL handled = [d browser:self requestsJSDialog:request];
   if (handled) {
     _pendingJSDialog = request;
+    [self callOffPing];  // the page waits for the person now, not stuck
   }
   return handled;
 }
@@ -4443,6 +4886,10 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"lastTopSampleSurfaceWidth"] = @(_lastTopSampleSurfaceWidth);
   d[@"lastTopSampleExpectedWidth"] = @(_lastTopSampleExpectedWidth);
   d[@"topStripAnalysisMicros"] = @(_topStripAnalysisMicros);
+  d[@"pagePictureCount"] = @(_pagePictureCount);
+  d[@"pagePictureMicros"] = @(_pagePictureMicros);
+  d[@"pagePictureBytes"] = @(_lastPictureData.length);
+  d[@"unresponsiveReports"] = @(_unresponsiveReports);
   d[@"topEdgeMeasureMicros"] = @(_topEdgeMeasureMicros);
   d[@"pageColorReportCount"] = @(_pageColorReportCount);
   d[@"reparentMs"] = @(_reparentedAtMs > 0 ? _reparentedAtMs - _createdAtMs : -1);

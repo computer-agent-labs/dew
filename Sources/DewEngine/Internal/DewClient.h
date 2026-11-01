@@ -154,6 +154,9 @@ class Client : public CefClient,
                         WindowOpenDisposition target_disposition,
                         bool user_gesture) override;
   void OnRenderViewReady(CefRefPtr<CefBrowser> browser) override;
+  bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser> browser,
+                                   CefRefPtr<CefUnresponsiveProcessCallback> callback) override;
+  void OnRenderProcessResponsive(CefRefPtr<CefBrowser> browser) override;
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
                                  TerminationStatus status,
                                  int error_code,

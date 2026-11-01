@@ -39,6 +39,13 @@ final class CEFPermissionRequest: PermissionRequest {
 }
 
 @MainActor
+final class CEFUnresponsiveRequest: UnresponsivePageRequest {
+  let core: DewUnresponsiveRequest
+  init(core: DewUnresponsiveRequest) { self.core = core }
+  func wait() { core.keepWaiting() }
+  func terminate() { core.terminate() }
+}
+
 final class CEFJSDialogRequest: JSDialogRequest {
   let core: DewJSDialogRequest
   init(core: DewJSDialogRequest) { self.core = core }

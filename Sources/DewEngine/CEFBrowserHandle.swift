@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import DewCore
 
 /// `BrowserHandle` over one `DewBrowser` (Chrome-style CEF browser reparented into `view`).
@@ -173,6 +174,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }
   }
 
+  var lastPicture: PagePicture? {
+    guard let data = core.lastPictureData, let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+    return PagePicture(image: image, url: core.lastPictureURL)
+  }
   func discard() -> Bool { core.discard() }
   func reloadIfDiscarded() { core.reloadIfDiscarded() }
 
@@ -293,6 +299,12 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func browser(_ browser: DewBrowser, didHoverLink url: URL?) { delegate?.browser(self, didHoverLink: url) }
 
+  func browser(_ browser: DewBrowser, becameUnresponsive request: DewUnresponsiveRequest) {
+    delegate?.browser(self, becameUnresponsive: CEFUnresponsiveRequest(core: request))
+  }
+  func browserBecameResponsive(_ browser: DewBrowser) {
+    delegate?.browserBecameResponsive(self)
+  }
   func browser(_ browser: DewBrowser, renderProcessTerminated reason: String) {
     delegate?.browser(self, renderProcessTerminated: reason)
   }
