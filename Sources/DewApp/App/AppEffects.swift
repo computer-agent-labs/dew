@@ -451,6 +451,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return app.library.tab(withID: sourceID)
   }
 
+  /// The page in the key mini-window.
+  func pageInKeyMiniWindow() -> BrowserTab? {
+    app.miniWindowTabID.flatMap(app.library.tab(withID:))
+  }
+
   func popupDidClose(_ popup: any BrowserHandle) {
     app.modals.dismissPopup(popup)
     miniWindows.dismissPopup(popup)

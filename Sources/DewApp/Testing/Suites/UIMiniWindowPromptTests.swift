@@ -138,6 +138,39 @@ extension UISuites {
       ctx.checkTree(d, "after the mini-window's questions")
     }
 
+    // A link's page in a mini-window asked for a passkey and Bitwarden's window went to the main window's sidebar,
+    // behind the mini-window, so nothing seemed to happen.
+    s.test("mini-window: a window an extension opens (a passkey prompt) shows over its page, not in the main window; it goes when the extension closes it",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      _ = try await ctx.probeExtension()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html")
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+      try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+      @MainActor func sidebarPages() -> Int { app.library.workspaces.reduce(0) { $0 + $1.tabs.count } }
+      let pagesBefore = sidebarPages()
+      let mainQuestions = app.modals.stack.count
+
+      let windowURL = try ctx.fixture("/popup/child.html", ["via": "chrome-windows-create"])
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-window', url: '\(windowURL.absoluteString)'}, '*'), true)")
+      try await ctx.waitUntil("the extension's window shows in the mini-window", timeout: 15) { questions.current?.isPopup == true }
+      let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID() ?? ""), "extension window browser")
+      try await ctx.waitUntil("it's hosted in the mini-window", timeout: 5) { ext.view.window === mini }
+      ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
+                 ext.state.url?.absoluteString ?? "nil")
+      ctx.expectEqual(sidebarPages(), pagesBefore, "not a page in the sidebar")
+      ctx.expectEqual(app.modals.stack.count, mainQuestions, "nothing in the main window")
+      try await ctx.waitForJS(ext, "document.readyState === 'complete' && document.visibilityState === 'visible'", timeout: 10)
+      await ctx.sleep(0.4)
+      ctx.capture(mini, "mini-window-extension-window")
+
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'close-window'}, '*'), true)")
+      try await ctx.waitUntil("its card goes", timeout: 10) { questions.current == nil }
+      ctx.expect(b.view.window === mini, "the page is still in the mini-window")
+      ctx.expectEqual(sidebarPages(), pagesBefore, "still no page in the sidebar")
+    }
+
     s.test("mini-window: Done answers what its page was asking no; nothing moves to the main window",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, _) = try await ctx.shell()

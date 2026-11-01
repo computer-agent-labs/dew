@@ -19,6 +19,8 @@ final class TabRuntimeTests: XCTestCase {
     func externalLinkDidRedirect(_ tab: BrowserTab) { redirected.append(tab) }
     var shownPopupPage: BrowserTab?
     func pageWithPopupShown() -> BrowserTab? { shownPopupPage }
+    var keyMiniWindowPage: BrowserTab?
+    func pageInKeyMiniWindow() -> BrowserTab? { keyMiniWindowPage }
   }
 
   var engine: MockBrowserEngine!
@@ -1091,6 +1093,20 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(host.closedPopups.contains { $0 === ext }, "its card goes when the extension closes its window")
     XCTAssertEqual(source.liveState.popupBrowserID, signIn.id, "the sign-in popup below comes back")
     XCTAssertFalse(signIn.isClosed)
+  }
+
+  func testUnparentedBrowserShowsOverAMiniWindowPage() {
+    let source = openTab("https://a.com")
+    host.keyMiniWindowPage = source
+    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!)
+    XCTAssertEqual(ws.tabs.count, 1, "not a page in the sidebar, in the main window behind the mini-window")
+    XCTAssertEqual(host.popups.count, 1)
+    let ext = host.popups[0].0
+    XCTAssertTrue(host.popups[0].1 === source, "over the mini-window's page")
+    XCTAssertTrue(runtime.popupSource(of: ext) === source)
+    XCTAssertNil(source.liveState.popupBrowserID, "not the page's own popup")
+    ext.close(force: true)
+    XCTAssertTrue(host.closedPopups.contains { $0 === ext }, "its card goes when the extension closes its window")
   }
 
   func testSuspensionPolicy() {
