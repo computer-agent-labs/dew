@@ -16,11 +16,14 @@ public struct Toast: Identifiable, Sendable {
     public var title: String
     /// Key caps shown after the title (e.g. `["command", "Z"]`); empty shows an `arrow.right` instead.
     public var shortcutHint: [String]
+    /// The title alone, no arrow (the slow page's "Try Again", 2026-10-30).
+    public var plain: Bool
     public var perform: @MainActor @Sendable () -> Void
 
-    public init(title: String, shortcutHint: [String] = [], perform: @escaping @MainActor @Sendable () -> Void) {
+    public init(title: String, shortcutHint: [String] = [], plain: Bool = false, perform: @escaping @MainActor @Sendable () -> Void) {
       self.title = title
       self.shortcutHint = shortcutHint
+      self.plain = plain
       self.perform = perform
     }
   }
@@ -38,6 +41,9 @@ public struct Toast: Identifiable, Sendable {
   /// Shows the ✕ button. Any toast with a dismiss button lengthens the auto-dismiss delay to 3.5 s.
   public var showsDismissButton: Bool
   public var action: Action?
+  /// A quieter second action after `action`, its title alone in the secondary colour ("Stop" after "Try Again"). It
+  /// doesn't dismiss the toast: its `perform` decides (the slow page's toast turns into "Stopped loading").
+  public var secondaryAction: Action?
   /// Download progress 0…1, or `nil` for no progress bar.
   public var progress: Double?
   /// Key caps under the title, after `keysLabel`: a nudge naming its key ("Hit ⌥ N", "Hold fn").
@@ -54,6 +60,7 @@ public struct Toast: Identifiable, Sendable {
     sticky: Bool = false,
     showsDismissButton: Bool? = nil,
     action: Action? = nil,
+    secondaryAction: Action? = nil,
     progress: Double? = nil,
     keys: [String] = [],
     keysLabel: String? = nil
@@ -66,6 +73,7 @@ public struct Toast: Identifiable, Sendable {
     self.sticky = sticky
     self.showsDismissButton = showsDismissButton ?? (sticky || action == nil)
     self.action = action
+    self.secondaryAction = secondaryAction
     self.progress = progress
     self.keys = keys
     self.keysLabel = keysLabel
@@ -165,6 +173,11 @@ public final class ToastCenter {
     guard let action = toasts.first(where: { $0.id == id })?.action else { return }
     dismiss(id: id)
     action.perform()
+  }
+
+  /// Performs a toast's second action; the toast stays (the action may update or dismiss it).
+  public func performSecondaryAction(id: Toast.ID) {
+    toasts.first(where: { $0.id == id })?.secondaryAction?.perform()
   }
 
   /// Removes every non-sticky toast (what auto-dismiss does).

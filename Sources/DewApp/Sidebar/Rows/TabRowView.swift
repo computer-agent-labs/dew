@@ -235,12 +235,13 @@ struct TabRowView: View {
 
   /// The selection's emboss is the whole pill's, not the progress fill's: it stays put while the page loads. Its shadow
   /// reaches past the pill's right edge, into the room the list leaves on its sides (`TabListContainerView.bleed`).
+  /// The fill is full once the page's main content is in (`TabLiveState.displayedLoadProgress`).
   private var background: some View {
     GeometryReader { proxy in
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
         .fill(tabColor(opaqueAccent: false))
-        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNewPage ? tab.liveState.loadState.progress : 1))
-        .animationWrapper(.interactiveSpring(), value: tab.liveState.loadState.progress)
+        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNewPage ? tab.liveState.displayedLoadProgress : 1))
+        .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
         .allowsHitTesting(false)
     }
     .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))

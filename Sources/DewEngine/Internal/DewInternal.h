@@ -296,7 +296,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onLoadStartMainFrame:(nullable NSURL*)documentURL;
 - (void)onLoadEndMainFrame:(int)httpStatus;
 - (void)onMainFrameLoadEnded:(CefRefPtr<CefFrame>)frame;
-- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect;
+- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect post:(BOOL)post;
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
 - (void)onMainFrameNavigationAborted:(NSURL* _Nullable)url;
 - (void)onMainFrameNavigationCancelled;

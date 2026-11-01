@@ -95,8 +95,13 @@ private struct ToastCardView: View {
       }
 
       if let action = toast.action {
-        ToastActionPill(action: action) { app.toasts.performAction(id: toast.id) }
-          .padding(.leading, 30)
+        HStack(spacing: 16) {
+          ToastActionPill(action: action) { app.toasts.performAction(id: toast.id) }
+          if let secondary = toast.secondaryAction {
+            ToastActionPill(action: secondary, secondary: true) { app.toasts.performSecondaryAction(id: toast.id) }
+          }
+        }
+        .padding(.leading, 30)
       }
 
       if let progress = toast.progress {
@@ -135,9 +140,11 @@ private struct ToastCardBackground: View {
   }
 }
 
-/// Main action pill: accent title + arrow, or key caps when `shortcutHint` is set ("Undo ⌘Z").
+/// Main action pill: accent title + arrow, or key caps when `shortcutHint` is set ("Undo ⌘Z"), or the title alone
+/// (`plain`). A toast's second action: its title alone in the secondary colour.
 private struct ToastActionPill: View {
   let action: Toast.Action
+  var secondary = false
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -146,20 +153,22 @@ private struct ToastActionPill: View {
       HStack(spacing: 4) {
         Text(action.title)
           .font(.system(size: 12, weight: .semibold, design: .rounded))
-        if action.shortcutHint.isEmpty {
+        if secondary || action.plain {
+          EmptyView()
+        } else if action.shortcutHint.isEmpty {
           Image(systemName: "arrow.right")
             .font(.system(size: 12, weight: .semibold))
         } else {
           ContentKeyCapRow(keys: action.shortcutHint, size: 18, style: .text)
         }
       }
-      .foregroundStyle(palette.accent)
+      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(palette.accent))
       // A plain button takes clicks only on what it draws: the gap between the title and the key caps went through.
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityIdentifier("toast.action")
-    .e2eFrame("toast.action")
+    .accessibilityIdentifier(secondary ? "toast.secondaryAction" : "toast.action")
+    .e2eFrame(secondary ? "toast.secondaryAction" : "toast.action")
   }
 }
 

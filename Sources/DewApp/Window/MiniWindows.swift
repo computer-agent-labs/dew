@@ -739,6 +739,12 @@ struct MiniWindowRootView: View {
           .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
           .withElevation(fullscreen ? .base : .low)
           .offset(x: cardFrame.minX, y: cardFrame.minY)
+        // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift).
+        SlowPageOverlay(tab: tab)
+          .id(tab.id)
+          .frame(width: cardFrame.width, height: cardFrame.height)
+          .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
+          .offset(x: cardFrame.minX, y: cardFrame.minY)
         // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
         // transition — the first click after answering would otherwise hit the fading scrim, see r6 notes).
         ZStack {

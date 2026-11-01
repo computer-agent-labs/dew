@@ -80,7 +80,12 @@ public struct LoadError: Hashable, Sendable {
   public var code: Int            // Chromium net error code (e.g. -105 NAME_NOT_RESOLVED)
   public var description: String  // e.g. "ERR_NAME_NOT_RESOLVED"
   public var failedURL: URL?
-  public init(code: Int, description: String, failedURL: URL?) { self.code = code; self.description = description; self.failedURL = failedURL }
+  /// The failed request was a form sent with POST: loading it again would send the form again (`ErrorAutoRetry` never
+  /// does).
+  public var isPost: Bool
+  public init(code: Int, description: String, failedURL: URL?, isPost: Bool = false) {
+    self.code = code; self.description = description; self.failedURL = failedURL; self.isPost = isPost
+  }
 }
 
 /// An accepted top measurement (`BrowserState.topEdgeSample`).
@@ -166,6 +171,12 @@ public struct BrowserState: Equatable, Sendable {
   /// A main-frame navigation started and nothing has committed (nor failed, nor been aborted, nor stopped) since: when it started (its
   /// redirects keep the time). nil otherwise.
   public var navigationPendingSince: Date?
+  /// Where that pending navigation is going (after its redirects so far); nil when none is pending. Read when needed
+  /// ("Still waiting for <host>…", `SlowPage`): a redirect changes it without a notification.
+  public var pendingNavigationURL: URL?
+  /// Main-frame loads that failed so far (not ERR_ABORTED), counted: a failure reported in the same coalesced
+  /// notification as its start still shows as a new one (`ErrorAutoRetry`).
+  public var loadFailureCount = 0
   public var hasVideo: Bool = false
   public var isInPictureInPicture: Bool = false
   public var isSecure: Bool = false
@@ -416,6 +427,10 @@ public enum ActivationReason: Sendable, Equatable {
   /// the engine doesn't tell (diagnostics: a freed page's processes are gone).
   func rendererProcessIDs() async -> [Int32]
   func reload(ignoringCache: Bool)
+  /// Loads a page that failed again, as Chrome's own error page retries: its error stays (`state.lastError`, so the
+  /// error card, the page's pill and the top bar don't change) until a document commits or the next failure replaces
+  /// it. Nothing when the page has no error (`ErrorAutoRetry`).
+  func retryFailedLoad()
   func stopLoading()
 
   /// Visible pages render at full rate; hidden ones report `document.hidden` and are throttled.

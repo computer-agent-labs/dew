@@ -701,7 +701,8 @@ struct TitleBarPill: View {
     let info: (icon: String, tip: TopBarToolTip, action: () -> Void) = {
       switch button {
       case .reload:
-        let loading = tab.liveState.isLoading
+        // Reload once the page's main content is in, as its pill is full; `isLoading` is unchanged.
+        let loading = tab.liveState.displaysLoading
         return (loading ? "xmark" : "arrow.clockwise",
                 TopBarToolTip(loading ? "Stop loading" : "Reload page", shortcut: TopBarShortcut.reloadPage),
                 { loading ? app.runtime.stop(tab) : app.runtime.reload(tab) })
@@ -723,6 +724,7 @@ struct TitleBarPill: View {
                               highlighted: button == .translator || (button == .pip && tab.liveState.isInPictureInPicture),
                               action: info.action)
       .frame(width: iconWidth, height: 30)
+      .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").button.\(info.icon)")
       .topBarToolTip([info.tip], reversed: side)
       .transition(.opacity)
   }

@@ -49,8 +49,11 @@ public final class TabLiveState {
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
   public var mainContentLoadedAt: Date?
   /// A main-frame navigation started and nothing has committed yet, since then (`BrowserState.navigationPendingSince`).
-  /// No UI reads it yet (a later "Still waiting…").
+  /// After `SlowPage.threshold` the page says it's still waiting (`slowPage`).
   public var navigationPendingSince: Date?
+  /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
+  /// a document commits.
+  public var slowPage: SlowPage.Record?
   /// Bumped at every main-document commit (`browserDidStartMainDocument`, same-address reloads too; never an error
   /// page), at once: Dew Agent checks that its scripts all ran on the document it chose to read.
   public var documentGeneration = 0

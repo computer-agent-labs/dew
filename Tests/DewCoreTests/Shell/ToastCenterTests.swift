@@ -259,6 +259,30 @@ final class ToastCenterTests: ShellTestCase {
     XCTAssertTrue(center.toasts.isEmpty)
   }
 
+  /// The slow page's toast: "Stop" is a second action that leaves the toast to it; once updated to
+  /// "Stopped loading" (no longer sticky) it leaves on its own.
+  func testSecondaryActionKeepsTheToastUntilItLeavesOnItsOwn() {
+    let center = makeCenter()
+    let log = ShellCallLog()
+    center.post(Toast(id: "slow", title: "Still waiting for github.com…", icon: "hourglass", sticky: true, showsDismissButton: false,
+                      action: .init(title: "Try Again", plain: true) { log.record("try") },
+                      secondaryAction: .init(title: "Stop", plain: true) {
+                        log.record("stop")
+                        center.update(id: "slow") { $0.title = "Stopped loading github.com"; $0.secondaryAction = nil; $0.sticky = false }
+                      }))
+    scheduler.advance(by: .seconds(60))
+    XCTAssertEqual(ids(center), ["slow"], "sticky while it waits")
+
+    center.performSecondaryAction(id: "slow")
+
+    XCTAssertEqual(log.entries, ["stop"])
+    XCTAssertEqual(center.toasts.first?.title, "Stopped loading github.com", "updated in place, not dismissed")
+    XCTAssertNil(center.toasts.first?.secondaryAction)
+    XCTAssertTrue(center.toasts.first?.action?.plain == true)
+    scheduler.advance(by: ToastCenter.dismissDelay)
+    XCTAssertTrue(center.toasts.isEmpty, "then it leaves like any toast")
+  }
+
   func testDismissRemovesOnlyThatToast() {
     let center = makeCenter()
     center.post(makeToast(id: "a"))

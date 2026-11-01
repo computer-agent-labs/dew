@@ -515,9 +515,10 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     return false;
   }
   const bool main = frame->IsMain();
+  const bool post = request->GetMethod().ToString() == "POST";
   if (main && is_redirect) {
     // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
-    [b onMainFrameNavigationStarted:url redirect:YES];
+    [b onMainFrameNavigationStarted:url redirect:YES post:post];
   }
   DewNavigationPolicy policy = [b decidePolicyForURL:url
                                         isMainFrame:main
@@ -550,7 +551,7 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     return true;
   }
   if (main && !is_redirect) {
-    [b onMainFrameNavigationStarted:url redirect:NO];
+    [b onMainFrameNavigationStarted:url redirect:NO post:post];
   }
   return false;
 }

@@ -117,6 +117,17 @@ final class AppServices {
     session.startAutosave()
     startSuspensionTimer()
     startMemoryPressureWatch()
+    // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
+    // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden.
+    connectivity.onChange = { [weak runtime = self.runtime] online in runtime?.errorRetry.setOnline(online) }
+    connectivity.start()
+    runtime.isOnScreen = { [weak windows = self.windows] tab in windows?.isOnScreen(tab) ?? false }
+    for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+                 NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+      onScreenObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak runtime = self.runtime] _ in
+        MainActor.assumeIsolated { runtime?.errorRetry.refreshAll() }
+      })
+    }
     Task { @MainActor [weak self] in
       guard let self else { return }
       await self.historyIndex.load(from: self.history)
@@ -125,6 +136,8 @@ final class AppServices {
   }
 
   @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
+  @ObservationIgnored private let connectivity = ConnectivityMonitor()
+  @ObservationIgnored private var onScreenObservers: [any NSObjectProtocol] = []
 
   /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass a third of the Mac's
   /// memory (checked every 30 s, off the main thread): `TabRuntime.relieveMemoryPressure`.

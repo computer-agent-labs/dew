@@ -71,4 +71,5 @@ public extension BrowserHandle {
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }
   func reloadIfDiscarded() {}
+  func retryFailedLoad() {}
 }

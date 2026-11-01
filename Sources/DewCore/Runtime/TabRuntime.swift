@@ -149,6 +149,15 @@ public final class TabRuntime {
     var id: Int
   }
   var toolbarHoldDuration: TimeInterval = 1.5
+  /// The error card's own retries (`ErrorAutoRetry`): fed from the engine's state (`apply`) and the pages on screen; the
+  /// app tells it about the Mac's connection (`setOnline`).
+  /// The page's window is really on screen (not minimised, not on another desktop or covered, the app not hidden): set
+  /// by the app; `visibleTabIDs` counts every window's pages. The error card retries only pages on screen.
+  public var isOnScreen: @MainActor (BrowserTab) -> Bool = { _ in true }
+  public private(set) lazy var errorRetry = ErrorAutoRetry(
+    scheduler: ClockScheduler(),
+    page: { [weak self] id in self.flatMap { runtime in runtime.findTab(id).flatMap { runtime.errorRetryPage($0, state: nil) } } },
+    retry: { [weak self] id in self?.retryFailedLoad(id) ?? false })
   private let delegateProxy = DelegateProxy()
   private let log = Logger(subsystem: "com.dewbrowser.macos", category: "runtime")
 
@@ -308,6 +317,7 @@ public final class TabRuntime {
     toolbarLooks[tab.id] = nil
     toolbarLookSerials[tab.id] = nil
     appliedUserAgents[tab.id] = nil
+    errorRetry.forget(tab.id)
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
@@ -409,6 +419,7 @@ public final class TabRuntime {
       handle.setVisible(true)
       visibleTabIDs.insert(tab.id)
     }
+    errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
   }
 
   /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
@@ -465,8 +476,28 @@ public final class TabRuntime {
     if !b.profile.isSameJar(as: expectedProfile(for: tab)) { recreateBrowser(for: tab); return }
     b.reload(ignoringCache: ignoringCache)
   }
-  public func stop(_ tab: BrowserTab) { browsers[tab.id]?.stopLoading() }
+  public func stop(_ tab: BrowserTab) {
+    tab.liveState.slowPageStopped(pendingURL: browsers[tab.id]?.state.pendingNavigationURL)  // "Stopped loading <host>"
+    browsers[tab.id]?.stopLoading()
+  }
   public func canGoBack(_ tab: BrowserTab) -> Bool { tab.liveState.canGoBack || (tab.liveState.opener?.workspace != nil) }
+
+  // MARK: The error card's retries (`ErrorAutoRetry`)
+
+  /// The page as `errorRetry` sees it (`state`: the engine's, when the caller has it); nil without a browser.
+  private func errorRetryPage(_ tab: BrowserTab, state: BrowserState?) -> ErrorAutoRetry.Page? {
+    guard let browser = browsers[tab.id], !tab.liveState.pendingDeletion else { return nil }
+    let state = state ?? browser.state
+    return ErrorAutoRetry.Page(error: tab.liveState.loadState.error, busy: state.isLoading || state.navigationPendingSince != nil,
+                               visible: visibleTabIDs.contains(tab.id) && isOnScreen(tab), inMiniWindow: tab.liveState.miniWindowID != nil,
+                               failures: state.loadFailureCount)
+  }
+
+  private func retryFailedLoad(_ id: UUID) -> Bool {
+    guard let browser = browsers[id], browser.state.lastError != nil else { return false }
+    browser.retryFailedLoad()
+    return true
+  }
 
   // MARK: Popups (modal)
 
@@ -1071,6 +1102,9 @@ public final class TabRuntime {
       if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
       if live.navigationPendingSince != state.navigationPendingSince { live.navigationPendingSince = state.navigationPendingSince }
     }
+    if changed.contains(.loading) || changed.contains(.content), live.loadState.hasError || errorRetry.tracks(tab.id) {
+      errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
+    }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
     if changed.contains(.audio) { live.isAudible = state.isAudible; live.isMuted = state.isMuted }
     if changed.contains(.fullscreen) {
@@ -1411,6 +1445,7 @@ public final class TabRuntime {
       toolbarLooks[id] = nil
       toolbarLookSerials[id] = nil
       appliedUserAgents[id] = nil
+      errorRetry.forget(id)
       onBrowserGone?(id)
     }
     if let tab = findTab(id) {

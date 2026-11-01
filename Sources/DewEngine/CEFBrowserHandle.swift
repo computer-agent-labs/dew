@@ -54,10 +54,13 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isCrashed = core.isCrashed
     s.isDiscarded = core.isDiscarded
     if core.errorCode != 0 {
-      s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL)
+      s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL,
+                              isPost: core.failedLoadWasPost)
     }
     s.mainContentLoadedAt = core.mainContentLoadedAt
     s.navigationPendingSince = core.navigationPendingSince
+    s.pendingNavigationURL = core.pendingNavigationURL
+    s.loadFailureCount = core.loadFailureCount
     s.hasVideo = core.hasVideo
     s.isInPictureInPicture = core.isInPictureInPicture
     s.isSecure = core.isSecure
@@ -119,6 +122,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
   func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
+  func retryFailedLoad() { core.retryFailedLoad() }
   func stopLoading() { core.stopLoading() }
 
   // MARK: Visibility / focus

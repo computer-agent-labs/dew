@@ -473,6 +473,8 @@ struct PaneContent: View {
           if !tab.liveState.startedFirstLoad {
             palette.titleBar.allowsHitTesting(false)
           }
+          // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift).
+          SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
           if tab.liveState.isFinding {
             FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
           }

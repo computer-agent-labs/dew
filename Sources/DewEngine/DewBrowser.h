@@ -117,12 +117,19 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) NSInteger errorCode;  // 0 == no error
 @property(nonatomic, readonly, copy, nullable) NSString* errorDescription;
 @property(nonatomic, readonly, copy, nullable) NSURL* failedURL;
+/// The failed request was sent with POST (a form): loading it again would send the form again.
+@property(nonatomic, readonly) BOOL failedLoadWasPost;
+/// Main-frame load failures so far (`onLoadError`, never ERR_ABORTED).
+@property(nonatomic, readonly) NSInteger loadFailureCount;
 /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
 /// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
 @property(nonatomic, readonly, copy, nullable) NSDate* mainContentLoadedAt;
 /// A main-frame navigation started and nothing has committed (nor failed, nor been aborted, nor stopped) since: when it started (its
 /// redirects keep the time); nil otherwise.
 @property(nonatomic, readonly, copy, nullable) NSDate* navigationPendingSince;
+/// Where that pending navigation is going (after its redirects so far); nil when none is pending. No notification of its
+/// own: a redirect changes it silently.
+@property(nonatomic, readonly, copy, nullable) NSURL* pendingNavigationURL;
 @property(nonatomic, readonly) BOOL hasVideo;
 @property(nonatomic, readonly) BOOL isInPictureInPicture;
 @property(nonatomic, readonly) BOOL isSecure;
@@ -146,6 +153,9 @@ NS_SWIFT_UI_ACTOR
 /// Frames that don't answer within half a second are left out; none when the browser has no page.
 - (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>* pids))completion;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
+/// Loads the failed page again with its error kept until a document commits or the next failure replaces it (Chrome's
+/// error page retry). Nothing without an error.
+- (void)retryFailedLoad;
 - (void)stopLoading;
 
 /// Visible pages render at full rate; hidden ones report document.hidden and are throttled.

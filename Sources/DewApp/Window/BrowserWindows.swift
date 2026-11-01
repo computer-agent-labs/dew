@@ -394,6 +394,16 @@ final class BrowserWindows {
 
   // MARK: What the engine shows
 
+  /// The window showing `tab` (a mini-window, else the browser window whose pane shows it) is on screen: not
+  /// minimised, visible (not on another desktop, not covered), and the app not hidden (`TabRuntime.isOnScreen`).
+  func isOnScreen(_ tab: BrowserTab) -> Bool {
+    guard !NSApp.isHidden else { return false }
+    let window = services.miniWindows.window(for: tab.id)
+      ?? entries.first { entry in !entry.app.isClosed && entry.app.windowVisibleTabs.contains { $0 === tab } }?.controller?.window
+    guard let window else { return false }
+    return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+  }
+
   /// Every window's pages and the mini-windows' are on screen (rendering); the rest are hidden (throttled).
   func syncVisibility() {
     let runtime = services.runtime

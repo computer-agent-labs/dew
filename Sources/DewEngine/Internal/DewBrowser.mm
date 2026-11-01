@@ -701,6 +701,10 @@ struct ProcessQuery {
   NSDate* _mainContentLoadedAt;
   NSDate* _navigationPendingSince;
   NSURL* _pendingNavigationURL;
+  /// The last main-frame navigation (or its last redirect) was sent with POST; kept after it ends, for its failure.
+  BOOL _lastNavigationIsPost;
+  BOOL _failedLoadWasPost;
+  NSInteger _loadFailureCount;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
   // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
@@ -905,6 +909,15 @@ struct ProcessQuery {
 }
 - (NSDate*)navigationPendingSince {
   return _navigationPendingSince;
+}
+- (NSURL*)pendingNavigationURL {
+  return _navigationPendingSince ? _pendingNavigationURL : nil;
+}
+- (BOOL)failedLoadWasPost {
+  return _errorCode != 0 && _failedLoadWasPost;
+}
+- (NSInteger)loadFailureCount {
+  return _loadFailureCount;
 }
 - (BOOL)hasVideo {
   return _hasVideo;
@@ -2084,6 +2097,15 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+- (void)retryFailedLoad {
+  // No `clearError`: the error card stays until a document commits (`onLoadStartMainFrame`) or the next failure
+  // replaces the error (`onLoadError`). Chrome's own retry reloads the main frame the same way.
+  if (_errorCode == 0 || _isCrashed || _discarded || !_cefBrowser) {
+    return;
+  }
+  _cefBrowser->Reload();
+}
+
 - (void)stopLoading {
   if (_cefBrowser) {
     _cefBrowser->StopLoad();
@@ -2243,6 +2265,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 - (void)clearError {
   if (_errorCode != 0) {
     _errorCode = 0;
+    _failedLoadWasPost = NO;
     _errorDescription = nil;
     _failedURL = nil;
     [self notify:DewStateFieldLoading];
@@ -2549,8 +2572,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self notify:DewStateFieldContent];
 }
 
-- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect {
+- (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect post:(BOOL)post {
   _pendingNavigationURL = url;
+  _lastNavigationIsPost = post;  // a redirect can turn a POST into a GET (302, 303)
   if (_navigationPendingSince && redirect) {
     return;  // the same navigation, redirected
   }
@@ -2621,6 +2645,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _errorDescription = desc;
   _failedURL = url;
+  _failedLoadWasPost = _lastNavigationIsPost;  // the last main-frame navigation is the one that failed
+  ++_loadFailureCount;
   [self notify:DewStateFieldLoading | [self resetMainContent]];
 }
 

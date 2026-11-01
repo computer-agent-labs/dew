@@ -23,6 +23,9 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// Pages are freed in place, keeping their history (an engine with patch 0009); off by default, like a stock engine.
   public var canDiscardPages = false
+  /// Hosts whose server is down: a load there fails with ERR_CONNECTION_REFUSED without committing anything, as in
+  /// Chromium (the previous page stays; the error replaces it). Take one out and the next load, or retry, gets through.
+  public var unreachableHosts: Set<String> = []
 
   public init(loadDuration: Duration = .milliseconds(350)) {
     self.loadDuration = loadDuration
@@ -204,6 +207,11 @@ public final class MockBrowserHandle: BrowserHandle {
       state.navigationPendingSince = Date()
       notify(.content)
     }
+    state.pendingNavigationURL = url
+    if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
+      failUnreachable(url)
+      return
+    }
     if url.host() == "pending.test" {
       // The server never answers: loading, nothing committed.
       loadTask?.cancel()
@@ -245,6 +253,7 @@ public final class MockBrowserHandle: BrowserHandle {
     state.url = url
     // Committed: nothing pending; the new document's main content comes in as it loads.
     state.navigationPendingSince = nil
+    state.pendingNavigationURL = nil
     state.mainContentLoadedAt = nil
     notify(wasCrashed ? [.loading, .url, .crash, .content] : [.loading, .url, .content])
     if url.host() == "stalled.test" {
@@ -289,6 +298,7 @@ public final class MockBrowserHandle: BrowserHandle {
     state.isSecure = url.scheme == "https"
     if let code = MockPage.errorCode(for: url) {
       state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
+      state.loadFailureCount += 1
       state.title = ""
       state.mainContentLoadedAt = nil
       notify([.url, .title, .navigation, .loading, .content])
@@ -333,6 +343,23 @@ public final class MockBrowserHandle: BrowserHandle {
     reloadCount += 1
     if let url = history[safe: index]?.url { startLoad(url) }
   }
+  /// `retryFailedLoad` calls (`ErrorAutoRetry`).
+  public private(set) var retryCount = 0
+  public func retryFailedLoad() {
+    guard let error = state.lastError, let url = error.failedURL ?? history[safe: index]?.url else { return }
+    retryCount += 1
+    // As Chromium: the error stays while it tries; it goes when a document commits, or the next failure replaces it.
+    state.navigationPendingSince = Date()
+    state.pendingNavigationURL = url
+    state.isLoading = true
+    state.progress = 0.1
+    notify([.loading, .content])
+    if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
+      failUnreachable(url)
+    } else {
+      startLoad(url)
+    }
+  }
   public func stopLoading() {
     loadTask?.cancel()
     loadTask = nil
@@ -340,7 +367,34 @@ public final class MockBrowserHandle: BrowserHandle {
       state.isLoading = false
       state.progress = 1
       state.navigationPendingSince = nil
+      state.pendingNavigationURL = nil
       notify([.loading, .content])
+    }
+  }
+
+  /// A load to a server that's down: ERR_CONNECTION_REFUSED after the engine's load time, nothing committed (the error
+  /// replaces what the page showed, as Chromium's error page does).
+  private func failUnreachable(_ url: URL) {
+    loadTask?.cancel()
+    state.isLoading = true
+    state.progress = 0.1
+    notify(.loading)
+    let fail = { @MainActor [weak self] in
+      guard let self else { return }
+      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url)
+      self.state.loadFailureCount += 1
+      self.state.navigationPendingSince = nil
+      self.state.pendingNavigationURL = nil
+      self.state.mainContentLoadedAt = nil
+      self.state.isLoading = false
+      self.state.progress = 1
+      self.notify([.loading, .content])
+    }
+    let duration = engine?.loadDuration ?? .zero
+    if duration == .zero { fail(); return }
+    loadTask = Task { @MainActor in
+      do { try await Task.sleep(for: duration) } catch { return }
+      fail()
     }
   }
 
