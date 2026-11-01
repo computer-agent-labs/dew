@@ -333,7 +333,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // default in 154, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
     std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement";
-    std::string enabled;
+    // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
+    // ExtensionServiceWorkerVoter, off by default in 154). Without it Chromium's process priority policy leaves an
+    // extension's process at the lowest (background) priority while none of its pages shows,
+    // --disable-renderer-backgrounding or not: on a busy Mac a password manager's worker then answered a focused login
+    // field 10–25 s late, and its inline menu never opened. The cost: every extension's process competes with the shown
+    // page for as long as its worker runs, and password managers often keep theirs running (Chrome turned the voter off
+    // after it regressed performance metrics, crbug.com/493556675). Chrome's narrower
+    // ExtensionServiceWorkerPriorityVoter (on by default) boosts only workers holding webRequestBlocking, which MV3
+    // grants only to policy-installed extensions, so it never covers a password manager.
+    std::string enabled = "ExtensionServiceWorkerVoter";
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
