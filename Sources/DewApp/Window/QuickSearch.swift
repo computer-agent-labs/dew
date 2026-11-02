@@ -185,6 +185,7 @@ final class QuickSearchPanel {
   /// Closes the panel; its bar goes with it.
   func hide() {
     guard let panel, panel.isVisible else { return }
+    panel.handedOff = NSApp.keyWindow as? MiniWindow
     panel.orderOut(nil)
     if let modals = system?.env.modals, modals.modal?.isQuickSearch == true { modals.dismiss() }
   }
@@ -224,6 +225,9 @@ final class QuickSearchPanel {
 /// button) and `close` go through `QuickSearchPanel.hide`, which closes the bar too.
 final class QuickSearchNSPanel: NSPanel {
   var onClose: (@MainActor () -> Void)?
+  /// The mini-window that had the keyboard as the bar went (what was picked opened there): keys typed for the bar right
+  /// behind the pick go to it (`KeyboardMonitor.readdressed`), and to no other window.
+  weak var handedOff: MiniWindow?
   override var canBecomeKey: Bool { true }
   override func performClose(_ sender: Any?) { close() }
   override func close() {

@@ -436,14 +436,14 @@ extension AppState: CommandContext {
 
   func showMiniWindowWorkspaceList(_ tabID: UUID) { effects.miniWindows.toggleWorkspaceList(tabID: tabID) }
 
-  /// From ⌥⌘N's bar: Dew asks to become active while the bar still has the keyboard (`requestActivation`), then the
-  /// bar goes, before the mini-window opens (its panel leaving the screen after would hand the keyboard on again). It
-  /// opens on the bar's display.
+  /// From ⌥⌘N's bar: Dew asks to become active while the bar still has the keyboard (`requestActivation`), the
+  /// mini-window opens on the bar's display and takes the keyboard from the bar, then the bar goes. Not the bar first:
+  /// the main window had the keyboard in between, and a key typed right as the page opened went there (
+  /// D marked the main window's page as done).
   func openInMiniWindow(_ url: URL) {
     MiniWindowRegistry.requestActivation()
-    let screen = services.quickSearchScreen?()
+    effects.openLinkFromOtherApp(url, screen: services.quickSearchScreen?())
     services.hideQuickSearch?()
-    effects.openLinkFromOtherApp(url, screen: screen)
   }
 
   func showQuickSearch() { services.showQuickSearch?() }
@@ -451,9 +451,8 @@ extension AppState: CommandContext {
   func openInMiniWindow(tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     MiniWindowRegistry.requestActivation()
-    let screen = services.quickSearchScreen?()
+    effects.openInMiniWindow(tab, screen: services.quickSearchScreen?())
     services.hideQuickSearch?()
-    effects.openInMiniWindow(tab, screen: screen)
   }
 
   func showToast(_ toast: ToastRequest) {

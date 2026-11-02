@@ -142,7 +142,8 @@ final class MiniWindowRegistry {
   private var frontCleanup: [() -> Void] = []
 
   /// A mini-window just opened for something asked from another app (a link, a pick in ⌥⌘N's bar) comes to the front
-  /// with the keyboard, Dew with it (picked in ⌥⌘N's bar over T3 Code, it opened behind it).
+  /// with the keyboard, its page focused, Dew with it (picked in ⌥⌘N's bar over T3 Code, it
+  /// opened behind it).
   /// Dew becomes active (`requestActivation`, a moment later): then the mini-window is made key and front again if
   /// another window took over meanwhile. Not granted within `frontTimeout`, it's shown over the app in front (without the
   /// keyboard: a click gives it), unless another app came forward meanwhile. Any click or key in Dew, the window closing or a newer request ends
@@ -151,6 +152,7 @@ final class MiniWindowRegistry {
     guard let window = window(for: tabID) else { return }
     endBringForward()
     window.makeKeyAndOrderFront(nil)
+    controllers[tabID]?.focusPage()
     // Background test runs and dev instances keep the app behind the user's.
     guard !AppActivation.suppressed, !Self.inFront else { return }
     frontRequest += 1
@@ -398,6 +400,13 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
 
   private var pageView: NSView? { tab.flatMap { app.runtime.browser(for: $0)?.view } }
+
+  /// The page takes the keyboard, as a click on it does (2026-11-02): a mini-window opened from another app
+  /// (`MiniWindowRegistry.bringForward`). A page still loading takes it once it shows here; not under a question.
+  func focusPage() {
+    guard !isPrompting, let tab, let browser = app.runtime.browser(for: tab), let window, !(window.firstResponder is NSTextView) else { return }
+    browser.focusContent()
+  }
 
   /// While a question shows, the page under the scrim gets no hover effects and gives up the keyboard (the main
   /// window: `updateMouseShield`, `modalPresentationDidChange`); afterwards the page takes the keyboard back.

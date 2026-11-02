@@ -480,6 +480,156 @@ extension UISuites {
       ctx.expect(!delegate.quickSearch.isShown, "the bar is gone")
     }
 
+    // Found (2026-11-02): a page opened from ⌥⌘N's bar didn't have the keyboard: D marked the main window's page as
+    // done, until a click on the mini-window.
+    s.test("mini-window: a page picked in ⌥⌘N's bar over another app has the keyboard: mark as done acts on it, not the main window's page",
+           timeout: 150, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let done = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .doneMainPage).first, "mark as done's keys")
+      let other = try ctx.unwrap(["com.t3tools.t3code", "com.apple.finder"].lazy
+        .compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first, "another app")
+      ctx.log("in front: \(other.bundleIdentifier ?? "?"); mark as done: \(done)")
+      ctx.onCleanup {
+        delegate.quickSearch.hide()
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+      }
+      // An open page of another workspace (a pick that shows it in a mini-window), then the main window's own page.
+      let sourceURL = try ctx.fixture("/theme/green.html", ["via": "pick-open-\(UUID().uuidString.prefix(8))"])
+      let source = try await ctx.workspace(d, "Pick Source", tree: [("s", [])], urls: [sourceURL])
+      let mainIDs = try await ctx.workspace(d, "Done Main", tree: [("m", []), ("o", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let mainID = try ctx.unwrap(mainIDs["m"], "main page")
+      let otherID = try ctx.unwrap(mainIDs["o"], "a page for another mini-window")
+      try await ctx.clickRow(d, w, mainID)
+      _ = try await ctx.readyBrowser(d, w, mainID)
+      let mainTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: mainID), "id")), "main tab")
+      @MainActor func isDone(_ tab: BrowserTab) -> Bool { tab.liveState.pendingDeletion || app.library.tab(withID: tab.id) == nil }
+
+      @MainActor func otherAppInFront() async throws {
+        w.makeKeyAndOrderFront(nil)
+        // The other mini-window, when open, over the main window: it's the one that gets the keyboard back once the
+        // picked page's closes.
+        d.e2eMiniWindow(tabID: otherID)?.makeKeyAndOrderFront(nil)
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = ["-b", other.bundleIdentifier ?? "com.apple.finder"]
+        try open.run()
+        try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == other }
+        await ctx.sleep(1)
+      }
+
+      // D a moment after the page shows (a fixture's address, a page already open in another workspace), then D typed
+      // right behind ↩: queued while the bar still has the keyboard, it comes addressed to the window that had it then,
+      // as macOS addresses a key typed that fast — the bar, or the main window (it had the keyboard between the bar and
+      // the mini-window). D twice, another mini-window behind: the second D, once the first closed the picked page's
+      // mini-window, is neither the main window's page's nor the other mini-window's.
+      @MainActor func fixtureAddress() throws -> String {
+        try ctx.fixture("/theme/blue.html", ["via": "pick-done-\(UUID().uuidString.prefix(8))"]).absoluteString
+      }
+      let cases: [(label: String, typed: String, pause: TimeInterval, fast: Bool, toMain: Bool, presses: Int)] = [
+        ("address", try fixtureAddress(), 0.5, false, false, 1), ("open page", sourceURL.absoluteString, 0.5, false, false, 1),
+        ("fast, 150 ms", try fixtureAddress(), 0.15, true, false, 1), ("fast", try fixtureAddress(), 0, true, false, 1),
+        ("fast search", "dew browser mini window", 0, true, false, 1),
+        ("fast, for the main window", try fixtureAddress(), 0, true, true, 1), ("fast, D twice", try fixtureAddress(), 0, true, false, 2),
+      ]
+      let otherTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: otherID), "id")), "other tab")
+      for (label, typed, pause, fast, toMain, presses) in cases {
+        if presses > 1 {
+          await d.e2eOpenMiniWindow(tabID: otherID)
+          try await ctx.waitUntil("another mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: otherID) != nil }
+          if let other = d.e2eMiniWindow(tabID: otherID) { ctx.env.registerOwnWindow(other) }
+          ctx.onCleanup { if d.e2eMiniWindow(tabID: otherID) != nil { app.effects.returnFromMiniWindow(otherTab) } }
+        }
+        try await otherAppInFront()
+        let before = Set(app.effects.miniWindowTabs.map(\.id))
+        let tabsBefore = Set(app.library.allTabs.map(\.id))
+        delegate.showQuickSearch()
+        try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
+          delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
+        }
+        let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
+        ctx.env.registerOwnWindow(panel)
+        await E2EInput.type(typed, in: panel)
+        await ctx.sleep(0.6)
+        let trace = FrontTrace(ctx, label)
+        if fast {
+          for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let event = E2EInput.keyEvent(type, key: .returnKey, modifiers: [], in: panel) { E2EInput.dispatch(event, via: .post) }
+          }
+          if pause > 0 { await ctx.sleep(pause) }
+          let addressed = toMain ? w : NSApp.keyWindow ?? panel
+          ctx.log("\(label): D addressed to \(type(of: addressed))")
+          for _ in 0..<presses { await LagInput.press(done, in: addressed) }
+        } else {
+          await E2EInput.press(.returnKey, in: panel)
+        }
+        // Typed fast, D may have marked it as done already: then it's among the closed pages.
+        @MainActor func newPage() -> BrowserTab? {
+          app.effects.miniWindowTabs.first { !before.contains($0.id) }
+            ?? (fast ? (app.library.allTabs + app.actions.recentlyClosed).last { !tabsBefore.contains($0.id) } : nil)
+        }
+        try await ctx.waitUntil("\(label): it opens in a mini-window", timeout: 5) { newPage() != nil }
+        if fast { await ctx.sleep(1) }
+        let pickedTab = newPage()
+        let picked = try ctx.unwrap(pickedTab, "the picked page")
+        ctx.onCleanup { if !isDone(picked), picked.id.uuidString != source["s"] { app.actions.removeTab(picked, canUndo: false) } }
+        if !fast {
+          let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: picked.id.uuidString), "its mini-window")
+          ctx.env.registerOwnWindow(mini)
+          // A person's pace: D a moment after the page shows, into whichever window has the keyboard.
+          await ctx.sleep(pause)
+          let key = NSApp.keyWindow
+          ctx.expect(mini.isKeyWindow, "\(label): the mini-window has the keyboard")
+          // Its page, as a click on it would give it.
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: picked.id.uuidString), "its page")
+          let pageFocused = await ctx.poll(timeout: 2) { (mini.firstResponder as? NSView)?.isDescendant(of: page.view) == true }
+          ctx.expect(pageFocused, "\(label): its page has the keyboard", mini.firstResponder.map { "\(type(of: $0))" } ?? "none")
+          if let key { await LagInput.press(done, in: key) }
+          await ctx.sleep(0.6)
+        }
+        trace.finish()
+        ctx.log("\(label): main page done \(isDone(mainTab)), picked page done \(isDone(picked)), its mini-window open \(d.e2eMiniWindow(tabID: picked.id.uuidString) != nil), key \(NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none")")
+        ctx.expect(!isDone(mainTab), "\(label): the main window's page isn't marked as done")
+        ctx.expect(!isDone(otherTab), "\(label): the other mini-window's page isn't marked as done")
+        ctx.expect(isDone(picked) || d.e2eMiniWindow(tabID: picked.id.uuidString) == nil, "\(label): the picked page is marked as done")
+        if isDone(mainTab) { return }
+      }
+
+      // Its address edited right behind ↩ (⌥Space): the page arriving in the mini-window doesn't take the field's
+      // keyboard (it was asked to take it as the mini-window opened).
+      let edit = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .editMainPageLink).first, "edit address's keys")
+      try await otherAppInFront()
+      let before = Set(app.effects.miniWindowTabs.map(\.id))
+      delegate.showQuickSearch()
+      try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
+        delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
+      }
+      let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
+      await E2EInput.type(try fixtureAddress(), in: panel)
+      await ctx.sleep(0.6)
+      for type in [NSEvent.EventType.keyDown, .keyUp] {
+        if let event = E2EInput.keyEvent(type, key: .returnKey, modifiers: [], in: panel) { E2EInput.dispatch(event, via: .post) }
+      }
+      await LagInput.press(edit, in: panel)
+      try await ctx.waitUntil("it opens in a mini-window", timeout: 5) { app.effects.miniWindowTabs.contains { !before.contains($0.id) } }
+      let edited = try ctx.unwrap(app.effects.miniWindowTabs.first { !before.contains($0.id) }, "the picked page")
+      ctx.onCleanup { if !isDone(edited) { app.actions.removeTab(edited, canUndo: false) } }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: edited.id.uuidString), "its mini-window")
+      ctx.env.registerOwnWindow(mini)
+      try await ctx.waitUntil("its address is edited there", timeout: 3) {
+        system.env.modals.modal?.isLazySearch == true && system.env.modals.showingInMiniWindowTabID == edited.id
+      }
+      try await ctx.waitUntil("the page shows in the mini-window", timeout: 10) {
+        d.e2eBrowser(tabID: edited.id.uuidString).map { $0.view.window === mini && !$0.state.isLoading } == true
+      }
+      await ctx.sleep(1)
+      ctx.expect(mini.firstResponder is NSTextView, "the address field keeps the keyboard once the page shows",
+                 mini.firstResponder.map { "\(type(of: $0))" } ?? "none")
+    }
+
     s.test("mini-window: the pointing hand over the title pill and the header's buttons, in a mini-window and the main window",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       // The hardware pointer only moves in a foreground run with Dew active (`E2EInput.hover`); a probe, not proof

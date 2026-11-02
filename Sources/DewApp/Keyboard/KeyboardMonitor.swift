@@ -103,6 +103,18 @@ final class KeyboardMonitor {
     self.translator = translator
   }
 
+  /// A key typed right behind the pick in ⌥⌘N's bar (↩, then D at once): macOS addressed it to the bar, gone by the
+  /// time it's read. It goes to the mini-window the pick opened, which has the keyboard now (a D typed as soon as it
+  /// opened went nowhere). Only to that mini-window while it has the keyboard: once it's closed (a second D), the key
+  /// isn't another window's. Same timestamp: still the same key for the pipeline.
+  static func readdressed(_ event: NSEvent) -> NSEvent {
+    guard let window = event.window as? QuickSearchNSPanel, !window.isVisible, let key = window.handedOff, key.isKeyWindow,
+          let characters = event.characters, let ignoring = event.charactersIgnoringModifiers else { return event }
+    return NSEvent.keyEvent(with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                            timestamp: event.timestamp, windowNumber: key.windowNumber, context: nil, characters: characters,
+                            charactersIgnoringModifiers: ignoring, isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+  }
+
   func install() {
     guard monitors.isEmpty else { return }
     // Monitors run on the main thread; events are boxed to cross the (nominal) isolation boundary.
@@ -111,19 +123,20 @@ final class KeyboardMonitor {
       // `self?.keyDown(_:)` flattens to `NSEvent?`, so `?? event` would resurrect consumed events: unwrap self first.
       return MainActor.assumeIsolated { () -> EventBox in
         guard let self else { return box }
-        return EventBox(self.keyDown(box.event!))
+        return EventBox(self.keyDown(Self.readdressed(box.event!)))
       }.event
     }) { monitors.append(monitor) }
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp, handler: { [weak self] event in
       let box = EventBox(event)
       return MainActor.assumeIsolated { () -> EventBox in
         guard let self else { return box }
+        let event = Self.readdressed(box.event!)
         // Noted: `keyUpDispatched` runs after every key-up's dispatch, also one held here.
-        if self.holdsAfterHeldKey(box.event!) {
-          self.noteHandled(box.event!)
+        if self.holdsAfterHeldKey(event) {
+          self.noteHandled(event)
           return EventBox(nil)
         }
-        return EventBox(self.keyUp(box.event!))
+        return EventBox(self.keyUp(event))
       }.event
     }) { monitors.append(monitor) }
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] event in
