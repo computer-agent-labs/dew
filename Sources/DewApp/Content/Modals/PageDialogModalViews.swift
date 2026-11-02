@@ -71,7 +71,7 @@ struct PermissionModalView: View {
 
   var body: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.permissionIcon(for: request.kinds)),
-                     text: PromptCopy.permissionText(for: request.kinds), buttons: buttons) {
+                     text: PromptCopy.permissionText(for: request.kinds), buttons: buttons, contentSpacing: 12) {
       PermissionRowsView(rows: rows, remember: $remember)
     }
     .modalKeyHandling(buttons)
@@ -109,7 +109,7 @@ struct MediaCaptureModalView: View {
 
   var body: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.mediaCaptureIcon(for: request.kinds)),
-                     text: "This website would like to:", buttons: buttons) {
+                     text: "This website would like to:", buttons: buttons, contentSpacing: 12) {
       PermissionRowsView(rows: rows, remember: isScreenShare ? $remember : nil)
     }
     .modalKeyHandling(buttons)
@@ -125,12 +125,20 @@ private struct PermissionRowsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       ForEach(rows, id: \.label) { row in
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
           ContentIconView(icon: row.icon)
-            .frame(width: 20)
-          Text(row.label)
-            .font(.body)
-            .foregroundStyle(.secondary)
+            .frame(width: 20, height: 18)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(row.label)
+              .font(.body)
+              .foregroundStyle(.secondary)
+            if let detail = row.detail {
+              Text(detail)
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+            }
+          }
+          .fixedSize(horizontal: false, vertical: true)
         }
       }
       if let remember {

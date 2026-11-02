@@ -47,6 +47,9 @@ DewPermissionKinds KindsFromPromptTypes(uint32_t t) {
   if (t & CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT) k |= DewPermissionWindowManagement;
   if (t & CEF_PERMISSION_TYPE_REGISTER_PROTOCOL_HANDLER) k |= DewPermissionProtocolHandler;
   if (t & CEF_PERMISSION_TYPE_CAPTURED_SURFACE_CONTROL) k |= DewPermissionScreenCapture;
+  if (t & (CEF_PERMISSION_TYPE_LOCAL_NETWORK_ACCESS_DEPRECATED | CEF_PERMISSION_TYPE_LOCAL_NETWORK)) k |= DewPermissionLocalNetwork;
+  if (t & CEF_PERMISSION_TYPE_LOOPBACK_NETWORK) k |= DewPermissionLoopbackNetwork;
+  if (t & CEF_PERMISSION_TYPE_SENSORS) k |= DewPermissionSensors;
   if (!k && t) k |= DewPermissionOther;
   return k;
 }

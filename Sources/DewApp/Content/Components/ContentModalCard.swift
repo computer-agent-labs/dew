@@ -37,13 +37,18 @@ struct ContentModalCard<Content: View>: View {
   var buttons: [ContentModalButton] = []
   /// Old `ModalContent.horizontalFlipIcon`.
   var iconFlipped = false
+  /// Gap from the text to `content` when the content continues the text (a permission prompt's "This website would
+  /// like to:" and its list); nil: the text keeps its own bottom padding and the content sits a section below.
+  var contentSpacing: CGFloat?
   @ViewBuilder var content: () -> Content
 
   var body: some View {
     VStack(spacing: 20) {
-      ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
-                              iconFlipped: iconFlipped)
-      content()
+      VStack(spacing: contentSpacing ?? 20) {
+        ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
+                                iconFlipped: iconFlipped, textBottomPadding: contentSpacing == nil ? 18 : 0)
+        content()
+      }
       if !buttons.isEmpty {
         VStack(spacing: 8) {
           ForEach(Array(buttons.enumerated()), id: \.offset) { index, button in
@@ -81,6 +86,7 @@ struct ContentModalPageContent: View {
   let text: String?
   var keyboardShortcuts: [String] = []
   var iconFlipped = false
+  var textBottomPadding: CGFloat = 18
 
   private var keyCapStyle: ContentKeyCapView.Style {
     if keyboardShortcuts == ["command", ";"] { return .plain }
@@ -113,7 +119,8 @@ struct ContentModalPageContent: View {
           .font(.body.weight(.regular))
           .fixedSize(horizontal: false, vertical: true)
           .multilineTextAlignment(.center)
-          .padding(.vertical, 18)
+          .padding(.top, 18)
+          .padding(.bottom, textBottomPadding)
       }
     }
     .frame(width: 220)

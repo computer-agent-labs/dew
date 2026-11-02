@@ -16,17 +16,20 @@ public enum PromptCopy {
     return SiteName.secondLevelDomain(of: origin) ?? fallbackAlertTitle
   }
 
-  /// A permission row: SF Symbol + what the site wants to do.
+  /// A permission row: SF Symbol + what the site wants to do, and a line saying what that usually means when the
+  /// label alone doesn't (Chrome's "Access other apps and services on this device" told people nothing).
   public struct Row: Hashable, Sendable {
     public var icon: String
     public var label: String
-    public init(icon: String, label: String) { self.icon = icon; self.label = label }
+    public var detail: String?
+    public init(icon: String, label: String, detail: String? = nil) { self.icon = icon; self.label = label; self.detail = detail }
   }
 
   /// Stable display order of permission kinds.
   public static let permissionOrder: [PermissionKind] = [
     .camera, .microphone, .screenCapture, .geolocation, .notifications, .clipboard, .midi, .idleDetection,
-    .multipleDownloads, .storageAccess, .localFonts, .windowManagement, .protocolHandler, .other
+    .multipleDownloads, .storageAccess, .localNetwork, .loopbackNetwork, .sensors, .localFonts, .windowManagement,
+    .protocolHandler, .other
   ]
 
   public static func row(for kind: PermissionKind) -> Row {
@@ -44,6 +47,13 @@ public enum PromptCopy {
     case .localFonts: return .init(icon: "textformat", label: "Use the fonts installed on your Mac")
     case .windowManagement: return .init(icon: "macwindow.on.rectangle", label: "Manage windows on all your displays")
     case .protocolHandler: return .init(icon: "link", label: "Open links of a certain type")
+    case .localNetwork:
+      return .init(icon: "network", label: "Find and connect to devices on your network",
+                   detail: "Like printers, speakers and smart-home devices")
+    case .loopbackNetwork:
+      return .init(icon: "laptopcomputer", label: "Connect to apps running on your Mac",
+                   detail: "Usually its own app, to check whether you have it")
+    case .sensors: return .init(icon: "gyroscope", label: "Use your motion sensors")
     case .other: return .init(icon: "exclamationmark.circle.fill", label: "Use a feature of your Mac")
     }
   }

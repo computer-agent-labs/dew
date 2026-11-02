@@ -26,6 +26,9 @@ final class CEFPermissionRequest: PermissionRequest {
     if k.contains(.localFonts) { s.insert(.localFonts) }
     if k.contains(.windowManagement) { s.insert(.windowManagement) }
     if k.contains(.protocolHandler) { s.insert(.protocolHandler) }
+    if k.contains(.localNetwork) { s.insert(.localNetwork) }
+    if k.contains(.loopbackNetwork) { s.insert(.loopbackNetwork) }
+    if k.contains(.sensors) { s.insert(.sensors) }
     if k.contains(.other) { s.insert(.other) }
     return s
   }

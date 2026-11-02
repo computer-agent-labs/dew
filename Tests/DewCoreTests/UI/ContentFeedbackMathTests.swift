@@ -69,6 +69,7 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(PromptCopy.permissionText(for: [.geolocation]), "This website would like to:")
     XCTAssertEqual(PromptCopy.rows(for: [PermissionKind.microphone, .camera]).map(\.icon), ["camera.fill", "mic.fill"])
     XCTAssertEqual(PromptCopy.permissionIcon(for: [.geolocation]), "location.fill")
+    XCTAssertEqual(PromptCopy.rows(for: [PermissionKind.loopbackNetwork]).map(\.label), ["Connect to apps running on your Mac"])
     XCTAssertEqual(PromptCopy.rows(for: Set<MediaCaptureKind>([.screenVideo, .screenAudio])).count, 1)
     XCTAssertTrue(PromptCopy.isScreenShare([.screenVideo]))
     XCTAssertFalse(PromptCopy.isScreenShare([.camera, .microphone]))

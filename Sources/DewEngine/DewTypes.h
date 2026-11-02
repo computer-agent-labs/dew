@@ -129,6 +129,9 @@ typedef NS_OPTIONS(NSUInteger, DewPermissionKinds) {
   DewPermissionWindowManagement = 1 << 11,
   DewPermissionProtocolHandler = 1 << 12,
   DewPermissionOther = 1 << 13,
+  DewPermissionLocalNetwork = 1 << 14,
+  DewPermissionLoopbackNetwork = 1 << 15,
+  DewPermissionSensors = 1 << 16,
 };
 
 typedef NS_ENUM(NSInteger, DewPermissionDecision) {

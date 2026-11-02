@@ -244,7 +244,8 @@ public struct PopupFeatures: Sendable, Equatable {
 
 public enum PermissionKind: String, Sendable, CaseIterable {
   case camera, microphone, screenCapture, geolocation, notifications, clipboard, midi, idleDetection
-  case multipleDownloads, storageAccess, localFonts, windowManagement, protocolHandler, other
+  case multipleDownloads, storageAccess, localFonts, windowManagement, protocolHandler, localNetwork, loopbackNetwork
+  case sensors, other
 }
 
 public enum PermissionDecision: Sendable { case allow, deny, dismiss }
