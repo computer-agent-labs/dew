@@ -63,7 +63,7 @@ public struct PreferencesModalView: View {
     .fixedSize(horizontal: true, vertical: true)
     .padding(15)
     .background { if let surface { surface } else { theme.background } }
-    .panelOverlay(showOverlay: true)
+    .panelOverlay(showOverlay: true, cornerRadius: SettingsMetrics.sheetRadius)
   }
 
   private func tabButton(_ category: PreferencesCategory) -> some View {

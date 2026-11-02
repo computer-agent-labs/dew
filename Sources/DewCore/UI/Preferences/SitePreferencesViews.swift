@@ -355,7 +355,7 @@ public struct SitePreferencesModalView: View {
     SitePreferencesListView(sites: sites, env: env)
       .fixedSize(horizontal: false, vertical: true)
       .background(CommandTheme(palette).background)
-      .smoothCornerRadius(8)
-      .panelOverlay(showOverlay: true)
+      .smoothCornerRadius(SettingsMetrics.sheetRadius)
+      .panelOverlay(showOverlay: true, cornerRadius: SettingsMetrics.sheetRadius)
   }
 }

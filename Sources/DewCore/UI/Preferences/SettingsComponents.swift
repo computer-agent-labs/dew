@@ -16,6 +16,9 @@ public enum SettingsMetrics {
   public static let rowHorizontalPadding: CGFloat = 14
   public static let rowVerticalPadding: CGFloat = 10
   public static let cardRadius: CGFloat = 10
+  /// The Settings and Website settings sheets' own corners: the 18 pt continuous corner of the app's other sheets
+  /// (dialogs, sign-in, Archived workspaces, the applet picker).
+  public static let sheetRadius: CGFloat = 18
   /// One width for every menu on the right edge, so their left edges line up down a tab.
   public static let pickerWidth: CGFloat = 180
   public static let titleFont = Font.system(size: 13)
