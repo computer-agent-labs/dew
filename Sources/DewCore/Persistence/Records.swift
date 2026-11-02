@@ -160,10 +160,12 @@ extension SiteRecord {
   public static let on = "on"
   public static let off = "off"
 
-  /// A row's key: its host without "www.", lowercased; the default row's is `defaultHost`.
-  public static func key(for host: String?) -> String {
-    guard let host = PagePreference.normalizedHost(host)?.lowercased(), !host.isEmpty else { return defaultHost }
-    return host
+  /// A row's key: its host without "www.", lowercased; the default row's (no host) is `defaultHost`. Nil for a host
+  /// that is nothing without its "www." (it would be taken for the default row): such a row isn't stored.
+  public static func key(for host: String?) -> String? {
+    guard let host else { return defaultHost }
+    guard let key = PagePreference.normalizedHost(host)?.lowercased(), !key.isEmpty else { return nil }
+    return key
   }
 }
 

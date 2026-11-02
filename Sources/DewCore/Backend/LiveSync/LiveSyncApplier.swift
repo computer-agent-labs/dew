@@ -228,7 +228,7 @@ public struct LiveSyncApplier {
       }
     }
 
-    /// A folder's dividers, each its own record, in its folder.
+    /// A folder's dividers, each its own record: in its folder, at its place (`order`).
     mutating func dividers() {
       func divider(_ id: UUID) -> PageDivider? {
         for ws in allWorkspaces { for folder in ws.folders { if let d = folder.divider(withID: id) { return d } } }
@@ -239,6 +239,7 @@ public struct LiveSyncApplier {
         folder.removeDivider(d)
         summary.deleted += 1
       }
+      var placed: [ObjectIdentifier: PageFolder] = [:]
       for (key, f) in upserts(LiveSyncRecords.divider) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         let existing = divider(id)
@@ -255,6 +256,15 @@ public struct LiveSyncApplier {
           d.setAnchor(FolderAnchor(before: f["before"]?.uuid ?? (f["before"] == nil ? d.anchor.before : nil),
                                    after: f["after"]?.uuid ?? (f["after"] == nil ? d.anchor.after : nil)))
         }
+        if let order = f["order"]?.number, order != d.sortKey {
+          d.sortKey = order
+          d.touch()
+          placed[ObjectIdentifier(folder)] = folder
+        }
+      }
+      // Each folder's dividers by their places (two Macs' at the same place: by id, and the second gets a place of its own).
+      for folder in placed.values {
+        folder.setDividerOrder(folder.dividers.sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) })
       }
     }
 

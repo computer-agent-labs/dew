@@ -178,6 +178,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public func insertFolder(_ folder: PageFolder) {
     guard !folders.contains(folder) else { return }
+    folder.sortKey = (folders.last?.sortKey ?? 0) + 1
     folders.append(folder)
     folder.workspace = self
     folder.touchAll()
@@ -188,8 +189,6 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     folder.touch()
     folders.remove(at: index)
     if folder.workspace === self { folder.workspace = nil }
-    // The ones after it move up a place.
-    for later in folders[index...] { later.touch() }
   }
 
   @ObservationIgnored private var folderNormalizeScheduled = false
@@ -213,6 +212,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public func restoreFolders(_ restored: [PageFolder]) {
     folders = restored
     for folder in restored { folder.workspace = self }
+    // Places that don't follow the order (folders made without one): one apart.
+    if !zip(restored, restored.dropFirst()).allSatisfy({ $0.sortKey < $1.sortKey }) {
+      for (i, folder) in restored.enumerated() { folder.sortKey = Double(i + 1) }
+    }
   }
 
   private func assignSortKey(at i: Int) {

@@ -26,6 +26,8 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   @ObservationIgnored public internal(set) var anchor = FolderAnchor() { didSet { if oldValue != anchor { touch() } } }
 
   @ObservationIgnored public internal(set) weak var workspace: Workspace?
+  /// Its place in its workspace's list of folders (a new folder goes last; one leaving changes no other folder's).
+  @ObservationIgnored public internal(set) var sortKey: Double = 0
 
   public nonisolated static let defaultName = "New Folder"
   public nonisolated static let defaultSymbol = "folder"
@@ -43,10 +45,30 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
 
   func touch() { workspace?.library?.changeLog.touch(self) }
 
-  /// The folder and each of its dividers (their order is written with them).
+  /// The folder and each of its dividers (a folder put in a workspace, or back by an undo).
   func touchAll() {
     touch()
     for divider in dividers { divider.touch() }
+  }
+
+  /// The divider at `index` gets a place (`PageDivider.sortKey`) between its neighbours; all of them get new places when
+  /// there's no room left between them.
+  private func placeDivider(at index: Int) {
+    let lower = index > 0 ? dividers[index - 1].sortKey : nil
+    let upper = index + 1 < dividers.count ? dividers[index + 1].sortKey : nil
+    if let key = SortKey.between(lower, upper) {
+      dividers[index].sortKey = key
+      dividers[index].touch()
+    } else {
+      respaceDividers()
+    }
+  }
+
+  private func respaceDividers() {
+    for (divider, key) in zip(dividers, SortKey.spaced(count: dividers.count)) {
+      divider.sortKey = key
+      divider.touch()
+    }
   }
 
   public var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultName : name }
@@ -56,9 +78,10 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   /// Inserts `divider` at `index` (clamped), or moves it there when it's already the folder's.
   public func insertDivider(_ divider: PageDivider, at index: Int) {
     if let existing = dividers.firstIndex(of: divider) { dividers.remove(at: existing) }
-    dividers.insert(divider, at: min(max(0, index), dividers.count))
+    let i = min(max(0, index), dividers.count)
+    dividers.insert(divider, at: i)
     divider.folder = self
-    touchAll()
+    placeDivider(at: i)
   }
 
   public func removeDivider(_ divider: PageDivider) {
@@ -66,13 +89,16 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
     divider.touch()
     dividers.remove(at: index)
     if divider.folder === self { divider.folder = nil }
-    touchAll()
   }
 
   /// Replaces the dividers without recording a change (session restore, a cloud session).
   public func restoreDividers(_ restored: [PageDivider]) {
     dividers = restored
     for divider in restored { divider.folder = self }
+    // Places that don't follow the order (dividers made without one): evenly spaced.
+    if !zip(restored, restored.dropFirst()).allSatisfy({ $0.sortKey < $1.sortKey }) {
+      for (divider, key) in zip(restored, SortKey.spaced(count: restored.count)) { divider.sortKey = key }
+    }
   }
 
   func setAnchor(_ new: FolderAnchor) { if anchor != new { anchor = new } }
@@ -81,7 +107,17 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   func setDividerOrder(_ order: [PageDivider]) {
     guard order != dividers, Set(order.map(ObjectIdentifier.init)) == Set(dividers.map(ObjectIdentifier.init)) else { return }
     dividers = order
-    touchAll()
+    // Only the dividers out of place get new places.
+    var previous: Double?
+    for i in dividers.indices {
+      if let p = previous, dividers[i].sortKey <= p {
+        let next = dividers[(i + 1)...].map(\.sortKey).first { $0 > p }
+        guard let key = SortKey.between(p, next) else { return respaceDividers() }
+        dividers[i].sortKey = key
+        dividers[i].touch()
+      }
+      previous = dividers[i].sortKey
+    }
   }
 }
 
@@ -107,6 +143,8 @@ public final class PageDivider: Identifiable, Hashable, CustomStringConvertible 
   @ObservationIgnored public internal(set) var anchor = FolderAnchor() { didSet { if oldValue != anchor { touch() } } }
 
   @ObservationIgnored public internal(set) weak var folder: PageFolder?
+  /// Its place among its folder's dividers (fractional, as pages': a move gives the moved divider a new place only).
+  @ObservationIgnored public internal(set) var sortKey: Double = 0
 
   public nonisolated static let defaultSymbol = "square.dashed"
 

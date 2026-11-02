@@ -579,7 +579,10 @@ public final class BrowserLibrary {
     guard pagePreferences.contains(where: { $0 === preference }) else { return }
     pagePreferences.removeAll { $0 === preference }
     if preference.library === self { preference.library = nil }
-    changeLog.removeSite(key: SiteRecord.key(for: preference.host))
+    // Its saved row, unless another row of the same site (a repeat, or a new one) is the one saved.
+    if let key = SiteRecord.key(for: preference.host), !pagePreferences.contains(where: { SiteRecord.key(for: $0.host) == key }) {
+      changeLog.removeSite(key: key)
+    }
   }
 
   /// Rebuilds the graph without recording changes (session restore / import).
@@ -588,8 +591,14 @@ public final class BrowserLibrary {
     self.archivedWorkspaces = archived
     for ws in workspaces + archived { ws.library = self }
     for p in self.pagePreferences where p.library === self { p.library = nil }
-    self.pagePreferences = pagePreferences
-    for p in pagePreferences { p.library = self }
+    // One row per site, as they're saved (`SiteRecord.key`): the first of a site wins, one with no usable host goes. A
+    // repeat kept in memory would have its removal or edit land on the saved one.
+    var seen = Set<String>()
+    self.pagePreferences = pagePreferences.filter { p in
+      guard let key = SiteRecord.key(for: p.host), key != SiteRecord.defaultHost else { return false }
+      return seen.insert(key).inserted
+    }
+    for p in self.pagePreferences { p.library = self }
     changeLog.withoutRecording { self.currentWorkspace = current }
     adoptProfiles()
   }

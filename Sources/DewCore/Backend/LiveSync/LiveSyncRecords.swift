@@ -232,6 +232,7 @@ public enum LiveSyncRecords {
     guard let f = d.folder, f.dividers.contains(d), folderRecord(f, in: library) != nil else { return nil }
     return [
       "folder": .string(f.id.uuidString),
+      "order": .number(d.sortKey),
       "name": .string(d.name),
       "icon": LiveValue(d.icon),
       "collapsed": .bool(d.isCollapsed),
@@ -265,8 +266,7 @@ public enum LiveSyncRecords {
 
   /// A site row's record id: its host without "www.", lowercased; nil for none.
   public nonisolated static func siteID(_ host: String?) -> String? {
-    let key = SiteRecord.key(for: host)
-    guard key != SiteRecord.defaultHost, key != defaultSiteID else { return nil }
+    guard let key = SiteRecord.key(for: host), key != SiteRecord.defaultHost, key != defaultSiteID else { return nil }
     return key
   }
 

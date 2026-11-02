@@ -220,15 +220,15 @@ enum DewStorageMigration {
     for (i, r) in (value("linkRules").flatMap { decode([OldLinkRule].self, $0) } ?? []).enumerated() {
       let id = (r.id ?? UUID()).uuidString
       guard ruleIDs.insert(id).inserted else { continue }
-      let match = r.match.flatMap { ["contains", "exactly"].contains($0) ? $0 : nil } ?? "contains"
-      try LinkRuleRecord(id: id, sortKey: Double(i + 1), match: match, text: r.text, workspaceId: r.workspaceID.uuidString).insert(db)
+      let match = LinkRule.Match(rawValue: r.match ?? "") ?? .contains
+      try LinkRuleRecord(id: id, sortKey: Double(i + 1), match: match.rawValue, text: r.text, workspaceId: r.workspaceID.uuidString).insert(db)
     }
 
     if let id = value("defaultProfileId"), UUID(uuidString: id) != nil {
       try SettingRecord(key: SettingKey.defaultProfileId, value: encode(id)).insert(db)
     }
-    if let mode = value("linkPreviewMode"), ["always", "withoutRule", "never"].contains(mode) {
-      try SettingRecord(key: SettingKey.linkPreviewMode, value: encode(mode)).insert(db)
+    if let mode = value("linkPreviewMode").flatMap(LinkPreviewMode.init(rawValue:)) {
+      try SettingRecord(key: SettingKey.linkPreviewMode, value: encode(mode.rawValue)).insert(db)
     }
     if let pinned = value("globalPinnedExtensionIds").flatMap({ decode([String].self, $0) }), !pinned.isEmpty {
       try SettingRecord(key: SettingKey.globalPinnedExtensionIds, value: encode(pinned)).insert(db)
@@ -247,8 +247,8 @@ enum DewStorageMigration {
   static func moveSites(_ db: Database) throws {
     var hosts = Set<String>()
     for row in try Row.fetchAll(db, sql: "SELECT * FROM pagePreference ORDER BY rowid") {
-      let host = SiteRecord.key(for: row["host"])
-      guard hosts.insert(host).inserted else { continue }
+      // A host that is nothing without its "www." would take the default row's place: it isn't moved.
+      guard let host = SiteRecord.key(for: row["host"]), hosts.insert(host).inserted else { continue }
       let adBlock: Int? = row["adBlock"]
       let popOuts: Int? = row["popOuts"]
       // The open-in value SigmaOS's Quick Search had is "Shared with me".

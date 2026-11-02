@@ -358,3 +358,97 @@ final class ItemRowWritesTests: XCTestCase {
     XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .shared).map(\.title), ["2", "0", "1"])
   }
 }
+
+/// Edge cases of the item tables: one row per site in memory, a host that is only "www.", dividers' own
+/// places, and rows loading leaves out.
+@MainActor
+final class ItemRowEdgeTests: XCTestCase {
+  func testTwoRowsOfOneSiteInMemoryBecomeOneAndRemovingItLeavesNothingBehind() throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let a = PagePreference(host: "www.github.com"), b = PagePreference(host: "github.com")
+    a.camera = .always
+    b.camera = .deny
+    library.restore(workspaces: [], archived: [], current: nil, pagePreferences: [a, b, PagePreference(host: "www."), PagePreference(host: "")])
+    XCTAssertEqual(library.pagePreferences.map(\.host), ["www.github.com"], "the first of a site; none without a usable host")
+    let store = SessionStore(database: db, library: library)
+    library.changeLog.touchLibrary()
+    store.flushSynchronously()
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).pagePreference(for: URL(string: "https://github.com"))?.camera, .always)
+    library.removePagePreference(a)
+    store.flushSynchronously()
+    XCTAssertNil(try SessionStore.loadLibrary(from: db).pagePreference(for: URL(string: "https://github.com")))
+  }
+
+  func testAHostThatIsOnlyWwwNeverTakesTheDefaultRowsPlace() throws {
+    XCTAssertNil(SiteRecord.key(for: "www."))
+    XCTAssertEqual(SiteRecord.key(for: nil), SiteRecord.defaultHost)
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
+    try queue.write { db in
+      try db.execute(sql: "INSERT INTO pagePreference (id, host, camera) VALUES (?, NULL, 2)", arguments: [UUID().uuidString])
+      try db.execute(sql: "INSERT INTO pagePreference (id, host, camera) VALUES (?, 'www.', 0)", arguments: [UUID().uuidString])
+    }
+    let loaded = try SessionStore.loadLibrary(from: try AppDatabase(queue))
+    XCTAssertEqual(loaded.defaultPagePreference.camera, .ask, "the default row is the default row's")
+    XCTAssertTrue(loaded.pagePreferences.isEmpty)
+  }
+
+  func testMovingADividerWritesThatDividerOnly() throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let ws = Fixture.workspace("W", in: library)
+    let folder = PageFolder(name: "F")
+    ws.insertFolder(folder)
+    let d = (0..<4).map { PageDivider(name: "D\($0)") }
+    for (i, divider) in d.enumerated() { folder.insertDivider(divider, at: i) }
+    let store = SessionStore(database: db, library: library)
+    store.flushSynchronously()
+    folder.insertDivider(d[3], at: 0)
+    XCTAssertEqual(library.changeLog.dirtyDividers.count, 1, "the moved one")
+    store.flushSynchronously()
+    folder.removeDivider(d[1])
+    XCTAssertEqual(library.changeLog.dirtyDividers.count, 1, "the removed one")
+    store.flushSynchronously()
+    let loaded = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id)?.folders.first)
+    XCTAssertEqual(loaded.dividers.map(\.name), ["D3", "D0", "D2"])
+  }
+
+  func testRemovingAFolderWritesThatFolderOnlyAndTheOrderStays() throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let ws = Fixture.workspace("W", in: library)
+    let f = (0..<3).map { PageFolder(name: "F\($0)") }
+    for folder in f { ws.insertFolder(folder) }
+    let store = SessionStore(database: db, library: library)
+    store.flushSynchronously()
+    ws.removeFolder(f[0])
+    XCTAssertEqual(library.changeLog.dirtyFolders.count, 1, "the removed one")
+    ws.insertFolder(PageFolder(name: "F3"))
+    store.flushSynchronously()
+    let loaded = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id))
+    XCTAssertEqual(loaded.folders.map(\.name), ["F1", "F2", "F3"])
+  }
+
+  func testRowsLoadingLeavesOutAreDeleted() throws {
+    let db = try AppDatabase.inMemory()
+    let ws = UUID(), gone = UUID()
+    try db.writer.write { db in
+      try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", isPrivate: false, autoClosing: false, showBadge: false,
+                          createdAt: Date()).insert(db)
+      try LinkRuleRecord(id: UUID().uuidString, sortKey: 1, match: "contains", text: "a.example", workspaceId: ws.uuidString).insert(db)
+      try LinkRuleRecord(id: UUID().uuidString, sortKey: 2, match: "contains", text: "A.example", workspaceId: ws.uuidString).insert(db)
+      try LinkRuleRecord(id: UUID().uuidString, sortKey: 3, match: "contains", text: " ", workspaceId: ws.uuidString).insert(db)
+      for i in 0..<8 {
+        try AppletRecord(id: UUID().uuidString, sortKey: Double(i), url: "https://\(i).example", title: "\(i)", createdAt: Date()).insert(db)
+      }
+      try AppletRecord(id: UUID().uuidString, scope: gone.uuidString, url: "https://gone.example", title: "Gone", createdAt: Date()).insert(db)
+    }
+    let loaded = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(loaded.linkRules.map(\.text), ["a.example"])
+    XCTAssertEqual(loaded.allApplets.count, 6)
+    let left = try db.writer.read { db in (try LinkRuleRecord.fetchCount(db), try AppletRecord.fetchCount(db)) }
+    XCTAssertEqual(left.0, 1, "the repeated and the empty rule are gone from disk")
+    XCTAssertEqual(left.1, 6, "the applets past six and the gone profile's")
+  }
+}

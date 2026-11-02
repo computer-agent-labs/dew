@@ -172,16 +172,16 @@ public final class SessionStore {
       }
     }
     for folder in drained.folders {
-      if let ws = folder.workspace, live.contains(ObjectIdentifier(ws)), let index = ws.folders.firstIndex(of: folder) {
-        batch.upsertFolders.append(record(for: folder, in: ws, at: index))
+      if let ws = folder.workspace, live.contains(ObjectIdentifier(ws)), ws.folders.contains(folder) {
+        batch.upsertFolders.append(record(for: folder, in: ws))
       } else {
         batch.deleteFolderIds.append(folder.id.uuidString)
       }
     }
     for divider in drained.dividers {
-      if let folder = divider.folder, let index = folder.dividers.firstIndex(of: divider), let ws = folder.workspace,
+      if let folder = divider.folder, folder.dividers.contains(divider), let ws = folder.workspace,
          live.contains(ObjectIdentifier(ws)), ws.folders.contains(folder) {
-        batch.upsertDividers.append(record(for: divider, in: folder, at: index))
+        batch.upsertDividers.append(record(for: divider, in: folder))
       } else {
         batch.deleteDividerIds.append(divider.id.uuidString)
       }
@@ -213,7 +213,7 @@ public final class SessionStore {
     for site in drained.sites {
       let isDefault = site === library.defaultPagePreference
       guard isDefault || library.pagePreferences.contains(where: { $0 === site }) else { continue }
-      let row = record(for: site)
+      guard let row = record(for: site) else { continue }
       if written.insert(row.host).inserted { batch.upsertSites.append(row) }
     }
     batch.deleteSiteHosts = drained.removedSites.subtracting(written).sorted()
@@ -242,7 +242,7 @@ public final class SessionStore {
   /// The rows of the site settings, one per host (the first row of a host wins), the default's last.
   static func siteRecords(_ rows: [PagePreference], default defaultRow: PagePreference) -> [SiteRecord] {
     var seen: Set<String> = [SiteRecord.defaultHost]
-    return rows.map(record(for:)).filter { seen.insert($0.host).inserted } + [record(for: defaultRow)]
+    return rows.compactMap(record(for:)).filter { seen.insert($0.host).inserted } + [record(for: defaultRow) ?? SiteRecord(host: SiteRecord.defaultHost)]
   }
 
   static func settingRecord(_ key: String, _ library: BrowserLibrary) -> SettingRecord {
@@ -277,13 +277,13 @@ public final class SessionStore {
                    workspaceId: rule.workspaceID.uuidString)
   }
 
-  static func record(for folder: PageFolder, in ws: Workspace, at index: Int) -> FolderRecord {
-    FolderRecord(id: folder.id.uuidString, workspaceId: ws.id.uuidString, sortKey: Double(index + 1), name: folder.name, icon: folder.icon,
+  static func record(for folder: PageFolder, in ws: Workspace) -> FolderRecord {
+    FolderRecord(id: folder.id.uuidString, workspaceId: ws.id.uuidString, sortKey: folder.sortKey, name: folder.name, icon: folder.icon,
                  collapsed: folder.isCollapsed, anchorBefore: folder.anchor.before?.uuidString, anchorAfter: folder.anchor.after?.uuidString)
   }
 
-  static func record(for divider: PageDivider, in folder: PageFolder, at index: Int) -> DividerRecord {
-    DividerRecord(id: divider.id.uuidString, folderId: folder.id.uuidString, sortKey: Double(index + 1), name: divider.name,
+  static func record(for divider: PageDivider, in folder: PageFolder) -> DividerRecord {
+    DividerRecord(id: divider.id.uuidString, folderId: folder.id.uuidString, sortKey: divider.sortKey, name: divider.name,
                   icon: divider.icon, collapsed: divider.isCollapsed, anchorBefore: divider.anchor.before?.uuidString,
                   anchorAfter: divider.anchor.after?.uuidString)
   }
@@ -323,8 +323,10 @@ public final class SessionStore {
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
   }
 
-  static func record(for p: PagePreference) -> SiteRecord {
-    SiteRecord(host: SiteRecord.key(for: p.host), camera: p.camera?.storageName, microphone: p.microphone?.storageName,
+  /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
+  static func record(for p: PagePreference) -> SiteRecord? {
+    guard let key = SiteRecord.key(for: p.host) else { return nil }
+    return SiteRecord(host: key, camera: p.camera?.storageName, microphone: p.microphone?.storageName,
                location: p.location?.storageName, notifications: p.notifications?.storageName, autoPlay: p.autoPlay?.storageName,
                adBlock: p.adBlockSetting.map { $0 == .on ? SiteRecord.on : SiteRecord.off },
                popOuts: p.popOutSetting.map { $0 == .on ? SiteRecord.on : SiteRecord.off },
@@ -487,6 +489,18 @@ public final class SessionStore {
       library.restoreLinkRules(rows.linkRules.compactMap(linkRule(from:)),
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
     }
+    // Rows loading left out (a repeated or empty rule, an applet past six, of a profile that's gone or also a page, a
+    // deleted or repeated profile) go now: written item by item, nothing else would ever delete them.
+    let dropped = (rules: Set(rows.linkRules.map(\.id)).subtracting(library.linkRules.map(\.id.uuidString)),
+                   applets: Set(rows.applets.map(\.id)).subtracting(library.allApplets.map(\.id.uuidString)),
+                   profiles: Set(rows.profiles.map(\.id)).subtracting(library.profiles.map(\.id.uuidString)))
+    if !dropped.rules.isEmpty || !dropped.applets.isEmpty || !dropped.profiles.isEmpty {
+      try database.writer.write { db in
+        _ = try LinkRuleRecord.deleteAll(db, keys: Array(dropped.rules))
+        _ = try AppletRecord.deleteAll(db, keys: Array(dropped.applets))
+        _ = try ProfileRecord.deleteAll(db, keys: Array(dropped.profiles))
+      }
+    }
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
@@ -519,12 +533,15 @@ public final class SessionStore {
     return records.compactMap { r in
       guard let id = UUID(uuidString: r.id), seen.insert(id).inserted else { return nil }
       let folder = PageFolder(id: id, name: r.name, icon: r.icon, isCollapsed: r.collapsed)
+      folder.sortKey = r.sortKey
       folder.anchor = FolderAnchor(before: r.anchorBefore.flatMap(UUID.init(uuidString:)), after: r.anchorAfter.flatMap(UUID.init(uuidString:)))
       folder.restoreDividers((dividers[r.id] ?? []).compactMap { d in
         guard let id = UUID(uuidString: d.id), seen.insert(id).inserted else { return nil }
-        return PageDivider(id: id, name: d.name, icon: d.icon, isCollapsed: d.collapsed,
-                           anchor: FolderAnchor(before: d.anchorBefore.flatMap(UUID.init(uuidString:)),
-                                                after: d.anchorAfter.flatMap(UUID.init(uuidString:))))
+        let divider = PageDivider(id: id, name: d.name, icon: d.icon, isCollapsed: d.collapsed,
+                                  anchor: FolderAnchor(before: d.anchorBefore.flatMap(UUID.init(uuidString:)),
+                                                       after: d.anchorAfter.flatMap(UUID.init(uuidString:))))
+        divider.sortKey = d.sortKey
+        return divider
       })
       return folder
     }
