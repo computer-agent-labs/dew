@@ -1,0 +1,360 @@
+import GRDB
+import XCTest
+@testable import DewCore
+
+/// "v5-dew-storage" on a database as the app left it before (schema up to v4, the rows and JSON written as its
+/// `SessionStore` wrote them): everything comes back, in its tables, with what is no longer used gone.
+@MainActor
+final class DewStorageMigrationTests: XCTestCase {
+  private let home = UUID(), work = UUID(), separate = UUID(), secret = UUID(), old = UUID()
+  private let homeA = UUID(), homeB = UUID(), homeB1 = UUID(), workA = UUID(), sharedPage = UUID(), secretA = UUID()
+  private let folder = UUID(), divider1 = UUID(), divider2 = UUID()
+  private let workProfile = UUID(), goneProfile = UUID()
+  private let applet1 = UUID(), applet2 = UUID(), applet3 = UUID(), oldApplet = UUID()
+  private let rule1 = UUID(), rule2 = UUID()
+  private let created = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+  /// A database at v4 with a session in it, as the app wrote it then.
+  private func oldDatabase() throws -> DatabaseQueue {
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
+    let t = created.timeIntervalSinceReferenceDate
+    try queue.write { db in
+      func workspace(_ id: UUID, _ sortKey: Double, _ title: String, isPrivate: Bool = false, separateCookies: Bool = false,
+                     profileId: UUID? = nil, archivedAt: Date? = nil, folders: String? = nil, primary: UUID? = nil) throws {
+        try db.execute(sql: """
+          INSERT INTO workspace (id, sortKey, title, icon, isPrivate, separateCookies, autoClosing, archivedAt, showBadge,
+            pinnedExtensionIds, primaryTabId, createdAt, profileId, folders)
+          VALUES (?, ?, ?, '🏠', ?, ?, 0, ?, 0, ?, ?, ?, ?, ?)
+          """, arguments: [id.uuidString, sortKey, title, isPrivate, separateCookies, archivedAt, title == "Home" ? #"["ext.a"]"# : nil,
+                           primary?.uuidString, created, profileId?.uuidString, folders])
+      }
+      func tab(_ id: UUID, in ws: UUID, _ sortKey: Double, _ url: String, parent: UUID? = nil, isShared: Bool = false, sender: UUID? = nil,
+               folder: UUID? = nil, divider: UUID? = nil, side: Bool = false) throws {
+        try db.execute(sql: """
+          INSERT INTO tab (id, workspaceId, sortKey, parentId, url, title, displayInSideView, isShared, locked, collapseChildren,
+            senderId, receiveTime, createdAt, folderId, dividerId)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
+          """, arguments: [id.uuidString, ws.uuidString, sortKey, parent?.uuidString, url, url, side, isShared, sender?.uuidString,
+                           sender.map { _ in created }, created, folder?.uuidString, divider?.uuidString])
+      }
+      // `SessionStore.encodeFolders` of 2026-10-30 (`FolderRecord` with its dividers, nil fields left out).
+      let folders = """
+        [{"id":"\(folder.uuidString)","name":"Reading","icon":"📚","collapsed":true,"dividers":[\
+        {"id":"\(divider1.uuidString)","name":"Today","after":"\(homeA.uuidString)"},\
+        {"id":"\(divider2.uuidString)","name":"","icon":"star","collapsed":true}]}]
+        """
+      try workspace(home, 0, "Home", folders: folders, primary: homeB)
+      try workspace(work, 1, "Work", profileId: workProfile)
+      try workspace(separate, 2, "Brain dump", separateCookies: true)
+      try workspace(secret, 3, "Secret", isPrivate: true, separateCookies: true)
+      try workspace(old, 4, "Old", archivedAt: created)
+      try workspace(Workspace.sharedWithMeWorkspaceId, 5, "Shared with me")
+      try tab(homeA, in: home, 0, "https://a.example", folder: folder)
+      try tab(homeB, in: home, 1, "https://b.example", folder: folder, divider: divider1)
+      try tab(homeB1, in: home, 2, "https://b1.example", parent: homeB, folder: folder, divider: divider1)
+      try tab(sharedPage, in: home, 3, "https://shared.example", isShared: true, sender: UUID())
+      try tab(workA, in: work, 0, "https://work.example", side: true)
+      try tab(secretA, in: secret, 0, "https://secret.example")
+
+      // `JSONEncoder()` with its default dates (seconds since 2001), as `encodeProfiles` and the others wrote them.
+      let state: [(String, String?)] = [
+        ("currentWorkspaceId", work.uuidString),
+        ("didSeedDefaultWorkspace", "1"),
+        ("legacyImport.sourceStoreUUID", "store-1"),
+        ("globalPinnedExtensionIds", #"["ext.g"]"#),
+        ("profiles", """
+          [{"id":"\(BrowserProfile.personalID.uuidString)","name":"Me","color":"teal","createdAt":0,"sites":[]},\
+          {"id":"\(workProfile.uuidString)","name":"Work","color":"orange","createdAt":\(t),"sites":["jira.example"]}]
+          """),
+        ("defaultProfileId", workProfile.uuidString),
+        ("deletedProfileIds", #"["\#(goneProfile.uuidString)"]"#),
+        ("applets", """
+          [{"id":"\(applet1.uuidString)","url":"https://linear.app","title":"Linear","createdAt":\(t),"locked":true,\
+          "lockedURL":"https://linear.app/team","senderId":"\(UUID().uuidString)","receiveTime":\(t)},\
+          {"id":"\(applet2.uuidString)","url":"https://mail.example","title":"Mail","createdAt":\(t),"scope":"\(workProfile.uuidString)",\
+          "originWorkspaceId":"\(work.uuidString)","originPreviousTabId":"\(workA.uuidString)"},\
+          {"id":"\(applet3.uuidString)","url":"https://cal.example","title":"Cal","createdAt":\(t)},\
+          {"id":"\(oldApplet.uuidString)","url":"https://gone.example","title":"Gone","createdAt":\(t),"scope":"\(goneProfile.uuidString)"}]
+          """),
+        ("linkRules", """
+          [{"id":"\(rule1.uuidString)","match":"exactly","text":"github.com/org","workspaceID":"\(work.uuidString)"},\
+          {"text":"Figma.com","workspaceID":"\(home.uuidString)"},\
+          {"id":"\(rule2.uuidString)","match":"contains","text":"notion.so","workspaceID":"\(home.uuidString)"}]
+          """),
+        ("linkPreviewMode", "withoutRule"),
+      ]
+      for (key, value) in state { try db.execute(sql: "INSERT INTO appState (key, value) VALUES (?, ?)", arguments: [key, value]) }
+
+      // Site settings as numbers: pop-outs inverted (0 was on), ad block 1 on; Quick Search's open-in value.
+      let sites: [[DatabaseValueConvertible?]] = [
+        [UUID().uuidString, nil, 2, 2, 2, 2, 1, 1, 0, 1.0, nil, "sharedWithMe"],
+        [UUID().uuidString, "www.github.com", 1, 0, nil, 3, nil, 0, 1, 1.25, nil, nil],
+        [UUID().uuidString, "github.com", 0, nil, nil, nil, nil, nil, nil, nil, nil, nil],
+        [UUID().uuidString, "news.example", nil, nil, nil, nil, nil, nil, nil, nil, "Safari", "quickSearch"],
+      ]
+      for row in sites {
+        try db.execute(sql: """
+          INSERT INTO pagePreference (id, host, camera, microphone, location, notifications, autoPlay, adBlock, popOuts, zoomFactor,
+            userAgent, openIn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """, arguments: StatementArguments(row))
+      }
+
+      try db.execute(sql: "INSERT INTO historyItem (url, title, visitCount, lastVisitAt) VALUES ('https://a.example', 'A', 2, ?)",
+                     arguments: [created])
+      for _ in 0..<2 {
+        try db.execute(sql: "INSERT INTO historyVisit (itemId, visitedAt, title, score) VALUES (1, ?, 'A', 100)", arguments: [created])
+      }
+    }
+    return queue
+  }
+
+  func testAnOldSessionComesBackFromItsNewTables() throws {
+    let database = try AppDatabase(try oldDatabase())
+    let library = try SessionStore.loadLibrary(from: database)
+
+    // Workspaces and pages keep their ids; a shared page is a page, without its sender.
+    XCTAssertEqual(library.workspaces.map(\.id), [home, work, separate, secret, Workspace.sharedWithMeWorkspaceId])
+    XCTAssertEqual(library.archivedWorkspaces.map(\.id), [old])
+    let h = try XCTUnwrap(library.workspace(withID: home))
+    XCTAssertEqual(h.tabs.map(\.id), [homeA, homeB, homeB1, sharedPage])
+    XCTAssertEqual(h.primaryTabs.map(\.id), [homeA, homeB, homeB1, sharedPage], "the shared page is a Main page")
+    XCTAssertEqual(h.primaryTab?.id, homeB)
+    XCTAssertEqual(h.tabs[2].parent?.id, homeB)
+    XCTAssertEqual(h.pinnedExtensionIds, ["ext.a"])
+    XCTAssertEqual(library.currentWorkspace?.id, work)
+
+    // Folders and dividers from the workspace's JSON.
+    let f = try XCTUnwrap(h.folders.first)
+    XCTAssertEqual(h.folders.count, 1)
+    XCTAssertEqual(f.id, folder)
+    XCTAssertEqual(f.name, "Reading")
+    XCTAssertEqual(f.icon, "📚")
+    XCTAssertTrue(f.isCollapsed)
+    XCTAssertEqual(f.dividers.map(\.id), [divider1, divider2])
+    XCTAssertEqual(f.dividers[0].name, "Today")
+    XCTAssertTrue(f.dividers[1].isCollapsed)
+    XCTAssertEqual(h.tabs[1].membership, FolderMembership(folderID: folder, dividerID: divider1))
+
+    // Separate Profiles: on the profile with the workspace's id, named after it (an incognito workspace's too, for when
+    // it isn't any more).
+    XCTAssertEqual(library.workspace(withID: separate)?.profileID, separate)
+    XCTAssertEqual(library.profile(withID: separate)?.name, "Brain dump")
+    XCTAssertEqual(library.workspace(withID: secret)?.profileID, secret)
+
+    // Profiles, the deleted one's id, the default.
+    XCTAssertEqual(library.profiles.map(\.id), [BrowserProfile.personalID, workProfile, separate, secret])
+    XCTAssertEqual(library.profiles.map(\.name), ["Me", "Work", "Brain dump", "Secret"])
+    XCTAssertEqual(library.profiles[0].color, .teal)
+    XCTAssertEqual(library.profiles[1].createdAt, created)
+    XCTAssertEqual(library.deletedProfileIDs, [goneProfile])
+    XCTAssertEqual(library.defaultProfileID, workProfile)
+
+    // Applets in their sets and order; a gone profile's set is dropped.
+    XCTAssertEqual(library.applets(in: .shared).map(\.id), [applet1, applet3])
+    XCTAssertEqual(library.applets(in: .profile(workProfile)).map(\.id), [applet2])
+    XCTAssertTrue(library.applets(in: .profile(goneProfile)).isEmpty)
+    let linear = library.applets(in: .shared)[0]
+    XCTAssertTrue(linear.locked)
+    XCTAssertEqual(linear.lockedURL?.absoluteString, "https://linear.app/team")
+    XCTAssertEqual(library.applets(in: .profile(workProfile))[0].appletOrigin?.previousTabID, workA)
+
+    // Rules in order (one without an id gets one, one without a match is "contains"), then a site's "Add to workspace"
+    // and the profile's sites as rules (loading adopts them, as before).
+    XCTAssertEqual(library.linkRules.map(\.text), ["github.com/org", "Figma.com", "notion.so", "news.example", "jira.example"])
+    XCTAssertEqual(library.linkRules.map(\.match), [.exactly, .contains, .contains, .contains, .contains])
+    XCTAssertEqual(library.linkRules[0].id, rule1)
+    XCTAssertEqual(library.linkRules[3].workspaceID, Workspace.sharedWithMeWorkspaceId, "Quick Search's open-in value: Shared with me")
+    XCTAssertEqual(library.linkRules[4].workspaceID, work, "the Work profile's site goes to its workspace")
+    XCTAssertEqual(library.profile(withID: workProfile)?.sites, [])
+    XCTAssertEqual(library.linkPreviewMode, .withoutRule)
+    XCTAssertEqual(library.globalPinnedExtensionIds, ["ext.g"])
+
+    // Site settings by host, by name; one row per host (the first stored wins).
+    let d = library.defaultPagePreference
+    XCTAssertEqual(d.camera, .ask)
+    XCTAssertEqual(d.autoPlay, .always)
+    XCTAssertEqual(d.adBlockSetting, .on)
+    XCTAssertEqual(d.popOutSetting, .on, "0 was on")
+    XCTAssertEqual(d.openInWorkspace, .sharedWithMe)
+    XCTAssertEqual(library.pagePreferences.compactMap(\.host).sorted(), ["github.com", "news.example"])
+    let github = try XCTUnwrap(library.pagePreference(for: URL(string: "https://github.com")!))
+    XCTAssertEqual(github.camera, .always)
+    XCTAssertEqual(github.microphone, .deny)
+    XCTAssertEqual(github.notifications, .denyWithSound)
+    XCTAssertEqual(github.adBlockSetting, .off)
+    XCTAssertEqual(github.popOutSetting, .off, "1 was off")
+    XCTAssertEqual(github.zoomFactor, 1.25)
+    let news = try XCTUnwrap(library.pagePreference(for: URL(string: "https://news.example")!))
+    XCTAssertEqual(news.userAgent, "Safari")
+    XCTAssertNil(news.openInWorkspace, "now a rule")
+
+    // This Mac's own state stays in appState; the library's JSON is gone from it.
+    let keys = try database.writer.read { db in try String.fetchAll(db, sql: "SELECT key FROM appState ORDER BY key") }
+    XCTAssertEqual(keys, ["currentWorkspaceId", "didSeedDefaultWorkspace", "legacyImport.sourceStoreUUID"])
+  }
+
+  func testTheOldColumnsAndTableAreGoneAndVisitsHaveTheirOwnIDs() throws {
+    let database = try AppDatabase(try oldDatabase())
+    try database.writer.read { db in
+      XCTAssertFalse(try db.columns(in: "tab").map(\.name).contains { ["isShared", "senderId", "receiveTime"].contains($0) })
+      XCTAssertFalse(try db.columns(in: "workspace").map(\.name).contains { ["separateCookies", "folders"].contains($0) })
+      XCTAssertFalse(try db.tableExists("pagePreference"))
+      let ids = try String.fetchAll(db, sql: "SELECT uuid FROM historyVisit")
+      XCTAssertEqual(ids.count, 2)
+      XCTAssertEqual(Set(ids).count, 2)
+      XCTAssertTrue(ids.allSatisfy { UUID(uuidString: $0) != nil })
+      let site = try XCTUnwrap(try SiteRecord.fetchOne(db, key: "github.com"))
+      XCTAssertEqual(site.popOuts, "off")
+      XCTAssertEqual(site.camera, "always")
+      XCTAssertEqual(try SiteRecord.fetchOne(db, key: "")?.popOuts, "on")
+      XCTAssertEqual(try SiteRecord.fetchOne(db, key: "news.example")?.openIn, "sharedWithMe", "Quick Search's value")
+    }
+  }
+
+  /// Loaded, saved and loaded again: the same session, with nothing left to write.
+  func testAMigratedSessionSavesAndLoadsTheSame() throws {
+    let database = try AppDatabase(try oldDatabase())
+    let library = try SessionStore.loadLibrary(from: database)
+    let store = SessionStore(database: database, library: library)
+    store.flushSynchronously()
+    let again = try SessionStore.loadLibrary(from: database)
+    XCTAssertTrue(again.changeLog.isEmpty, "nothing more to adopt")
+    XCTAssertEqual(again.profiles, library.profiles)
+    XCTAssertEqual(again.linkRules, library.linkRules)
+    XCTAssertEqual(again.linkRules.map(\.sortKey), again.linkRules.map(\.sortKey).sorted())
+    XCTAssertEqual(again.workspaces.map(\.id), library.workspaces.map(\.id))
+    XCTAssertEqual(again.workspace(withID: home)?.folders.first?.dividers.map(\.id), [divider1, divider2])
+    XCTAssertEqual(again.applets(in: .shared).map(\.id), [applet1, applet3])
+    XCTAssertEqual(again.pagePreferences.compactMap(\.host).sorted(), ["github.com", "news.example"])
+  }
+
+  /// Applets stored before sets existed have no scope: the shared set.
+  func testAppletsWithoutASetAreTheSharedSet() throws {
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
+    let json = #"[{"id":"A1B2C3D4-0000-4000-8000-0000000000AA","url":"https://linear.app","title":"Linear","createdAt":0}]"#
+    try queue.write { db in try db.execute(sql: "INSERT INTO appState (key, value) VALUES ('applets', ?)", arguments: [json]) }
+    let loaded = try SessionStore.loadLibrary(from: try AppDatabase(queue))
+    XCTAssertEqual(loaded.applets(in: .shared).map(\.title), ["Linear"])
+  }
+
+  /// Unreadable JSON is skipped, as loading skipped it: the rest still moves.
+  func testUnreadableJSONIsSkipped() throws {
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
+    try queue.write { db in
+      for key in ["profiles", "applets", "linkRules", "deletedProfileIds", "globalPinnedExtensionIds"] {
+        try db.execute(sql: "INSERT INTO appState (key, value) VALUES (?, '{not json')", arguments: [key])
+      }
+      try db.execute(sql: """
+        INSERT INTO workspace (id, sortKey, title, isPrivate, separateCookies, autoClosing, showBadge, createdAt, folders)
+        VALUES (?, 0, 'W', 0, 0, 0, 0, ?, '[{"id":"nope"}]')
+        """, arguments: [UUID().uuidString, Date()])
+    }
+    let loaded = try SessionStore.loadLibrary(from: try AppDatabase(queue))
+    XCTAssertEqual(loaded.workspaces.map(\.title), ["W"])
+    XCTAssertEqual(loaded.profiles.map(\.id), [BrowserProfile.personalID])
+    XCTAssertTrue(loaded.allApplets.isEmpty)
+  }
+}
+
+/// Each change writes its own row, not the library's other rows (a site setting rewrote every site's before).
+@MainActor
+final class ItemRowWritesTests: XCTestCase {
+  private let library = BrowserLibrary()
+  private lazy var ws: Workspace = {
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    _ = library.changeLog.drain()
+    return ws
+  }()
+
+  private func batch() -> ChangeBatch { SessionStore.batch(for: library.changeLog.drain(), in: library) }
+
+  func testASiteSettingWritesThatSitesRowOnly() {
+    _ = ws
+    let github = PagePreference(host: "github.com"), news = PagePreference(host: "news.example")
+    library.addPagePreference(github)
+    library.addPagePreference(news)
+    XCTAssertEqual(batch().upsertSites.map(\.host).sorted(), ["github.com", "news.example"])
+    github.zoomFactor = 1.5
+    let changed = batch()
+    XCTAssertEqual(changed.upsertSites.map(\.host), ["github.com"])
+    XCTAssertEqual(changed.upsertSites.first?.zoomFactor, 1.5)
+    XCTAssertNil(changed.libraryRows)
+    library.defaultPagePreference.popOutSetting = .off
+    XCTAssertEqual(batch().upsertSites.map(\.host), [SiteRecord.defaultHost])
+    library.removePagePreference(news)
+    let removed = batch()
+    XCTAssertEqual(removed.deleteSiteHosts, ["news.example"])
+    XCTAssertTrue(removed.upsertSites.isEmpty)
+    let privateRow = github.copy(host: "github.com")
+    privateRow.camera = .deny
+    XCTAssertTrue(library.changeLog.isEmpty, "a private page's own row is never saved")
+  }
+
+  func testAProfileRuleAndSettingEachWriteTheirRow() {
+    _ = ws
+    let work = BrowserProfile(name: "Work", color: .orange)
+    library.addProfile(work)
+    let added = batch()
+    XCTAssertEqual(added.upsertProfiles.map(\.name), ["Work"])
+    XCTAssertEqual(added.upsertProfiles.first?.sortKey, 1)
+    var renamed = work
+    renamed.name = "Job"
+    library.updateProfile(renamed)
+    XCTAssertEqual(batch().upsertProfiles.map(\.name), ["Job"])
+    library.removeProfile(work.id)
+    let gone = batch()
+    XCTAssertEqual(gone.deleteProfileIds, [work.id.uuidString])
+    XCTAssertEqual(gone.deletedProfiles.map(\.id), [work.id.uuidString])
+
+    let a = library.saveLinkRule(LinkRule(text: "a.example", workspaceID: ws.id))
+    let b = library.saveLinkRule(LinkRule(text: "b.example", workspaceID: ws.id))
+    XCTAssertLessThan(a.sortKey, b.sortKey)
+    _ = batch()
+    library.removeLinkRule(id: a.id)
+    XCTAssertEqual(batch().deleteLinkRuleIds, [a.id.uuidString])
+
+    library.linkPreviewMode = .never
+    let mode = batch()
+    XCTAssertEqual(mode.settings.map(\.key), [SettingKey.linkPreviewMode])
+    XCTAssertEqual(mode.upsertSites.map(\.host), [SiteRecord.defaultHost], "the default row's pop-outs follow it")
+    library.currentWorkspace = Fixture.workspace("Other", in: library)
+    XCTAssertEqual(batch().appState.map(\.key), [AppStateKey.currentWorkspaceId])
+  }
+
+  func testAFolderAndADividerWriteTheirRowsAndGoWithTheirFolder() {
+    _ = ws
+    let folder = PageFolder(name: "F")
+    ws.insertFolder(folder)
+    let divider = PageDivider(name: "D")
+    folder.insertDivider(divider, at: 0)
+    let made = batch()
+    XCTAssertEqual(made.upsertFolders.map(\.name), ["F"])
+    XCTAssertEqual(made.upsertDividers.map(\.name), ["D"])
+    XCTAssertTrue(made.upsertWorkspaces.isEmpty, "the workspace's row isn't written for its folders")
+    divider.name = "Renamed"
+    let renamed = batch()
+    XCTAssertEqual(renamed.upsertDividers.map(\.name), ["Renamed"])
+    XCTAssertTrue(renamed.upsertFolders.isEmpty)
+    folder.removeDivider(divider)
+    XCTAssertEqual(batch().deleteDividerIds, [divider.id.uuidString])
+    ws.removeFolder(folder)
+    XCTAssertEqual(batch().deleteFolderIds, [folder.id.uuidString])
+  }
+
+  func testAppletsKeepTheirPlacesInTheirSet() throws {
+    _ = ws
+    let db = try AppDatabase.inMemory()
+    let store = SessionStore(database: db, library: library)
+    let tabs = (0..<3).map { BrowserTab(url: URL(string: "https://\($0).example"), title: "\($0)") }
+    for tab in tabs { library.insertApplet(tab, in: .shared) }
+    store.flushSynchronously()
+    library.moveApplet(tabs[2], to: 0)
+    XCTAssertEqual(library.changeLog.dirtyApplets.count, 1, "only the moved one")
+    store.flushSynchronously()
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .shared).map(\.title), ["2", "0", "1"])
+  }
+}
