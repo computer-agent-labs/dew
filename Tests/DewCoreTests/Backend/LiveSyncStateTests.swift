@@ -1,0 +1,331 @@
+import GRDB
+import XCTest
+@testable import DewCore
+
+/// Live sync on the item tables: changes come from the session store's batches, the state is in the database, a new Mac
+/// rebuilds everything from records, and history, cookies, dividers and settings are records.
+@MainActor
+final class LiveSyncStateTests: XCTestCase {
+  private var server: FakeLiveServer!
+  private var a: LiveMac!
+  private var b: LiveMac!
+
+  override func setUp() async throws {
+    server = FakeLiveServer()
+    a = await LiveMac("mac-a", server: server)
+    b = await LiveMac("mac-b", server: server)
+  }
+
+  /// A Mac with something of everything live sync carries.
+  private func furnish(_ mac: LiveMac) async throws -> (work: Workspace, folder: PageFolder, profile: BrowserProfile) {
+    let work = Fixture.workspace("Work", in: mac.library)
+    work.icon = "💼"
+    let root = Fixture.tab("https://example.com/root", title: "Root", in: work)
+    Fixture.tab("https://example.com/child", title: "Child", in: work, parent: root)
+    let other = Fixture.tab("https://example.com/other", title: "Other", in: work)
+    let folder = PageFolder(name: "Projects", icon: "📁")
+    work.insertFolder(folder)
+    let reading = PageDivider(name: "Reading"), later = PageDivider(name: "Later")
+    folder.insertDivider(reading, at: 0)
+    folder.insertDivider(later, at: 1)
+    other.setMembership(FolderMembership(folderID: folder.id, dividerID: reading.id))
+    let profile = BrowserProfile(name: "Client", color: .green)
+    mac.library.addProfile(profile)
+    let mail = Fixture.workspace("Mail", in: mac.library)
+    mail.profileID = profile.id
+    mac.library.insertApplet(BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar"), in: .shared)
+    mac.library.insertApplet(BrowserTab(url: URL(string: "https://linear.app")!, title: "Linear"), in: .shared)
+    let site = PagePreference(host: "news.example")
+    site.zoomFactor = 1.25
+    site.camera = .deny
+    mac.library.addPagePreference(site)
+    mac.library.saveLinkRule(LinkRule(text: "github.com", workspaceID: work.id))
+    mac.library.linkPreviewMode = .withoutRule
+    mac.library.defaultProfileID = profile.id
+    mac.preferences.enableAnimations = false
+    mac.preferences.colorScheme = .dark
+    mac.preferences.prefer60FPS = false
+    mac.backend.dewAgentSettings.magicRename = false
+    let visit = Date(timeIntervalSince1970: mac.clock - 3600)
+    _ = try await mac.history.recordVisit(.init(url: URL(string: "https://example.com/root")!, title: "Root", visitTime: visit))
+    _ = try await mac.history.recordVisit(.init(url: URL(string: "https://old.example")!, title: "Old",
+                                                visitTime: Date(timeIntervalSince1970: mac.clock - 100 * 86_400)))
+    mac.cookieStore.set("session", "s3cr3t", domain: ".example.com")
+    FolderLayout.normalize(work)
+    return (work, folder, profile)
+  }
+
+  func testANewMacRebuildsEverythingFromRecords() async throws {
+    let (work, folder, profile) = try await furnish(a)
+    try await a.start()
+    // B is new: its first launch made an untouched Home workspace.
+    let home = Workspace(title: "Home", icon: "🏠")
+    b.library.addToWorkspaces(home)
+    b.library.currentWorkspace = home
+    try await b.start()
+
+    XCTAssertNil(b.library.workspace(withID: home.id), "the new Mac's untouched Home gave way to the account's")
+    XCTAssertNil(server.row("workspace", home.id.uuidString), "and never went up")
+    let ws = try XCTUnwrap(b.library.workspace(withID: work.id))
+    XCTAssertEqual(ws.icon, "💼")
+    XCTAssertEqual(ws.tabs.map(\.title), ["Root", "Child", "Other"])
+    XCTAssertEqual(ws.tabs[1].parent?.title, "Root")
+    XCTAssertEqual(ws.folder(withID: folder.id)?.dividers.map(\.name), ["Reading", "Later"])
+    XCTAssertEqual(b.page("Other")?.membership?.dividerID, folder.dividers[0].id)
+    XCTAssertEqual(b.library.profile(withID: profile.id)?.name, "Client")
+    XCTAssertEqual(b.workspace("Mail")?.profileID, profile.id)
+    XCTAssertEqual(b.library.applets(in: .shared).map(\.title), ["Calendar", "Linear"])
+    let site = try XCTUnwrap(b.library.pagePreferences.first { $0.host == "news.example" })
+    XCTAssertEqual(site.zoomFactor, 1.25)
+    XCTAssertEqual(site.camera, .deny)
+    XCTAssertEqual(b.library.linkRules.map(\.text), ["github.com"])
+    XCTAssertEqual(b.library.linkPreviewMode, .withoutRule)
+    XCTAssertEqual(b.library.defaultProfileID, profile.id)
+    XCTAssertFalse(b.preferences.enableAnimations)
+    XCTAssertEqual(b.preferences.colorScheme, .dark)
+    XCTAssertTrue(b.preferences.prefer60FPS, "120 FPS is this Mac's own")
+    XCTAssertFalse(b.backend.dewAgentSettings.magicRename)
+    let visits = try await b.history.visits(for: URL(string: "https://example.com/root")!)
+    XCTAssertEqual(visits.count, 1)
+    let old = try await b.history.visits(for: URL(string: "https://old.example")!)
+    XCTAssertEqual(old.count, 1, "and older visits: history syncs for good")
+    await a.live.checkCookies()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.cookieStore.value("session"), "s3cr3t")
+    XCTAssertFalse(b.live.state.hasPending, "nothing that came down goes back up")
+  }
+
+  func testTwoMacsEditingDifferentDividersOfAFolderBothKeepTheirEdit() async throws {
+    let (_, folder, _) = try await furnish(a)
+    try await a.start()
+    try await b.start()
+    server.offline = true
+    a.clock += 10
+    folder.dividers[0].name = "Reading (A)"
+    try await a.round()
+    b.clock += 20
+    let bFolder = try XCTUnwrap(b.workspace("Work")?.folder(withID: folder.id))
+    bFolder.dividers[1].isCollapsed = true
+    bFolder.dividers[1].name = "Later (B)"
+    try await b.round()
+    server.offline = false
+    try await a.round()
+    try await b.round()
+    try await a.round()
+    for mac in [a!, b!] {
+      let f = try XCTUnwrap(mac.workspace("Work")?.folder(withID: folder.id))
+      XCTAssertEqual(f.dividers.map(\.name), ["Reading (A)", "Later (B)"], mac.deviceID)
+      XCTAssertTrue(f.dividers[1].isCollapsed)
+    }
+  }
+
+  func testDividersAddedAtTheSamePlaceOnTwoMacsEndUpInOneOrderAndAMoveSendsTheMovedOneOnly() async throws {
+    let (_, folder, _) = try await furnish(a)
+    try await a.start()
+    try await b.start()
+    server.offline = true
+    a.clock += 10
+    folder.insertDivider(PageDivider(name: "From A"), at: 1)
+    try await a.round()
+    b.clock += 20
+    let bFolder = try XCTUnwrap(b.workspace("Work")?.folder(withID: folder.id))
+    bFolder.insertDivider(PageDivider(name: "From B"), at: 1)
+    try await b.round()
+    server.offline = false
+    for _ in 0..<3 {
+      try await a.round()
+      try await b.round()
+    }
+    let orders = try [a!, b!].map { mac in try XCTUnwrap(mac.workspace("Work")?.folder(withID: folder.id)).dividers }
+    XCTAssertEqual(orders[0].map(\.name), orders[1].map(\.name))
+    XCTAssertEqual(Set(orders[0].map(\.name)), ["Reading", "From A", "From B", "Later"])
+    for dividers in orders { XCTAssertEqual(Set(dividers.map(\.sortKey)).count, 4, "each at a place of its own") }
+
+    let seqs = { Dictionary(uniqueKeysWithValues: self.server.rows(LiveSyncRecords.divider).map { ($0.id, $0.seq) }) }
+    let before = seqs()
+    let last = try XCTUnwrap(folder.dividers.last)
+    folder.insertDivider(last, at: 0)
+    try await a.round()
+    let after = seqs()
+    XCTAssertEqual(Set(after.keys.filter { after[$0] != before[$0] }), [last.id.uuidString])
+    try await b.round()
+    XCTAssertEqual(b.workspace("Work")?.folder(withID: folder.id)?.dividers.map(\.name), folder.dividers.map(\.name))
+  }
+
+  func testPreferencesAndDewAgentSettingsAreRecords() async throws {
+    try await a.start()
+    try await b.start()
+    a.preferences.reduceHints = true
+    a.preferences.languagesWithTranslationDisabled = ["fr"]
+    try await Task.sleep(for: .milliseconds(20))
+    try await a.round()
+    try await b.round()
+    XCTAssertTrue(b.preferences.reduceHints)
+    XCTAssertEqual(b.preferences.languagesWithTranslationDisabled, ["fr"])
+    // The tone, role and Custom instructions an older build synced are no longer written.
+    let dewAgent = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID))
+    for gone in ["tone", "role", "instructions"] { XCTAssertNil(dewAgent.fields[gone], gone) }
+    let preferences = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.preferencesID))
+    for perMac in ["prefer60FPS", "enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
+                   "appsWithoutAsking"] {
+      XCTAssertNil(preferences.fields[perMac], "\(perMac) is this Mac's own")
+    }
+    try await Task.sleep(for: .milliseconds(20))
+    try await b.round()
+    XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
+  }
+
+  func testOnlyTheItemsThatChangedAreCompared() async throws {
+    let (work, _, _) = try await furnish(a)
+    try await a.start()
+    let page = work.tabs[0]
+    page.overriddenTitle = "Renamed"
+    let drained = a.library.changeLog.drain()
+    let records = LiveSyncRecords.records(for: drained, in: a.live.sources)
+    XCTAssertEqual(Set(records.keys), [LiveRecordKey(LiveSyncRecords.page, page.id.uuidString), LiveRecordKey(LiveSyncRecords.workspace, work.id.uuidString)],
+                   "the page (and its workspace), not the library")
+    let writes = try XCTUnwrap(a.live.liveWrites(for: drained))
+    XCTAssertEqual(writes.rows.map(\.key), ["page/\(page.id.uuidString)"], "one record's state written")
+  }
+
+  func testTheStateIsInTheDatabaseAndAnOfflineEditSurvivesARelaunch() async throws {
+    let (work, _, _) = try await furnish(a)
+    try await a.start()
+    try await b.start()
+    let rows = try await a.database.writer.read { db in try LiveRecordRow.fetchCount(db) }
+    XCTAssertGreaterThan(rows, 10, "every record's base is a row")
+    let cursor = try await a.database.writer.read { db in try LiveMetaRecord.fetchOne(db, key: LiveMetaRecord.cursor)?.value }
+    XCTAssertEqual(cursor.flatMap { Int($0) }, a.live.state.cursor)
+
+    server.offline = true
+    a.clock += 10
+    work.title = "Renamed offline"
+    try await a.round()
+    XCTAssertTrue(a.live.state.hasPending)
+    try await a.relaunch()
+    XCTAssertTrue(a.live.state.hasPending, "the pending rename came back from the database")
+    XCTAssertEqual(a.live.state.pending["workspace/\(work.id.uuidString)"]?.fields["title"]?.time, (a.clock * 1000).rounded(),
+                   "with the time it was made")
+    server.offline = false
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.library.workspace(withID: work.id)?.title, "Renamed offline")
+  }
+
+  func testHistoryVisitsAndClearsGoToTheOtherMac() async throws {
+    let (_, _, _) = try await furnish(a)
+    try await a.start()
+    try await b.start()
+    _ = try await b.history.recordVisit(.init(url: URL(string: "https://b.example")!, title: "From B", visitTime: Date(timeIntervalSince1970: b.clock)))
+    b.live.visitRecorded()
+    try await b.round()
+    try await a.round()
+    let fromB = try await a.history.visits(for: URL(string: "https://b.example")!)
+    XCTAssertEqual(fromB.count, 1)
+    XCTAssertEqual(server.rows(LiveSyncRecords.visit).count, 3, "each visit once")
+
+    try await a.history.clear()
+    a.live.historyCleared(since: nil)
+    try await a.round()
+    try await b.round()
+    let cleared = try await b.history.visits(for: URL(string: "https://b.example")!)
+    let root = try await b.history.visits(for: URL(string: "https://example.com/root")!)
+    XCTAssertTrue(cleared.isEmpty, "cleared there too")
+    XCTAssertTrue(root.isEmpty)
+  }
+
+  /// A site's cookies go as a set (they often only work together): the newest set wins whole.
+  func testASitesCookiesWinAsAWholeSet() async throws {
+    try await a.start()
+    try await b.start()
+    a.cookieStore.set("session", "a-account", domain: ".shop.example")
+    a.cookieStore.set("csrf", "a-token", domain: "www.shop.example")
+    a.cookieStore.set("pref", "dark", domain: ".news.example")
+    await a.live.checkCookies()
+    try await a.round()
+    let record = try XCTUnwrap(server.row(LiveSyncRecords.cookies, "personal/shop.example"), "one record per site, subdomains included")
+    XCTAssertEqual(record.fields.keys.sorted(), ["cookies"], "the whole set in one field")
+    // B signs in to the shop with another account, later: its set replaces A's on both Macs, never a mix.
+    try await b.round()
+    XCTAssertEqual(b.cookieStore.value("session"), "a-account")
+    b.clock += 20
+    b.cookieStore.set("session", "b-account", domain: ".shop.example")
+    b.cookieStore.cookies[.shared]?[CookieRecord(domain: "www.shop.example", name: "csrf", path: "/", value: "").key] = nil
+    await b.live.checkCookies()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(a.cookieStore.value("session"), "b-account")
+    XCTAssertNil(a.cookieStore.value("csrf"), "A's other cookie of that site went with the set")
+    XCTAssertEqual(a.cookieStore.value("pref"), "dark", "another site's set is its own")
+
+    // B signs out of the shop: an empty set, and the site's cookies go on A.
+    b.clock += 20
+    b.cookieStore.cookies[.shared] = b.cookieStore.cookies[.shared]?.filter { !$0.value.domain.hasSuffix("shop.example") }
+    await b.live.checkCookies()
+    try await b.round()
+    try await a.round()
+    XCTAssertNil(a.cookieStore.value("session"))
+    XCTAssertEqual(a.cookieStore.value("pref"), "dark")
+  }
+
+  /// A new Mac's first download, cut off half-way, picks up where it stopped after a relaunch, and nothing of this Mac's
+  /// goes up before it's done.
+  func testAJoinCutOffHalfWayResumes() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    for i in 0..<1200 { Fixture.tab("https://example.com/\(i)", title: "\(i)", in: work) }
+    try await a.start()
+    XCTAssertGreaterThan(server.rows(LiveSyncRecords.page).count, 1000)
+    let mine = Fixture.workspace("Only on B", in: b.library)
+    server.pullsBeforeFailing = 2
+    b.live.refresh()
+    try await b.settle()
+    XCTAssertTrue(b.live.state.joining, "stopped half-way")
+    XCTAssertGreaterThan(b.live.state.cursor, 0)
+    XCTAssertNil(server.row(LiveSyncRecords.workspace, mine.id.uuidString), "nothing went up meanwhile")
+    let cursor = b.live.state.cursor
+    try await b.relaunch()
+    XCTAssertTrue(b.live.state.joining, "still joining after the relaunch")
+    XCTAssertGreaterThanOrEqual(b.live.state.cursor, cursor, "from where it stopped")
+    server.pullsBeforeFailing = nil
+    try await b.round()
+    XCTAssertFalse(b.live.state.joining)
+    XCTAssertEqual(b.library.workspace(withID: work.id)?.tabs.count, 1200)
+    XCTAssertNotNil(server.row(LiveSyncRecords.workspace, mine.id.uuidString), "then what only B had went up")
+  }
+
+  /// Years of history go up in pushes of 500, one sync after the other.
+  func testALongHistoryGoesUpInBatches() async throws {
+    let start = a.clock - 3 * 365 * 86_400
+    for i in 0..<1_600 {
+      _ = try await a.history.recordVisit(.init(url: URL(string: "https://example.com/\(i % 50)")!, title: "\(i)",
+                                                visitTime: Date(timeIntervalSince1970: start + Double(i) * 3600)))
+    }
+    let pushes = server.pushes
+    try await a.start()
+    XCTAssertEqual(server.rows(LiveSyncRecords.visit).count, 1_600)
+    XCTAssertGreaterThanOrEqual(server.pushes - pushes, 4, "500 a push")
+    try await b.start()
+    let visits = try await b.history.visitCount()
+    XCTAssertEqual(visits, 1_600, "all of it on the other Mac")
+  }
+
+  func testAMacWhoseCursorIsOlderThanAPrunedDeleteDownloadsEverythingAgain() async throws {
+    let (work, _, _) = try await furnish(a)
+    try await a.start()
+    try await b.start()
+    let page = try XCTUnwrap(a.page("Other"))
+    server.offline = true
+    try await b.round()
+    server.offline = false
+    work.removeFromTabs(page)
+    try await a.round()
+    server.pruneTombstones()
+    Fixture.tab("https://example.com/new", title: "New", in: work)
+    try await a.round()
+    try await b.round()
+    XCTAssertNil(b.page("Other"), "the delete it never saw")
+    XCTAssertNotNil(b.page("New"))
+    XCTAssertEqual(Set(b.workspace("Work")?.tabs.compactMap(\.title) ?? []), ["Root", "Child", "New"])
+  }
+}

@@ -1,10 +1,71 @@
 import XCTest
 @testable import DewCore
 
-/// Sync's switches (`SyncService`): earlier builds' keys move, the auto-sync options' rules, the status text and the
-/// account ids.
+/// Sync's switches and account (`SyncService`): auto-sync belongs to an account, the switches are this Mac's, earlier
+/// builds' keys move, and live sync follows them.
 @MainActor
 final class SyncServiceTests: XCTestCase {
+  private var server: FakeLiveServer!
+  private var backend: DewBackend!
+  private var sync: SyncService!
+  private var defaults: UserDefaults!
+  private var toasts: [(title: String, negative: Bool)] = []
+
+  override func setUp() async throws {
+    server = FakeLiveServer()
+    let config = DewBackendConfig.custom(api: URL(string: "https://api.test")!, deviceID: "mac-a", deviceName: "Mac A")
+    backend = DewBackend(config: config, transport: server, tokenStore: MemoryDewTokenStore(), defaults: SyncFixtures.defaults())
+    backend.toast = { [weak self] title, _, _, negative in self?.toasts.append((title, negative)) }
+    await backend.account.signIn(email: "tester@example.com")
+    await backend.account.submitCode("123456")
+    XCTAssertTrue(backend.account.isSignedIn)
+    defaults = SyncFixtures.defaults()
+    SyncService.store(.session, in: defaults)
+    defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.autoSyncAccount)
+    defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.lastAccount)
+    sync = SyncService(backend: backend, defaults: defaults, modals: ModalCenter())
+  }
+
+  func testAnotherAccountFindsAutoSyncOff() {
+    sync.accountSeen(DewUser(id: UUID().uuidString, email: "someone@example.com"))
+    XCTAssertTrue(sync.autoSync.isEmpty, "auto-sync is off for the new account")
+    XCTAssertEqual(toasts.last?.title, "Auto-sync is off for someone@example.com")
+    XCTAssertEqual(SyncService.storedAutoSync(in: defaults), [])
+    XCTAssertNil(sync.lastSync, "the status is the new account's")
+  }
+
+  func testAutoSyncTurnedOnWhileSignedOutBelongsToTheNextAccount() {
+    backend.account.logOut()
+    sync.setAutoSync([.session], showNotification: false)
+    XCTAssertNil(defaults.string(forKey: SyncService.Keys.autoSyncAccount))
+    let other = UUID()
+    sync.accountSeen(DewUser(id: other.uuidString, email: "c@example.com"))
+    XCTAssertEqual(sync.autoSync, [.session], "kept")
+    XCTAssertEqual(defaults.string(forKey: SyncService.Keys.autoSyncAccount), other.uuidString)
+  }
+
+  // MARK: Switches
+
+  func testAutoSyncPreferenceToastAndLiveSyncFollowing() {
+    let live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: BrowserLibrary()), session: nil, history: nil)
+    live.sync = sync
+    sync.live = live
+    sync.setAutoSync([.session, .cookies], showNotification: true)
+    XCTAssertEqual(toasts.last?.title, "Auto-sync preferences updated!")
+    XCTAssertEqual(defaults.string(forKey: SyncService.Keys.autoSyncAccount), FakeLiveServer.accountID.uuidString)
+    XCTAssertTrue(live.isActive, "on with Workspaces & Pages")
+    sync.setAutoSync([], showNotification: false)
+    XCTAssertFalse(live.isActive)
+    XCTAssertEqual(defaults.object(forKey: SyncService.Keys.syncsWorkspaces) as? Bool, false)
+    XCTAssertEqual(defaults.object(forKey: SyncService.Keys.syncsCookies) as? Bool, false)
+  }
+
+  func testSyncNowWithAutoSyncOffSaysWhereToTurnItOn() async {
+    sync.setAutoSync([], showNotification: false)
+    await sync.syncNow()
+    XCTAssertEqual(toasts.last?.title, "Sync is off")
+  }
+
   /// Earlier builds saved auto-sync as a bitmask (with its Private Browsing bit) and the explainer under an older name;
   /// what snapshot sync kept goes.
   func testEarlierBuildsKeysMoveOrGo() {

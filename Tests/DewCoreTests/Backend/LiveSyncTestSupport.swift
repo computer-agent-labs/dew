@@ -1,0 +1,290 @@
+import Foundation
+import XCTest
+@testable import DewCore
+
+/// An in-memory Dew server for live sync tests: email sign-in, `GET /v1/me`, and the records API with the server's merge
+/// rules (the later field time wins, equal times go to the larger device id, tombstones, a whole
+/// record made after its delete comes back, epochs). Several Macs (backends) can share one.
+final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
+  struct Row {
+    var collection: String
+    var id: String
+    var seq: Int
+    var device: String
+    var fields: [String: Any]
+    var times: [String: Double]
+    var deletedAt: Double?
+  }
+
+  static let accountID = UUID(uuidString: "5E0C4E7A-1D2B-4C3D-8E9F-0A1B2C3D4E5F")!
+
+  private let lock = NSLock()
+  private var rows: [String: Row] = [:]
+  private var seq = 0
+  private var _epoch = 0
+  private var _pushes = 0
+  private var _offline = false
+  private var floor = 0
+
+  var epoch: Int { lock.withLock { _epoch } }
+  /// Pushes received.
+  var pushes: Int { lock.withLock { _pushes } }
+  /// Every request fails as if the Mac were offline.
+  var offline: Bool {
+    get { lock.withLock { _offline } }
+    set { lock.withLock { _offline = newValue } }
+  }
+
+  func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
+
+  /// "Reset account": a new epoch, no records.
+  func reset() { lock.withLock { _epoch += 1; rows = [:] } }
+
+  /// Rows of a collection, by id.
+  func rows(_ collection: String) -> [Row] { lock.withLock { rows.values.filter { $0.collection == collection } } }
+
+  /// The server's `prune`: tombstones go, and a cursor older than the newest of them downloads everything again.
+  func pruneTombstones() {
+    lock.withLock {
+      for (key, row) in rows where row.deletedAt != nil {
+        floor = max(floor, row.seq)
+        rows[key] = nil
+      }
+    }
+  }
+
+  /// Pulls that go through before the next ones fail (a download cut off half-way); nil: all go through.
+  var pullsBeforeFailing: Int? {
+    get { lock.withLock { _pullsBeforeFailing } }
+    set { lock.withLock { _pullsBeforeFailing = newValue } }
+  }
+  private var _pullsBeforeFailing: Int?
+
+  /// The paths asked for, in order.
+  var requests: [String] { lock.withLock { _requests } }
+  private var _requests: [String] = []
+
+  func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    lock.withLock { _requests.append(request.url?.path ?? "") }
+    if offline { throw URLError(.notConnectedToInternet) }
+    let url = request.url!
+    let method = request.httpMethod ?? "GET"
+    let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+    func json(_ object: Any, _ status: Int = 200) -> (Data, HTTPURLResponse) {
+      (try! JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+    let user: [String: Any] = ["id": Self.accountID.uuidString, "name": "Tester", "email": "tester@example.com", "providers": ["email"]]
+    switch (method, url.path) {
+    case ("POST", "/v1/auth/email/start"): return json(["sent": true], 202)
+    case ("POST", "/v1/auth/email/verify"): return json(["token": "dew_tester", "user": user, "isNew": false])
+    case ("GET", "/v1/me"): return json(["user": user, "sync": ["head": NSNull()]])
+    case ("GET", "/v1/sync/head"): return json(["head": NSNull()])
+    case ("GET", "/v1/sync/records"):
+      if lock.withLock({ () -> Bool in
+        guard let left = _pullsBeforeFailing else { return false }
+        _pullsBeforeFailing = left - 1
+        return left <= 0
+      }) { throw URLError(.networkConnectionLost) }
+      let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+      let after = Int(q.first { $0.name == "after" }?.value ?? "0") ?? 0
+      let limit = Int(q.first { $0.name == "limit" }?.value ?? "500") ?? 500
+      return json(lock.withLock { page(after: after, limit: limit) })
+    case ("POST", "/v1/sync/records"):
+      return lock.withLock {
+        if let e = body["epoch"] as? Int, e != _epoch {
+          return json(["error": ["code": "epoch_changed", "message": "reset", "epoch": _epoch]], 409)
+        }
+        _pushes += 1
+        let device = body["deviceId"] as? String ?? ""
+        for change in body["changes"] as? [[String: Any]] ?? [] { merge(change, device: device) }
+        return json(page(after: body["after"] as? Int ?? 0, limit: 500, pusher: device))
+      }
+    default:
+      return json(["error": ["code": "not_found", "message": "no route"]], 404)
+    }
+  }
+
+  private func page(after: Int, limit: Int, pusher: String? = nil) -> [String: Any] {
+    if after > 0 && after < floor { return ["epoch": _epoch, "seq": seq, "more": false, "cursor": after, "records": [], "reset": true] }
+    let sorted = rows.values.filter { $0.seq > after }.sorted { $0.seq < $1.seq }
+    let kept = sorted.prefix(limit)
+    let more = sorted.count > limit
+    let sent = kept.filter { !($0.device == pusher && $0.collection == "visit" && $0.deletedAt == nil) }
+    return ["epoch": _epoch, "seq": seq, "more": more, "cursor": more ? kept.last!.seq : max(seq, after), "records": sent.map { r -> [String: Any] in
+      var o: [String: Any] = ["collection": r.collection, "id": r.id, "seq": r.seq, "device": r.device, "deleted": r.deletedAt != nil,
+                              "fields": r.fields, "times": r.times]
+      if let d = r.deletedAt { o["deletedAt"] = d }
+      return o
+    }]
+  }
+
+  private func merge(_ change: [String: Any], device: String) {
+    let collection = change["collection"] as! String
+    let id = change["id"] as! String
+    let key = "\(collection)/\(id)"
+    let row = rows[key]
+    func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
+      seq += 1
+      rows[key] = Row(collection: collection, id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt)
+    }
+    if let at = change["delete"] as? Double {
+      guard let row else { return write([:], [:], at) }
+      if row.deletedAt != nil { return }
+      if at >= (row.times.values.max() ?? 0) { write([:], [:], at) }
+      return
+    }
+    let set = (change["set"] as? [String: [Any]] ?? [:]).mapValues { (value: $0[0], time: ($0[1] as? NSNumber)?.doubleValue ?? 0) }
+    guard let row else {
+      // Only a whole record makes one (a patch of a pruned one is dropped).
+      if change["create"] as? Bool == true { write(set.mapValues(\.value), set.mapValues(\.time), nil) }
+      return
+    }
+    if let deletedAt = row.deletedAt {
+      if change["create"] as? Bool == true, (set.values.map(\.time).max() ?? 0) > deletedAt { write(set.mapValues(\.value), set.mapValues(\.time), nil) }
+      return
+    }
+    var fields = row.fields
+    var times = row.times
+    var changed = false
+    for (field, pair) in set {
+      let known = times[field]
+      let same = (try? JSONSerialization.data(withJSONObject: [fields[field] ?? NSNull()])) == (try? JSONSerialization.data(withJSONObject: [pair.value]))
+      if known == nil || pair.time > known! || (pair.time == known! && device > row.device && !same) {
+        fields[field] = pair.value
+        times[field] = pair.time
+        changed = true
+      }
+    }
+    if changed { write(fields, times, nil) }
+  }
+
+  func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, any Error>) {
+    throw DewAPIError.transport("not used")
+  }
+}
+
+/// A cookie store in memory (the engine's, in the app).
+@MainActor
+final class FakeCookieStore: LiveCookieStore {
+  var cookies: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
+
+  func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+    (cookies[profile] ?? [:]).values.filter { !$0.isExpired(at: Date()) }.sorted { $0.name < $1.name }
+  }
+
+  func importCookies(_ list: [CookieRecord], profile: ProfileKind) async -> Int {
+    for c in list {
+      if c.isExpired(at: Date()) { cookies[profile]?[c.key] = nil } else { cookies[profile, default: [:]][c.key] = c }
+    }
+    return list.count
+  }
+
+  func flushCookies(profile: ProfileKind) async {}
+
+  func set(_ name: String, _ value: String, domain: String, profile: ProfileKind = .shared) {
+    let c = CookieRecord(domain: domain, name: name, path: "/", value: value, isSecure: true, expiresDate: Date().addingTimeInterval(86_400 * 30))
+    cookies[profile, default: [:]][c.key] = c
+  }
+
+  func value(_ name: String, profile: ProfileKind = .shared) -> String? { cookies[profile]?.values.first { $0.name == name }?.value }
+}
+
+/// A Mac for live sync tests: its own database (session store, history), library, backend (signed in), preferences,
+/// cookies and live sync, on a shared `FakeLiveServer`, with a clock the test moves.
+@MainActor
+final class LiveMac {
+  let deviceID: String
+  let database: AppDatabase
+  private(set) var library: BrowserLibrary
+  private(set) var session: SessionStore
+  let history: HistoryStore
+  let backend: DewBackend
+  let sync: SyncService
+  let preferences: Preferences
+  let cookieStore = FakeCookieStore()
+  private(set) var live: LiveSyncService
+  let server: FakeLiveServer
+  var clock: Double
+  var loaded: Set<UUID> = []
+
+  init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary()) async {
+    self.deviceID = deviceID
+    self.server = server
+    self.library = library
+    self.clock = clock
+    database = try! AppDatabase.inMemory()
+    session = SessionStore(database: database, library: library)
+    history = HistoryStore(database: database)
+    let config = DewBackendConfig.custom(api: URL(string: "https://api.test")!, deviceID: deviceID, deviceName: "Mac \(deviceID)")
+    let defaults = SyncFixtures.defaults()
+    preferences = Preferences(defaults: defaults)
+    backend = DewBackend(config: config, transport: server, tokenStore: MemoryDewTokenStore(), defaults: defaults)
+    await backend.account.signIn(email: "tester@example.com")
+    await backend.account.submitCode("123456")
+    SyncService.store([.session, .cookies], in: defaults)
+    defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.autoSyncAccount)
+    sync = SyncService(backend: backend, defaults: defaults, modals: nil)
+    live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library), session: session, history: history)
+    live = makeLive()
+  }
+
+  private func makeLive() -> LiveSyncService {
+    let live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library, preferences: preferences,
+                                                                           dewAgent: backend.dewAgentSettings),
+                               session: session, history: history)
+    live.sync = sync
+    sync.live = live
+    live.cookies = LiveCookies(store: cookieStore)
+    live.usesDoorbell = false
+    // Only the test's own rounds sync.
+    live.pollInterval = .seconds(3600)
+    live.urgentDelay = .seconds(3600)
+    live.ambientDelay = .seconds(3600)
+    live.cookieInterval = .seconds(3600)
+    live.isLoaded = { [weak self] tab in self?.loaded.contains(tab.id) ?? false }
+    live.now = { [weak self] in Date(timeIntervalSince1970: self?.clock ?? 0) }
+    return live
+  }
+
+  /// Turns live sync on and waits for its first sync.
+  func start() async throws {
+    live.refresh()
+    XCTAssertTrue(live.isActive)
+    try await settle()
+    await live.syncNow()
+    try await settle()
+    await session.waitForWrites()
+  }
+
+  /// Quits and launches again: the library and live sync's state come back from the database.
+  func relaunch() async throws {
+    live.refresh()
+    session.flushSynchronously()
+    await session.waitForWrites()
+    sync.setAutoSync([], showNotification: false)
+    live.refresh()
+    library = try SessionStore.loadLibrary(from: database)
+    session = SessionStore(database: database, library: library)
+    session.startAutosave()
+    live = makeLive()
+    sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await settle()
+  }
+
+  /// Moves the clock on, writes what changed (the session store's write-behind), syncs, and waits until nothing runs.
+  func round(after seconds: Double = 1) async throws {
+    clock += seconds
+    session.flush()
+    try await settle()
+    await live.syncNow()
+    try await settle()
+    await session.waitForWrites()
+  }
+
+  func settle() async throws {
+    for _ in 0..<2000 where live.isSyncing { try await Task.sleep(for: .milliseconds(5)) }
+  }
+
+  func workspace(_ title: String) -> Workspace? { library.workspaces.first { $0.title == title } }
+  func page(_ title: String) -> BrowserTab? { (library.workspaces + library.archivedWorkspaces).flatMap(\.tabs).first { $0.title == title } }
+}
