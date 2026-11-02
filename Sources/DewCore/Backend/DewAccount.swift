@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The Dew account: sign-in with an emailed code or link, Apple or Google; the hourly check-in; log out; bringing a
+/// The Dew account: sign-in with an emailed code or link, Apple or Google; the hourly check-in; log out; and bringing a
 /// SigmaOS profile over.
 ///
 /// Signing in or out never deletes workspaces and pages, and each account's are its own: a session runs only on its own
@@ -130,6 +130,8 @@ public final class DewAccount {
   @ObservationIgnored public var onSignedOut: (() -> Void)?
   /// A check-in found an account without a name ("How should we call you?").
   @ObservationIgnored public var onMissingName: (() -> Void)?
+  /// A new account's "How should we call you?" was answered or skipped: the sign-in's own questions are over.
+  @ObservationIgnored public var onSignInSettled: (() -> Void)?
   /// The account folder this launch has open (`AccountData`). A session for another account never runs on it: the
   /// sign-in, or the check-in that names the account, hands it to a launch on that account's folder. Nil: the Mac's
   /// data isn't divided by account (automated runs, unit tests).
@@ -149,14 +151,13 @@ public final class DewAccount {
     self.api = api
     self.tokenStore = tokenStore
     self.defaults = defaults
-    token = tokenStore.load()
-    if let stored = token, !stored.hasPrefix(Self.tokenPrefix) {
-      // An older session: Dew's server doesn't know it. Signed out, with the reason, nothing else touched.
-      tokenStore.delete()
-      token = nil
-      defaults.removeObject(forKey: Self.profileDefaultsKey)
-      signedOutReason = "Dew has its own accounts now. Sign in again to keep syncing and using Dew Agent."
-    }
+    loadStoredSession()
+  }
+
+  /// The session in the token store. A token that isn't Dew's (not `dew_…`) is never sent: signed out, until a sign-in
+  /// replaces it.
+  private func loadStoredSession() {
+    token = tokenStore.load().flatMap { $0.hasPrefix(Self.tokenPrefix) ? $0 : nil }
     if token != nil {
       profile = defaults.data(forKey: Self.profileDefaultsKey).flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
       isSignedIn = true
@@ -186,6 +187,18 @@ public final class DewAccount {
     accountData = nil
     onSignedOut = nil
     onUserRefreshed = nil
+    onSignInSettled = nil
+  }
+
+  /// As at launch, from what's stored now.
+  public func reloadStoredSession() {
+    timers.forEach { $0.cancel() }
+    timers = []
+    profile = nil
+    isSignedIn = false
+    signedOutReason = nil
+    lastError = nil
+    loadStoredSession()
   }
 
   // MARK: Sign-in
@@ -266,6 +279,7 @@ public final class DewAccount {
     do {
       try await updateName(trimmed)
       signInStep = .idle
+      onSignInSettled?()
     } catch {
       signInStep = .failed(Self.signInFailureMessage(error))
     }
@@ -273,7 +287,9 @@ public final class DewAccount {
 
   /// "Skip" on "How should we call you?": the account keeps no name (the check-in asks again later).
   public func skipName() {
-    if signInStep == .askForName { signInStep = .idle }
+    guard signInStep == .askForName else { return }
+    signInStep = .idle
+    onSignInSettled?()
   }
 
   /// A sign-in provider (Apple, Google) failed before reaching the server. Cancelling isn't a failure.
@@ -541,6 +557,16 @@ public final class DewAccount {
     p.providers = user.providers
     p.accountMarks = user.accountMarks
     if let createdAt = user.createdAt { p.createdAt = createdAt }
+  }
+
+  /// The account as the server answered for `token`'s session, kept here (nothing when another session took over).
+  func applyUser(_ user: DewUser, token: String) {
+    if var p = profile, token == self.token { apply(user, to: &p); profile = p; persistProfile() }
+  }
+
+  /// The account as the server answered after bringing data over, for the same account (or one not known yet).
+  func adoptImported(_ user: DewUser) {
+    if var p = profile, p.userID == nil || p.userID == user.id { apply(user, to: &p); profile = p; persistProfile() }
   }
 
   private func persistProfile() {

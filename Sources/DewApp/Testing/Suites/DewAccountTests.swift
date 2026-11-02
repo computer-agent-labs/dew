@@ -699,6 +699,7 @@ final class DewAccountSuites: E2ESuiteProvider {
 
       s.addTests(at: "accountInformation")
       addSetupTests(s)
+      addSigmaOSMoveTests(s)
     }]
   }
 }

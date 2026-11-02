@@ -2,7 +2,7 @@ import Foundation
 
 /// A WebKit cookie store of SigmaOS and the Chromium profile its cookies go to.
 public struct LegacyCookieSource: Sendable, Equatable {
-  public enum Store: Sendable, Equatable {
+  public enum Store: Sendable, Hashable {
     /// The account's shared store (`Documents/DataStores/<userId>/WebsiteData/cookies.cookies`), or WebKit's default
     /// store when SigmaOS ran signed out.
     case userDefault
@@ -163,19 +163,34 @@ public struct LegacyCookieImporter {
         summary.stores.append(result)
         continue
       }
-      result.found = parsed.count
-      let existing = Set(await engine.allCookies(profile: source.profile).map(\.key))
-      let (cookies, report) = ChromiumCookieRules.prepare(parsed, now: now, existing: existing)
-      result.conversion = report
-      var stored = 0
-      for start in stride(from: 0, to: cookies.count, by: Self.batchSize) {
-        stored += await engine.importCookies(Array(cookies[start..<min(start + Self.batchSize, cookies.count)]), profile: source.profile)
-      }
-      await engine.flushCookies(profile: source.profile)
-      result.imported = stored
-      result.rejectedByEngine = cookies.count - stored
+      await store(parsed, profile: source.profile, into: &result, now: now)
       summary.stores.append(result)
     }
     return summary
+  }
+
+  /// Cookies already read (a SigmaOS cloud session's, `LegacyDumpReader`), by store, each into its profile.
+  public func run(records: [(store: LegacyCookieSource.Store, profile: ProfileKind, cookies: [CookieRecord])], now: Date = Date()) async -> Summary {
+    var summary = Summary()
+    for source in records {
+      var result = StoreResult(profile: source.store == .userDefault ? "shared" : "workspace")
+      await store(source.cookies, profile: source.profile, into: &result, now: now)
+      summary.stores.append(result)
+    }
+    return summary
+  }
+
+  private func store(_ parsed: [CookieRecord], profile: ProfileKind, into result: inout StoreResult, now: Date) async {
+    result.found = parsed.count
+    let existing = Set(await engine.allCookies(profile: profile).map(\.key))
+    let (cookies, report) = ChromiumCookieRules.prepare(parsed, now: now, existing: existing)
+    result.conversion = report
+    var stored = 0
+    for start in stride(from: 0, to: cookies.count, by: Self.batchSize) {
+      stored += await engine.importCookies(Array(cookies[start..<min(start + Self.batchSize, cookies.count)]), profile: profile)
+    }
+    await engine.flushCookies(profile: profile)
+    result.imported = stored
+    result.rejectedByEngine = cookies.count - stored
   }
 }

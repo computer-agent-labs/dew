@@ -14,6 +14,10 @@ public final class DewBackend {
   public let reports: ReportsStore
   /// Cloud session sync (session dumps), attached by the app (it owns the session it syncs).
   public var sync: SyncService?
+  /// The open account's own settings.
+  let accountDefaults: UserDefaults
+  /// What the private repository keeps on the backend (`DewExtras`): billing's store, Dew Agent's model list.
+  @ObservationIgnored public let extras = ExtrasBag()
 
   // App hooks (set by the app target).
   /// Opens a page in a new tab of "Shared with me".
@@ -22,19 +26,28 @@ public final class DewBackend {
   @ObservationIgnored public var presentSignIn: (() -> Void)?
   /// Shows a toast (title, subtitle, SF Symbol, negative?).
   @ObservationIgnored public var toast: ((_ title: String, _ subtitle: String?, _ icon: String, _ negative: Bool) -> Void)?
+  /// SigmaOS is on this Mac (its container exists; nothing in it is read). The app turns this off for automated runs,
+  /// which never read the installed SigmaOS; tests set it.
+  @ObservationIgnored public var sigmaOSInstalled: () -> Bool = { SigmaOSApp.isInstalled() }
+  /// "Bring over your SigmaOS data?" may be offered (the question, Settings › Account's row).
+  /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS…"), from the app.
+  @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
+  /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS…", which reports its own progress).
+  @ObservationIgnored public var importSigmaOSData: (() -> Void)?
 
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
   /// settings), the same where the Mac's data isn't divided by account.
   public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(), tokenStore: any DewTokenStore,
               defaults: UserDefaults, accountDefaults: UserDefaults? = nil) {
     self.config = config
+    self.accountDefaults = accountDefaults ?? defaults
     let api = DewAPIClient(config: config, transport: transport)
     self.api = api
     account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults)
-    dewAgentSettings = DewAgentSettings(defaults: accountDefaults ?? defaults)
+    dewAgentSettings = DewAgentSettings(defaults: self.accountDefaults)
     let account = self.account
     reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
-                           defaults: accountDefaults ?? defaults)
+                           defaults: self.accountDefaults)
   }
 
   public func start() {
@@ -58,6 +71,16 @@ public final class DewBackend {
     openURL = nil
     presentSignIn = nil
     toast = nil
+    importSigmaOSData = nil
+  }
+
+  /// "Bring it over" (the offer, or Settings › Account). With SigmaOS on this Mac: what's left of it, its data into
+  /// this profile and, in Dew's own build, the account's half (`DewCoreExtras.bringOverSigmaOSProfile`), each reporting
+  /// its own result.
+  public func bringOverSigmaOS() async {
+    guard sigmaOSInstalled() else { return }
+    if !sigmaOSDataImported() { importSigmaOSData?() }
+    await DewExtras.core?.bringOverSigmaOSProfile(self)
   }
 
   /// An image's "Set as Profile Photo", said in a toast: the photo shows only in

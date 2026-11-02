@@ -121,6 +121,7 @@ final class OnboardingSystem {
       app.backend?.account.finishedSetup()
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
+      app.offerSigmaOSDataIfNeeded()
     }
   }
 

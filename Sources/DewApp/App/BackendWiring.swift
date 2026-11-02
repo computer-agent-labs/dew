@@ -77,6 +77,16 @@ extension AppDelegate {
     backend.toast = { [weak app] title, subtitle, icon, negative in
       app?.activeApp.toasts.post(Toast(title: title, text: subtitle ?? "", icon: icon, iconColorRole: negative ? .failure : .accent))
     }
+    // A report changed for the person (a status, the Dew team's answer): one toast per change (`ReportsStore`).
+    backend.reports.onNotice = { [weak backend] report in
+      backend?.toast?(ReportsStore.noticeTitle(report, currentBuild: AppVersion.build()), "Open it in Help › Your reports.", "tray.full.fill", false)
+    }
+    // Automated runs never look at the installed SigmaOS (tests say whether it's there).
+    if Self.isAutomatedRun { backend.sigmaOSInstalled = { false } }
+    AppExtras.sigmaOSAccount?.backendInstalled(backend, automated: Self.isAutomatedRun)
+    backend.sigmaOSDataImported = { [weak app] in app?.hasImportedSigmaOSData ?? false }
+    backend.importSigmaOSData = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
+    backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in
       guard !askedForName, let env, env.modals.modal == nil else { return }
@@ -95,7 +105,12 @@ extension AppDelegate {
     app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },
                                 set: { [weak backend] url in Task { await backend?.setProfilePhoto(url) } })
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
-    backend.account.onUserRefreshed = { [weak app] _, _ in app?.reconcileAccountOnboarding() }
+    backend.account.onUserRefreshed = { [weak app, weak backend] _, afterSignIn in
+      // Just signed in: that account's reports (and nothing from the one before).
+      if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
+      app?.reconcileAccountOnboarding()
+      app?.offerSigmaOSDataIfNeeded()
+    }
     app.reconcileAccountOnboarding()
     app.installCloudSync(backend: backend, modals: env.modals, userDataDirectory: options.dataDirectory)
     backend.start()

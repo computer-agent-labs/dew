@@ -4,7 +4,7 @@
 //
 // Controls (under /mock-api):
 //   POST /__mock/apple   {email, sub, name, autoSubmitMs}: what the next Apple sign-in page answers
-//   POST /__mock/legacy  {token, email, name?, pictureUrl?}: a SigmaOS account the import accepts
+//   POST /__mock/legacy  {token, email, name?, pictureUrl?, id?}: a SigmaOS account the import accepts
 import crypto, {createHash, randomInt} from 'node:crypto';
 
 export function createAccountRoutes(ctx) {

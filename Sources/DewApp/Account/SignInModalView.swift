@@ -191,7 +191,7 @@ struct SignInModalView: View {
             .foregroundColor(.alert)
             .e2eFrame("signin.error")
         default:
-          if let reason = account.signedOutReason { Text(reason).foregroundStyle(.secondary) }
+          if let reason = account.signedOutReason { Text(reason).foregroundStyle(.secondary).e2eFrame("signin.reason") }
         }
       }
     }
@@ -387,7 +387,7 @@ struct SignInModalView: View {
         .e2eFrame("signin.error")
     default:
       if let reason = account.signedOutReason {
-        Text(reason).font(.callout).foregroundColor(.secondary)
+        Text(reason).font(.callout).foregroundColor(.secondary).e2eFrame("signin.reason")
       }
     }
   }

@@ -273,18 +273,33 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(a.profile?.createdAt, Date(timeIntervalSince1970: 1_790_000_000))
   }
 
-  func testASigmaOSSessionIsClearedAtLaunchWithTheReason() {
-    defaults.set(try? JSONEncoder().encode(DewAccount.Profile(userID: "8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D", email: "ann@x.com")),
-                 forKey: DewAccount.profileDefaultsKey)
-    let store = MemoryDewTokenStore(token: "8a1f7c1e-legacy-uuid-token")
+  // MARK: Older sessions
+
+  private func waitUntil(_ what: String, _ condition: () -> Bool) async {
+    let deadline = Date().addingTimeInterval(5)
+    while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertTrue(condition(), what)
+  }
+
+  /// A token in the store that isn't a Dew session: signed out, never sent, and a sign-in replaces it.
+  func testAStoredTokenThatIsntDewsIsSignedOut() async {
+    defaults.set(try? JSONEncoder().encode(DewAccount.Profile(email: "ann@x.com", name: "Ann")), forKey: DewAccount.profileDefaultsKey)
+    let store = MemoryDewTokenStore(token: "dew-token")
     let a = account(store: store)
     XCTAssertFalse(a.isSignedIn)
     XCTAssertNil(a.token)
-    XCTAssertNil(store.load())
-    XCTAssertNil(defaults.data(forKey: DewAccount.profileDefaultsKey))
-    XCTAssertEqual(a.signedOutReason, "Dew has its own accounts now. Sign in again to keep syncing and using Dew Agent.")
-    XCTAssertTrue(account(token: "dew_kept").isSignedIn, "a Dew session is kept")
+    XCTAssertNil(a.profile, "the cached profile isn't shown without a Dew session")
+    a.start()
+    await a.checkIn()
+    XCTAssertTrue(transport.requests.isEmpty, "nothing is sent with it")
+
+    serve(token: "dew_session")
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    XCTAssertEqual(a.token, "dew_session")
+    XCTAssertEqual(store.load(), "dew_session")
   }
+
 
   func testCachedProfilesFromOlderBuildsStillDecode() throws {
     let old = #"{"userID":"8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D","email":"ann@x.com","name":"Ann","plan":"Pro","status":"Onboarded","isPaying":true}"#

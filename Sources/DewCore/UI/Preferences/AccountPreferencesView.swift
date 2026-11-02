@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
-/// SigmaOS profile" while SigmaOS is on this Mac and the account hasn't brought it over; the check-in's last error
+/// SigmaOS data" while SigmaOS is on this Mac and something of it hasn't come over (`SigmaOSOffer`); the check-in's last error
 /// with "Retry"; then Sync. Signed out: the one way in ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no
 /// plans (2026-10-30).
 struct AccountPreferencesView: View {
@@ -74,10 +74,10 @@ struct AccountPreferencesView: View {
       }
       .settingsRowPadding()
     }
-    if DewExtras.core?.sigmaOSProfileWanted(backend) == true, SigmaOSApp.isInstalled() {
+    if SigmaOSOffer.hasSomethingToBringOver(backend) {
       SettingsGroup {
-        SettingsRow("Bring over your SigmaOS profile", subtitle: "Your name and photo from SigmaOS, when it's signed in with \(profile.email).") {
-          SettingsButton("Bring over", id: "account.importSigmaOS") { Task { await DewExtras.core?.bringOverSigmaOSProfile(backend) } }
+        SettingsRow("Bring over your SigmaOS data", subtitle: "Workspaces, pages, history, site settings and website logins from SigmaOS on this Mac, and your name and photo when SigmaOS is signed in with \(profile.email).") {
+          SettingsButton("Bring over", id: "account.importSigmaOS") { Task { await backend.bringOverSigmaOS() } }
             .e2eFrame("account.importSigmaOS")
         }
       }
@@ -85,7 +85,8 @@ struct AccountPreferencesView: View {
     // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
     if account.lastError != nil {
       SettingsGroup {
-        SettingsRow(account.isCheckingIn ? "Checking your account…" : "Couldn't check your account", subtitle: account.isCheckingIn ? nil : account.lastError) {
+        SettingsRow(account.isCheckingIn ? "Checking your account…" : "Couldn't check your account",
+                    subtitle: account.isCheckingIn ? nil : account.lastError) {
           if account.isCheckingIn {
             ProgressView().controlSize(.small)
           } else {

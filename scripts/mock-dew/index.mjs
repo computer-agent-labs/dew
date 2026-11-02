@@ -6,10 +6,11 @@
 // Wire format as the real server speaks it: `Authorization: Bearer dew_…`, JSON, 2xx = success,
 // `{"error": {"code", "message"}}` otherwise (401 `unauthorized` for a missing or unknown token).
 //
-// Areas (one module each, so tracks don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (snapshots),
-// dewAgent.mjs (chat, models, transcribe, search), google.mjs (the Google suggestion and S2 favicon endpoints the iOS
-// app calls natively, at /mock-api/__google/…). presets.mjs builds deterministic desktop sessions for the iOS app's
-// runs: `POST /__mock/dump {email, preset: "baseline"|"large"|"heavy", options?}` plants one (sync.mjs documents it).
+// Areas (one module each, so tracks don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (live sync's records),
+// dewAgent.mjs (chat, models, transcribe, search),
+// google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
+// presets.mjs builds deterministic desktop sessions for the iOS app's runs (`buildPreset`; `POST /__mock/dump`, which
+// planted one as a snapshot, went with snapshot sync).
 //
 // Test controls (all under /mock-api/__mock):
 //   GET    /__mock/state                 users (tokens included — mock data only), counters
@@ -40,7 +41,7 @@ export function createDewMock(helpers) {
     ...helpers,
     state,
     /// Dew's error shape.
-    sendError(res, status, code, message) { sendJSON(res, status, {error: {code, message}}); },
+    sendError(res, status, code, message, extra = {}) { sendJSON(res, status, {error: {code, message, ...extra}}); },
     /// The user for the request's `Authorization: Bearer` token, or null after answering 401 like the server.
     requireUser(req, res) {
       const token = (/^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '') || [])[1];
@@ -76,7 +77,7 @@ export function createDewMock(helpers) {
     },
   };
 
-  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), createDewAgentRoutes(ctx), createGoogleRoutes(ctx)];
+  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), createDewAgentRoutes(ctx), createLegacyRoutes(ctx), createGoogleRoutes(ctx), createReportsRoutes(ctx)];
 
   async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {
@@ -142,5 +143,6 @@ export function createDewMock(helpers) {
 }
 
 function newState() {
-  return {users: new Map(), magicLinks: new Map(), legacyAccounts: new Map(), counters: {}, google: newGoogleState()};
+  return {users: new Map(), magicLinks: new Map(),
+          counters: {}, google: newGoogleState(), reports: []};
 }
