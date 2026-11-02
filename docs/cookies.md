@@ -168,7 +168,8 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
 
 - Chromium side via CEF: creation / last-access time become the import time, partition keys
   can be neither written nor read. Partitioned cookies are skipped on import and would read back as unpartitioned, which
-  is how one reaches a cloud session: without its key, so it loads as an ordinary cookie on the other Mac.
+  is how one reaches a cloud session: without its key, so it loads as an ordinary cookie on the other Mac. That is the
+  one place a cookie is widened.
 - WebKit → Chromium SameSite: WebKit sent unspecified-SameSite cookies cross-site; Chromium treats them as Lax. Embedded
   cross-site logins that relied on such cookies (or on non-Secure `SameSite=None` ones) need a new sign-in there.
 - Cookies Chromium refuses (values with `;`, public-suffix domains, broken prefixes) are counted, not converted.
