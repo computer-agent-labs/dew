@@ -91,21 +91,78 @@ struct DividerBoxMark: View {
   }
 }
 
-/// A folder's or divider's icon: an emoji, or an SF Symbol (`fallback` without one).
+/// A folder's or divider's icon: an emoji, or an SF Symbol (`fallback` without one). A folder without its own icon is
+/// drawn open or closed as it is (`FolderOutline`), in `tint` (the accent, on its row).
 struct FolderItemIcon: View {
   let icon: String?
   let fallback: String
   var size: CGFloat = 15
+  var tint: Color? = nil
+  var open = false
 
   var body: some View {
     if let icon, icon.isSingleEmoji {
       Text(verbatim: icon).font(.system(size: size - 1)).frame(width: size, height: size)
+    } else if icon == nil && fallback == PageFolder.defaultSymbol {
+      FolderOutline(open: open)
+        .stroke(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary),
+                style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+        .frame(width: size, height: size)
     } else {
       Image(systemName: icon ?? fallback)
         .font(.system(size: size - 2, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
         .frame(width: size, height: size)
     }
+  }
+}
+
+/// A folder's outline, closed (its tab, its body, the line under the tab) or open (its back with the tab, and the front
+/// flap tipped forward); SF Symbols has no open folder. Drawn in a 17.3 × 13.7 box scaled to fit.
+struct FolderOutline: Shape {
+  var open: Bool
+
+  func path(in rect: CGRect) -> Path {
+    let box = CGSize(width: 17.3, height: 13.7)
+    let s = min(rect.width / box.width, rect.height / box.height)
+    let ox = rect.midX - box.width * s / 2, oy = rect.midY - box.height * s / 2
+    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+    var path = Path()
+    if open {
+      // The back: up the left side, the tab, along the top, a little way down the right side.
+      path.move(to: p(0.7, 11.8))
+      path.addLine(to: p(0.7, 2.6))
+      path.addQuadCurve(to: p(2.2, 1.1), control: p(0.7, 1.1))
+      path.addLine(to: p(5.6, 1.1))
+      path.addLine(to: p(7.3, 2.9))
+      path.addLine(to: p(13.6, 2.9))
+      path.addQuadCurve(to: p(15.1, 4.4), control: p(15.1, 2.9))
+      path.addLine(to: p(15.1, 6.6))
+      // The front flap, tipped forward.
+      path.move(to: p(1.3, 12.6))
+      path.addLine(to: p(3.6, 7.4))
+      path.addQuadCurve(to: p(4.6, 6.6), control: p(3.9, 6.6))
+      path.addLine(to: p(16.0, 6.6))
+      path.addQuadCurve(to: p(16.5, 7.4), control: p(16.8, 6.6))
+      path.addLine(to: p(14.4, 12.0))
+      path.addQuadCurve(to: p(13.5, 12.6), control: p(14.1, 12.6))
+      path.closeSubpath()
+    } else {
+      path.move(to: p(0.7, 2.6))
+      path.addQuadCurve(to: p(2.2, 1.1), control: p(0.7, 1.1))
+      path.addLine(to: p(5.6, 1.1))
+      path.addLine(to: p(7.3, 2.9))
+      path.addLine(to: p(14.6, 2.9))
+      path.addQuadCurve(to: p(16.1, 4.4), control: p(16.1, 2.9))
+      path.addLine(to: p(16.1, 11.1))
+      path.addQuadCurve(to: p(14.6, 12.6), control: p(16.1, 12.6))
+      path.addLine(to: p(2.2, 12.6))
+      path.addQuadCurve(to: p(0.7, 11.1), control: p(0.7, 12.6))
+      path.closeSubpath()
+      path.move(to: p(0.7, 4.7))
+      path.addLine(to: p(16.1, 4.7))
+    }
+    return path
   }
 }
 
@@ -186,7 +243,8 @@ struct FolderRowView: View {
           .tabActionStyle(.icon, hovering: $hoveringCaret)
           .animationWrapper(.interactiveSpring(), value: folder.isCollapsed)
           .frame(width: Metrics.leftIconWidth)
-        FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: Metrics.faviconSize + 2)
+        FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: Metrics.faviconSize + 2,
+                       tint: palette.accent, open: !folder.isCollapsed)
           .e2eFrame("folderRow.icon.\(folder.id.uuidString)")
           .frame(width: Metrics.leftIconWidth)
         if isRenaming {
@@ -412,6 +470,7 @@ struct FolderDragPreviewView: View {
   let title: String
   let icon: String?
   let fallback: String
+  let open: Bool
   let width: CGFloat
   @Environment(Palette.self) private var palette
   @State private var showStack = false
@@ -419,7 +478,9 @@ struct FolderDragPreviewView: View {
   var body: some View {
     TabDragPreview(title: title, rowWidth: width, count: session.selectedTabs.count,
                    isOutsideWindow: false, showsStack: showStack) { size in
-      FolderItemIcon(icon: icon, fallback: fallback, size: size)
+      // A folder's icon in its row's accent; a divider's, as its row's, plain.
+      FolderItemIcon(icon: icon, fallback: fallback, size: size, tint: fallback == PageFolder.defaultSymbol ? palette.accent : nil,
+                     open: open)
     }
     .environment(\.colorScheme, palette.preferredColorScheme ?? colorScheme)
     .onAppear { DispatchQueue.main.async { withAppAnimation(.interactiveSpring()) { showStack = true } } }

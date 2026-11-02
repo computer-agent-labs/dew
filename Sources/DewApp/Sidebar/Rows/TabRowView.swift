@@ -30,6 +30,17 @@ struct TabRowView: View {
   @State private var renameText = ""
   /// The rename field holds Dew Agent's suggestion (the Dew Agent mark replaces the highlighter).
   @State private var renameWithDew = false
+  /// The mouse is down on the row. Its own gesture, as the button never reports a press: the drag gesture on its label
+  /// takes the mouse down.
+  @GestureState private var mouseDown = false
+  /// The pill is pressed in like a key: it travels down into its shadow, flat, and comes back up on release. Held at
+  /// least `minPress`, so a tap, its mouse up a few ms after its mouse down, shows it too.
+  @State private var pressed = false
+  @State private var pressStart = Date.distantPast
+  @State private var pressRelease: Task<Void, Never>?
+  private static let minPress: TimeInterval = 0.09
+  /// How far the key travels: onto its shadow's offset.
+  private static let pressTravel = CGSize(width: 0.5, height: 1)
 
   private let leftIconWidth: CGFloat = Metrics.leftIconWidth
   private let tabPadding: CGFloat = Metrics.tabPadding
@@ -62,7 +73,8 @@ struct TabRowView: View {
     let grey = palette.frameHighlight
     switch pill.fill {
     case .tint: return colored
-    case .hover: return grey
+    // Two thirds of the tint; Incognito's stays grey.
+    case .hover: return palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : grey
     case .grey: return grey
     case .none: return grey.opacity(0)
     }
@@ -100,7 +112,10 @@ struct TabRowView: View {
         Button(action: click) {
           label.tabDragSource(tab)
         }
-        .buttonStyle(BouncyButtonStyle.tab)
+        .buttonStyle(PillButtonStyle())
+        .offset(pressed ? Self.pressTravel : .zero)
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
+        .onChange(of: mouseDown) { _, down in press(down) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
         .dewPointerStyle(isActiveRow ? nil : .link)
@@ -138,10 +153,12 @@ struct TabRowView: View {
     // Deleting from Dew Agent's suggestion makes it the user's text.
     .onChange(of: renameText) { old, new in if renameWithDew && new.count < old.count { renameWithDew = false } }
     // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
-    // pages for scroll / drag performance): drop the previous page's rename text and hover state, and its ✓ preview.
+    // pages for scroll / drag performance): drop the previous page's rename text, hover and press, and its ✓ preview.
     .onChange(of: tab.id) { old, _ in
       app.sidebar.hover.dropDonePreview(ofTabID: old)
       endHover()
+      pressRelease?.cancel()
+      pressed = false
       renameText = isRenaming ? (tab.overriddenTitle ?? "") : ""
     }
     // ⋯ and the lock after 0.3 s of hover; the page is part of the key, so a cell handed another page starts over.
@@ -236,16 +253,33 @@ struct TabRowView: View {
   /// The selection's emboss is the whole pill's, not the progress fill's: it stays put while the page loads. Its shadow
   /// reaches past the pill's right edge, into the room the list leaves on its sides (`TabListContainerView.bleed`).
   /// The fill is full once the page's main content is in (`TabLiveState.displayedLoadProgress`).
+  /// Pressed, the pill is flat (grey where it had no fill).
   private var background: some View {
     GeometryReader { proxy in
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-        .fill(tabColor(opaqueAccent: false))
+        .fill(pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false))
         .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNewPage ? tab.liveState.displayedLoadProgress : 1))
         .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
         .allowsHitTesting(false)
     }
     .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))
-    .embossed(pill.isEmbossed)
+    .embossed(pill.isEmbossed && !pressed)
+  }
+
+  /// The key down at once, up on release once it has been down `minPress`.
+  private func press(_ down: Bool) {
+    pressRelease?.cancel()
+    if down {
+      pressStart = Date()
+      withAnimation(.easeOut(duration: 0.06)) { pressed = true }
+    } else {
+      let wait = Self.minPress - Date().timeIntervalSince(pressStart)
+      pressRelease = Task { @MainActor in
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        guard !Task.isCancelled else { return }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) { pressed = false }
+      }
+    }
   }
 
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.
@@ -655,4 +689,9 @@ struct MiniWindowButton: View {
                                   shortcut: tab.displayInSideView ? TopBarShortcut.toggleSidePagePopOut : TopBarShortcut.toggleMainPagePopOut)],
                    placement: .trailing)
   }
+}
+
+/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
+private struct PillButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label }
 }

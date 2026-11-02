@@ -3,11 +3,12 @@ import Foundation
 /// What a page row's pill shows and whether it's embossed like an
 /// applet tile, worked out in one place.
 /// - In the current workspace: the active page (and the drag placeholder) in the section's tint, a hovered page in the
-///   neutral hover fill (sidebar polish, 2026-10-30: half the tint read as a second selection), the other page in a pane (the main page unless an applet is shown over it, or the side page) in grey.
+///   hover fill (two thirds of the tint), the other page in a pane (the main page unless an applet is shown over it, or
+///   the side page) in grey.
 /// - In another workspace's list: a hovered page in the tint, its active page in grey.
-/// - Embossed: the active page, and in the current workspace the other page on screen: the main page, or the side page
-///   while the split screen shows it (with the split screen closed it keeps its grey, flat). Never a page that's only
-///   hovered, or the drag placeholder.
+/// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer; 2026-11-02)
+///   and the other page on screen: the main page, or the side page while the split screen shows it (with the split
+///   screen closed it keeps its grey, flat). Never the drag placeholder.
 public struct TabRowPill: Equatable, Sendable {
   public enum Fill: Equatable, Sendable {
     case none, tint, hover, grey
@@ -33,7 +34,7 @@ extension TabRowPill {
       fill = hovered ? .tint : isActive ? .grey : .none
     }
     isEmbossed = !isDragPlaceholder
-      && (isActive || inCurrentWorkspace && ((isPrimary && !appletOpen) || (isSecondary && sideShown())))
+      && (isActive || inCurrentWorkspace && (hovered || (isPrimary && !appletOpen) || (isSecondary && sideShown())))
   }
 
   /// `tab`'s pill. An applet open over the current workspace's main page: `appletOpen`, the window's own (more windows),

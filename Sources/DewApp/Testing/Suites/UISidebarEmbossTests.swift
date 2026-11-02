@@ -93,6 +93,88 @@ extension UISuites {
       ctx.log("magic light frame: \(selected)")
       expectSubtleTintedLight(ctx, selected)
     }
+
+    // Hand-testing (2026-11-02): no press on click. The row's drag gesture took the mouse down from its button, so the
+    // button never reported a press; the row tracks it itself. A tap presses it as a click does, and the press is a
+    // key's, from embossed to flat and back, not a pill pushed in on itself.
+    s.test("sidebar: a page row's pill presses in like a key while the mouse is down on it and comes back up on release",
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
+      let (d, w, app, page, point) = try await pressSetup(ctx, "Press")
+      let hovered = try ctx.unwrap(PillEdges(d, w, tabID: page.id.uuidString), "hovered")
+      let press = await E2EDragGesture.begin(at: point, in: w, hold: 0.4)
+      let held = try ctx.unwrap(PillEdges(d, w, tabID: page.id.uuidString), "held")
+      ctx.capture(w, "press-held")
+      await press.release()
+      try await ctx.waitUntil("the click still selects the page", timeout: 2) { app.currentWorkspace?.primaryTab === page }
+      await ctx.sleep(0.6)
+      let released = try ctx.unwrap(PillEdges(d, w, tabID: page.id.uuidString), "released")
+      ctx.log("hovered \(hovered); held \(held); released \(released)")
+      // Held: flat and down on its shadow's spot, so no shadow under it; released (selected), raised on its shadow again.
+      ctx.expect(held.below - hovered.below >= 3, "held: the pill is down where its shadow was", "hovered \(hovered), held \(held)")
+      ctx.expect(held.below - released.below >= 3, "released: it's back up, its shadow under it", "held \(held), released \(released)")
+    }
+
+    s.test("sidebar: a tap on a page row (mouse up right after mouse down) shows the press too",
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
+      let (d, w, app, page, point) = try await pressSetup(ctx, "Tap")
+      let hovered = try ctx.unwrap(PillEdges(d, w, tabID: page.id.uuidString), "hovered")
+      if let down = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w) { E2EInput.dispatch(down) }
+      await E2EInput.settle(0.01)
+      if let up = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w, pressure: 0) { E2EInput.dispatch(up) }
+      var deepest = hovered.below
+      let start = Date()
+      while Date().timeIntervalSince(start) < 0.3 {
+        if let s = PillEdges(d, w, tabID: page.id.uuidString) { deepest = max(deepest, s.below) }
+        await E2EInput.settle(0.01)
+      }
+      ctx.log(String(format: "tap: under the pill hovered %.1f, at most %.1f", hovered.below, deepest))
+      ctx.expect(deepest - hovered.below >= 3, "the tap pressed the pill in for a moment",
+                 String(format: "hovered %.1f, at most %.1f", hovered.below, deepest))
+      try await ctx.waitUntil("the tap selects the page", timeout: 2) { app.currentWorkspace?.primaryTab === page }
+    }
+  }
+}
+
+/// A dark sidebar (the deepest shadow) with another page selected, the pointer resting on `page`'s row (hovered, lifted).
+@MainActor private func pressSetup(_ ctx: E2EContext, _ name: String) async throws
+  -> (any E2EShellDriving, NSWindow, AppState, BrowserTab, NSPoint) {
+  let (d, w) = try await ctx.shell()
+  let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+  let previousScheme = app.preferences.colorScheme
+  app.preferences.colorScheme = .dark
+  app.updatePalette()
+  ctx.onCleanup { app.preferences.colorScheme = previousScheme; app.updatePalette() }
+  let t = try await ctx.workspace(d, name, tree: [("page", []), ("middle", []), ("other", [])])
+  let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
+  let other = try ctx.unwrap(UUID(uuidString: t["other"]).flatMap(app.library.tab(withID:)), "other page")
+  app.actions.goToTab(other)
+  let row = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: page.id.uuidString), "the page's row")
+  let point = NSPoint(x: row.minX + 70, y: row.midY)
+  await E2EInput.hover(to: point, in: w)
+  try await ctx.waitUntil("the row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab === page }
+  await ctx.sleep(0.5)
+  return (d, w, app, page, point)
+}
+
+/// Luminance across the middle of a page's pill: 1 pt inside its top edge (its light when raised) and 1 pt under its
+/// bottom edge (its shadow when raised, the pill itself when pressed down onto it).
+private struct PillEdges: CustomStringConvertible {
+  var top, below: Double
+  var description: String { String(format: "top %.1f below %.1f", top, below) }
+
+  @MainActor init?(_ d: any E2EShellDriving, _ w: NSWindow, tabID: String) {
+    guard let row = d.e2eSidebarRowFrame(tabID: tabID), let image = E2ECapture.windowImage(w) else { return nil }
+    let scale = CGFloat(image.width) / w.frame.width
+    let pillTop = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    func band(_ y: CGFloat) -> Double? {
+      let pixels = stride(from: row.midX - 40, through: row.midX + 40, by: 20)
+        .compactMap { E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: $0, y: y), scale: scale) }
+      guard !pixels.isEmpty else { return nil }
+      return pixels.map { 0.299 * Double($0.r) + 0.587 * Double($0.g) + 0.114 * Double($0.b) }.reduce(0, +) / Double(pixels.count)
+    }
+    guard let top = band(pillTop + 1), let below = band(pillTop + Metrics.tabPillHeight + 1) else { return nil }
+    self.top = top
+    self.below = below
   }
 }
 

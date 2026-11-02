@@ -55,7 +55,8 @@ final class DragController {
   func beginFolderDrag(_ folder: PageFolder) {
     guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace,
           let session = TabDragSession(draggingFolder: folder) else { return }
-    beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol))
+    beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol,
+                                             open: !folder.isCollapsed))
   }
 
   /// A divider picked up by its row (one with pages): the same, its pages moving with it.
@@ -63,7 +64,7 @@ final class DragController {
     guard !app.sidebar.isDragging, divider.folder?.workspace === app.currentWorkspace,
           let session = TabDragSession(draggingDivider: divider) else { return }
     let title = divider.name.isEmpty ? "Divider" : divider.name
-    beginGroupDrag(session, preview: .folder(session, title: title, icon: divider.icon, fallback: PageDivider.defaultSymbol))
+    beginGroupDrag(session, preview: .folder(session, title: title, icon: divider.icon, fallback: PageDivider.defaultSymbol, open: false))
   }
 
   private func beginGroupDrag(_ session: TabDragSession, preview: PreviewSubject) {
@@ -586,8 +587,8 @@ final class DragController {
 
   private enum PreviewSubject {
     case tab(TabDragSession)
-    /// A folder or divider: its row's icon and name.
-    case folder(TabDragSession, title: String, icon: String?, fallback: String)
+    /// A folder or divider: its row's icon (a folder's open or closed, as it is) and name.
+    case folder(TabDragSession, title: String, icon: String?, fallback: String, open: Bool)
     case workspace(Workspace)
     case applet(BrowserTab)
   }
@@ -603,12 +604,13 @@ final class DragController {
       size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
       cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
       view = AnyView(TabDragPreviewView(session: session, width: rowWidth))
-    case .folder(let session, let title, let icon, let fallback):
+    case .folder(let session, let title, let icon, let fallback, let open):
       // The folder's or divider's row card, the stack and its pages' count.
       let rowWidth = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
       size = TabDragPreviewLayout.panelSize(rowWidth: rowWidth)
       cursorOffsetFromTop = TabDragPreviewLayout.cursorOffsetFromTop
-      view = AnyView(FolderDragPreviewView(session: session, title: title, icon: icon, fallback: fallback, width: rowWidth))
+      view = AnyView(FolderDragPreviewView(session: session, title: title, icon: icon, fallback: fallback, open: open,
+                                                   width: rowWidth))
     case .workspace(let ws):
       size = CGSize(width: max(Metrics.workspaceTileSize + 20, 190), height: 175)
       cursorOffsetFromTop = 18
