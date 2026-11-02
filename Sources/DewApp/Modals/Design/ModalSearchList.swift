@@ -327,6 +327,9 @@ struct ModalOptionList: View {
 
 /// Row of a list modal.
 struct ModalOptionRow: View {
+  /// Concentric with the 14 pt panel it sits 8 pt inside (14 − 8; it was 8).
+  static let highlightRadius: CGFloat = 6
+
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let option: ModalOption
@@ -388,7 +391,7 @@ struct ModalOptionRow: View {
     .background(
       HoveredSurface(tint: primary ? theme.accent : theme.accentAlt)
         .opacity(highlighted ? 1 : 0)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
+        .clipShape(RoundedRectangle(cornerRadius: Self.highlightRadius, style: .continuous))
         .padding(.horizontal, 8)
     )
     .contentShape(Rectangle())
@@ -408,6 +411,9 @@ struct ModalOptionRow: View {
 /// Hint pill shown above a list modal after a delay. The Lazy Search glass from macOS 26
 /// (2026-10-29).
 struct ModalHintPill: View {
+  /// A one-line bar: the 14 pt of the bar under it (it was 8).
+  static let cornerRadius: CGFloat = 14
+
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let title: String
@@ -443,9 +449,9 @@ struct ModalHintPill: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 5)
-    .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 8, rimInset: 1) } else { theme.background } }
+    .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1) } else { theme.background } }
     .opacity(showing ? 1 : 0)
-    .panelOverlay(showOverlay: true, cornerRadius: 8)
+    .panelOverlay(showOverlay: true, cornerRadius: Self.cornerRadius)
     .offset(y: showing ? 0 : 50)
     .animationWrapper(.easeInOut(duration: fadeInDuration), value: showing)
     .task {

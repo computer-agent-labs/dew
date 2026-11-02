@@ -92,7 +92,6 @@ public enum Metrics {
   public static let signInWindowSize = CGSize(width: 940, height: 560)
   public static let miniWindowDefault = CGSize(width: 600, height: 600)
   public static let miniWindowMin = CGSize(width: 400, height: 400)
-  public static let miniWindowCornerRadius: CGFloat = 10
 
   // MARK: Modals & toasts
   /// `window.open` popup modal (548 × 548).

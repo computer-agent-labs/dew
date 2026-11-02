@@ -253,7 +253,7 @@ private struct StandardButtonBody: View {
     if style.clipsLabel {
       Rectangle().fill(fill)
     } else {
-      RoundedRectangle(cornerRadius: style.radius, style: .circular).fill(fill)
+      RoundedRectangle(cornerRadius: style.radius, style: .continuous).fill(fill)
     }
   }
 

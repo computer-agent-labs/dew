@@ -9,6 +9,9 @@ struct RenameTabModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
 
+  /// The 14 pt of the Lazy Search bar it looks like (the old 8 pt card radius before).
+  static let cornerRadius: CGFloat = 14
+
   let tabID: UUID
 
   @State private var text: String
@@ -52,6 +55,6 @@ struct RenameTabModalView: View {
         .clipped()
     }
     .background(theme.background)
-    .panelOverlay(showOverlay: true, cornerRadius: 8)
+    .panelOverlay(showOverlay: true, cornerRadius: Self.cornerRadius)
   }
 }

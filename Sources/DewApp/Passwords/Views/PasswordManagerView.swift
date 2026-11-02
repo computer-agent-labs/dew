@@ -76,6 +76,8 @@ struct PasswordManagerView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(theme.background)
+    // A Settings card, like the "Password manager" card above it.
+    .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
   }
 
   // MARK: Unlocked
@@ -139,7 +141,7 @@ struct PasswordManagerView: View {
       }
       .padding(.horizontal, 10)
       .background(theme.background.highlighted(.low).opacity(0.5))
-      .smoothCornerRadius(8)
+      .smoothCornerRadius(SettingsMetrics.cardRadius)  // a Settings card, like the locked view
       .animationWrapper(.slowSmooth, value: selection == nil && !creating)
     }
   }

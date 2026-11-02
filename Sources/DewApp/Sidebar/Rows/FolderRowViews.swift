@@ -628,7 +628,7 @@ struct FolderIconPicker: View {
               .font(.headline.weight(.medium))
               .foregroundColor(tab == i ? palette.accent : .secondary)
               .frame(maxWidth: .infinity, minHeight: 28)
-              .background { if tab == i { RoundedRectangle(cornerRadius: 5).fill(palette.accent.opacity(0.1)) } }
+              .background { if tab == i { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.accent.opacity(0.1)) } }
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
@@ -643,7 +643,7 @@ struct FolderIconPicker: View {
         TextField(tab == 0 ? "Search emojis by keyword" : "Search icons", text: $query).textFieldStyle(.plain)
       }
       .padding(6)
-      .background(RoundedRectangle(cornerRadius: 5).fill(palette.background.highlighted(.low)))
+      .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.background.highlighted(.low)))
       ScrollView {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1) {
           if tab == 0 {

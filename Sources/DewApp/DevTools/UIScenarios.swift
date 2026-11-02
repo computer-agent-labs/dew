@@ -178,7 +178,8 @@ enum UIScenarios {
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark,
-      sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark
+      sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
+      peek, wshud, sitesettings, importsheet, renamemodal, listmodal, lockedurl
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -530,6 +531,35 @@ enum UIScenarios {
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
       case .preferences:
         app.commandSystem?.env.modals.present(.accountPreferences(.general))
+      case .peek:
+        // A link from a locked page to another site: Peek over the page.
+        guard let t = ws?.primaryTab, let b = app.runtime.browser(for: t) as? MockBrowserHandle else { return }
+        t.locked = true
+        t.lockedURL = t.url
+        app.preferences.peekLockedPageLinks = true
+        b.simulateNavigation(to: URL(string: "https://en.wikipedia.org/wiki/Dew")!, userGesture: true, isRedirect: false)
+        try? await Task.sleep(for: .milliseconds(900))
+      case .listmodal:
+        app.commandSystem?.env.modals.present(.changePreferredColorScheme)
+      case .lockedurl:
+        // Edit locked URL with its hint pill (it fades in after 0.5 s).
+        guard let t = ws?.primaryTab else { return }
+        t.locked = true
+        t.lockedURL = t.url
+        app.commandSystem?.env.modals.present(.editLockedUrl(tabID: t.id))
+        try? await Task.sleep(for: .milliseconds(1200))
+      case .wshud:
+        // The workspace switcher: the sidebar hidden and ⌘ held.
+        app.layout.showLeftPanel = false
+        try? await Task.sleep(for: .milliseconds(300))
+        app.sidebar.showWorkspaceNumbers = true
+        try? await Task.sleep(for: .milliseconds(400))
+      case .sitesettings:
+        app.commandSystem?.env.modals.present(.preferencesList)
+      case .importsheet:
+        app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
+      case .renamemodal:
+        if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
         if self == .floatingopendark {
@@ -894,6 +924,21 @@ enum UIScenarios {
         app.forcesSolidFrame = false
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
+      case .peek:
+        while app.modals.current != nil {
+          if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) } else { app.modals.dismiss() }
+        }
+        if let t = app.currentWorkspace?.primaryTab { t.locked = false }
+      case .wshud:
+        app.sidebar.showWorkspaceNumbers = false
+        app.layout.showLeftPanel = true
+      case .sitesettings, .importsheet, .renamemodal:
+        app.commandSystem?.env.modals.dismiss()
+      case .listmodal:
+        app.commandSystem?.env.modals.dismiss()
+      case .lockedurl:
+        app.commandSystem?.env.modals.dismiss()
+        if let t = app.currentWorkspace?.primaryTab { t.locked = false }
       case .applets, .appletopen, .appletsfour, .appletsempty, .appletsone, .appletstwo, .appletsthree:
         DemoContent.clearApplets(app: app)
       case .appletnumbers:

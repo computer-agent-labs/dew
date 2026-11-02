@@ -46,13 +46,15 @@ struct PopupActionBar: View {
   @State private var appeared = false
 
   static let height: CGFloat = 30
+  /// A one-line bar's 14 pt (it was 5).
+  static let cornerRadius: CGFloat = 14
 
   var body: some View {
     ZStack {
       if LiquidGlass.isAvailable {
-        PanelGlass(cornerRadius: 5)
+        PanelGlass(cornerRadius: Self.cornerRadius)
       } else {
-        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.background)
+        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).fill(palette.background)
       }
       HStack(spacing: 0) {
         button(icon: "checkmark", help: "Mark pop-up as done", id: "popup.done", action: onDone)

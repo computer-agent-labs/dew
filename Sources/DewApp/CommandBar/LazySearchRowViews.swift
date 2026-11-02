@@ -97,7 +97,7 @@ struct LazySearchRow: View {
     .background {
       // Only the highlighted row builds the (blend-mode heavy) hovered surface.
       if highlighted {
-        HoveredSurface(tint: highlightColor).smoothCornerRadius(8)
+        HoveredSurface(tint: highlightColor).smoothCornerRadius(ModalOptionRow.highlightRadius)
       }
     }
     .padding(.horizontal, 8)

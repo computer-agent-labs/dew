@@ -87,10 +87,13 @@ final class CommandHoldMonitor {
   }
 }
 
-/// Vertical list of workspace tiles at the left-centre (≤ 370 pt, r8, triple shadow), sliding in from −50 pt.
+/// Vertical list of workspace tiles at the left-centre (≤ 370 pt, the page cards' radius, triple shadow), sliding in from −50 pt.
 struct WorkspaceSwitcherHUD: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+
+  /// It floats 8 pt in from the window's edge: rounded like the page cards (11 pt in macOS 26's 16 pt window).
+  private var cornerRadius: CGFloat { ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius) }
 
   var body: some View {
     let visible = !app.layout.showLeftPanel && (app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
@@ -113,7 +116,7 @@ struct WorkspaceSwitcherHUD: View {
         }
         .frame(maxHeight: 370)
         .fixedSize(horizontal: true, vertical: true)
-        .background(RoundedRectangle(cornerRadius: 8, style: .circular).fill(palette.background))
+        .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(palette.background))
         .shadow(color: .black.opacity(0.05), radius: 48, y: 15)
         .shadow(color: .black.opacity(0.06), radius: 15, y: 10)
         .shadow(color: .black.opacity(0.32), radius: 3, y: 3)

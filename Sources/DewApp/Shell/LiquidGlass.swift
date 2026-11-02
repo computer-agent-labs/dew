@@ -225,8 +225,7 @@ extension View {
         GeometryReader { proxy in
           let rects = frames.map { (frame: $0, rect: proxy[$0.bounds].insetBy(dx: $0.inset, dy: $0.inset)) }
           if let panel = rects.max(by: { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }) {
-            GlassPanelShadow(shape: RoundedRectangle(cornerRadius: max(0, panel.frame.cornerRadius - panel.frame.inset),
-                                                     style: panel.frame.inset > 0 ? .circular : .continuous))
+            GlassPanelShadow(shape: RoundedRectangle(cornerRadius: max(0, panel.frame.cornerRadius - panel.frame.inset), style: .continuous))
               .frame(width: panel.rect.width, height: panel.rect.height)
               .offset(x: panel.rect.minX, y: panel.rect.minY)
           }
@@ -261,7 +260,7 @@ extension View {
 /// The light along a glass panel's edge. Liquid Glass draws its own on small shapes (chips, rows) but next to none on a
 /// panel, so it's painted: 1 pt of white just inside the edge, brightest along the top, fading down the sides, faint at
 /// the bottom, over a darker hairline at the edge so the light still reads on a light panel (2026-10-28).
-/// `inset` (`PanelGlass.rimInset`) draws it on `panelOverlay`'s clip instead, circular like that clip.
+/// `inset` (`PanelGlass.rimInset`) draws it on `panelOverlay`'s clip instead.
 struct GlassRim: View {
   let cornerRadius: CGFloat
   var inset: CGFloat = 0
@@ -270,7 +269,7 @@ struct GlassRim: View {
   var body: some View {
     let dark = colorScheme == .dark
     let peak = dark ? 0.32 : 0.9
-    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: inset > 0 ? .circular : .continuous)
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     ZStack {
       shape.inset(by: inset).strokeBorder(.black.opacity(dark ? 0.3 : 0.14), lineWidth: 0.75)
       shape.inset(by: inset + 0.75)

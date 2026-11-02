@@ -43,6 +43,10 @@ struct CredentialsListView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   @State private var scrollHeight: CGFloat = 0
 
+  /// A list modal's 14 pt; its rows sit 8 pt in, so theirs is concentric (14 − 8). They were both the old 8.
+  static let cornerRadius: CGFloat = 14
+  static let rowCornerRadius: CGFloat = cornerRadius - 8
+
   /// The rows' ink on the accent panel (its glass and accent as they are): from macOS 26 light on a dark accent, dark on
   /// a light one, the glass being nearly opaque there (white text on the dark appearance's light mandarin, or a light
   /// Magic accent, was about 1.6:1). Before macOS 26 the accent is only a tint over dark vibrancy: light text.
@@ -83,12 +87,12 @@ struct CredentialsListView: View {
     .padding(8)
     .background {
       if LiquidGlass.isAvailable {
-        PanelGlass(cornerRadius: 8, fill: theme.accent)
+        PanelGlass(cornerRadius: Self.cornerRadius, fill: theme.accent)
       } else {
         OnboardingGlassPanel(overrideBackground: theme.accent)
       }
     }
-    .smoothCornerRadius(8)
+    .smoothCornerRadius(Self.cornerRadius)
     .environment(\.colorScheme, .dark)
     .frame(maxWidth: 300)
     .glassPanelShadow(else: .low)
@@ -114,7 +118,7 @@ struct CredentialsListView: View {
       .padding(.vertical, 10)
       .padding(.horizontal, 12)
       .background(UltraDarkSurface().opacity(selected ? 1 : 0))
-      .smoothCornerRadius(8)
+      .smoothCornerRadius(CredentialsListView.rowCornerRadius)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

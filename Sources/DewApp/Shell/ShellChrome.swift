@@ -408,6 +408,9 @@ struct PopupModalContainer: View {
   /// How far the card behind shows above the one in front.
   static let behindOffset: CGFloat = 24
 
+  /// A page in a card over a page: rounded like the page cards.
+  private var radius: CGFloat { ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius) }
+
   var body: some View {
     VStack(alignment: .trailing, spacing: 8) {
       if isBehind {
@@ -415,19 +418,19 @@ struct PopupModalContainer: View {
       } else {
         actionBar
       }
-      PopupBrowserView(handle: handle, presenter: presenter, size: size)
+      PopupBrowserView(handle: handle, presenter: presenter, size: size, cornerRadius: radius)
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .circular))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: WindowCorners.style))
         .overlay {
           if isBehind {
-            RoundedRectangle(cornerRadius: 8, style: .circular)
+            RoundedRectangle(cornerRadius: radius, style: WindowCorners.style)
               .fill(Color.black.opacity(0.22))
               .contentShape(Rectangle())
               .onTapGesture {}
               .accessibilityIdentifier("popup.waiting")
           }
         }
-        .panelOverlay(showOverlay: true)
+        .panelOverlay(showOverlay: true, cornerRadius: radius)
         .withElevation(.high)
     }
     .offset(y: isBehind ? -Self.behindOffset : 0)
@@ -474,7 +477,8 @@ struct PeekModalContainer: View {
 
   var body: some View {
     let card = frames.card
-    let radius = Metrics.appCornerRadius
+    // Rounded like the page cards it's a sibling of (it was the old 8 pt card radius).
+    let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let eye = opened ? card.size : CGSize(width: card.width * Self.slitWidthShare, height: Self.slitHeight)
     ZStack(alignment: .topLeading) {
       ZStack {
@@ -737,9 +741,10 @@ struct PopupBrowserView: NSViewRepresentable {
   /// The window's questions holding the popup (the main window's or a mini-window's).
   let presenter: ModalPresenter
   let size: CGSize
+  let cornerRadius: CGFloat
   func makeNSView(context: Context) -> BrowserContainerView { BrowserContainerView() }
   func updateNSView(_ view: BrowserContainerView, context: Context) {
-    view.layer?.cornerRadius = 8
+    view.layer?.cornerRadius = cornerRadius
     // A window that just handed the popup to the other (its card still fading out) must not take the page back.
     guard presenter.holds(handle) else { return }
     handle.setVisible(true)

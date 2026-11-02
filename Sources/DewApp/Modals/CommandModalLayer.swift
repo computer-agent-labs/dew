@@ -236,7 +236,7 @@ struct CommandModalContent: View {
 
     case .renameTab(let tabID):
       RenameTabModalView(tabID: tabID, initialText: env.context.tab(tabID)?.overriddenTitle ?? "")
-        .glassPanelFrame(cornerRadius: 8, inset: 1)  // still solid, under panelOverlay
+        .glassPanelFrame(cornerRadius: RenameTabModalView.cornerRadius, inset: 1)  // still solid, under panelOverlay
 
     case .editLockedUrl(let tabID):
       EditLockedUrlModalView(tabID: tabID)

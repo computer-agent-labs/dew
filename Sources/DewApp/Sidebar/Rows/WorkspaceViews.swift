@@ -368,7 +368,7 @@ struct WorkspaceSettingsPopover: View {
     .padding(.trailing, 5)
     .frame(height: Metrics.workspaceTitleHeight)
     .background(palette.background.highlighted(.low))
-    .cornerRadius(10)
+    .smoothCornerRadius(10)
     .accessibilityIdentifier("workspaceTitle.rename")
     .e2eFrame("workspaceSettings.name")
   }
@@ -447,7 +447,7 @@ struct WorkspaceIconEditor: View {
               .foregroundColor(tab == i ? palette.accent : .secondary)
               .frame(maxWidth: .infinity, minHeight: 30)
               .background {
-                if tab == i { RoundedRectangle(cornerRadius: 5).fill(palette.accent.opacity(0.1)).matchedGeometryEffect(id: "tab", in: ns) }
+                if tab == i { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.accent.opacity(0.1)).matchedGeometryEffect(id: "tab", in: ns) }
               }
               .contentShape(Rectangle())
           }
@@ -464,7 +464,7 @@ struct WorkspaceIconEditor: View {
           }
         }
         .padding(6)
-        .background(RoundedRectangle(cornerRadius: 5).fill(palette.background.highlighted(.low)))
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.background.highlighted(.low)))
         ScrollView {
           LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1,
                     pinnedViews: LiquidGlass.isAvailable ? [] : [.sectionHeaders]) {
@@ -517,7 +517,7 @@ struct WorkspaceIconEditor: View {
         }
         .foregroundColor(palette.accent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 8).fill(palette.accent.opacity(0.1)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accent.opacity(0.1)))
       }
       .buttonStyle(.plain)
       .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
@@ -565,7 +565,7 @@ struct IconCell: View {
         if isEmoji { Text(value).font(.title) } else { Image(systemName: value).font(.title2) }
       }
       .frame(width: 35, height: 35)
-      .background(RoundedRectangle(cornerRadius: 8).fill(selected ? palette.accent.opacity(0.5) : hovering ? palette.accent.opacity(0.2) : .clear))
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? palette.accent.opacity(0.5) : hovering ? palette.accent.opacity(0.2) : .clear))
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }

@@ -752,34 +752,47 @@ struct MiniWindowRootView: View {
       let header = MiniWindowHeaderView.height
       let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
         : CGRect(x: 8, y: header, width: proxy.size.width - 16, height: proxy.size.height - header - 8)
+      // The page card sits 8 pt in from the window's edges and is built like the main window's (`PaneCard`): rounded by
+      // the same rule (11 pt in macOS 26's 16 pt window; it was 8), its page 1 pt inside a faint outline, concentric.
+      let radius = fullscreen ? 0 : ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+      let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
+      let pageFrame = cardFrame.insetBy(dx: inset, dy: inset)
+      let pageRadius = max(0, radius - inset)
       ZStack(alignment: .topLeading) {
         if fullscreen {
           Color.black
         } else {
-          MiniWindowBackground(cornerRadius: 10)
+          MiniWindowBackground(cornerRadius: app.layout.windowCornerRadius)
           MiniWindowHeaderView(tab: tab, window: window, workspaceList: workspaceList)
             .frame(width: proxy.size.width, height: header)
         }
-        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: cardFrame.size),
-                        cornerRadius: fullscreen ? 0 : 8, isMiniWindow: true, browserGeneration: tab.liveState.browserGeneration)
-          .frame(width: cardFrame.width, height: cardFrame.height)
-          .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
+        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: pageFrame.size),
+                        cornerRadius: pageRadius, isMiniWindow: true, browserGeneration: tab.liveState.browserGeneration)
+          .frame(width: pageFrame.width, height: pageFrame.height)
+          .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+          .overlay {
+            if !fullscreen {
+              RoundedRectangle(cornerRadius: radius, style: .continuous).inset(by: 0.5)
+                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
+                .allowsHitTesting(false)
+            }
+          }
           .withElevation(fullscreen ? .base : .low)
-          .offset(x: cardFrame.minX, y: cardFrame.minY)
+          .offset(x: pageFrame.minX, y: pageFrame.minY)
         // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
         // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
         if tab.liveState.trouble == nil {
           SlowPageOverlay(tab: tab)
             .id(tab.id)
-            .frame(width: cardFrame.width, height: cardFrame.height)
-            .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
-            .offset(x: cardFrame.minX, y: cardFrame.minY)
+            .frame(width: pageFrame.width, height: pageFrame.height)
+            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+            .offset(x: pageFrame.minX, y: pageFrame.minY)
         }
         // Stuck or crashed: only this page frosts over, with its card.
-        PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: cardFrame.size))
-          .frame(width: cardFrame.width, height: cardFrame.height)
-          .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
-          .offset(x: cardFrame.minX, y: cardFrame.minY)
+        PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: pageFrame.size))
+          .frame(width: pageFrame.width, height: pageFrame.height)
+          .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+          .offset(x: pageFrame.minX, y: pageFrame.minY)
         // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
         // transition — the first click after answering would otherwise hit the fading scrim, see r6 notes).
         ZStack {
@@ -799,22 +812,22 @@ struct MiniWindowRootView: View {
               Color.black.opacity(0.1)
                 .contentShape(Rectangle())
                 .onTapGesture { ModalLayer.backdropTapped(modal, in: modals, app: app) }
-              PresentedModalView(modal: modal, presenter: modals, popupSize: popupSize(in: cardFrame.size))
+              PresentedModalView(modal: modal, presenter: modals, popupSize: popupSize(in: pageFrame.size))
             }
             .transition(.opacity)
           }
         }
-        .frame(width: cardFrame.width, height: cardFrame.height)
-        .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
-        .offset(x: cardFrame.minX, y: cardFrame.minY)
+        .frame(width: pageFrame.width, height: pageFrame.height)
+        .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+        .offset(x: pageFrame.minX, y: pageFrame.minY)
         .allowsHitTesting(pageQuestionShowing)
         .animationWrapper(.easeInOut(duration: 0.2), value: pageQuestionShowing)
         // Command modals presented while this was the key mini-window (Save password?, credentials, …).
         if let commands = app.commandSystem {
-          CommandModalLayer(system: commands, windowSize: cardFrame.size, miniWindowTabID: tab.id)
-            .frame(width: cardFrame.width, height: cardFrame.height)
-            .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 8, style: .circular))
-            .offset(x: cardFrame.minX, y: cardFrame.minY)
+          CommandModalLayer(system: commands, windowSize: pageFrame.size, miniWindowTabID: tab.id)
+            .frame(width: pageFrame.width, height: pageFrame.height)
+            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+            .offset(x: pageFrame.minX, y: pageFrame.minY)
             .allowsHitTesting(commandModalShowing)
         }
         // Old `ExternalTabWindowView`: toasts over the page while this is the key window (the main window hides its
@@ -834,7 +847,7 @@ struct MiniWindowRootView: View {
             .transition(.opacity)
         }
       }
-      .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : 10, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : app.layout.windowCornerRadius, style: .continuous))
       .onChange(of: fullscreen) { _, on in setFullScreen(on) }
       .onChange(of: pageQuestionShowing || commandModalShowing) { _, showing in questionDidChange(showing) }
       .onAppear { if pageQuestionShowing || commandModalShowing { questionDidChange(true) } }

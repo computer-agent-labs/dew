@@ -116,7 +116,7 @@ public struct LinkPreviewBubble: View {
       }
       .padding(8)
       .background { if let surface { surface } else { theme.background } }
-      .cornerRadius(6)
+      .smoothCornerRadius(6)
       // A surface (glass) brings its own shadow: one under it showed through.
       .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.1 : 0), radius: 48, x: 0, y: 13)
       .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.2 : 0), radius: 15, x: 0, y: 8)

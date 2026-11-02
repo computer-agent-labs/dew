@@ -9,15 +9,18 @@ struct SyncBrowserModalView: View {
   let importer: ImportSystem
   let flow: ImportFlow
 
+  /// The 18 pt of the app's other sheets (Settings, the dialogs), not the old 8 pt card radius.
+  static let cornerRadius: CGFloat = 18
+
   var body: some View {
     VStack {
       MigrateBrowserView(importer: importer, flow: flow)
     }
     .padding(20)
     .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Metrics.appCornerRadius, rimInset: 1) } else { theme.background }
+      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1) } else { theme.background }
     }
-    .panelOverlay(showShadow: false, showOverlay: true)
+    .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: Self.cornerRadius)
     .onDisappear { importer.importViewDidClose(flow) }
   }
 }
