@@ -140,8 +140,7 @@ public struct DewSyncHead: Codable, Sendable, Equatable {
 
   /// Dew's session snapshots: the dump JSON (`SyncDump`), raw-DEFLATE compressed.
   public static let sessionFormat = "dew-session"
-  /// 2: Dew's own session (1 was a first cut, never stored on prod, which a build of 2 doesn't read right).
-  public static let sessionFormatVersion = 2
+  public static let sessionFormatVersion = 1
 
   /// Whether this build can read it.
   public var isReadable: Bool { format == Self.sessionFormat && formatVersion <= Self.sessionFormatVersion && ["deflate", "identity"].contains(encoding) }
