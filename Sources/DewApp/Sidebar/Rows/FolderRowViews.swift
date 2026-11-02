@@ -15,8 +15,9 @@ enum FolderMetrics {
   static let cardInset: CGFloat = 4
   static let cardCornerRadius = Metrics.tabRowCornerRadius + cardInset
   static let cardEdgePadding = cardInset - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
-  /// A divider's row, lower than a page's.
-  static let dividerRowHeight: CGFloat = 32
+  /// A divider's row: a page's pill, in the card's 40 pt rhythm less the pills' 4 pt gap (it was 32, squeezed against
+  /// its box's top edge).
+  static let dividerRowHeight: CGFloat = 36
 }
 
 extension SidebarRow.CardEdges {
@@ -213,11 +214,14 @@ struct FolderRowView: View {
     return HStack(spacing: 5) {
       Text(folder.displayName)
         .font(.body.weight(.semibold))
+        // A step under the workspace title (15 pt semibold), still over its pages.
+        .opacity(0.85)
         .lineLimit(1)
         .truncationMode(.tail)
         .animatedStrikethrough(hoveringDone && hovered, color: .secondary)
       if folder.isCollapsed {
         Text("(\(count) page\(count == 1 ? "" : "s"))")
+          .font(.system(size: 12))
           .foregroundColor(.secondary)
           .lineLimit(1)
           .layoutPriority(1)
@@ -318,6 +322,9 @@ struct DividerRowView: View {
     let dashes = palette.accent.opacity(0.5)
     return HStack(spacing: Metrics.tabPadding) {
       FolderItemIcon(icon: divider.icon, fallback: PageDivider.defaultSymbol, size: Metrics.faviconSize)
+        // Faded in select mode, where its dashed square passed for one more checkbox in their column (hidden, it left a
+        // hole in the column).
+        .opacity(folder.workspace?.isSelectMode == true ? 0.35 : 1)
         .frame(width: Metrics.leftIconWidth)
       if isRenaming {
         SidebarTextField(placeholder: "Divider name", text: $renameText, font: .systemFont(ofSize: 12, weight: .semibold),
@@ -331,7 +338,7 @@ struct DividerRowView: View {
             if !divider.name.isEmpty { Text(divider.name).lineLimit(1).truncationMode(.tail) }
             if divider.isCollapsed { Text("(\(count))").layoutPriority(1) }
           }
-          .font(.system(size: 12, weight: .semibold))
+          .font(.system(size: 11, weight: .semibold))
           .foregroundColor(.secondary)
           .fixedSize(horizontal: false, vertical: true)
           .help(divider.name)
@@ -341,11 +348,12 @@ struct DividerRowView: View {
         .stroke(dashes, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6]))
         .frame(height: 2)
         .frame(maxWidth: .infinity)
+        // Into the caret's slot: 6 pt short of the caret, as far as they start after the name.
+        .padding(.trailing, -7)
       Image(systemName: "arrowtriangle.right.fill")
         .scaleEffect(x: 0.5, y: 1)
         .rotationEffect(.degrees(divider.isCollapsed ? 0 : 90))
         .tabActionStyle(.icon, hovering: $hoveringCaret)
-        .opacity(hovered || divider.isCollapsed ? 1 : 0.4)
         .animationWrapper(.interactiveSpring(), value: divider.isCollapsed)
     }
     .padding(.horizontal, Metrics.tabPadding)

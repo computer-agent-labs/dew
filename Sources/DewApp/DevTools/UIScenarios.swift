@@ -177,7 +177,8 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark
+      prefslook, prefslookdark,
+      sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -565,6 +566,27 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .appletsempty:
         DemoContent.clearApplets(app: app)
+      case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
+        // Every part of the sidebar at once (sidebar polish, 2026-10-30): applets, the title, pages with subpages, a
+        // locked page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
+        // hovered (✓ and ⋯) and two pages selected.
+        if self == .sidebaralldark || self == .sidebarhoverdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        DemoContent.seedApplets(app: app, count: 6)
+        if let ws { DemoContent.seedFolder(app: app, in: ws) }
+        if self == .sidebarhover || self == .sidebarhoverdark, let ws {
+          let roots = ws.primaryTabs.filter { $0.parent == nil }
+          if roots.count > 2 { roots[1].liveState.sidebarHover = .row }
+          if let cal = ws.primaryTabs.first(where: { $0.title == "Google Calendar" }),
+             let yt = ws.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }) {
+            app.actions.toggleSelection(cal)
+            app.actions.toggleSelection(yt)
+          }
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(900))
       case .wsextensions:
         // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
         DemoContent.seedApplets(app: app, count: 6)
@@ -684,6 +706,19 @@ enum UIScenarios {
         }
         if self == .appletsprivateopen, let first = app.library.applets(for: ws).first { app.actions.goToApplet(first) }
         try? await Task.sleep(for: .milliseconds(600))
+      case .longlistupdate, .longlistupdatedark:
+        // The densest bottom of the sidebar: applets, a list too long for the window (its New Page row pinned on the
+        // bottom edge), three side pages, and the update card waiting above the footer.
+        guard let ws else { break }
+        if self == .longlistupdatedark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedLongList(app: app, in: ws, sidePages: 3)
+        app.readyUpdateVersion = "0.0.4"
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(700))
       case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
         // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages
         // the Side section on the list's bottom edge, as tall as its pages (`longlistsideone`) or stopped at 70 % of the
@@ -790,6 +825,18 @@ enum UIScenarios {
         if self == .privatebadgesdark { NSApp.appearance = nil }
       case .darkmac:
         NSApp.appearance = nil
+      case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
+        if let ws = app.currentWorkspace {
+          for tab in ws.tabs { tab.liveState.sidebarHover = .none }
+          ws.liveState.selection = []
+          DemoContent.clearFolder(app: app, in: ws)
+        }
+        DemoContent.clearApplets(app: app)
+        app.toasts.clearAll()
+        if self == .sidebaralldark || self == .sidebarhoverdark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
@@ -886,6 +933,14 @@ enum UIScenarios {
       case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
         for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         DemoContent.clearApplets(app: app)
+      case .longlistupdate, .longlistupdatedark:
+        app.readyUpdateVersion = nil
+        DemoContent.clearLongList(app: app)
+        DemoContent.clearApplets(app: app)
+        if self == .longlistupdatedark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
         if self == .longlistdrag || self == .longlistdragempty { app.dragController.finish() }
         for tab in DemoContent.movedSidePages { tab.displayInSideView = true }
@@ -995,6 +1050,32 @@ enum DemoContent {
       app.effects.unload(tab)
       app.library.removeApplet(tab)
     }
+  }
+
+  /// The `sidebarall` folder: "Design" holding Figma loose and a "Planning" divider with Linear and a new page.
+  static var demoFolder: PageFolder?
+  static var demoFolderTabs: [BrowserTab] = []
+
+  static func seedFolder(app: AppState, in ws: Workspace) {
+    guard demoFolder == nil,
+          let figma = ws.primaryTabs.first(where: { $0.title?.hasPrefix("Figma") == true }),
+          let linear = ws.primaryTabs.first(where: { $0.title?.hasPrefix("Linear") == true }) else { return }
+    let brief = BrowserTab(url: URL(string: "https://docs.google.com/document/d/brief")!, title: "Q4 product brief")
+    ws.addToTabs(brief)
+    demoFolderTabs = [brief]
+    guard case .folder(let folder)? = app.actions.group([figma, linear, brief]) else { return }
+    app.actions.renameFolder(folder, as: "Design")
+    if let divider = app.actions.createDivider(with: [linear, brief], in: folder) {
+      app.actions.renameDivider(divider, as: "Planning")
+    }
+    demoFolder = folder
+  }
+
+  static func clearFolder(app: AppState, in ws: Workspace) {
+    if let folder = demoFolder { app.actions.removeFolder(folder) }
+    for tab in demoFolderTabs { tab.workspace?.removeFromTabs(tab) }
+    demoFolder = nil
+    demoFolderTabs = []
   }
 
   /// The pages the long-list scenarios add, and the New Page `longlistfresh` opens (their reset removes them).

@@ -1,7 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// "Update ready  [Update now]" under the pages (`TabColumnView`, the design, 2026-10-14; icon and button text
+/// "Update ready  [Restart now]" under the pages (`TabColumnView`, the design, 2026-10-14; icon and button text
 /// 2026-10-30) while a downloaded update waits for a restart. The icon plays when the card appears and when the pointer
 /// enters it (`UpdateReadyIcon`). It stays until the restart instead of popping up; the button installs the
 /// update and relaunches (`AppUpdater.restartToUpdate`). Quitting installs it too. Glass like the frame it sits on; the
@@ -16,7 +16,7 @@ struct UpdateReadyCard: View {
 
   var body: some View {
     // the design is 13 pt at 272 pt wide. The sidebar can be 210 to 350 pt wide (pages 142 to 282 pt), so narrower
-    // ones get 12 pt, then the button under the text. The button always says "Update now" (2026-10-30).
+    // ones get 12 pt, then the button under the text. The button always says "Restart now" (2026-10-31; it was "Update now").
     ViewThatFits(in: .horizontal) {
       row(size: 13, inset: 12, buttonPadding: 9)
       row(size: 12, inset: 9, buttonPadding: 8)
@@ -64,7 +64,7 @@ struct UpdateReadyCard: View {
   private func restartButton(size: CGFloat, padding: CGFloat, fullWidth: Bool) -> some View {
     let colors = ActionButtonStyle.colors(for: .mainAction, background: palette.background, accent: palette.accent)
     return Button(action: restart) {
-      Text("Update now")
+      Text("Restart now")
         .font(.system(size: size, weight: .bold))
         .foregroundStyle(hovering ? colors.hoveredForeground : colors.foreground)
         .lineLimit(1)

@@ -62,7 +62,7 @@ struct TabRowView: View {
     let grey = palette.frameHighlight
     switch pill.fill {
     case .tint: return colored
-    case .halfTint: return colored.opacity(0.5)
+    case .hover: return grey
     case .grey: return grey
     case .none: return grey.opacity(0)
     }
@@ -424,7 +424,7 @@ struct SubTabIndicator: View {
       dot.opacity(0)
     }
     .foregroundColor(highlighted ? color : .primary)
-    .opacity(highlighted || isHovered ? 1 : 0.2)
+    .opacity(highlighted || isHovered ? 1 : 0.35)
   }
 
   private var dot: some View { Circle().frame(width: 2, height: 2) }
@@ -526,7 +526,7 @@ struct TabFaviconView: View {
 }
 
 /// Title (TabRowTitle.swift): report/override/search-terms/title; italics, colours, hover brightness, collapsed
-/// "(N pages)" suffix, strikethrough.
+/// "(N pages)" suffix (12 pt secondary), strikethrough.
 struct TabRowTitle: View {
   let tab: BrowserTab
   let isHighlighted: Bool
@@ -552,8 +552,11 @@ struct TabRowTitle: View {
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }
+        // Quieter than the title (sidebar polish, 2026-10-30).
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
         .layoutPriority(1)
-        .padding(.leading, -5)
+        .padding(.leading, -3)
     }
     .padding(.trailing, 5)
     // The text itself never animates; only its fade and hover brightness do. A recycled table cell hands the row

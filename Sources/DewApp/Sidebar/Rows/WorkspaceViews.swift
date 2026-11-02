@@ -203,9 +203,10 @@ struct WorkspaceTitleView: View {
               .accessibilityLabel("Incognito")
           }
           Text(workspace.displayTitle)
-            .font(.system(size: 13, weight: .medium))
+            // The sidebar's top text style, over the 13 pt pages and the 12 pt labels (sidebar polish, 2026-10-30).
+            .font(.system(size: 15, weight: .semibold))
             .kerning(0.1)
-            .foregroundColor(Color.primary.opacity(0.8))
+            .foregroundColor(Color.primary.opacity(0.9))
             .lineLimit(1)
             .truncationMode(.tail)
           // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt. (Not the
@@ -610,28 +611,31 @@ enum EmojiCatalog {
 /// Sidebar footer: sync and ⌘ (the workspace title section and its
 /// pinned extensions, here from 09-29, are back above the first page since 10-01). There are no gift or
 /// help buttons and no "Last save" text; the Command Line (⌘) opens on the cheat sheet and feedback instead
-/// (`LazySearchOptionsBuilder`). Sync's text is its tooltip (`LastSyncView`); the buttons are 14 pt semibold
-/// secondary@0.25 → 0.7 on hover, scale 1.05.
+/// (`LazySearchOptionsBuilder`). Sync's text is its tooltip (`LastSyncView`). The buttons are plain glyphs like the top
+/// bar's (sidebar polish, 2026-10-30: the filled discs were the heaviest thing at the bottom), sync 12 pt and ⌘ 13 pt
+/// medium so they look the same size, each in a 24 pt square, secondary@0.8 → 1 on hover, scale 1.05.
 struct SidebarFooterView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 0) {
       Spacer(minLength: 0)
       LastSyncView()
-      FooterButton(icon: "command.circle.fill",
+      FooterButton(icon: "command", size: 13,
                    tooltip: TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts.displayShortcut(for: .lazySearchCommands)?.strings ?? []),
                    id: "commandLine") {
         app.commandSystem?.run(.lazySearchCommands)
       }
     }
     .frame(height: Metrics.sidebarFooterHeight)
-    .padding(.trailing, Metrics.appMargin)
+    // ⌘ centred where the 14 pt disc was.
+    .padding(.trailing, Metrics.appMargin - 3.5)
   }
 }
 
 struct FooterButton: View {
   let icon: String
+  var size: CGFloat = 13
   let tooltips: [TopBarToolTip]
   let id: String
   /// Sync turns its arrows while saving (half turns).
@@ -639,12 +643,13 @@ struct FooterButton: View {
   let action: () -> Void
   @State private var hovering = false
 
-  init(icon: String, tooltip: TopBarToolTip, id: String, action: @escaping () -> Void) {
-    self.init(icon: icon, tooltips: [tooltip], id: id, action: action)
+  init(icon: String, size: CGFloat = 13, tooltip: TopBarToolTip, id: String, action: @escaping () -> Void) {
+    self.init(icon: icon, size: size, tooltips: [tooltip], id: id, action: action)
   }
 
-  init(icon: String, tooltips: [TopBarToolTip], id: String, rotation: Double = 0, action: @escaping () -> Void) {
+  init(icon: String, size: CGFloat = 13, tooltips: [TopBarToolTip], id: String, rotation: Double = 0, action: @escaping () -> Void) {
     self.icon = icon
+    self.size = size
     self.tooltips = tooltips
     self.id = id
     self.rotation = rotation
@@ -654,13 +659,14 @@ struct FooterButton: View {
   var body: some View {
     Button(action: action) {
       Image(systemName: icon)
-        .font(.system(size: 14, weight: .semibold))
+        .font(.system(size: size, weight: .medium))
         // Quiet at rest, but there: at 25 % of secondary (about 12 % ink) the sync and command buttons vanished, most
         // of all on a dark sidebar.
         .foregroundColor(Color.secondary.opacity(hovering ? 1 : 0.8))
         .rotationEffect(.degrees(rotation))
         .animationWrapper(.easeInOut(duration: 1), value: rotation)
         .scaleEffect(hovering ? 1.05 : 1)
+        .frame(width: 24, height: 24)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

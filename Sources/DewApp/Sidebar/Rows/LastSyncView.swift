@@ -17,7 +17,7 @@ struct LastSyncView: View {
     TimelineView(.periodic(from: .now, by: syncing && sidebarShown ? 0.4 : 30)) { context in
       // The ellipsis grows every 0.4 s while syncing.
       let step = Int(context.date.timeIntervalSinceReferenceDate / 0.4)
-      FooterButton(icon: "arrow.triangle.2.circlepath.circle.fill", tooltips: Self.tooltips(sync, now: context.date, step: step), id: "sync",
+      FooterButton(icon: "arrow.triangle.2.circlepath", size: 12, tooltips: Self.tooltips(sync, now: context.date, step: step), id: "sync",
                    rotation: syncing ? Double(step % 2) * 180 : 0) {
         if let sync, !sync.autoSync.isEmpty {
           Task { await sync.syncNow() }

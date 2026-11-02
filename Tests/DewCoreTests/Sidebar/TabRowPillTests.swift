@@ -18,7 +18,7 @@ final class TabRowPillTests: XCTestCase {
   }
 
   func testAHoveredPageIsHalfTintedAndFlat() {
-    XCTAssertEqual(pill(hovered: true), TabRowPill(fill: .halfTint, isEmbossed: false))
+    XCTAssertEqual(pill(hovered: true), TabRowPill(fill: .hover, isEmbossed: false))
     XCTAssertEqual(pill(), TabRowPill(fill: .none, isEmbossed: false))
   }
 
