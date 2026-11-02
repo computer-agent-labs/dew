@@ -34,7 +34,9 @@ extension UISuites {
       try await ctx.clickRow(d, w, tree["visible"])
       _ = try await ctx.readyBrowser(d, w, tree["visible"])
       for id in [tree["form"], tree["control"]] {
-        try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "background page").lastAccessed = Date(timeIntervalSince1970: 1)
+        let page = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "background page")
+        page.lastAccessed = Date(timeIntervalSince1970: 1)
+        app.runtime.forgetWhenShown(page)
       }
       app.runtime.runSuspensionPass()
       ctx.expect(d.e2eBrowser(tabID: tree["form"]) === form, "the typed page retains its exact browser")

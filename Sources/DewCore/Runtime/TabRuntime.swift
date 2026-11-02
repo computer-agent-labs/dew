@@ -322,6 +322,7 @@ public final class TabRuntime {
     crashedWhileHidden.remove(tab.id)
     forgetTrouble(of: tab.id)
     openedAt[tab.id] = nil
+    shownAt[tab.id] = nil
     toolbarHolds[tab.id] = nil
     toolbarOrigins[tab.id] = nil
     toolbarLooks[tab.id] = nil
@@ -451,9 +452,19 @@ public final class TabRuntime {
   /// background). Runtime only, read by suspension and memory pressure alone (`lastUsed`): such a page counts as just
   /// used, not idle, while `lastAccessed` (Lazy Search's Recent Pages, saved) stays unset until the page is shown.
   private var openedAt: [UUID: Date] = [:]
+  /// When the page was last the active page (`activate`). Runtime only, for suspension and memory pressure: a page ⌥[ / ⌥]
+  /// walked back over leaves the last-accessed history (`BrowserActions.noteAccessed`), and one only shown during a walk
+  /// isn't stamped, but both still count as used then (a page without a stamp counts as just used, not idle).
+  private var shownAt: [UUID: Date] = [:]
 
-  /// The time suspension and memory pressure rank a page by: when it was last shown, else when it opened.
-  private func lastUsed(_ tab: BrowserTab) -> Date? { tab.lastAccessed ?? openedAt[tab.id] }
+  /// The time suspension and memory pressure rank a page by: when it was last stamped as used or shown, whichever is
+  /// later, else when it opened.
+  private func lastUsed(_ tab: BrowserTab) -> Date? {
+    [tab.lastAccessed, shownAt[tab.id]].compactMap { $0 }.max() ?? openedAt[tab.id]
+  }
+
+  /// Tests that age a page shown earlier by its stamp (`lastAccessed`): it's ranked by that stamp alone again.
+  public func forgetWhenShown(_ tab: BrowserTab) { shownAt[tab.id] = nil }
 
   /// The browser `activate` last made current, until the engine creates or hands over another browser (which Chrome
   /// may treat as its last active one).
@@ -465,7 +476,8 @@ public final class TabRuntime {
   public func activate(_ tab: BrowserTab) {
     guard let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
-    tab.lastAccessed = Date()
+    shownAt[tab.id] = Date()
+    actions.noteAccessed(tab, settlesWalk: false)
     guard lastActivatedHandle !== (handle as AnyObject) else { return }
     handle.activate()
     lastActivatedHandle = handle as AnyObject
@@ -1483,6 +1495,7 @@ public final class TabRuntime {
       typedTabs.remove(id)
       hiddenSince[id] = nil
       openedAt[id] = nil
+      shownAt[id] = nil
       toolbarHolds[id] = nil
       toolbarOrigins[id] = nil
       toolbarLooks[id] = nil

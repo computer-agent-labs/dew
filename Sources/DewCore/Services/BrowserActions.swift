@@ -19,6 +19,10 @@ public final class BrowserActions {
   /// The previous change was voluntary (user navigated) → successor after removal is next/previous;
   /// otherwise last-accessed. (Was the static `Workspace.voluntaryChange`.)
   @ObservationIgnored public var voluntaryChange = true
+  /// ⌥[ / ⌥] is switching pages: nothing is stamped meanwhile.
+  @ObservationIgnored private var steppingLastAccessed = false
+  /// The page ⌥[ / ⌥] last went to, and its stamp, until another page is used.
+  @ObservationIgnored private var lastAccessedCursor: (tab: UUID, stamp: Date)?
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
   /// Incognito workspaces that held a real page (so emptying one that never did closes it silently, without undo).
   @ObservationIgnored private var everNavigated: Set<UUID> = []
@@ -48,7 +52,7 @@ public final class BrowserActions {
     guard previous !== tab else { return }
     workspace.primaryTab = tab
     voluntaryChange = true
-    tab?.lastAccessed = Date()
+    if let tab { noteAccessed(tab) }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace {
       removeTab(previous, userInitiated: false, canUndo: false, showLockWarning: false)
     }
@@ -61,7 +65,7 @@ public final class BrowserActions {
     guard previous !== tab else { return }
     workspace.secondaryTab = tab
     voluntaryChange = true
-    tab?.lastAccessed = Date()
+    if let tab { noteAccessed(tab) }
     if tab == nil { fx.showSideHome() }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace {
       removeTab(previous, userInitiated: false, canUndo: false, showLockWarning: false)
@@ -87,8 +91,8 @@ public final class BrowserActions {
     if leavesPrevious { library.activeApplet = nil }
     library.currentWorkspace = workspace
     voluntaryChange = true
-    workspace.liveState.lastAccessed = Date()
-    workspace.primaryTab?.lastAccessed = Date()
+    if !steppingLastAccessed { workspace.liveState.lastAccessed = Date() }
+    if let primary = workspace.primaryTab { noteAccessed(primary) }
     if leavesPrevious, let previous { windowDidLeave(previous) }
     fx.didSwitchWorkspace(from: previous, to: workspace)
     if let active = workspace.activeTab { fx.didActivate(active) }
@@ -218,10 +222,7 @@ public final class BrowserActions {
       .filter { !inWorkspace || $0.workspace === sourceTab.workspace }
       .filter { $0 != sourceTab && $0.lastAccessed != nil && $0.lastAccessed! < (sourceTab.lastAccessed ?? .distantFuture) }
       .max { $0.lastAccessed! < $1.lastAccessed! }
-    guard let candidate else { return }
-    let stamp = candidate.lastAccessed
-    goToTab(candidate, userInitiated: false)
-    candidate.lastAccessed = stamp // navigating history must not re-stamp
+    if let candidate { stepLastAccessed(to: candidate) }
   }
 
   /// ⌥] : next in the last-accessed history.
@@ -230,10 +231,36 @@ public final class BrowserActions {
       .filter { !inWorkspace || $0.workspace === sourceTab.workspace }
       .filter { $0 != sourceTab && $0.lastAccessed != nil && $0.lastAccessed! > (sourceTab.lastAccessed ?? .distantFuture) }
       .min { $0.lastAccessed! < $1.lastAccessed! }
-    guard let candidate else { return }
-    let stamp = candidate.lastAccessed
-    goToTab(candidate, userInitiated: false)
-    candidate.lastAccessed = stamp
+    if let candidate { stepLastAccessed(to: candidate) }
+  }
+
+  /// Walking the history doesn't re-order it: the page keeps its stamp, so the next ⌥[ goes further back and ⌥] comes
+  /// forward again. The walk settles once another page is used (`noteAccessed`).
+  private func stepLastAccessed(to tab: BrowserTab) {
+    guard let stamp = tab.lastAccessed else { return }
+    steppingLastAccessed = true
+    defer { steppingLastAccessed = false }
+    lastAccessedCursor = (tab.id, stamp)
+    goToTab(tab, userInitiated: false)
+    // Back on the newest page (⌥] all the way): nothing newer to drop, so the walk is over.
+    if !library.allTabs.contains(where: { $0.lastAccessed.map { $0 > stamp } ?? false }) { lastAccessedCursor = nil }
+  }
+
+  /// `tab` was shown or used: it becomes the newest page of the last-accessed history (⌥[ / ⌥], Recent Pages). While
+  /// ⌥[ / ⌥] walk the history nothing is stamped, and the page they reached stays where it is however often it's shown
+  /// again. Switching to another page settles the walk: the pages walked
+  /// back over leave the history, like a browser's forward pages, and that page is stamped after the one the walk
+  /// stopped on. Only showing one (`settlesWalk` false: the active page's activation) leaves the walk as it is, as
+  /// focus alone never stamps: another window's refresh while the walk brings its window forward, the other pane's
+  /// focus.
+  public func noteAccessed(_ tab: BrowserTab, settlesWalk: Bool = true) {
+    guard !steppingLastAccessed else { return }
+    if let cursor = lastAccessedCursor {
+      guard cursor.tab != tab.id, settlesWalk else { return }
+      lastAccessedCursor = nil
+      for other in library.allTabs where other.lastAccessed.map({ $0 > cursor.stamp }) ?? false { other.lastAccessed = nil }
+    }
+    tab.lastAccessed = Date()
   }
 
   public enum RemoveAction { case remove, move }

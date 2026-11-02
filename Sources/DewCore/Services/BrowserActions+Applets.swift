@@ -216,7 +216,7 @@ extension BrowserActions {
     }
     guard let workspace = library.currentWorkspace, workspace.appletScope == scope else { return }
     workspace.liveState.focusedOn = .primary
-    tab.lastAccessed = Date()
+    noteAccessed(tab)
     voluntaryChange = true
     if library.activeApplet !== tab { library.activeApplet = tab }
     fx.didActivate(tab)
