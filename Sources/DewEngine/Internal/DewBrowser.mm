@@ -633,7 +633,7 @@ struct ProcessQuery {
   CGFloat _acceptedBacking;
   double _acceptedGutter;
   NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
-  NSUInteger _topSampleReuses, _topSampleInputDeferrals;
+  NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds;
   BOOL _topEdgeSampled;
   CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
   double _topEdgeZoom;     // and zoom level
@@ -699,7 +699,7 @@ struct ProcessQuery {
   std::set<std::string> _editableFrames;
   int _nextProcessQuery;
   std::map<int, ProcessQuery> _processQueries;
-  std::map<std::string, std::array<bool, 3>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP
+  std::map<std::string, std::array<bool, 4>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP, protected video
   BOOL _docPiP;
   DewStateFields _pendingFields;
   BOOL _flushScheduled;
@@ -744,6 +744,7 @@ struct ProcessQuery {
   BOOL _failedLoadWasPost;
   NSInteger _loadFailureCount;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
+  BOOL _hasProtectedVideo;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
   // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
   __weak DewJSDialogRequest* _pendingJSDialog;
@@ -964,6 +965,9 @@ struct ProcessQuery {
 }
 - (BOOL)hasVideo {
   return _hasVideo;
+}
+- (BOOL)hasProtectedVideo {
+  return _hasProtectedVideo;
 }
 - (BOOL)isInPictureInPicture {
   return _isInPictureInPicture || _docPiP;
@@ -2779,6 +2783,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _editableFrames.clear();
   _mediaFrames.clear();
   _isAudible = NO;
+  _hasProtectedVideo = NO;  // its frames are gone: nothing holds captures back
   _isEditableFocused = NO;
   [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus | [self resetMainContent]];
 }
@@ -2818,6 +2823,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _mediaFrames.clear();
   _isAudible = NO;
   _hasVideo = NO;
+  _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
   _capCamera = _capMic = _capScreen = NO;
@@ -3015,7 +3021,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (!args || args->GetSize() < 3) {
       return;
     }
-    _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2)};
+    _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2), args->GetSize() > 3 && args->GetBool(3)};
     [self recomputeMedia];
   } else if (name == DEW_MSG_COLORS) {
     // A freed page's empty document (still in a renderer another page uses) reports too: never its colours.
@@ -3191,24 +3197,30 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)recomputeMedia {
-  bool audible = false, video = false, pip = false;
+  bool audible = false, video = false, pip = false, protectedVideo = false;
   for (auto& it : _mediaFrames) {
     audible |= it.second[0];
     video |= it.second[1];
     pip |= it.second[2];
+    protectedVideo |= it.second[3];
   }
   DewStateFields f = 0;
   if (_isAudible != audible) {
     _isAudible = audible;
     f |= DewStateFieldAudio;
   }
-  if (_hasVideo != video || _isInPictureInPicture != pip) {
+  const BOOL protectedEnded = _hasProtectedVideo && !protectedVideo;
+  if (_hasVideo != video || _isInPictureInPicture != pip || _hasProtectedVideo != protectedVideo) {
     _hasVideo = video;
     _isInPictureInPicture = pip;
+    _hasProtectedVideo = protectedVideo;
     f |= DewStateFieldMedia;
   }
   if (f) {
     [self notify:f];
+  }
+  if (protectedEnded) {
+    [self pumpTopSample];  // a measurement held while it was there
   }
 }
 
@@ -3225,6 +3237,10 @@ static NSColor* ParseCSSColor(NSString* s) {
 // there: at its top, its scrolling done (the renderer), no wheel / trackpad / momentum input in its window for a moment
 // (a fling into the top rubber-bands while the page already reports offset 0), its width and zoom settled, and nothing at
 // the top mid-change. A due measurement (`_topSampleWanted`) waits for all of that, through discarded captures too.
+// Never while the page has protected video (EME: Widevine on Crunchyroll, Netflix…), playing or paused: a capture is a
+// copy request on the page's surface, and for the frame it's taken from (the one on screen) Chromium draws the video into
+// the page instead of on its own protected layer, so the video blinked at every capture (Crunchyroll's
+// player flickering; its logo's SVG at the top made the top "dynamic", verified every 5 s). The band keeps its look.
 // Scroll input reaching the page: its host window's and, before or around reparenting, Chromium's own (ghost) window's.
 - (DewScrollInputState)scrollInput {
   DewScrollInputState host = DewScrollInputForWindow(_hostView.window);
@@ -3279,6 +3295,10 @@ static NSColor* ParseCSSColor(NSString* s) {
       ![self topSamplingAllowed]) {
     return;
   }
+  if (_hasProtectedVideo) {
+    ++_topSampleProtectedHolds;  // still due: taken once the page has no protected video (-recomputeMedia)
+    return;
+  }
   const NSTimeInterval now = DewUptime();
   NSTimeInterval readyAt = MAX(_topSampleNotBefore, _lastTopSampleTime + 1.0);  // one full-surface capture a second
   readyAt = MAX(readyAt, _lastWidthChangeTime + kTopSampleWidthSettle);
@@ -3326,7 +3346,8 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
-  if (!_cefBrowser || !_active || !_ghostVisible || _closed || _awaitingDocument || ![self topSamplingAllowed]) {
+  if (!_cefBrowser || !_active || !_ghostVisible || _closed || _awaitingDocument || ![self topSamplingAllowed] ||
+      _hasProtectedVideo) {
     _topSampleWanted = YES;  // still due: taken when the page is shown / back at its top
     return;
   }
@@ -4931,6 +4952,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"pageScrollSettled"] = @(_pageScrollSettled);
   d[@"topSampleReuses"] = @(_topSampleReuses);
   d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);
+  d[@"topSampleProtectedHolds"] = @(_topSampleProtectedHolds);
+  d[@"hasProtectedVideo"] = @(_hasProtectedVideo);
   d[@"topSampleWanted"] = @(_topSampleWanted);
   d[@"lastTopSampleSurfaceWidth"] = @(_lastTopSampleSurfaceWidth);
   d[@"lastTopSampleExpectedWidth"] = @(_lastTopSampleExpectedWidth);

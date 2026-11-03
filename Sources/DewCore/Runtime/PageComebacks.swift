@@ -66,9 +66,10 @@ public final class PageComeback {
 ///   (its address, document, main content, load end), a scroll over the page ended, or the page was resized or zoomed;
 ///   and a page shown that has no picture yet. Not again while nothing changed since the last picture: a page that keeps
 ///   animating gets one per settle. No timer runs while the page sits still: a change arms one check (`arm`).
-/// - Never while the page plays audio or video, is in HTML fullscreen or picture in picture, uses the camera, microphone
-///   or screen, nor while the person scrolls, types, clicks or drags anywhere in the app (a second's quiet first). Never
-///   while it loads before its main content is in; while it loads after that, only once its load has gone on 10 s.
+/// - Never while the page plays audio or video, shows protected video (EME, paused too), is in HTML fullscreen or picture
+///   in picture, uses the camera, microphone or screen, nor while the person scrolls, types, clicks or drags anywhere in
+///   the app (a second's quiet first). Never while it loads before its main content is in; while it loads after that,
+///   only once its load has gone on 10 s.
 /// - One capture at a time, at most one per page every 3 s.
 /// The picture held when the page is hidden is its last. The engine draws, copies and encodes it off its UI thread
 /// (`PagePictureCapturing`); kept compressed (`PagePictures`, within a budget), never for a private page, dropped when
@@ -503,13 +504,13 @@ public final class PageComebacks {
     }
   }
 
-  /// Playing audio or video, in HTML fullscreen or picture in picture, using the camera, microphone or screen: no
-  /// capture then.
+  /// Playing audio or video, showing protected video (EME, paused too: a capture makes it blink on screen), in HTML
+  /// fullscreen or picture in picture, using the camera, microphone or screen: no capture then.
   private func isBusy(_ tab: BrowserTab, _ state: BrowserState) -> Bool {
     let live = tab.liveState
-    return live.isAudible || state.isAudible || live.hasVideo || state.hasVideo || live.isInPictureInPicture || live.isFullscreen
-      || state.isFullscreen || live.inFullscreenWindow || state.isCapturingCamera || state.isCapturingMicrophone
-      || state.isCapturingScreen
+    return live.isAudible || state.isAudible || live.hasVideo || state.hasVideo || state.hasProtectedVideo
+      || live.isInPictureInPicture || live.isFullscreen || state.isFullscreen || live.inFullscreenWindow || state.isCapturingCamera
+      || state.isCapturingMicrophone || state.isCapturingScreen
   }
 
   /// The page's look now, if it can have a picture: shown in a pane (not a mini-window, an applet or its HTML fullscreen

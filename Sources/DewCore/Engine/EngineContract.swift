@@ -181,6 +181,9 @@ public struct BrowserState: Equatable, Sendable {
   /// notification as its start still shows as a new one (`ErrorAutoRetry`).
   public var loadFailureCount = 0
   public var hasVideo: Bool = false
+  /// A video with media keys (EME / Widevine), playing or paused: the page isn't captured then (a capture makes protected
+  /// video blink on screen). Told with `.media`.
+  public var hasProtectedVideo: Bool = false
   public var isInPictureInPicture: Bool = false
   public var isSecure: Bool = false
   /// An editable element (input/textarea/contenteditable) in the page has keyboard focus.
@@ -210,7 +213,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let colors = Fields(rawValue: 1 << 7)     // themeColor / pageTopColor / pageTopEdge / topEdgeSampled / pageBackgroundColor
     public static let zoom = Fields(rawValue: 1 << 8)
     public static let crash = Fields(rawValue: 1 << 9)
-    public static let media = Fields(rawValue: 1 << 10)     // hasVideo / isInPictureInPicture
+    public static let media = Fields(rawValue: 1 << 10)     // hasVideo / hasProtectedVideo / isInPictureInPicture
     public static let focus = Fields(rawValue: 1 << 11)     // isEditableFocused
     public static let capture = Fields(rawValue: 1 << 12)   // isCapturingCamera/Microphone/Screen
     public static let preferredSize = Fields(rawValue: 1 << 13)  // preferredContentSize

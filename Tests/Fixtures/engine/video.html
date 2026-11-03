@@ -1,0 +1,97 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Video fixture</title>
+<style>
+  html, body { margin: 0; background: #203040; }
+  video { display: block; width: 960px; height: 540px; object-fit: fill; background: #000; }
+</style></head>
+<body>
+<!-- Protected video as the page's top, for the checks that it doesn't blink under screen capture. ?clearkey=1: a
+     solid-colour clip (solid-h264-clearkey.mp4: 640×360, H.264, 4 s, cenc-encrypted, fragmented) played through EME
+     with Clear Key and Media Source Extensions, appended again and again (no network). ?drm=1: Widevine-protected
+     (network). ?paused=1: paused once it has a frame. -->
+<video id="v" muted playsinline></video>
+<script>
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById('v');
+  const paused = q.get('paused') === '1';
+  window.videoState = () => JSON.stringify({t: v.currentTime, paused: v.paused, ready: v.readyState,
+    frames: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : -1, error: v.error && v.error.code,
+    drm: window.drm, mediaKeys: !!v.mediaKeys});
+  async function start() {
+    if (q.get('drm') === '1') {
+      // Widevine (EME): Shaka Player's public demo stream and license proxy (network; the CDM comes from the component
+      // updater, Chromium patch 0005).
+      window.drm = {licenses: 0};
+      try {
+        // A fresh profile gets the CDM a few seconds after launch.
+        const config = [{initDataTypes: ['cenc'],
+          videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: 'SW_SECURE_CRYPTO'}]}];
+        for (let i = 0; ; i++) {
+          try { await navigator.requestMediaKeySystemAccess('com.widevine.alpha', config); break; } catch (e) {
+            if (i > 80) throw e;
+            await new Promise(r => setTimeout(r, 1000));
+          }
+        }
+        await new Promise((ok, fail) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.jsdelivr.net/npm/shaka-player@4.16.51/dist/shaka-player.compiled.js';
+          s.onload = ok;
+          s.onerror = () => fail(new Error('shaka-player failed to load'));
+          document.head.appendChild(s);
+        });
+        shaka.polyfill.installAll();
+        const player = new shaka.Player();
+        await player.attach(v);
+        player.configure({drm: {servers: {'com.widevine.alpha': 'https://cwip-shaka-proxy.appspot.com/no_auth'}}});
+        player.getNetworkingEngine().registerResponseFilter(type => {
+          if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) window.drm.licenses++;
+        });
+        await player.load('https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/dash.mpd');
+        window.drm.keySystem = player.keySystem();
+        v.loop = true;
+      } catch (e) {
+        window.drm.error = (e.code ? 'shaka ' + e.code + ' ' : '') + (e.message || e.name || String(e));
+        return;
+      }
+    } else if (q.get('clearkey') === '1') {
+      // Clear Key: the key in the page (kid 0123456789abcdef0123456789abcdef, key 00112233445566778899aabbccddeeff).
+      // One session for the one key, asked by key id up front (the file's re-appended init segments need no other).
+      const access = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{initDataTypes: ['keyids', 'cenc'],
+        videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.4D401E"'}]}]);
+      await v.setMediaKeys(await access.createMediaKeys());
+      const session = v.mediaKeys.createSession();
+      const licensed = new Promise(r => session.addEventListener('message', async () => {
+        await session.update(new TextEncoder().encode(JSON.stringify({keys: [{kty: 'oct', kid: 'ASNFZ4mrze8BI0VniavN7w',
+          k: 'ABEiM0RVZneImaq7zN3u_w'}]})));
+        r();
+      }, {once: true}));
+      await session.generateRequest('keyids', new TextEncoder().encode(JSON.stringify({kids: ['ASNFZ4mrze8BI0VniavN7w']})));
+      await licensed;
+      const ms = new MediaSource();
+      v.src = URL.createObjectURL(ms);
+      await new Promise(r => ms.addEventListener('sourceopen', r, {once: true}));
+      const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.4D401E"');
+      sb.mode = 'sequence';
+      const bytes = await (await fetch('solid-h264-clearkey.mp4')).arrayBuffer();
+      // Appended again whenever playback nears the end: an endless stream, like a live or long MSE player.
+      const append = () => new Promise(r => { sb.addEventListener('updateend', r, {once: true}); sb.appendBuffer(bytes); });
+      await append();
+      await append();
+      v.addEventListener('timeupdate', async () => {
+        if (sb.updating || !sb.buffered.length) return;
+        if (sb.buffered.end(sb.buffered.length - 1) - v.currentTime < 3) {
+          if (v.currentTime > 30) { sb.remove(0, v.currentTime - 10); await new Promise(r => sb.addEventListener('updateend', r, {once: true})); }
+          await append();
+        }
+      });
+    }
+    if (paused) {
+      const pause = () => { v.pause(); v.currentTime = 2; };
+      if (v.readyState >= 2) pause(); else v.addEventListener('loadeddata', pause, {once: true});
+    } else {
+      v.play().catch(() => {});
+    }
+  }
+  start();
+</script>
+</body></html>

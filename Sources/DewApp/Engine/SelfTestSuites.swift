@@ -879,6 +879,27 @@ extension SelfTestRunner {
     let docOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
     check("document-pip-closes", docOff, "")
 
+    // Protected video (EME): no page capture while it's there (a capture makes it blink on screen); taken out of the
+    // page, it's no longer protected and the held page-top sample is taken. Clear Key, no network: the video is the page's
+    // top, which is re-checked every 5 s.
+    let eme = harness.newTab(url: fixture("video.html?clearkey=1"))
+    _ = await waitLoaded(eme.handle)
+    func pageCaptures() -> Int { (DewEngineBootstrap.diagnostics(eme.handle)["topColorSampleCount"] as? Int) ?? 0 }
+    func isProtected() -> Bool { (DewEngineBootstrap.diagnostics(eme.handle)["hasProtectedVideo"] as? Bool) == true }
+    let protectedSeen = await waitUntil(8) { isProtected() }
+    let capturesBefore = pageCaptures()
+    await sleepSeconds(10)
+    let capturesWhile = pageCaptures() - capturesBefore
+    check("protected-video-no-capture", protectedSeen && capturesWhile == 0,
+          "protected=\(protectedSeen); page captures in 10 s while it was: \(capturesWhile)")
+    let capturesHeld = pageCaptures()
+    _ = await eval(eme.handle, "document.getElementById('v').remove(), true")
+    let cleared = await waitUntil(5) { !isProtected() }
+    let sampled = await waitUntil(5) { pageCaptures() > capturesHeld }
+    check("protected-video-removed", cleared && sampled, "cleared=\(cleared) held sample taken=\(sampled)")
+    eme.handle.close(force: true)
+    harness.selectTab(t)
+
     // Meet-like: WebGL, canvas filters, WebRTC loopback with (fake) camera + mic.
     t.handle.load(fixture("meet.html"))
     _ = await waitLoaded(t.handle)

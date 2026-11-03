@@ -704,6 +704,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.fullscreen)
   }
 
+  /// A video with media keys (EME) in the page, paused: not playing, but protected.
+  public func simulateProtectedVideo(_ on: Bool) {
+    state.hasProtectedVideo = on
+    notify(.media)
+  }
+
   /// Clicks one of the fake links drawn on the page (0: same tab, 1: target=_blank, 2: popup with features).
   func clickLink(_ index: Int, modifiers: NSEvent.ModifierFlags) {
     guard let base = state.url else { return }

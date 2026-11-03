@@ -215,6 +215,25 @@ final class PageComebackTests: XCTestCase {
     comebacks.check()
     await settle()
     XCTAssertEqual(mock(other).pictureCaptures, 1, "over: its first picture")
+
+    // Protected video (EME), paused: a capture would blank it on screen for a frame (Crunchyroll's player, 2026-11-02).
+    let drm = openTab("https://c.test/")
+    runtime.setVisibleTabs([drm])
+    mock(drm).simulateProtectedVideo(true)
+    XCTAssertFalse(drm.liveState.hasVideo, "paused: not playing")
+    for _ in 0..<3 {
+      comebacks.scrolledOver(drm.id)
+      clock += 10
+      comebacks.check()
+      await settle()
+    }
+    XCTAssertEqual(mock(drm).pictureCaptures, 0, "protected video, paused")
+    mock(drm).simulateProtectedVideo(false)
+    comebacks.scrolledOver(drm.id)
+    clock += comebacks.timing.settle + 0.1
+    comebacks.check()
+    await settle()
+    XCTAssertEqual(mock(drm).pictureCaptures, 1, "gone: its picture")
   }
 
   func testNoPictureWhileAPageLoadsBeforeItsMainContentNorForAHiddenPage() async {

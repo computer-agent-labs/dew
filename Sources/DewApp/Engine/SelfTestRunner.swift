@@ -39,7 +39,7 @@ final class SelfTestRunner {
   static let suites: [String] = ["smoke", "core", "popups", "prompts", "media", "extensions", "worlds", "chrometabs", "flicker", "cookies", "cookieimport",
                                  "profiles"]
   /// Suites that need the network; run only when named explicitly.
-  static let networkSuites: [String] = ["webstore", "drm"]
+  static let networkSuites: [String] = ["webstore", "drm", "videoflicker"]
   /// M-E4 measurements (metrics only; run explicitly).
   static let perfSuites: [String] = ["perf"]
   /// Leaves everything open and quits through NSApp.terminate (must be the last suite); run-selftest.sh then checks
@@ -163,6 +163,7 @@ final class SelfTestRunner {
     case "worlds": await suiteWorlds()
     case "hostloop": await suiteHostLoop()
     case "flicker": await suiteFlicker()
+    case "videoflicker": await suiteVideoFlicker()
     case "gumloop": await suiteGumLoop()
     case "isoext": await suiteIsolatedExtensions()
     case "profiles": await suiteProfiles()

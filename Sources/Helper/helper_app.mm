@@ -223,6 +223,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetBool(0, bits.size() > 0 && bits[0] == '1');
       msg->GetArgumentList()->SetBool(1, bits.size() > 1 && bits[1] == '1');
       msg->GetArgumentList()->SetBool(2, bits.size() > 2 && bits[2] == '1');
+      msg->GetArgumentList()->SetBool(3, bits.size() > 3 && bits[3] == '1');
       frame->SendProcessMessage(PID_BROWSER, msg);
     } else if (n == "edited") {
       frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
@@ -299,13 +300,18 @@ const char kEditObserver[] = R"JS((function (report) {
 }))JS";
 
 // Tracks media elements through capture-phase listeners (no prototype patching). Reports
-// "<audible><hasVideo><inPiP>" when it changes. WebAudio-only sound is not detected (documented gap).
+// "<audible><hasVideo><inPiP><protectedVideo>" when it changes. WebAudio-only sound is not detected (documented gap).
+// Protected video: a video with media keys (EME: Widevine on Crunchyroll, Netflix…), playing or paused. A capture of the
+// page takes it off its own layer for the frame it's taken from, on screen too: the engine doesn't capture such a page.
+// Taking it out of the page fires nothing that reaches the document (a removed video's events stay on it), so while one
+// is reported it's looked for again every second. Not seen inside shadow roots (nor is hasVideo): their media events
+// don't reach the document and querySelectorAll doesn't look there.
 const char kMediaObserver[] = R"JS((function (report) {
-  let last = '', pending = false;
+  let last = '', pending = false, protPoll = 0;
   const known = new Set();
   const compute = () => {
     pending = false;
-    let audible = false, video = false;
+    let audible = false, video = false, prot = false;
     const els = new Set(known);
     document.querySelectorAll('video,audio').forEach(e => els.add(e));
     for (const el of els) {
@@ -313,11 +319,14 @@ const char kMediaObserver[] = R"JS((function (report) {
       const playing = !el.paused && !el.ended && el.readyState > 1;
       if (playing && !el.muted && el.volume > 0) audible = true;
       if (el.tagName === 'VIDEO' && el.readyState > 0 && playing && !el.disablePictureInPicture) video = true;
+      if (el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
     }
     if (webAudioAudible) audible = true;
     const pip = !!document.pictureInPictureElement;
-    const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0');
+    const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0') + (prot ? '1' : '0');
     if (bits !== last) { last = bits; report(bits); }
+    if (prot && !protPoll) protPoll = setInterval(schedule, 1000);
+    else if (!prot && protPoll) { clearInterval(protPoll); protPoll = 0; }
   };
   const schedule = () => { if (!pending) { pending = true; setTimeout(compute, 50); } };
   // Web Audio: tap every node connected to a context's destination with an analyser (not connected onward, so it
@@ -368,11 +377,13 @@ const char kMediaObserver[] = R"JS((function (report) {
     }
   } catch (e) {}
   const onEvent = e => { if (e.target instanceof HTMLMediaElement) known.add(e.target); schedule(); };
-  for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata',
-                   'enterpictureinpicture', 'leavepictureinpicture']) {
+  for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata', 'loadedmetadata', 'encrypted',
+                   'waitingforkey', 'enterpictureinpicture', 'leavepictureinpicture']) {
     document.addEventListener(t, onEvent, true);
   }
-  window.addEventListener('pagehide', () => { if (last && last !== '000') { last = '000'; report('000'); } });
+  window.addEventListener('pagehide', () => { if (last && last !== '0000') { last = '0000'; report('0000'); } });
+  // Back from the back/forward cache: reported as gone when it left, so said again as it is.
+  window.addEventListener('pageshow', e => { if (e.persisted) { last = ''; schedule(); } });
 }))JS";
 
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in

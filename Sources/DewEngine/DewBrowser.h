@@ -137,6 +137,9 @@ NS_SWIFT_UI_ACTOR
 /// own: a redirect changes it silently.
 @property(nonatomic, readonly, copy, nullable) NSURL* pendingNavigationURL;
 @property(nonatomic, readonly) BOOL hasVideo;
+/// A video with media keys (EME / Widevine), playing or paused, in any of the page's frames: no page captures then (a
+/// capture takes protected video off its own layer on screen for that frame: it blinks).
+@property(nonatomic, readonly) BOOL hasProtectedVideo;
 @property(nonatomic, readonly) BOOL isInPictureInPicture;
 @property(nonatomic, readonly) BOOL isSecure;
 @property(nonatomic, readonly) BOOL isEditableFocused;

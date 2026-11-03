@@ -18,6 +18,12 @@ static const char kPictureOutstanding = 0;
     completion(nil, NSZeroSize, @{});
     return;
   }
+  // Nor while it has protected video: a capture takes it off its own layer on screen for that frame (a blink; see
+  // -sampleTopColorFromSurface:).
+  if (self.hasProtectedVideo) {
+    completion(nil, NSZeroSize, @{@"protectedVideo" : @YES});
+    return;
+  }
   if ([objc_getAssociatedObject(self, &kPictureOutstanding) boolValue]) {
     completion(nil, NSZeroSize, @{@"outstanding" : @YES});
     return;

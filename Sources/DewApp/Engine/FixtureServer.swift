@@ -162,6 +162,7 @@ final class FixtureServer: @unchecked Sendable {
     case "ico": return "image/x-icon"
     case "svg": return "image/svg+xml"
     case "webm": return "video/webm"
+    case "mp4": return "video/mp4"
     case "pdf": return "application/pdf"
     default: return "application/octet-stream"
     }
