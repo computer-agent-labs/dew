@@ -31,7 +31,7 @@ extension AppDelegate {
   /// hardware UUID. A profile copied to another Mac (Migration Assistant, a restored backup, a copied folder) is then
   /// another device there, so the two Macs offer each other's sessions instead of taking them for their own.
   static func deviceID(defaults: UserDefaults) -> String {
-    let key = "dew.deviceID"
+    let key = "deviceID"
     var profileID = defaults.string(forKey: key) ?? ""
     if profileID.isEmpty {
       profileID = UUID().uuidString
