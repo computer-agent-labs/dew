@@ -10,8 +10,12 @@ GPU=(--in-process-gpu)
 # SELFTEST_ENV="A=1 B=2": environment for the app (e.g. DEW_ENGINE_TOOLBAR=1 to compare).
 ENVARGS=()
 for kv in ${=SELFTEST_ENV:-}; do ENVARGS+=(--env "$kv"); done
+# This checkout's fixtures, not the ones where the app was built (its default): an app built elsewhere (SELFTEST_APP,
+# a run on a test Mac) otherwise serves none. A --fixtures-dir given to run-selftest.sh wins.
+FIXTURES=(--fixtures-dir="$ROOT/Tests/Fixtures/engine")
+[[ " $* " == *" --fixtures-dir="* ]] && FIXTURES=()
 open -n -W "${BG_OPEN[@]}" $ENVARGS "$APP" --args "${BG_ARGS[@]}" -ApplePersistenceIgnoreState YES --use-mock-keychain $GPU --user-data-dir="$DATA" --reset-state \
-  --engine-harness --engine-selftest="$SUITE" --e2e-output="$OUT" "$@" &
+  --engine-harness --engine-selftest="$SUITE" --e2e-output="$OUT" $FIXTURES "$@" &
 pid=$!
 t=0
 while kill -0 $pid 2>/dev/null; do
