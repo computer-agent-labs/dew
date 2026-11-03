@@ -30,7 +30,7 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public let session: SessionStore?
   @ObservationIgnored public let history: HistoryStore?
   /// The engine's cookies (nil: cookies don't sync).
-  @ObservationIgnored public var cookies: (any LiveCookieJar)?
+  @ObservationIgnored public var cookies: LiveCookies?
 
   /// Before pages or applets leave the model; before workspaces do; whether a page has a document here.
   @ObservationIgnored public var willRemoveTabs: (@MainActor ([BrowserTab]) -> Void)?
@@ -73,6 +73,8 @@ public final class LiveSyncService: LiveSyncTap {
     self.sources = sources
     self.session = session
     self.history = history
+    // The library reads the kept-unsynced workspaces from the state, so there's one list of them.
+    sources.library.liveSyncDetachedWorkspaces = { [weak self] in self?.ledger?.state.detached ?? [] }
   }
 
   // MARK: On and off
@@ -104,7 +106,6 @@ public final class LiveSyncService: LiveSyncTap {
       if loaded.fresh { try? await self.history?.markAllUnsynced() }
       guard self.isActive, self.accountID == id else { return }
       self.ledger = LiveSyncLedger(accountID: id, state: loaded.state, replaceAll: loaded.fresh)
-      self.library.liveSyncDetachedWorkspaces = loaded.state.detached
       self.session?.liveTap = self
       self.observeSettings()
       // What changed while live sync was off (after a join that stopped half-way: once it's done).
@@ -282,8 +283,10 @@ public final class LiveSyncService: LiveSyncTap {
       do {
         try await exchange(token: token, same: same)
       } catch is LiveEpochChanged {
-        // "Reset account" on another Mac: join the new epoch.
-        ledger.replace(with: LiveSyncState())
+        // "Reset account" on another Mac: join the new epoch (the workspaces kept unsynced here stay so).
+        var fresh = LiveSyncState()
+        fresh.detached = ledger.state.detached
+        ledger.replace(with: fresh)
         try? await history?.markAllUnsynced()
         guard same() else { return }
         try await exchange(token: token, same: same)
@@ -312,7 +315,7 @@ public final class LiveSyncService: LiveSyncTap {
       state.epoch = (try await api.pullRecords(after: 0, limit: 1, token: token)).epoch
       state.joining = true
       state.joinedFresh = fresh
-      state.detached = library.liveSyncDetachedWorkspaces
+      state.detached = ledger.state.detached
       guard same() else { return }
       ledger.replace(with: state)
       writeState()
@@ -518,11 +521,11 @@ public final class LiveSyncService: LiveSyncTap {
     var plan = LiveSyncEngine.unappliedPlan(ledger.state)
     let cookiePlan = plan.only(LiveSyncRecords.cookies)
     plan.drop([LiveSyncRecords.cookies, LiveSyncRecords.historyClear])
-    let detached = library.liveSyncDetachedWorkspaces
+    let detached = ledger.state.detached
     apply(plan, summary: &summary)
     // A workspace made normal again on another Mac: the synced one wins over the copy kept here, so pages, folders
     // and dividers closed there meanwhile go here too, instead of going up again.
-    let reattached = detached.subtracting(library.liveSyncDetachedWorkspaces)
+    let reattached = detached.subtracting(ledger.state.detached)
     if !reattached.isEmpty { apply(closedThere(in: reattached), summary: &summary) }
     // After the profiles: a set of a profile that came in this sync has it now.
     if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true {
@@ -574,7 +577,6 @@ public final class LiveSyncService: LiveSyncTap {
     let planned = Set(plan.upserts.keys).union(plan.deletes)
     ledger.mutate { state -> Set<String> in
       LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)
-      state.detached = library.liveSyncDetachedWorkspaces
       return Set(touched.map(\.string))
     }
     // The model's changes are written now, with the state: compared with the rows just taken in, they're nothing new.
@@ -684,14 +686,4 @@ extension LiveApplyPlan {
     upserts = upserts.filter { !collections.contains($0.key.collection) }
     deletes = deletes.filter { !collections.contains($0.collection) }
   }
-}
-
-/// The engine's cookies as live sync's records (`LiveCookies`): one record per profile and site, its whole cookie set.
-@MainActor
-public protocol LiveCookieJar: AnyObject {
-  /// Every persistent cookie of `profiles` (and of the shared profile), as records.
-  func records(profiles: [BrowserProfile]) async -> [LiveRecordKey: LiveFields]
-  /// Another Mac's sets: each site's cookies here become its set. Returns the sets it couldn't apply (a profile this Mac
-  /// doesn't have), and those the engine stored otherwise than sent.
-  func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> (failed: Set<LiveRecordKey>, stored: [LiveRecordKey: LiveFields])
 }

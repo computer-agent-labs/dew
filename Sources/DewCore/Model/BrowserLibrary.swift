@@ -77,9 +77,9 @@ public final class BrowserLibrary {
   /// the window that shows the new current workspace.
   @ObservationIgnored public var windowStateDidChange: (@MainActor () -> Void)?
 
-  /// Live sync: workspaces another Mac turned incognito, kept here as they were and not synced (the live sync state's
-  /// `detached`, by id).
-  @ObservationIgnored public var liveSyncDetachedWorkspaces: Set<String> = []
+  /// Live sync: the workspaces another Mac turned incognito, kept here as they were and not synced, by id. Read from live
+  /// sync's saved state (`LiveSyncState.detached`, which live sync sets this to read); none without live sync.
+  @ObservationIgnored public var liveSyncDetachedWorkspaces: @MainActor () -> Set<String> = { [] }
 
   /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
   /// `BrowserLibrary+Shelves.swift`.

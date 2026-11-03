@@ -168,7 +168,7 @@ public enum LiveSyncRecords {
   static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe }
 
   static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
-    library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces.contains(ws.id.uuidString)
+    library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces().contains(ws.id.uuidString)
   }
 
   /// A synced workspace turned incognito (here, or on another Mac: `liveSyncDetachedWorkspaces`): its record keeps only
@@ -176,7 +176,7 @@ public enum LiveSyncRecords {
   /// isn't (the service sends it only over a record the server has).
   static func incognitoStub(_ key: LiveRecordKey, in library: BrowserLibrary) -> LiveFields? {
     guard key.collection == workspace, let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), library.contains(ws),
-          !ws.isSpecial, ws.isPrivate || library.liveSyncDetachedWorkspaces.contains(key.id) else { return nil }
+          !ws.isSpecial, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
     var stub = workspaceFields(ws, in: library).mapValues { _ in LiveValue.null }
     stub["incognito"] = .bool(true)
     return stub

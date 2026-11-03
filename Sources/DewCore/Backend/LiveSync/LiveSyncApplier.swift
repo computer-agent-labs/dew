@@ -61,11 +61,14 @@ public struct LiveSyncApplier {
     var summary = LiveSyncApplySummary()
     /// The workspaces' pages by id (a join applies thousands: one lookup each, not a walk of every workspace).
     var pageIndex: [UUID: BrowserTab] = [:]
+    /// The workspaces kept unsynced, as this plan leaves them (`LiveApplyResult.detached`).
+    var detached: Set<String>
 
     init(applier: LiveSyncApplier, plan: LiveApplyPlan) {
       self.applier = applier
       self.plan = plan
       let library = applier.library
+      detached = library.liveSyncDetachedWorkspaces()
       for ws in library.workspaces + library.archivedWorkspaces { for tab in ws.tabs { pageIndex[tab.id] = tab } }
     }
 
@@ -74,7 +77,7 @@ public struct LiveSyncApplier {
     /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac): nothing applies to it.
     func isKept(_ ws: Workspace?) -> Bool {
       guard let ws else { return false }
-      return ws.isPrivate || library.liveSyncDetachedWorkspaces.contains(ws.id.uuidString)
+      return ws.isPrivate || detached.contains(ws.id.uuidString)
     }
 
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
@@ -167,10 +170,10 @@ public struct LiveSyncApplier {
         // Turned incognito on another Mac: this Mac keeps its copy as it is, unsynced; a new Mac has
         // nothing to make. Turned back: synced again.
         if LiveSyncRecords.isIncognitoStub(f) {
-          if let ws, !ws.isPrivate { library.liveSyncDetachedWorkspaces.insert(key.id) }
+          if let ws, !ws.isPrivate, detached.insert(key.id).inserted { result.detached = detached }
           continue
         }
-        if f["incognito"] != nil { library.liveSyncDetachedWorkspaces.remove(key.id) }
+        if f["incognito"] != nil, detached.remove(key.id) != nil { result.detached = detached }
         if isKept(ws) { fail(key); continue }
         if ws == nil {
           ws = Workspace(id: id)

@@ -120,6 +120,8 @@ public struct LiveApplyPlan: Sendable, Equatable {
 public struct LiveApplyResult: Sendable, Equatable {
   public var declined: [LiveRecordKey: Set<String>] = [:]
   public var failed: Set<LiveRecordKey> = []
+  /// The workspaces kept unsynced now, when the plan changed them (one turned incognito on another Mac, or back).
+  public var detached: Set<String>?
   public init() {}
 }
 
@@ -361,6 +363,7 @@ public enum LiveSyncEngine {
       state.unapplied.remove(key.string)
       state.shown[key.string] = nil
     }
+    if let detached = result.detached { state.detached = detached }
     // Nothing left to apply (no row, or this Mac's own change wins): not waiting.
     for k in state.unapplied where state.base[k] == nil {
       state.unapplied.remove(k)

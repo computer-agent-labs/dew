@@ -62,12 +62,11 @@ public final class SyncService {
     /// Auto-sync's two switches (`AutoSyncOptions`).
     public static let syncsWorkspaces = "syncWorkspaces"
     public static let syncsCookies = "syncCookies"
-    /// The "Sync your session" explainer was accepted.
-    public static let explainerAccepted = "syncExplainerAccepted"
-    /// Where earlier builds kept them: a bitmask (with a Private Browsing bit, never used) and a
-    /// flag. Moved at launch (`moveLegacyKeys`).
+    /// Where earlier builds kept them, under their original name: a bitmask (with a Private Browsing bit, never used).
+    /// Moved at launch (`moveLegacyKeys`).
     static let legacyAutoSync = "autoSync"
-    static let legacyPromptSyncAgreed = "promptSyncAgreed"
+    /// Snapshot sync's explainer ("Sync your session") was accepted, under either of its two names: gone with it.
+    static let explainerKeys = ["promptSyncAgreed", "syncExplainerAccepted"]
     /// The account auto-sync was turned on for (its `GET /users` id).
     public static let autoSyncAccount = "sync.autoSyncAccount"
     /// The last account seen (an account switch resets the status).
@@ -84,7 +83,6 @@ public final class SyncService {
   public private(set) var lastSync: Date?
   /// The last failure (nil after a success), for Settings › Account.
   public private(set) var lastError: String?
-  public var promptSyncAgreed: Bool { didSet { defaults.set(promptSyncAgreed, forKey: Keys.explainerAccepted) } }
 
   public let account: DewAccount
   public let api: DewAPIClient
@@ -111,7 +109,6 @@ public final class SyncService {
     Self.moveLegacyKeys(in: defaults)
     autoSync = Self.storedAutoSync(in: defaults)
     lastSync = (defaults.object(forKey: Keys.lastSync) as? Double).map(Date.init(timeIntervalSince1970:))
-    promptSyncAgreed = defaults.bool(forKey: Keys.explainerAccepted)
   }
 
   /// Follows the account (call before `DewBackend.start()`): a check-in or sign-in turns live sync on, a sign-out off.
@@ -151,10 +148,7 @@ public final class SyncService {
       if defaults.object(forKey: Keys.syncsWorkspaces) == nil { store(AutoSyncOptions(rawValue: bits).intersection([.session, .cookies]), in: defaults) }
       defaults.removeObject(forKey: Keys.legacyAutoSync)
     }
-    if let agreed = defaults.object(forKey: Keys.legacyPromptSyncAgreed) as? Bool {
-      if defaults.object(forKey: Keys.explainerAccepted) == nil { defaults.set(agreed, forKey: Keys.explainerAccepted) }
-      defaults.removeObject(forKey: Keys.legacyPromptSyncAgreed)
-    }
+    for key in Keys.explainerKeys { defaults.removeObject(forKey: key) }
     for key in Keys.snapshotKeys { defaults.removeObject(forKey: key) }
     for key in defaults.dictionaryRepresentation().keys where Keys.snapshotPrefixes.contains(where: key.hasPrefix) {
       defaults.removeObject(forKey: key)

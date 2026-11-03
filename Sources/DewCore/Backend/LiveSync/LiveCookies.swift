@@ -18,7 +18,7 @@ public protocol LiveCookieStore: AnyObject {
 /// store its partition). A site whose cookies all went is an empty set. Readable by the server, like the rest of the
 /// records.
 @MainActor
-public final class LiveCookies: LiveCookieJar {
+public final class LiveCookies {
   public let store: any LiveCookieStore
   /// A site's set is capped below the server's limit (`live.ts`: 64 KB a `cookies` record); a bigger one isn't synced.
   public nonisolated static let maxBytes = 60 * 1024

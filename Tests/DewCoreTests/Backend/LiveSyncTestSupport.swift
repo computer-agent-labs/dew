@@ -111,11 +111,14 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 
   private func page(after: Int, limit: Int, pusher: String? = nil) -> [String: Any] {
     if after > 0 && after < floor { return ["epoch": _epoch, "seq": seq, "more": false, "cursor": after, "records": [], "reset": true] }
-    let sorted = rows.values.filter { $0.seq > after }.sorted { $0.seq < $1.seq }
+    // As live.ts: a window of 4 × limit sequence numbers after the cursor.
+    let end = after + limit * 4
+    let sorted = rows.values.filter { $0.seq > after && $0.seq <= end }.sorted { $0.seq < $1.seq }
     let kept = sorted.prefix(limit)
-    let more = sorted.count > limit
+    let full = sorted.count > limit
+    let more = full || end < seq
     let sent = kept.filter { !($0.device == pusher && $0.collection == "visit" && $0.deletedAt == nil) }
-    return ["epoch": _epoch, "seq": seq, "more": more, "cursor": more ? kept.last!.seq : max(seq, after), "records": sent.map { r -> [String: Any] in
+    return ["epoch": _epoch, "seq": seq, "more": more, "cursor": full ? kept.last!.seq : min(max(seq, after), end), "records": sent.map { r -> [String: Any] in
       var o: [String: Any] = ["collection": r.collection, "id": r.id, "seq": r.seq, "device": r.device, "deleted": r.deletedAt != nil,
                               "fields": r.fields, "times": r.times]
       if let d = r.deletedAt { o["deletedAt"] = d }
