@@ -24,8 +24,8 @@ public enum LegacyDumpReader {
 
     public var errorDescription: String? {
       switch self {
-      case .notADump: return "SigmaOS's cloud session couldn't be read."
-      case .changedWhileDownloading: return "SigmaOS's cloud session changed while it was downloading. Try again."
+      case .notADump: return "Your SigmaOS data couldn't be read."
+      case .changedWhileDownloading: return "Your SigmaOS data changed while it downloaded. Try again."
       }
     }
   }

@@ -17,6 +17,16 @@ public struct LegacyImportService {
     public var pagePreferences = 0
     public var skippedExisting = 0
     public var alreadyImported = false
+
+    /// What came over, for the toast: "1 workspace, 2 pages, 3 history items and 1 login." `logins`: nil when there were none
+    /// to bring.
+    public func text(logins: Int? = nil) -> String {
+      func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) " + (n == 1 ? one : many) }
+      var parts = [count(workspaces + archivedWorkspaces, "workspace", "workspaces"), count(tabs, "page", "pages"),
+                   count(historyItems, "history item", "history items")]
+      if let logins { parts.append(count(logins, "login", "logins")) }
+      return parts.dropLast().joined(separator: ", ") + " and " + parts.last! + "."
+    }
   }
 
   public let library: BrowserLibrary

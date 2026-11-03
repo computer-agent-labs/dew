@@ -76,7 +76,7 @@ struct AccountPreferencesView: View {
     }
     if SigmaOSOffer.hasSomethingToBringOver(backend) {
       SettingsGroup {
-        SettingsRow("Bring over your SigmaOS data", subtitle: "Workspaces, pages, history, site settings and website logins from SigmaOS on this Mac, and your name and photo when SigmaOS is signed in with \(profile.email).") {
+        SettingsRow("Bring over your SigmaOS data", subtitle: SigmaOSOffer.message(backend)) {
           SettingsButton("Bring over", id: "account.importSigmaOS") { Task { await backend.bringOverSigmaOS() } }
             .e2eFrame("account.importSigmaOS")
         }

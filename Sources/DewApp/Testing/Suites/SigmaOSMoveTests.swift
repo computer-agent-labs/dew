@@ -39,6 +39,7 @@ extension DewAccountSuites {
       await ctx.sleep(0.4)
       ctx.capture(w, "sigmaos-offer")
       guard case .sensitiveOperation(let offer) = env.modals.modal else { _ = ctx.expect(false, "the offer is up"); return }
+      ctx.expectEqual(offer.message, "Your workspaces, pages, history and logins from SigmaOS on this Mac.", "what comes")
       ctx.expectEqual(offer.buttons.map(\.title), ["Bring it over", "Not now"], "a clear, skippable prompt")
       try ctx.unwrap(offer.buttons.first { $0.title == "Not now" }, "Not now").action()
       ctx.expect(env.modals.modal == nil, "Not now closes it")
@@ -52,6 +53,8 @@ extension DewAccountSuites {
       // Settings › Account keeps it: one click brings both halves.
       env.modals.present(.accountPreferences(.account))
       _ = try await ctx.visibleControl("account.importSigmaOS", in: w, "Bring over your SigmaOS data")
+      await ctx.sleep(0.3)
+      ctx.capture(w, "account-dew-row")
       await backend.bringOverSigmaOS()
       ctx.expectEqual(dataImports, 1, "the data import ran")
       ctx.expectEqual(backend.account.profile?.name, "Offer", "a name given in Dew is kept")

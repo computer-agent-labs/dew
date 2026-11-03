@@ -600,7 +600,7 @@ public enum MachineSettings {
   /// system's and Sparkle's.
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = ["deviceID", FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey]
-    let prefixes = ["dewAccount.", "sigmaOSOffer.", "crashReports.", "browserImport.", "SU", "NS", "Apple", "com.apple."]
+    let prefixes = ["dewAccount.", "crashReports.", "browserImport.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }
 

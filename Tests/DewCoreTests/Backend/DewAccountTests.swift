@@ -291,6 +291,8 @@ final class DewAccountTests: XCTestCase {
     XCTAssertNil(a.profile, "the cached profile isn't shown without a Dew session")
     a.start()
     await a.checkIn()
+    let dewAgent = await a.authorizeDewAgent()
+    XCTAssertEqual(dewAgent, .signedOut)
     XCTAssertTrue(transport.requests.isEmpty, "nothing is sent with it")
 
     serve(token: "dew_session")

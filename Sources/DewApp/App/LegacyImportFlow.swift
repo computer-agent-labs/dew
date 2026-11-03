@@ -49,9 +49,8 @@ enum LegacyImportFlow {
           let cookies = await importCookies(containerDataDirectory: LegacyStoreLocator.containerDataDirectory(forStoreURL: original),
                                             snapshot: snapshot, app: app)
           app.toasts.dismiss(id: "legacy.import")
-          let title = s.alreadyImported ? "Already imported" : "Imported \(s.workspaces + s.archivedWorkspaces) workspaces, \(s.tabs) pages"
-          var text = s.alreadyImported ? "" : "\(s.historyItems) history items"
-          if cookies.found > 0 { text += (text.isEmpty ? "" : " · ") + "\(cookies.imported) cookies" }
+          let title = s.alreadyImported ? "Already imported" : "Imported from SigmaOS"
+          let text = s.alreadyImported ? "" : s.text(logins: cookies.found > 0 ? cookies.imported : nil)
           app.toasts.post(Toast(title: title, text: text, icon: "checkmark.circle.fill", iconColorRole: .success))
         } catch {
           app.toasts.dismiss(id: "legacy.import")
@@ -70,7 +69,7 @@ enum LegacyImportFlow {
   static func importCloudSession(_ cloud: LegacyCloudSnapshot, app: AppState) async throws -> String {
     let s = try LegacyImportService(library: app.library, database: app.database).apply(cloud.snapshot)
     for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
-    if s.alreadyImported { return "This SigmaOS cloud session was already here." }
+    if s.alreadyImported { return "It was already here." }
     app.runtime.sitePreferenceDidChange(host: nil)
     app.enginePreferences.applyDefaultContentSettings()
     // A separate-cookies workspace's store goes to that workspace's profile, as in the local import; private
@@ -88,9 +87,7 @@ enum LegacyImportFlow {
     let cookies = await LegacyCookieImporter(engine: app.engine).run(records: records)
     NSLog("SigmaOS cloud session import: %ld workspaces, %ld pages, %ld history items; %@", s.workspaces + s.archivedWorkspaces, s.tabs,
           s.historyItems, cookies.description)
-    var text = "\(s.workspaces + s.archivedWorkspaces) workspaces, \(s.tabs) pages, \(s.historyItems) history items"
-    text += cookies.found > 0 ? ", \(cookies.imported) website logins (cookies)." : ". SigmaOS didn't save website logins."
-    return text
+    return s.text(logins: cookies.found > 0 ? cookies.imported : nil)
   }
 
   // MARK: Cookies
