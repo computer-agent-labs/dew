@@ -167,12 +167,32 @@ public enum LiveSyncRecords {
 
   static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe }
 
-  static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool { library.contains(ws) && isSynced(ws) }
+  static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
+    library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces.contains(ws.id.uuidString)
+  }
+
+  /// A synced workspace turned incognito (here, or on another Mac: `liveSyncDetachedWorkspaces`): its record keeps only
+  /// that, so the other Macs keep their copy unsynced instead of deleting it, and its pages' records go. Nil for one that
+  /// isn't (the service sends it only over a record the server has).
+  static func incognitoStub(_ key: LiveRecordKey, in library: BrowserLibrary) -> LiveFields? {
+    guard key.collection == workspace, let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), library.contains(ws),
+          !ws.isSpecial, ws.isPrivate || library.liveSyncDetachedWorkspaces.contains(key.id) else { return nil }
+    var stub = workspaceFields(ws, in: library).mapValues { _ in LiveValue.null }
+    stub["incognito"] = .bool(true)
+    return stub
+  }
+
+  public nonisolated static func isIncognitoStub(_ fields: LiveFields?) -> Bool { fields?["incognito"]?.bool == true }
 
   static func workspaceRecord(_ ws: Workspace, in library: BrowserLibrary) -> LiveFields? {
     guard isSynced(ws, in: library) else { return nil }
+    return workspaceFields(ws, in: library)
+  }
+
+  private static func workspaceFields(_ ws: Workspace, in library: BrowserLibrary) -> LiveFields {
     let archived = !library.workspaces.contains(ws)
     return [
+      "incognito": .bool(false),
       "title": LiveValue(ws.title),
       "icon": LiveValue(ws.icon),
       "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
@@ -197,7 +217,7 @@ public enum LiveSyncRecords {
       "order": .number(tab.sortKey),
       "url": .string(url),
       "title": LiveValue(tab.title),
-      "favicon": LiveValue(urlString(tab.faviconURL)),
+      "favicon": LiveValue(faviconString(tab.faviconURL)),
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "side": .bool(tab.displayInSideView),
       "locked": .bool(tab.locked),
@@ -254,7 +274,7 @@ public enum LiveSyncRecords {
       "url": .string(url),
       "title": LiveValue(tab.title),
       "overriddenTitle": LiveValue(tab.overriddenTitle),
-      "favicon": LiveValue(urlString(tab.faviconURL)),
+      "favicon": LiveValue(faviconString(tab.faviconURL)),
       "locked": .bool(tab.locked),
       "lockedUrl": LiveValue(urlString(tab.lockedURL)),
       "originWorkspace": LiveValue(origin?.workspaceID),
@@ -308,7 +328,8 @@ public enum LiveSyncRecords {
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
-                                                                .enableAutoHideTopbar, .preferHardwareVideoOnYouTube]
+                                                                .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
+                                                                .glassBackground, .enableAnimations]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 
@@ -325,10 +346,21 @@ public enum LiveSyncRecords {
     return urlString(url)
   }
 
+  /// An address another Mac can open, short enough for a record (the server takes 16 KB a record; a long inline
+  /// `data:` page isn't synced).
   static func urlString(_ url: URL?) -> String? {
-    guard let string = url?.absoluteString, !string.isEmpty, string.trimmingCharacters(in: .whitespacesAndNewlines) == string,
+    guard let string = url?.absoluteString, !string.isEmpty, string.count <= maxURLLength,
+          string.trimmingCharacters(in: .whitespacesAndNewlines) == string,
           let parsed = URL(string: string), parsed.scheme?.isEmpty == false else { return nil }
     return string
+  }
+
+  nonisolated static let maxURLLength = 4096
+
+  /// An icon's address, never inline data (`data:`): the other Mac fetches the icon itself.
+  static func faviconString(_ url: URL?) -> String? {
+    guard url?.scheme?.lowercased() != "data" else { return nil }
+    return urlString(url)
   }
 
   static func isRemoteImageURL(_ url: URL?) -> Bool {

@@ -5,8 +5,10 @@
 //   POST /__mock/records               {email, deviceId?, changes}: push as another Mac would (→ the push's answer)
 //
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
-// a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. No WebSocket doorbell: the app polls
-// the mock.
+// a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
+// `cookies` record 64 KB) or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
+// whose `base` is older than the mock's (`stale`). Visits in a cleared range sent later are kept, as on the server. No
+// WebSocket doorbell: the app polls the mock.
 
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
@@ -16,6 +18,7 @@ export function createSyncRoutes(ctx) {
   const live = (user) => (user.live ||= {epoch: 0, seq: 0, rows: new Map(), pushes: 0});
   const rowView = (row) => ({...row, deleted: row.deletedAt !== undefined});
 
+  // Returns 'stale' for a cookie set based on an older one than the mock's.
   function liveMerge(user, device, change) {
     const l = live(user);
     const key = `${change.collection}/${change.id}`;
@@ -35,6 +38,8 @@ export function createSyncRoutes(ctx) {
       return;
     }
     const set = Object.entries(change.set || {}).map(([f, [value, t]]) => [f, value, cap(t)]);
+    if (change.collection === 'cookies' && typeof change.base === 'number' && row && row.deletedAt === undefined
+      && (row.times.cookies ?? 0) > change.base) return 'stale';
     const whole = () => write(Object.fromEntries(set.map(([f, v]) => [f, v])), Object.fromEntries(set.map(([f, , t]) => [f, t])));
     // Only a whole record makes one (a patch of a pruned one is dropped).
     if (!row) { if (change.create) whole(); return; }
@@ -62,13 +67,32 @@ export function createSyncRoutes(ctx) {
     return {epoch: l.epoch, seq: l.seq, records: kept.map(rowView), more, cursor: more ? kept.at(-1).seq : Math.max(l.seq, after), doorbell: null};
   }
 
+  // Why a change is left out ('invalid', 'too_large'), or null. Only the shape and the size, not every server check.
+  function refusal(c) {
+    if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.collection !== 'string' || typeof c.id !== 'string' || !c.id) return 'invalid';
+    if (c.base !== undefined && (typeof c.base !== 'number' || !(c.base >= 0))) return 'invalid';
+    if (c.delete !== undefined) return typeof c.delete === 'number' && c.set === undefined ? null : 'invalid';
+    if (!c.set || typeof c.set !== 'object' || Array.isArray(c.set) || Object.keys(c.set).length === 0) return 'invalid';
+    if (Object.values(c.set).some((pair) => !Array.isArray(pair) || pair.length !== 2 || typeof pair[1] !== 'number')) return 'invalid';
+    return JSON.stringify(c.set).length > (c.collection === 'cookies' ? 64 : 16) * 1024 ? 'too_large' : null;
+  }
+  const given = (c) => {
+    const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+    return {collection: typeof o.collection === 'string' ? o.collection : null, id: typeof o.id === 'string' ? o.id : null};
+  };
+
   function livePush(user, b) {
     const l = live(user);
     if (b.epoch !== undefined && b.epoch !== null && b.epoch !== l.epoch) return {status: 409, body: {error: {code: 'epoch_changed', message: 'The synced data was reset. Sync starts over.', epoch: l.epoch}}};
     if (!Array.isArray(b.changes) || b.changes.length > 500) return {status: 400, body: {error: {code: 'bad_request', message: '`changes` must be a list of at most 500.'}}};
     l.pushes += 1;
-    for (const change of b.changes) liveMerge(user, String(b.deviceId || ''), change);
-    return {status: 200, body: livePage(user, Number(b.after) || 0)};
+    const rejected = [];
+    for (const change of b.changes) {
+      const bad = refusal(change);
+      if (bad) { rejected.push({...given(change), reason: bad}); continue; }
+      if (liveMerge(user, String(b.deviceId || ''), change) === 'stale') rejected.push({collection: change.collection, id: change.id, reason: 'stale'});
+    }
+    return {status: 200, body: {...livePage(user, Number(b.after) || 0), rejected}};
   }
 
   return async function route(r) {

@@ -35,6 +35,9 @@ public struct LiveChange: Encodable, Sendable, Equatable {
   public var set: [String: [LiveValue]]?
   public var create: Bool?
   public var delete: Double?
+  /// A site's cookie set: the time of the set this one replaces, as this Mac last saw it (0: none). The server refuses
+  /// the set when it has a newer one (`rejected`, "stale"), and this Mac takes that one.
+  public var base: Double?
 }
 
 /// What live sync knows, per account and profile: the server's rows as last seen (`base`), this Mac's changes not
@@ -48,6 +51,8 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     public var device: String
 
     public var isDeleted: Bool { deletedAt != nil }
+    /// The latest time on the row (a field's or its delete's).
+    public var newest: Double { max(deletedAt ?? 0, times.values.max() ?? 0) }
   }
 
   public struct PendingField: Codable, Sendable, Equatable {
@@ -78,9 +83,13 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var pending: [String: Pending] = [:]
   /// An open page's fields that kept this Mac's value over the server's: not sent while they still have it.
   public var held: [String: LiveFields] = [:]
-  /// Records the server has that this Mac couldn't make (a page of a workspace it doesn't have): not deleted from the
-  /// server for being missing here.
-  public var absent: Set<String> = []
+  /// Rows taken in and not applied to the model yet: applied once a sync (or a whole join) has them all, so what a record
+  /// points at is there first. One the model couldn't take (a page of a workspace this Mac doesn't have) stays, and is
+  /// tried again after each sync. Never compared with the model meanwhile (it isn't this Mac's change), nor deleted from
+  /// the server for being missing here.
+  public var unapplied: Set<String> = []
+  /// Workspaces another Mac turned incognito: kept here as they were, and not synced any more (`LiveSyncRecords`).
+  public var detached: Set<String> = []
 
   public init() {}
 
@@ -117,25 +126,26 @@ public enum LiveSyncEngine {
     var changed = Set<String>()
     for (key, record) in local {
       let k = key.string
-      let before = (state.pending[k], state.held[k], state.absent.contains(k))
+      let before = (state.pending[k], state.held[k])
       guard let fields = record else {
         state.held[k] = nil
-        if let base = state.base[k], !base.isDeleted, !state.absent.contains(k) {
-          state.pending[k] = LiveSyncState.Pending(delete: state.pending[k]?.delete ?? now)
+        if let base = state.base[k], !base.isDeleted {
+          state.pending[k] = LiveSyncState.Pending(delete: state.pending[k]?.delete ?? max(now, base.newest + 1))
         } else if state.pending[k]?.delete == nil {
           // Made and gone again before the server heard of it.
           state.pending[k] = nil
         }
-        if before != (state.pending[k], state.held[k], state.absent.contains(k)) { changed.insert(k) }
+        if before != (state.pending[k], state.held[k]) { changed.insert(k) }
         continue
       }
-      state.absent.remove(k)
       let base = state.base[k]
       var pending = state.pending[k] ?? LiveSyncState.Pending()
       pending.delete = nil
       if base == nil || base!.isDeleted {
         pending.create = true
-        for (field, value) in fields { note(field, value, in: &pending, now: now) }
+        // Over a tombstone: later than the delete, or the server keeps it deleted.
+        let after = base.map { ($0.deletedAt ?? 0) + 1 } ?? 0
+        for (field, value) in fields { note(field, value, in: &pending, now: max(now, after)) }
         pending.fields = pending.fields.filter { fields[$0.key] != nil }
       } else {
         pending.create = false
@@ -145,28 +155,31 @@ public enum LiveSyncEngine {
             if kept == value { pending.fields[field] = nil; continue }
             held?[field] = nil
           }
-          if base!.fields[field] == value { pending.fields[field] = nil } else { note(field, value, in: &pending, now: now) }
+          // Later than the value it replaces, whatever this Mac's clock says (a clock behind the other Mac's would lose).
+          if base!.fields[field] == value { pending.fields[field] = nil } else {
+            note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1))
+          }
         }
         pending.fields = pending.fields.filter { fields[$0.key] != nil }
         state.held[k] = held?.isEmpty == false ? held : nil
       }
       state.pending[k] = pending.isEmpty ? nil : pending
-      if before != (state.pending[k], state.held[k], state.absent.contains(k)) { changed.insert(k) }
+      if before != (state.pending[k], state.held[k]) { changed.insert(k) }
     }
     return changed
   }
 
   /// `diff` for every record of `collections` at once (a join, live sync turned on, a library swapped in): what the
-  /// server has of them that this Mac doesn't is deleted, except what it couldn't make (`absent`).
+  /// server has of them that this Mac doesn't is deleted, except what isn't applied here yet (`unapplied`).
   @discardableResult
   public static func diffAll(_ all: [LiveRecordKey: LiveFields], collections: Set<String>, state: inout LiveSyncState,
                              now: Double) -> Set<String> {
-    var local: [LiveRecordKey: LiveFields?] = all.mapValues { .some($0) }
-    for (k, base) in state.base where !base.isDeleted && !state.absent.contains(k) {
+    var local: [LiveRecordKey: LiveFields?] = all.filter { !state.unapplied.contains($0.key.string) }.mapValues { .some($0) }
+    for (k, base) in state.base where !base.isDeleted && !state.unapplied.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
       local[key] = .some(nil)
     }
-    for k in state.pending.keys {
+    for k in state.pending.keys where !state.unapplied.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
       local[key] = .some(nil)
     }
@@ -195,7 +208,8 @@ public enum LiveSyncEngine {
       let pending = state.pending[key.string]!
       if let delete = pending.delete { return LiveChange(collection: key.collection, id: key.id, delete: delete) }
       let set = pending.fields.mapValues { [$0.value, .number($0.time)] }
-      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil)
+      let base = key.collection == LiveSyncRecords.cookies ? state.base[key.string].map { $0.isDeleted ? 0 : $0.times[LiveCookies.field] ?? 0 } ?? 0 : nil
+      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base)
     }
   }
 
@@ -244,11 +258,31 @@ public enum LiveSyncEngine {
       state.pending[k] = pending.flatMap { $0.isEmpty ? nil : $0 }
       if !apply.isEmpty { plan.upserts[row.key] = apply }
     }
+    for key in plan.deletes { state.unapplied.insert(key.string) }
+    for key in plan.upserts.keys { state.unapplied.insert(key.string) }
+    return plan
+  }
+
+  /// What `unapplied` says to do to the model: each record as the server has it, but for the fields this Mac changed
+  /// since (they go up), and its delete unless it was made again here.
+  public static func unappliedPlan(_ state: LiveSyncState) -> LiveApplyPlan {
+    var plan = LiveApplyPlan()
+    for k in state.unapplied {
+      guard let key = LiveRecordKey(string: k), let base = state.base[k] else { continue }
+      let pending = state.pending[k]
+      if base.isDeleted {
+        if pending?.create != true { plan.deletes.insert(key) }
+      } else if pending?.delete == nil {
+        plan.upserts[key] = base.fields.filter { pending?.fields[$0.key] == nil }
+      }
+    }
     return plan
   }
 
   /// Changes a push sent that came back without a row (the server had something newer, or the record was gone already):
-  /// unless they changed here since, they give way to the server's row as this Mac last saw it.
+  /// unless they changed here since, they give way to the server's row as this Mac last saw it. Called once the pull
+  /// that follows the push is done (a row may come on a later page).
+  @discardableResult
   public static func settle(_ keys: [LiveRecordKey], sent: [String: LiveSyncState.Pending], state: inout LiveSyncState) -> LiveApplyPlan {
     var plan = LiveApplyPlan()
     for key in keys {
@@ -257,20 +291,24 @@ public enum LiveSyncEngine {
       state.pending[k] = nil
       guard let base = state.base[k] else { continue }
       if base.isDeleted { plan.deletes.insert(key) } else { plan.upserts[key] = base.fields }
+      state.unapplied.insert(k)
     }
     return plan
   }
 
-  /// After the model took a plan: the fields an open page kept are held at its value, and records it couldn't make are
-  /// remembered as absent.
-  public static func applied(_ result: LiveApplyResult, local: [LiveRecordKey: LiveFields], state: inout LiveSyncState) {
+  /// After the model took a plan (`unappliedPlan`'s keys, `planned`): the fields an open page kept are held at its value,
+  /// and what it took is applied; what it couldn't make stays unapplied, for the next try.
+  public static func applied(_ result: LiveApplyResult, planned: Set<LiveRecordKey>, local: [LiveRecordKey: LiveFields],
+                             state: inout LiveSyncState) {
     for (key, fields) in result.declined {
       guard let values = local[key] else { continue }
       var held = state.held[key.string] ?? [:]
       for field in fields { held[field] = values[field] ?? .null }
       state.held[key.string] = held
     }
-    for key in result.failed where local[key] == nil { state.absent.insert(key.string) }
+    for key in planned where !result.failed.contains(key) { state.unapplied.remove(key.string) }
+    // Nothing left to apply (no row, or this Mac's own change wins): not waiting.
+    for k in state.unapplied where state.base[k] == nil { state.unapplied.remove(k) }
   }
 
   /// A join (the first sync for an account, or after a reset): the server's rows win; what only this Mac has goes up

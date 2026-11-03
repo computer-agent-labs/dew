@@ -17,8 +17,23 @@ extension DewAPIClient {
     public var cursor: Int
     public var doorbell: Doorbell?
     public var reset: Bool?
+    /// A push's changes the server didn't take: "stale" (a cookie set older than the server's), "too_large", "invalid".
+    public var rejected: [Rejected]?
 
-    public init(epoch: Int, seq: Int, records: [LiveRow], more: Bool, cursor: Int, doorbell: Doorbell? = nil, reset: Bool? = nil) {
+    public struct Rejected: Decodable, Sendable, Equatable {
+      public var collection: String?
+      public var id: String?
+      public var reason: String
+
+      public init(collection: String?, id: String?, reason: String) {
+        self.collection = collection
+        self.id = id
+        self.reason = reason
+      }
+    }
+
+    public init(epoch: Int, seq: Int, records: [LiveRow], more: Bool, cursor: Int, doorbell: Doorbell? = nil, reset: Bool? = nil,
+                rejected: [Rejected]? = nil) {
       self.epoch = epoch
       self.seq = seq
       self.records = records
@@ -26,6 +41,7 @@ extension DewAPIClient {
       self.cursor = cursor
       self.doorbell = doorbell
       self.reset = reset
+      self.rejected = rejected
     }
   }
 

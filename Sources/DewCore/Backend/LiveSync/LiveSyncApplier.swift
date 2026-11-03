@@ -67,6 +67,12 @@ public struct LiveSyncApplier {
 
     var library: BrowserLibrary { applier.library }
 
+    /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac): nothing applies to it.
+    func isKept(_ ws: Workspace?) -> Bool {
+      guard let ws else { return false }
+      return ws.isPrivate || library.liveSyncDetachedWorkspaces.contains(ws.id.uuidString)
+    }
+
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
       plan.upserts.filter { $0.key.collection == collection }.map { ($0.key, $0.value) }.sorted { $0.key < $1.key }
     }
@@ -117,9 +123,12 @@ public struct LiveSyncApplier {
     // MARK: Workspaces
 
     mutating func workspaces() {
-      let gone = deletes(LiveSyncRecords.workspace).compactMap { key -> Workspace? in
-        guard let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), !ws.isPrivate, !ws.isSpecial else { return nil }
-        return ws
+      var gone: [Workspace] = []
+      for key in deletes(LiveSyncRecords.workspace) {
+        guard let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), !isKept(ws) else { continue }
+        // Quick is never deleted: this Mac's record goes back, so a Mac where it was deleted gets it again.
+        if ws.isQuick { fail(key); summary.republish.insert(id); continue }
+        if !ws.isSpecial { gone.append(ws) }
       }
       if !gone.isEmpty {
         applier.willRemoveWorkspaces(gone)
@@ -151,7 +160,14 @@ public struct LiveSyncApplier {
           continue
         }
         var ws = library.workspace(withID: id)
-        if ws?.isPrivate == true { fail(key); continue }
+        // Turned incognito on another Mac: this Mac keeps its copy as it is, unsynced; a new Mac has
+        // nothing to make. Turned back: synced again.
+        if LiveSyncRecords.isIncognitoStub(f) {
+          if let ws, !ws.isPrivate { library.liveSyncDetachedWorkspaces.insert(key.id) }
+          continue
+        }
+        if f["incognito"] != nil { library.liveSyncDetachedWorkspaces.remove(key.id) }
+        if isKept(ws) { fail(key); continue }
         if ws == nil {
           ws = Workspace(id: id)
           summary.created += 1
@@ -206,14 +222,14 @@ public struct LiveSyncApplier {
     mutating func folders() {
       for key in deletes(LiveSyncRecords.folder) {
         guard let id = UUID(uuidString: key.id) else { continue }
-        for ws in allWorkspaces where !ws.isPrivate {
+        for ws in allWorkspaces where !isKept(ws) {
           if let folder = ws.folder(withID: id) { ws.removeFolder(folder); summary.deleted += 1 }
         }
       }
       for (key, f) in upserts(LiveSyncRecords.folder) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         let existing = allWorkspaces.lazy.compactMap { $0.folder(withID: id) }.first
-        guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !ws.isPrivate else { fail(key); continue }
+        guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !isKept(ws) else { fail(key); continue }
         let folder = existing ?? PageFolder(id: id)
         if let from = folder.workspace, from !== ws { from.removeFolder(folder) }
         if folder.workspace !== ws { ws.insertFolder(folder) }
@@ -235,7 +251,7 @@ public struct LiveSyncApplier {
         return nil
       }
       for key in deletes(LiveSyncRecords.divider) {
-        guard let id = UUID(uuidString: key.id), let d = divider(id), let folder = d.folder, folder.workspace?.isPrivate == false else { continue }
+        guard let id = UUID(uuidString: key.id), let d = divider(id), let folder = d.folder, folder.workspace != nil, !isKept(folder.workspace) else { continue }
         folder.removeDivider(d)
         summary.deleted += 1
       }
@@ -244,7 +260,7 @@ public struct LiveSyncApplier {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         let existing = divider(id)
         let target = (f["folder"]?.uuid).flatMap { fid in allWorkspaces.lazy.compactMap { $0.folder(withID: fid) }.first } ?? existing?.folder
-        guard let folder = target, folder.workspace?.isPrivate == false else { fail(key); continue }
+        guard let folder = target, folder.workspace != nil, !isKept(folder.workspace) else { fail(key); continue }
         let d = existing ?? PageDivider(id: id)
         if existing == nil { summary.created += 1 } else { summary.changed += 1 }
         if let from = d.folder, from !== folder { from.removeDivider(d) }
@@ -279,7 +295,7 @@ public struct LiveSyncApplier {
 
     mutating func pages() {
       let gone = deletes(LiveSyncRecords.page).compactMap { key -> BrowserTab? in
-        guard let id = UUID(uuidString: key.id), let tab = page(id), tab.workspace?.isPrivate == false else { return nil }
+        guard let id = UUID(uuidString: key.id), let tab = page(id), tab.workspace != nil, !isKept(tab.workspace) else { return nil }
         return tab
       }
       if !gone.isEmpty {
@@ -300,9 +316,9 @@ public struct LiveSyncApplier {
       for (key, f) in upserts(LiveSyncRecords.page) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         var tab = page(id)
-        if tab?.workspace?.isPrivate == true { fail(key); continue }
+        if isKept(tab?.workspace) { fail(key); continue }
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? tab?.workspace,
-              !ws.isPrivate, !ws.isSpecial else { fail(key); continue }
+              !isKept(ws), !ws.isSharedWithMe else { fail(key); continue }
         if tab == nil {
           // The same id as an applet here: that applet's own record says where it goes.
           guard !library.allApplets.contains(where: { $0.id == id }) else { fail(key); continue }

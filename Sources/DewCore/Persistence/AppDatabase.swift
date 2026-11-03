@@ -175,7 +175,7 @@ public struct AppDatabase: Sendable {
         t.column("base", .text)
         t.column("pending", .text)
         t.column("held", .text)
-        t.column("absent", .boolean).notNull().defaults(to: false)
+        t.column("unapplied", .boolean).notNull().defaults(to: false)
       }
       try db.alter(table: "historyVisit") { t in t.add(column: "synced", .boolean).notNull().defaults(to: false) }
       try db.create(index: "historyVisit_on_synced", on: "historyVisit", columns: ["synced", "visitedAt"])

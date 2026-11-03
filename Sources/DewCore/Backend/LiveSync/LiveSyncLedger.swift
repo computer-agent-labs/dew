@@ -10,7 +10,7 @@ public struct LiveRecordRow: Codable, Sendable, Equatable, FetchableRecord, Pers
   public var base: String?
   public var pending: String?
   public var held: String?
-  public var absent: Bool
+  public var unapplied: Bool
 }
 
 /// Live sync's account, epoch and cursor (`liveMeta`).
@@ -23,6 +23,8 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public static let epoch = "epoch"
   public static let cursor = "cursor"
   public static let joining = "joining"
+  /// The workspaces another Mac turned incognito, kept here unsynced (`LiveSyncState.detached`), comma-separated.
+  public static let detached = "detached"
 }
 
 /// The live sync state a change batch writes, in its transaction (`ChangeBatch.live`).
@@ -75,6 +77,7 @@ public final class LiveSyncLedger {
       let joining = meta[LiveMetaRecord.joining] ?? nil
       state.joining = joining != nil
       state.joinedFresh = joining == "fresh"
+      state.detached = Set(((meta[LiveMetaRecord.detached] ?? nil) ?? "").split(separator: ",").map(String.init))
       let decoder = JSONDecoder()
       for row in try LiveRecordRow.fetchAll(db) {
         if let base = row.base.flatMap({ try? decoder.decode(LiveSyncState.Base.self, from: Data($0.utf8)) }) { state.base[row.key] = base }
@@ -82,7 +85,7 @@ public final class LiveSyncLedger {
           state.pending[row.key] = pending
         }
         if let held = row.held.flatMap({ try? decoder.decode(LiveFields.self, from: Data($0.utf8)) }) { state.held[row.key] = held }
-        if row.absent { state.absent.insert(row.key) }
+        if row.unapplied { state.unapplied.insert(row.key) }
       }
       return (state, false)
     }
@@ -91,10 +94,14 @@ public final class LiveSyncLedger {
   /// Changes the state; `body` returns the keys whose records' state it changed (the epoch and cursor are compared).
   @discardableResult
   public func mutate<T>(_ body: (inout LiveSyncState) -> (keys: Set<String>, result: T)) -> T {
-    let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh)
+    let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
+    let unapplied = state.unapplied
     let (keys, result) = body(&state)
     dirty.formUnion(keys)
-    if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining { metaDirty = true }
+    dirty.formUnion(unapplied.symmetricDifference(state.unapplied))
+    if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached {
+      metaDirty = true
+    }
     return result
   }
 
@@ -107,7 +114,7 @@ public final class LiveSyncLedger {
     self.state = state
     replaceAll = true
     metaDirty = true
-    dirty = Set(state.base.keys).union(state.pending.keys).union(state.held.keys).union(state.absent)
+    dirty = Set(state.base.keys).union(state.pending.keys).union(state.held.keys).union(state.unapplied)
   }
 
   public var hasWrites: Bool { replaceAll || metaDirty || !dirty.isEmpty }
@@ -121,18 +128,19 @@ public final class LiveSyncLedger {
     encoder.outputFormatting = .sortedKeys
     func json<T: Encodable>(_ value: T?) -> String? { value.flatMap { try? encoder.encode($0) }.map { String(decoding: $0, as: UTF8.self) } }
     for key in dirty.sorted() {
-      let base = state.base[key], pending = state.pending[key], held = state.held[key], absent = state.absent.contains(key)
-      if base == nil && pending == nil && held == nil && !absent {
+      let base = state.base[key], pending = state.pending[key], held = state.held[key], unapplied = state.unapplied.contains(key)
+      if base == nil && pending == nil && held == nil && !unapplied {
         if !replaceAll { writes.deleteKeys.append(key) }
       } else {
-        writes.rows.append(LiveRecordRow(key: key, base: json(base), pending: json(pending), held: json(held), absent: absent))
+        writes.rows.append(LiveRecordRow(key: key, base: json(base), pending: json(pending), held: json(held), unapplied: unapplied))
       }
     }
     if metaDirty {
       writes.meta = [LiveMetaRecord(key: LiveMetaRecord.account, value: accountID.uuidString),
                      LiveMetaRecord(key: LiveMetaRecord.epoch, value: state.epoch.map(String.init)),
                      LiveMetaRecord(key: LiveMetaRecord.cursor, value: String(state.cursor)),
-                     LiveMetaRecord(key: LiveMetaRecord.joining, value: state.joining ? (state.joinedFresh ? "fresh" : "yes") : nil)]
+                     LiveMetaRecord(key: LiveMetaRecord.joining, value: state.joining ? (state.joinedFresh ? "fresh" : "yes") : nil),
+                     LiveMetaRecord(key: LiveMetaRecord.detached, value: state.detached.isEmpty ? nil : state.detached.sorted().joined(separator: ","))]
     }
     dirty.removeAll()
     replaceAll = false

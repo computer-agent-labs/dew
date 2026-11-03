@@ -42,7 +42,7 @@ final class LiveSyncStateTests: XCTestCase {
     mac.library.saveLinkRule(LinkRule(text: "github.com", workspaceID: work.id))
     mac.library.linkPreviewMode = .withoutRule
     mac.library.defaultProfileID = profile.id
-    mac.preferences.enableAnimations = false
+    mac.preferences.showLinksOnHover = true
     mac.preferences.colorScheme = .dark
     mac.preferences.prefer60FPS = false
     mac.backend.dewAgentSettings.magicRename = false
@@ -81,7 +81,7 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.library.linkRules.map(\.text), ["github.com"])
     XCTAssertEqual(b.library.linkPreviewMode, .withoutRule)
     XCTAssertEqual(b.library.defaultProfileID, profile.id)
-    XCTAssertFalse(b.preferences.enableAnimations)
+    XCTAssertTrue(b.preferences.showLinksOnHover)
     XCTAssertEqual(b.preferences.colorScheme, .dark)
     XCTAssertTrue(b.preferences.prefer60FPS, "120 FPS is this Mac's own")
     XCTAssertFalse(b.backend.dewAgentSettings.magicRename)

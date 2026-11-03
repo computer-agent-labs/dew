@@ -62,10 +62,17 @@ public final class LiveCookies: LiveCookieJar {
   /// A site with no cookies left: an empty set.
   public nonisolated static let emptySet: LiveFields = [field: .array([])]
 
+  /// An expiry to the day, rounded up: a cookie whose expiry moves on with each visit changes its set once a day, not
+  /// with every read.
+  nonisolated static func expiryDay(_ date: Date?) -> Double {
+    let t = date?.timeIntervalSince1970 ?? 0
+    return (t / 86_400).rounded(.up) * 86_400
+  }
+
   nonisolated static func value(_ c: CookieRecord) -> LiveValue {
     var o: [String: LiveValue] = [
       "name": .string(c.name), "domain": .string(c.domain.lowercased()), "path": .string(c.path.isEmpty ? "/" : c.path),
-      "value": .string(c.value), "expires": .number((c.expiresDate?.timeIntervalSince1970 ?? 0).rounded()),
+      "value": .string(c.value), "expires": .number(expiryDay(c.expiresDate)),
     ]
     if c.isSecure { o["secure"] = .bool(true) }
     if c.isHTTPOnly { o["httpOnly"] = .bool(true) }
@@ -85,12 +92,17 @@ public final class LiveCookies: LiveCookieJar {
 
   /// Another Mac's sets: each site's cookies here become that set (this Mac's other cookies of the site go: stored
   /// expired, which deletes them).
-  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async {
+  @discardableResult
+  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> Set<LiveRecordKey> {
     let byKey = Dictionary(profiles.map { (Self.profileKey($0), $0) }, uniquingKeysWith: { a, _ in a })
     var sites: [String: [String: [CookieRecord]]] = [:]
+    var failed = Set<LiveRecordKey>()
     for (key, fields) in plan.upserts {
       guard let slash = key.id.firstIndex(of: "/"), let set = fields[Self.field]?.array else { continue }
-      sites[String(key.id[..<slash]), default: [:]][String(key.id[key.id.index(after: slash)...])] = set.compactMap(Self.cookie)
+      let profileKey = String(key.id[..<slash])
+      // A profile this Mac doesn't have (yet): the set waits, and nothing is read back for it meanwhile.
+      guard byKey[profileKey] != nil else { failed.insert(key); continue }
+      sites[profileKey, default: [:]][String(key.id[key.id.index(after: slash)...])] = set.compactMap(Self.cookie)
     }
     for (profileKey, bySite) in sites {
       guard let profile = byKey[profileKey] else { continue }
@@ -111,6 +123,7 @@ public final class LiveCookies: LiveCookieJar {
       _ = await store.importCookies(writes, profile: kind)
       await store.flushCookies(profile: kind)
     }
+    return failed
   }
 }
 

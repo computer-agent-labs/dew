@@ -14,23 +14,19 @@ public final class ConvexDoorbell {
   public struct Ring: Sendable, Equatable, Decodable {
     public var epoch: Int
     public var seq: Int
-    /// The snapshot head's version.
-    public var head: Int
 
-    public init(epoch: Int, seq: Int, head: Int) {
+    public init(epoch: Int, seq: Int) {
       self.epoch = epoch
       self.seq = seq
-      self.head = head
     }
 
-    private enum Keys: String, CodingKey { case epoch, seq, head }
+    private enum Keys: String, CodingKey { case epoch, seq }
 
     /// Convex numbers are doubles (`12` may come as `12.0`).
     public init(from decoder: any Decoder) throws {
       let c = try decoder.container(keyedBy: Keys.self)
       epoch = Int(try c.decode(Double.self, forKey: .epoch))
       seq = Int(try c.decode(Double.self, forKey: .seq))
-      head = Int(try c.decodeIfPresent(Double.self, forKey: .head) ?? 0)
     }
   }
 

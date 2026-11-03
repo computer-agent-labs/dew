@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Live sync: while auto-sync's Workspaces & Pages tile is on and the account is
 /// signed in, this Mac's edits go up as records about a second after they're made (URLs, titles, icons, history and
@@ -61,6 +62,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var doorbell: ConvexDoorbell?
   /// Visits waiting to go up (the next push sends them).
   @ObservationIgnored private var visitsPending = true
+  /// Visits or cleared ranges taken in since the last apply (the app refreshes history views).
+  @ObservationIgnored private var historyTaken = false
 
   public init(backend: DewBackend, sources: LiveSyncSources, session: SessionStore?, history: HistoryStore?) {
     account = backend.account
@@ -101,13 +104,16 @@ public final class LiveSyncService: LiveSyncTap {
       if loaded.fresh { try? await self.history?.markAllUnsynced() }
       guard self.isActive, self.accountID == id else { return }
       self.ledger = LiveSyncLedger(accountID: id, state: loaded.state, replaceAll: loaded.fresh)
+      self.library.liveSyncDetachedWorkspaces = loaded.state.detached
       self.session?.liveTap = self
       self.observeSettings()
       // What changed while live sync was off (after a join that stopped half-way: once it's done).
       if self.ledger?.state.joining != true { self.noteEverything() }
       self.startPolling()
-      self.startCookieChecks()
+      // The server's sets first: a cookie read before them would look like this Mac's change, and win.
       await self.syncNow()
+      guard self.isActive, self.accountID == id else { return }
+      self.startCookieChecks()
     }
   }
 
@@ -141,9 +147,10 @@ public final class LiveSyncService: LiveSyncTap {
   public func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites? {
     guard let ledger else { return nil }
     if drained.library {
-      ledger.mutate { LiveSyncEngine.diffAll(LiveSyncRecords.all(sources), collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
+      let all = everything()
+      ledger.mutate { LiveSyncEngine.diffAll(all, collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
     } else {
-      let records = LiveSyncRecords.records(for: drained, in: sources)
+      let records = withChildren(LiveSyncRecords.records(for: drained, in: sources)).filter { !ledger.state.unapplied.contains($0.key.string) }
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
     }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
@@ -152,9 +159,49 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Every record against the server's (live sync turned on, a join).
   private func noteEverything() {
-    ledger?.mutate { LiveSyncEngine.diffAll(LiveSyncRecords.all(sources), collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
+    let all = everything()
+    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     writeState()
+  }
+
+  /// Every record, with the stub of a workspace the server has that's incognito here now (`incognitoStub`).
+  private func everything() -> [LiveRecordKey: LiveFields] {
+    var out = LiveSyncRecords.all(sources)
+    for (k, base) in ledger?.state.base ?? [:] where !base.isDeleted && k.hasPrefix(LiveSyncRecords.workspace + "/") {
+      guard let key = LiveRecordKey(string: k), out[key] == nil, let stub = LiveSyncRecords.incognitoStub(key, in: library) else { continue }
+      out[key] = stub
+    }
+    return out
+  }
+
+  private func hasLiveRow(_ key: LiveRecordKey) -> Bool { ledger?.state.base[key.string].map { !$0.isDeleted } ?? false }
+
+  /// A workspace that went (deleted, or turned incognito) takes its pages', folders' and dividers' records with it: the
+  /// change log names the workspace only. A page that moved to another workspace keeps its record (each is looked up).
+  private func withChildren(_ records: [LiveRecordKey: LiveFields?]) -> [LiveRecordKey: LiveFields?] {
+    guard let ledger else { return records }
+    var out = records
+    var gone = Set<String>()
+    for (key, fields) in records where key.collection == LiveSyncRecords.workspace && fields == nil {
+      gone.insert(key.id)
+      // Incognito now: its stub, over the record the server has.
+      if hasLiveRow(key), let stub = LiveSyncRecords.incognitoStub(key, in: library) { out[key] = .some(stub) }
+    }
+    guard !gone.isEmpty else { return out }
+    func owned(by parents: Set<String>, field: String, in collections: Set<String>) -> Set<String> {
+      var ids = Set<String>()
+      for (k, base) in ledger.state.base where !base.isDeleted {
+        guard let key = LiveRecordKey(string: k), collections.contains(key.collection), let parent = base.fields[field]?.string,
+              parents.contains(parent) else { continue }
+        ids.insert(key.id)
+        if out[key] == nil { out[key] = .some(LiveSyncRecords.record(for: key, in: sources)) }
+      }
+      return ids
+    }
+    let folders = owned(by: gone, field: "workspace", in: [LiveSyncRecords.page, LiveSyncRecords.folder])
+    _ = owned(by: folders, field: "folder", in: [LiveSyncRecords.divider])
+    return out
   }
 
   /// The state's changes go to the database now (with the model's, if any).
@@ -252,6 +299,7 @@ public final class LiveSyncService: LiveSyncTap {
       lastError = SyncService.message(error)
       sync?.noteFailure(lastError)
     }
+    if same() { await applyUnapplied() }
     writeState()
   }
 
@@ -264,6 +312,7 @@ public final class LiveSyncService: LiveSyncTap {
       state.epoch = (try await api.pullRecords(after: 0, limit: 1, token: token)).epoch
       state.joining = true
       state.joinedFresh = fresh
+      state.detached = library.liveSyncDetachedWorkspaces
       guard same() else { return }
       ledger.replace(with: state)
       writeState()
@@ -278,47 +327,94 @@ public final class LiveSyncService: LiveSyncTap {
     pushDue = nil
     var pushed = false
     for _ in 0..<40 {
-      let changes = LiveSyncEngine.changes(ledger.state)
-      let visits = try await pendingVisits(limit: 500 - changes.count)
+      // At most 500 changes and about 3 MB a push (the server takes 4).
+      var budget = Self.pushBytes
+      let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state))
+      let fetched = try await pendingVisits(limit: 500 - changes.count)
+      let visits = Self.within(&budget, fetched.map(Self.change))
+      if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
       let sent = ledger.state.pending
-      let page = try await api.pushRecords(changes + visits.map(Self.change), deviceID: config.deviceID, epoch: ledger.state.epoch,
+      let page = try await api.pushRecords(changes + visits, deviceID: config.deviceID, epoch: ledger.state.epoch,
                                            after: ledger.state.cursor, token: token)
       guard same() else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
-      try await history?.markSynced(visits.map(\.uuid))
-      try await take(page.records, cursor: page.more ? nil : page.cursor, settling: changes, sent: sent)
-      if page.more { try await pullPages(after: page.cursor, token: token, same: same) }
+      try await history?.markSynced(visits.map(\.id))
+      let refused = refuse(page.rejected ?? [])
+      var answered = try await take(page.records, cursor: page.more ? nil : page.cursor)
+      if page.more { answered.formUnion(try await pullPages(after: page.cursor, token: token, same: same).keys) }
+      guard same() else { return }
+      // Only once every page is in: a change's row may come on a later one.
+      let unanswered = changes.map { LiveRecordKey($0.collection, $0.id) }.filter { !answered.contains($0.string) && !refused.contains($0.string) }
+      ledger.mutate { state -> Set<String> in
+        LiveSyncEngine.settle(unanswered, sent: sent, state: &state)
+        return Set(unanswered.map(\.string))
+      }
       pushed = true
     }
     // Years of history go up over several syncs, one after the other.
     if visitsPending { schedulePush(urgent: true) }
     if !pushed {
-      let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same)
-      ringable(doorbell, token: token)
+      let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
+      ringable(pulled.doorbell, token: token)
     }
   }
 
+  nonisolated static let pushBytes = 3_000_000
+
+  /// The first of `changes` that fit in `budget` bytes (JSON), taken from it.
+  static func within(_ budget: inout Int, _ changes: [LiveChange]) -> [LiveChange] {
+    let encoder = JSONEncoder()
+    var out: [LiveChange] = []
+    for change in changes {
+      let size = (try? encoder.encode(change).count) ?? .max
+      guard size <= budget else { break }
+      budget -= size
+      out.append(change)
+    }
+    return out
+  }
+
+  /// Changes the server didn't take stop being sent: a cookie set older than the server's ("stale") gives way to the
+  /// server's (in the same answer); a record too large or unreadable stays this Mac's own until it changes again.
+  /// Returns their keys.
+  private func refuse(_ rejected: [DewAPIClient.LivePage.Rejected]) -> Set<String> {
+    guard let ledger, !rejected.isEmpty else { return [] }
+    let keys = Set(rejected.compactMap { r -> String? in
+      guard let collection = r.collection, let id = r.id else { return nil }
+      return LiveRecordKey(collection, Self.canonicalID(id)).string
+    })
+    ledger.mutate { state -> Set<String> in
+      for k in keys { state.pending[k] = nil }
+      return keys
+    }
+    for r in rejected where r.reason != "stale" {
+      Logger(subsystem: "com.dewbrowser.macos", category: "live-sync").notice("not synced (\(r.reason, privacy: .public)): \(r.collection ?? "?", privacy: .public)")
+    }
+    return keys
+  }
+
   /// Every page after `after`, each taken in (and the state written) before the next is asked for: a long download
-  /// picks up where it stopped. Returns the doorbell the last page named.
+  /// picks up where it stopped. Returns the doorbell the last page named, and the keys of the rows that came.
   @discardableResult
-  private func pullPages(after: Int, token: String, same: () -> Bool) async throws -> DewAPIClient.LivePage.Doorbell? {
-    guard let ledger else { return nil }
+  private func pullPages(after: Int, token: String, same: () -> Bool) async throws -> (doorbell: DewAPIClient.LivePage.Doorbell?, keys: Set<String>) {
+    guard let ledger else { return (nil, []) }
     var cursor = after
+    var keys = Set<String>()
     while true {
       let page = try await api.pullRecords(after: cursor, token: token)
-      guard same() else { return nil }
+      guard same() else { return (nil, keys) }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true {
         if ledger.state.joining { ledger.mutate { $0.cursor = 0; return [] }; cursor = 0; continue }
         try await redownload(token: token, same: same)
-        return page.doorbell
+        return (page.doorbell, keys)
       }
-      try await take(page.records, cursor: page.cursor, settling: [], sent: [:])
+      keys.formUnion(try await take(page.records, cursor: page.cursor))
       writeState()
       cursor = page.cursor
-      if !page.more { return page.doorbell }
+      if !page.more { return (page.doorbell, keys) }
     }
   }
 
@@ -326,7 +422,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// up. A new Mac's untouched "Home" workspace gives way to the account's.
   private func finishJoin(token: String, same: () -> Bool) async throws {
     guard let ledger else { return }
-    let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same)
+    let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same).doorbell
     guard same() else { return }
     if ledger.state.joinedFresh {
       let theirs = Set(ledger.state.base.filter { $0.key.hasPrefix(LiveSyncRecords.workspace + "/") && !$0.value.isDeleted }.keys
@@ -338,6 +434,9 @@ public final class LiveSyncService: LiveSyncTap {
       state.joinedFresh = false
       return []
     }
+    // Everything at once, now that it's all here: what a record points at (a page's workspace and folder, a workspace's
+    // profile) is there whatever order the rows came in.
+    await applyUnapplied()
     noteEverything()
     ringable(doorbell, token: token)
   }
@@ -362,50 +461,76 @@ public final class LiveSyncService: LiveSyncTap {
       let page = try await api.pullRecords(after: cursor, token: token)
       guard same(), page.reset != true else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
-      present.formUnion(page.records.map { $0.key.string })
-      try await take(page.records, cursor: nil, settling: [], sent: [:])
+      present.formUnion(try await take(page.records, cursor: nil))
       cursor = page.cursor
       if !page.more { break }
     }
     let gone = ledger.state.base.keys.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true }
       .compactMap(LiveRecordKey.init(string:))
     let missing = gone.map { LiveRow(collection: $0.collection, id: $0.id, seq: 0, device: "", deleted: true, deletedAt: 0) }
-    try await take(missing, cursor: cursor, settling: [], sent: [:])
+    try await take(missing, cursor: cursor)
   }
 
-  /// Takes the server's rows in and applies them: history visits and cleared ranges go to the history store, cookies to
-  /// the engine, the rest to the model. Changes the push sent that the server kept no row for (it had a newer value, or
-  /// the record was already gone) give way to what the server has.
-  private func take(_ rows: [LiveRow], cursor: Int?, settling changes: [LiveChange], sent: [String: LiveSyncState.Pending]) async throws {
-    guard let ledger else { return }
-    var summary = LiveSyncApplySummary()
+  /// Takes the server's rows in: history visits and cleared ranges go to the history store now; the rest waits to be
+  /// applied (`unapplied`) until the sync, or the whole join, has them all. Returns the keys of the rows.
+  @discardableResult
+  private func take(_ rows: [LiveRow], cursor: Int?) async throws -> Set<String> {
+    guard let ledger else { return [] }
+    let rows = rows.map(Self.canonical)
     let visits = rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
     let kept = rows.filter { $0.collection != LiveSyncRecords.visit }
     if let history {
       let inserted = try await history.insertSyncedVisits(visits.compactMap(Self.visit))
+      // What was synced then goes; this Mac's history the other Mac never had stays.
       for row in clears {
         guard let until = row.fields["until"]?.number else { continue }
-        try await history.clearVisits(from: Date(timeIntervalSince1970: row.fields["from"]?.number ?? 0), until: Date(timeIntervalSince1970: until))
+        try await history.clearSyncedVisits(from: Date(timeIntervalSince1970: row.fields["from"]?.number ?? 0),
+                                            until: Date(timeIntervalSince1970: until))
       }
-      summary.historyChanged = inserted > 0 || !clears.isEmpty
+      if inserted > 0 || !clears.isEmpty { historyTaken = true }
     }
-    var plan = ledger.mutate { state -> (keys: Set<String>, result: LiveApplyPlan) in
-      let plan = LiveSyncEngine.receive(kept, state: &state)
+    ledger.mutate { state -> (keys: Set<String>, result: Void) in
+      _ = LiveSyncEngine.receive(kept, state: &state)
+      for row in kept where row.collection == LiveSyncRecords.historyClear { state.unapplied.remove(row.key.string) }
       if let cursor { state.cursor = max(state.cursor, cursor) }
-      return (Set(kept.map { $0.key.string }), plan)
+      return (Set(kept.map { $0.key.string }), ())
     }
-    let answered = Set(rows.map { $0.key.string })
-    let unanswered = changes.map { LiveRecordKey($0.collection, $0.id) }.filter { !answered.contains($0.string) }
-    let settled = ledger.mutate { state -> (keys: Set<String>, result: LiveApplyPlan) in
-      (Set(unanswered.map(\.string)), LiveSyncEngine.settle(unanswered, sent: sent, state: &state))
-    }
-    plan.upserts.merge(settled.upserts) { _, new in new }
-    plan.deletes.formUnion(settled.deletes)
+    return Set(rows.map { $0.key.string })
+  }
+
+  /// A row's id as this Mac writes ids (`UUID.uuidString`), when it's a UUID.
+  nonisolated static func canonicalID(_ id: String) -> String { UUID(uuidString: id)?.uuidString ?? id }
+
+  nonisolated static func canonical(_ row: LiveRow) -> LiveRow {
+    var row = row
+    row.id = canonicalID(row.id)
+    return row
+  }
+
+  /// What was taken in and isn't applied yet goes to the model and the engine's cookies; what they can't take (a page
+  /// of a workspace this Mac doesn't have, cookies of a profile it doesn't have yet) is tried again after the next sync.
+  private func applyUnapplied() async {
+    guard let ledger, !ledger.state.joining else { return }
+    var summary = LiveSyncApplySummary()
+    summary.historyChanged = historyTaken
+    historyTaken = false
+    var plan = LiveSyncEngine.unappliedPlan(ledger.state)
     let cookiePlan = plan.only(LiveSyncRecords.cookies)
     plan.drop([LiveSyncRecords.cookies, LiveSyncRecords.historyClear])
-    if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true { await cookies.apply(cookiePlan, profiles: library.profiles) }
     apply(plan, summary: &summary)
+    // After the profiles: a set of a profile that came in this sync has it now.
+    if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true {
+      var result = LiveApplyResult()
+      result.failed = await cookies.apply(cookiePlan, profiles: library.profiles)
+      if self.ledger === ledger {
+        let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
+        ledger.mutate { state -> Set<String> in
+          LiveSyncEngine.applied(result, planned: planned, local: [:], state: &state)
+          return []
+        }
+      }
+    }
     if !summary.isEmpty || summary.historyChanged { didApply?(summary) }
   }
 
@@ -419,8 +544,10 @@ public final class LiveSyncService: LiveSyncTap {
     let touched = Set(result.declined.keys).union(result.failed)
     var local: [LiveRecordKey: LiveFields] = [:]
     for key in touched { local[key] = LiveSyncRecords.record(for: key, in: sources) }
+    let planned = Set(plan.upserts.keys).union(plan.deletes)
     ledger.mutate { state -> Set<String> in
-      LiveSyncEngine.applied(result, local: local, state: &state)
+      LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)
+      state.detached = library.liveSyncDetachedWorkspaces
       return Set(touched.map(\.string))
     }
     // The model's changes are written now, with the state: compared with the rows just taken in, they're nothing new.
@@ -480,6 +607,8 @@ public final class LiveSyncService: LiveSyncTap {
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
       if let key = LiveRecordKey(string: k), local[key] == nil { local[key] = .some(LiveCookies.emptySet) }
     }
+    // A set not applied here yet (a profile this Mac doesn't have yet, or cookies just came) isn't this Mac's change.
+    local = local.filter { !ledger.state.unapplied.contains($0.key.string) }
     ledger.mutate { LiveSyncEngine.diff(local, state: &$0, now: nowMS) }
     if ledger.state.hasPending { schedulePush(urgent: false) }
     writeState()
@@ -535,6 +664,7 @@ extension LiveApplyPlan {
 public protocol LiveCookieJar: AnyObject {
   /// Every persistent cookie of `profiles` (and of the shared profile), as records.
   func records(profiles: [BrowserProfile]) async -> [LiveRecordKey: LiveFields]
-  /// Another Mac's sets: each site's cookies here become its set.
-  func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async
+  /// Another Mac's sets: each site's cookies here become its set. Returns the sets it couldn't apply (a profile this Mac
+  /// doesn't have).
+  func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> Set<LiveRecordKey>
 }

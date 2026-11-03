@@ -263,6 +263,13 @@ public actor HistoryStore {
       var inserted = 0
       for v in visits {
         guard try HistoryVisitRecord.filter(Column("uuid") == v.uuid).fetchCount(db) == 0 else { continue }
+        // The same visit here under another id (from before ids came from url and time): it takes the server's id, and
+        // isn't sent again.
+        if let itemID = try Int64.fetchOne(db, sql: "SELECT id FROM historyItem WHERE url = ?", arguments: [v.url]),
+           let same = try HistoryVisitRecord.filter(Column("itemId") == itemID && Column("visitedAt") == v.time).fetchOne(db) {
+          try db.execute(sql: "UPDATE historyVisit SET uuid = ?, synced = 1 WHERE id = ?", arguments: [v.uuid, same.id])
+          continue
+        }
         var item = try HistoryItemRecord.filter(Column("url") == v.url).fetchOne(db)
           ?? HistoryItemRecord(id: nil, url: v.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0,
                                lastVisitAt: nil)
@@ -280,10 +287,11 @@ public actor HistoryStore {
     }
   }
 
-  /// Another Mac cleared its history from `from` to `until`: the visits made then go here too (tagged items stay).
-  public func clearVisits(from: Date, until: Date) throws {
+  /// Another Mac cleared its history from `from` to `until`: the synced visits made then go here too.
+  /// Visits this Mac hasn't synced yet stay: the clear was of what the account had then.
+  public func clearSyncedVisits(from: Date, until: Date) throws {
     try database.writer.write { db in
-      try db.execute(sql: "DELETE FROM historyVisit WHERE visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])
+      try db.execute(sql: "DELETE FROM historyVisit WHERE synced = 1 AND visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])
       try db.execute(sql: """
         DELETE FROM historyItem WHERE id NOT IN (SELECT itemId FROM historyItemTag)
           AND id NOT IN (SELECT itemId FROM historyVisit)

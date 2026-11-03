@@ -96,8 +96,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         }
         _pushes += 1
         let device = body["deviceId"] as? String ?? ""
-        for change in body["changes"] as? [[String: Any]] ?? [] { merge(change, device: device) }
-        return json(page(after: body["after"] as? Int ?? 0, limit: 500, pusher: device))
+        var rejected: [[String: Any]] = []
+        for change in body["changes"] as? [[String: Any]] ?? [] {
+          if let reason = merge(change, device: device) { rejected.append(["collection": change["collection"] ?? NSNull(), "id": change["id"] ?? NSNull(), "reason": reason]) }
+        }
+        var answer = page(after: body["after"] as? Int ?? 0, limit: 500, pusher: device)
+        answer["rejected"] = rejected
+        return json(answer)
       }
     default:
       return json(["error": ["code": "not_found", "message": "no route"]], 404)
@@ -118,30 +123,37 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     }]
   }
 
-  private func merge(_ change: [String: Any], device: String) {
+  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set).
+  private func merge(_ change: [String: Any], device: String) -> String? {
     let collection = change["collection"] as! String
     let id = change["id"] as! String
     let key = "\(collection)/\(id)"
     let row = rows[key]
+    if let set = change["set"], ((try? JSONSerialization.data(withJSONObject: set))?.count ?? 0) > (collection == "cookies" ? 64 : 16) * 1024 {
+      return "too_large"
+    }
+    if let base = (change["base"] as? NSNumber)?.doubleValue, let row, row.deletedAt == nil, (row.times["cookies"] ?? 0) > base {
+      return "stale"
+    }
     func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
       seq += 1
       rows[key] = Row(collection: collection, id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt)
     }
     if let at = change["delete"] as? Double {
-      guard let row else { return write([:], [:], at) }
-      if row.deletedAt != nil { return }
+      guard let row else { write([:], [:], at); return nil }
+      if row.deletedAt != nil { return nil }
       if at >= (row.times.values.max() ?? 0) { write([:], [:], at) }
-      return
+      return nil
     }
     let set = (change["set"] as? [String: [Any]] ?? [:]).mapValues { (value: $0[0], time: ($0[1] as? NSNumber)?.doubleValue ?? 0) }
     guard let row else {
       // Only a whole record makes one (a patch of a pruned one is dropped).
       if change["create"] as? Bool == true { write(set.mapValues(\.value), set.mapValues(\.time), nil) }
-      return
+      return nil
     }
     if let deletedAt = row.deletedAt {
       if change["create"] as? Bool == true, (set.values.map(\.time).max() ?? 0) > deletedAt { write(set.mapValues(\.value), set.mapValues(\.time), nil) }
-      return
+      return nil
     }
     var fields = row.fields
     var times = row.times
@@ -156,6 +168,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       }
     }
     if changed { write(fields, times, nil) }
+    return nil
   }
 
   func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, any Error>) {

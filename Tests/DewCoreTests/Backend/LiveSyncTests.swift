@@ -95,7 +95,7 @@ final class LiveSyncEngineTests: XCTestCase {
     let local: [LiveRecordKey: LiveFields] = [p1: ["url": .string("https://mine.example"), "title": .string("A")]]
     var result = LiveApplyResult()
     result.declined[p1] = ["url"]
-    LiveSyncEngine.applied(result, local: local, state: &state)
+    LiveSyncEngine.applied(result, planned: [p1], local: local, state: &state)
     LiveSyncEngine.diff(local.mapValues(Optional.some), state: &state, now: 20)
     XCTAssertFalse(state.hasPending, "not sent back")
     // It navigates: the new URL goes.
@@ -110,7 +110,7 @@ final class LiveSyncEngineTests: XCTestCase {
                                 row(page("P9"), seq: 2, fields: ["workspace": .string("gone")], at: 1)], state: &state)
     var result = LiveApplyResult()
     result.failed = [page("P9")]
-    LiveSyncEngine.applied(result, local: [:], state: &state)
+    LiveSyncEngine.applied(result, planned: [page("P9")], local: [:], state: &state)
     LiveSyncEngine.diffAll([:], collections: LiveSyncRecords.structure, state: &state, now: 10)
     XCTAssertFalse(state.hasPending)
   }
