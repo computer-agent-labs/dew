@@ -30,6 +30,11 @@ NS_SWIFT_UI_ACTOR
 NS_SWIFT_UI_ACTOR
 @interface DewEngineSettings : NSObject
 @property(nonatomic, copy) NSURL* userDataDirectory;
+/// Each account's data of its own: the open account's name for its profiles. Its shared
+/// profile is `userDataDirectory/<accountProfile>` (not Chromium's global one) and its isolated ones
+/// `userDataDirectory/<accountProfile>.Isolated-…`: Chromium only makes profiles directly in its root. Nil: the shared
+/// profile is Chromium's global one (`Default`) and the isolated ones `Isolated-…`.
+@property(nonatomic, copy, nullable) NSString* accountProfile;
 @property(nonatomic) BOOL useMockKeychain;
 @property(nonatomic) BOOL inProcessGPU;
 /// 0 = no TCP debugging port (default; tests only).
@@ -72,6 +77,14 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSString* versionDescription;
 @property(nonatomic, readonly) BOOL isShutDown;
 @property(nonatomic, readonly, copy) NSURL* userDataDirectory;
+/// The open account's profiles (`DewEngineSettings.accountProfile`); nil without account data.
+@property(nonatomic, readonly, copy, nullable) NSString* accountProfile;
+
+/// Another account's data, in the same process (`DewEngineSettings.accountProfile` must have been set): every browser
+/// closes, internal ones too, the profiles in use flush their cookies and are let go, and from then on the shared and
+/// isolated profiles are `name`'s. A browser asked for meanwhile is closed at once, and a tab Chrome opens later in a
+/// profile let go (an extension's) is closed, never shown. `completion` once the old browsers are gone.
+- (void)switchToAccountProfile:(NSString*)name completion:(void (^)(void))completion;
 
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind

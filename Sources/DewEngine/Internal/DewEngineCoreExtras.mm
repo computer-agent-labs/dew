@@ -298,8 +298,15 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
 // Origins that asked for the camera / microphone or had them set, per profile (`MediaProfileKey`): any of them may hold
 // a setting of its own. Never dropped while the profile lives (a reset of one kind leaves the other's); persistent
 // profiles' are saved (Chrome keeps their settings across launches), private ones' go with their context.
+// Read from the open account's profiles folder when first asked for (`forgetMediaOrigins` at a switch).
+static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
+
+- (void)forgetMediaOrigins {
+  g_mediaOrigins = nil;
+}
+
 - (NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>*)mediaOrigins {
-  static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* origins;
+  NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* __strong& origins = g_mediaOrigins;
   if (!origins) {
     origins = [NSMutableDictionary dictionary];
     NSDictionary* saved = [NSDictionary dictionaryWithContentsOfURL:[self mediaOriginsFile]];
@@ -313,7 +320,7 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
 }
 
 - (NSURL*)mediaOriginsFile {
-  return [self.userDataDirectory URLByAppendingPathComponent:@"dew-media-origins.plist"];
+  return [NSURL fileURLWithPath:[[self accountFilesPath] stringByAppendingPathComponent:@"dew-media-origins.plist"]];
 }
 
 - (void)noteMediaOrigin:(const std::string&)siteURL profile:(DewProfileKind)kind profileID:(NSString*)profileID {
@@ -423,10 +430,24 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
       [origins addObject:[NSString stringWithFormat:@"%@://%@%@", b.url.scheme, b.url.host, b.url.port ? [NSString stringWithFormat:@":%@", b.url.port] : @""]];
     }
   }
-  if (kind == DewProfileKindShared && BrowserPipe::Get()->IsReady()) {
+  if (kind == DewProfileKindShared && BrowserPipe::Get()->IsReady() && !self.settings.accountProfile) {
     for (NSString* o in origins) {
       std::string params = "{\"origin\":\"" + ToStd(o) + "\",\"storageTypes\":\"all\"}";
       BrowserPipe::Get()->Send("Storage.clearDataForOrigin", params, "", nullptr);
+    }
+  } else if (kind == DewProfileKindShared) {
+    // The browser pipe's Storage domain is Chromium's global profile; an account's shared profile is cleared through
+    // one of its own pages.
+    DewBrowser* page = nil;
+    for (DewBrowser* b in [self allBrowsers]) {
+      if (DewBrowserIsInProfile(b, kind, profileID) && !b.isInternal) {
+        page = b;
+        break;
+      }
+    }
+    for (NSString* o in origins) {
+      NSString* params = [NSString stringWithFormat:@"{\"origin\":\"%@\",\"storageTypes\":\"all\"}", o];
+      [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:params completion:^(NSString*, NSString*){}];
     }
   }
 }

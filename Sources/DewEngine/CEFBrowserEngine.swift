@@ -221,6 +221,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  func switchProfiles(toAccount account: String) async {
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      core.switch(toAccountProfile: account) { c.resume() }
+    }
+    downloads = [:]
+    extensionsController.profilesDidSwitch()
+  }
+
   func shutdown() async {
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
       core.shutdown { c.resume() }

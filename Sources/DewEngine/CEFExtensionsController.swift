@@ -29,6 +29,16 @@ final class CEFExtensionsController: ExtensionsController {
     scheduleIsolatedSync()  // installs / uninstalls reach the isolated profiles even without a scope change
   }
 
+  /// Another account's profiles: nothing listed or synced for the last one's stays, and the new one's list is read.
+  func profilesDidSwitch() {
+    installed = []
+    isInstalledListCurrent = false
+    isolatedSyncReports = [:]
+    lastIsolatedRequest = [:]
+    forcedIsolatedProfiles = []
+    engine?.core.warmUpExtensions()
+  }
+
   // MARK: Isolated profiles (workspaces with separate cookies)
 
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {

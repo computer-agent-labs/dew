@@ -6,6 +6,9 @@ import DewCore
 public struct EngineOptions: Sendable {
   /// Root for Chromium profiles (shared profile + isolated workspace profiles).
   public var userDataDirectory: URL
+  /// Each account's data of its own: the open account's name for its profiles (`userDataDirectory/<name>` and
+  /// `<name>.Isolated-…`; Chromium only makes profiles directly in its root). Nil: Chromium's global profile is shared.
+  public var accountProfile: String?
   /// Use the mock keychain for cookie encryption (dev/test builds; avoids blocking Keychain prompts).
   public var useMockKeychain: Bool
   /// Run the GPU thread in-process (E2E only: lets window captures include web content).
@@ -18,9 +21,10 @@ public struct EngineOptions: Sendable {
   public var extraSwitches: [String: String?]
   /// Run helper processes in Chromium's seatbelt sandbox.
   public var sandboxed: Bool
-  public init(userDataDirectory: URL, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
+  public init(userDataDirectory: URL, accountProfile: String? = nil, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
               unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
+    self.accountProfile = accountProfile
     self.useMockKeychain = useMockKeychain
     self.inProcessGPU = inProcessGPU
     self.remoteDebuggingPort = remoteDebuggingPort
@@ -41,6 +45,7 @@ public enum DewEngineBootstrap {
   @MainActor public static func start(options: EngineOptions) -> (any BrowserEngine)? {
     let settings = DewEngineSettings()
     settings.userDataDirectory = options.userDataDirectory
+    settings.accountProfile = options.accountProfile
     settings.useMockKeychain = options.useMockKeychain
     settings.inProcessGPU = options.inProcessGPU
     settings.remoteDebuggingPort = options.remoteDebuggingPort ?? 0
@@ -102,6 +107,19 @@ public enum DewEngineBootstrap {
     }
     return ["microphone": name(AVCaptureDevice.authorizationStatus(for: .audio)),
             "camera": name(AVCaptureDevice.authorizationStatus(for: .video))]
+  }
+
+  /// The browser was closed (tests).
+  @MainActor public static func isClosed(_ handle: any BrowserHandle) -> Bool {
+    (handle as? CEFBrowserHandle)?.core.isClosed ?? false
+  }
+
+  /// The open account's profiles (account data), and Chromium's root.
+  @MainActor public static func accountProfile(_ engine: any BrowserEngine) -> String? {
+    (engine as? CEFBrowserEngine)?.core.accountProfile
+  }
+  @MainActor public static func engineRoot(_ engine: any BrowserEngine) -> URL? {
+    (engine as? CEFBrowserEngine)?.core.userDataDirectory
   }
 
   /// Synchronous engine teardown for `applicationWillTerminate` (closes browsers, CefShutdown).

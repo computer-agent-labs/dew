@@ -122,6 +122,9 @@ class BrowserPipe {
 
 // MARK: - Engine internals
 
+/// Account switch: the extension states and pending jobs of the last account's isolated profiles go (DewProfileExtensions).
+void DewForgetProfileExtensionStates(void);
+
 @interface DewEngineCore ()
 + (nullable DewEngineCore*)current;
 /// Set when shutdown starts: new Chrome-created browsers are closed immediately.
@@ -168,6 +171,17 @@ class BrowserPipe {
 - (void)noteMediaOrigin:(const std::string&)siteURL profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// A private page's context was released: its settings went with it.
 - (void)forgetMediaOriginsOfPrivateProfile:(nullable NSString*)profileID;
+/// Account switch: the media answers read for the last account's profiles go (the next account's are read when asked).
+- (void)forgetMediaOrigins;
+/// Account switch: the extension lists, management pages and pending extension jobs of the last account's profiles go.
+- (void)forgetExtensionsOfProfiles;
+/// Chromium's root with symlinks resolved (CEF compares every cache_path against it, textually).
+- (NSString*)resolvedRoot;
+/// The shared profile's folder (the open account's, else Chromium's global `Default`).
+- (NSString*)sharedProfilePath;
+/// Where the engine keeps its own files about the open account's profiles (the media answers, deleted isolated
+/// profiles): its shared profile's folder, else the root.
+- (NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.

@@ -99,6 +99,12 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
   public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }
+  /// Accounts whose profiles were switched to, in order (tests).
+  public private(set) var switchedProfiles: [String] = []
+  public func switchProfiles(toAccount account: String) async {
+    for b in browsers.values { b.close(force: true) }
+    switchedProfiles.append(account)
+  }
   public func shutdown() async {
     for b in browsers.values { b.close(force: true) }
   }

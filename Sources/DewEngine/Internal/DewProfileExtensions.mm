@@ -42,6 +42,8 @@ using namespace dew;
 static NSMutableDictionary<NSString*, DewProfileExtState*>* g_profileStates;  // "iso:<id>" / "shared" -> state
 static NSMutableArray* g_jobs;
 static BOOL g_jobRunning = NO;
+// Bumped by an account switch: a job of the last account's profiles that ends later doesn't start the next one twice.
+static NSInteger g_jobGeneration = 0;
 
 static NSString* const kManagerReadyJS = @"typeof chrome !== 'undefined' && !!chrome.developerPrivate && !!chrome.management";
 static NSString* const kStoreReadyJS =
@@ -78,7 +80,11 @@ static void RunNextJob(void) {
   g_jobRunning = YES;
   void (^job)(void (^)(void)) = g_jobs.firstObject;
   [g_jobs removeObjectAtIndex:0];
+  const NSInteger generation = g_jobGeneration;
   job(^{
+    if (generation != g_jobGeneration) {
+      return;
+    }
     g_jobRunning = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
       RunNextJob();
@@ -92,6 +98,13 @@ static void EnqueueJob(void (^job)(void (^done)(void))) {
   }
   [g_jobs addObject:[job copy]];
   RunNextJob();
+}
+
+void DewForgetProfileExtensionStates(void) {
+  g_jobGeneration++;
+  g_jobs = nil;
+  g_jobRunning = NO;
+  g_profileStates = nil;  // their management and store pages close with every other browser
 }
 
 /// Runs `block` once no Chrome dialog acceptance is in progress (user installs / uninstalls), at most after 30 s.

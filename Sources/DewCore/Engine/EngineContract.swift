@@ -773,6 +773,10 @@ public enum BrowserColorScheme: Sendable {
   /// Corners of the engine's own video Picture-in-Picture window (the app matches its pages' corners). Applies to PiP
   /// windows opened afterwards.
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool)
+  /// Another account's data in this process: every page closes, the engine's internal
+  /// ones too, the profiles in use flush their cookies and are let go, and from then on the shared and isolated profiles
+  /// are `account`'s (its folder's name). An engine without profiles of each account's own only closes its pages.
+  func switchProfiles(toAccount account: String) async
   /// Close all browsers, flush cookies/storage, tear down Chromium. Called on quit.
   func shutdown() async
 }

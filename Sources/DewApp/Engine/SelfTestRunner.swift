@@ -167,6 +167,7 @@ final class SelfTestRunner {
     case "gumloop": await suiteGumLoop()
     case "isoext": await suiteIsolatedExtensions()
     case "profiles": await suiteProfiles()
+    case "accounts": await suiteAccounts()
     case "profilestore": await suiteProfileStore()
     case "dashlane": await suiteDashlane()
     case "restore-write": await suiteRestoreWrite()

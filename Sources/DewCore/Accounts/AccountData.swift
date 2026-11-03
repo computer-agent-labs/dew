@@ -15,9 +15,14 @@ import os
 public struct AccountDataFolders: Sendable {
   public let root: URL
   public var accountsDirectory: URL { root.appendingPathComponent(Self.directoryName, isDirectory: true) }
+  /// Every account's website data (Chromium's root, `EngineWiring.engineRoot`): each account's profiles are named after
+  /// its folder (`<folder>` and `<folder>.Isolated-…`), since Chromium makes profiles only directly in its root, with
+  /// Chromium's Mac-wide files beside them.
+  public var websiteDataDirectory: URL { accountsDirectory.appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true) }
   var registryURL: URL { accountsDirectory.appendingPathComponent(Self.registryFileName) }
 
   public static let directoryName = "Accounts"
+  public static let websiteDataDirectoryName = "Chromium"
   static let registryFileName = "accounts.json"
   /// In each claimed folder: whose it is (`Owner`), so the folder says so itself, and a lost registry is rebuilt.
   static let ownerFileName = "account.json"

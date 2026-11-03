@@ -67,7 +67,15 @@ static BOOL g_incognitoUpdating = NO;
                                          active:NO
                                        internal:YES];
   [self registerBrowser:g_manager];
-  [g_manager createWithURL:[NSURL URLWithString:@"chrome://extensions/"] extraInfo:nullptr];
+  // An account's shared profile loads asynchronously (Chromium's global one is ready from the start).
+  DewBrowser* page = g_manager;
+  [self whenProfileReady:DewProfileKindShared
+               profileID:nil
+                     run:^{
+                       if (!page.isClosed) {
+                         [page createWithURL:[NSURL URLWithString:@"chrome://extensions/"] extraInfo:nullptr];
+                       }
+                     }];
   [self pollManagementReady:0];
 }
 
@@ -176,10 +184,23 @@ static BOOL g_incognitoUpdating = NO;
 }
 
 - (NSString*)profileDirectory {
-  char resolved[PATH_MAX];
-  NSString* root = realpath(self.userDataDirectory.fileSystemRepresentation, resolved) ? [NSString stringWithUTF8String:resolved]
-                                                                                       : self.userDataDirectory.path;
-  return [root stringByAppendingPathComponent:@"Default"];
+  return [self sharedProfilePath];
+}
+
+- (void)forgetExtensionsOfProfiles {
+  DewBrowser* manager = g_manager;
+  g_manager = nil;
+  g_managerReady = NO;
+  [manager close:YES];
+  [self flushWaiters:NO];
+  g_extensions = @[];
+  g_manifests = nil;
+  g_paths = nil;
+  g_locations = nil;
+  g_incognito = nil;
+  g_incognitoUpdating = NO;
+  g_listValid = NO;
+  DewForgetProfileExtensionStates();
 }
 
 - (NSString*)directoryForExtension:(NSString*)identifier version:(NSString*)version path:(NSString*)prettified {

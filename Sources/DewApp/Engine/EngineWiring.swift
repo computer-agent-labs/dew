@@ -60,7 +60,8 @@ enum EngineWiring {
       switches["enable-features"] = .some((passed + features).joined(separator: ","))
     }
     let engineOptions = EngineOptions(
-      userDataDirectory: options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true),
+      userDataDirectory: engineRoot(options),
+      accountProfile: accountProfile(options),
       useMockKeychain: options.useMockKeychain,
       inProcessGPU: options.inProcessGPU,
       remoteDebuggingPort: options.remoteDebuggingPort,
@@ -110,6 +111,28 @@ enum EngineWiring {
       FileHandle.standardError.write(Data("Dew: engine start failed: \(reason)\n".utf8))
     }
     exit(70)  // EX_SOFTWARE
+  }
+
+  /// Chromium's root (`root_cache_path`). Each account's data of its own: `Accounts/Chromium`, every account's website
+  /// data, each account's profiles named after its folder (`AccountDataFolders.websiteDataDirectory`: Chromium makes
+  /// profiles only directly in its root), with Chromium's Mac-wide files (Local State, GPU caches, components, logs).
+  /// Otherwise the data folder's `Chromium`, as before.
+  static func engineRoot(_ options: LaunchOptions) -> URL {
+    if options.accountDirectory != nil {
+      return AccountDataFolders(root: options.resolvedUserDataDirectory).websiteDataDirectory
+    }
+    return options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+  }
+
+  /// The open account's profiles (its folder's name), switched in place at an account switch
+  /// (`BrowserEngine.switchProfiles`). The engine self-test `accounts` uses two of its own.
+  static func accountProfile(_ options: LaunchOptions) -> String? {
+    if let folder = options.accountDirectory { return folder.lastPathComponent }
+    if options.engineHarness, case let .some(.some(suite)) = options.passthroughSwitches["engine-selftest"],
+       suite.split(separator: ",").contains("accounts") {
+      return SelfTestAccounts.folderA
+    }
+    return nil
   }
 
   /// `--engine-quit-test=<url>|<url>…`: opens the URLs as app tabs (the app's own URL handling), then exercises them

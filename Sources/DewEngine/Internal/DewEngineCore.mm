@@ -219,10 +219,14 @@ void InstallOneTimeCodeAnchorFix() {
 // them as soon as the first browser opened on the next launch: Chrome-created duplicates of Dew's pages, plus the
 // engine's internal chrome://extensions page. Without Chrome's session files there is
 // nothing to restore; the session cookies are unaffected (they live in the cookie store).
-void DropChromiumSessions(NSString* root) {
+// `account`: only that account's profiles (an account switch: other accounts' may still be loaded); nil: every profile.
+void DropChromiumSessions(NSString* root, NSString* account) {
   NSFileManager* fm = NSFileManager.defaultManager;
   NSArray* legacy = @[ @"Current Session", @"Last Session", @"Current Tabs", @"Last Tabs" ];
   for (NSString* entry in [fm contentsOfDirectoryAtPath:root error:nil]) {
+    if (account && ![entry isEqualToString:account] && ![entry hasPrefix:[account stringByAppendingString:@"."]]) {
+      continue;
+    }
     NSString* profile = [root stringByAppendingPathComponent:entry];
     if (![fm fileExistsAtPath:[profile stringByAppendingPathComponent:@"Preferences"]]) {
       continue;  // not a profile directory
@@ -246,14 +250,17 @@ void DropChromiumSessions(NSString* root) {
 // go at once, not its site storage (localStorage, IndexedDB, service workers).
 NSString* const kDeletedProfileFolders = @"Deleted Profiles.plist";
 
-void RemoveDeletedProfileFolders(NSString* root) {
-  NSString* list = [root stringByAppendingPathComponent:kDeletedProfileFolders];
+// `listDirectory`: where the list is (the account's shared profile with account data); `account`: the account whose
+// isolated profiles they are (their folders are `<account>.Isolated-…` in `root`).
+void RemoveDeletedProfileFolders(NSString* listDirectory, NSString* root, NSString* account) {
+  NSString* list = [listDirectory stringByAppendingPathComponent:kDeletedProfileFolders];
   NSFileManager* fm = NSFileManager.defaultManager;
   for (id name in [NSArray arrayWithContentsOfFile:list] ?: @[]) {
     if (![name isKindOfClass:NSString.class] || ![name hasPrefix:@"Isolated-"] || [name containsString:@"/"]) {
       continue;
     }
-    if ([fm removeItemAtPath:[root stringByAppendingPathComponent:name] error:nil]) {
+    NSString* folder = account ? [NSString stringWithFormat:@"%@.%@", account, name] : name;
+    if ([fm removeItemAtPath:[root stringByAppendingPathComponent:folder] error:nil]) {
       dew::Log("removed the folder of a deleted profile: %s", [name UTF8String]);
     }
   }
@@ -585,6 +592,18 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSMutableSet<NSString*>* _initializedIsolatedProfiles;
   NSMutableSet<NSString*>* _initializedContextKeys;                            // DewProfileContextKey
   NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* _whenContextReady;
+  // Account data (`DewEngineSettings.accountProfile`): the open account's profiles, its shared profile's context (not
+  // Chromium's global one) and that context's readiness key, new for each account opened, so a late "initialized" of
+  // the one before is told apart.
+  NSString* _accountProfile;
+  CefRefPtr<CefRequestContext> _accountContext;
+  NSString* _accountContextKey;
+  NSInteger _accountSerial;
+  // `switchProfilesToDirectory:`: the last account's browsers are closing (no browser is made meanwhile).
+  BOOL _switching;
+  double _switchStartedMs;
+  double _switchQuiescentSinceMs;
+  BOOL _switchForcedWindowClose;
   NSArray<DewExtensionInfo*>* _extensions;
 }
 
@@ -669,7 +688,12 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   cs.multi_threaded_message_loop = 0;
   cs.persist_session_cookies = 1;
   CefString(&cs.root_cache_path) = dew::ToStd(root);
-  CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:@"Default"]);
+  if (settings.accountProfile) {
+    // Each account has profiles of its own (`requestContextForKind:`): Chromium's global profile is never a page's and
+    // keeps nothing on disk (it would be every account's). Private pages are off-the-record children of `Default`.
+  } else {
+    CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:@"Default"]);
+  }
   CefString(&cs.locale) = dew::ToStd([[NSLocale preferredLanguages] firstObject] ?: @"en-US");
   CefString(&cs.accept_language_list) = dew::ToStd(dew::LanguageList());
   CefString(&cs.log_file) = dew::ToStd([root stringByAppendingPathComponent:@"chromium.log"]);
@@ -702,8 +726,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
-  dew::RemoveDeletedProfileFolders(root);
-  dew::DropChromiumSessions(root);
+  dew::RemoveDeletedProfileFolders([engine accountFilesPath], root, settings.accountProfile);
+  dew::DropChromiumSessions(root, nil);
   // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last
   // run's is kept as chromium.previous.log, so the log of a run that crashed is still there after the relaunch. (A second
   // copy on the profile never gets here: main.swift, ProfileLock.)
@@ -739,6 +763,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 - (instancetype)initWithSettings:(DewEngineSettings*)settings {
   if ((self = [super init])) {
     _settings = settings;
+    _accountProfile = [settings.accountProfile copy];
     _browsers = [NSMutableDictionary dictionary];
     _downloads = [NSMutableDictionary dictionary];
     _nextHandle = 1;
@@ -754,6 +779,58 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
 - (NSURL*)userDataDirectory {
   return _settings.userDataDirectory;
+}
+
+- (NSString*)accountProfile {
+  return _accountProfile;
+}
+
+- (NSString*)resolvedRoot {
+  char resolved[PATH_MAX];
+  return realpath(_settings.userDataDirectory.fileSystemRepresentation, resolved) ? [NSString stringWithUTF8String:resolved]
+                                                                                  : _settings.userDataDirectory.path;
+}
+
+- (NSString*)sharedProfilePath {
+  return [[self resolvedRoot] stringByAppendingPathComponent:_accountProfile ?: @"Default"];
+}
+
+- (NSString*)accountFilesPath {
+  return _accountProfile ? [self sharedProfilePath] : [self resolvedRoot];
+}
+
+/// An isolated profile's folder name: the open account's own (`<account>.Isolated-…`) with account data.
+- (NSString*)isolatedProfileFolderName:(NSString*)profileID {
+  NSString* name = dew::SafeProfileDirName(profileID ?: @"default");
+  return _accountProfile ? [NSString stringWithFormat:@"%@.%@", _accountProfile, name] : name;
+}
+
+/// The open account's shared profile (account data only), made when first asked for: Chrome loads it asynchronously
+/// (`whenProfileReady:`).
+- (CefRefPtr<CefRequestContext>)accountContext {
+  if (!_accountContext) {
+    _accountContextKey = [NSString stringWithFormat:@"account#%ld", (long)++_accountSerial];
+    CefRequestContextSettings rs;
+    CefString(&rs.cache_path) = dew::ToStd([self sharedProfilePath]);
+    rs.persist_session_cookies = 1;
+    _accountContext = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(_accountContextKey));
+    dew::Log("account profile opened: %s", _accountProfile.UTF8String);
+  }
+  return _accountContext;
+}
+
+/// A context of a profile no longer open (another account's, let go by `switchProfilesToDirectory:`): what Chrome makes
+/// in it is never shown.
+- (BOOL)isStaleRequestContext:(CefRefPtr<CefRequestContext>)context {
+  if (!_accountProfile || !context || context->IsGlobal()) {
+    return NO;
+  }
+  std::string path = context->GetCachePath().ToString();
+  if (path.empty()) {
+    return NO;  // off the record: its pages close with the switch
+  }
+  NSString* name = dew::ToNS(path).lastPathComponent;
+  return ![name isEqualToString:_accountProfile] && ![name hasPrefix:[_accountProfile stringByAppendingString:@"."]];
 }
 
 - (NSString*)versionDescription {
@@ -779,7 +856,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
   switch (kind) {
     case DewProfileKindShared:
-      return CefRequestContext::GetGlobalContext();
+      return _accountProfile ? [self accountContext] : CefRequestContext::GetGlobalContext();
     case DewProfileKindIncognito: {
       std::string key = dew::ToStd(profileID ?: @"default");
       auto it = _incognitoContexts.find(key);
@@ -803,11 +880,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
       if (it != _contexts.end()) {
         return it->second;
       }
-      char resolved[PATH_MAX];
-      NSString* base = realpath(_settings.userDataDirectory.fileSystemRepresentation, resolved)
-                           ? [NSString stringWithUTF8String:resolved]
-                           : _settings.userDataDirectory.path;
-      NSString* dir = [base stringByAppendingPathComponent:dew::SafeProfileDirName(profileID ?: @"default")];
+      NSString* dir = [[self resolvedRoot] stringByAppendingPathComponent:[self isolatedProfileFolderName:profileID]];
       CefRequestContextSettings rs;
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;
@@ -841,10 +914,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   } else {
     [_deletedProfileFolders removeObject:name];
   }
-  char resolved[PATH_MAX];
-  NSString* base = realpath(_settings.userDataDirectory.fileSystemRepresentation, resolved) ? [NSString stringWithUTF8String:resolved]
-                                                                                            : _settings.userDataDirectory.path;
-  NSString* list = [base stringByAppendingPathComponent:dew::kDeletedProfileFolders];
+  NSString* list = [[self accountFilesPath] stringByAppendingPathComponent:dew::kDeletedProfileFolders];
+  [NSFileManager.defaultManager createDirectoryAtPath:[self accountFilesPath] withIntermediateDirectories:YES attributes:nil error:nil];
   if (_deletedProfileFolders.count) {
     [_deletedProfileFolders.allObjects writeToFile:list atomically:YES];
   } else {
@@ -857,6 +928,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   [self requestContextForKind:kind profileID:profileID];
   if (kind == DewProfileKindIncognito) {
     return _incognitoContexts[dew::ToStd(profileID ?: @"default")].readyKey;
+  }
+  if (kind == DewProfileKindShared && _accountProfile) {
+    return _accountContextKey;
   }
   return DewProfileContextKey(kind, profileID);
 }
@@ -912,7 +986,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 // context"): the first page of a separate-cookies (or private) workspace used to be a browser that never existed.
 // Creations wait for OnRequestContextInitialized instead.
 - (void)whenProfileReady:(DewProfileKind)kind profileID:(NSString*)profileID run:(void (^)(void))block {
-  if (kind == DewProfileKindShared) {
+  if (kind == DewProfileKindShared && !_accountProfile) {
     block();
     return;
   }
@@ -1022,6 +1096,9 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   if (g_globalContextReady) {
     ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
   }
+  if (_accountContext && [_initializedContextKeys containsObject:_accountContextKey]) {
+    ApplyProfileSettings(_accountContext, NO);
+  }
   for (const auto& it : _contexts) {
     if ([_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIsolated, dew::ToNS(it.first))]) {
       ApplyProfileSettings(it.second, NO);
@@ -1108,6 +1185,12 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     if (it != _contexts.end()) {
       ApplyProfileSettings(it->second, NO);
     }
+  } else if ([key hasPrefix:@"account#"]) {
+    if (![key isEqualToString:_accountContextKey]) {
+      return;  // an account let go before its profile finished loading
+    }
+    [_initializedContextKeys addObject:key];
+    ApplyProfileSettings(_accountContext, NO);
   } else if ([key hasPrefix:@"incognito:"]) {
     BOOL live = NO;
     for (const auto& it : _incognitoContexts) {
@@ -1154,6 +1237,9 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     return DewProfileKindShared;
   }
   std::string path = context->GetCachePath().ToString();
+  if (_accountContext && (context->IsSame(_accountContext) || (!path.empty() && path == _accountContext->GetCachePath().ToString()))) {
+    return DewProfileKindShared;
+  }
   for (const auto& it : _contexts) {
     if (context->IsSame(it.second) || (!path.empty() && path == it.second->GetCachePath().ToString())) {
       *profileID = dew::ToNS(it.first);
@@ -1201,7 +1287,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
                                          backgroundColor:backgroundColor
                                                   active:!hidden
                                                 internal:NO];
-  if (_quitting || _shutDown) {
+  if (_quitting || _shutDown || _switching) {
     [browser close:YES];  // never created: finishes synchronously
     return browser;
   }
@@ -1273,6 +1359,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
     cefBrowser->GetHost()->CloseBrowser(true);
     return;
   }
+  // A tab Chrome made in a profile let go by an account switch (an extension of that account still running): never
+  // shown in another account's windows. Adopted, then closed, as below (closing it at once crashes Chromium).
+  BOOL stale = _switching || [self isStaleRequestContext:cefBrowser->GetHost()->GetRequestContext()];
   if (DewIsInternalManagementURL(DewChromeBrowserURL(cefBrowser))) {
     dew::Log("Chrome created browser %d on the internal extensions page: closing it (never a user tab)",
             cefBrowser->GetIdentifier());
@@ -1299,6 +1388,15 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
   dew::Log("adopted unparented browser %d -> handle %ld (profile %s%s%s)", cefBrowser->GetIdentifier(),
           (long)browser.handleIdentifier, kind == DewProfileKindIsolated ? "isolated " : (kind == DewProfileKindIncognito ? "incognito " : "shared"),
           profileID.UTF8String ?: "", "");
+  if (stale) {
+    dew::Log("closing Chrome-created browser %d: its profile isn't the open account's", cefBrowser->GetIdentifier());
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      if (!browser.isClosed) {
+        [browser close:YES];
+      }
+    });
+    return;
+  }
   if (syncQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
     // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
     // bubble (our windows have no toolbar). Dew shows its own confirmation: drop that tab silently.
@@ -2003,8 +2101,10 @@ static NSString* const kWebStoreLabelScript =
 
 static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 
+// Also while an account switch closes the last account's browsers: nothing new is made meanwhile (internal pages,
+// Chrome-created tabs), as at quit.
 - (BOOL)isQuitting {
-  return _quitting;
+  return _quitting || _switching;
 }
 
 // Quit ordering (a crash at quit): every Chrome `Browser` must be destroyed before CefShutdown destroys the profile —
@@ -2075,6 +2175,133 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   return now - _quiescentSinceMs >= 250;
 }
 
+// MARK: Switching accounts
+
+// Another account's data in the same process. As at quit, every
+// Chrome `Browser` goes first (each keeps its profile alive); then the contexts of the account's profiles are let go, and
+// Chrome unloads those profiles once nothing else holds them. Nothing of the last account is reachable afterwards: its
+// pages are closed, its contexts gone, and whatever Chrome still makes in its profiles is closed unseen
+// (`adoptUnparentedBrowser:`).
+- (void)switchToAccountProfile:(NSString*)name completion:(void (^)(void))completion {
+  if (_shutDown || _quitting || !_accountProfile) {
+    completion();
+    return;
+  }
+  _switching = YES;
+  _switchStartedMs = dew::NowMs();
+  _switchQuiescentSinceMs = 0;
+  _switchForcedWindowClose = NO;
+  _widgetsSeenSinceMs = 0;
+  dew::Log("switching profiles: closing %lu browsers (%zu live CEF browsers, %zu ghost windows)", (unsigned long)_browsers.count,
+          dew::LiveBrowserCount(), dew::LiveGhostWindowCount());
+  for (const auto& entry : _webStoreDownloads) {
+    entry.second->Cancel();
+  }
+  _webStoreDownloads.clear();
+  // Downloads are the profile's: they'd go on for an account no longer open.
+  for (DewDownload* d in _downloads.allValues) {
+    [d cancel];
+  }
+  [self forgetExtensionsOfProfiles];
+  for (DewBrowser* b in _browsers.allValues) {
+    [b close:YES];
+  }
+  dew::CloseAllLiveBrowsers();
+  [self continueSwitchTo:[name copy] completion:[completion copy]];
+}
+
+- (void)continueSwitchTo:(NSString*)name completion:(void (^)(void))completion {
+  if (_shutDown) {
+    completion();
+    return;
+  }
+  const double now = dew::NowMs();
+  for (DewBrowser* b in _browsers.allValues) {
+    if (!b.isClosed) {
+      [b close:YES];  // made after the switch started (only by a path that doesn't check `isQuitting`)
+    }
+  }
+  const BOOL browsersGone = _browsers.count == 0 && dew::LiveBrowserCount() == 0;
+  if (browsersGone && dew::LiveGhostWindowCount() > 0 && !_switchForcedWindowClose && now - _switchStartedMs > 1500) {
+    _switchForcedWindowClose = YES;
+    dew::Log("switching profiles: closing %zu leftover ghost windows", dew::LiveGhostWindowCount());
+    dew::CloseAllGhostWindows();
+  }
+  BOOL quiet = browsersGone && dew::LiveGhostWindowCount() == 0;
+  if (quiet) {
+    // DevTools, Document PiP, bubbles of the last account's pages.
+    NSArray<NSWindow*>* widgets = DewChromiumWidgetWindows();
+    if (widgets.count) {
+      quiet = NO;
+      if (_widgetsSeenSinceMs == 0) {
+        _widgetsSeenSinceMs = now;
+      } else if (now - _widgetsSeenSinceMs > 300) {
+        _widgetsSeenSinceMs = now;
+        for (NSWindow* w in widgets) {
+          [w close];
+        }
+      }
+    }
+  }
+  if (!quiet) {
+    _switchQuiescentSinceMs = 0;
+  } else if (_switchQuiescentSinceMs == 0) {
+    _switchQuiescentSinceMs = now;
+  }
+  // Quiet for a moment (Chrome deletes a closed Browser on a later task), or 5 s at the most: what's still open then
+  // can't reach the next account (its profile's contexts are let go, and Chrome's new tabs there are closed).
+  const BOOL timedOut = now - _switchStartedMs > 5000;
+  if ((quiet && now - _switchQuiescentSinceMs >= 100) || timedOut) {
+    if (timedOut) {
+      dew::Log("switching profiles: still %lu browsers / %zu live CEF browsers / %zu ghost windows after 5 s (%s)",
+              (unsigned long)_browsers.count, dew::LiveBrowserCount(), dew::LiveGhostWindowCount(), dew::LiveBrowserSummary().c_str());
+    }
+    [self finishSwitchTo:name];
+    completion();
+    return;
+  }
+  __weak DewEngineCore* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    DewEngineCore* s = weakSelf;
+    if (s) {
+      [s continueSwitchTo:name completion:completion];
+    } else {
+      completion();
+    }
+  });
+}
+
+- (void)finishSwitchTo:(NSString*)name {
+  auto flush = [](CefRefPtr<CefRequestContext> context) {
+    if (CefRefPtr<CefCookieManager> cookies = context ? context->GetCookieManager(nullptr) : nullptr) {
+      cookies->FlushStore(nullptr);
+    }
+  };
+  flush(_accountContext);
+  for (const auto& it : _contexts) {
+    flush(it.second);
+  }
+  const size_t let = _contexts.size() + _incognitoContexts.size() + (_accountContext ? 1 : 0);
+  _accountContext = nullptr;
+  _accountContextKey = nil;
+  _contexts.clear();
+  _incognitoContexts.clear();
+  [_initializedContextKeys removeAllObjects];
+  [_initializedIsolatedProfiles removeAllObjects];
+  // Browsers asked for before the switch, waiting for their profile: closed above, never made.
+  [_whenContextReady removeAllObjects];
+  _deletedProfileFolders = nil;
+  [self forgetMediaOrigins];
+  _accountProfile = [name copy];
+  // Its profiles aren't loaded (an account's profiles let go earlier in this run are kept by nothing but Chrome's
+  // lazy unload, and nothing of theirs is open).
+  dew::RemoveDeletedProfileFolders([self accountFilesPath], [self resolvedRoot], _accountProfile);
+  dew::DropChromiumSessions([self resolvedRoot], _accountProfile);
+  _switching = NO;
+  [self accountContext];  // the next account's profile starts loading now
+  dew::Log("switched profiles in %.0f ms: %zu contexts let go, now %s", dew::NowMs() - _switchStartedMs, let, name.UTF8String);
+}
+
 // Chromium Views windows still alive (any visibility): ghosts, Chrome-created browser windows, PiP, bubbles.
 static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   Class cls = NSClassFromString(@"NativeWidgetMacNSWindow");
@@ -2112,6 +2339,11 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
             liveBrowsers, liveGhosts, (unsigned long)_browsers.count, (unsigned long)widgets, t0 - _quitStartedMs,
             dew::LiveBrowserSummary().c_str());
     CefCookieManager::GetGlobalManager(nullptr)->FlushStore(nullptr);
+    if (_accountContext) {
+      if (CefRefPtr<CefCookieManager> cookies = _accountContext->GetCookieManager(nullptr)) {
+        cookies->FlushStore(nullptr);
+      }
+    }
     dew::PumpDrain(0.2);
     dew::PumpSetRunning(false);
     return;
@@ -2119,6 +2351,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   dew::PumpSetRunning(false);
   _contexts.clear();
   _incognitoContexts.clear();
+  _accountContext = nullptr;
   [_browsers removeAllObjects];
   CefShutdown();
   dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown", t0 - _quitStartedMs, dew::NowMs() - t0);
