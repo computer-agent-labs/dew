@@ -60,10 +60,10 @@ public final class SyncService {
 
   public enum Keys {
     /// Auto-sync's two switches (`AutoSyncOptions`).
-    public static let syncsWorkspaces = "dew.sync.workspaces"
-    public static let syncsCookies = "dew.sync.cookies"
+    public static let syncsWorkspaces = "syncWorkspaces"
+    public static let syncsCookies = "syncCookies"
     /// The "Sync your session" explainer was accepted.
-    public static let explainerAccepted = "dew.sync.explainerAccepted"
+    public static let explainerAccepted = "syncExplainerAccepted"
     /// Where earlier builds kept them: a bitmask (with a Private Browsing bit, never used) and a
     /// flag. Moved at launch (`moveLegacyKeys`).
     static let legacyAutoSync = "autoSync"

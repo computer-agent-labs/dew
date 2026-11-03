@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// User preferences, stored as native plist values in an injected
-/// `UserDefaults` under Dew's keys (`Keys`, "dew.preferences.…"; earlier builds' names move at launch,
+/// `UserDefaults` under camelCase keys (`Keys`: most keep their earlier names; the few renamed move from them at launch,
 /// `moveLegacyKeys`).
 ///
 /// Every `AppPreference` maps to a property here (`bool(_:)` / `setBool(_:_:)` are exhaustive): a preference can't be
@@ -150,28 +150,11 @@ public final class Preferences {
     }
   }
 
-  /// Where earlier builds kept each preference: their earlier names.
+  /// Where earlier builds kept the preferences whose names changed. The others kept their original names, stored as
+  /// before.
   static let legacyKeys: [(key: String, legacy: String)] = [
       (Keys.colorScheme, "preferredColorScheme"),
-      (Keys.enableAnimations, "enableAnimations"),
-      (Keys.orderedLockedTabList, "orderedLockedTabList"),
-      (Keys.onlyColorLoadedTabIcons, "onlyColorLoadedTabIcons"),
-      (Keys.enableAutomaticPageSuspension, "enableAutomaticPageSuspension"),
-      (Keys.showURLInTitleBar, "showUrlInTitleBar"),
-      (Keys.enableAutoHideTopBar, "enableAutoHideTopbar"),
-      (Keys.reduceHints, "reduceHints"),
-      (Keys.showLinksOnHover, "showLinksOnHover"),
       (Keys.downloadsFolder, "downloadsFolderURL"),
-      (Keys.allowThirdPartyCookies, "allowThirdPartyCookies"),
-      (Keys.enableNudges, "enableNudges"),
-      (Keys.notificationSetting, "notificationSetting"),
-      (Keys.glassBackground, "glassBackground"),
-      (Keys.preferHardwareVideoOnYouTube, "preferHardwareVideoOnYouTube"),
-      (Keys.peekAppletLinks, "peekAppletLinks"),
-      (Keys.peekLockedPageLinks, "peekLockedPageLinks"),
-      (Keys.preferredLanguage, "preferredLanguage"),
-      (Keys.languagesWithTranslationDisabled, "languagesWithTranslationDisabled"),
-      (Keys.appsOpenedWithoutAsking, "appsOpenedWithoutAsking"),
       // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
       (DewAgentSettings.Keys.model, "chatBotModel"),
   ]
@@ -190,28 +173,28 @@ public final class Preferences {
   }
 
   public enum Keys {
-    public static let colorScheme = "dew.preferences.colorScheme"
-    public static let enableAnimations = "dew.preferences.animations"
-    public static let orderedLockedTabList = "dew.preferences.lockedPagesFirst"
-    public static let onlyColorLoadedTabIcons = "dew.preferences.onlyColorLoadedPageIcons"
-    public static let enableAutomaticPageSuspension = "dew.preferences.pageSuspension"
-    public static let showURLInTitleBar = "dew.preferences.urlInTitleBar"
-    public static let enableAutoHideTopBar = "dew.preferences.autoHideTopBar"
-    public static let reduceHints = "dew.preferences.reduceHints"
-    public static let showLinksOnHover = "dew.preferences.linkAddressOnHover"
-    public static let downloadsFolder = "dew.preferences.downloadsFolder"
-    public static let allowThirdPartyCookies = "dew.preferences.thirdPartyCookies"
+    public static let colorScheme = "colorScheme"
+    public static let enableAnimations = "enableAnimations"
+    public static let orderedLockedTabList = "orderedLockedTabList"
+    public static let onlyColorLoadedTabIcons = "onlyColorLoadedTabIcons"
+    public static let enableAutomaticPageSuspension = "enableAutomaticPageSuspension"
+    public static let showURLInTitleBar = "showUrlInTitleBar"
+    public static let enableAutoHideTopBar = "enableAutoHideTopbar"
+    public static let reduceHints = "reduceHints"
+    public static let showLinksOnHover = "showLinksOnHover"
+    public static let downloadsFolder = "downloadsFolder"
+    public static let allowThirdPartyCookies = "allowThirdPartyCookies"
     /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
-    public static let highRefreshRate = "dew.preferences.highRefreshRate"
-    public static let enableNudges = "dew.preferences.tips"
-    public static let notificationSetting = "dew.preferences.webNotifications"
-    public static let glassBackground = "dew.preferences.glassBackground"
-    public static let preferHardwareVideoOnYouTube = "dew.preferences.hardwareVideoOnYouTube"
-    public static let peekAppletLinks = "dew.preferences.peekAppletLinks"
-    public static let peekLockedPageLinks = "dew.preferences.peekLockedPageLinks"
+    public static let highRefreshRate = "highRefreshRate"
+    public static let enableNudges = "enableNudges"
+    public static let notificationSetting = "notificationSetting"
+    public static let glassBackground = "glassBackground"
+    public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
+    public static let peekAppletLinks = "peekAppletLinks"
+    public static let peekLockedPageLinks = "peekLockedPageLinks"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
-    public static let preferredLanguage = "dew.preferences.translationLanguage"
-    public static let languagesWithTranslationDisabled = "dew.preferences.languagesNotTranslated"
-    public static let appsOpenedWithoutAsking = "dew.preferences.appsOpenedWithoutAsking"
+    public static let preferredLanguage = "preferredLanguage"
+    public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"
+    public static let appsOpenedWithoutAsking = "appsOpenedWithoutAsking"
   }
 }

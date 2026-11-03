@@ -74,7 +74,7 @@ public final class DewAgentSettings {
   }
 
   public enum Keys {
-    public static let model = "dew.agent.model"
+    public static let model = "dewAgentModel"
     public static let magicRename = "magicRename"
     public static let magicPreviews = "magicPreviews"
   }

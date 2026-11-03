@@ -41,7 +41,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
 
-  func testEveryBoolPreferenceIsStoredUnderItsDewKeyAndReadBack() {
+  func testEveryBoolPreferenceIsStoredUnderItsKeyAndReadBack() {
     let prefs = Preferences(defaults: defaults)
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
@@ -55,7 +55,14 @@ final class PreferencesParityTests: XCTestCase {
       .allowCommandLineControl: K.allowCommandLineControl,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
-    XCTAssertTrue(keys.values.allSatisfy { $0.hasPrefix("dew.preferences.") })
+    // camelCase, one key each, none of the system's, and none the name a moved value comes from.
+    XCTAssertEqual(Set(keys.values).count, keys.count)
+    let moved = Set(Preferences.legacyKeys.map(\.legacy) + ["prefer60FPS"])
+    for key in keys.values {
+      XCTAssertTrue(key.first?.isLowercase == true && key.allSatisfy { $0.isLetter || $0.isNumber }, key)
+      XCTAssertFalse(["NS", "Apple", "SU", "com."].contains(where: key.hasPrefix), key)
+      XCTAssertFalse(moved.contains(key), key)
+    }
     for key in AppPreference.allCases {
       let flipped = !prefs.bool(key)
       prefs.setBool(key, flipped)
@@ -67,8 +74,9 @@ final class PreferencesParityTests: XCTestCase {
     }
   }
 
-  /// Earlier builds stored them under older names ("prefer60FPS" inverted): they move to Dew's, and the old keys go.
-  func testValuesUnderOlderNamesMoveToDewsKeys() {
+  /// Earlier builds stored them under their original names: most keep them, as they were stored; the renamed ones move
+  /// ("prefer60FPS" inverted), and their old keys go.
+  func testValuesUnderOlderNamesStayOrMove() {
     defaults.set(false, forKey: "enableAnimations")
     defaults.set(false, forKey: "prefer60FPS")
     defaults.set("dark", forKey: "preferredColorScheme")
@@ -81,11 +89,10 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.colorScheme.rawValue, "dark")
     XCTAssertEqual(prefs.languagesWithTranslationDisabled, ["fr"])
     XCTAssertNil(prefs.downloadsFolder, "Ask me first")
-    for old in ["enableAnimations", "prefer60FPS", "preferredColorScheme", "languagesWithTranslationDisabled", "downloadsFolderURL"] {
-      XCTAssertNil(defaults.object(forKey: old), old)
-    }
-    defaults.set(true, forKey: "enableAnimations")
-    XCTAssertFalse(Preferences(defaults: defaults).enableAnimations, "a Dew value already there wins")
+    for kept in ["enableAnimations", "languagesWithTranslationDisabled"] { XCTAssertNotNil(defaults.object(forKey: kept), kept) }
+    for old in ["prefer60FPS", "preferredColorScheme", "downloadsFolderURL"] { XCTAssertNil(defaults.object(forKey: old), old) }
+    defaults.set("light", forKey: "preferredColorScheme")
+    XCTAssertEqual(Preferences(defaults: defaults).colorScheme, .dark, "a value already under the new name wins")
   }
 
   func testRetiredLiquidGlassSettingsAreRemoved() {
