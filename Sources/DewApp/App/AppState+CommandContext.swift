@@ -441,7 +441,7 @@ extension AppState: CommandContext {
   /// the main window had the keyboard in between, and a key typed right as the page opened went there (
   /// D marked the main window's page as done).
   func openInMiniWindow(_ url: URL) {
-    MiniWindowRegistry.requestActivation()
+    MiniWindowRegistry.requestActivation(on: services.quickSearchScreen?())
     effects.openLinkFromOtherApp(url, screen: services.quickSearchScreen?())
     services.hideQuickSearch?()
   }
@@ -450,7 +450,7 @@ extension AppState: CommandContext {
 
   func openInMiniWindow(tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
-    MiniWindowRegistry.requestActivation()
+    MiniWindowRegistry.requestActivation(on: services.quickSearchScreen?())
     effects.openInMiniWindow(tab, screen: services.quickSearchScreen?())
     services.hideQuickSearch?()
   }

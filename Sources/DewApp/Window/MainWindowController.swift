@@ -343,7 +343,9 @@ final class MainWindow: NSWindow {
     return super.responds(to: aSelector)
   }
   override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { true }
+  /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
+  var heldForMiniWindow = false
+  override var canBecomeMain: Bool { !heldForMiniWindow }
 }
 
 extension NSWindow {
