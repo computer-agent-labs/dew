@@ -24,6 +24,7 @@
 #   --open          open the artifacts folder afterwards
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
 #                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
+#   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
@@ -74,7 +75,7 @@ run_app() {
         --use-fake-device-for-media-stream
         "${keep_showing[@]}"
         "--load-extension=$ROOT/Tests/Fixtures/extension/probe"
-        "--dew-api=$FX_URL/mock-api" "--dew-files=$FX_URL/mock-files")
+        "--dew-api=${DEW_E2E_DEW_API:-$FX_URL/mock-api}" "--dew-files=$FX_URL/mock-files")
   # A cloned real profile is never reset (that would wipe the data the run is meant to exercise).
   (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && args+=(--reset-state)
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)

@@ -247,6 +247,90 @@ final class DewSyncSuites: E2ESuiteProvider {
         sync.setAutoSync([], showNotification: false)
         ctx.expect(!live.isActive, "off again")
       }
+
+      s.test("cookies: a site's set reads back exactly as applied, and a page's cookies read the same each time (nothing is sent again)",
+             requires: [.fixtures, .realEngine]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let personal = app.library.profiles.filter(\.isPersonal)
+        let jar = LiveCookies(store: EngineCookieStore(engine: ctx.engine))
+        func record(_ key: LiveRecordKey) async -> LiveFields? { await jar.records(profiles: personal)[key] }
+        func differences(_ a: LiveFields?, _ b: LiveFields?) -> String {
+          let x = a?[LiveCookies.field]?.array ?? [], y = b?[LiveCookies.field]?.array ?? []
+          var out: [String] = ["\(x.count) vs \(y.count) cookies"]
+          for (c, d) in zip(x, y) where c != d {
+            let co = c.object ?? [:], dobj = d.object ?? [:]
+            let keys = Set(co.keys).union(dobj.keys).filter { co[$0] != dobj[$0] }.sorted()
+            out.append("\(co["name"]?.string ?? "?"): \(keys.joined(separator: ","))")
+          }
+          return out.joined(separator: "; ")
+        }
+
+        // A page's own cookies: Set-Cookie with Max-Age, and document.cookie with an expiry.
+        let page = try ctx.fixture("/cookie/set", ["name": "e2e_http", "value": "1", "maxAge": "604800"])
+        let b = try await ctx.openBrowser(page, foreground: false)
+        _ = try await ctx.waitForJS(b.handle, "(document.cookie = 'e2e_js=2; path=/; max-age=604800; samesite=strict', true)", timeout: 5)
+        let host = try ctx.unwrap(page.host, "fixture host")
+        let site = try ctx.unwrap(WebsiteDataCatalog.site(ofCookieDomain: host), "the fixture host's site")
+        let key = LiveCookies.key(profileKey: "personal", site: site)
+        ctx.onCleanup { _ = await jar.apply(LiveApplyPlan(upserts: [key: LiveCookies.emptySet]), profiles: personal) }
+        try await ctx.waitUntil("the page's cookies are stored", timeout: 10) {
+          ((await record(key))?[LiveCookies.field]?.array?.count ?? 0) >= 2
+        }
+        let first = await record(key)
+        try await Task.sleep(for: .seconds(2))
+        let second = await record(key)
+        ctx.expectEqual(second, first, "read twice, the same set (\(differences(first, second)))")
+        // The page sets its cookie again (a new Max-Age from now): the set is the same to the day.
+        b.handle.reload(ignoringCache: false)
+        try await ctx.waitForLoad(b, url: page)
+        let reloaded = await record(key)
+        ctx.expectEqual(reloaded, first, "after the page set it again, the same set (\(differences(first, reloaded)))")
+        // Applied as another Mac would send it, it reads back the same.
+        if let first { _ = await jar.apply(LiveApplyPlan(upserts: [key: first]), profiles: personal) }
+        let roundTrip = await record(key)
+        ctx.expectEqual(roundTrip, first, "applied back, the same set (\(differences(first, roundTrip)))")
+
+        // Another Mac's set with every kind of cookie: host-only and domain, a path, Secure, HttpOnly, each SameSite, a
+        // priority, a __Host- and a __Secure- name.
+        let day = 86_400.0
+        let expires = ((Date().timeIntervalSince1970 + 30 * day) / day).rounded(.up) * day
+        let other = "e2e-cookies.example"
+        func cookie(_ name: String, _ domain: String, path: String = "/", secure: Bool = false, httpOnly: Bool = false,
+                    sameSite: String? = nil, priority: String? = nil) -> LiveValue {
+          var o: [String: LiveValue] = ["name": .string(name), "domain": .string(domain), "path": .string(path), "value": .string("v-\(name)"),
+                                        "expires": .number(expires)]
+          if secure { o["secure"] = .bool(true) }
+          if httpOnly { o["httpOnly"] = .bool(true) }
+          if let sameSite { o["sameSite"] = .string(sameSite) }
+          if let priority { o["priority"] = .string(priority) }
+          return .object(o)
+        }
+        let set: [LiveValue] = [
+          cookie("__Host-a", other, secure: true, sameSite: "lax"),
+          cookie("__Secure-b", "." + other, secure: true, sameSite: "none"),
+          cookie("c", "." + other, httpOnly: true, sameSite: "strict"),
+          cookie("d", "www." + other, path: "/app", priority: "high"),
+          cookie("e", other, priority: "low"),
+        ]
+        let otherKey = LiveCookies.key(profileKey: "personal", site: other)
+        let sent: LiveFields = [LiveCookies.field: .array(set.sorted { a, b in
+          let x = a.object ?? [:], y = b.object ?? [:]
+          return (x["domain"]?.string ?? "", x["path"]?.string ?? "", x["name"]?.string ?? "")
+            < (y["domain"]?.string ?? "", y["path"]?.string ?? "", y["name"]?.string ?? "")
+        })]
+        ctx.onCleanup { _ = await jar.apply(LiveApplyPlan(upserts: [otherKey: LiveCookies.emptySet]), profiles: personal) }
+        let failed = await jar.apply(LiveApplyPlan(upserts: [otherKey: sent]), profiles: personal)
+        ctx.expect(failed.isEmpty, "applied")
+        let read = await record(otherKey)
+        ctx.expectEqual(read, sent, "the set reads back exactly (\(differences(sent, read)))")
+        let again = await record(otherKey)
+        ctx.expectEqual(again, read, "and reads the same again")
+        // Applying what was read changes nothing: no set goes up again.
+        if let read { _ = await jar.apply(LiveApplyPlan(upserts: [otherKey: read]), profiles: personal) }
+        let reapplied = await record(otherKey)
+        ctx.expectEqual(reapplied, read, "applied again, the same (\(differences(read, reapplied)))")
+      }
     }]
   }
 
