@@ -207,7 +207,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   @MainActor
   private static func icon(of tab: BrowserTab) -> Icon {
-    if tab.url?.scheme == "dew" { return .dew }
+    if BrowserTab.isInternal(tab.url) { return .dew }
     // A page that never loaded (just imported) has no icon of its own yet: a well-known site's bundled one, else the
     // site's from Google's service (the app's favicon cache).
     if tab.faviconURL == nil, let name = bundledFavicon(for: tab.url) { return .asset(name) }

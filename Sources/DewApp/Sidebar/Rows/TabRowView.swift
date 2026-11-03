@@ -524,7 +524,7 @@ struct TabRowIcon: View {
 }
 
 /// `FaviconView`: 15 pt, r3.2; engine favicon first, then the favicon URL, then the site's icon from Google's service;
-/// `dew://` pages show the Dew logo in accent; fallback `app.fill` @10 %.
+/// with none, the Dew mark (`DewMarkImage`), for Dew's own pages (`dew://`) and websites alike.
 struct TabFaviconView: View {
   let tab: BrowserTab
   var size: CGFloat = 15

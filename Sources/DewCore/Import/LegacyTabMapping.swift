@@ -180,7 +180,7 @@ enum LegacyTabMapping {
   /// `BrowserTab.isFreshNewPage`: a New Page that never received an AI report.
   static func isFreshNewPage(url: String?, hasReportData: Bool) -> Bool {
     guard let url else { return false }
-    return url.hasPrefix("sigma://newpage") && !hasReportData
+    return BrowserTab.isNewPageAddress(url) && !hasReportData
   }
 
   /// Unwraps a history-restore URL (`sigmaos-history://`, `history-restore.html`).

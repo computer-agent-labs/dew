@@ -11,7 +11,14 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated let id: UUID
 
   // MARK: Persisted fields (each change is recorded in the change log → write-behind store)
-  public var url: URL? { didSet { if oldValue != url { touch() } } }
+  /// A `sigma://` address (SigmaOS's internal pages, as a SigmaOS import or a SigmaOS Mac's records have them) is
+  /// kept as Dew's (`dew://`).
+  public var url: URL? {
+    didSet {
+      if url?.scheme?.lowercased() == Self.sigmaOSPageScheme { url = Self.internalURL(url) }
+      if oldValue != url { touch() }
+    }
+  }
   public var title: String? { didSet { if oldValue != title { touch() } } }
   public var overriddenTitle: String? { didSet { if oldValue != overriddenTitle { touch() } } }
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
@@ -73,7 +80,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   public init(id: UUID = UUID(), url: URL?, title: String? = nil, createdAt: Date = Date()) {
     self.id = id
-    self.url = url
+    self.url = Self.internalURL(url)
     self.title = title
     self.createdAt = createdAt
     self.liveState = TabLiveState()
@@ -163,8 +170,31 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// The page has a document: a browser that isn't freed in place (`TabLiveState.isDiscarded`).
   public var isLoaded: Bool { liveState.hasBrowser && !liveState.isDiscarded }
 
+  /// Dew's own pages (a New Page), drawn natively: never loaded, never sent to the network.
+  public nonisolated static let internalScheme = "dew"
+  /// SigmaOS's name for its own pages (as imported data has them): read as Dew's. Not `sigmaos://`, SigmaOS's link scheme.
+  public nonisolated static let sigmaOSPageScheme = "sigma"
   public nonisolated static let newPageURLPrefix = "dew://newpage"
   public nonisolated static let newPageURL = URL(string: "dew://newpage")!
+
+  /// Whether `url` is one of Dew's own pages (`dew://`, or SigmaOS's `sigma://`).
+  public nonisolated static func isInternal(_ url: URL?) -> Bool {
+    guard let scheme = url?.scheme?.lowercased() else { return false }
+    return scheme == internalScheme || scheme == sigmaOSPageScheme
+  }
+
+  /// `url` with SigmaOS's `sigma://` as Dew's `dew://` (anything else as it is).
+  public nonisolated static func internalURL(_ url: URL?) -> URL? {
+    guard let url, url.scheme?.lowercased() == sigmaOSPageScheme else { return url }
+    let string = url.absoluteString
+    return URL(string: internalScheme + string.dropFirst(sigmaOSPageScheme.count)) ?? url
+  }
+
+  /// Whether an address is a New Page's (`dew://newpage…`, or SigmaOS's `sigma://newpage…`).
+  public nonisolated static func isNewPageAddress(_ string: String) -> Bool {
+    let lower = string.lowercased()
+    return lower.hasPrefix(newPageURLPrefix) || lower.hasPrefix(sigmaOSPageScheme + "://newpage")
+  }
 
   // MARK: Internal (used by Workspace)
   /// Observation notifies on every set; a reorder re-inserts tabs into their own workspace, which re-rendered every

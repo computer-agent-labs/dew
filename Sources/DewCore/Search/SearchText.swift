@@ -89,7 +89,7 @@ public extension URL {
 /// Google's favicon service for a page URL (Google properties use google.com/favicon.ico).
 public enum FaviconURL {
   public static func forPage(_ url: URL) -> URL? {
-    guard url.scheme != "dew" else { return url }
+    guard !BrowserTab.isInternal(url) else { return url }
     guard var host = url.host else { return nil }
     if let websiteName = url.websiteName {
       if websiteName == "google" { return URL(string: "https://www.google.com/favicon.ico") }

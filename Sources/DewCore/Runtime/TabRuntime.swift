@@ -1758,10 +1758,11 @@ public final class TabRuntime {
     let scheme = request.url.scheme?.lowercased() ?? ""
     // `sigmaos://` in a frame is never followed (a hidden iframe must neither sign in nor launch SigmaOS through
     // the system); the email's own page is caught as a main-frame navigation below, before its iframe exists.
-    guard request.isMainFrame else { return scheme == "sigmaos" ? .cancel : .allow }
+    guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
-    if scheme == "dew" || scheme == "sigmaos" { return .cancel }
+    // Dew's own pages (`dew://`, SigmaOS's `sigma://`) are drawn natively: never loaded.
+    if BrowserTab.isInternal(request.url) || scheme == "sigmaos" { return .cancel }
     if let source = tab(for: browser), peeksLinkClick(request, in: browser, source: source) {
       showInPeek(request.url, over: source)
       return .handledByApp

@@ -104,7 +104,7 @@ public final class PreviewCommandContext: CommandContext {
 
   @discardableResult public func createTab(url: URL, options: TabOpenOptions) -> UUID? {
     let tab = TabSummary(workspaceID: options.workspaceID ?? currentWorkspaceID, title: "", url: url, isInSideView: options.inSide,
-                         parentID: options.parentID, lastAccessed: Date(), isFreshNewPage: url.absoluteString.hasPrefix("dew://newpage"))
+                         parentID: options.parentID, lastAccessed: Date(), isFreshNewPage: BrowserTab.isNewPageAddress(url.absoluteString))
     tabs.append(tab)
     if options.switchToTab { if options.inSide { secondaryTabID = tab.id } else { primaryTabID = tab.id } }
     record("createTab(\(url.absoluteString),side:\(options.inSide),last:\(options.createLast))")
@@ -118,7 +118,7 @@ public final class PreviewCommandContext: CommandContext {
 
   @discardableResult public func newPage(inSide: Bool) -> UUID? {
     record("newPage(side:\(inSide))")
-    return createTab(url: URL(string: "dew://newpage")!, options: TabOpenOptions(inSide: inSide, createLast: true))
+    return createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(inSide: inSide, createLast: true))
   }
 
   public func goToTab(_ tabID: UUID) {

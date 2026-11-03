@@ -6,7 +6,7 @@ import GRDB
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
 /// (fractional `sortKey` ordering, one-level `parentId`), folders and their dividers, profiles (and the deleted ones'
 /// ids), applets, site settings by host, "always open in" rules and the library's settings. Plus this Mac's own state
-/// (`appState`), history items/visits with an FTS5 index on (title, url), and tags on history items.
+/// (`appState`), history items/visits with an FTS5 index on (title, url), tags on history items, and Shelves (`bookmark`).
 public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 
@@ -148,7 +148,28 @@ public struct AppDatabase: Sendable {
         t.add(column: "dividerId", .text)
       }
     }
+    // Stored `sigma://` addresses (SigmaOS's own pages) become Dew's `dew://`; `sigmaos://`, SigmaOS's link scheme, is
+    // left as it is. Applets are kept in `appState` as JSON: `BrowserTab` reads theirs as `dew://` when they load.
+    m.registerMigration("v5-dew-pages") { db in
+      try db.execute(sql: "UPDATE tab SET url = 'dew' || substr(url, 6) WHERE url LIKE 'sigma:%'")
+    }
     m.registerMigration("v5-dew-storage", migrate: DewStorageMigration.migrate)
+    // Live sync's state (`LiveSyncLedger`), saved with each change batch; history visits it has sent or received.
+    m.registerMigration("v6-live-sync") { db in
+      try db.create(table: "liveMeta") { t in
+        t.primaryKey("key", .text)
+        t.column("value", .text)
+      }
+      try db.create(table: "liveRecord") { t in
+        t.primaryKey("key", .text)
+        t.column("base", .text)
+        t.column("pending", .text)
+        t.column("held", .text)
+        t.column("absent", .boolean).notNull().defaults(to: false)
+      }
+      try db.alter(table: "historyVisit") { t in t.add(column: "synced", .boolean).notNull().defaults(to: false) }
+      try db.create(index: "historyVisit_on_synced", on: "historyVisit", columns: ["synced", "visitedAt"])
+    }
     return m
   }
 }

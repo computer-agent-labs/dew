@@ -68,8 +68,8 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
     self.isPrivate = isPrivate || privateWorkspaceID != nil; self.privateWorkspaceID = privateWorkspaceID
   }
 
-  /// `dew://newpage…`
-  public var isNewPage: Bool { url?.absoluteString.hasPrefix("dew://newpage") ?? false }
+  /// `dew://newpage…` (or SigmaOS's `sigma://newpage…`).
+  public var isNewPage: Bool { url.map { BrowserTab.isNewPageAddress($0.absoluteString) } ?? false }
 
   /// "New Page" for new pages, custom title, decoded search terms for engine searches, page title.
   public var userFacingTitle: String? {
