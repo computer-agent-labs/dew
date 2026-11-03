@@ -70,11 +70,19 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   var requests: [String] { lock.withLock { _requests } }
   private var _requests: [String] = []
 
+  /// Awaited before a push is taken in (a test holds a sync half-way); throwing refuses it.
+  var beforePush: (@Sendable () async throws -> Void)? {
+    get { lock.withLock { _beforePush } }
+    set { lock.withLock { _beforePush = newValue } }
+  }
+  private var _beforePush: (@Sendable () async throws -> Void)?
+
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     lock.withLock { _requests.append(request.url?.path ?? "") }
     if offline { throw URLError(.notConnectedToInternet) }
     let url = request.url!
     let method = request.httpMethod ?? "GET"
+    if method == "POST", url.path == "/v1/sync/records", let beforePush { try await beforePush() }
     let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
     func json(_ object: Any, _ status: Int = 200) -> (Data, HTTPURLResponse) {
       (try! JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)

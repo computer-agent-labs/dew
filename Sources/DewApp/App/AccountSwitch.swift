@@ -86,6 +86,7 @@ extension AppDelegate {
     weak var app: AppState?
     weak var commands: CommandSystem?
     weak var backend: DewBackend?
+    weak var liveSync: LiveSyncService?
     weak var extensions: ExtensionsSystem?
     weak var passwords: PasswordsSystem?
     weak var accountData: AccountData?
@@ -103,6 +104,7 @@ extension AppDelegate {
       if app != nil { names.append("AppState") }
       if commands != nil { names.append("CommandSystem") }
       if backend != nil { names.append("DewBackend") }
+      if liveSync != nil { names.append("LiveSyncService") }
       if extensions != nil { names.append("ExtensionsSystem") }
       if passwords != nil { names.append("PasswordsSystem") }
       if accountData != nil { names.append("AccountData") }
@@ -124,7 +126,7 @@ extension AppDelegate {
   /// Everything built on the open data closes and is let go; the engine closes every page and lets go of the
   /// account's profiles. The windows open now are what this account's data reopens next time.
   private func closeAccountData() async -> LetGo {
-    let letGo = LetGo(services: services, app: firstApp, commands: commandSystem, backend: services?.backend,
+    let letGo = LetGo(services: services, app: firstApp, commands: commandSystem, backend: services?.backend, liveSync: services?.liveSync,
                       extensions: services?.extensions, passwords: passwords, accountData: accountData, library: services?.library,
                       runtime: services?.runtime, session: services?.session, historyIndex: services?.historyIndex,
                       downloads: services?.downloads, chat: services.flatMap { AppExtras.core?.chatObject(of: $0) })

@@ -215,6 +215,51 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.library.workspace(withID: work.id)?.title, "Renamed offline")
   }
 
+  /// Another account's data opens in this process (`DewBackend.stop`, the account switch in place): the sync half-way
+  /// is cancelled with its push, the pending edit stays in this data's database for this account, and nothing of it
+  /// syncs again however it's asked.
+  func testAnAccountSwitchStopsLiveSyncForGood() async throws {
+    let (work, _, _) = try await furnish(a)
+    try await a.start()
+    a.backend.sync = a.sync
+    a.clock += 10
+    work.title = "Renamed before the switch"
+    a.session.flush()
+    let held = expectation(description: "the push is on its way")
+    held.assertForOverFulfill = false
+    server.beforePush = {
+      held.fulfill()
+      try await Task.sleep(for: .seconds(30))
+    }
+    let running = Task { await a.live.syncNow() }
+    await fulfillment(of: [held], timeout: 5)
+    let pushes = server.pushes
+    a.backend.stop()
+    await running.value
+    XCTAssertFalse(a.live.isActive)
+    XCTAssertFalse(a.live.isSyncing, "the sync half-way ended with the switch, not 30 s later")
+    XCTAssertEqual(server.pushes, pushes, "the held push never went in")
+    XCTAssertNotEqual(server.row("workspace", work.id.uuidString)?.fields["title"] as? String, "Renamed before the switch")
+    await a.session.waitForWrites()
+    let saved = try await LiveSyncLedger.load(accountID: FakeLiveServer.accountID, from: a.database)
+    XCTAssertNotNil(saved.state.pending["workspace/\(work.id.uuidString)"], "pending in this data, for this account's next open")
+
+    server.beforePush = nil
+    let asked = server.requests.count
+    a.live.refresh()
+    XCTAssertFalse(a.live.isActive, "stopped for good")
+    a.sync.setAutoSync([.session, .cookies], showNotification: false)
+    a.live.visitRecorded()
+    a.live.historyCleared(since: nil)
+    work.title = "Renamed after the switch"
+    a.session.flush()
+    await a.live.syncNow()
+    await a.live.checkCookies()
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertFalse(a.live.isActive)
+    XCTAssertEqual(server.requests.count, asked, "nothing asked of the server after the switch")
+  }
+
   func testHistoryVisitsAndClearsGoToTheOtherMac() async throws {
     let (_, _, _) = try await furnish(a)
     try await a.start()

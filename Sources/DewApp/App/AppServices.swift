@@ -176,8 +176,8 @@ final class AppServices {
   @ObservationIgnored private var suspensionTimer: Task<Void, Never>?
 
   /// Another account's data opens in this process (`AppDelegate.switchAccountData`), first step: nothing of this data
-  /// runs any more (timers, autosave after a last flush, the backend), and what the engine does while its pages close
-  /// isn't saved (as at quit).
+  /// runs any more (timers, live sync, autosave after a last flush, the backend), and what the engine does while its
+  /// pages close isn't saved (as at quit).
   func stop() {
     memoryBudgetTimer?.cancel()
     suspensionTimer?.cancel()
@@ -187,6 +187,7 @@ final class AppServices {
     onScreenObservers.forEach(NotificationCenter.default.removeObserver)
     onScreenObservers = []
     commandLine?.stop()
+    liveSync?.stop()
     session.flushSynchronously()
     session.stopAutosave()
     backend?.stop()
@@ -202,6 +203,7 @@ final class AppServices {
     extensions = nil
     passwords = nil
     backend = nil
+    liveSync = nil
     updater = nil
     commandLine = nil
     AppExtras.core?.letGo(self)

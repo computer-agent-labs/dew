@@ -53,6 +53,10 @@ public final class LiveSyncService: LiveSyncTap {
   public var state: LiveSyncState { ledger?.state ?? LiveSyncState() }
   @ObservationIgnored private var accountID: UUID?
   @ObservationIgnored private var running = false
+  /// The sync running now (`stop()` cancels it, and its requests).
+  @ObservationIgnored private var syncTask: Task<Void, Never>?
+  /// Its data closed (`stop()`): live sync never runs again on this object.
+  @ObservationIgnored private var isStopped = false
   /// A sync is running, or live sync is starting (tests wait for it).
   public var isSyncing: Bool { running || (isActive && ledger == nil) }
   @ObservationIgnored private var runAgain = false
@@ -92,7 +96,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// runs only while the signed-in account owns the open data (`DewAccount.ownsOpenData`): never another account's.
   public func refresh() {
     let id = sync?.currentAccountID
-    let wanted = account.ownsOpenData && sync?.autoSync.contains(.session) == true && id != nil
+    let wanted = !isStopped && account.ownsOpenData && sync?.autoSync.contains(.session) == true && id != nil
     if wanted, let id {
       guard !isActive || accountID != id else { return }
       if isActive { deactivate() }
@@ -144,6 +148,22 @@ public final class LiveSyncService: LiveSyncTap {
     ledger = nil
     isActive = false
     accountID = nil
+  }
+
+  /// Another account's data opens in this process (`SyncService.stop`): the sync running now is cancelled with its
+  /// requests, the doorbell, polling, pushes and cookie checks stop, the state is written to this data's database, and
+  /// nothing of it runs again. The next account's data has its own live sync.
+  public func stop() {
+    isStopped = true
+    syncTask?.cancel()
+    syncTask = nil
+    runAgain = false
+    if isActive { deactivate() }
+    cookies = nil
+    willRemoveTabs = nil
+    willRemoveWorkspaces = nil
+    isLoaded = nil
+    didApply = nil
   }
 
   /// Writes the state now (the app quits: the session store's own last flush writes it too).
@@ -276,13 +296,16 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Pushes what's pending (joining first when this Mac hasn't yet), then takes in what the other Macs changed.
   public func syncNow() async {
-    guard isActive, ledger != nil else { return }
+    guard isActive, !isStopped, ledger != nil else { return }
     if running { runAgain = true; return }
     running = true
     defer { running = false }
     repeat {
       runAgain = false
-      await runOnce()
+      let task = Task { await self.runOnce() }
+      syncTask = task
+      await task.value
+      syncTask = nil
     } while runAgain && isActive
   }
 
@@ -347,6 +370,7 @@ public final class LiveSyncService: LiveSyncTap {
       var budget = Self.pushBytes
       let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state))
       let fetched = try await pendingVisits(limit: 500 - changes.count)
+      guard same() else { return }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
@@ -418,7 +442,7 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger else { return (nil, []) }
     var cursor = after
     var keys = Set<String>()
-    while true {
+    while same() {
       let page = try await api.pullRecords(after: cursor, token: token)
       guard same() else { return (nil, keys) }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
@@ -432,6 +456,7 @@ public final class LiveSyncService: LiveSyncTap {
       cursor = page.cursor
       if !page.more { return (page.doorbell, keys) }
     }
+    return (nil, keys)
   }
 
   /// A join, resumed where it stopped: the rest of the server's records (they win), then what only this Mac has goes
@@ -474,6 +499,7 @@ public final class LiveSyncService: LiveSyncTap {
     var present = Set<String>()
     var cursor = 0
     while true {
+      guard same() else { return }
       let page = try await api.pullRecords(after: cursor, token: token)
       guard same(), page.reset != true else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }

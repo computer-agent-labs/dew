@@ -85,24 +85,41 @@ final class AccountDataSuites: E2ESuiteProvider {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let firstEmail = "switch-a-\(tag)@example.com", secondEmail = "switch-b-\(tag)@example.com"
 
-        // The first account's data: a workspace, a page with a cookie and local storage, a visit.
+        // The first account's data: a workspace, a page with a cookie and local storage, a visit; live sync runs for it
+        // through the switch, with an edit's push due when the second account signs in.
         try await Self.signIn(ctx, firstEmail)
         try await Self.writeData(ctx, who: "first", tag: tag)
+        try await Self.startLiveSync(ctx, email: firstEmail, who: "first", tag: tag)
+        try Self.addLiveWorkspace(ctx, "first late \(tag)")
 
         // The second account signs in: its own data opens in this process, with nothing of the first's.
         try await Self.waitForSwitch(ctx, "the second account's data opened in place") { try await Self.signIn(ctx, secondEmail) }
+        let firstPushes = try await Self.livePushes(ctx, firstEmail)
         ctx.expectEqual(getpid(), pid, "no new process")
         let secondFolder = try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder])
         try await Self.expectNothingOf("first", tag: tag, ctx)
         Self.reportSwitch(ctx, "toSecond")
         try await Self.writeData(ctx, who: "second", tag: tag)
+        // Live sync starts fresh for the second account: its own records, nothing of the first's; the first's stopped.
+        try await Self.startLiveSync(ctx, email: secondEmail, who: "second", tag: tag)
+        let secondRecords = try await Self.liveWorkspaces(ctx, secondEmail)
+        ctx.expect(!secondRecords.contains { $0.hasPrefix("first ") }, "none of the first account's workspaces went to the second's records",
+                   secondRecords.joined(separator: ", "))
+        ctx.expectEqual(try await Self.livePushes(ctx, firstEmail), firstPushes, "nothing went up for the first account after the switch")
 
-        // The first account again: its data as it was, nothing of the second's.
+        // The first account again: its data as it was, nothing of the second's; its live sync picks up where it stopped.
         try await Self.waitForSwitch(ctx, "the first account's data opened again") { try await Self.signIn(ctx, firstEmail) }
         ctx.expectEqual(try Self.expectOpen(ctx, email: firstEmail, notFolders: [secondFolder]), firstFolder, "the first account's folder is open again")
         try await Self.expectDataOf("first", not: "second", tag: tag, ctx)
         try await Self.expectLetGo(ctx)
         Self.reportSwitch(ctx, "backToFirst")
+        ctx.expect(try ctx.unwrap(E2EDew.app, "app").liveSync?.isActive == true, "live sync runs for the first account again")
+        try await ctx.waitUntil("the first account's edit from before the switch is in its records", timeout: 20) {
+          try await Self.liveWorkspaces(ctx, firstEmail).contains("first late \(tag)")
+        }
+        let firstRecords = try await Self.liveWorkspaces(ctx, firstEmail)
+        ctx.expect(!firstRecords.contains { $0.hasPrefix("second ") }, "none of the second account's workspaces went to the first's",
+                   firstRecords.joined(separator: ", "))
 
         // Log out: no account's data (the folder no account has), and nothing of either.
         try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
@@ -341,6 +358,42 @@ final class AccountDataSuites: E2ESuiteProvider {
     try await ctx.waitUntil("\(who)'s visit is in the history") {
       E2EDew.app?.historyIndex.entries.contains { $0.url.query?.contains("\(who)-\(tag)") == true } == true
     }
+  }
+
+  /// Live sync on for the open data, polling the mock every second (it has no doorbell); waits until `who`'s workspace
+  /// is among the account's records.
+  @MainActor
+  static func startLiveSync(_ ctx: E2EContext, email: String, who: String, tag: String) async throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let sync = try ctx.unwrap(try E2EDew.backend(ctx).sync, "sync")
+    let live = try ctx.unwrap(app.liveSync, "live sync")
+    live.pollInterval = .seconds(1)
+    live.ambientDelay = .seconds(1)
+    sync.setAutoSync([.session], showNotification: false)
+    ctx.expect(live.isActive, "live sync runs for the \(who) account")
+    try await ctx.waitUntil("the \(who) account's workspace is in its records", timeout: 20) {
+      try await liveWorkspaces(ctx, email).contains("\(who) \(tag)")
+    }
+  }
+
+  /// A workspace in the open data (an edit live sync pushes about a second later).
+  @MainActor
+  static func addLiveWorkspace(_ ctx: E2EContext, _ title: String) throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    _ = app.actions.createWorkspace(title: title, icon: "")
+  }
+
+  /// The titles of the account's workspace records on the mock.
+  @MainActor
+  static func liveWorkspaces(_ ctx: E2EContext, _ email: String) async throws -> [String] {
+    let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+    return records.filter { $0["collection"].string == "workspace" && $0["deleted"].bool != true }.compactMap { $0["fields"]["title"].string }
+  }
+
+  /// The pushes the mock took for the account.
+  @MainActor
+  static func livePushes(_ ctx: E2EContext, _ email: String) async throws -> Int {
+    try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["pushes"].int ?? 0
   }
 
   /// Runs `body` (which starts a switch) and waits for the switch, its leak check included.

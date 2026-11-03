@@ -227,9 +227,10 @@ public final class SyncService {
     live?.refresh()
   }
 
-  /// Another account's data opens in this process: no tick, offer or pending download of this one runs any more.
+  /// Another account's data opens in this process: its live sync stops for good (the next data's backend has its own).
   public func stop() {
-    signedOut()
+    live?.stop()
+    live = nil
   }
 
   // MARK: Commands
