@@ -341,6 +341,18 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(host.redirected.isEmpty)
   }
 
+  /// A page can't open Dew's own pages (`dew://extensions` is Chromium's extension manager under Dew's name): no new
+  /// page, so none keeps that address and loads it later.
+  func testAPageCantOpenDewsOwnPages() async {
+    let source = openTab("https://a.com")
+    for url in ["dew://extensions", "dew://extensions/?id=x", "sigma://extensions", "dew://newpage"] {
+      mock(source).simulateWindowOpen(url: URL(string: url)!, disposition: .newForegroundTab)
+    }
+    await nextTurn()
+    XCTAssertEqual(ws.tabs.count, 1, "\(ws.tabs.map { $0.url?.absoluteString ?? "nil" })")
+    XCTAssertTrue(ws.primaryTab === source)
+  }
+
   func testCommandClickOpensBackgroundChild() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)

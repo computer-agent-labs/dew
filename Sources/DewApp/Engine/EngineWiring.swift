@@ -177,12 +177,21 @@ extension EngineWiring {
           "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)")
       }
       r["hookInstalled"] = hook ?? "nil"
+      // The label on its own (the click takes either): a change in the store's markup shows here, not as a broken install.
+      var label: String?
+      let tl = Date()
+      while Date().timeIntervalSince(tl) < 10, label == nil || label == "\"\"" {
+        label = await DewEngineBootstrap.evaluateInPage(engine, host: "chromewebstore.google.com", script:
+          "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^Add to /.test(t)) || ''")
+        if label == nil || label == "\"\"" { try? await Task.sleep(nanoseconds: 250_000_000) }
+      }
+      r["label"] = label ?? "nil"
       var click: String?
       let t0 = Date()
       while Date().timeIntervalSince(t0) < 30, click == nil || click?.hasPrefix("\"no-button") == true || click?.hasPrefix("err") == true {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         click = await DewEngineBootstrap.evaluateInPage(engine, host: "chromewebstore.google.com", script: """
-          (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''));
+          (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''));
                    if (!b) return 'no-button'; b.click(); return 'clicked'; })()
           """)
       }

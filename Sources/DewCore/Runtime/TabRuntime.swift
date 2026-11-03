@@ -1340,6 +1340,9 @@ public final class TabRuntime {
   /// Decision table for page-initiated windows. Always let Chromium create the child so
   /// `window.opener` survives (never cancel + reload).
   fileprivate func willOpen(_ browser: any BrowserHandle, url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
+    // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
+    // would be cancelled in the new page anyway, leaving a blank one behind.
+    if BrowserTab.isInternal(url) { return .block }
     switch disposition {
     case .currentTab: return .allow
     case .saveToDisk: return .allow

@@ -1260,11 +1260,14 @@ extension SelfTestRunner {
                               equals: "true", timeout: 10)
     check("webstore-hook-installed", loaded && hook == "true", "loaded=\(loaded) hook=\(hook ?? "nil") url=\(tab.handle.state.url?.absoluteString ?? "nil")")
     let clickJS = """
-      (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''));
+      (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''));
                if (!b) return 'no-button:' + [...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 12).join('|');
                b.click(); return 'clicked'; })()
       """
-    let hasButton = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let hasButton = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    // The label on its own (the click above takes either): a change in the store's markup shows here, not as a broken install.
+    let label = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^Add to /.test(t)) || ''")
+    check("webstore-label-says-dew", label == "\"Add to Dew\"", "label=\(label ?? "nil")")
     let click1 = await eval(tab.handle, clickJS, gesture: true)
     let got1 = await waitUntil(15) { !requests.isEmpty }
     let r1 = requests.first
@@ -1275,7 +1278,7 @@ extension SelfTestRunner {
     r1.respond(install: false)
     await sleepSeconds(2)
     let notInstalled = !ext.installed.contains { $0.id == uBOL }
-    let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
+    let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
     check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
     // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
     let t0 = Date()
@@ -3002,8 +3005,8 @@ extension SelfTestRunner {
     let loaded = await waitLoaded(tab.handle, timeout: 30)
     _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
-    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-    let click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == id } }
     return (installed, "loaded=\(loaded) click=\(click ?? "nil") requests=\(requests.count)")
   }
@@ -3125,8 +3128,8 @@ extension SelfTestRunner {
       _ = await waitLoaded(t.handle, timeout: 30)
       _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                          equals: "true", timeout: 15)
-      _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-      let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+      let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
       let inShared = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
       for _ in 0..<60 {  // the page's own install in the workspace's profile may finish after the mirror
         list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
@@ -3477,8 +3480,8 @@ extension SelfTestRunner {
     let loaded = await waitLoaded(t.handle, timeout: 30)
     _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
-    let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-    let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
     let installed = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
     let buttons = await eval(t.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 8).join('|')") ?? "nil"
     check("incognito-store-install-into-shared", installed && requests == 1,

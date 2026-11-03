@@ -25,7 +25,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   var state: BrowserState {
     var s = BrowserState()
-    s.url = EnginePages.appURL(core.url)
+    // The engine never has a page at Dew's own address (`load` turns `dew://extensions` into `chrome://`, the rest is
+    // cancelled): one it names is a page's attempt (`window.open`, a `target=_blank` link, a child it hasn't committed),
+    // reported as the document it shows, if any, so no page keeps an address a web page chose.
+    s.url = EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url)
     s.title = core.title
     s.isLoading = core.isLoading
     s.progress = core.progress
