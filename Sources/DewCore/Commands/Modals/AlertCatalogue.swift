@@ -32,16 +32,29 @@ public enum AlertCatalogue {
       ])
   }
 
-  /// "Log out" confirmation from Preferences › Account.
-  public static func logOut(context: any CommandContext, modals: ModalCenter) -> SensitiveOperation {
+  /// "Log out" confirmation (Preferences › Account; the Log out command while downloads run). Logging out opens no
+  /// account's data in place, which stops the downloads in progress (they're the account's), so it says so when there
+  /// are any (2026-11-03).
+  public static func logOut(activeDownloads: Int, logOut: @escaping @MainActor () -> Void,
+                            cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
     SensitiveOperation(
       title: nil,
-      message: "You won't lose your workspaces and pages. Log back in at any time.",
+      message: ["You won't lose your workspaces and pages. Log back in at any time.", downloadsStop(activeDownloads)]
+        .compactMap { $0 }.joined(separator: "\n\n"),
       icon: .symbol("hand.wave.fill"),
       buttons: [
-        ModalButton(title: "Log out", style: .mainAction) { context.performBackendAction(.logOut) },
-        ModalButton(title: "Cancel", style: .cancelAction) { modals.present(.accountPreferences(.account)) },
+        ModalButton(title: "Log out", style: .mainAction) { logOut() },
+        ModalButton(title: "Cancel", style: .cancelAction) { cancel() },
       ])
+  }
+
+  /// What switching to another account's data (or to none) does to the downloads in progress; nil when none run.
+  public static func downloadsStop(_ count: Int) -> String? {
+    switch count {
+    case ...0: nil
+    case 1: "The download in progress will stop."
+    default: "The \(count) downloads in progress will stop."
+    }
   }
 
   /// Delete-workspace confirmation (archived workspaces).

@@ -29,6 +29,11 @@ final class AccountDataTests: XCTestCase {
     (try? Data(contentsOf: base.appendingPathComponent(path))).flatMap { String(data: $0, encoding: .utf8) }
   }
 
+  /// The account's cookie store, where the engine opens it (`Accounts/Chromium/<folder>/Cookies`).
+  private func websiteCookies(_ data: AccountData) -> String? {
+    read("\(data.folderName)/Cookies", in: folders.websiteDataDirectory)
+  }
+
   /// A Mac from before accounts had their own data: everything in the root.
   private func writeLegacyProfile() throws {
     try write("Dew.sqlite", "library")
@@ -67,7 +72,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(folders.loadRegistry()?.folder(named: data.folderName)?.fromBeforeAccounts, true)
     XCTAssertNil(data.ownerID)
     XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library")
-    XCTAssertEqual(read("Chromium/Default/Cookies", in: data.folder), "cookies")
+    XCTAssertEqual(websiteCookies(data), "cookies")
     XCTAssertTrue(fm.fileExists(atPath: data.folder.appendingPathComponent("Favicons/a.png").path))
     XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: root.path)), ["Accounts", "Dew.lock", "dew-account.token"])
     // The Mac's settings went with the data, for the account that takes it.
@@ -89,7 +94,7 @@ final class AccountDataTests: XCTestCase {
     let data = try launch(nil)
     XCTAssertEqual(data.folderName, name)
     XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library")
-    XCTAssertEqual(read("Chromium/Default/Cookies", in: data.folder), "cookies")
+    XCTAssertEqual(websiteCookies(data), "cookies")
     XCTAssertEqual(folders.loadRegistry()?.folders.map(\.state), [.ready])
   }
 
@@ -300,7 +305,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertNotEqual(out.folderName, unplaced.folderName)
     XCTAssertEqual(try fm.contentsOfDirectory(atPath: out.folder.path), [])
     XCTAssertEqual(out.place(accountID: "cat", email: "cat@x.com", token: "dew_cat"), .here)
-    XCTAssertNil(read("Chromium/Default/Cookies", in: out.folder), "cat never gets bob's logins")
+    XCTAssertNil(websiteCookies(out), "cat never gets bob's logins")
     // Bob's are put aside, not lost.
     let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
     XCTAssertTrue(aside.contains { read("\(unplaced.folderName)/Chromium/Default/Cookies", in: $0) == "bob's logins" })
@@ -320,7 +325,7 @@ final class AccountDataTests: XCTestCase {
                    AccountDataFolders.digest(token: "dew_bob_unrecorded"), "still listed, with its mark")
     let dan = try launch(nil)
     XCTAssertNotEqual(dan.folderName, unplaced.folderName, "the next launch doesn't hand it out either")
-    XCTAssertNil(read("Chromium/Default/Cookies", in: dan.folder))
+    XCTAssertNil(websiteCookies(dan))
     // Once the root can take it again, it's put aside.
     try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
     _ = try launch(nil)
@@ -396,7 +401,7 @@ final class AccountDataTests: XCTestCase {
     let data = try launch(session("dew_ann", cached: "ann"))
     XCTAssertEqual(data.folderName, name)
     XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library")
-    XCTAssertEqual(read("Chromium/Default/Cookies", in: data.folder), "cookies", "the rest followed it, not Left over")
+    XCTAssertEqual(websiteCookies(data), "cookies", "the rest followed it, not Left over")
     XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path))
     XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent(".moving-from-root").path))
   }
@@ -416,7 +421,7 @@ final class AccountDataTests: XCTestCase {
     defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: chromium.path) }
 
     let data = try launch(session("dew_ann", cached: "ann"))
-    XCTAssertEqual(read("Chromium/Default/Cookies", in: data.folder), "cookies", "the whole copy, with its cookie store")
+    XCTAssertEqual(websiteCookies(data), "cookies", "the whole copy, with its cookie store")
     let names = try fm.contentsOfDirectory(atPath: data.folder.path)
     XCTAssertFalse(names.contains { $0.hasPrefix(".copying-") || $0.contains(".from-root-") }, "\(names)")
   }
@@ -460,6 +465,84 @@ final class AccountDataTests: XCTestCase {
       XCTAssertNotNil(mac.object(forKey: key), key)
     }
     XCTAssertEqual(Preferences(defaults: account).prefer60FPS, false, "120 FPS is read from the account's settings")
+  }
+
+  // MARK: Website data (one Chromium root, each account's profiles named after its folder)
+
+  func testAFoldersOwnChromiumProfileMovesToTheEnginesRoot() throws {
+    let data = try launch(nil)
+    let chromium = data.folder.appendingPathComponent("Chromium")
+    try write("Default/Cookies", "ann's logins", in: chromium)
+    try write("Default/Extensions/abc/1.0_0/manifest.json", "{}", in: chromium)
+    try write("Isolated-0123/Cookies", "work logins", in: chromium)
+    try write("dew-media-origins.plist", "media", in: chromium)
+    try write("Deleted Profiles.plist", "deleted", in: chromium)
+    try write("Local State", "{}", in: chromium)
+    try write("GrShaderCache/data_0", "shaders", in: chromium)
+    let again = try launch(nil)
+    XCTAssertEqual(again.folderName, data.folderName)
+    let web = folders.websiteDataDirectory
+    XCTAssertEqual(read("\(data.folderName)/Cookies", in: web), "ann's logins", "the shared profile is named after the folder")
+    XCTAssertTrue(fm.fileExists(atPath: web.appendingPathComponent("\(data.folderName)/Extensions/abc/1.0_0/manifest.json").path),
+                  "its extensions go with it")
+    XCTAssertEqual(read("\(data.folderName).Isolated-0123/Cookies", in: web), "work logins", "a workspace's own profile, prefixed")
+    XCTAssertEqual(read("\(data.folderName)/dew-media-origins.plist", in: web), "media", "the engine's files about the profiles")
+    XCTAssertEqual(read("\(data.folderName)/Deleted Profiles.plist", in: web), "deleted")
+    XCTAssertFalse(fm.fileExists(atPath: chromium.path), "nothing of Chromium is left in the folder")
+    // Chromium's Mac-wide files are put aside, not deleted, and never in another account's reach.
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
+    XCTAssertTrue(aside.contains { read("\(data.folderName) Chromium/Local State", in: $0) == "{}" })
+    XCTAssertNil(folders.loadRegistry()?.folder(named: AccountDataFolders.websiteDataDirectoryName), "the engine's root is no account folder")
+  }
+
+  func testTheDataFromBeforeAccountsTakesItsProfileToTheEnginesRoot() throws {
+    try writeLegacyProfile()
+    let data = try launch(nil)
+    XCTAssertEqual(websiteCookies(data), "cookies", "the root's profile is the folder's, named after it")
+    XCTAssertFalse(fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path))
+  }
+
+  func testAProfileAlreadyInTheEnginesRootStaysAndTheFoldersOwnIsPutAside() throws {
+    let data = try launch(nil)
+    try write("\(data.folderName)/Cookies", "the engine's", in: folders.websiteDataDirectory)
+    try write("Chromium/Default/Cookies", "older", in: data.folder)
+    try write("Chromium/Isolated-9/Cookies", "work", in: data.folder)
+    _ = try launch(nil)
+    XCTAssertEqual(websiteCookies(data), "the engine's", "never overwritten")
+    XCTAssertEqual(read("\(data.folderName).Isolated-9/Cookies", in: folders.websiteDataDirectory), "work", "the rest still moved")
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
+    XCTAssertTrue(aside.contains { read("\(data.folderName) Chromium/Default/Cookies", in: $0) == "older" }, "kept, out of reach")
+  }
+
+  func testTheEnginesRootIsNeverTakenForAnAccountFolder() throws {
+    try write("Accounts/Chromium/Local State", "{}")
+    try write("Accounts/Chromium/Default/Preferences", "{}")
+    let data = try launch(nil)
+    XCTAssertNotEqual(data.folderName, AccountDataFolders.websiteDataDirectoryName)
+    XCTAssertFalse(folders.loadRegistry()?.folders.contains { $0.name == AccountDataFolders.websiteDataDirectoryName } ?? false)
+    // A lost registry is rebuilt from the account folders alone.
+    try fm.removeItem(at: root.appendingPathComponent("Accounts/accounts.json"))
+    let rebuilt = try launch(nil)
+    XCTAssertEqual(rebuilt.folderName, data.folderName, "the account folder, never the engine's root")
+    var registry = AccountDataFolders.Registry()
+    folders.reconcile(&registry)
+    XCTAssertEqual(registry.folders.map(\.name), [data.folderName])
+  }
+
+  func testAFolderPutAsideTakesItsWebsiteDataWithIt() throws {
+    let data = try launch(nil)
+    let web = folders.websiteDataDirectory
+    try write("\(data.folderName)/Cookies", "bob's logins", in: web)
+    try write("\(data.folderName).Isolated-7/Cookies", "bob's work", in: web)
+    try write("Other/Cookies", "someone else's", in: web)
+    XCTAssertTrue(folders.putAside(data.folderName))
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(data.folderName).path))
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent("\(data.folderName).Isolated-7").path))
+    XCTAssertEqual(read("Other/Cookies", in: web), "someone else's", "only its own")
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
+    XCTAssertTrue(aside.contains { read("\(data.folderName)/Chromium/Default/Cookies", in: $0) == "bob's logins" },
+                  "a whole profile again, as the folder was before")
+    XCTAssertTrue(aside.contains { read("\(data.folderName)/Chromium/Isolated-7/Cookies", in: $0) == "bob's work" })
   }
 
   func testMachineSettingsAreReadWholeByDomainName() throws {
@@ -542,17 +625,17 @@ final class DewAccountDataTests: XCTestCase {
 
     serve(id: "bob", email: "bob@x.com", token: "dew_bob")
     await signIn(a, email: "bob@x.com")
-    XCTAssertEqual(opened, 1, "the app relaunches into bob's data")
+    XCTAssertEqual(opened, 1, "the app opens bob's data instead (in place)")
     XCTAssertFalse(a.isSignedIn, "bob is never signed in on ann's data")
     XCTAssertFalse(a.ownsOpenData)
     XCTAssertNil(a.token)
     XCTAssertEqual(signedOut, 1, "what ran for ann (sync) stops")
-    XCTAssertEqual(store.load(), "dew_bob", "bob's session is kept for the launch that opens his data")
+    XCTAssertEqual(store.load(), "dew_bob", "bob's session is kept for the switch that opens his data")
     XCTAssertEqual(data.ownerID, "ann")
     XCTAssertEqual(folders.loadRegistry()?.signedIn?.accountID, "bob")
     let cached = defaults.data(forKey: DewAccount.profileDefaultsKey).flatMap { try? JSONDecoder().decode(DewAccount.Profile.self, from: $0) }
     XCTAssertEqual(cached?.userID, "bob")
-    // That launch opens bob's own folder.
+    // The switch (as a launch would) opens bob's own folder.
     let next = try open(.init(tokenDigest: AccountDataFolders.digest(token: "dew_bob"), cachedAccountID: "bob", cachedEmail: nil))
     XCTAssertEqual(next.ownerID, "bob")
   }

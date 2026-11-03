@@ -249,6 +249,8 @@ public protocol CommandContext: AnyObject {
   func omniboxInputEntered(extensionID: String, text: String, currentTab: Bool, inSide: Bool)
   /// Features that need the Dew backend (account, sync, sharing, upgrade…).
   func performBackendAction(_ action: BackendAction)
+  /// Downloads running now (paused ones too): another account's data opening stops them.
+  var activeDownloadCount: Int { get }
   func startWalkthrough()
   func endWalkthrough()
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
@@ -370,6 +372,7 @@ public extension CommandContext {
   func performBackendAction(_ action: BackendAction) {
     showToast(ToastRequest(title: "Not available yet", subtitle: "This feature needs the Dew backend.", icon: "icloud.slash", sentiment: .negative))
   }
+  var activeDownloadCount: Int { 0 }
   func startWalkthrough() {}
   func endWalkthrough() {}
   func handlePopup(_ popupID: UUID, action: PopupAction) {}

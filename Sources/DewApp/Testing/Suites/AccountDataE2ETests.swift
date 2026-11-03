@@ -73,6 +73,14 @@ final class AccountDataSuites: E2ESuiteProvider {
         try E2EDew.backend(ctx).account.logOut(reason: "e2e")
         if try Self.accountData(ctx).1.ownerID != nil { try ctx.skip("this launch's folder is already an account's (run the suite on a fresh profile)") }
         let pid = getpid()
+        // What a relaunch spends once the new process runs, for comparison (this run's own launch).
+        let launch = ctx.runner.timeline.relative()
+        for key in ["appStateReady", "didFinishLaunching", "firstWindowKey"] {
+          if let v = launch[key] { ctx.metric("relaunch.process_to_\(key)", v) }
+        }
+        if let t0 = ctx.runner.options.passthroughSwitches["e2e-launch-t0"].flatMap({ $0 }).flatMap(Double.init) {
+          ctx.metric("relaunch.open_to_process_start", ctx.runner.timeline.processStart * 1000 - t0)
+        }
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let firstEmail = "switch-a-\(tag)@example.com", secondEmail = "switch-b-\(tag)@example.com"
 
@@ -101,6 +109,39 @@ final class AccountDataSuites: E2ESuiteProvider {
         try await Self.expectNothingOf("first", tag: tag, ctx)
         Self.reportSwitch(ctx, "logOut")
         ctx.expectEqual(getpid(), pid, "still the same process")
+      }
+
+      s.test("Downloads in progress: Log out says they'll stop (the command asks only then), and so does a link that switches accounts",
+             requires: [.fixtures]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let firstEmail = "dl-a-\(tag)@example.com", secondEmail = "dl-b-\(tag)@example.com"
+        try await Self.signIn(ctx, firstEmail)
+        if try Self.accountData(ctx).1.ownerID == nil { try ctx.skip("the sign-in didn't take this launch's folder (run the suite on a fresh profile)") }
+        // Another account with a folder of its own here, for the link below.
+        try await Self.waitForSwitch(ctx, "the second account's data opened") { try await Self.signIn(ctx, secondEmail) }
+        try await Self.waitForSwitch(ctx, "the first account's data opened again") { try await Self.signIn(ctx, firstEmail) }
+
+        // A download runs: the Log out command asks first and says it will stop; Cancel keeps everything.
+        try Self.checkLogOutAsks(ctx, tag: tag)
+
+        // A sign-in link for the other account, opened by a page: its question says the download will stop.
+        try await Self.checkLinkSaysDownloadsStop(ctx, email: secondEmail, tag: tag)
+
+        // Confirmed, Log out opens no account's data; with no download, the command logs out at once.
+        try await Self.waitForSwitch(ctx, "Log out opened no account's data") {
+          let env = try ctx.unwrap(E2EDew.app?.commandSystem?.env, "command environment")
+          guard case .sensitiveOperation(let operation)? = env.modals.modal else { try ctx.fail("the confirmation isn't showing") }
+          operation.buttons[0].action()
+        }
+        ctx.expect(!(try E2EDew.backend(ctx)).account.isSignedIn, "logged out")
+        try await Self.signIn(ctx, "dl-c-\(tag)@example.com")
+        try await Self.waitForSwitch(ctx, "with no download, the command logs out at once") {
+          let app = try ctx.unwrap(E2EDew.app, "app")
+          ctx.expectEqual(app.activeDownloadCount, 0, "no download runs")
+          app.commandSystem?.env.run(.logOut)
+          ctx.expect(app.commandSystem?.env.modals.modal == nil, "no question")
+        }
       }
 
       s.test("A sign-in takes the folder no account has; another account's opens its own data, never this one", requires: [.fixtures]) { ctx in
@@ -251,6 +292,65 @@ final class AccountDataSuites: E2ESuiteProvider {
     let report = try ctx.unwrap(AppDelegate.lastAccountSwitch, "the switch's report")
     ctx.expect(report.leftAlive.isEmpty, "nothing of the last data's objects is still alive", report.leftAlive.joined(separator: ", "))
     if !report.leftAlive.isEmpty, !report.leakTrace.isEmpty { _ = ctx.attach(Data(report.leakTrace.utf8), name: "leak-trace.txt") }
+  }
+
+  /// A download in progress (the downloads list's own row: what the confirmation counts).
+  @MainActor
+  final class RunningDownload: DownloadItem {
+    let id = Int.random(in: 1_000_000...9_000_000)
+    let url: URL? = URL(string: "https://example.com/big.zip")
+    let suggestedFilename = "big.zip"
+    let destination: URL? = nil
+    let receivedBytes: Int64 = 10
+    let totalBytes: Int64 = 100
+    var state: DownloadState = .inProgress
+    let mimeType = "application/zip"
+    let originatingBrowser: BrowserID? = nil
+    let danger: DownloadDanger = .none
+    func cancel() { state = .cancelled }
+    func pause() {}
+    func resume() {}
+    func keepDangerous() -> Bool { false }
+  }
+
+  @MainActor
+  static func checkLogOutAsks(_ ctx: E2EContext, tag: String) throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    app.downloads.start(RunningDownload())
+    ctx.expectEqual(app.activeDownloadCount, 1, "a download runs")
+    env.run(.logOut)
+    guard case .sensitiveOperation(let operation)? = env.modals.modal else { try ctx.fail("Log out didn't ask first") }
+    ctx.expect(operation.message.hasSuffix("The download in progress will stop."), "it says the download will stop", operation.message)
+    operation.buttons[1].action()
+    ctx.expect(env.modals.modal == nil, "Cancel closes it")
+    ctx.expect((try E2EDew.backend(ctx)).account.isSignedIn, "still signed in")
+    ctx.expect(app.library.workspaces.isEmpty == false, "nothing closed")
+    env.run(.logOut)   // asked again, answered by the test once the link is checked
+  }
+
+  @MainActor
+  static func checkLinkSaysDownloadsStop(_ ctx: E2EContext, email: String, tag: String) async throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    let backend = try E2EDew.backend(ctx)
+    let question = env.modals.modal
+    env.modals.dismiss()
+    ctx.expect(app.accountData?.signInOpensOtherData(email: email) == true, "a link for the other account opens its data")
+    ctx.expect(app.accountData?.signInOpensOtherData(email: backend.account.profile?.email ?? "") == false, "one for this account doesn't")
+    try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Someone"])
+    await backend.account.signIn(email: email)
+    let url = try await E2EDew.mailedLink(ctx, email: email)
+    backend.account.resetSignIn()
+    _ = (NSApp.delegate as? AppDelegate)?.handleDewURL(url)
+    try await ctx.waitUntil("the link asks before signing in", timeout: 10) {
+      if case .confirmLink = backend.account.signInStep { return true } else { return false }
+    }
+    let window = try ctx.unwrap(app.window, "browser window")
+    try await ctx.waitUntil("its question says the download will stop") { E2EViewFrames.frame("signin.downloadsStop", in: window) != nil }
+    backend.account.resetSignIn()
+    env.modals.dismiss()
+    if let question { env.modals.present(question) }
   }
 
   @MainActor

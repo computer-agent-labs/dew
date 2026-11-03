@@ -238,6 +238,11 @@ public struct AccountDataFolders: Sendable {
       Self.log.error("website data of \(name, privacy: .public) not moved yet: \(String(describing: error), privacy: .public)")
       return
     }
+    let rest = ((try? fm.contentsOfDirectory(atPath: source.path)) ?? []).filter { $0 != ".DS_Store" }
+    guard !rest.isEmpty else {
+      try? fm.removeItem(at: source)
+      return
+    }
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
     let aside = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
     do {
@@ -576,8 +581,20 @@ public final class AccountData {
     }
   }
 
-  /// The session ended (`byUser`: Log out): the Mac is signed in to no one. Log out relaunches with no account's data
-  /// open; a session the server ended keeps the card over this account's data until someone signs in.
+  /// Whether a sign-in as `email` would open other data than the open folder (a switch, which stops the downloads in
+  /// progress): the folder is another account's, or no account's while that account has a folder of its own here, or
+  /// it's kept for another session (`openedForSession`). Asked before the server says which account it is, so by the
+  /// address the registry keeps; an address it doesn't know is a new account here (it takes a folder no account has).
+  public func signInOpensOtherData(email: String) -> Bool {
+    let registry = folders.loadRegistry() ?? AccountDataFolders.Registry()
+    let address = email.lowercased()
+    if ownerID != nil { return registry.folder(named: folderName)?.email?.lowercased() != address }
+    if registry.folder(named: folderName)?.openedForSession != nil { return true }
+    return registry.folders.contains { $0.state == .ready && $0.accountID != nil && $0.email?.lowercased() == address }
+  }
+
+  /// The session ended (`byUser`: Log out): the Mac is signed in to no one. Log out opens no account's data in place;
+  /// a session the server ended keeps the card over this account's data until someone signs in.
   public func signedOut(byUser: Bool) {
     if var registry = folders.loadRegistry(), registry.signedIn != nil {
       registry.signedIn = nil

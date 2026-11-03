@@ -251,7 +251,15 @@ struct SignInModalView: View {
         .font(.system(size: 14))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, 20)
+        .padding(.bottom, downloadsStop(for: email) == nil ? 20 : 8)
+      if let line = downloadsStop(for: email) {
+        Text(line)
+          .font(.system(size: 14))
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.bottom, 20)
+          .e2eFrame("signin.downloadsStop")
+      }
       Button {
         Task { if await account.confirmPendingLink() { finishSignIn() } }
       } label: {
@@ -463,6 +471,13 @@ struct SignInModalView: View {
 
   // MARK: A link from a page or another app
 
+  /// Continuing as `email` opens another account's data (or this account's own, elsewhere) in place, which stops the
+  /// downloads in progress: the line that says so, nil when it doesn't switch or nothing downloads (2026-11-03).
+  private func downloadsStop(for email: String) -> String? {
+    guard let app = appState, app.accountData?.signInOpensOtherData(email: email) == true else { return nil }
+    return AlertCatalogue.downloadsStop(app.activeDownloadCount)
+  }
+
   private func confirmLink(_ account: DewAccount, email: String) -> some View {
     VStack(spacing: 14) {
       Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 40)).foregroundColor(theme.accent)
@@ -475,6 +490,11 @@ struct SignInModalView: View {
         }
       }
       .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      if let line = downloadsStop(for: email) {
+        Text(line)
+          .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+          .e2eFrame("signin.downloadsStop")
+      }
       // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
       Button {
         Task { if await account.confirmPendingLink() { finishSignIn() } }

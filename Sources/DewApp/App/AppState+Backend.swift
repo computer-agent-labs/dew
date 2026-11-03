@@ -61,9 +61,20 @@ extension AppState {
 
   // MARK: Account
 
-  func logOutOfDew() {
+  var activeDownloadCount: Int { downloads.activeEntries.count }
+
+  /// The command logs out at once, unless downloads are running: Log out opens no account's data in place, which
+  /// stops them, so it asks first and says so (2026-11-03).
+  func logOutOfDew(confirmed: Bool = false) {
     guard let backend, backend.account.isSignedIn else {
       showToast(ToastRequest(title: "You're not signed in", subtitle: "Sign in from Settings › Account.", icon: "person.crop.circle"))
+      return
+    }
+    if !confirmed, activeDownloadCount > 0, let modals = commandSystem?.env.modals {
+      modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: activeDownloadCount, logOut: { [weak self] in
+        modals.dismiss()
+        self?.logOutOfDew(confirmed: true)
+      }, cancel: { modals.dismiss() })))
       return
     }
     backend.account.logOut()

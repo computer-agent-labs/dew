@@ -103,15 +103,10 @@ struct AccountPreferencesView: View {
 
   private func confirmLogOut(_ account: DewAccount) {
     let modals = env.modals
-    modals.present(.sensitiveOperation(SensitiveOperation(
-      title: nil, message: "You won't lose your workspaces and pages. Log back in at any time.", icon: .symbol("hand.wave.fill"),
-      buttons: [
-        ModalButton(title: "Log out", style: .mainAction) {
-          account.logOut()
-          modals.dismiss()
-        },
-        ModalButton(title: "Cancel", style: .cancelAction) { modals.present(.accountPreferences(.account)) },
-      ])))
+    modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
+      account.logOut()
+      modals.dismiss()
+    }, cancel: { modals.present(.accountPreferences(.account)) })))
   }
 
   // MARK: Signed out
