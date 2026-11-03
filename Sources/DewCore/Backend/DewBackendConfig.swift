@@ -32,7 +32,7 @@ public struct DewBackendConfig: Sendable, Equatable {
 
   /// `appleRedirectURL` defaults to the server's `/apple-sign-in`.
   public init(apiBase: URL, appVersion: String = Self.bundleVersion(), deviceID: String = "unknown", deviceName: String = Self.defaultDeviceName(),
-              appleAuthorizeURL: URL = Self.productionAppleAuthorize, appleRedirectURL: URL? = nil,
+              appleAuthorizeURL: URL = Self.appleAuthorize, appleRedirectURL: URL? = nil,
               appleBrowserReturnURL: URL? = nil,
               googleAuthorizeURL: URL = Self.productionGoogleAuthorize, googleTokenURL: URL = Self.productionGoogleToken,
               googleClientID: String = Self.googleClientID, googleClientSecret: String? = nil, appleClientID: String = "") {
@@ -50,11 +50,8 @@ public struct DewBackendConfig: Sendable, Equatable {
     self.appleClientID = appleClientID
   }
 
-  public static let productionAPI = URL(string: "https://api.dewbrowser.com")!
-  public static let productionAppleAuthorize = URL(string: "https://appleid.apple.com/auth/authorize")!
-  public static let productionAppleRedirect = URL(string: "https://api.backend.example/apple-sign-in")!
-  /// Registered on the Services ID: Apple refuses an address it doesn't know.
-  public static let productionAppleBrowserReturn: URL? = URL(string: "https://api.dewbrowser.com/auth/apple/return")!
+  /// Apple's own page for its web sign-in.
+  public static let appleAuthorize = URL(string: "https://appleid.apple.com/auth/authorize")!
   public static let productionGoogleAuthorize = URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!
   public static let productionGoogleToken = URL(string: "https://oauth2.googleapis.com/token")!
   public static let googleClientID = "000000000000-backendexample.apps.googleusercontent.com"

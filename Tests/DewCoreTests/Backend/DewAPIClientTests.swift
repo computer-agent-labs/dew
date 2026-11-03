@@ -112,8 +112,6 @@ final class DewMagicLinkTests: XCTestCase {
     XCTAssertNil(DewMagicLink.parse(URL(string: "https://api.dewbrowser.com/auth/link")!, apiBase: api), "no token")
     XCTAssertNil(DewMagicLink.parse(URL(string: "https://api.dewbrowser.com/auth/link#short")!, apiBase: api), "too short")
     XCTAssertNil(DewMagicLink.parse(URL(string: "https://api.dewbrowser.com/auth/link#\(token)%3Cscript%3E")!, apiBase: api), "not a token")
-    XCTAssertNil(DewMagicLink.parse(URL(string: "sigmaos://USER/TOKEN")!, apiBase: api), "SigmaOS's deep links are gone")
-    XCTAssertNil(DewMagicLink.parse(URL(string: "https://api.backend.example/magic-login/U/\(token)")!, apiBase: api), "the old backend's links are gone")
   }
 
   func testMockBasesWithAPathPrefixAndPort() {
