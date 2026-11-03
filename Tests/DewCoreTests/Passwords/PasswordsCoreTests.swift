@@ -112,7 +112,7 @@ final class KeychainPasswordStoreQueryTests: XCTestCase {
     XCTAssertEqual(query[kSecAttrAccount as String] as? String, "octo")
     XCTAssertEqual(query[kSecAttrProtocol as String] as? String, kSecAttrProtocolHTTPS as String)
     XCTAssertEqual(query[kSecAttrAuthenticationType as String] as? String, kSecAttrAuthenticationTypeHTMLForm as String)
-    XCTAssertEqual((query[kSecAttrCreator as String] as? NSNumber)?.uint32Value, 0x4465_7742)
+    XCTAssertEqual((query[kSecAttrCreator as String] as? NSNumber)?.uint32Value, 0x4465_7742, "'DewB'")
     XCTAssertEqual(query[kSecUseDataProtectionKeychain as String] as? Bool, true)
     XCTAssertEqual(query[kSecAttrAccessGroup as String] as? String, "TEAM.com.dewbrowser.shared")
 

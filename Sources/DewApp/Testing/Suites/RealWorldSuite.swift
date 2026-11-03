@@ -165,7 +165,7 @@ final class RealWorldSuites: E2ESuiteProvider {
       return try await ctx.js(b, expression, timeout: evaluateTimeout)
     } catch {
       let ms = Double(e2eNowNs() - t0) / 1e6
-      let log = ctx.runner.options.resolvedUserDataDirectory.appendingPathComponent("Chromium/dew-engine.log")
+      let log = ctx.runner.options.dataDirectory.appendingPathComponent("Chromium/dew-engine.log")
       let name = "engine-log-\(E2EContext.slug(label)).log"
       if let data = try? Data(contentsOf: log), let url = ctx.attach(data, name: name) {
         ctx.log("\(label): JS evaluation failed after \(Int(ms)) ms (\(error)); engine log kept: \(url.path)")

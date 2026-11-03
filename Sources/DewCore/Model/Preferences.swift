@@ -7,6 +7,8 @@ import Observation
 ///
 /// Every `AppPreference` maps to a property here (`bool(_:)` / `setBool(_:_:)` are exhaustive): a preference can't be
 /// stored without the app being able to read it.
+///
+/// Each account has its own (`defaults` is the account's settings, in its folder).
 @MainActor
 @Observable
 public final class Preferences {

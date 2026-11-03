@@ -37,9 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// A reopen came while quitting: the app opens again once this process has gone.
   private var reopensAfterQuit = false
 
-  init(engine: any BrowserEngine, options: LaunchOptions) {
+  /// The account folder this launch opened (nil where the Mac's data isn't divided by account).
+  let accountData: AccountData?
+
+  init(engine: any BrowserEngine, options: LaunchOptions, accountData: AccountData? = nil) {
     self.engine = engine
     self.options = options
+    self.accountData = accountData
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
@@ -50,10 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
     do {
-      let defaults = Self.profileDefaults(options)
+      let machineDefaults = Self.profileDefaults(options)
+      let defaults = accountData.map(AccountDataWiring.accountDefaults) ?? machineDefaults
       // Dev instances and test runs take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
       if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
-      let services = try AppServices(engine: engine, userDataDirectory: options.resolvedUserDataDirectory, defaults: defaults)
+      let services = try AppServices(engine: engine, userDataDirectory: options.dataDirectory, defaults: defaults,
+                                     machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
@@ -64,12 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       installBackend(app: app, commands: commands)
       services.start()
       app.start()
-      lookForPreviousRunCrashes(app: app, defaults: defaults)
+      lookForPreviousRunCrashes(app: app, defaults: machineDefaults)
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
       // plays instead (`SignInIntro`), and counts as the one. Neither in a dev copy, a test run or a background launch.
-      let introStore = FirstLaunchIntroStore(defaults: app.defaults)
+      let introStore = FirstLaunchIntroStore(defaults: app.machineDefaults)
       let introHeldBack = FirstLaunchIntro.isHeldBack(devOrTest: options.isDevOrTestLaunch,
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
@@ -103,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         intro.play()
       } else {
         // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`).
-        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.resolvedUserDataDirectory,
+        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
                                         heldBack: introHeldBack)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
@@ -114,13 +120,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
       } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
-        ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.resolvedUserDataDirectory,
+        ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
                               noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
                               openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
                               quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
       } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
         LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
-                                        app: app, userDataDirectory: options.resolvedUserDataDirectory,
+                                        app: app, userDataDirectory: options.dataDirectory,
                                         quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
       }
       for url in pendingURLs { open(url) }
@@ -162,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Command registry + keyboard pipeline + Lazy Search (command-bar track), wired to the active window's state.
   private func installCommandSystem(app: AppState) -> CommandSystem {
-    let commands = CommandSystem(context: app, userDataDirectory: options.resolvedUserDataDirectory,
+    let commands = CommandSystem(context: app, userDataDirectory: options.dataDirectory,
                                  networkSuggestions: !options.mockEngine)
     commandSystem = commands
     app.commandSystem = commands
@@ -228,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.showQuickSearch()
       }
     }
-    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.resolvedUserDataDirectory)
+    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.dataDirectory)
     onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
@@ -250,7 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Built-in password manager: page script, script messages, navigation / close
   /// notifications; the shell shows its suggestions over pages and the title-bar key button.
   private func installPasswords(app: AppState, commands: CommandSystem) {
-    let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.resolvedUserDataDirectory)
+    let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.dataDirectory, account: accountData?.passwordScope)
+    // An account taking the open folder in this launch has its own saved passwords: the list read for no one goes.
+    accountData?.ownerDidChange = { [weak passwords] in passwords?.controller.storeDidChange() }
     self.passwords = passwords
     app.passwords = passwords
     importer?.savePasswords = { [weak passwords] logins in
@@ -283,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.
   private func installExtensionsSystem(app: AppState, commands: CommandSystem) {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
-                                      userDataDirectory: options.resolvedUserDataDirectory)
+                                      userDataDirectory: options.dataDirectory)
     app.extensions = extensions
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in
@@ -344,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// build silently; one that's still onboarding or signed out keeps its record, so the modal shows once it's in.
   private func presentWhatsNewIfNeeded(app: AppState) {
     guard let history = whatsNewHistory, let build = AppVersion.build() else { return }
-    let lastSeen = app.defaults.object(forKey: WhatsNewSchedule.lastSeenBuildKey) as? Int
+    let lastSeen = app.machineDefaults.object(forKey: WhatsNewSchedule.lastSeenBuildKey) as? Int
     // The release gate reads these log lines: keep their wording.
     switch WhatsNewSchedule.decide(history: history, currentBuild: build, lastSeen: lastSeen) {
     case .none:
@@ -361,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app.modals.present(.whatsNew(releases))
       AppUpdater.log.notice("whatsNew show builds=\(releases.map(\.build).map(String.init).joined(separator: ","), privacy: .public)")
     }
-    app.defaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
+    app.machineDefaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
   }
 
   /// Tries again when onboarding finishes or the person signs in (same rules; re-arms while still deferred).
@@ -447,6 +455,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ? directory.appendingPathComponent("settings.plist").standardizedFileURL.path
       : defaultsSuiteName(forProfile: directory)
     return UserDefaults(suiteName: suite) ?? .standard
+  }
+
+  /// The name of `profileDefaults`' domain (to read it whole: `UserDefaults.persistentDomain(forName:)`).
+  static func profileDefaultsDomain(_ options: LaunchOptions) -> String {
+    guard let directory = options.userDataDirectory else { return Bundle.main.bundleIdentifier ?? LaunchOptions.productionBundleIdentifier }
+    return options.settingsInProfile
+      ? directory.appendingPathComponent("settings.plist").standardizedFileURL.path
+      : defaultsSuiteName(forProfile: directory)
   }
 
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).

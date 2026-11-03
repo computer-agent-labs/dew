@@ -15,7 +15,15 @@ final class AppServices {
   @ObservationIgnored let session: SessionStore
   @ObservationIgnored let history: HistoryStore
   @ObservationIgnored let scheduler: ClockScheduler
+  /// The open account's settings (`settings.plist` in its folder; the Mac's where its data isn't divided by account).
   @ObservationIgnored let defaults: UserDefaults
+  /// This Mac's settings, whoever is signed in: the sign-in, the device id, what's new, the first-launch intro and crash
+  /// records.
+  @ObservationIgnored let machineDefaults: UserDefaults
+  /// Which account owns the data this launch has open (nil where the Mac's data isn't divided by account).
+  @ObservationIgnored let accountData: AccountData?
+  /// Where this launch's data lives: the open account's folder (the root where the Mac's data isn't divided).
+  @ObservationIgnored let dataDirectory: URL
   let library: BrowserLibrary
   let preferences: Preferences
   /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
@@ -86,15 +94,21 @@ final class AppServices {
   /// The display ⌥⌘N's bar was last shown on (`QuickSearchPanel.screen`): what's picked in it opens there.
   @ObservationIgnored var quickSearchScreen: (@MainActor () -> NSScreen?)?
 
-  init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard) throws {
+  init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard, machineDefaults: UserDefaults? = nil,
+       accountData: AccountData? = nil) throws {
     self.engine = engine
     self.defaults = defaults
+    self.machineDefaults = machineDefaults ?? defaults
+    self.accountData = accountData
+    dataDirectory = userDataDirectory
     let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
     database = try AppDatabase.open(at: dbURL)
     let library = try SessionStore.loadLibrary(from: database)
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
     self.library = library
+    // Custom icons saved under another folder (the Mac's root, before each account had its own data) are this folder's.
+    WorkspaceIconFiles.relocate(library.workspaces + library.archivedWorkspaces, to: userDataDirectory)
     session = SessionStore(database: database, library: library)
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()

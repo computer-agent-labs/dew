@@ -539,15 +539,19 @@ struct WorkspaceIconEditor: View {
     }
   }
 
-  /// Copies the image into the profile's app-support folder.
-  private func storeIcon(from url: URL) {
-    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Dew/WorkspaceIcons", isDirectory: true)
+  private func storeIcon(from url: URL) { app.storeWorkspaceIcon(from: url, for: workspace) }
+}
+
+extension AppState {
+  /// A custom workspace icon: the image is copied into this launch's data folder, the open account's
+  /// (`WorkspaceIconFiles`).
+  func storeWorkspaceIcon(from url: URL, for workspace: Workspace) {
+    let dir = WorkspaceIconFiles.directory(in: dataDirectory)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let dest = dir.appendingPathComponent("\(workspace.id.uuidString).\(url.pathExtension.isEmpty ? "png" : url.pathExtension)")
     try? FileManager.default.removeItem(at: dest)
     guard (try? FileManager.default.copyItem(at: url, to: dest)) != nil else { return }
-    app.actions.editWorkspace(workspace, iconURL: .some(dest))
+    actions.editWorkspace(workspace, iconURL: .some(dest))
   }
 }
 

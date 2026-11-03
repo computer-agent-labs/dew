@@ -3,17 +3,33 @@ import Security
 
 /// Website logins in the macOS Keychain as internet passwords: server = host, account = username,
 /// protocol https, authentication type HTML form, label "host (label or username)", description "Web form password",
-/// the user label in the comment, and a creator code marking Dew items — queries are always scoped to that
-/// marker, so Dew never lists or reads other apps' passwords.
+/// the user label in the comment, and a creator code marking Dew's items (`creator`, 'DewB') — queries are always scoped
+/// to that marker, so Dew never lists or reads other apps' passwords.
 ///
 /// Items go to the data-protection keychain in the app's own access group (iCloud-synchronizable: Dew passes
 /// `synchronizable` true). Builds without a keychain entitlement (ad-hoc signed development
 /// builds) get `errSecMissingEntitlement`; the store then falls back to the login keychain for the session.
 /// SigmaOS's items live in SigmaOS's own access group and can't be read: users bring them over with the Passwords
 /// app's CSV export (`PasswordCSV`).
+///
+/// Each Dew account's logins are its own: with an account scope, every item carries the account in its security domain
+/// (`dew-account:<id>`, part of an internet password's unique key, so two accounts can each keep a login for the same
+/// site and username) and every query asks for it. The domain would sync with a synchronizable item; shipped builds
+/// have no keychain entitlement, so they use the login keychain, where items don't sync.
+/// Items saved before logins had an account go to the account that takes the Mac's
+/// data from before accounts (`migrateItems`).
+///
+/// Items earlier builds wrote under an older creator code (`legacyCreator`) are
+/// re-tagged to 'DewB' in place, in the same pass, and read as a fallback
+/// until then.
 public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
-  /// 'DewB'.
+  /// 'DewB': every item Dew writes.
   public static let creator: UInt32 = 0x4465_7742
+  /// Items earlier builds wrote under an older code: re-tagged to `creator` (`migrateItems`) and still read
+  /// until then.
+  public static let legacyCreator: UInt32 = 0x4465_7742
+  /// What reads look for, Dew's own first.
+  static let readCreators = [creator, legacyCreator]
   public static let itemDescription = "Web form password"
 
   public struct Configuration: Sendable {
@@ -22,27 +38,39 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     public var accessGroup: String?
     /// Whether new items sync through iCloud Keychain (data-protection keychain only).
     public var synchronizable: @Sendable () -> Bool
+    /// Whose logins these are. Nil: not divided by account (every Dew item, as before accounts had their own).
+    public var account: PasswordAccountScope?
 
-    public init(useDataProtectionKeychain: Bool = true, accessGroup: String? = nil, synchronizable: @escaping @Sendable () -> Bool = { false }) {
+    public init(useDataProtectionKeychain: Bool = true, accessGroup: String? = nil, synchronizable: @escaping @Sendable () -> Bool = { false },
+                account: PasswordAccountScope? = nil) {
       self.useDataProtectionKeychain = useDataProtectionKeychain
       self.accessGroup = accessGroup
       self.synchronizable = synchronizable
+      self.account = account
     }
   }
 
   private let lock = NSLock()
   private var configuration: Configuration
   private var dataProtection: Bool
+  private let keychain: any KeychainItems
+  /// Whose items were migrated in this process (an account id, or "" when the store isn't divided).
+  private var migratedFor: String?
 
-  public init(configuration: Configuration = Configuration()) {
+  public init(configuration: Configuration = Configuration(), keychain: any KeychainItems = SystemKeychain()) {
     self.configuration = configuration
     self.dataProtection = configuration.useDataProtectionKeychain
+    self.keychain = keychain
   }
+
+  /// The security domain an account's items carry.
+  public static func securityDomain(account: String) -> String { "dew-account:\(account)" }
 
   // MARK: Queries (pure; unit-tested)
 
-  /// Base query for Dew internet passwords, optionally for one host / account.
-  public static func baseQuery(host: String? = nil, username: String? = nil, dataProtection: Bool, accessGroup: String?) -> [String: Any] {
+  /// Base query for Dew's internet passwords (`creator`, or the legacy one), optionally for one host / account.
+  public static func baseQuery(host: String? = nil, username: String? = nil, dataProtection: Bool, accessGroup: String?,
+                               securityDomain: String? = nil, creator: UInt32 = creator) -> [String: Any] {
     var query: [String: Any] = [
       kSecClass as String: kSecClassInternetPassword,
       kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
@@ -51,6 +79,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     ]
     if let host { query[kSecAttrServer as String] = host }
     if let username { query[kSecAttrAccount as String] = username }
+    if let securityDomain { query[kSecAttrSecurityDomain as String] = securityDomain }
     if dataProtection {
       query[kSecUseDataProtectionKeychain as String] = true
       if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
@@ -73,58 +102,159 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   // MARK: PasswordStore
 
   public func credentials() throws -> [SavedCredential] {
-    try run { (dataProtection, group) -> Outcome<[SavedCredential]> in
-      var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group)
-      query[kSecMatchLimit as String] = kSecMatchLimitAll
-      query[kSecReturnAttributes as String] = true
-      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-      var result: CFTypeRef?
-      let status = SecItemCopyMatching(query as CFDictionary, &result)
-      if status == errSecItemNotFound { return .success([]) }
-      guard status == errSecSuccess else { return .failure(status) }
-      let items = (result as? [[String: Any]]) ?? []
-      return .success(items.compactMap { item in
-        guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { return nil }
-        return SavedCredential(host: host, username: username, label: item[kSecAttrComment as String] as? String ?? "")
-      })
+    let scope = try scope()
+    if case .nobody = scope { return [] }
+    let domain = scope.domain
+    return try run { (dataProtection, group) -> Outcome<[SavedCredential]> in
+      var found: [SavedCredential] = []
+      var seen = Set<String>()
+      for creator in Self.readCreators {
+        var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: domain, creator: creator)
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        query[kSecReturnAttributes as String] = true
+        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        let (status, result) = keychain.copyMatching(query)
+        if status == errSecItemNotFound { continue }
+        guard status == errSecSuccess else { return .failure(status) }
+        for item in (result as? [[String: Any]]) ?? [] {
+          guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
+          let credential = SavedCredential(host: host, username: username, label: item[kSecAttrComment as String] as? String ?? "")
+          // Dew's own first: a legacy copy of the same login isn't listed twice.
+          if seen.insert(credential.id).inserted { found.append(credential) }
+        }
+      }
+      return .success(found)
     }
   }
 
   public func password(host: String, username: String) throws -> String? {
-    try run { (dataProtection, group) -> Outcome<String?> in
-      var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group)
-      query[kSecMatchLimit as String] = kSecMatchLimitOne
-      query[kSecReturnData as String] = true
-      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-      var result: CFTypeRef?
-      let status = SecItemCopyMatching(query as CFDictionary, &result)
-      if status == errSecItemNotFound { return .success(nil) }
-      guard status == errSecSuccess else { return .failure(status) }
-      return .success((result as? Data).flatMap { String(data: $0, encoding: .utf8) })
+    let scope = try scope()
+    if case .nobody = scope { return nil }
+    let domain = scope.domain
+    return try run { (dataProtection, group) -> Outcome<String?> in
+      for creator in Self.readCreators {
+        var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
+                                   securityDomain: domain, creator: creator)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
+        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        let (status, result) = keychain.copyMatching(query)
+        if status == errSecItemNotFound { continue }
+        guard status == errSecSuccess else { return .failure(status) }
+        return .success((result as? Data).flatMap { String(data: $0, encoding: .utf8) })
+      }
+      return .success(nil)
     }
   }
 
   public func save(host: String, username: String, password: String, label: String) throws {
+    let scope = try scope()
+    if case .nobody = scope { throw PasswordStoreError.noAccount }
+    let domain = scope.domain
     let sync = configuration.synchronizable()
     try run { (dataProtection, group) -> Outcome<Void> in
-      var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group)
-      if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-      // Replace rather than update: the synchronizable flag can't be changed in place.
-      let deleted = SecItemDelete(match as CFDictionary)
-      guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
-      var add = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group)
+      // Replace rather than update: the synchronizable flag can't be changed in place (a legacy copy goes too).
+      for creator in Self.readCreators {
+        var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
+                                   securityDomain: domain, creator: creator)
+        if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        let deleted = keychain.delete(match)
+        guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
+      }
+      var add = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
       add.merge(Self.newItemAttributes(host: host, username: username, password: password, label: label, synchronizable: sync && dataProtection)) { _, new in new }
-      let status = SecItemAdd(add as CFDictionary, nil)
+      let status = keychain.add(add)
       return status == errSecSuccess ? .success(()) : .failure(status)
     }
   }
 
   public func delete(host: String, username: String) throws {
+    let scope = try scope()
+    if case .nobody = scope { return }
+    let domain = scope.domain
     try run { (dataProtection, group) -> Outcome<Void> in
-      var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group)
-      if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
-      let status = SecItemDelete(query as CFDictionary)
-      return status == errSecSuccess || status == errSecItemNotFound ? .success(()) : .failure(status)
+      for creator in Self.readCreators {
+        var query = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group,
+                                   securityDomain: domain, creator: creator)
+        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        let status = keychain.delete(query)
+        guard status == errSecSuccess || status == errSecItemNotFound else { return .failure(status) }
+      }
+      return .success(())
+    }
+  }
+
+  // MARK: Accounts
+
+  /// Whose items this store's queries are for.
+  private enum Scope {
+    /// Not divided by account: every Dew item.
+    case everyone
+    /// Divided, but no account owns the open data yet: nothing to read, nowhere to save.
+    case nobody
+    /// The account's items (its security domain).
+    case account(domain: String)
+
+    var domain: String? { if case .account(let domain) = self { return domain } else { return nil } }
+  }
+
+  /// The scope for this store's queries. Migrates its items first (once per launch: a cheap listing when there's
+  /// nothing left to do): legacy-coded ones are re-tagged, and the ones from before logins had an account are adopted
+  /// when this account takes them.
+  private func scope() throws -> Scope {
+    guard let account = configuration.account else {
+      if lock.withLock({ migratedFor != "" }) {
+        try migrateItems(into: nil, adoptingUnscoped: false)
+        lock.withLock { migratedFor = "" }
+      }
+      return .everyone
+    }
+    guard let id = account.accountID else { return .nobody }
+    let domain = Self.securityDomain(account: id)
+    if lock.withLock({ migratedFor != id }) {
+      try migrateItems(into: domain, adoptingUnscoped: account.adoptsUnscopedItems)
+      lock.withLock { migratedFor = id }
+    }
+    return .account(domain: domain)
+  }
+
+  /// One pass over Dew's items, each updated in place by its persistent reference (nothing deleted or copied; its
+  /// password and synchronizable flag stay as they were):
+  /// - a legacy-coded item (`legacyCreator`) of `domain` (every one, when `domain` is nil) gets Dew's creator code;
+  /// - with `adoptingUnscoped`, an item without an account (saved before logins had one) gets `domain`, and Dew's code.
+  /// Another account's items, and other apps' (any other creator code, or none), are never touched. An item that can't
+  /// be updated is left as it was and still read (the legacy code is a read fallback; an unscoped one whose login the
+  /// account already has stays unscoped). Returns how many changed.
+  @discardableResult
+  public func migrateItems(into domain: String?, adoptingUnscoped: Bool) throws -> Int {
+    try run { (dataProtection, group) -> Outcome<Int> in
+      var changed = 0
+      for creator in Self.readCreators {
+        var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, creator: creator)
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        query[kSecReturnAttributes as String] = true
+        query[kSecReturnPersistentRef as String] = true
+        if dataProtection { query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        let (status, result) = keychain.copyMatching(query)
+        if status == errSecItemNotFound { continue }
+        guard status == errSecSuccess else { return .failure(status) }
+        for item in (result as? [[String: Any]]) ?? [] {
+          guard let ref = item[kSecValuePersistentRef as String] as? Data,
+                let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
+          let itemDomain = item[kSecAttrSecurityDomain as String] as? String ?? ""
+          var changes: [String: Any] = [:]
+          if adoptingUnscoped, itemDomain.isEmpty, let domain { changes[kSecAttrSecurityDomain as String] = domain }
+          let ours = domain == nil || itemDomain == domain || changes[kSecAttrSecurityDomain as String] != nil
+          if creator == Self.legacyCreator, ours { changes[kSecAttrCreator as String] = NSNumber(value: Self.creator) }
+          guard !changes.isEmpty else { continue }
+          // The item by its reference, narrowed to its own creator, site and username besides.
+          var match = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, creator: creator)
+          match[kSecValuePersistentRef as String] = ref
+          if dataProtection { match[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+          if keychain.update(match, changes) == errSecSuccess { changed += 1 }
+        }
+      }
+      return .success(changed)
     }
   }
 
@@ -149,4 +279,47 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
       throw PasswordStoreError.keychain(status)
     }
   }
+}
+
+/// Whose logins a `KeychainPasswordStore` keeps: the account that owns the open data (`AccountData`), readable from any
+/// thread. Nil while no account owns it (signed out, or a session not yet placed).
+public final class PasswordAccountScope: @unchecked Sendable {
+  private let lock = NSLock()
+  private var id: String?
+  /// The open data is the Mac's from before accounts had their own: its account takes the logins saved before then.
+  public let adoptsUnscopedItems: Bool
+
+  public init(accountID: String?, adoptsUnscopedItems: Bool) {
+    id = accountID
+    self.adoptsUnscopedItems = adoptsUnscopedItems
+  }
+
+  public var accountID: String? {
+    get { lock.withLock { id } }
+    set { lock.withLock { id = newValue } }
+  }
+}
+
+/// The Keychain calls `KeychainPasswordStore` makes (`SystemKeychain`; a fake in tests, which never touch the Keychain).
+public protocol KeychainItems: Sendable {
+  func copyMatching(_ query: [String: Any]) -> (OSStatus, CFTypeRef?)
+  func add(_ attributes: [String: Any]) -> OSStatus
+  func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus
+  func delete(_ query: [String: Any]) -> OSStatus
+}
+
+public struct SystemKeychain: KeychainItems {
+  public init() {}
+
+  public func copyMatching(_ query: [String: Any]) -> (OSStatus, CFTypeRef?) {
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    return (status, result)
+  }
+
+  public func add(_ attributes: [String: Any]) -> OSStatus { SecItemAdd(attributes as CFDictionary, nil) }
+  public func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus {
+    SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+  }
+  public func delete(_ query: [String: Any]) -> OSStatus { SecItemDelete(query as CFDictionary) }
 }

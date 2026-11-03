@@ -54,16 +54,17 @@ final class PasswordsSystem {
       || ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0 == "--passwords-test-store" }
   }
 
+  /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).
   init(commands: CommandSystem, store: any PasswordStore? = nil,
        authenticator: any PasswordsAuthenticating = PasswordsSystem.usesTestStore ? AllowingAuthenticator() : LocalAuthenticator(),
-       userDataDirectory: URL) {
+       userDataDirectory: URL, account: PasswordAccountScope? = nil) {
     self.commands = commands
     self.authenticator = authenticator
     self.settingsURL = userDataDirectory.appendingPathComponent("passwords.json")
     let settings = Self.loadSettings(settingsURL)
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
     let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
-                                             : KeychainPasswordStore(configuration: .init(synchronizable: { true })))
+                                             : KeychainPasswordStore(configuration: .init(synchronizable: { true }, account: account)))
     self.controller = PasswordsController(store: store, importedPasswords: settings.importedPasswords)
     commands.passwords = self
     controller.isActive = isBuiltInDefault

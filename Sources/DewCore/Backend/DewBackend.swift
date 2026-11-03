@@ -21,13 +21,15 @@ public final class DewBackend {
   /// Shows a toast (title, subtitle, SF Symbol, negative?).
   @ObservationIgnored public var toast: ((_ title: String, _ subtitle: String?, _ icon: String, _ negative: Bool) -> Void)?
 
+  /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
+  /// settings), the same where the Mac's data isn't divided by account.
   public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(), tokenStore: any DewTokenStore,
-              defaults: UserDefaults) {
+              defaults: UserDefaults, accountDefaults: UserDefaults? = nil) {
     self.config = config
     let api = DewAPIClient(config: config, transport: transport)
     self.api = api
     account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults)
-    dewAgentSettings = DewAgentSettings(defaults: defaults)
+    dewAgentSettings = DewAgentSettings(defaults: accountDefaults ?? defaults)
   }
 
   public func start() {
@@ -47,7 +49,7 @@ public final class DewBackend {
   }
 }
 
-/// Dew Agent preferences, under their UserDefaults keys, in the profile's defaults.
+/// Dew Agent preferences, in the account's defaults.
 @MainActor
 @Observable
 public final class DewAgentSettings {

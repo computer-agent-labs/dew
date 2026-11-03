@@ -20,6 +20,9 @@ final class AppState {
   var history: HistoryStore { services.history }
   var scheduler: ClockScheduler { services.scheduler }
   var defaults: UserDefaults { services.defaults }
+  var machineDefaults: UserDefaults { services.machineDefaults }
+  var accountData: AccountData? { services.accountData }
+  var dataDirectory: URL { services.dataDirectory }
   var library: BrowserLibrary { services.library }
   var preferences: Preferences { services.preferences }
   /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.

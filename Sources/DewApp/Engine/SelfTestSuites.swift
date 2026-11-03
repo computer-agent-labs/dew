@@ -2850,10 +2850,10 @@ extension SelfTestRunner {
     check("restore-no-internal-page-as-tab", !internalAsTab, "tabs=\(harness.tabs.map { $0.handle.state.url?.absoluteString ?? "nil" })")
     check("restore-relaunch-loads", loaded, "loaded=\(loaded) url=\(t.handle.state.url?.absoluteString ?? "nil")")
     // Chromium deletes chromium.log when it starts: the killed run's is kept beside this run's.
-    let chromium = harness.options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+    let chromium = harness.options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
     let kept = ["chromium.previous.log", "chromium.log"].filter { FileManager.default.fileExists(atPath: chromium.appendingPathComponent($0).path) }
     check("restore-previous-chromium-log-kept", kept.count == 2, "present: \(kept)")
-    let log = (try? String(contentsOf: harness.options.resolvedUserDataDirectory.appendingPathComponent("Chromium/dew-engine.log"), encoding: .utf8)) ?? ""
+    let log = (try? String(contentsOf: harness.options.dataDirectory.appendingPathComponent("Chromium/dew-engine.log"), encoding: .utf8)) ?? ""
     notes.append("session data: " + (log.components(separatedBy: "\n").filter { $0.contains("dropped Chromium's own session data") }.last ?? "none dropped at this launch"))
   }
 }

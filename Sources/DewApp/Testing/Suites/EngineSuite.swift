@@ -800,7 +800,7 @@ final class EngineSuites: E2ESuiteProvider {
       // MARK: Engine log
       s.test("engine log: dew-engine.log rotates past its size limit, keeping one previous file; a page's console only in development builds",
              requires: web) { ctx in
-        let dir = ctx.runner.options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+        let dir = ctx.runner.options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
         let log = dir.appendingPathComponent("dew-engine.log"), previous = dir.appendingPathComponent("dew-engine.previous.log")
         @MainActor func text(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
         @MainActor func size(_ url: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? -1 }

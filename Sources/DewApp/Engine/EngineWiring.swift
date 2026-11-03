@@ -52,14 +52,15 @@ enum EngineWiring {
     // `isAudible` still follows them (`engine/media: audible state + mute` passes muted).
     if E2EBackground.enabled { switches["mute-audio"] = .some(nil) }
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
-    let defaults = AppDelegate.profileDefaults(options)
+    // The open account's (its folder is chosen before the engine starts; `AccountDataWiring.open`).
+    let defaults = AccountDataWiring.settings(options)
     let features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))
     if !features.isEmpty {
       let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["enable-features"] = .some((passed + features).joined(separator: ","))
     }
     let engineOptions = EngineOptions(
-      userDataDirectory: options.resolvedUserDataDirectory.appendingPathComponent("Chromium", isDirectory: true),
+      userDataDirectory: options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true),
       useMockKeychain: options.useMockKeychain,
       inProcessGPU: options.inProcessGPU,
       remoteDebuggingPort: options.remoteDebuggingPort,

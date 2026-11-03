@@ -1405,7 +1405,7 @@ extension E2EContext {
   }
 
   // Relaunch expectations live in the (shared) user-data directory.
-  private var expectedURL: URL { runner.options.resolvedUserDataDirectory.appendingPathComponent("e2e-persist-expected.json") }
+  private var expectedURL: URL { runner.options.dataDirectory.appendingPathComponent("e2e-persist-expected.json") }
 
   func persistExpected(_ values: [String: String]) throws {
     var cur = persistedExpected()

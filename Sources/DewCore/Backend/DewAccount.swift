@@ -4,9 +4,10 @@ import Observation
 /// The Dew account: sign-in with an emailed code or link, Apple or Google; the hourly check-in; log out; bringing a
 /// SigmaOS profile over.
 ///
-/// Local-first: signing in or out never touches workspaces and pages. The session token is kept in the profile's
-/// `DewTokenStore`; the rest of the profile (email, name…) in the profile's defaults so it shows at launch before the
-/// check-in answers. Failures are reported (`signInStep = .failed`, `lastError`).
+/// Signing in or out never deletes workspaces and pages, and each account's are its own: a session runs only on its own
+/// account's data (`accountData`; a session for another account opens in a launch of its own). The session token is
+/// kept in the Mac's `DewTokenStore`; the rest of the profile (email, name…) in the Mac's defaults so it shows at
+/// launch before the check-in answers. Failures are reported (`signInStep = .failed`, `lastError`).
 @MainActor
 @Observable
 public final class DewAccount {
@@ -127,13 +128,19 @@ public final class DewAccount {
   @ObservationIgnored public var onSignedOut: (() -> Void)?
   /// A check-in found an account without a name ("How should we call you?").
   @ObservationIgnored public var onMissingName: (() -> Void)?
+  /// The account folder this launch has open (`AccountData`). A session for another account never runs on it: the
+  /// sign-in, or the check-in that names the account, hands it to a launch on that account's folder. Nil: the Mac's
+  /// data isn't divided by account (automated runs, unit tests).
+  @ObservationIgnored public var accountData: AccountData?
 
   public static let profileDefaultsKey = "dewAccount.profile"
   /// Accounts made on this Mac whose setup isn't finished (lowercased emails). It outlives sign-out, so signing out
   /// mid-setup and back in doesn't skip it.
   public static let newAccountsDefaultsKey = "dewAccount.newAccounts"
   public static let checkInInterval: TimeInterval = 60 * 60
-  /// Dew's session tokens; anything else in the store is a session an earlier build kept.
+  /// The account folders couldn't be written (`AccountSessionPlacement.unavailable`).
+  nonisolated public static let dataUnavailableMessage = "Dew couldn't save your sign-in on this Mac. Check there's free disk space, then try again."
+  /// Dew's session tokens. Anything else in the store isn't a Dew session (one an earlier build kept): signed out.
   public static let tokenPrefix = "dew_"
 
   public init(api: DewAPIClient, tokenStore: any DewTokenStore, defaults: UserDefaults) {
@@ -152,6 +159,14 @@ public final class DewAccount {
       profile = defaults.data(forKey: Self.profileDefaultsKey).flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
       isSignedIn = true
     }
+  }
+
+  /// Signed in, and the data this launch has open is the signed-in account's: what reads or writes the account's cloud
+  /// session (sync) waits for this. False only while a stored session isn't placed yet (its first check-in places it).
+  public var ownsOpenData: Bool {
+    guard isSignedIn, token != nil else { return false }
+    guard let accountData else { return true }
+    return accountData.owns(profile?.userID)
   }
 
   /// At launch: check in with a stored session and start the timer.
@@ -315,9 +330,26 @@ public final class DewAccount {
     }
   }
 
-  /// Keeps the session the server gave, then checks in.
+  /// Keeps the session the server gave, then checks in. A session for an account whose data isn't the open data is
+  /// kept for the launch that opens it, and isn't signed in here.
   func finishSignIn(_ signIn: DewAPIClient.SignIn, method: DewSignInMethod) async throws {
     let previousToken = token
+    let placement = accountData?.place(accountID: signIn.user.id, email: signIn.user.email, token: signIn.token) ?? .here
+    if placement == .unavailable {
+      // Neither here nor in another launch: the session isn't kept (and ends on the server).
+      Task { [api] in try? await api.logOut(token: signIn.token) }
+      throw AccountDataUnavailableError()
+    }
+    if placement == .elsewhere {
+      try tokenStore.save(signIn.token)
+      if let previousToken, previousToken != signIn.token { Task { [api] in try? await api.logOut(token: previousToken) } }
+      var p = Profile(userID: signIn.user.id, email: signIn.user.email, name: signIn.user.name, signInMethod: method)
+      apply(signIn.user, to: &p)
+      if let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: Self.profileDefaultsKey) }
+      if signIn.isNew { newAccounts.insert(signIn.user.email.lowercased()) }
+      handOff()
+      return
+    }
     try tokenStore.save(signIn.token)
     token = signIn.token
     if let previousToken, previousToken != signIn.token { Task { [api] in try? await api.logOut(token: previousToken) } }
@@ -350,7 +382,7 @@ public final class DewAccount {
     defer { isCheckingIn = false }
     do {
       let checkIn = try await api.me(token: token)
-      guard token == self.token else { return }
+      guard token == self.token, placeSession(of: checkIn.user, token: token) else { return }
       apply(checkIn)
       lastError = nil
       onUserRefreshed?(checkIn.user, false)
@@ -367,7 +399,10 @@ public final class DewAccount {
     guard let token else { throw DewAPIError.notSignedIn }
     do {
       let checkIn = try await api.me(token: token)
-      if token == self.token { apply(checkIn) }
+      if token == self.token {
+        guard placeSession(of: checkIn.user, token: token) else { throw DewAPIError.notSignedIn }
+        apply(checkIn)
+      }
       return checkIn.user
     } catch let error as DewAPIError where error.isUnauthorized {
       if token == self.token { logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false) }
@@ -434,6 +469,45 @@ public final class DewAccount {
     signedOutReason = reason
     defaults.removeObject(forKey: Self.profileDefaultsKey)
     onSignedOut?()
+    accountData?.signedOut(byUser: reason == nil)
+  }
+
+  // MARK: Account data
+
+  /// The stored session's account, as a check-in names it, against the open data: true when it runs here (the data is
+  /// its own, or no account's and it has none on this Mac). Otherwise the session is handed to a launch on its own data.
+  private func placeSession(of user: DewUser, token: String) -> Bool {
+    guard let accountData, !accountData.owns(user.id) else { return true }
+    switch accountData.place(accountID: user.id, email: user.email, token: token) {
+    case .here: return true
+    case .unavailable:
+      // Not placed: it stays signed in on data no account owns, and nothing of the account's is synced
+      // (`ownsOpenData`). The next check-in tries again; nothing relaunches.
+      lastError = Self.dataUnavailableMessage
+      return false
+    case .elsewhere: break
+    }
+    var p = profile ?? Profile(email: user.email)
+    apply(user, to: &p)
+    if let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: Self.profileDefaultsKey) }
+    handOff()
+    return false
+  }
+
+  /// The stored session belongs on another account's data: nothing here is signed in to it any more (the token stays in
+  /// the store for that launch), and the app opens that data (`AccountData.openElsewhere`). The card stays busy until
+  /// then.
+  private func handOff() {
+    timers.forEach { $0.cancel() }
+    timers = []
+    token = nil
+    profile = nil
+    dewAgentUsage = nil
+    let wasSignedIn = isSignedIn
+    isSignedIn = false
+    signInStep = .working
+    if wasSignedIn { onSignedOut?() }
+    accountData?.openElsewhere?()
   }
 
   // MARK: Helpers
@@ -485,6 +559,7 @@ public final class DewAccount {
   /// What a failed sign-in says (`signInStep = .failed`): plain words. The server's messages are written for people, so
   /// they're shown as they are; the rest is said here. `link` / `code`: the email's link or code was refused.
   public static func signInFailureMessage(_ error: any Error, link: Bool = false, code: Bool = false) -> String {
+    if error is AccountDataUnavailableError { return dataUnavailableMessage }
     guard let error = error as? DewAPIError else {
       if error is URLError { return "Couldn't reach Dew. Check your internet connection and try again." }
       return "Something went wrong signing in. Please try again."
@@ -508,4 +583,12 @@ public final class DewAccount {
       return "Something went wrong signing in. Please try again."
     }
   }
+}
+
+/// The account folders couldn't be written, so a sign-in couldn't be placed (`AccountSessionPlacement.unavailable`). A
+/// passing condition (disk full, permissions), not the server's answer: callers that retry treat it as one to retry
+/// (`DewAPIError.from` maps it to `.transport`).
+public struct AccountDataUnavailableError: LocalizedError, Equatable, Sendable {
+  public init() {}
+  public var errorDescription: String? { DewAccount.dataUnavailableMessage }
 }

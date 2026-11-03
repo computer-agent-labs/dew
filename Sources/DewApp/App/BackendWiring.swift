@@ -4,10 +4,9 @@ import DewCore
 /// Dew's server in the app: which server and token store, and the hooks it needs (modals, toasts, sign-in links).
 extension AppDelegate {
   /// api.dewbrowser.com, or another server given by `--dew-api` (a dev deployment, or the E2E mock under `/mock-api`).
-  /// Automated runs, other servers and copies with another bundle id keep the session token in a file in the profile,
-  /// never in the Keychain.
+  /// `defaults`: the Mac's (the sign-in); `accountDefaults`: the open account's.
   /// Nil when there is neither: a build without a server has no account.
-  static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults) -> DewBackend? {
+  static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults, accountDefaults: UserDefaults) -> DewBackend? {
     let config: DewBackendConfig
     let deviceID = deviceID(defaults: defaults)
     if let api = options.dewAPIBase {
@@ -17,14 +16,18 @@ extension AppDelegate {
     } else {
       return nil
     }
-    let store: any DewTokenStore
+    return DewBackend(config: config, tokenStore: tokenStore(options: options), defaults: defaults, accountDefaults: accountDefaults)
+  }
+
+  /// The Mac's session store, whoever it is for (the launch reads it to choose the account folder,
+  /// `AccountDataWiring`). Automated runs, other servers and copies with another bundle id keep the token in a file in
+  /// the data root, never in the Keychain.
+  static func tokenStore(options: LaunchOptions) -> any DewTokenStore {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
-      store = FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-account.token"))
-    } else {
-      let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
-      store = KeychainDewTokenStore(profileKey: profileKey)
+      return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-account.token"))
     }
-    return DewBackend(config: config, tokenStore: store, defaults: defaults)
+    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+    return KeychainDewTokenStore(profileKey: profileKey)
   }
 
   /// This Mac and profile, as the server knows it: a random id kept in the profile's defaults, bound to this Mac's
@@ -50,13 +53,19 @@ extension AppDelegate {
   }
 
   func installBackend(app: AppState, commands: CommandSystem) {
-    guard let backend = Self.makeDewBackend(options: options, defaults: app.defaults) else {
+    guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults) else {
       // No server: no account to ask for, and no sign-in, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false
       return
     }
     app.backend = backend
+    if let accountData = app.accountData {
+      backend.account.accountData = accountData
+      // A session for another account, or Log out: the app opens that account's data (or none) in a new launch.
+      accountData.openElsewhere = { [weak env = commands.env] in env?.relaunchApp() }
+      accountData.signedOutByUser = { [weak env = commands.env] in env?.relaunchApp() }
+    }
     commands.env.backend = backend
     let env = commands.env
     backend.openURL = { [weak app] url in
@@ -88,7 +97,7 @@ extension AppDelegate {
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
     backend.account.onUserRefreshed = { [weak app] _, _ in app?.reconcileAccountOnboarding() }
     app.reconcileAccountOnboarding()
-    app.installCloudSync(backend: backend, modals: env.modals, userDataDirectory: options.resolvedUserDataDirectory)
+    app.installCloudSync(backend: backend, modals: env.modals, userDataDirectory: options.dataDirectory)
     backend.start()
   }
 

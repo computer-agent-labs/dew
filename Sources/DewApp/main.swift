@@ -61,7 +61,7 @@ final class DewApplication: DewEngineApplication {
 
 // The permission trial's copy reopened bare (macOS's own "Quit & Reopen"): again, with its trial arguments.
 TrialRelaunch.reopenWithTrialArgumentsIfNeeded()
-let launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
+var launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
 let app = DewApplication.shared
 
 MainActor.assumeIsolated {
@@ -86,11 +86,17 @@ MainActor.assumeIsolated {
   }
   // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
   if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
+  // Whose data this launch opens (each account has its own): before the engine, whose
+  // profile is in that folder.
+  var accountData: AccountData?
+  if !launchOptions.engineHarness {
+    do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
+  }
   let engine = EngineWiring.makeEngine(launchOptions)
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)
   } else {
-    let delegate = AppDelegate(engine: engine, options: launchOptions)
+    let delegate = AppDelegate(engine: engine, options: launchOptions, accountData: accountData)
     app.delegate = delegate
     E2EHooks.install(options: launchOptions, appDelegate: delegate)
   }

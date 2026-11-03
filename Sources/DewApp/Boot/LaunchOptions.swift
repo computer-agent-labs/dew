@@ -11,6 +11,12 @@ struct LaunchOptions: Sendable {
   var remoteDebuggingPort: Int?
   /// Root directory for all app data (defaults to ~/Library/Application Support/Dew).
   var userDataDirectory: URL?
+  /// `--account-data[=on|off]`: whether this launch divides the Mac's data by account (`AccountDataWiring`). Nil: on,
+  /// except in automated runs.
+  var accountData: Bool?
+  /// The open account's folder inside the root (`AccountDataWiring.open`, before the engine starts); nil while the
+  /// Mac's data isn't divided by account.
+  var accountDirectory: URL?
   /// Use the in-memory MockBrowserEngine instead of Chromium.
   var mockEngine = false
   /// Launch the bare engine harness window instead of the Dew UI.
@@ -59,6 +65,7 @@ struct LaunchOptions: Sendable {
       case "settings-in-profile": o.settingsInProfile = true
       case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
       case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch
+      case "account-data": o.accountData = value.map { $0 != "off" } ?? true
       case "NSDocumentRevisionsDebugMode", "ApplePersistenceIgnoreState": break
       default: o.passthroughSwitches[name] = value
       }
@@ -66,6 +73,11 @@ struct LaunchOptions: Sendable {
     return o
   }
 
+  /// Where this launch's data lives: the open account's folder, or the root where the Mac's data isn't divided by
+  /// account. The root itself keeps what is the Mac's (the profile lock, the token file, `Accounts/`).
+  var dataDirectory: URL { accountDirectory ?? resolvedUserDataDirectory }
+
+  /// The Mac's data root.
   var resolvedUserDataDirectory: URL {
     if let userDataDirectory { return userDataDirectory }
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

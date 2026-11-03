@@ -1,0 +1,524 @@
+import CryptoKit
+import Foundation
+import os
+
+/// Each Dew account's data on a Mac in a folder of its own.
+///
+/// The Mac's data root (`~/Library/Application Support/Dew`, or `--user-data-dir`) keeps what is the Mac's:
+/// the profile lock, the session token's file (automated runs) and `Accounts/`. `Accounts/<folder>/` is one account's
+/// data, laid out as the whole root was before accounts had their own (database, Chromium's profile with its cookie
+/// stores and extensions, favicons, the account's settings in `settings.plist`…), and `Accounts/accounts.json` says
+/// which account owns which folder and who is signed in.
+///
+/// One folder is open per launch (`AccountData`), chosen before the engine starts. A session for another account never
+/// runs on it: the app relaunches into that account's folder (`AccountData.place`).
+public struct AccountDataFolders: Sendable {
+  public let root: URL
+  public var accountsDirectory: URL { root.appendingPathComponent(Self.directoryName, isDirectory: true) }
+  var registryURL: URL { accountsDirectory.appendingPathComponent(Self.registryFileName) }
+
+  public static let directoryName = "Accounts"
+  static let registryFileName = "accounts.json"
+  /// In each claimed folder: whose it is (`Owner`), so the folder says so itself, and a lost registry is rebuilt.
+  static let ownerFileName = "account.json"
+  /// The account's own settings (its UserDefaults domain, by absolute path).
+  public static let settingsFileName = "settings.plist"
+  /// In a folder while the root's data is being moved into it: a registry lost meanwhile is rebuilt with the move still
+  /// under way, not finished.
+  static let movingMarkerFileName = ".moving-from-root"
+  /// A copy into a folder under way (`moveIntoFolder`): renamed to its own name once whole.
+  static let partialCopyPrefix = ".copying-"
+  /// Where anything the root gets after its data was divided is put aside (`prepare`): only a build without accounts of
+  /// their own writes there (a downgrade), and it's no account's to open.
+  public static let leftOverDirectoryName = "Left over"
+  /// What stays in the root: the Mac's, not an account's. Everything else there is data from before accounts had their
+  /// own, moved into a folder at the first launch that divides it (`prepare`).
+  public static let machineItems: Set<String> = [directoryName, leftOverDirectoryName, "Dew.lock", "dew-account.token",
+                                                 settingsFileName, ".DS_Store"]
+  static let log = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
+
+  public init(root: URL) {
+    self.root = root.standardizedFileURL
+  }
+
+  public func folderURL(_ name: String) -> URL { accountsDirectory.appendingPathComponent(name, isDirectory: true) }
+
+  // MARK: The registry
+
+  public struct Registry: Codable, Equatable, Sendable {
+    public var version = 1
+    public var folders: [Folder] = []
+    /// The account this Mac is signed in to, with its session token's digest: the token in the store is that account's
+    /// only while the digests match (a token saved by a launch that didn't get to say whose it was isn't anyone's yet).
+    public var signedIn: Session?
+
+    public init() {}
+
+    /// The root's data was moved into a folder already (or there was none, and the first folder was made): from then on
+    /// anything new in the root is left over, never an account's.
+    public var dividedRoot: Bool { folders.contains { $0.state == .ready } }
+
+    public func folder(named name: String) -> Folder? { folders.first { $0.name == name } }
+    public func folder(of accountID: String) -> Folder? { folders.first { $0.accountID == accountID && $0.state == .ready } }
+  }
+
+  public struct Folder: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+      /// The data from before accounts had their own is being moved in (`prepare` finishes it).
+      case moving
+      case ready
+    }
+    public var name: String
+    /// Nil: no account's yet. The next account signed in here without a folder of its own takes it.
+    public var accountID: String?
+    public var email: String?
+    /// The Mac's data from before accounts had their own (it goes to the first account signed in).
+    public var fromBeforeAccounts = false
+    public var state: State = .ready
+    public var created = Date()
+    public var claimed: Date?
+    /// No account's yet, but opened for a stored session no launch could place (its token's digest): what that session
+    /// did here (pages, website logins) is its own, so only it may take the folder. Any other account, or a signed-out
+    /// launch, gets a fresh folder, and this one is put aside (`unclaimedFolder`).
+    public var openedForSession: String?
+    /// Items of the root's data that neither moved nor copied into this folder: tried again at each launch, into this
+    /// folder (never put aside as left over).
+    public var unmovedItems: [String] = []
+  }
+
+  public struct Session: Codable, Equatable, Sendable {
+    public var accountID: String
+    public var email: String
+    public var tokenDigest: String
+  }
+
+  struct Owner: Codable, Equatable {
+    var accountID: String
+    var email: String
+  }
+
+  public func loadRegistry() -> Registry? {
+    guard let data = try? Data(contentsOf: registryURL) else { return nil }
+    return try? JSONDecoder.accounts.decode(Registry.self, from: data)
+  }
+
+  public func save(_ registry: Registry) throws {
+    try FileManager.default.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
+    try JSONEncoder.accounts.encode(registry).write(to: registryURL, options: .atomic)
+  }
+
+  /// The session token's digest, as the registry keeps it (never the token).
+  public static func digest(token: String) -> String {
+    SHA256.hash(data: Data(token.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
+
+  // MARK: Launch
+
+  /// What the Mac's session store holds at launch.
+  public struct StoredSession: Equatable, Sendable {
+    public var tokenDigest: String
+    /// The account the Mac's cached profile names (`DewAccount.Profile.userID`), trusted only the first time this
+    /// Mac's data is divided: that's how the data goes to the account signed in when the update first runs.
+    public var cachedAccountID: String?
+    public var cachedEmail: String?
+
+    public init(tokenDigest: String, cachedAccountID: String?, cachedEmail: String?) {
+      self.tokenDigest = tokenDigest
+      self.cachedAccountID = cachedAccountID
+      self.cachedEmail = cachedEmail
+    }
+  }
+
+  /// Gets the root ready to open a folder: the data from before accounts had their own moves into a folder of its own
+  /// (no account's yet), once; an interrupted move is finished; and the registry matches the folders on disk. Safe to
+  /// repeat after a crash at any point. `machineSettings`: the Mac's settings domain (its keys are copied into the moved
+  /// data's own settings, for the account that takes it).
+  ///
+  /// An item that won't move is left where it is and logged, never a reason not to open: the next launches put it
+  /// aside. Anything the root gets after the move (only a build without accounts of their own writes there) is put aside
+  /// in `Left over/`, not given a folder: it's no account's.
+  /// `settingsCopied`: called once the Mac's settings are in the moved data's own (`settings.plist`), with what was copied.
+  public func prepare(machineSettings: [String: Any]? = nil,
+                      settingsCopied: ((_ settings: [String: Any], _ into: URL) -> Void)? = nil) throws -> Registry {
+    let fm = FileManager.default
+    try fm.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
+    var registry = loadRegistry() ?? Registry()
+    reconcile(&registry)
+    if !registry.dividedRoot, !legacyItems().isEmpty, !registry.folders.contains(where: { $0.state == .moving }) {
+      registry.folders.append(Folder(name: UUID().uuidString, fromBeforeAccounts: true, state: .moving))
+      try save(registry)
+    }
+    for index in registry.folders.indices where registry.folders[index].state == .moving {
+      let folder = folderURL(registry.folders[index].name)
+      try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+      let marker = folder.appendingPathComponent(Self.movingMarkerFileName)
+      if !fm.fileExists(atPath: marker.path) { try Data().write(to: marker) }
+      for item in legacyItems() where !moveIntoFolder(item, folder) {
+        if !registry.folders[index].unmovedItems.contains(item.lastPathComponent) {
+          registry.folders[index].unmovedItems.append(item.lastPathComponent)
+        }
+      }
+      if let machineSettings {
+        let file = folder.appendingPathComponent(Self.settingsFileName)
+        Self.copySettings(machineSettings, into: file)
+        settingsCopied?(machineSettings, file)
+      }
+      registry.folders[index].state = .ready
+      try save(registry)
+      try? fm.removeItem(at: marker)
+    }
+    // What didn't move before goes on to its folder.
+    for index in registry.folders.indices where !registry.folders[index].unmovedItems.isEmpty {
+      let folder = folderURL(registry.folders[index].name)
+      let before = registry.folders[index].unmovedItems
+      registry.folders[index].unmovedItems = before.filter { name in
+        let item = root.appendingPathComponent(name)
+        return fm.fileExists(atPath: item.path) && !moveIntoFolder(item, folder)
+      }
+      if registry.folders[index].unmovedItems != before { try? save(registry) }
+    }
+    setAsideLeftOvers(keeping: Set(registry.folders.flatMap(\.unmovedItems)))
+    return registry
+  }
+
+  /// One item of the root's data into `folder`: moved, or, when it can't be moved (a locked file), copied, the root's
+  /// left where it is. The copy is made under a temporary name in the folder and renamed into place once whole, so a
+  /// quit midway never leaves the account a half copy (the next launch starts the copy again). False when neither
+  /// worked (logged).
+  private func moveIntoFolder(_ item: URL, _ folder: URL) -> Bool {
+    let fm = FileManager.default
+    let target = folder.appendingPathComponent(item.lastPathComponent)
+    // Moved already by an interrupted move, and written again since (only a build without this one would): the
+    // folder's copy stays, the root's is put aside next to it rather than lost.
+    let destination = fm.fileExists(atPath: target.path)
+      ? folder.appendingPathComponent(item.lastPathComponent + ".from-root-" + UUID().uuidString.prefix(8)) : target
+    do {
+      try fm.moveItem(at: item, to: destination)
+      return true
+    } catch {
+      let partial = folder.appendingPathComponent(Self.partialCopyPrefix + item.lastPathComponent)
+      do {
+        try? fm.removeItem(at: partial)
+        try fm.copyItem(at: item, to: partial)
+        // The copy carries the source's lock (why it couldn't move); the account's own copy mustn't be locked.
+        try fm.setAttributes([.immutable: false], ofItemAtPath: partial.path)
+        try fm.moveItem(at: partial, to: destination)
+        Self.log.notice("copied into the account folder (couldn't be moved): \(item.lastPathComponent, privacy: .public)")
+        return true
+      } catch let copyError {
+        try? fm.removeItem(at: partial)
+        Self.log.error("not moved into the account folder yet: \(item.lastPathComponent, privacy: .public): \(String(describing: copyError), privacy: .public)")
+        return false
+      }
+    }
+  }
+
+  /// What the root holds besides the Mac's own after its data was divided goes to `Left over/<date>/`, logged
+  /// (`keeping`: items still on their way to a folder).
+  func setAsideLeftOvers(keeping: Set<String> = []) {
+    let items = legacyItems().filter { !keeping.contains($0.lastPathComponent) }
+    guard !items.isEmpty else { return }
+    let fm = FileManager.default
+    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+    let aside = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+    for item in items {
+      do {
+        try fm.createDirectory(at: aside, withIntermediateDirectories: true)
+        try fm.moveItem(at: item, to: aside.appendingPathComponent(item.lastPathComponent))
+        Self.log.notice("put aside, no account's: \(item.lastPathComponent, privacy: .public)")
+      } catch {
+        Self.log.error("left in the root: \(item.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+      }
+    }
+  }
+
+  /// The folder this launch opens, and the registry as it stands after choosing it (a claim, a session recorded).
+  /// - A session the registry knows (the token's digest matches): its account's folder, or, for an account without one
+  ///   here yet, the folder no account has.
+  /// - The first launch that divides this Mac's data, signed in: the account the cached profile names takes the data.
+  /// - Signed out, or a session no one has said whose it is yet: the folder no account has (the check-in places it).
+  public func folderForLaunch(_ session: StoredSession?, registry: inout Registry) throws -> Folder {
+    if let session {
+      if let known = registry.signedIn, known.tokenDigest == session.tokenDigest {
+        return try folder(for: known.accountID, email: known.email, registry: &registry)
+      }
+      let dividedBefore = registry.folders.contains { $0.accountID != nil }
+      if !dividedBefore, let id = session.cachedAccountID, !id.isEmpty {
+        registry.signedIn = Session(accountID: id, email: session.cachedEmail ?? "", tokenDigest: session.tokenDigest)
+        return try folder(for: id, email: session.cachedEmail ?? "", registry: &registry)
+      }
+    }
+    // Nobody this Mac knows of is signed in: a session from an earlier launch is no one's any more.
+    if session == nil, registry.signedIn != nil {
+      registry.signedIn = nil
+      try save(registry)
+    }
+    // A session no one has placed yet runs on the folder no account has, which only it may take afterwards.
+    return try unclaimedFolder(&registry, for: session?.tokenDigest, mark: session != nil)
+  }
+
+  /// `accountID`'s folder, or the unclaimed one, claimed for it.
+  func folder(for accountID: String, email: String, registry: inout Registry) throws -> Folder {
+    if let own = registry.folder(of: accountID) { return own }
+    let free = try unclaimedFolder(&registry, for: registry.signedIn?.accountID == accountID ? registry.signedIn?.tokenDigest : nil)
+    return try claim(free.name, accountID: accountID, email: email, registry: &registry)
+  }
+
+  /// The folder no account has: the Mac's data from before accounts had their own while it's there, else a new, empty
+  /// one. There is at most one (each claim takes it; the next one is made when needed). One that was opened for another
+  /// unplaced session (`openedForSession`) isn't given to anyone else: it's put aside, and a fresh one made. `mark`: this
+  /// launch opens it for the session `digest`.
+  func unclaimedFolder(_ registry: inout Registry, for digest: String?, mark: Bool = false) throws -> Folder {
+    var free = registry.folders.filter { $0.accountID == nil && $0.state == .ready }
+    var changed = false
+    for used in free where used.openedForSession != nil && used.openedForSession != digest {
+      // One that can't be put aside stays listed with its mark (never handed out), and is tried again next time.
+      free.removeAll { $0.name == used.name }
+      guard putAside(used.name) else { continue }
+      registry.folders.removeAll { $0.name == used.name }
+      changed = true
+    }
+    var folder: Folder
+    if let existing = free.first(where: \.fromBeforeAccounts) ?? free.first {
+      folder = existing
+    } else {
+      folder = Folder(name: UUID().uuidString)
+      try FileManager.default.createDirectory(at: folderURL(folder.name), withIntermediateDirectories: true)
+      registry.folders.append(folder)
+      changed = true
+    }
+    // Not the Mac's data from before accounts: that goes to the first account placed, whoever used it (rule).
+    if mark, !folder.fromBeforeAccounts, folder.openedForSession == nil, let digest, let index = registry.folders.firstIndex(where: { $0.name == folder.name }) {
+      registry.folders[index].openedForSession = digest
+      folder = registry.folders[index]
+      changed = true
+    }
+    if changed { try save(registry) }
+    return folder
+  }
+
+  /// A folder no account may have goes to `Left over/<date>/` (kept, out of every account's reach), logged. False when
+  /// it couldn't be moved.
+  func putAside(_ name: String) -> Bool {
+    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+    let aside = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)
+      try FileManager.default.moveItem(at: folderURL(name), to: aside.appendingPathComponent(name))
+      Self.log.notice("put aside a folder another session used: \(name, privacy: .public)")
+      return true
+    } catch {
+      Self.log.error("couldn't put aside \(name, privacy: .public): \(String(describing: error), privacy: .public)")
+      return false
+    }
+  }
+
+  /// `name` becomes `accountID`'s: the folder says so (`account.json`), then the registry.
+  func claim(_ name: String, accountID: String, email: String, registry: inout Registry) throws -> Folder {
+    // A folder is never given to a second account.
+    guard let index = registry.folders.firstIndex(where: { $0.name == name }),
+          registry.folders[index].accountID == nil || registry.folders[index].accountID == accountID else {
+      throw CocoaError(.fileWriteNoPermission)
+    }
+    let owner = Owner(accountID: accountID, email: email)
+    let ownerFile = folderURL(name).appendingPathComponent(Self.ownerFileName)
+    try JSONEncoder.accounts.encode(owner).write(to: ownerFile, options: .atomic)
+    var claimed = registry
+    claimed.folders[index].accountID = accountID
+    claimed.folders[index].email = email
+    claimed.folders[index].claimed = Date()
+    claimed.folders[index].openedForSession = nil
+    do {
+      try save(claimed)
+    } catch {
+      // Not the account's after all: the folder mustn't say it is.
+      try? FileManager.default.removeItem(at: ownerFile)
+      throw error
+    }
+    registry = claimed
+    return registry.folders[index]
+  }
+
+  // MARK: Disk
+
+  /// The root's items that are an account's data from before accounts had their own.
+  func legacyItems() -> [URL] {
+    let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+    return items.filter { !Self.machineItems.contains($0.lastPathComponent) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+  }
+
+  /// The registry follows the folders on disk: a folder it doesn't list (a crash after making it, a lost registry) is
+  /// listed, with the owner the folder names; a listed folder that's gone is dropped, and so is a session for an account
+  /// that has none.
+  func reconcile(_ registry: inout Registry) {
+    let fm = FileManager.default
+    let names = Set(((try? fm.contentsOfDirectory(at: accountsDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+      .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+      .map(\.lastPathComponent))
+    registry.folders.removeAll { !names.contains($0.name) && $0.state == .ready }
+    for name in names.sorted() where registry.folder(named: name) == nil {
+      let owner = (try? Data(contentsOf: folderURL(name).appendingPathComponent(Self.ownerFileName)))
+        .flatMap { try? JSONDecoder.accounts.decode(Owner.self, from: $0) }
+      // A move from the root that was under way when the registry was lost carries on.
+      let moving = fm.fileExists(atPath: folderURL(name).appendingPathComponent(Self.movingMarkerFileName).path)
+      registry.folders.append(Folder(name: name, accountID: owner?.accountID, email: owner?.email, fromBeforeAccounts: moving,
+                                     state: moving ? .moving : .ready))
+    }
+    // Two folders claimed for one account (only a hand-made mix-up): the first listed stays, the other isn't opened.
+    var seen = Set<String>()
+    registry.folders = registry.folders.filter { folder in folder.accountID.map { seen.insert($0).inserted } ?? true }
+  }
+
+  /// The Mac's settings, copied into a folder's own (keys it already has are kept: a repeated copy changes nothing).
+  static func copySettings(_ settings: [String: Any], into file: URL) {
+    guard !settings.isEmpty, let defaults = UserDefaults(suiteName: file.standardizedFileURL.path) else { return }
+    for (key, value) in settings where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+    defaults.synchronize()
+  }
+}
+
+extension AccountDataFolders.Folder {
+  enum CodingKeys: String, CodingKey { case name, accountID, email, fromBeforeAccounts, state, created, claimed, openedForSession, unmovedItems }
+
+  /// Fields a registry from an earlier build doesn't have take their defaults.
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(name: try c.decode(String.self, forKey: .name),
+              accountID: try c.decodeIfPresent(String.self, forKey: .accountID),
+              email: try c.decodeIfPresent(String.self, forKey: .email),
+              fromBeforeAccounts: try c.decodeIfPresent(Bool.self, forKey: .fromBeforeAccounts) ?? false,
+              state: try c.decodeIfPresent(State.self, forKey: .state) ?? .ready,
+              created: try c.decodeIfPresent(Date.self, forKey: .created) ?? Date(),
+              claimed: try c.decodeIfPresent(Date.self, forKey: .claimed),
+              openedForSession: try c.decodeIfPresent(String.self, forKey: .openedForSession),
+              unmovedItems: try c.decodeIfPresent([String].self, forKey: .unmovedItems) ?? [])
+  }
+}
+
+/// The Mac's own settings, whoever is signed in: what stays in the Mac's domain once
+/// the data from before accounts took the rest.
+public enum MachineSettings {
+  /// The sign-in, the device id, the first-launch intro, what's new, crash records, a pending browser import, and the
+  /// system's and Sparkle's.
+  public static func isMachineKey(_ key: String) -> Bool {
+    let exact: Set<String> = ["deviceID", FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey]
+    let prefixes = ["dewAccount.", "sigmaOSOffer.", "crashReports.", "browserImport.", "SU", "NS", "Apple", "com.apple."]
+    return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
+  }
+
+  /// After the move copied the Mac's settings into the folder that took the data: the account's keys go from the Mac's
+  /// domain (never read there again, and another person's settings shouldn't stay behind). Only keys the folder's
+  /// settings hold go.
+  public static func removeAccountKeys(_ copied: [String: Any], from machine: UserDefaults, keptIn account: UserDefaults) {
+    for key in copied.keys where !isMachineKey(key) && account.object(forKey: key) != nil { machine.removeObject(forKey: key) }
+  }
+}
+
+/// How a session for an account is placed against the data a launch has open.
+public enum AccountSessionPlacement: Equatable, Sendable {
+  /// The open data is (now) that account's: the session runs here.
+  case here
+  /// The open data is another account's: the session runs in a launch of its own, on its account's folder.
+  case elsewhere
+  /// The folders couldn't be written (disk full, permissions): the session can't be placed, here or in another launch
+  /// (that launch couldn't tell whose it is). It isn't used; nothing relaunches.
+  case unavailable
+}
+
+/// The account folder this launch has open: the one place that says which account owns the data the app reads and
+/// writes (`ownerID`), and where a session for an account goes (`place`). Built before the engine starts; nil in
+/// launches whose data isn't divided by account (automated runs, `--account-data=off`).
+@MainActor
+public final class AccountData {
+  public let folders: AccountDataFolders
+  public let folderName: String
+  /// The open folder: everything an account keeps on the Mac lives under it.
+  public let folder: URL
+  /// The account that owns the open data. Nil: no account's yet (signed out, or a session not yet placed); nothing
+  /// that belongs to an account (its cloud session) is read or written for it then.
+  public private(set) var ownerID: String? {
+    didSet {
+      passwordScope.accountID = ownerID
+      ownerDidChange?()
+    }
+  }
+  /// Whose saved passwords the Keychain store reads and writes (each account's own; `KeychainPasswordStore`).
+  public nonisolated let passwordScope: PasswordAccountScope
+
+  /// A session went elsewhere (`place` said so, and the session is stored): the app relaunches into it.
+  public var openElsewhere: (() -> Void)?
+  /// Signed out from the app (Log out): the app relaunches with no account's data open.
+  public var signedOutByUser: (() -> Void)?
+  /// An account took the open folder in this launch (what was read for no one, such as saved passwords, is read again).
+  public var ownerDidChange: (() -> Void)?
+
+  public init(folders: AccountDataFolders, folder: AccountDataFolders.Folder) {
+    self.folders = folders
+    folderName = folder.name
+    self.folder = folders.folderURL(folder.name)
+    ownerID = folder.accountID
+    // The account that takes the Mac's data from before accounts takes the passwords saved before then too.
+    passwordScope = PasswordAccountScope(accountID: folder.accountID, adoptsUnscopedItems: folder.fromBeforeAccounts)
+  }
+
+  /// The account's own settings (a UserDefaults domain in its folder, by absolute path).
+  public var settingsSuiteName: String { folder.appendingPathComponent(AccountDataFolders.settingsFileName).standardizedFileURL.path }
+
+  public func owns(_ accountID: String?) -> Bool { accountID != nil && ownerID == accountID }
+
+  /// A session for `accountID` (a sign-in's answer, or a check-in naming the stored session's account) is about to be
+  /// used. The open data is that account's, or no account's while the account has no folder here (it takes this one):
+  /// `.here`. Otherwise `.elsewhere`. Either way the registry now says the Mac is signed in to it, under `token`'s
+  /// digest, so the next launch opens its folder once that token is the one stored.
+  public func place(accountID: String, email: String, token: String) -> AccountSessionPlacement {
+    var registry = folders.loadRegistry() ?? AccountDataFolders.Registry()
+    folders.reconcile(&registry)
+    registry.signedIn = .init(accountID: accountID, email: email, tokenDigest: AccountDataFolders.digest(token: token))
+    if ownerID == accountID {
+      // Its own data: it runs here even if the registry can't say so (the next launch then places it again).
+      do { try folders.save(registry) } catch { AccountDataFolders.log.error("signed-in account not recorded: \(String(describing: error), privacy: .public)") }
+      return .here
+    }
+    // A folder opened for another session that no one placed is that session's to take (`openedForSession`).
+    let mark = registry.folder(named: folderName)?.openedForSession
+    do {
+      if ownerID == nil, registry.folder(of: accountID) == nil, mark == nil || mark == AccountDataFolders.digest(token: token) {
+        _ = try folders.claim(folderName, accountID: accountID, email: email, registry: &registry)
+        ownerID = accountID
+        return .here
+      }
+      try folders.save(registry)
+      return .elsewhere
+    } catch {
+      AccountDataFolders.log.error("session not placed: \(String(describing: error), privacy: .public)")
+      return .unavailable
+    }
+  }
+
+  /// The session ended (`byUser`: Log out): the Mac is signed in to no one. Log out relaunches with no account's data
+  /// open; a session the server ended keeps the card over this account's data until someone signs in.
+  public func signedOut(byUser: Bool) {
+    if var registry = folders.loadRegistry(), registry.signedIn != nil {
+      registry.signedIn = nil
+      try? folders.save(registry)
+    }
+    if byUser { signedOutByUser?() }
+  }
+}
+
+private extension JSONEncoder {
+  static var accounts: JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    return encoder
+  }
+}
+
+private extension JSONDecoder {
+  static var accounts: JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return decoder
+  }
+}

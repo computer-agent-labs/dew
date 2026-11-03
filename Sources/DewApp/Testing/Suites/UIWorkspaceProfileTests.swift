@@ -8,7 +8,7 @@ import DewCore
 extension UISuites {
   /// An isolated profile's folder in the engine's data (`SafeProfileDirName`: "Isolated-" and 12 bytes of its id's SHA-256).
   @MainActor static func profileFolder(_ id: UUID) -> URL? {
-    guard let root = (NSApp.delegate as? AppDelegate)?.options.resolvedUserDataDirectory else { return nil }
+    guard let root = (NSApp.delegate as? AppDelegate)?.options.dataDirectory else { return nil }
     let digest = SHA256.hash(data: Data(id.uuidString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     return root.appendingPathComponent("Chromium/Isolated-\(digest)", isDirectory: true)
   }

@@ -2,7 +2,8 @@
 # Runs this checkout's dev build as an isolated instance: its own profile and settings, and its own mock Dew
 # backend on a free port (scripts/mock-dew), signed in to a demo account. Every checkout, and every --name within
 # one, is a separate instance, so checkouts never share data, sessions or ports, and nothing reaches
-# the real backend. The mock keeps its data in memory: each start is a fresh demo account with an empty sync.
+# the real backend. The mock keeps its data in memory: each start is a fresh demo account with an empty sync. Each
+# account signed in to has its own data in the profile (`profile/Accounts/`), as on a Mac.
 # An instance lives entirely in the checkout's build/dev-app/<name> (`default` without --name), its settings included
 # (`--settings-in-profile`): removing the worktree, or `make clean`, removes it too.
 # The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
@@ -132,16 +133,17 @@ print -r -- $! > "$INSTANCE/mock.pid"
 for i in {1..100}; do [[ -s "$INSTANCE/mock.json" ]] && break; sleep 0.1; done
 URL="$(mock_url "$INSTANCE")" || { print -u2 "the mock backend did not start (see $INSTANCE/mock.log)"; stop_instance "$INSTANCE"; exit 1 }
 
-# The app reads a file token store for copies with another bundle id or a mock backend (BackendWiring): a token
-# written there is a signed-in session. The id stays the same across starts, so the profile always belongs to one user.
+# The app reads a file token store for copies with another bundle id or a mock backend (BackendWiring): a token written
+# there is a signed-in session. The id and the token stay the same across starts, so the profile's account folder is the
+# demo account's every time.
 TOKEN_FILE="$PROFILE/dew-account.token"
+DEMO_TOKEN=dew_dev_demo
 rm -f "$TOKEN_FILE"
 if (( ! signed_out )); then
-  token="$(curl -sf -X POST "$URL/mock-api/__mock/user" -H 'Content-Type: application/json' \
-    -d "{\"email\":\"$DEMO_EMAIL\",\"id\":\"$DEMO_ID\",\"name\":\"Demo User\",\"plan\":\"Pro\",\"withToken\":true}" \
-    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).token))')" \
+  curl -sf -o /dev/null -X POST "$URL/mock-api/__mock/user" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$DEMO_EMAIL\",\"id\":\"$DEMO_ID\",\"name\":\"Demo User\",\"plan\":\"Pro\",\"tokens\":[\"$DEMO_TOKEN\"]}" \
     || { print -u2 "could not create the demo account"; stop_instance "$INSTANCE"; exit 1 }
-  print -rn -- "$token" > "$TOKEN_FILE"
+  print -rn -- "$DEMO_TOKEN" > "$TOKEN_FILE"
   chmod 600 "$TOKEN_FILE"
 fi
 
@@ -158,18 +160,21 @@ typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keyc
 # The arguments, one per line, for a copy that reopens itself with them (scripts/permission-trial.sh).
 print -rl -- $launch_args > "$INSTANCE/launch-args"
 open $open_flags "$APP" --args $launch_args
+# The instance's app process, by its executable and profile.
+FIND_APP="ps -axo pid=,command= | awk -v app='$APP/Contents/MacOS/Dew ' -v dir='--user-data-dir=$PROFILE' 'index(\$0, app) && index(\$0, dir) && !/awk/ {print \$1; exit}'"
 pid=""
 for i in {1..300}; do
-  pid="$(ps -axo pid=,command= | awk -v app="$APP/Contents/MacOS/Dew " -v dir="--user-data-dir=$PROFILE" \
-    'index($0, app) && index($0, dir) && !/awk/ {print $1; exit}')"
+  pid="$(eval "$FIND_APP")"
   [[ -n "$pid" ]] && break
   sleep 0.1
 done
 [[ -n "$pid" ]] || { print -u2 "the app did not start"; stop_instance "$INSTANCE"; exit 1 }
 print -r -- "$pid" > "$INSTANCE/app.pid"
-# The mock lives as long as the app.
+# The mock lives as long as the app. The app relaunches itself into another account's data (signing in to another
+# account, Log out): the new process takes over app.pid, and the mock stays while one comes back within a few seconds.
 mock="$(<"$INSTANCE/mock.pid")"
-nohup zsh -c "while kill -0 $pid 2>/dev/null; do sleep 2; done; kill $mock 2>/dev/null" >/dev/null 2>&1 &!
+# It ends with its mock (`stop` kills the mock), so a stop and a new start never leave it watching the next instance.
+nohup zsh -c "missing=0; while kill -0 $mock 2>/dev/null && (( missing < 5 )); do p=\$($FIND_APP); if [[ -n \$p ]]; then missing=0; print -r -- \$p > '$INSTANCE/app.pid'; else (( missing++ )); fi; sleep 2; done; kill -0 $mock 2>/dev/null && kill $mock" >/dev/null 2>&1 &!
 
 print "started $(label "$INSTANCE") (pid $pid)"
 print "profile:  $PROFILE"

@@ -29,6 +29,8 @@ public enum PasswordStoreError: Error, Equatable, Sendable, CustomStringConverti
   case invalidHost
   case missingUsername
   case missingPassword
+  /// The open data isn't any account's yet (logins are each account's own).
+  case noAccount
 
   public var description: String {
     switch self {
@@ -37,6 +39,7 @@ public enum PasswordStoreError: Error, Equatable, Sendable, CustomStringConverti
     case .invalidHost: return "Invalid website"
     case .missingUsername: return "Username required"
     case .missingPassword: return "Password required"
+    case .noAccount: return "Sign in to save passwords"
     }
   }
 }
