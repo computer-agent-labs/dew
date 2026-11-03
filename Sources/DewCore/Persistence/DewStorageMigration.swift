@@ -127,11 +127,14 @@ enum DewStorageMigration {
     for row in try Row.fetchAll(db, sql: "SELECT id, folders FROM workspace WHERE folders IS NOT NULL") {
       let workspaceID: String = row["id"]
       guard let json: String = row["folders"], let folders = decode([OldFolder].self, json) else { continue }
-      for (index, folder) in folders.enumerated() where UUID(uuidString: folder.id) != nil && seen.insert(folder.id).inserted {
-        try FolderRecord(id: folder.id, workspaceId: workspaceID, sortKey: Double(index + 1), name: folder.name, icon: folder.icon, collapsed: folder.collapsed ?? false,
+      // Ids as saving writes them (`UUID.uuidString`), whatever the JSON had.
+      for (index, folder) in folders.enumerated() {
+        guard let folderID = UUID(uuidString: folder.id)?.uuidString, seen.insert(folderID).inserted else { continue }
+        try FolderRecord(id: folderID, workspaceId: workspaceID, sortKey: Double(index + 1), name: folder.name, icon: folder.icon, collapsed: folder.collapsed ?? false,
                          anchorBefore: folder.before, anchorAfter: folder.after).insert(db)
-        for (i, d) in (folder.dividers ?? []).enumerated() where UUID(uuidString: d.id) != nil && seen.insert(d.id).inserted {
-          try DividerRecord(id: d.id, folderId: folder.id, sortKey: Double(i + 1), name: d.name, icon: d.icon, collapsed: d.collapsed ?? false,
+        for (i, d) in (folder.dividers ?? []).enumerated() {
+          guard let dividerID = UUID(uuidString: d.id)?.uuidString, seen.insert(dividerID).inserted else { continue }
+          try DividerRecord(id: dividerID, folderId: folderID, sortKey: Double(i + 1), name: d.name, icon: d.icon, collapsed: d.collapsed ?? false,
                             anchorBefore: d.before, anchorAfter: d.after).insert(db)
         }
       }
@@ -199,17 +202,17 @@ enum DewStorageMigration {
       let sortKey = p.id == BrowserProfile.personalID ? 0 : Double(i + 1)
       try ProfileRecord(id: p.id.uuidString, sortKey: sortKey, name: p.name, color: p.color, createdAt: p.createdAt, sites: sites).insert(db)
     }
-    for id in Set(value("deletedProfileIds").flatMap { decode([String].self, $0) } ?? []) where UUID(uuidString: id) != nil {
+    for id in Set((value("deletedProfileIds").flatMap { decode([String].self, $0) } ?? []).compactMap { UUID(uuidString: $0)?.uuidString }) {
       try DeletedProfileRecord(id: id).insert(db)
     }
 
     var appletIDs = Set<String>()
     var places: [String: Double] = [:]
     for a in value("applets").flatMap({ decode([OldApplet].self, $0) }) ?? [] {
-      guard UUID(uuidString: a.id) != nil, appletIDs.insert(a.id).inserted else { continue }
+      guard let appletID = UUID(uuidString: a.id)?.uuidString, appletIDs.insert(appletID).inserted else { continue }
       let place = (places[a.scope ?? ""] ?? 0) + 1
       places[a.scope ?? ""] = place
-      try AppletRecord(id: a.id, scope: a.scope, sortKey: place, url: a.url, title: a.title, overriddenTitle: a.overriddenTitle,
+      try AppletRecord(id: appletID, scope: a.scope, sortKey: place, url: a.url, title: a.title, overriddenTitle: a.overriddenTitle,
                        faviconURL: a.faviconURL, lastAccessed: a.lastAccessed, createdAt: a.createdAt, originWorkspaceId: a.originWorkspaceId,
                        originPreviousTabId: a.originPreviousTabId, originParentTabId: a.originParentTabId,
                        originPreviousSiblingId: a.originPreviousSiblingId, locked: a.locked ?? false, lockedURL: a.lockedURL,

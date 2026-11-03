@@ -481,6 +481,13 @@ public final class SessionStore {
                             deleted: Set(rows.deletedProfiles.compactMap { UUID(uuidString: $0.id) }))
     // Adopts the profiles of workspaces whose profile isn't in the list (recorded: written with the next flush).
     library.restore(workspaces: active, archived: archived, current: current, pagePreferences: prefs)
+    // Folders and dividers given new places on the way in (tied ones): recorded, so the order shown is the one saved.
+    let savedKeys = Dictionary((rows.folders.map { ($0.id, $0.sortKey) } + rows.dividers.map { ($0.id, $0.sortKey) })
+      .compactMap { id, key in UUID(uuidString: id).map { ($0, key) } }, uniquingKeysWith: { a, _ in a })
+    for folder in (active + archived).flatMap(\.folders) {
+      if savedKeys[folder.id] != folder.sortKey { folder.touch() }
+      for divider in folder.dividers where savedKeys[divider.id] != divider.sortKey { divider.touch() }
+    }
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
       library.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
@@ -488,18 +495,6 @@ public final class SessionStore {
       library.restoreApplets(applets(rows.applets, excluding: pageIDs, owners: Set(library.profiles.map(\.id))))
       library.restoreLinkRules(rows.linkRules.compactMap(linkRule(from:)),
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
-    }
-    // Rows loading left out (a repeated or empty rule, an applet past six, of a profile that's gone or also a page, a
-    // deleted or repeated profile) go now: written item by item, nothing else would ever delete them.
-    let dropped = (rules: Set(rows.linkRules.map(\.id)).subtracting(library.linkRules.map(\.id.uuidString)),
-                   applets: Set(rows.applets.map(\.id)).subtracting(library.allApplets.map(\.id.uuidString)),
-                   profiles: Set(rows.profiles.map(\.id)).subtracting(library.profiles.map(\.id.uuidString)))
-    if !dropped.rules.isEmpty || !dropped.applets.isEmpty || !dropped.profiles.isEmpty {
-      try database.writer.write { db in
-        _ = try LinkRuleRecord.deleteAll(db, keys: Array(dropped.rules))
-        _ = try AppletRecord.deleteAll(db, keys: Array(dropped.applets))
-        _ = try ProfileRecord.deleteAll(db, keys: Array(dropped.profiles))
-      }
     }
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
@@ -524,6 +519,32 @@ public final class SessionStore {
       if library.currentWorkspace === ws {
         library.currentWorkspace = library.workspaces.first { !$0.isSpecial } ?? library.workspaces.first(where: \.isQuick)
       }
+    }
+  }
+
+  /// After loading (`loadLibrary` only reads): the rule, applet and profile rows it left out (a repeated or empty rule,
+  /// an applet past six, of a profile that's gone or also a page, a deleted or repeated profile, an unreadable id) are
+  /// deleted, since rows are written item by item and nothing else would ever delete them. A kept row whose id isn't
+  /// written the way saving writes it (lowercase) gets that id, so saving it updates that row rather than adding one.
+  public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase) throws {
+    let kept = (rules: Set(library.linkRules.map(\.id)), applets: Set(library.allApplets.map(\.id)), profiles: Set(library.profiles.map(\.id)))
+    try database.writer.write { db in
+      func tidy(_ table: String, keeping ids: Set<UUID>) throws {
+        var written = Set<UUID>()
+        let rows = try String.fetchAll(db, sql: "SELECT id FROM \(table)")
+        // Rows already written the way saving writes them first: they're the ones saving updates.
+        let canonical = { (id: String) in UUID(uuidString: id)?.uuidString == id }
+        for id in rows.filter(canonical) + rows.filter({ !canonical($0) }) {
+          guard let uuid = UUID(uuidString: id), ids.contains(uuid), written.insert(uuid).inserted else {
+            try db.execute(sql: "DELETE FROM \(table) WHERE id = ?", arguments: [id])
+            continue
+          }
+          if uuid.uuidString != id { try db.execute(sql: "UPDATE \(table) SET id = ? WHERE id = ?", arguments: [uuid.uuidString, id]) }
+        }
+      }
+      try tidy(LinkRuleRecord.databaseTableName, keeping: kept.rules)
+      try tidy(AppletRecord.databaseTableName, keeping: kept.applets)
+      try tidy(ProfileRecord.databaseTableName, keeping: kept.profiles)
     }
   }
 

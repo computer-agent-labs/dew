@@ -92,6 +92,8 @@ final class AppServices {
     let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
     database = try AppDatabase.open(at: dbURL)
     let library = try SessionStore.loadLibrary(from: database)
+    // A failed tidy-up never stops a launch: the rows wait for the next one.
+    try? SessionStore.deleteRowsLeftOut(by: library, in: database)
     self.library = library
     session = SessionStore(database: database, library: library)
     history = HistoryStore(database: database)

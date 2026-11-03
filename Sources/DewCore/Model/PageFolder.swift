@@ -91,12 +91,14 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
     if divider.folder === self { divider.folder = nil }
   }
 
-  /// Replaces the dividers without recording a change (session restore, a cloud session).
+  /// Replaces the dividers without recording a change (session restore, a cloud session). Places that don't follow the
+  /// order (tied, or dividers made without one) get new ones, the fewest that will do; loading saves them.
   public func restoreDividers(_ restored: [PageDivider]) {
     dividers = restored
     for divider in restored { divider.folder = self }
-    // Places that don't follow the order (dividers made without one): evenly spaced.
-    if !zip(restored, restored.dropFirst()).allSatisfy({ $0.sortKey < $1.sortKey }) {
+    if let keys = SortKey.rekeyed(restored.map(\.sortKey)) {
+      for (i, key) in keys { restored[i].sortKey = key }
+    } else {
       for (divider, key) in zip(restored, SortKey.spaced(count: restored.count)) { divider.sortKey = key }
     }
   }
@@ -105,18 +107,13 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
 
   /// The dividers in the order they show (`FolderLayout.normalize`), without recording a change when it's the same.
   func setDividerOrder(_ order: [PageDivider]) {
-    guard order != dividers, Set(order.map(ObjectIdentifier.init)) == Set(dividers.map(ObjectIdentifier.init)) else { return }
-    dividers = order
-    // Only the dividers out of place get new places.
-    var previous: Double?
-    for i in dividers.indices {
-      if let p = previous, dividers[i].sortKey <= p {
-        let next = dividers[(i + 1)...].map(\.sortKey).first { $0 > p }
-        guard let key = SortKey.between(p, next) else { return respaceDividers() }
-        dividers[i].sortKey = key
-        dividers[i].touch()
-      }
-      previous = dividers[i].sortKey
+    guard Set(order.map(ObjectIdentifier.init)) == Set(dividers.map(ObjectIdentifier.init)) else { return }
+    if order != dividers { dividers = order }
+    // Only the dividers out of place (or at the place of another) get new places: a drag writes the dragged one.
+    guard let keys = SortKey.rekeyed(dividers.map(\.sortKey)) else { return respaceDividers() }
+    for (i, key) in keys {
+      dividers[i].sortKey = key
+      dividers[i].touch()
     }
   }
 }

@@ -445,10 +445,93 @@ final class ItemRowEdgeTests: XCTestCase {
       try AppletRecord(id: UUID().uuidString, scope: gone.uuidString, url: "https://gone.example", title: "Gone", createdAt: Date()).insert(db)
     }
     let loaded = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(try db.writer.read { try LinkRuleRecord.fetchCount($0) }, 3, "loading only reads")
+    try SessionStore.deleteRowsLeftOut(by: loaded, in: db)
     XCTAssertEqual(loaded.linkRules.map(\.text), ["a.example"])
     XCTAssertEqual(loaded.allApplets.count, 6)
     let left = try db.writer.read { db in (try LinkRuleRecord.fetchCount(db), try AppletRecord.fetchCount(db)) }
     XCTAssertEqual(left.0, 1, "the repeated and the empty rule are gone from disk")
     XCTAssertEqual(left.1, 6, "the applets past six and the gone profile's")
+  }
+
+  // More edge cases.
+
+  /// An applet id written in lowercase in the old JSON: valid and shown, so kept, with its row's id written as saving
+  /// writes it.
+  func testALowercaseAppletIDFromTheOldJSONSurvivesTwoLaunches() throws {
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
+    let id = UUID()
+    let json = #"[{"id":"\#(id.uuidString.lowercased())","url":"https://linear.app","title":"Linear","createdAt":0}]"#
+    try queue.write { db in try db.execute(sql: "INSERT INTO appState (key, value) VALUES ('applets', ?)", arguments: [json]) }
+    let database = try AppDatabase(queue)
+    let first = try SessionStore.loadLibrary(from: database)
+    XCTAssertEqual(first.applets(in: .shared).map(\.title), ["Linear"], "first launch")
+    try SessionStore.deleteRowsLeftOut(by: first, in: database)
+    XCTAssertEqual(try SessionStore.loadLibrary(from: database).applets(in: .shared).map(\.title), ["Linear"], "second launch")
+    XCTAssertEqual(try database.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [id.uuidString])
+  }
+
+  /// A rule row whose id is lowercase (as a server's uuid column prints it): kept, under the id saving writes, and a
+  /// lowercase repeat of a row that's already written that way goes.
+  func testALowercaseRuleRowSurvivesAndTakesTheIDSavingWrites() throws {
+    let db = try AppDatabase.inMemory()
+    let ws = UUID(), lower = UUID(), both = UUID()
+    try db.writer.write { db in
+      try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", isPrivate: false, autoClosing: false, showBadge: false,
+                          createdAt: Date()).insert(db)
+      try LinkRuleRecord(id: lower.uuidString.lowercased(), sortKey: 1, match: "contains", text: "a.example", workspaceId: ws.uuidString).insert(db)
+      try LinkRuleRecord(id: both.uuidString, sortKey: 2, match: "contains", text: "b.example", workspaceId: ws.uuidString).insert(db)
+      try LinkRuleRecord(id: both.uuidString.lowercased(), sortKey: 3, match: "contains", text: "b.example", workspaceId: ws.uuidString).insert(db)
+    }
+    let library = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(library.linkRules.map(\.text), ["a.example", "b.example"])
+    try SessionStore.deleteRowsLeftOut(by: library, in: db)
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).linkRules.map(\.text), ["a.example", "b.example"], "second load")
+    XCTAssertEqual(Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }), [lower.uuidString, both.uuidString])
+  }
+
+  /// Dividers whose saved places tie: the places loading gives them are saved, so a move keeps the order shown.
+  func testTiedDividerPlacesAreSavedSoAMoveKeepsTheOrderShown() throws {
+    let db = try AppDatabase.inMemory()
+    let ws = UUID(), folder = UUID()
+    let ids = (0..<3).map { _ in UUID() }
+    try db.writer.write { db in
+      try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", isPrivate: false, autoClosing: false, showBadge: false,
+                          createdAt: Date()).insert(db)
+      try FolderRecord(id: folder.uuidString, workspaceId: ws.uuidString, sortKey: 1, name: "F").insert(db)
+      for (i, id) in ids.enumerated() { try DividerRecord(id: id.uuidString, folderId: folder.uuidString, sortKey: 1, name: "D\(i)").insert(db) }
+    }
+    let library = try SessionStore.loadLibrary(from: db)
+    let store = SessionStore(database: db, library: library)
+    let f = try XCTUnwrap(library.workspace(withID: ws)?.folders.first)
+    let last = try XCTUnwrap(f.dividers.last)
+    f.insertDivider(last, at: 1)
+    let shown = f.dividers.map(\.name)
+    store.flushSynchronously()
+    let again = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws)?.folders.first)
+    XCTAssertEqual(again.dividers.map(\.name), shown)
+  }
+
+  /// A drag (`FolderLayout.normalize` → `setDividerOrder`) of the last divider to the front writes that divider only.
+  func testADividerDraggedToTheFrontWritesThatDividerOnly() throws {
+    let library = BrowserLibrary()
+    let ws = Fixture.workspace("W", in: library)
+    let folder = PageFolder(name: "F")
+    ws.insertFolder(folder)
+    let d = (0..<4).map { PageDivider(name: "D\($0)") }
+    for (i, divider) in d.enumerated() { folder.insertDivider(divider, at: i) }
+    _ = library.changeLog.drain()
+    folder.setDividerOrder([d[3], d[0], d[1], d[2]])
+    XCTAssertEqual(library.changeLog.dirtyDividers.count, 1, "the moved one")
+    XCTAssertEqual(folder.dividers.map(\.name), ["D3", "D0", "D1", "D2"])
+    XCTAssertTrue(zip(folder.dividers, folder.dividers.dropFirst()).allSatisfy { $0.sortKey < $1.sortKey })
+  }
+
+  func testRekeyedChangesTheFewestKeys() {
+    XCTAssertEqual(SortKey.rekeyed([1, 2, 3]), [:])
+    XCTAssertEqual(SortKey.rekeyed([4, 1, 2, 3]), [0: 1 - SortKey.step])
+    XCTAssertEqual(SortKey.rekeyed([1, 1, 1]), [1: 1 + SortKey.step, 2: 1 + 2 * SortKey.step])
+    XCTAssertEqual(SortKey.rekeyed([1, 3, 2, 4])?.count, 1)
   }
 }

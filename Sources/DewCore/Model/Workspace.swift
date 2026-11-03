@@ -208,12 +208,14 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     }
   }
 
-  /// Replaces the folders without recording a change (session restore, a cloud session).
+  /// Replaces the folders without recording a change (session restore, a cloud session). Places that don't follow the
+  /// order (tied, or folders made without one) get new ones, the fewest that will do; loading saves them.
   public func restoreFolders(_ restored: [PageFolder]) {
     folders = restored
     for folder in restored { folder.workspace = self }
-    // Places that don't follow the order (folders made without one): one apart.
-    if !zip(restored, restored.dropFirst()).allSatisfy({ $0.sortKey < $1.sortKey }) {
+    if let keys = SortKey.rekeyed(restored.map(\.sortKey)) {
+      for (i, key) in keys { restored[i].sortKey = key }
+    } else {
       for (i, folder) in restored.enumerated() { folder.sortKey = Double(i + 1) }
     }
   }
