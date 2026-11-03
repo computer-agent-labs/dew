@@ -50,7 +50,6 @@ final class LiveSyncConvexTests: XCTestCase {
     await backend.account.checkIn()
     let user = try XCTUnwrap(backend.account.profile?.userID)
     SyncService.store(.session, in: defaults)
-    defaults.set(SyncService.accountUUID(user).uuidString, forKey: SyncService.Keys.autoSyncAccount)
     let sync = SyncService(backend: backend, defaults: defaults, modals: nil)
     backend.sync = sync
     let session = SessionStore(database: try AppDatabase.inMemory(), library: library)

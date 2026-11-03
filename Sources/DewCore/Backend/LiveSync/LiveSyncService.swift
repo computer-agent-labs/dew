@@ -79,10 +79,11 @@ public final class LiveSyncService: LiveSyncTap {
 
   // MARK: On and off
 
-  /// Turns live sync on or off to match the account and auto-sync (call on sign-in, sign-out, and auto-sync changes).
+  /// Turns live sync on or off to match the account and auto-sync (call on sign-in, sign-out, and auto-sync changes). It
+  /// runs only while the signed-in account owns the open data (`DewAccount.ownsOpenData`): never another account's.
   public func refresh() {
     let id = sync?.currentAccountID
-    let wanted = account.isSignedIn && account.token != nil && sync?.autoSync.contains(.session) == true && id != nil
+    let wanted = account.ownsOpenData && sync?.autoSync.contains(.session) == true && id != nil
     if wanted, let id {
       guard !isActive || accountID != id else { return }
       if isActive { deactivate() }
@@ -277,8 +278,11 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   private func runOnce() async {
-    guard let token = account.token, let accountID, let ledger else { return }
-    let same = { [weak self] in self?.isActive == true && self?.accountID == accountID && self?.account.token == token && self?.ledger === ledger }
+    guard account.ownsOpenData, let token = account.token, let accountID, let ledger else { return }
+    let same = { [weak self] in
+      self?.isActive == true && self?.accountID == accountID && self?.account.token == token && self?.ledger === ledger
+        && self?.account.ownsOpenData == true
+    }
     do {
       do {
         try await exchange(token: token, same: same)

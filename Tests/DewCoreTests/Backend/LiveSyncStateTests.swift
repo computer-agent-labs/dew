@@ -167,8 +167,10 @@ final class LiveSyncStateTests: XCTestCase {
     let dewAgent = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID))
     for gone in ["tone", "role", "instructions"] { XCTAssertNil(dewAgent.fields[gone], gone) }
     let preferences = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.preferencesID))
+    // This Mac's own, and what each Mac keeps per account (window places, 120 FPS, the download folder).
     for perMac in ["prefer60FPS", "enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
-                   "appsWithoutAsking"] {
+                   "appsWithoutAsking", "glassBackground", "enableAnimations", "highRefreshRate", "downloadsFolder", "mainWindowFrame",
+                   "mainWindowInitialFullScreen", "popoutInitialFrameSize"] {
       XCTAssertNil(preferences.fields[perMac], "\(perMac) is this Mac's own")
     }
     try await Task.sleep(for: .milliseconds(20))

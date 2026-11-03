@@ -67,13 +67,12 @@ public final class SyncService {
     static let legacyAutoSync = "autoSync"
     /// Snapshot sync's explainer ("Sync your session") was accepted, under either of its two names: gone with it.
     static let explainerKeys = ["promptSyncAgreed", "syncExplainerAccepted"]
-    /// The account auto-sync was turned on for (its `GET /users` id).
-    public static let autoSyncAccount = "sync.autoSyncAccount"
     /// The last account seen (an account switch resets the status).
     public static let lastAccount = "sync.lastAccount"
     public static let lastSync = "sync.lastSync"
-    /// What snapshot sync kept, removed at launch.
-    static let snapshotKeys = ["sync.lastUploadTime"]
+    /// What snapshot sync kept, and the account auto-sync was turned on for (from before each account had its own data),
+    /// removed at launch.
+    static let snapshotKeys = ["sync.lastUploadTime", "sync.autoSyncAccount"]
     static let snapshotPrefixes = ["sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver."]
   }
 
@@ -158,16 +157,10 @@ public final class SyncService {
   // MARK: Preferences
 
   /// Saves, optionally toasts "Auto-sync preferences updated!", and live sync
-  /// follows at once. Turned on, it belongs to the signed-in account (or the next one to sign in).
+  /// follows at once. The switches are the open data's (each account has its own: `AccountData`).
   public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
     autoSync = value
     Self.store(value, in: defaults)
-    if !value.isEmpty, let id = currentAccountID {
-      defaults.set(id.uuidString, forKey: Keys.autoSyncAccount)
-    } else {
-      // Off, or not known yet: the next account seen claims it.
-      defaults.removeObject(forKey: Keys.autoSyncAccount)
-    }
     if showNotification {
       let subtitle = value.isEmpty ? "Off" : value.asStringsArray.joined(separator: ", ")
       backend?.toast?("Auto-sync preferences updated!", subtitle, "cloud.circle.fill", false)
@@ -183,8 +176,9 @@ public final class SyncService {
     live?.refresh()
   }
 
-  /// A different account than the last one: the status is its own; auto-sync stays on only for the account it was
-  /// turned on for (a sign-in through someone else's link must never send this session to their cloud).
+  /// A different account than the last one: the status is its own. Auto-sync needs no guard here: each account has its
+  /// own data and switches (`AccountData`), and live sync runs only while the signed-in account owns the open data
+  /// (`DewAccount.ownsOpenData`), so a sign-in never sends another account's session to its cloud.
   func accountSeen(_ user: DewUser) {
     let id = Self.accountUUID(user.id).uuidString
     let last = defaults.string(forKey: Keys.lastAccount)
@@ -196,17 +190,6 @@ public final class SyncService {
         defaults.removeObject(forKey: Keys.lastSync)
       }
     }
-    guard !autoSync.isEmpty else { return }
-    guard let owner = defaults.string(forKey: Keys.autoSyncAccount) else {
-      // Turned on while signed out (or before auto-sync had an owner): it's this account's.
-      defaults.set(id, forKey: Keys.autoSyncAccount)
-      return
-    }
-    guard owner != id else { return }
-    autoSync = []
-    Self.store([], in: defaults)
-    let email = user.email.isEmpty ? (account.profile?.email ?? "this account") : user.email
-    backend?.toast?("Auto-sync is off for \(email)", "Turn it on in Settings › Account.", "icloud.slash", false)
   }
 
   func signedOut() {
@@ -224,6 +207,7 @@ public final class SyncService {
   /// sign-in; with auto-sync off, a hint where to turn it on.
   public func syncNow() async {
     guard account.isSignedIn else { backend?.presentSignIn?(); return }
+    guard account.ownsOpenData else { return }
     guard !autoSync.isEmpty, let live else {
       backend?.toast?("Sync is off", "Pick what to sync in Settings › Account.", "icloud.slash", false)
       return

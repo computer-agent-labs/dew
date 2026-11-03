@@ -30,7 +30,6 @@ final class LiveSyncScaleTests: XCTestCase {
     await backend.account.checkIn()
     let user = try XCTUnwrap(backend.account.profile?.userID)
     SyncService.store(.session, in: defaults)
-    defaults.set(SyncService.accountUUID(user).uuidString, forKey: SyncService.Keys.autoSyncAccount)
     let sync = SyncService(backend: backend, defaults: defaults, modals: nil)
     backend.sync = sync
     let database = try AppDatabase.inMemory()

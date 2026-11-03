@@ -244,7 +244,6 @@ final class LiveMac {
     await backend.account.signIn(email: "tester@example.com")
     await backend.account.submitCode("123456")
     SyncService.store([.session, .cookies], in: defaults)
-    defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.autoSyncAccount)
     sync = SyncService(backend: backend, defaults: defaults, modals: nil)
     live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library), session: session, history: history)
     live = makeLive()
