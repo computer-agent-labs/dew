@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 import os
 
@@ -78,6 +79,14 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   // MARK: On and off
+
+  /// The account live sync last ran for on this data (its saved state's, `liveMeta`), as `SyncService.accountUUID`.
+  func savedAccountID() -> String? {
+    guard let database = session?.database else { return nil }
+    return try? database.writer.read { db in
+      try String.fetchOne(db, sql: "SELECT value FROM liveMeta WHERE key = ?", arguments: [LiveMetaRecord.account])
+    }
+  }
 
   /// Turns live sync on or off to match the account and auto-sync (call on sign-in, sign-out, and auto-sync changes). It
   /// runs only while the signed-in account owns the open data (`DewAccount.ownsOpenData`): never another account's.

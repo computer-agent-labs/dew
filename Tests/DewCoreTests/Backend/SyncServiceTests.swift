@@ -21,18 +21,27 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertTrue(backend.account.isSignedIn)
     defaults = SyncFixtures.defaults()
     SyncService.store(.session, in: defaults)
+    defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.autoSyncAccount)
     defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.lastAccount)
     sync = SyncService(backend: backend, defaults: defaults, modals: ModalCenter())
   }
 
-  /// Each account has its own data and switches (`AccountData`): another account seen keeps them as they are, with a
-  /// status of its own.
-  func testAnotherAccountKeepsAutoSyncWithAStatusOfItsOwn() {
-    sync.noteSynced()
+  func testAnotherAccountFindsAutoSyncOff() {
     sync.accountSeen(DewUser(id: UUID().uuidString, email: "someone@example.com"))
-    XCTAssertEqual(sync.autoSync, [.session], "not turned off")
-    XCTAssertTrue(toasts.isEmpty)
+    XCTAssertTrue(sync.autoSync.isEmpty, "auto-sync is off for the new account")
+    XCTAssertEqual(toasts.last?.title, "Auto-sync is off for someone@example.com")
+    XCTAssertEqual(SyncService.storedAutoSync(in: defaults), [])
     XCTAssertNil(sync.lastSync, "the status is the new account's")
+  }
+
+  func testAutoSyncTurnedOnWhileSignedOutBelongsToTheNextAccount() {
+    backend.account.logOut()
+    sync.setAutoSync([.session], showNotification: false)
+    XCTAssertEqual(defaults.string(forKey: SyncService.Keys.autoSyncAccount), "", "the next account's")
+    let other = UUID()
+    sync.accountSeen(DewUser(id: other.uuidString, email: "c@example.com"))
+    XCTAssertEqual(sync.autoSync, [.session], "kept")
+    XCTAssertEqual(defaults.string(forKey: SyncService.Keys.autoSyncAccount), other.uuidString)
   }
 
   /// Live sync runs only while the signed-in account owns the open data: never another account's.
@@ -56,11 +65,79 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertTrue(live.isActive, "the signed-in account's own data")
   }
 
-  /// Earlier builds kept the account auto-sync was turned on for: it goes.
-  func testTheOldAutoSyncOwnerGoes() {
-    defaults.set(UUID().uuidString, forKey: "sync.autoSyncAccount")
-    SyncService.moveLegacyKeys(in: defaults)
-    XCTAssertNil(defaults.object(forKey: "sync.autoSyncAccount"))
+  // MARK: Data an account takes over
+
+  /// The Mac's data from before accounts (no account's at launch), with the switches it had.
+  private func unclaimedFolder() throws -> (AccountData, URL) {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("sync-claim-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let folders = AccountDataFolders(root: root)
+    var registry = try folders.prepare()
+    return (AccountData(folders: folders, folder: try folders.folderForLaunch(nil, registry: &registry)), root)
+  }
+
+  /// Another account takes data whose auto-sync was on for someone else: off, with the toast, and nothing syncs.
+  func testAnotherAccountTakingTheDataFindsAutoSyncOff() throws {
+    let (data, root) = try unclaimedFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    defaults.set(UUID().uuidString, forKey: SyncService.Keys.autoSyncAccount)
+    backend.account.accountData = data
+    let live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: BrowserLibrary()), session: nil, history: nil)
+    live.sync = sync
+    sync.live = live
+    let user = try XCTUnwrap(backend.account.profile?.userID)
+    XCTAssertEqual(data.place(accountID: user, email: "tester@example.com", token: backend.account.token ?? ""), .here)
+    sync.userRefreshed(DewUser(id: user, email: "tester@example.com"), afterSignIn: true)
+    XCTAssertTrue(sync.autoSync.isEmpty, "not this account's")
+    XCTAssertEqual(toasts.last?.title, "Auto-sync is off for tester@example.com")
+    XCTAssertFalse(live.isActive, "nothing of it goes to this account's cloud")
+  }
+
+  /// The same, with nothing saying whose it was: off too.
+  func testDataWithNoOwnerTakenOverFindsAutoSyncOff() throws {
+    let (data, root) = try unclaimedFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    defaults.removeObject(forKey: SyncService.Keys.autoSyncAccount)
+    backend.account.accountData = data
+    let user = try XCTUnwrap(backend.account.profile?.userID)
+    XCTAssertEqual(data.place(accountID: user, email: "tester@example.com", token: backend.account.token ?? ""), .here)
+    sync.accountSeen(DewUser(id: user, email: "tester@example.com"))
+    XCTAssertTrue(sync.autoSync.isEmpty)
+  }
+
+  /// The account live sync last ran for on this data takes it: auto-sync stays on (its saved state says whose it was).
+  func testTheAccountLiveSyncRanForKeepsAutoSync() async throws {
+    let (data, root) = try unclaimedFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    defaults.removeObject(forKey: SyncService.Keys.autoSyncAccount)
+    let database = try AppDatabase.inMemory()
+    try await database.writer.write { db in
+      try LiveMetaRecord(key: LiveMetaRecord.account, value: FakeLiveServer.accountID.uuidString).insert(db)
+    }
+    let live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: BrowserLibrary()),
+                               session: SessionStore(database: database, library: BrowserLibrary()), history: nil)
+    live.sync = sync
+    sync.live = live
+    backend.account.accountData = data
+    let user = try XCTUnwrap(backend.account.profile?.userID)
+    XCTAssertEqual(data.place(accountID: user, email: "tester@example.com", token: backend.account.token ?? ""), .here)
+    sync.accountSeen(DewUser(id: user, email: "tester@example.com"))
+    XCTAssertEqual(sync.autoSync, [.session])
+    sync.accountSeen(DewUser(id: UUID().uuidString, email: "eve@example.com"))
+    XCTAssertTrue(sync.autoSync.isEmpty, "another account, in a launch where it's not its own folder")
+  }
+
+  /// An account's own folder (its at launch) keeps its switches, whoever turned them on.
+  func testAnAccountsOwnFolderKeepsItsSwitches() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("sync-own-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let user = try XCTUnwrap(backend.account.profile?.userID)
+    backend.account.accountData = AccountData(folders: AccountDataFolders(root: root),
+                                              folder: AccountDataFolders.Folder(name: "own", accountID: user, email: "tester@example.com"))
+    defaults.set(UUID().uuidString, forKey: SyncService.Keys.autoSyncAccount)
+    sync.accountSeen(DewUser(id: user, email: "tester@example.com"))
+    XCTAssertEqual(sync.autoSync, [.session], "its own folder's switches")
   }
 
   // MARK: Switches

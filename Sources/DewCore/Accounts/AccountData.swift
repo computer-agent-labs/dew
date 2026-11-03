@@ -641,6 +641,10 @@ public final class AccountData {
       ownerDidChange?()
     }
   }
+  /// The account that owned the open data when this launch opened it (nil: no account's yet, such as the Mac's data from
+  /// before accounts): an account that takes the data later finds auto-sync off unless it was on for it
+  /// (`SyncService.accountSeen`).
+  public let ownerAtLaunch: String?
   /// Whose saved passwords the Keychain store reads and writes (each account's own; `KeychainPasswordStore`).
   public nonisolated let passwordScope: PasswordAccountScope
 
@@ -656,6 +660,7 @@ public final class AccountData {
     folderName = folder.name
     self.folder = folders.folderURL(folder.name)
     ownerID = folder.accountID
+    ownerAtLaunch = folder.accountID
     // The account that takes the Mac's data from before accounts takes the passwords saved before then too.
     passwordScope = PasswordAccountScope(accountID: folder.accountID, adoptsUnscopedItems: folder.fromBeforeAccounts)
   }

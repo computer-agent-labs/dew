@@ -67,12 +67,14 @@ public final class SyncService {
     static let legacyAutoSync = "autoSync"
     /// Snapshot sync's explainer ("Sync your session") was accepted, under either of its two names: gone with it.
     static let explainerKeys = ["promptSyncAgreed", "syncExplainerAccepted"]
+    /// The account auto-sync was turned on for (its `GET /users` id): data an account takes over keeps auto-sync only for
+    /// it (`accountSeen`).
+    public static let autoSyncAccount = "sync.autoSyncAccount"
     /// The last account seen (an account switch resets the status).
     public static let lastAccount = "sync.lastAccount"
     public static let lastSync = "sync.lastSync"
-    /// What snapshot sync kept, and the account auto-sync was turned on for (from before each account had its own data),
-    /// removed at launch.
-    static let snapshotKeys = ["sync.lastUploadTime", "sync.autoSyncAccount"]
+    /// What snapshot sync kept, removed at launch.
+    static let snapshotKeys = ["sync.lastUploadTime"]
     static let snapshotPrefixes = ["sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver."]
   }
 
@@ -156,11 +158,18 @@ public final class SyncService {
 
   // MARK: Preferences
 
-  /// Saves, optionally toasts "Auto-sync preferences updated!", and live sync
-  /// follows at once. The switches are the open data's (each account has its own: `AccountData`).
+  /// Saves, optionally toasts "Auto-sync preferences updated!", and
+  /// live sync follows at once. The switches are the open data's (each account has its own: `AccountData`); turned on,
+  /// they're the signed-in account's (or the next one's to sign in).
   public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
     autoSync = value
     Self.store(value, in: defaults)
+    if value.isEmpty {
+      defaults.removeObject(forKey: Keys.autoSyncAccount)
+    } else {
+      // Signed out: the next account to sign in here (`""`).
+      defaults.set(currentAccountID?.uuidString ?? "", forKey: Keys.autoSyncAccount)
+    }
     if showNotification {
       let subtitle = value.isEmpty ? "Off" : value.asStringsArray.joined(separator: ", ")
       backend?.toast?("Auto-sync preferences updated!", subtitle, "cloud.circle.fill", false)
@@ -176,11 +185,13 @@ public final class SyncService {
     live?.refresh()
   }
 
-  /// A different account than the last one: the status is its own. Auto-sync needs no guard here: each account has its
-  /// own data and switches (`AccountData`), and live sync runs only while the signed-in account owns the open data
-  /// (`DewAccount.ownsOpenData`), so a sign-in never sends another account's session to its cloud.
+  /// A different account than the last one: the status is its own. Data an account takes over (the Mac's from before
+  /// accounts, which the first account to sign in here claims; or any, in a launch without account data) keeps auto-sync
+  /// on only if it was on for that account: a sign-in by someone else (a shared Mac, a link to another address) must
+  /// never send this session to their cloud. An account's own folder keeps its switches.
   func accountSeen(_ user: DewUser) {
     let id = Self.accountUUID(user.id).uuidString
+    let wasOwner = isAutoSyncOwner(id: id)
     let last = defaults.string(forKey: Keys.lastAccount)
     if last != id {
       defaults.set(id, forKey: Keys.lastAccount)
@@ -190,6 +201,26 @@ public final class SyncService {
         defaults.removeObject(forKey: Keys.lastSync)
       }
     }
+    guard !autoSync.isEmpty else { return }
+    // Without account data (automated runs, `--account-data=off`: test and dev launches), any account is checked, as
+    // before accounts had their own data; `ownsOpenData` is then true for whoever is signed in.
+    let ownFolder = account.accountData.map { $0.ownerAtLaunch == user.id } ?? false
+    guard !ownFolder, !wasOwner else {
+      defaults.set(id, forKey: Keys.autoSyncAccount)
+      return
+    }
+    autoSync = []
+    Self.store([], in: defaults)
+    defaults.removeObject(forKey: Keys.autoSyncAccount)
+    let email = user.email.isEmpty ? (account.profile?.email ?? "this account") : user.email
+    backend?.toast?("Auto-sync is off for \(email)", "Turn it on in Settings › Account.", "icloud.slash", false)
+  }
+
+  /// Whether auto-sync was on for this account: who turned it on (`autoSyncAccount`; empty, turned on while signed out:
+  /// the next account to sign in), else the account live sync last ran for on this data. Nothing saying whose: no one's.
+  private func isAutoSyncOwner(id: String) -> Bool {
+    if let owner = defaults.string(forKey: Keys.autoSyncAccount) { return owner == id || owner.isEmpty }
+    return live?.savedAccountID() == id
   }
 
   func signedOut() {
