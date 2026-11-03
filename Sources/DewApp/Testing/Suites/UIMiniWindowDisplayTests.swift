@@ -8,7 +8,7 @@ import DewCore
 /// first pick. The checks are steps of their own once Dew is in front again (the other app was only before them).
 extension UISuites {
   func addMiniWindowDisplayTests(_ s: E2ESuite) {
-    s.test("mini-window: ⌥⌘N's bar on another display opens what's picked on that display; back on the laptop's, there",
+    s.test("mini-window: ⌥⌘N's bar on another display opens what's picked on that display; back on the laptop's, there; a link from another app clicked again on the other display moves its mini-window there",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -80,11 +80,55 @@ extension UISuites {
                    "the mini-window opens on the bar's display", "mini-window \(NSStringFromRect(first.frame))")
       }
 
-      // Back on the laptop's display: the next link's mini-window takes the last one's place only on the same display.
+      // Back on the laptop's display: the next one opens there, not by the last one.
       let second = try await pick(try ctx.fixture("/theme/blue.html", ["via": "laptop-\(UUID().uuidString.prefix(8))"]), on: laptop, "laptop")
       try await ctx.step("the next one opened on the laptop's display") {
         ctx.expect(MiniWindowRegistry.isOn(laptop, second.screen) && laptop.visibleFrame.contains(second.frame),
                    "the next one opens on the laptop's display, not where the last one was", "mini-window \(NSStringFromRect(second.frame))")
+      }
+
+      // A link clicked in another app with the pointer on the second display, then the same link with it on the
+      // laptop's: one mini-window, which moves to the display in use.
+      let link = try ctx.fixture("/theme/blue.html", ["via": "link-\(UUID().uuidString.prefix(8))"])
+      guard !OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library).closePopOut else {
+        ctx.log("this profile opens links from other apps in the main window: no link steps")
+        return
+      }
+      /// The pointer onto `screen`, another app in front, `link` opened from it: its mini-window, Dew in front.
+      @MainActor func click(on screen: NSScreen, _ name: String) async throws -> NSWindow {
+        warp(to: NSPoint(x: screen.frame.midX, y: screen.frame.midY))
+        try await ctx.waitUntil("the pointer is on the \(name) display (link)", timeout: 3) { NSMouseInRect(NSEvent.mouseLocation, screen.frame, false) }
+        finder.activate()
+        try await ctx.waitUntil("another app is in front (link, \(name))", timeout: 5) { !NSApp.isActive }
+        await ctx.sleep(0.3)
+        delegate.open(link)
+        try await ctx.waitUntil("the link's mini-window is open (\(name))", timeout: 5) {
+          app.effects.miniWindows.externalTabs.contains { $0.url == link }
+        }
+        let tab = try ctx.unwrap(app.effects.miniWindows.externalTabs.first { $0.url == link }, "the link's page")
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "its mini-window")
+        ctx.env.registerOwnWindow(mini)
+        try await ctx.waitUntil("Dew comes forward with it (link, \(name))", timeout: 5) { NSApp.isActive }
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the main window is key again (link, \(name))", timeout: 3) { NSApp.isActive && w.isKeyWindow }
+        // Past `E2EFocusAttribution.margin`, as for the picks: a wrong display is a failure, not ENV.
+        await ctx.sleep(0.5)
+        return mini
+      }
+      let clicked = try await click(on: external, "second")
+      if let tab = app.effects.miniWindows.externalTabs.first(where: { $0.url == link }) {
+        ctx.onCleanup { app.actions.removeTab(tab, canUndo: false) }
+      }
+      try await ctx.step("the link's mini-window opened on the display it was clicked on") {
+        ctx.expect(MiniWindowRegistry.isOn(external, clicked.screen) && external.visibleFrame.contains(clicked.frame),
+                   "on the second display", "mini-window \(NSStringFromRect(clicked.frame))")
+      }
+      let again = try await click(on: laptop, "laptop")
+      try await ctx.step("the same link from the laptop's display moved its mini-window there") {
+        ctx.expect(again === clicked, "the same mini-window, not a second one")
+        ctx.expectEqual(app.effects.miniWindows.externalTabs.filter { $0.url == link }.count, 1, "one mini-window for the link")
+        ctx.expect(MiniWindowRegistry.isOn(laptop, again.screen) && laptop.visibleFrame.contains(again.frame),
+                   "now on the laptop's display", "mini-window \(NSStringFromRect(again.frame))")
       }
     }
   }

@@ -343,26 +343,21 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
       AppActivation.activate()
     } else {
-      openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil, screen: screen)
+      openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil, screen: screen, ordersFront: false)
       miniWindows.bringForward(tabID: tab.id)
     }
   }
 
-  /// Links from other apps share one mini-window (2026-10-29): a new one takes the place of the one open, whose
-  /// page stays where its Keep said, as if it had been closed. Its place too, unless that's on another display than
-  /// `screen` (nil: the display in use): then the new one opens in the middle of `screen`.
-  private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool, screen: NSScreen? = nil) {
-    let screen = screen ?? MiniWindowRegistry.screenInUse
-    var frame: NSRect?
-    for other in miniWindows.externalTabs where other !== tab {
-      if frame == nil, let window = miniWindows.window(for: other.id), screen.map({ MiniWindowRegistry.isOn($0, window.screen) }) ?? true {
-        frame = window.frame
-      }
-      // It stays where it is: a late redirect doesn't take the main window to it.
-      other.liveState.openingFromExternalLink = false
-      closeMiniWindow(other)
-    }
-    miniWindows.open(tab: tab, app: app, index: 0, external: true, frame: frame, alreadyOpen: alreadyOpen, screen: screen)
+  /// Each link from another app has a mini-window of its own (2026-11-03; until then a new one took the open one's
+  /// place). It opens on `screen` (nil: the display in use, the pointer's for a link clicked in another app) and the
+  /// desktop showing there, on the first free spot of the cascade (`MiniWindowRegistry.freeOrigin`); the same link
+  /// again brings its own forward.
+  /// - Parameter ordersFront: false: the caller's `bringForward` brings one already open forward.
+  private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool, screen: NSScreen? = nil, ordersFront: Bool = true) {
+    // Resolved here, not in `open`: an open one asked for again moves to it, which a page popped out from the sidebar
+    // doesn't.
+    miniWindows.open(tab: tab, app: app, index: 0, external: true, alreadyOpen: alreadyOpen,
+                     screen: screen ?? MiniWindowRegistry.screenInUse, ordersFront: ordersFront)
     app.refreshDisplayedTabs(immediately: true)
   }
 
@@ -393,7 +388,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window on `screen` (the bar's), Dew brought forward with it.
   func openInMiniWindow(_ tab: BrowserTab, screen: NSScreen? = nil) {
-    miniWindows.open(tab: tab, app: app, index: 0, screen: screen)
+    miniWindows.open(tab: tab, app: app, index: 0, screen: screen, ordersFront: false)
     app.refreshDisplayedTabs(immediately: true)
     miniWindows.bringForward(tabID: tab.id)
   }

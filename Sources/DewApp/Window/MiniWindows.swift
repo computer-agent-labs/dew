@@ -35,38 +35,44 @@ final class MiniWindowRegistry {
   static let externalTipShownKey = "miniWindowExternalTipShown"
 
   /// - Parameters:
-  ///   - frame: where the window goes (the mini-window a new link replaces, `AppEffects.openLinkFromOtherApp`); nil:
-  ///     centred, cascaded by `index`.
+  ///   - external: a link from another app (or an address picked in ⌥⌘N's bar): it opens on the first free spot of the
+  ///     cascade (`freeOrigin`), as each link has a mini-window of its own (2026-11-03). Else centred, cascaded
+  ///     by `index`.
   ///   - alreadyOpen: a link from another app showing the page it found open (2026-10-29): another workspace
   ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
-  ///   - screen: the display it opens on (⌥⌘N's bar's); nil: `screenInUse`. Unused with `frame`.
-  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, frame: NSRect? = nil, alreadyOpen: Bool = false,
-            screen: NSScreen? = nil) {
+  ///   - screen: the display it opens on (⌥⌘N's bar's); nil: `screenInUse`.
+  ///   - ordersFront: false: one already open isn't ordered front here, the caller's `bringForward` does it (moving it
+  ///     from another desktop first; ordered front here, with ⌥⌘N's bar making Dew active, macOS switched there).
+  func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, alreadyOpen: Bool = false,
+            screen: NSScreen? = nil, ordersFront: Bool = true) {
     guard !app.requiresSignIn else { return }
     if let existing = controllers[tab.id] {
       // The same link again while its page shows here: still the link's own page (or still the one found open). Asked
       // for on another display (⌥⌘N's bar there, or a link with the display in use there), it moves there — not out of
-      // full screen or the Dock.
+      // full screen or the Dock. Left on another desktop, `bringForward` brings it to the one showing.
       if let screen, let window = existing.window, !Self.isOn(screen, window.screen),
          !window.styleMask.contains(.fullScreen), !window.isMiniaturized {
         window.setFrameOrigin(Self.centeredOrigin(for: window.frame.size, on: screen))
       }
-      existing.window?.makeKeyAndOrderFront(nil)
+      if ordersFront { existing.window?.makeKeyAndOrderFront(nil) }
       return
     }
     // Mark the tab popped out BEFORE the mini-window renders: the main pane then never re-claims its page view
     // (BrowserHostView only takes a popped-out page when it is the mini-window's).
     let id = UUID()
     tab.liveState.miniWindowID = id
+    let screen = screen ?? Self.screenInUse
     let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external,
-                                          screen: frame == nil ? screen ?? Self.screenInUse : nil) { [weak self] app in
+                                          screen: screen) { [weak self] app in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
       app.refreshDisplayedTabs(immediately: true)
     }
     controller.state.alreadyOpen = alreadyOpen
-    if let frame { controller.window?.setFrame(frame, display: false) }
+    if external, let screen, let window = controller.window {
+      window.setFrameOrigin(freeOrigin(for: window.frame.size, on: screen))
+    }
     controllers[tab.id] = controller
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
     // popped out again).
@@ -85,6 +91,34 @@ final class MiniWindowRegistry {
     if NSApp.isActive, let screen = NSApp.keyWindow?.screen { return screen }
     let mouse = NSEvent.mouseLocation
     return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+  }
+
+  /// Where a link's new mini-window of `size` goes on `screen`: centred, or the first spot down the cascade from there
+  /// (+20, −44 a step, as pages popped out together) where it covers no part of the top 44 pt (a step: the header's
+  /// title and buttons) of a mini-window showing on that display's desktop, whatever its size or place. Kept on the
+  /// screen: at the bottom it slides right along it; with no such spot left, centred.
+  func freeOrigin(for size: NSSize, on screen: NSScreen) -> NSPoint {
+    let visible = screen.visibleFrame
+    // The test desktop isn't the one showing in background mode: every window there counts.
+    let shown = controllers.values.compactMap(\.window).filter {
+      $0.isVisible && !$0.isMiniaturized && !$0.styleMask.contains(.fullScreen) && ($0.isOnActiveSpace || E2EBackground.enabled)
+        && Self.isOn(screen, $0.screen)
+    }
+    func taken(_ origin: NSPoint) -> Bool {
+      let frame = NSRect(origin: origin, size: size)
+      return shown.contains {
+        let header = frame.intersection(NSRect(x: $0.frame.minX, y: $0.frame.maxY - 44, width: $0.frame.width, height: 44))
+        return header.width > 1 && header.height > 1
+      }
+    }
+    let centred = Self.centeredOrigin(for: size, on: screen)
+    var origin = centred
+    while taken(origin) {
+      let next = NSPoint(x: min(origin.x + 20, max(visible.minX, visible.maxX - size.width)), y: max(origin.y - 44, visible.minY))
+      guard next != origin else { return centred }
+      origin = next
+    }
+    return origin
   }
 
   /// A window of `size` centred on `screen` as `NSWindow.center()` places it on its own (across the middle, a little above
@@ -151,10 +185,19 @@ final class MiniWindowRegistry {
   func bringForward(tabID: UUID) {
     guard let window = window(for: tabID) else { return }
     endBringForward()
+    // Left on another desktop (the same link again), it comes to the one showing instead of macOS switching desktops to
+    // it, in the space and on the display where the link was clicked. Whether AppKit moves it as it's
+    // ordered front or as Dew becomes active, `.moveToActiveSpace` is on for both: until the wait below ends.
+    var restoreSpaces: (() -> Void)?
+    if window.isVisible, !window.isOnActiveSpace, !window.styleMask.contains(.fullScreen), !window.isMiniaturized,
+       !E2EBackground.enabled, !window.collectionBehavior.contains(.moveToActiveSpace) {
+      window.collectionBehavior.insert(.moveToActiveSpace)
+      restoreSpaces = { [weak window] in window?.collectionBehavior.remove(.moveToActiveSpace) }
+    }
     window.makeKeyAndOrderFront(nil)
     controllers[tabID]?.focusPage()
     // Background test runs and dev instances keep the app behind the user's.
-    guard !AppActivation.suppressed, !Self.inFront else { return }
+    guard !AppActivation.suppressed, !Self.inFront else { restoreSpaces?(); return }
     frontRequest += 1
     let request = frontRequest
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -182,6 +225,7 @@ final class MiniWindowRegistry {
       { center.removeObserver(active) },
       { center.removeObserver(closed) },
       { if let input { NSEvent.removeMonitor(input) } },
+      { restoreSpaces?() },
     ]
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.frontTimeout) { [weak self] in
       MainActor.assumeIsolated {
@@ -192,7 +236,9 @@ final class MiniWindowRegistry {
         window.orderFrontRegardless()
       }
     }
-    Self.requestActivation()
+    // On its display: a link clicked on another display than the main window's doesn't slide the main window's display
+    // to its desktop, as a pick in ⌥⌘N's bar there doesn't.
+    Self.requestActivation(on: window.screen)
   }
 
   /// Dew is the app in front for macOS. (`NSApp.isActive` is already true while ⌥⌘N's panel has the keyboard over
@@ -215,10 +261,10 @@ final class MiniWindowRegistry {
     NSApp.activate(ignoringOtherApps: true)
   }
 
-  /// The main window, when activating Dew for ⌥⌘N's bar on `screen` would make macOS switch another display to the
-  /// main window's Space (picked on the external display, the MacBook slid to the desktop the main
-  /// window was on): displays have separate Spaces, it's on another display, on a Space not showing, and it's the only
-  /// one. Not full screen, minimized or hidden: those keep today's activation.
+  /// The main window, when activating Dew for ⌥⌘N's bar or a link's mini-window on `screen` would make macOS switch
+  /// another display to the main window's Space (a pick on the external display slides the MacBook to the desktop the
+  /// main window is on): displays have separate Spaces, it's on another display, on a Space not showing, and it's the
+  /// only one. Not full screen, minimized or hidden: those keep the usual activation.
   private static func mainWindowOffItsSpace(awayFrom screen: NSScreen) -> MainWindow? {
     let mains = NSApp.windows.compactMap { $0 as? MainWindow }.filter(\.isVisible)
     guard NSScreen.screensHaveSeparateSpaces, !NSApp.isHidden, mains.count == 1, let main = mains.first,

@@ -3,8 +3,9 @@ import DewCore
 
 /// Air Traffic (2026-10-28/29): "always open in" rules typed in Preferences › External links send links from other
 /// apps to their workspace (in its profile, after a redirect too); a page already open there is shown, and stays there
-/// when another workspace is picked (a copy goes); one link mini-window at a time; previews skipped for rule links with a
-/// toast to change it; "Keep in" follows a click to a site with a rule; an archived workspace's rules are paused.
+/// when another workspace is picked (a copy goes); each link has a mini-window of its own (2026-11-03); previews
+/// skipped for rule links with a toast to change it; "Keep in" follows a click to a site with a rule; an archived
+/// workspace's rules are paused.
 extension UISuites {
   func addAirTrafficTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
@@ -80,16 +81,88 @@ extension UISuites {
       }
       ctx.expectEqual(rulesWS.tabs.filter { $0.url == url }.count, 1, "the open page still there, once")
 
-      // Once more: still the open page; a new link then takes its mini-window's place.
+      // Once more: still the open page; a new link then opens beside its mini-window.
       delegate.open(url)
       let again = try await site.preview(d, url, in: rulesWS)
       ctx.expect(again === page, "the open page again")
 
-      // A link without a rule that redirects to the site: moved to the rule's workspace, one link mini-window still.
+      // A link without a rule that redirects to the site: moved to the rule's workspace, in a mini-window of its own.
       let redirected = try site.url("/nav/a.html", "redirect")
       delegate.open(try ctx.fixture("/redirect", ["to": redirected.absoluteString]))
       _ = try await site.preview(d, redirected, in: rulesWS)
-      ctx.expectEqual(app.effects.miniWindows.externalTabs.count, 1, "the new link took the open mini-window's place")
+      ctx.expect(app.effects.miniWindows.isExternal(page), "the first link's mini-window is still open")
+      ctx.expectEqual(app.effects.miniWindows.externalTabs.count, 2, "each link has a mini-window of its own")
+    }
+
+    s.test("air traffic: two links from other apps open two mini-windows, the second cascaded from the first on the same display; the first link again brings its own forward; closing one leaves the other; one after a resize leaves the resized one's header in sight",
+           timeout: 60, requires: shell) { ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let site = AirTraffic(ctx: ctx, app: app)
+      let inbox = app.actions.ensureSharedWithMe()
+      let before = app.effects.miniWindows.externalTabs.count
+
+      let first = try ctx.fixture("/nav/a.html", ["via": "first-\(site.tag)"])
+      delegate.open(first)
+      let a = try await site.preview(d, first, in: inbox)
+      let second = try ctx.fixture("/nav/b.html", ["via": "second-\(site.tag)"])
+      delegate.open(second)
+      let b = try await site.preview(d, second, in: inbox)
+
+      try await ctx.step("both open, each in its own window, the second not over the first") {
+        ctx.expect(a !== b, "two pages")
+        ctx.expect(app.effects.miniWindows.isExternal(a) && app.effects.miniWindows.isExternal(b), "both links' mini-windows are open")
+        ctx.expectEqual(app.effects.miniWindows.externalTabs.count, before + 2, "a mini-window for each link")
+        let wa = try ctx.unwrap(d.e2eMiniWindow(tabID: a.id.uuidString), "the first one's window")
+        let wb = try ctx.unwrap(d.e2eMiniWindow(tabID: b.id.uuidString), "the second one's window")
+        ctx.expect(wa !== wb, "two windows")
+        let screen = try ctx.unwrap(wa.screen, "the first one's display")
+        ctx.expect(MiniWindowRegistry.isOn(screen, wb.screen), "on the same display (the one in use)")
+        // Its header (title, Keep in) stays in sight under the second: one step down the cascade, or anywhere else free.
+        let topLeftA = NSPoint(x: wa.frame.minX, y: wa.frame.maxY), topLeftB = NSPoint(x: wb.frame.minX, y: wb.frame.maxY)
+        ctx.expect(abs(topLeftA.x - topLeftB.x) >= 2 || abs(topLeftA.y - topLeftB.y) >= 2, "the second isn't right over the first",
+                   "\(NSStringFromRect(wa.frame)) \(NSStringFromRect(wb.frame))")
+        ctx.expect(screen.visibleFrame.contains(wb.frame), "the second is on the screen", NSStringFromRect(wb.frame))
+        ctx.log("first \(NSStringFromRect(wa.frame)), second \(NSStringFromRect(wb.frame)), screen \(NSStringFromRect(screen.visibleFrame))")
+        await ctx.sleep(0.3)
+        ctx.capture(wb, "two-link-mini-windows")
+      }
+
+      try await ctx.step("the first link again: its own mini-window, no third, no copy") {
+        delegate.open(first)
+        ctx.expectEqual(app.effects.miniWindows.externalTabs.count, before + 2, "no new mini-window")
+        ctx.expectEqual(inbox.tabs.filter { $0.url == first }.count, 1, "no copy of the page")
+        ctx.expect(app.effects.miniWindows.isExternal(a) && !app.effects.miniWindows.showsAlreadyOpenPage(a), "still the link's own page")
+      }
+
+      try await ctx.step("closing the second leaves the first open; its page stays where its Keep said") {
+        app.effects.closeMiniWindow(b)
+        try await ctx.waitUntil("the second one's window closes", timeout: 3) { d.e2eMiniWindow(tabID: b.id.uuidString) == nil }
+        ctx.expect(b.workspace === inbox && !b.liveState.pendingDeletion, "its page is kept in Shared with me")
+        ctx.expect(app.effects.miniWindows.isExternal(a), "the first one's mini-window is still open")
+      }
+
+      try await ctx.step("after the first is made bigger (the size new ones take), the next link leaves its header in sight") {
+        let wa = try ctx.unwrap(d.e2eMiniWindow(tabID: a.id.uuidString), "the first one's window")
+        let size = app.defaults.string(forKey: MiniWindowRegistry.sizeKey)
+        ctx.onCleanup { app.defaults.set(size, forKey: MiniWindowRegistry.sizeKey) }
+        // Bigger from its bottom right corner, its top left kept, as a drag of that corner does.
+        let top = wa.frame.maxY
+        wa.setFrame(NSRect(x: wa.frame.minX, y: top - 700, width: 700, height: 700), display: true)
+        try await ctx.waitUntil("the size is kept for new ones", timeout: 2) {
+          app.defaults.string(forKey: MiniWindowRegistry.sizeKey) == NSStringFromSize(NSSize(width: 700, height: 700))
+        }
+        let third = try ctx.fixture("/nav/c.html", ["via": "third-\(site.tag)"])
+        delegate.open(third)
+        let c = try await site.preview(d, third, in: inbox)
+        let wc = try ctx.unwrap(d.e2eMiniWindow(tabID: c.id.uuidString), "the third one's window")
+        let header = NSRect(x: wa.frame.minX, y: wa.frame.maxY - 44, width: wa.frame.width, height: 44)
+        let covered = wc.frame.intersection(header)
+        ctx.expect(covered.width <= 1 || covered.height <= 1, "the first one's header isn't under the third",
+                   "first \(NSStringFromRect(wa.frame)), third \(NSStringFromRect(wc.frame))")
+        ctx.log("first \(NSStringFromRect(wa.frame)), third \(NSStringFromRect(wc.frame))")
+      }
     }
 
     s.test("air traffic: previews set to Links without a rule: a rule's link opens straight in its workspace with Opened in · Change, which shows it in the mini-window with its list; a link without a rule still previews",
