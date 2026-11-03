@@ -56,6 +56,10 @@ extension UISuites {
         (() => { const a = document.createElement('a'); a.href = 'dew://extensions/?id=x'; a.target = '_blank';
                  document.body.append(a); a.click(); return 1 })()
         """, userGesture: true)
+      // A page it opens at a web address that redirects there: the redirect is refused in that page, which never
+      // commits, and the page doesn't keep the address it was sent to.
+      let redirect = try ctx.fixture("/redirect", ["to": "dew://extensions"])
+      _ = try await ctx.js(b, "window.open(\(ctx.jsString(redirect.absoluteString))), 1", userGesture: true)
       _ = try await ctx.js(b, "location.href = 'dew://extensions', 1", userGesture: true)
       await ctx.sleep(2)
       let opened = app.library.workspaces.flatMap(\.tabs).filter { !before.contains($0.id) }
