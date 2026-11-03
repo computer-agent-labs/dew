@@ -180,9 +180,15 @@ extension View {
   }
 
   /// A group's rounded card (also for lists built by hand, like Settings › Shortcuts).
+  ///
+  /// The outline takes no clicks. As a hit-test shape, the stroked ring also caught points exactly on the card's
+  /// horizontal centre line, across its whole width, so a click there never reached the row under it. That's where
+  /// a one-row card's button sits when the button is centred on a whole point: Account's "Log out" lost E2E clicks
+  /// at its exact middle (y 563 in a 533–593 card), while 562 and 564 worked.
   public func settingsCard() -> some View {
     background(Color.primary.opacity(0.045))
-      .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+      .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.08))
+        .allowsHitTesting(false))
       .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
   }
 
