@@ -271,9 +271,23 @@ enum DewStorageMigration {
 
   static func numberVisits(_ db: Database) throws {
     try db.alter(table: "historyVisit") { t in t.add(column: "uuid", .text) }
-    let ids = try Int64.fetchAll(db, sql: "SELECT id FROM historyVisit")
+    // From each visit's url and time (`HistoryVisitRecord.syncID`): a history two Macs both imported numbers the same.
+    let rows = try Row.fetchAll(db, sql: "SELECT v.id, i.url, v.visitedAt FROM historyVisit v JOIN historyItem i ON i.id = v.itemId ORDER BY v.id")
     let update = try db.makeStatement(sql: "UPDATE historyVisit SET uuid = ? WHERE id = ?")
-    for id in ids { try update.execute(arguments: [UUID().uuidString, id]) }
+    var used = Set<String>()
+    for row in rows {
+      let url: String = row["url"], visitedAt: Date = row["visitedAt"]
+      var occurrence = 0, uuid: String
+      repeat {
+        uuid = HistoryVisitRecord.syncID(url: url, visitedAt: visitedAt, occurrence: occurrence)
+        occurrence += 1
+      } while !used.insert(uuid).inserted
+      try update.execute(arguments: [uuid, row["id"] as Int64])
+    }
+    // A visit whose item is gone (none should be) still gets an id.
+    for id in try Int64.fetchAll(db, sql: "SELECT id FROM historyVisit WHERE uuid IS NULL") {
+      try update.execute(arguments: [UUID().uuidString, id])
+    }
     try db.create(index: "historyVisit_on_uuid", on: "historyVisit", columns: ["uuid"], unique: true)
   }
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 
@@ -209,10 +210,44 @@ public struct HistoryVisitRecord: Codable, Sendable, Equatable, FetchableRecord,
   public var score: Double
   public var workspaceId: String?
   public var tabId: String?
-  /// The visit's own id, the same on every Mac (rows are numbered on each Mac).
-  public var uuid: String = UUID().uuidString
+  /// The visit's own id, the same on every Mac (rows are numbered on each Mac). Empty until it's inserted: then the
+  /// visit's url and time make it (`syncID`), so a visit two Macs both have (each imported the same history) is one visit.
+  public var uuid: String = ""
+  /// Live sync sent it, or it came from another Mac.
+  public var synced = false
+
+  public mutating func willInsert(_ db: Database) throws {
+    guard uuid.isEmpty else { return }
+    guard let url = try String.fetchOne(db, sql: "SELECT url FROM historyItem WHERE id = ?", arguments: [itemId]) else {
+      uuid = UUID().uuidString
+      return
+    }
+    var occurrence = 0
+    repeat {
+      uuid = Self.syncID(url: url, visitedAt: visitedAt, occurrence: occurrence)
+      occurrence += 1
+    } while try Self.filter(Column("uuid") == uuid).fetchCount(db) > 0
+  }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+
+  /// A visit's id from its url and time (to the millisecond), the same on every Mac: a name-based UUID (SHA-1, RFC 4122
+  /// version 5). `occurrence` tells apart visits of one url at the same millisecond.
+  public static func syncID(url: String, visitedAt: Date, occurrence: Int = 0) -> String {
+    let ms = Int64((visitedAt.timeIntervalSince1970 * 1000).rounded())
+    var name = Array(visitNamespace) + Array("\(url)\n\(ms)".utf8)
+    if occurrence > 0 { name += Array("\n\(occurrence)".utf8) }
+    var bytes = Array(Insecure.SHA1.hash(data: name).prefix(16))
+    bytes[6] = (bytes[6] & 0x0F) | 0x50
+    bytes[8] = (bytes[8] & 0x3F) | 0x80
+    return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
+                       bytes[11], bytes[12], bytes[13], bytes[14], bytes[15])).uuidString
+  }
+
+  private static let visitNamespace: [UInt8] = {
+    let u = UUID(uuidString: "6E3B5C1A-9F2D-4E7B-8A41-2C9D0F6B7E15")!.uuid
+    return [u.0, u.1, u.2, u.3, u.4, u.5, u.6, u.7, u.8, u.9, u.10, u.11, u.12, u.13, u.14, u.15]
+  }()
 }
 
 public struct TagRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {

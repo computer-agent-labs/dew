@@ -272,9 +272,8 @@ public actor HistoryStore {
         item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, v.time)
         try item.save(db)
         var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: v.time, title: v.title, score: AddToHistoryUseCase.visitScore,
-                                       workspaceId: nil, tabId: nil, uuid: v.uuid)
+                                       workspaceId: nil, tabId: nil, uuid: v.uuid, synced: true)
         try visit.insert(db)
-        try db.execute(sql: "UPDATE historyVisit SET synced = 1 WHERE uuid = ?", arguments: [v.uuid])
         inserted += 1
       }
       return inserted

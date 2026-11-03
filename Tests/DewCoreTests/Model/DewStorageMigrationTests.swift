@@ -534,4 +534,35 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(SortKey.rekeyed([1, 1, 1]), [1: 1 + SortKey.step, 2: 1 + 2 * SortKey.step])
     XCTAssertEqual(SortKey.rekeyed([1, 3, 2, 4])?.count, 1)
   }
+
+  /// Two Macs that imported the same history number its visits the same (the migration, and a visit recorded later);
+  /// visits of one url at the same millisecond still get ids of their own.
+  func testVisitIDsComeFromTheirURLAndTimeOnEveryMac() throws {
+    let time = Date(timeIntervalSince1970: 1_700_000_000.123)
+    func mac() throws -> AppDatabase {
+      let queue = try DatabaseQueue()
+      try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
+      try queue.write { db in
+        try db.execute(sql: "INSERT INTO historyItem (url, visitCountScore, visitCount) VALUES ('https://a.example/', 1, 2)")
+        for _ in 0..<2 {
+          try db.execute(sql: "INSERT INTO historyVisit (itemId, visitedAt, score) VALUES (1, ?, 1)", arguments: [time])
+        }
+      }
+      return try AppDatabase(queue)
+    }
+    let ids = try [mac(), mac()].map { db in try db.writer.read { try String.fetchAll($0, sql: "SELECT uuid FROM historyVisit ORDER BY id") } }
+    XCTAssertEqual(ids[0], ids[1])
+    XCTAssertEqual(Set(ids[0]).count, 2)
+    XCTAssertEqual(ids[0][0], HistoryVisitRecord.syncID(url: "https://a.example/", visitedAt: time))
+
+    let db = try AppDatabase.inMemory()
+    let later = Date(timeIntervalSince1970: 1_700_000_100)
+    let uuid = try db.writer.write { db -> String in
+      try db.execute(sql: "INSERT INTO historyItem (url, visitCountScore, visitCount) VALUES ('https://b.example/', 1, 1)")
+      var visit = HistoryVisitRecord(id: nil, itemId: db.lastInsertedRowID, visitedAt: later, title: nil, score: 1, workspaceId: nil, tabId: nil)
+      try visit.insert(db)
+      return visit.uuid
+    }
+    XCTAssertEqual(uuid, HistoryVisitRecord.syncID(url: "https://b.example/", visitedAt: later))
+  }
 }
