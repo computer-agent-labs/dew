@@ -1428,6 +1428,20 @@ static NSString* const kWebStoreInterceptScript =
      "if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }"
      "}; install(); })();";
 
+// Chrome Web Store: its install button says "Add to Chrome" / "Remove from Chrome" whatever the browser (the store
+// renders it on its server and ignores the user-agent client hints' brands: GREASE + Chromium + Brave, Opera or Edge
+// still read "Add to Chrome", measured 2026-11-03). Brave renames the label with a content script on the store; Dew does
+// the same here, on the store's main page from document start (the store paints the button long before load).
+static NSString* const kWebStoreLabelScript =
+    @"(() => { const labels = new Map([['Add to Chrome', 'Add to Dew'], ['Remove from Chrome', 'Remove from Dew']]);"
+     "const rename = () => { for (const el of document.querySelectorAll('button span[jsname]:not(:empty)')) {"
+     "  const to = labels.get((el.textContent || '').trim()); if (to) el.textContent = to; } };"
+     "rename(); new MutationObserver(rename).observe(document, { childList: true, subtree: true, characterData: true }); })();";
+
++ (NSString*)webStoreLabelScript {
+  return kWebStoreLabelScript;
+}
+
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame {
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
   msg->GetArgumentList()->SetInt(0, _scriptsVersion);
@@ -1443,6 +1457,17 @@ static NSString* const kWebStoreInterceptScript =
     d->SetString("name", "dew-webstore");
     d->SetString("source", dew::ToStd(kWebStoreInterceptScript));
     d->SetBool("start", true);  // before the store's own scripts; waits for the webstorePrivate binding
+    d->SetBool("allFrames", false);
+    CefRefPtr<CefListValue> matches = CefListValue::Create();
+    matches->SetString(0, "https://chromewebstore.google.com/*");
+    d->SetList("matches", matches);
+    list->SetDictionary(i++, d);
+  }
+  {
+    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
+    d->SetString("name", "dew-webstore-labels");
+    d->SetString("source", dew::ToStd(kWebStoreLabelScript));
+    d->SetBool("start", true);
     d->SetBool("allFrames", false);
     CefRefPtr<CefListValue> matches = CefListValue::Create();
     matches->SetString(0, "https://chromewebstore.google.com/*");

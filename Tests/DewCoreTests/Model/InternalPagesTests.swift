@@ -22,6 +22,52 @@ final class InternalPagesTests: XCTestCase {
     XCTAssertFalse(BrowserTab.isNewPageAddress("https://example.com/sigma://newpage"))
   }
 
+  /// `dew://extensions` is Chromium's `chrome://extensions` (`EnginePages`): the engine loads `chrome://`, the page keeps
+  /// and shows `dew://`, subpages and queries included; SigmaOS's `sigma://` reads as Dew's.
+  func testExtensionsPageIsDewsUnderChromiumsAddress() {
+    func engine(_ s: String) -> String { EnginePages.engineURL(URL(string: s)!).absoluteString }
+    func app(_ s: String) -> String { EnginePages.appURL(URL(string: s)!).absoluteString }
+    XCTAssertEqual(engine("dew://extensions"), "chrome://extensions")
+    XCTAssertEqual(engine("dew://extensions/?id=abcdefghijklmnopabcdefghijklmnop"), "chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop")
+    XCTAssertEqual(engine("dew://extensions/shortcuts"), "chrome://extensions/shortcuts")
+    XCTAssertEqual(engine("DEW://Extensions/?errors=x"), "chrome://extensions/?errors=x")
+    XCTAssertEqual(engine("sigma://extensions/shortcuts"), "chrome://extensions/shortcuts")
+    XCTAssertEqual(engine("dew://newpage"), "dew://newpage", "Dew's own pages are never Chromium's")
+    XCTAssertEqual(engine("dew://settings"), "dew://settings", "only extension management is mapped")
+    XCTAssertEqual(engine("https://extensions.example.com/"), "https://extensions.example.com/")
+
+    XCTAssertEqual(app("chrome://extensions/"), "dew://extensions", "Chromium's bare page as typed")
+    XCTAssertEqual(app("chrome://extensions"), "dew://extensions")
+    XCTAssertEqual(app("chrome://extensions/?id=abc"), "dew://extensions/?id=abc")
+    XCTAssertEqual(app("chrome://extensions/shortcuts"), "dew://extensions/shortcuts")
+    XCTAssertEqual(app("chrome://extensions/#x"), "dew://extensions/#x")
+    XCTAssertEqual(app("CHROME://EXTENSIONS/"), "dew://extensions")
+    XCTAssertEqual(app("chrome://settings/"), "chrome://settings/", "other Chromium pages keep their own address")
+    XCTAssertEqual(app("chrome://extensions-internals/"), "chrome://extensions-internals/")
+    XCTAssertEqual(app("chrome-extension://abc/popup.html"), "chrome-extension://abc/popup.html")
+    for s in ["dew://extensions", "dew://extensions/?id=abc", "dew://extensions/shortcuts"] {
+      XCTAssertEqual(app(engine(s)), s, "round trip \(s)")
+    }
+
+    XCTAssertTrue(EnginePages.isEnginePage(URL(string: "dew://extensions/?id=abc")))
+    XCTAssertTrue(EnginePages.isEnginePage(URL(string: "sigma://extensions")))
+    XCTAssertFalse(EnginePages.isEnginePage(URL(string: "chrome://extensions")))
+    XCTAssertFalse(EnginePages.isEnginePage(URL(string: "dew://newpage")))
+  }
+
+  /// A page typed, restored or synced as `chrome://extensions` or `sigma://extensions` is kept as `dew://extensions`.
+  func testAPageKeepsTheExtensionsPageAsDews() {
+    let tab = BrowserTab(url: URL(string: "chrome://extensions/"))
+    XCTAssertEqual(tab.url?.absoluteString, "dew://extensions")
+    tab.url = URL(string: "chrome://extensions/?id=abc")
+    XCTAssertEqual(tab.url?.absoluteString, "dew://extensions/?id=abc")
+    tab.url = URL(string: "sigma://extensions/shortcuts")
+    XCTAssertEqual(tab.url?.absoluteString, "dew://extensions/shortcuts")
+    tab.url = URL(string: "chrome://flags/")
+    XCTAssertEqual(tab.url?.absoluteString, "chrome://flags/")
+    XCTAssertFalse(BrowserTab(url: URL(string: "dew://extensions")).isNewPage)
+  }
+
   func testStoredPagesAreConvertedAtLaunch() throws {
     let queue = try DatabaseQueue()
     try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")

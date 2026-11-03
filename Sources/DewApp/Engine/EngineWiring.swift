@@ -149,9 +149,10 @@ extension EngineWiring {
   }
 
   /// `--engine-webstore-test`: a real Chrome Web Store install through the app UI. Opens uBlock Origin Lite's store
-  /// page as an app tab, presses "Add to Chrome" (user-gesture JS), expects the Dew install prompt
-  /// (ExtensionsSystem.pendingInstall + its modal), approves it as the prompt's Add button would, and waits for the
-  /// extension to be listed by the engine and the ExtensionsSystem model; writes webstore-test.json and quits.
+  /// page as an app tab, presses "Add to Dew" (the store's "Add to Chrome", renamed by the engine; user-gesture JS),
+  /// expects the Dew install prompt (ExtensionsSystem.pendingInstall + its modal), approves it as the prompt's Add
+  /// button would, and waits for the extension to be listed by the engine and the ExtensionsSystem model; writes
+  /// webstore-test.json and quits.
   static func scheduleWebStoreTest(output: URL?) {
     let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
     Task { @MainActor in
@@ -181,7 +182,7 @@ extension EngineWiring {
       while Date().timeIntervalSince(t0) < 30, click == nil || click?.hasPrefix("\"no-button") == true || click?.hasPrefix("err") == true {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         click = await DewEngineBootstrap.evaluateInPage(engine, host: "chromewebstore.google.com", script: """
-          (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''));
+          (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''));
                    if (!b) return 'no-button'; b.click(); return 'clicked'; })()
           """)
       }

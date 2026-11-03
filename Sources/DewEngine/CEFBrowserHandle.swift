@@ -25,7 +25,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   var state: BrowserState {
     var s = BrowserState()
-    s.url = core.url
+    s.url = EnginePages.appURL(core.url)
     s.title = core.title
     s.isLoading = core.isLoading
     s.progress = core.progress
@@ -108,14 +108,15 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   // MARK: Navigation
 
-  func load(_ url: URL) { core.load(url) }
+  /// `dew://extensions` is Chromium's `chrome://extensions` (`EnginePages`): loaded as that, reported back as Dew's.
+  func load(_ url: URL) { core.load(EnginePages.engineURL(url)) }
   func goBack() { core.goBack() }
   func goForward() { core.goForward() }
   func goToHistoryOffset(_ offset: Int) { core.go(toHistoryOffset: offset) }
   func navigationHistory() async -> [NavigationEntry] {
     await withCheckedContinuation { c in
       core.navigationHistory { entries in
-        c.resume(returning: entries.map { NavigationEntry(offset: $0.offset, url: $0.url, title: $0.title) })
+        c.resume(returning: entries.map { NavigationEntry(offset: $0.offset, url: EnginePages.appURL($0.url), title: $0.title) })
       }
     }
   }

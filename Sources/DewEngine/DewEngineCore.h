@@ -58,6 +58,8 @@ NS_SWIFT_UI_ACTOR
 + (NSInteger)unintendedGhostKeyCount;
 /// YES for the engine's hidden ghost windows (never meant to be key or visible).
 + (BOOL)isGhostWindow:(NSWindow*)window;
+/// The Chrome Web Store script that shows "Add to Dew" for "Add to Chrome" (tests run it on a fixture page).
++ (NSString*)webStoreLabelScript;
 /// Corners of Chrome's video Picture-in-Picture window, for the ones opened afterwards (default 10 pt, continuous).
 + (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous;
 /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB); `line` is written to it.

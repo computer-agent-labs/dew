@@ -22,7 +22,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
     let (kind, profileID) = Self.coreProfile(config.profile)
-    let native = core.createBrowser(with: config.initialURL, profileKind: kind, profileID: profileID,
+    let native = core.createBrowser(with: config.initialURL.map(EnginePages.engineURL), profileKind: kind, profileID: profileID,
                                 backgroundColor: config.backgroundColor.nsColor, hidden: config.startsHidden)
     return handle(for: native)
   }

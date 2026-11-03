@@ -978,6 +978,32 @@ extension SelfTestRunner {
     check("on-change-fired", changes >= 1, "changes=\(changes)")
     guard let probeID else { return }
 
+    // dew://extensions is Chromium's extension management page: loaded as chrome://extensions, reported as Dew's.
+    let manager = harness.newTab(url: URL(string: "dew://extensions/?id=\(probeID)")!)
+    _ = await waitLoaded(manager.handle)
+    let managerShown = await evalWait(manager.handle, "location.href.startsWith('chrome://extensions') && !!document.querySelector('extensions-manager')",
+                                      equals: "true", timeout: 8)
+    let managerURL = manager.handle.state.url?.absoluteString ?? "nil"
+    check("dew-extensions-page", managerShown == "true" && managerURL == "dew://extensions/?id=\(probeID)", "shown=\(managerShown ?? "nil") url=\(managerURL)")
+    harness.closeTab(manager)
+
+    // The Web Store's "Add to Chrome" / "Remove from Chrome" read "Add to Dew" / "Remove from Dew" (the engine's
+    // store script, run here on a fixture page: tests never open the real store), also for a button added later.
+    let store = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(store.handle)
+    _ = await eval(store.handle, """
+      document.body.insertAdjacentHTML('beforeend', '<button id="add"><span jsname="a">Add to Chrome</span></button>' +
+        '<button id="other"><span jsname="b">Install Chrome</span></button>'); 1
+      """)
+    _ = await eval(store.handle, DewEngineBootstrap.webStoreLabelScript)
+    _ = await eval(store.handle, """
+      document.body.insertAdjacentHTML('beforeend', '<button id="remove"><span jsname="c">Remove from Chrome</span></button>'); 1
+      """)
+    let labels = await evalWait(store.handle, "['add', 'remove', 'other'].map(id => document.getElementById(id).innerText.trim()).join('|')",
+                                equals: "\"Add to Dew|Remove from Dew|Install Chrome\"", timeout: 3)
+    check("webstore-labels-say-dew", labels == "\"Add to Dew|Remove from Dew|Install Chrome\"", "labels=\(labels ?? "nil")")
+    harness.closeTab(store)
+
     // Content script + SW round-trip.
     let a = harness.newTab(url: fixture("basic.html"))
     _ = await waitLoaded(a.handle)
@@ -1219,7 +1245,8 @@ extension SelfTestRunner {
 
   // MARK: Chrome Web Store install (network)
 
-  /// uBlock Origin Lite through the real Chrome Web Store: "Add to Chrome" → onInstallRequest (decline, then approve)
+  /// uBlock Origin Lite through the real Chrome Web Store: "Add to Dew" (the store's "Add to Chrome", renamed by the
+  /// engine) → onInstallRequest (decline, then approve)
   /// → Chrome's install flow (its dialog accepted by the engine) → listed in `installed`.
   func suiteWebStore() async {
     let ext = engine.extensions
@@ -1233,11 +1260,11 @@ extension SelfTestRunner {
                               equals: "true", timeout: 10)
     check("webstore-hook-installed", loaded && hook == "true", "loaded=\(loaded) hook=\(hook ?? "nil") url=\(tab.handle.state.url?.absoluteString ?? "nil")")
     let clickJS = """
-      (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''));
+      (() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''));
                if (!b) return 'no-button:' + [...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 12).join('|');
                b.click(); return 'clicked'; })()
       """
-    let hasButton = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let hasButton = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
     let click1 = await eval(tab.handle, clickJS, gesture: true)
     let got1 = await waitUntil(15) { !requests.isEmpty }
     let r1 = requests.first
@@ -1248,7 +1275,7 @@ extension SelfTestRunner {
     r1.respond(install: false)
     await sleepSeconds(2)
     let notInstalled = !ext.installed.contains { $0.id == uBOL }
-    let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
+    let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
     check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
     // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
     let t0 = Date()
@@ -2962,7 +2989,7 @@ extension SelfTestRunner {
 // MARK: isoext — extensions in a workspace with separate cookies (isolated profile)
 
 extension SelfTestRunner {
-  /// Installs `id` into the shared profile through the real Chrome Web Store page (network): "Add to Chrome" →
+  /// Installs `id` into the shared profile through the real Chrome Web Store page (network): "Add to Dew" →
   /// onInstallRequest (approved) → Chrome's flow with its dialog accepted by the engine.
   func installSharedFromWebStore(_ id: String) async -> (ok: Bool, detail: String) {
     let ext = engine.extensions
@@ -2975,8 +3002,8 @@ extension SelfTestRunner {
     let loaded = await waitLoaded(tab.handle, timeout: 30)
     _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
-    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-    let click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == id } }
     return (installed, "loaded=\(loaded) click=\(click ?? "nil") requests=\(requests.count)")
   }
@@ -3089,7 +3116,7 @@ extension SelfTestRunner {
       check("isoext-uninstall-propagates", !ext.installed.contains { $0.id == storeID } && !list.contains { $0.id == storeID },
             "shared has it=\(ext.installed.contains { $0.id == storeID }) isolated=\(list.map(\.name)) report=\(r2 ?? [])")
     }
-    // 7. "Add to Chrome" on the Web Store inside the workspace: installed there (the page's own flow) and mirrored
+    // 7. "Add to Dew" on the Web Store inside the workspace: installed there (the page's own flow) and mirrored
     //    into the shared profile, so Dew lists it and scopes it.
     if storeID != nil {
       var requests = 0
@@ -3098,8 +3125,8 @@ extension SelfTestRunner {
       _ = await waitLoaded(t.handle, timeout: 30)
       _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                          equals: "true", timeout: 15)
-      _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-      let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+      let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
       let inShared = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
       for _ in 0..<60 {  // the page's own install in the workspace's profile may finish after the mirror
         list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
@@ -3437,7 +3464,7 @@ extension SelfTestRunner {
     await engine.deleteWebsiteData(sites: ["127.0.0.1", "localhost"], profile: .shared)
   }
 
-  /// "Add to Chrome" on a private page (network): Chrome refuses installs off the record, so the engine installs the
+  /// "Add to Dew" on a private page (network): Chrome refuses installs off the record, so the engine installs the
   /// extension into the shared profile (the source for every workspace) and completes the page's call itself.
   func suiteProfileStore() async {
     let ext = engine.extensions
@@ -3450,8 +3477,8 @@ extension SelfTestRunner {
     let loaded = await waitLoaded(t.handle, timeout: 30)
     _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
-    let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-    let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Chrome\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to Dew\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
     let installed = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
     let buttons = await eval(t.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 8).join('|')") ?? "nil"
     check("incognito-store-install-into-shared", installed && requests == 1,

@@ -832,6 +832,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A slow page says so, the pill is full once the main content is in, the error card retries (UISlowPageTests.swift)
       addSlowPageTests(s)
 
+      // MARK: dew://extensions is Chromium's extensions page under Dew's name (UIDewPagesTests.swift)
+      addDewPagesTests(s)
+
       // MARK: Liquid Glass frame and sidebar (UILiquidGlassTests.swift)
       addLiquidGlassTests(s)
 

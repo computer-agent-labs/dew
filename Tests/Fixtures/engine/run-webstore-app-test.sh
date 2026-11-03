@@ -6,7 +6,7 @@ ROOT="${0:A:h:h:h:h}"
 OUT="${1:-/tmp/dew-engine-webstore-app}"
 mkdir -p "$OUT"; rm -f "$OUT/webstore-test.json"
 DATA="/tmp/dew-engine-data-webstore-$$"
-APP="$ROOT/build/DerivedData/Build/Products/Debug/Dew.app"
+APP="${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}"
 source "$ROOT/scripts/e2e-background.sh"
 "$ROOT/scripts/with-gui-lock.sh" open -n -W "${BG_OPEN[@]}" "$APP" --args "${BG_ARGS[@]}" -ApplePersistenceIgnoreState YES --use-mock-keychain --in-process-gpu \
   --user-data-dir="$DATA" --reset-state --e2e-output="$OUT" --skip-onboarding --engine-webstore-test

@@ -11,11 +11,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated let id: UUID
 
   // MARK: Persisted fields (each change is recorded in the change log → write-behind store)
-  /// A `sigma://` address (SigmaOS's internal pages, as a SigmaOS import or a SigmaOS Mac's records have them) is
-  /// kept as Dew's (`dew://`).
+  /// A `sigma://` address (SigmaOS's internal pages, as a SigmaOS import or a SigmaOS Mac's records have them)
+  /// is kept as Dew's (`dew://`), and so is a Chromium page Dew shows as its own (`chrome://extensions`,
+  /// `EnginePages`).
   public var url: URL? {
     didSet {
-      if url?.scheme?.lowercased() == Self.sigmaOSPageScheme { url = Self.internalURL(url) }
+      if let url, Self.storedURL(url) != url { self.url = Self.storedURL(url) }
       if oldValue != url { touch() }
     }
   }
@@ -85,7 +86,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   public init(id: UUID = UUID(), url: URL?, title: String? = nil, createdAt: Date = Date()) {
     self.id = id
-    self.url = Self.internalURL(url)
+    self.url = Self.storedURL(url)
     self.title = title
     self.createdAt = createdAt
     self.liveState = TabLiveState()
@@ -194,6 +195,10 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     let string = url.absoluteString
     return URL(string: internalScheme + string.dropFirst(sigmaOSPageScheme.count)) ?? url
   }
+
+  /// A page's address as Dew keeps it: SigmaOS's `sigma://` as `dew://`, and `chrome://extensions…` as
+  /// `dew://extensions…` (`EnginePages`).
+  public nonisolated static func storedURL(_ url: URL?) -> URL? { EnginePages.appURL(internalURL(url)) }
 
   /// Whether an address is a New Page's (`dew://newpage…`, or SigmaOS's `sigma://newpage…`).
   public nonisolated static func isNewPageAddress(_ string: String) -> Bool {
