@@ -6,6 +6,9 @@
 #                   (default: all)
 #                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
+#                   account-migration = two launches on one profile: account-migration-seed (data as a build from
+#                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
+#                   with --account-data: everything is in the account's folder and profiles)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -79,6 +82,7 @@ run_app() {
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
+  [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
   print -r -- "${args[*]}" > "$out/arguments.txt"
   local marker="$out/.launch-marker"; : > "$marker"
   # A cloned real profile can contain old shutdown errors; never attribute them to this launch.
@@ -260,9 +264,13 @@ phase_dir() {
 }
 
 typeset -a PHASES
+typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
 case "$SPEC" in
   relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
+  account-migration)
+    PHASES=("account-migration-seed:1" "account-migration-verify:0")
+    PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 
@@ -275,7 +283,8 @@ for phase in "${PHASES[@]}"; do
   # in the foreground, side by side with other background runs in background mode. Stress and perf suites run alone
   # either way (`all` has stress in it).
   queue_mode=(); [[ "$DEW_BG" != 0 && ",$spec," != *,(all|stress|perf|uiperf)* ]] && queue_mode=(--background)
-  "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
+  DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" \
+    "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
   (( prc > RC )) && RC=$prc
   [[ $prc == 4 || $prc == 75 ]] && break

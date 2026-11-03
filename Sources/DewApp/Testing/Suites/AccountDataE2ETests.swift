@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import DewCore
 import DewEngine
 
@@ -195,7 +196,122 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(folders.loadRegistry()?.signedIn == nil, "the Mac is signed in to no one")
       }
 
-    }]
+    }, Self.beforeAccountsSeed(), Self.beforeAccountsVerify()]
+  }
+
+  // MARK: The update from before accounts (`scripts/run-e2e.sh account-migration`: two launches on one profile)
+
+  /// The engine's isolated profile folder of a Dew profile (`DewEngineCore isolatedProfileFolderName:`).
+  static func isolatedFolderName(_ id: UUID) -> String {
+    "Isolated-" + SHA256.hash(data: Data(id.uuidString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// An unpacked extension of the run's own, outside the data root (the update moves the root; the profile keeps the
+  /// extension's path).
+  static func beforeAccountsExtension(_ root: URL) throws -> URL {
+    let dir = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + "-extension", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data(#"{"manifest_version": 3, "name": "Dew E2E Before Accounts", "version": "1.0"}"#.utf8)
+      .write(to: dir.appendingPathComponent("manifest.json"))
+    return dir
+  }
+
+  /// Launch 1, a build from before accounts as testers have it (`--account-data=off`: the root is the data, the engine's
+  /// root `<root>/Chromium` with `Default` as its profile): a workspace, cookies and local storage, an installed
+  /// extension, a workspace with separate cookies.
+  static func beforeAccountsSeed() -> E2ESuite {
+    E2ESuite("account-migration-seed", explicitOnly: true) { s in
+      s.summary = "The update from before accounts, launch 1: data as a build from before accounts keeps it"
+      s.test("Data as a build from before accounts keeps it: a workspace, cookies, local storage, an extension, a workspace with separate cookies",
+             requires: [.fixtures, .realEngine]) { ctx in
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        if app.accountData != nil { try ctx.skip("this launch divides its data (run it with --account-data=off)") }
+        let root = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.options.resolvedUserDataDirectory, "data root")
+        let chromium = root.appendingPathComponent("Chromium", isDirectory: true)
+        let fm = FileManager.default
+        let workspace = app.actions.createWorkspace(title: "Before accounts", icon: "")
+        let page = try await Self.openPage(ctx, app, try ctx.fixture("/basic.html?before-accounts"))
+        _ = try await page.evaluateJavaScript("document.cookie = 'who=before; max-age=86400; path=/'; localStorage.setItem('who', 'before'); true",
+                                              userGesture: false)
+        await app.engine.flushCookies(profile: .shared)
+        let extensionID = try await app.engine.extensions.loadUnpacked(at: try Self.beforeAccountsExtension(root))
+        await app.engine.extensions.refresh()
+        let installed = try ctx.unwrap(app.engine.extensions.installed.first { $0.id == extensionID }, "the extension is installed")
+        let separate = app.actions.createProfile(name: "Before accounts, separate")
+        let separateWorkspace = app.actions.createWorkspace(title: "Separate cookies", icon: "", profileID: separate.id, goTo: false)
+        let cookie = try ctx.unwrap(HTTPCookie(properties: [.domain: "separate.example", .path: "/", .name: "who", .value: "separate",
+                                                            .expires: Date().addingTimeInterval(86_400)]), "cookie")
+        ctx.expectEqual(await app.engine.setCookies([cookie], profile: separate.engineProfile), 1, "the separate profile's cookie is set")
+        await app.engine.flushCookies(profile: separate.engineProfile)
+        try await ctx.waitUntil("the profile is on disk as before accounts: <root>/Chromium/Default") {
+          fm.fileExists(atPath: chromium.appendingPathComponent("Default/Cookies").path)
+        }
+        try await ctx.waitUntil("and the separate one: <root>/Chromium/Isolated-…") {
+          fm.fileExists(atPath: chromium.appendingPathComponent(Self.isolatedFolderName(separate.id)).appendingPathComponent("Cookies").path)
+        }
+        ctx.expect(fm.fileExists(atPath: chromium.appendingPathComponent("Local State").path), "Chromium's Local State is in its root")
+        ctx.expect(!fm.fileExists(atPath: root.appendingPathComponent("Accounts").path), "no account folders yet")
+        app.session.flushSynchronously()
+        try ctx.persistExpected(["beforeWorkspace": workspace.id.uuidString, "beforeExtension": extensionID,
+                                 "beforeExtensionEnabled": installed.isEnabled ? "yes" : "no", "beforeProfile": separate.id.uuidString,
+                                 "beforeProfileWorkspace": separateWorkspace.id.uuidString])
+      }
+    }
+  }
+
+  /// Launch 2, this build on the same root (`--account-data`): the update moves the data into an account folder and
+  /// the engine's root into `Accounts/Chromium`, and everything of launch 1 is there.
+  static func beforeAccountsVerify() -> E2ESuite {
+    E2ESuite("account-migration-verify", explicitOnly: true) { s in
+      s.summary = "The update from before accounts, launch 2: everything is in the account's folder and profiles"
+      s.test("After the update, the data from before accounts is all there: the workspace, cookies, local storage, the extension, the separate cookies",
+             requires: [.fixtures, .realEngine]) { ctx in
+        let (app, data) = try Self.accountData(ctx)
+        let root = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.options.resolvedUserDataDirectory, "data root")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + "-extension")) }
+        // Launch 1's record moved with the rest of the root into the folder.
+        let expected = ctx.persistedExpected()
+        let workspaceID = try ctx.unwrap(expected["beforeWorkspace"].flatMap(UUID.init(uuidString:)), "launch 1's record (did account-migration-seed run on this profile?)")
+        ctx.expect(data.folders.loadRegistry()?.folder(named: data.folderName)?.fromBeforeAccounts == true, "the folder is the data from before accounts")
+        ctx.expect(app.library.workspace(withID: workspaceID) != nil, "the workspace is back")
+
+        // On disk: straight to the account's profiles; Chromium's Mac-wide files in the new root; nothing left behind.
+        let web = data.folders.websiteDataDirectory
+        let profileID = try ctx.unwrap(expected["beforeProfile"].flatMap(UUID.init(uuidString:)), "the separate profile")
+        ctx.expect(fm.fileExists(atPath: web.appendingPathComponent(data.folderName).appendingPathComponent("Cookies").path),
+                   "the profile is the account's: Accounts/Chromium/<folder>")
+        ctx.expect(fm.fileExists(atPath: web.appendingPathComponent("\(data.folderName).\(Self.isolatedFolderName(profileID))/Cookies").path),
+                   "the separate one too: Accounts/Chromium/<folder>.Isolated-…")
+        ctx.expect(fm.fileExists(atPath: web.appendingPathComponent("Local State").path), "Chromium's Local State is in the new root")
+        ctx.expect(!fm.fileExists(atPath: root.appendingPathComponent("Chromium").path), "nothing left in the old root")
+        ctx.expect(!fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path), "no Chromium inside the folder")
+        let leftOver = (try? fm.contentsOfDirectory(atPath: root.appendingPathComponent("Left over").path)) ?? []
+        ctx.expect(leftOver.isEmpty, "nothing put aside", leftOver.joined(separator: ", "))
+        let rootItems = Set((try? fm.contentsOfDirectory(atPath: root.path)) ?? [])
+        ctx.expect(rootItems.isSubset(of: AccountDataFolders.machineItems), "only the Mac's own in the root", rootItems.sorted().joined(separator: ", "))
+
+        // In the engine: the cookies, local storage, extension and separate cookies of launch 1.
+        let cookies = await app.engine.allCookies(profile: .shared)
+        ctx.expect(cookies.contains { $0.name == "who" && $0.value == "before" }, "the cookies are back",
+                   cookies.map { "\($0.name)=\($0.value)" }.joined(separator: ","))
+        let page = try await Self.openPage(ctx, app, try ctx.fixture("/basic.html?after-update"))
+        let stored = try await page.evaluateJavaScript("String(localStorage.getItem('who'))", userGesture: false)
+        ctx.expectEqual(stored, "\"before\"", "local storage is back")
+        let extensionID = try ctx.unwrap(expected["beforeExtension"], "the extension's id")
+        await app.engine.extensions.refresh()
+        let installed = app.engine.extensions.installed.first { $0.id == extensionID }
+        ctx.expect(installed != nil, "the extension is installed", app.engine.extensions.installed.map(\.name).joined(separator: ", "))
+        ctx.expectEqual(installed.map { $0.isEnabled ? "yes" : "no" }, expected["beforeExtensionEnabled"], "and enabled as it was")
+        let profile = try ctx.unwrap(app.library.profile(withID: profileID), "the separate profile is back")
+        let separateWorkspace = expected["beforeProfileWorkspace"].flatMap(UUID.init(uuidString:)).flatMap { app.library.workspace(withID: $0) }
+        ctx.expectEqual(separateWorkspace?.profileID, profileID, "its workspace is on it")
+        let separate = await app.engine.allCookies(profile: profile.engineProfile)
+        ctx.expect(separate.contains { $0.name == "who" && $0.value == "separate" }, "the separate cookies are back",
+                   separate.map { "\($0.name)=\($0.value)" }.joined(separator: ","))
+        ctx.expect(!cookies.contains { $0.value == "separate" } && !separate.contains { $0.value == "before" }, "each in its own profile")
+      }
+    }
   }
 
   /// Opens `url` in a new page of the current workspace and waits for it.

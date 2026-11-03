@@ -6,17 +6,18 @@ import os
 ///
 /// The Mac's data root (`~/Library/Application Support/Dew`, or `--user-data-dir`) keeps what is the Mac's:
 /// the profile lock, the session token's file (automated runs) and `Accounts/`. `Accounts/<folder>/` is one account's
-/// data, laid out as the whole root was before accounts had their own (database, Chromium's profile with its cookie
-/// stores and extensions, favicons, the account's settings in `settings.plist`…), and `Accounts/accounts.json` says
-/// which account owns which folder and who is signed in.
+/// data, laid out as the whole root was before accounts had their own (database, favicons, the account's settings in
+/// `settings.plist`…), `Accounts/Chromium/` every account's website data (its Chromium profiles, named after its folder),
+/// and `Accounts/accounts.json` says which account owns which folder and who is signed in.
 ///
-/// One folder is open per launch (`AccountData`), chosen before the engine starts. A session for another account never
-/// runs on it: the app relaunches into that account's folder (`AccountData.place`).
+/// One folder is open at a time (`AccountData`), chosen before the engine starts or opens its profiles. A session for
+/// another account never runs on it: the app switches to that account's folder in place (`AccountData.place`).
 public struct AccountDataFolders: Sendable {
   public let root: URL
   /// Website data an account switch in this process just let go of (the folder's name): Chromium unloads a profile
   /// lazily, so a folder put aside now leaves it where it is, and the next launch's `prepare` sets it aside
-  /// (`setAsideOrphanedWebsiteData`).
+  /// (`setAsideOrphanedWebsiteData`). Set, the engine is running: website data from before accounts still to move
+  /// waits for the next launch too.
   public var websiteDataInUse: Set<String> = []
   public var accountsDirectory: URL { root.appendingPathComponent(Self.directoryName, isDirectory: true) }
   /// Every account's website data (Chromium's root, `EngineWiring.engineRoot`): each account's profiles are named after
@@ -162,9 +163,10 @@ public struct AccountDataFolders: Sendable {
       try fm.createDirectory(at: folder, withIntermediateDirectories: true)
       let marker = folder.appendingPathComponent(Self.movingMarkerFileName)
       if !fm.fileExists(atPath: marker.path) { try Data().write(to: marker) }
-      for item in legacyItems() where !moveIntoFolder(item, folder) {
-        if !registry.folders[index].unmovedItems.contains(item.lastPathComponent) {
-          registry.folders[index].unmovedItems.append(item.lastPathComponent)
+      for item in legacyItems() {
+        for path in moveFromRoot(item.lastPathComponent, into: registry.folders[index].name, retrying: false)
+        where !registry.folders[index].unmovedItems.contains(path) {
+          registry.folders[index].unmovedItems.append(path)
         }
       }
       if let machineSettings {
@@ -176,18 +178,24 @@ public struct AccountDataFolders: Sendable {
       try save(registry)
       try? fm.removeItem(at: marker)
     }
-    // What didn't move before goes on to its folder.
+    // What didn't move before goes on to its place.
     for index in registry.folders.indices where !registry.folders[index].unmovedItems.isEmpty {
-      let folder = folderURL(registry.folders[index].name)
+      let name = registry.folders[index].name
       let before = registry.folders[index].unmovedItems
-      registry.folders[index].unmovedItems = before.filter { name in
-        let item = root.appendingPathComponent(name)
-        return fm.fileExists(atPath: item.path) && !moveIntoFolder(item, folder)
+      let prefix = Self.websiteDataDirectoryName + "/"
+      let entries = before.filter { $0.hasPrefix(prefix) }
+      var still = before.filter { !$0.hasPrefix(prefix) }.flatMap { path in
+        // Mid-switch the engine runs on its root: the root's website data waits for the next launch.
+        !websiteDataInUse.isEmpty && path == Self.websiteDataDirectoryName ? [path] : moveFromRoot(path, into: name, retrying: true)
       }
+      if !entries.isEmpty {
+        still += !websiteDataInUse.isEmpty ? entries
+          : moveWebsiteDataFromRoot(entries.map { String($0.dropFirst(prefix.count)) }, of: name, retrying: true)
+      }
+      registry.folders[index].unmovedItems = still
       if registry.folders[index].unmovedItems != before { try? save(registry) }
     }
-    setAsideLeftOvers(keeping: Set(registry.folders.flatMap(\.unmovedItems)))
-    for folder in registry.folders where folder.state == .ready { moveWebsiteData(of: folder.name) }
+    setAsideLeftOvers(keeping: Set(registry.folders.flatMap(\.unmovedItems).map { String($0.prefix { $0 != "/" }) }))
     setAsideOrphanedWebsiteData()
     return registry
   }
@@ -233,88 +241,156 @@ public struct AccountDataFolders: Sendable {
     }
   }
 
-  /// A folder's own Chromium profile (the layout before accounts switched in place, and the root's data moved in from
-  /// before accounts) goes to `websiteDataDirectory`, where the engine opens each account's profiles (Chromium makes
-  /// profiles only directly in its root): `Default` as `<name>`, `Isolated-…` as `<name>.Isolated-…`, and the engine's
-  /// own files about them into `<name>`. What's left is Chromium's Mac-wide files (Local State, GPU caches, logs),
-  /// put aside in `Left over/`. Each item is one rename; repeated after a crash it carries on. A profile already there
-  /// (only a build without this one would make the folder's own again) stays, and the folder's is put aside.
-  func moveWebsiteData(of name: String) {
+  /// One item of the root's data from before accounts to where this build keeps it: the engine's root entry by entry
+  /// (`moveWebsiteDataFromRoot`), anything else into the folder `name`. Returns what's still to move, as paths in the
+  /// root: tried again at the next launch.
+  func moveFromRoot(_ path: String, into name: String, retrying: Bool) -> [String] {
+    let item = root.appendingPathComponent(path)
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDirectory) else { return [] }
+    if path == Self.websiteDataDirectoryName, isDirectory.boolValue {
+      return moveWebsiteDataFromRoot(nil, of: name, retrying: retrying)
+    }
+    return moveIntoFolder(item, folderURL(name)) ? [] : [path]
+  }
+
+  /// The engine's root from before accounts (`<root>/Chromium`) into this build's (`websiteDataDirectory`), straight to
+  /// where the engine opens each account's profiles (Chromium makes profiles only directly in its root): `Default` as
+  /// `<name>`, `Isolated-…` as `<name>.Isolated-…`, the engine's files about them (`engineProfileFiles`) into `<name>`,
+  /// and Chromium's Mac-wide files (Local State, component and GPU caches, NativeMessagingHosts, logs) into the new root
+  /// as they are, so the engine starts with them as before. Its process-lock links are dropped: they only mean anything
+  /// while the Chromium that made them runs, and the profile lock is held. Each entry is one rename (a copy, made whole
+  /// before it's put in place, when it won't move), so repeated after a crash it carries on where it stopped.
+  /// `entries`: only these (what an earlier launch couldn't move), else all. Returns what's still to move, as paths in
+  /// the root (`Chromium/<entry>`).
+  ///
+  /// An entry whose place is taken: the first time, that's this move's own copy (the entry was locked), so it's done.
+  /// `retrying` (a launch has opened the account since), that's what the engine made in its place. A profile the engine
+  /// made anew is put aside in `Left over/` and the root's takes its place (it holds the account's logins from before),
+  /// staged beside it first (`.staged-<profile>`), so the one in use goes aside only once the root's is out and whole.
+  /// A Mac-wide file the engine wrote since stays, and the root's goes to `Left over/` with what's left of its
+  /// `Chromium`.
+  func moveWebsiteDataFromRoot(_ entries: [String]?, of name: String, retrying: Bool) -> [String] {
     let fm = FileManager.default
-    let source = folderURL(name).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
-    guard fm.fileExists(atPath: source.path) else { return }
+    let source = root.appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
     let shared = websiteDataDirectory.appendingPathComponent(name, isDirectory: true)
     do {
       try fm.createDirectory(at: websiteDataDirectory, withIntermediateDirectories: true)
-      let items = (try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)).sorted { ($0.lastPathComponent == "Default" ? 0 : 1) < ($1.lastPathComponent == "Default" ? 0 : 1) }
-      for item in items {
-        let entry = item.lastPathComponent
-        let target: URL
-        if entry == "Default" {
-          target = shared
-        } else if entry.hasPrefix("Isolated-") {
-          target = websiteDataDirectory.appendingPathComponent(name + "." + entry, isDirectory: true)
-        } else if Self.engineProfileFiles.contains(entry) {
-          try fm.createDirectory(at: shared, withIntermediateDirectories: true)
-          target = shared.appendingPathComponent(entry)
-        } else {
+    } catch {
+      Self.log.error("website data from before accounts not moved yet: \(String(describing: error), privacy: .public)")
+      return (entries ?? [""]).map { $0.isEmpty ? Self.websiteDataDirectoryName : Self.websiteDataDirectoryName + "/" + $0 }
+    }
+    // The shared profile first: the engine's files about it go inside it, only once it's there.
+    let names = (entries ?? ((try? fm.contentsOfDirectory(atPath: source.path)) ?? [])).sorted { a, b in
+      a == "Default" ? b != "Default" : b == "Default" ? false : a < b
+    }
+    var left: [String] = []
+    for entry in names where entry != ".DS_Store" {
+      let item = source.appendingPathComponent(entry)
+      let isProfile = entry == "Default" || entry.hasPrefix("Isolated-")
+      let target: URL
+      if entry == "Default" {
+        target = shared
+      } else if entry.hasPrefix("Isolated-") {
+        target = websiteDataDirectory.appendingPathComponent(name + "." + entry, isDirectory: true)
+      } else {
+        target = websiteDataDirectory.appendingPathComponent(entry)
+      }
+      let staged = websiteDataDirectory.appendingPathComponent(Self.stagedPrefix + target.lastPathComponent, isDirectory: true)
+      guard fm.fileExists(atPath: item.path) || (try? fm.destinationOfSymbolicLink(atPath: item.path)) != nil
+              || fm.fileExists(atPath: staged.path) else { continue }
+      if retrying, isProfile, fm.fileExists(atPath: target.path) || fm.fileExists(atPath: staged.path) {
+        if (fm.fileExists(atPath: staged.path) || moveOrCopy(item, to: staged)),
+           !fm.fileExists(atPath: target.path) || setAsideStandIn(target, profile: entry, of: name),
+           (try? fm.moveItem(at: staged, to: target)) != nil {
           continue
         }
-        guard !fm.fileExists(atPath: target.path) else { continue }
-        try fm.moveItem(at: item, to: target)
+        left.append(Self.websiteDataDirectoryName + "/" + entry)
+        continue
       }
-      Self.log.notice("website data moved out of \(name, privacy: .public)")
-    } catch {
-      // Tried again at the next launch; the account opens what moved (its profile is made anew if `Default` didn't).
-      Self.log.error("website data of \(name, privacy: .public) not moved yet: \(String(describing: error), privacy: .public)")
-      return
+      if Self.chromiumProcessLinks.contains(entry) {
+        try? fm.removeItem(at: item)
+        continue
+      }
+      let destination: URL
+      if Self.engineProfileFiles.contains(entry) {
+        // Into the shared profile, once it's there.
+        guard !left.contains(Self.websiteDataDirectoryName + "/Default"),
+              (try? fm.createDirectory(at: shared, withIntermediateDirectories: true)) != nil else {
+          left.append(Self.websiteDataDirectoryName + "/" + entry)
+          continue
+        }
+        destination = shared.appendingPathComponent(entry)
+      } else {
+        destination = target
+      }
+      // Taken the first time: this move's own copy (see above). Retrying: what the engine wrote since stays.
+      if fm.fileExists(atPath: destination.path) || moveOrCopy(item, to: destination) { continue }
+      left.append(Self.websiteDataDirectoryName + "/" + entry)
     }
+    if left.isEmpty { Self.log.notice("website data from before accounts moved to \(name, privacy: .public)") }
     let rest = ((try? fm.contentsOfDirectory(atPath: source.path)) ?? []).filter { $0 != ".DS_Store" }
-    guard !rest.isEmpty else {
-      try? fm.removeItem(at: source)
-      return
-    }
+    if rest.isEmpty { try? fm.removeItem(at: source) }
+    return left
+  }
+
+  /// A profile the engine made for `name` while the root's couldn't move goes to `Left over/<date>/<name>/Chromium/`.
+  private func setAsideStandIn(_ item: URL, profile: String, of name: String) -> Bool {
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-    let aside = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+    let chromium = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+      .appendingPathComponent(name, isDirectory: true).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
     do {
-      try fm.createDirectory(at: aside, withIntermediateDirectories: true)
-      try fm.moveItem(at: source, to: aside.appendingPathComponent(name + " Chromium", isDirectory: true))
+      try FileManager.default.createDirectory(at: chromium, withIntermediateDirectories: true)
+      try FileManager.default.moveItem(at: item, to: chromium.appendingPathComponent(profile))
+      Self.log.notice("put aside a profile made while the one from before accounts couldn't move: \(name, privacy: .public)")
+      return true
     } catch {
-      Self.log.error("Chromium's files of \(name, privacy: .public) not put aside: \(String(describing: error), privacy: .public)")
+      Self.log.error("profile of \(name, privacy: .public) not put aside: \(String(describing: error), privacy: .public)")
+      return false
     }
   }
 
-  /// The engine's files about a profile's pages, kept beside Chromium's in the folder's own `Chromium`
-  /// (`DewEngineCore accountFilesPath`).
+  /// The engine's files about a profile's pages: in the engine's root before accounts, in the account's shared profile
+  /// now (`DewEngineCore accountFilesPath`).
   static let engineProfileFiles: Set<String> = ["dew-media-origins.plist", "Deleted Profiles.plist"]
+  /// A profile from before accounts on its way to a place the engine filled meanwhile (`moveWebsiteDataFromRoot`).
+  static let stagedPrefix = ".staged-"
+  /// Chromium's process-singleton links in its root.
+  static let chromiumProcessLinks: Set<String> = ["SingletonLock", "SingletonSocket", "SingletonCookie", "RunningChromeVersion"]
 
   /// One item of the root's data into `folder`: moved, or, when it can't be moved (a locked file), copied, the root's
-  /// left where it is. The copy is made under a temporary name in the folder and renamed into place once whole, so a
-  /// quit midway never leaves the account a half copy (the next launch starts the copy again). False when neither
-  /// worked (logged).
+  /// left where it is (`moveOrCopy`). False when neither worked (logged).
   private func moveIntoFolder(_ item: URL, _ folder: URL) -> Bool {
-    let fm = FileManager.default
     let target = folder.appendingPathComponent(item.lastPathComponent)
     // Moved already by an interrupted move, and written again since (only a build without this one would): the
     // folder's copy stays, the root's is put aside next to it rather than lost.
-    let destination = fm.fileExists(atPath: target.path)
+    let destination = FileManager.default.fileExists(atPath: target.path)
       ? folder.appendingPathComponent(item.lastPathComponent + ".from-root-" + UUID().uuidString.prefix(8)) : target
+    return moveOrCopy(item, to: destination)
+  }
+
+  /// `item` to `destination`: moved, or, when it can't be moved (a locked file), copied, the original left where it
+  /// is. The copy is made under a temporary name beside the destination and renamed into place once whole, so a quit
+  /// midway never leaves the account a half copy (the next launch starts the copy again). False when neither worked
+  /// (logged).
+  private func moveOrCopy(_ item: URL, to destination: URL) -> Bool {
+    let fm = FileManager.default
     do {
       try fm.moveItem(at: item, to: destination)
       return true
     } catch {
-      let partial = folder.appendingPathComponent(Self.partialCopyPrefix + item.lastPathComponent)
+      let partial = destination.deletingLastPathComponent().appendingPathComponent(Self.partialCopyPrefix + destination.lastPathComponent)
       do {
         try? fm.removeItem(at: partial)
         try fm.copyItem(at: item, to: partial)
         // The copy carries the source's lock (why it couldn't move); the account's own copy mustn't be locked.
         try fm.setAttributes([.immutable: false], ofItemAtPath: partial.path)
         try fm.moveItem(at: partial, to: destination)
-        Self.log.notice("copied into the account folder (couldn't be moved): \(item.lastPathComponent, privacy: .public)")
+        Self.log.notice("copied (couldn't be moved): \(item.lastPathComponent, privacy: .public)")
         return true
       } catch let copyError {
         try? fm.removeItem(at: partial)
-        Self.log.error("not moved into the account folder yet: \(item.lastPathComponent, privacy: .public): \(String(describing: copyError), privacy: .public)")
+        Self.log.error("not moved yet: \(item.lastPathComponent, privacy: .public): \(String(describing: copyError), privacy: .public)")
         return false
       }
     }
@@ -567,9 +643,9 @@ public final class AccountData {
   /// Whose saved passwords the Keychain store reads and writes (each account's own; `KeychainPasswordStore`).
   public nonisolated let passwordScope: PasswordAccountScope
 
-  /// A session went elsewhere (`place` said so, and the session is stored): the app relaunches into it.
+  /// A session went elsewhere (`place` said so, and the session is stored): the app switches to its data.
   public var openElsewhere: (() -> Void)?
-  /// Signed out from the app (Log out): the app relaunches with no account's data open.
+  /// Signed out from the app (Log out): the app switches to no account's data.
   public var signedOutByUser: (() -> Void)?
   /// An account took the open folder in this launch (what was read for no one, such as saved passwords, is read again).
   public var ownerDidChange: (() -> Void)?

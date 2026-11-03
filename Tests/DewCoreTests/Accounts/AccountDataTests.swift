@@ -416,13 +416,13 @@ final class AccountDataTests: XCTestCase {
     var registry = AccountDataFolders.Registry()
     registry.folders = [.init(name: name, fromBeforeAccounts: true, state: .moving)]
     try folders.save(registry)
-    try write(".copying-Chromium/Default/Preferences", "half", in: folders.folderURL(name))
+    try write(".copying-\(name)/Preferences", "half", in: folders.websiteDataDirectory)
     try fm.setAttributes([.immutable: true], ofItemAtPath: chromium.path)
     defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: chromium.path) }
 
     let data = try launch(session("dew_ann", cached: "ann"))
     XCTAssertEqual(websiteCookies(data), "cookies", "the whole copy, with its cookie store")
-    let names = try fm.contentsOfDirectory(atPath: data.folder.path)
+    let names = try fm.contentsOfDirectory(atPath: data.folder.path) + fm.contentsOfDirectory(atPath: folders.websiteDataDirectory.path)
     XCTAssertFalse(names.contains { $0.hasPrefix(".copying-") || $0.contains(".from-root-") }, "\(names)")
   }
 
@@ -469,49 +469,174 @@ final class AccountDataTests: XCTestCase {
 
   // MARK: Website data (one Chromium root, each account's profiles named after its folder)
 
-  func testAFoldersOwnChromiumProfileMovesToTheEnginesRoot() throws {
-    let data = try launch(nil)
-    let chromium = data.folder.appendingPathComponent("Chromium")
-    try write("Default/Cookies", "ann's logins", in: chromium)
-    try write("Default/Extensions/abc/1.0_0/manifest.json", "{}", in: chromium)
-    try write("Isolated-0123/Cookies", "work logins", in: chromium)
-    try write("dew-media-origins.plist", "media", in: chromium)
-    try write("Deleted Profiles.plist", "deleted", in: chromium)
-    try write("Local State", "{}", in: chromium)
-    try write("GrShaderCache/data_0", "shaders", in: chromium)
-    let again = try launch(nil)
-    XCTAssertEqual(again.folderName, data.folderName)
+  /// The engine's root as a Mac before accounts had their own has it (`<root>/Chromium`, `Default` its profile).
+  private func writeEngineRootFromBeforeAccounts() throws {
+    try write("Chromium/Default/Cookies", "cookies")
+    try write("Chromium/Default/Local Storage/leveldb/000003.log", "local storage")
+    try write("Chromium/Default/Extensions/abc/1.0_0/manifest.json", "{}")
+    try write("Chromium/Default/Preferences", "{\"extensions\":{}}")
+    try write("Chromium/Isolated-0123/Cookies", "work logins")
+    try write("Chromium/dew-media-origins.plist", "media")
+    try write("Chromium/Deleted Profiles.plist", "deleted")
+    try write("Chromium/Local State", "{\"profile\":{}}")
+    try write("Chromium/GrShaderCache/data_0", "shaders")
+    try write("Chromium/WidevineCdm/4.10/manifest.json", "{}")
+    try write("Chromium/NativeMessagingHosts/com.example.host.json", "the user's own host")
+    try write("Chromium/dew-engine.log", "log")
+    try fm.createSymbolicLink(atPath: root.appendingPathComponent("Chromium/SingletonLock").path, withDestinationPath: "mac-4242")
+    try fm.createSymbolicLink(atPath: root.appendingPathComponent("Chromium/SingletonSocket").path, withDestinationPath: "/tmp/gone/socket")
+  }
+
+  /// Everything of `writeEngineRootFromBeforeAccounts`, where this build's engine opens it, once.
+  private func assertEngineRootFromBeforeAccountsMoved(_ data: AccountData, file: StaticString = #filePath, line: UInt = #line) throws {
     let web = folders.websiteDataDirectory
-    XCTAssertEqual(read("\(data.folderName)/Cookies", in: web), "ann's logins", "the shared profile is named after the folder")
-    XCTAssertTrue(fm.fileExists(atPath: web.appendingPathComponent("\(data.folderName)/Extensions/abc/1.0_0/manifest.json").path),
-                  "its extensions go with it")
-    XCTAssertEqual(read("\(data.folderName).Isolated-0123/Cookies", in: web), "work logins", "a workspace's own profile, prefixed")
-    XCTAssertEqual(read("\(data.folderName)/dew-media-origins.plist", in: web), "media", "the engine's files about the profiles")
-    XCTAssertEqual(read("\(data.folderName)/Deleted Profiles.plist", in: web), "deleted")
-    XCTAssertFalse(fm.fileExists(atPath: chromium.path), "nothing of Chromium is left in the folder")
-    // Chromium's Mac-wide files are put aside, not deleted, and never in another account's reach.
-    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
-    XCTAssertTrue(aside.contains { read("\(data.folderName) Chromium/Local State", in: $0) == "{}" })
-    XCTAssertNil(folders.loadRegistry()?.folder(named: AccountDataFolders.websiteDataDirectoryName), "the engine's root is no account folder")
+    let shared = "\(data.folderName)/"
+    XCTAssertEqual(read(shared + "Cookies", in: web), "cookies", "the shared profile is named after the folder", file: file, line: line)
+    XCTAssertEqual(read(shared + "Local Storage/leveldb/000003.log", in: web), "local storage", file: file, line: line)
+    XCTAssertEqual(read(shared + "Extensions/abc/1.0_0/manifest.json", in: web), "{}", "its extensions go with it", file: file, line: line)
+    XCTAssertEqual(read("\(data.folderName).Isolated-0123/Cookies", in: web), "work logins", "a workspace's own profile, prefixed",
+                   file: file, line: line)
+    XCTAssertEqual(read(shared + "dew-media-origins.plist", in: web), "media", "the engine's files about the profiles", file: file, line: line)
+    XCTAssertEqual(read(shared + "Deleted Profiles.plist", in: web), "deleted", file: file, line: line)
+    // Chromium's Mac-wide files: in the new root as they were, where the engine starts with them.
+    XCTAssertEqual(read("Local State", in: web), "{\"profile\":{}}", file: file, line: line)
+    XCTAssertEqual(read("GrShaderCache/data_0", in: web), "shaders", file: file, line: line)
+    XCTAssertEqual(read("WidevineCdm/4.10/manifest.json", in: web), "{}", file: file, line: line)
+    XCTAssertEqual(read("NativeMessagingHosts/com.example.host.json", in: web), "the user's own host", file: file, line: line)
+    XCTAssertEqual(read("dew-engine.log", in: web), "log", file: file, line: line)
+    // Each once: nothing else, no copy, no stand-in, no process lock carried over.
+    XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: web.path)),
+                   [data.folderName, "\(data.folderName).Isolated-0123", "Local State", "GrShaderCache", "WidevineCdm",
+                    "NativeMessagingHosts", "dew-engine.log"], file: file, line: line)
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Chromium").path), "nothing left in the old root", file: file, line: line)
+    XCTAssertFalse(fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path), "never inside the folder", file: file, line: line)
+    XCTAssertEqual(folders.loadRegistry()?.folder(named: data.folderName)?.unmovedItems, [], file: file, line: line)
   }
 
-  func testTheDataFromBeforeAccountsTakesItsProfileToTheEnginesRoot() throws {
+  func testTheEnginesRootFromBeforeAccountsMovesStraightToTheAccountsProfiles() throws {
     try writeLegacyProfile()
-    let data = try launch(nil)
-    XCTAssertEqual(websiteCookies(data), "cookies", "the root's profile is the folder's, named after it")
-    XCTAssertFalse(fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path))
+    try writeEngineRootFromBeforeAccounts()
+    let data = try launch(session("dew_ann", cached: "ann"))
+    XCTAssertEqual(data.ownerID, "ann")
+    XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library")
+    try assertEngineRootFromBeforeAccountsMoved(data)
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "nothing put aside")
+    XCTAssertNil(folders.loadRegistry()?.folder(named: AccountDataFolders.websiteDataDirectoryName), "the engine's root is no account folder")
+    // The next launches change nothing.
+    _ = try launch(session("dew_ann"))
+    try assertEngineRootFromBeforeAccountsMoved(data)
   }
 
-  func testAProfileAlreadyInTheEnginesRootStaysAndTheFoldersOwnIsPutAside() throws {
-    let data = try launch(nil)
-    try write("\(data.folderName)/Cookies", "the engine's", in: folders.websiteDataDirectory)
-    try write("Chromium/Default/Cookies", "older", in: data.folder)
-    try write("Chromium/Isolated-9/Cookies", "work", in: data.folder)
-    _ = try launch(nil)
-    XCTAssertEqual(websiteCookies(data), "the engine's", "never overwritten")
-    XCTAssertEqual(read("\(data.folderName).Isolated-9/Cookies", in: folders.websiteDataDirectory), "work", "the rest still moved")
+  func testAMoveFromBeforeAccountsCutShortCarriesOnWithoutLosingOrDuplicatingAProfile() throws {
+    try writeLegacyProfile()
+    try writeEngineRootFromBeforeAccounts()
+    // A launch that crashed after moving the database, the shared profile and Local State.
+    let name = UUID().uuidString
+    var registry = AccountDataFolders.Registry()
+    registry.folders = [.init(name: name, fromBeforeAccounts: true, state: .moving)]
+    try folders.save(registry)
+    let folder = folders.folderURL(name)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data().write(to: folder.appendingPathComponent(".moving-from-root"))
+    try fm.createDirectory(at: folders.websiteDataDirectory, withIntermediateDirectories: true)
+    try fm.moveItem(at: root.appendingPathComponent("Dew.sqlite"), to: folder.appendingPathComponent("Dew.sqlite"))
+    try fm.moveItem(at: root.appendingPathComponent("Chromium/Default"), to: folders.websiteDataDirectory.appendingPathComponent(name))
+    try fm.moveItem(at: root.appendingPathComponent("Chromium/Local State"),
+                    to: folders.websiteDataDirectory.appendingPathComponent("Local State"))
+
+    let data = try launch(session("dew_ann", cached: "ann"))
+    XCTAssertEqual(data.folderName, name, "the same folder")
+    XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library")
+    try assertEngineRootFromBeforeAccountsMoved(data)
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "nothing put aside")
+    XCTAssertEqual(folders.loadRegistry()?.folders.map(\.state), [.ready])
+  }
+
+  func testAProfileThatCouldntMoveTakesThePlaceOfTheOneMadeMeanwhile() throws {
+    try writeLegacyProfile()
+    try writeEngineRootFromBeforeAccounts()
+    let stuck = root.appendingPathComponent("Chromium/Default")
+    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: stuck.path)
+    defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuck.path) }
+    let data = try launch(session("dew_ann", cached: "ann"))
+    guard fm.fileExists(atPath: stuck.path) else { throw XCTSkip("this file system moved an unreadable folder") }
+    let web = folders.websiteDataDirectory
+    XCTAssertEqual(Set(folders.loadRegistry()?.folder(named: data.folderName)?.unmovedItems ?? []),
+                   ["Chromium/Default", "Chromium/Deleted Profiles.plist", "Chromium/dew-media-origins.plist"],
+                   "the engine's files about it wait for it")
+    XCTAssertEqual(read("\(data.folderName).Isolated-0123/Cookies", in: web), "work logins", "the rest moved")
+    XCTAssertEqual(read("Local State", in: web), "{\"profile\":{}}")
+    // The account ran on a profile the engine made, while the root's still couldn't move.
+    try write("\(data.folderName)/Cookies", "made meanwhile", in: web)
+    _ = try launch(session("dew_ann"))
+    XCTAssertEqual(websiteCookies(data), "made meanwhile", "the one in use stays while the root's can't take its place")
+    XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("Chromium").path), "not put aside while on its way")
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path))
+    // Once it can move, it takes its place, and the one made meanwhile is put aside, not lost.
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuck.path)
+    _ = try launch(session("dew_ann"))
+    try assertEngineRootFromBeforeAccountsMoved(data)
     let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
-    XCTAssertTrue(aside.contains { read("\(data.folderName) Chromium/Default/Cookies", in: $0) == "older" }, "kept, out of reach")
+    XCTAssertTrue(aside.contains { read("\(data.folderName)/Chromium/Default/Cookies", in: $0) == "made meanwhile" })
+  }
+
+  func testAProfileStagedBeforeACrashTakesItsPlaceAtTheNextLaunch() throws {
+    try writeLegacyProfile()
+    try writeEngineRootFromBeforeAccounts()
+    let stuck = root.appendingPathComponent("Chromium/Isolated-0123")
+    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: stuck.path)
+    let data = try launch(session("dew_ann", cached: "ann"))
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuck.path)
+    guard fm.fileExists(atPath: stuck.path) else { throw XCTSkip("this file system moved an unreadable folder") }
+    let web = folders.websiteDataDirectory
+    try write("\(data.folderName).Isolated-0123/Cookies", "made meanwhile", in: web)
+    // A launch staged the root's profile beside the one made meanwhile, then crashed.
+    try fm.moveItem(at: stuck, to: web.appendingPathComponent(".staged-\(data.folderName).Isolated-0123"))
+    _ = try launch(session("dew_ann"))
+    try assertEngineRootFromBeforeAccountsMoved(data)
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
+    XCTAssertTrue(aside.contains { read("\(data.folderName)/Chromium/Isolated-0123/Cookies", in: $0) == "made meanwhile" })
+  }
+
+  func testAMacWideFileTheEngineWroteMeanwhileStaysAndTheRootsIsPutAside() throws {
+    try writeLegacyProfile()
+    try write("Chromium/Default/Cookies", "cookies")
+    try write("Chromium/Local State", "from before")
+    let stuck = root.appendingPathComponent("Chromium/Local State")
+    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: stuck.path)
+    try fm.setAttributes([.immutable: true], ofItemAtPath: stuck.path)
+    let data = try launch(session("dew_ann", cached: "ann"))
+    try fm.setAttributes([.immutable: false], ofItemAtPath: stuck.path)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: stuck.path)
+    guard folders.loadRegistry()?.folder(named: data.folderName)?.unmovedItems == ["Chromium/Local State"] else {
+      throw XCTSkip("this file system moved or copied a locked, unreadable file")
+    }
+    try write("Local State", "the engine's", in: folders.websiteDataDirectory)
+    _ = try launch(session("dew_ann"))
+    XCTAssertEqual(read("Local State", in: folders.websiteDataDirectory), "the engine's")
+    XCTAssertEqual(websiteCookies(data), "cookies")
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
+    XCTAssertTrue(aside.contains { read("Chromium/Local State", in: $0) == "from before" })
+    XCTAssertEqual(folders.loadRegistry()?.folder(named: data.folderName)?.unmovedItems, [])
+  }
+
+  func testMidSwitchTheRootsWebsiteDataWaitsForTheNextLaunch() throws {
+    try writeLegacyProfile()
+    try writeEngineRootFromBeforeAccounts()
+    let stuck = root.appendingPathComponent("Chromium/Default")
+    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: stuck.path)
+    let data = try launch(session("dew_ann", cached: "ann"))
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuck.path)
+    guard fm.fileExists(atPath: stuck.path) else { throw XCTSkip("this file system moved an unreadable folder") }
+    try write("\(data.folderName)/Cookies", "made meanwhile", in: folders.websiteDataDirectory)
+    // An account switch in this process (the engine runs on its root, with this profile maybe still loaded).
+    var switching = folders!
+    switching.websiteDataInUse = [data.folderName]
+    _ = try switching.prepare()
+    XCTAssertEqual(websiteCookies(data), "made meanwhile", "left alone mid-switch")
+    XCTAssertTrue(fm.fileExists(atPath: stuck.path))
+    _ = try launch(session("dew_ann"))
+    try assertEngineRootFromBeforeAccountsMoved(data)
   }
 
   func testTheEnginesRootIsNeverTakenForAnAccountFolder() throws {
