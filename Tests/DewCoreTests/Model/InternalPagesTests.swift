@@ -35,4 +35,40 @@ final class InternalPagesTests: XCTestCase {
     let urls = try queue.read { db in try String.fetchAll(db, sql: "SELECT url FROM tab ORDER BY id") }
     XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
   }
+
+  /// A `sigma://newpage` address (a SigmaOS link from another app, or a synced record) opens Dew's `dew://newpage`,
+  /// and the page keeps that.
+  func testASigmaNewPageGoesToDewsNewPage() throws {
+    let library = BrowserLibrary()
+    let ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "internal-\(UUID())")!))
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: actions.preferences,
+                             history: nil)
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    runtime.navigate(tab, to: URL(string: "sigma://newpage")!)
+    XCTAssertEqual(tab.url?.absoluteString, "dew://newpage")
+    XCTAssertTrue(tab.isNewPage)
+    XCTAssertNil(runtime.browser(for: tab), "a New Page has no engine page")
+  }
+
+  /// A page's link to `sigma://newpage` opens Dew's New Page in that page: `dew://newpage`, never loaded.
+  func testALinkToSigmaNewPageOpensDewsNewPage() async throws {
+    let library = BrowserLibrary()
+    let ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "internal-\(UUID())")!))
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: actions.preferences,
+                             history: nil)
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    page.simulateNavigation(to: URL(string: "sigma://newpage")!, userGesture: true, isRedirect: false)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(tab.url?.absoluteString, "dew://newpage")
+    XCTAssertNil(runtime.browser(for: tab))
+  }
 }

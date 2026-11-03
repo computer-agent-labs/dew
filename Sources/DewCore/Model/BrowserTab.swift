@@ -24,7 +24,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
   public var displayInSideView: Bool = false { didSet { if oldValue != displayInSideView { touch() } } }
   public var locked: Bool = false { didSet { if oldValue != locked { touch() } } }
-  public var lockedURL: URL? { didSet { if oldValue != lockedURL { touch() } } }
+  public var lockedURL: URL? {
+    didSet {
+      if lockedURL?.scheme?.lowercased() == Self.sigmaOSPageScheme { lockedURL = Self.internalURL(lockedURL) }
+      if oldValue != lockedURL { touch() }
+    }
+  }
   public var collapseChildren: Bool = false { didSet { if oldValue != collapseChildren { touch() } } }
   public var lastAccessed: Date? { didSet { if oldValue != lastAccessed { touch() } } }
   public var createdAt: Date

@@ -486,6 +486,8 @@ public final class TabRuntime {
   // MARK: Navigation
 
   public func navigate(_ tab: BrowserTab, to url: URL) {
+    // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
+    let url = BrowserTab.internalURL(url) ?? url
     crashReloads[tab.id] = nil
     tab.url = url
     tab.liveState.lastErrorCleared()
@@ -1761,8 +1763,14 @@ public final class TabRuntime {
     guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
-    // Dew's own pages (`dew://`, SigmaOS's `sigma://`) are drawn natively: never loaded.
-    if BrowserTab.isInternal(request.url) || scheme == "sigmaos" { return .cancel }
+    // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
+    // Page opens Dew's in this page (as `dew://newpage`).
+    if BrowserTab.isInternal(request.url) {
+      if BrowserTab.isNewPageAddress(request.url.absoluteString), let tab = tab(for: browser), let url = BrowserTab.internalURL(request.url) {
+        DispatchQueue.main.async { [weak self] in self?.navigate(tab, to: url) }
+      }
+      return .cancel
+    }
     if let source = tab(for: browser), peeksLinkClick(request, in: browser, source: source) {
       showInPeek(request.url, over: source)
       return .handledByApp
