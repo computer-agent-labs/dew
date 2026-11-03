@@ -12,9 +12,9 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   public var workspaceActiveIDs: [String: [String]] = [:]
   /// Pinned in a workspace (used for workspace-scoped extensions).
   public var workspacePinnedIDs: [String: [String]] = [:]
-  /// `"dew"`, `"off"` or an extension id.
+  /// `"dew"` (the built-in one), `"off"` or an extension id.
   public var defaultPasswordManager: String = ExtensionDefaults.builtIn
-  /// `"dew"`, `"off"` or an extension id.
+  /// `"dew"` (the built-in one), `"off"` or an extension id.
   public var defaultAdBlocker: String = ExtensionDefaults.builtIn
   /// Extension ids seen so far: new ids that Dew didn't install itself are made active everywhere once.
   public var knownIDs: [String] = []
@@ -32,8 +32,8 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     globalPinnedIDs = try c.decodeIfPresent([String].self, forKey: .globalPinnedIDs) ?? []
     workspaceActiveIDs = try c.decodeIfPresent([String: [String]].self, forKey: .workspaceActiveIDs) ?? [:]
     workspacePinnedIDs = try c.decodeIfPresent([String: [String]].self, forKey: .workspacePinnedIDs) ?? [:]
-    defaultPasswordManager = try c.decodeIfPresent(String.self, forKey: .defaultPasswordManager) ?? ExtensionDefaults.builtIn
-    defaultAdBlocker = try c.decodeIfPresent(String.self, forKey: .defaultAdBlocker) ?? ExtensionDefaults.builtIn
+    defaultPasswordManager = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultPasswordManager) ?? ExtensionDefaults.builtIn)
+    defaultAdBlocker = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultAdBlocker) ?? ExtensionDefaults.builtIn)
     knownIDs = try c.decodeIfPresent([String].self, forKey: .knownIDs) ?? []
   }
 }
@@ -69,6 +69,8 @@ public final class InMemoryExtensionSettingsPersistence: ExtensionSettingsPersis
 /// Built-in defaults and well-known extensions.
 public enum ExtensionDefaults {
   public static let builtIn = "dew"
+  /// What earlier builds stored for the built-in one.
+  static let legacyBuiltIn = "dew"
   public static let off = "off"
   /// uBlock Origin Lite (MV3) — the recommended ad-blocker extension (uBlock Origin is MV2, unsupported in Chromium 154).
   public static let recommendedAdBlockerID = "ddkjiahejlhfcafbddmgiahcphecmpfh"
@@ -121,6 +123,9 @@ public enum ExtensionDefaults {
     default: return raw
     }
   }
+
+  /// The built-in choice as earlier builds stored it, read as the current one.
+  public static func normalizedBuiltIn(_ raw: String) -> String { raw == legacyBuiltIn ? builtIn : raw }
 
   public static func isPasswordManager(_ id: String) -> Bool { passwordManagers.contains { $0.id == id } }
   public static func isAdBlocker(_ id: String) -> Bool { adBlockers.contains { $0.id == id } }

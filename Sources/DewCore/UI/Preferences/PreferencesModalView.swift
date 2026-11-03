@@ -30,9 +30,10 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
+      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -222,7 +223,7 @@ public struct CustomizePreferencesView: View {
       }
     case .passwordManager:
       guard let provider = defaultsProvider else {
-        return [Choice(id: "dew", icon: .symbol("key.icloud.fill"), title: "Dew Keychain",
+        return [Choice(id: ExtensionDefaults.builtIn, icon: .symbol("key.icloud.fill"), title: "Dew Keychain",
                        help: "Dew uses Apple’s iCloud Keychain to safely store passwords across your devices.", selected: true) {}]
       }
       let current = provider.currentPasswordManager
@@ -233,7 +234,7 @@ public struct CustomizePreferencesView: View {
       }
     case .adBlocker:
       guard let provider = defaultsProvider else {
-        return [Choice(id: "dew", icon: .symbol("shield.checkerboard"), title: "Dew Ad Blocker", selected: true) {}]
+        return [Choice(id: ExtensionDefaults.builtIn, icon: .symbol("shield.checkerboard"), title: "Dew Ad Blocker", selected: true) {}]
       }
       let current = provider.currentAdBlocker
       return provider.adBlockerChoices.map { choice in
