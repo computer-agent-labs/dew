@@ -13,8 +13,8 @@ options:
 
 settings:
   base:
-    # Name of the built app (bundle, menu bar, Dock, privacy lists). Its executable stays "Dew": CEF locates the
-    # helpers as "<executable> Helper (…).app".
+    # Name of the built app (bundle, menu bar, Dock, privacy lists). The executable (EXECUTABLE_NAME) and the helpers'
+    # names go together: CEF locates the helpers as "<executable> Helper (…).app".
     DEW_APP_NAME: "Dew"
     # Local builds: "Development", no update feed. The update publisher builds published
     # versions with MARKETING_VERSION=X.Y.Z, CURRENT_PROJECT_VERSION=<build counter>,

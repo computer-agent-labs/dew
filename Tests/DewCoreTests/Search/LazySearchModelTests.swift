@@ -143,8 +143,10 @@ final class LazySearchModelTests: XCTestCase {
 
   func testShowAllCommandsRowRules() {
     let model = makeModel()
-    model.searchText = "show all"
+    model.searchText = "search all"
     XCTAssertTrue(model.flatOptions.contains { $0.title == "Search all Dew Commands" })
+    model.searchText = "dew"
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Search all Dew Commands" }, "the app's name brings it up")
     model.searchText = "zzzz"
     XCTAssertFalse(model.flatOptions.contains { $0.title == "Search all Dew Commands" })
     XCTAssertEqual(titles(model), ["Search"])
