@@ -172,7 +172,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expectEqual(switches, 1, "the second account opens its own data")
         ctx.expect(!backend.account.isSignedIn, "the second account isn't signed in on the first one's data")
         ctx.expect(!backend.account.ownsOpenData, "nothing syncs the first account's data for the second")
-        ctx.expect(backend.sync?.isLiveSyncActive != true, "live sync stopped")
+        ctx.expect(app.liveSync?.isActive != true, "live sync stopped")
         ctx.expectEqual(data.ownerID, first, "the folder stays the first account's")
         let folders = data.folders
         let second = try ctx.unwrap(folders.loadRegistry()?.signedIn, "the Mac is signed in to the second account")
