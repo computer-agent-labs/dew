@@ -114,12 +114,32 @@ final class AccountSwitchTests: XCTestCase {
     scoped.setContentSetting(.camera, origin: URL(string: "https://ann.example")!, value: .allow, profile: .shared)
     XCTAssertEqual(wrote, 0)
     XCTAssertTrue(read.isEmpty)
-    XCTAssertTrue((late as? MockBrowserHandle)?.isClosed == true, "a page asked for is closed, never made")
+    XCTAssertTrue(late is ClosedBrowserHandle, "a page asked for is closed, never made")
     XCTAssertEqual(engine.browsers.count, 1, "the engine made no page for it")
     XCTAssertEqual(engine.contentSetting(.camera, origin: URL(string: "https://ann.example")!, profile: .shared), .default)
     XCTAssertEqual(scoped.refusedCalls, 4)
     XCTAssertTrue(scoped.underlying === engine)
     _ = page
+  }
+
+  func testAnEnableLoopStillRunningForTheLastAccountStopsAtTheSwitch() async throws {
+    let engine = MockBrowserEngine()
+    let real = try XCTUnwrap(engine.extensions as? MockExtensionsController)
+    let scoped = AccountScopedEngine(engine)
+    let id = try XCTUnwrap(real.installed.first?.id)
+    let before = try XCTUnwrap(real.installed.first?.isEnabled)
+    scoped.extensions.onChange = {}
+    try await scoped.extensions.setEnabled(id, enabled: !before)
+    XCTAssertEqual(real.installed.first?.isEnabled, !before, "while open: the account's own choice")
+    XCTAssertNotNil(real.onChange)
+    scoped.close()
+    XCTAssertNil(real.onChange, "its hooks into the app go (the next account's system sets its own)")
+    do {
+      try await scoped.extensions.setEnabled(id, enabled: before)
+      XCTFail("the rest of the loop reached the next account's profile")
+    } catch is AccountDataClosedError {}
+    XCTAssertEqual(real.installed.first?.isEnabled, !before, "unchanged")
+    XCTAssertTrue(scoped.extensions.installed.isEmpty)
   }
 
   // MARK: Downloads in progress

@@ -267,24 +267,6 @@ void RemoveDeletedProfileFolders(NSString* listDirectory, NSString* root, NSStri
   [fm removeItemAtPath:list error:nil];
 }
 
-// Account data: Local State's record of the profiles last in front (`profile.last_used`, `profile.last_active_profiles`:
-// accounts' profiles once their pages were used) goes before Chromium starts, so it opens none of them by itself.
-void ForgetLastUsedProfiles(NSString* root) {
-  NSString* path = [root stringByAppendingPathComponent:@"Local State"];
-  NSData* data = [NSData dataWithContentsOfFile:path];
-  NSMutableDictionary* state = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
-  NSMutableDictionary* profile = [state isKindOfClass:NSMutableDictionary.class] ? state[@"profile"] : nil;
-  if (![profile isKindOfClass:NSMutableDictionary.class] || (!profile[@"last_used"] && !profile[@"last_active_profiles"])) {
-    return;
-  }
-  [profile removeObjectForKey:@"last_used"];
-  [profile removeObjectForKey:@"last_active_profiles"];
-  if (NSData* out = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil]) {
-    [out writeToFile:path atomically:YES];
-    dew::Log("Local State: forgot the profiles last in front (Chromium starts with Default)");
-  }
-}
-
 // Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
 NSArray<NSString*>* ChromiumPatches() {
   NSString* path = [NSBundle.mainBundle.privateFrameworksPath
@@ -344,8 +326,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     command_line->AppendSwitch("no-default-browser-check");
     if (settings_.accountProfile) {
       // Each account's profiles are made by the engine (`requestContextForKind:`). Chromium itself starts with `Default`,
-      // no one's, never the profile Local State last saw in front (`profile.last_used`), which would load another
-      // account's profile at launch (measured: a profile named there was made and loaded).
+      // no one's, never the profile Local State last saw in front (`profile.last_used`, `last_active_profiles`), which
+      // would load another account's profile at launch (measured: a profile named there was made and loaded; with this
+      // switch, neither was, and `last_used` stays Default).
       command_line->AppendSwitchWithValue("profile-directory", "Default");
     }
     if (settings_.unpackedExtensions.count) {
@@ -754,9 +737,6 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
-  if (settings.accountProfile) {
-    dew::ForgetLastUsedProfiles(root);
-  }
   dew::RemoveDeletedProfileFolders([engine accountFilesPath], root, settings.accountProfile);
   dew::DropChromiumSessions(root, nil);
   // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last

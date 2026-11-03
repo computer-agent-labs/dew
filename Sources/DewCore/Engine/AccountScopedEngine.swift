@@ -17,9 +17,10 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped = engine
   }
 
-  /// The account's data closed: nothing of its work reaches the engine any more.
+  /// The account's data closed: nothing of its work reaches the engine any more, extensions included.
   public func close() {
     isOpen = false
+    scopedExtensions.close()
   }
 
   private func refuse() -> Bool {
@@ -28,23 +29,20 @@ public final class AccountScopedEngine: BrowserEngine {
     return true
   }
 
-  /// Hands out a page that's already closed, never made in the engine.
-  private static let closedPages = MockBrowserEngine()
 
   public var delegate: (any BrowserEngineDelegate)? {
     get { wrapped.delegate }
     set { if isOpen { wrapped.delegate = newValue } }
   }
-  public var extensions: any ExtensionsController { wrapped.extensions }
+  /// The engine's extensions as this account sees them: closed with it (an enable loop still running for its
+  /// workspaces stops, it never reaches the next account's profile).
+  public var extensions: any ExtensionsController { scopedExtensions }
+  private lazy var scopedExtensions = AccountScopedExtensions(wrapped.extensions) { [weak self] in self?.refusedCalls += 1 }
   public var canDiscardPages: Bool { wrapped.canDiscardPages }
   public var versionDescription: String { wrapped.versionDescription }
 
   public func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
-    guard !refuse() else {
-      let page = Self.closedPages.createBrowser(config)
-      page.close(force: true)
-      return page
-    }
+    guard !refuse() else { return ClosedBrowserHandle(profile: config.profile) }
     return wrapped.createBrowser(config)
   }
 
@@ -132,6 +130,133 @@ public final class AccountScopedEngine: BrowserEngine {
   public func closeAccountProfiles() async { await wrapped.closeAccountProfiles() }
   public func openProfiles(ofAccount account: String) { wrapped.openProfiles(ofAccount: account) }
   public func shutdown() async { await wrapped.shutdown() }
+}
+
+/// What an account's closed data asked of the engine's extensions is refused (`AccountScopedEngine.close`).
+public struct AccountDataClosedError: Error, CustomStringConvertible {
+  public var description: String { "this account's data is closed" }
+}
+
+/// The engine's extensions controller (one for the engine) as one account's data sees it. Closed with that data: its
+/// hooks into the app go, and enables, uninstalls, installs and popups asked for afterwards are refused.
+@MainActor
+final class AccountScopedExtensions: ExtensionsController {
+  private let wrapped: any ExtensionsController
+  private let refused: () -> Void
+  private var isOpen = true
+
+  init(_ controller: any ExtensionsController, refused: @escaping () -> Void) {
+    wrapped = controller
+    self.refused = refused
+  }
+
+  func close() {
+    guard isOpen else { return }
+    isOpen = false
+    // The next account's extensions system sets its own (it's built after this one closed).
+    wrapped.onChange = nil
+    wrapped.onInstallRequest = nil
+    wrapped.isolatedProfileExtensions = nil
+  }
+
+  private func open() throws {
+    guard isOpen else {
+      refused()
+      throw AccountDataClosedError()
+    }
+  }
+
+  var installed: [ExtensionInfo] { isOpen ? wrapped.installed : [] }
+  var isInstalledListCurrent: Bool { isOpen && wrapped.isInstalledListCurrent }
+  var webStoreURL: URL { wrapped.webStoreURL }
+  var onChange: (@MainActor () -> Void)? {
+    get { isOpen ? wrapped.onChange : nil }
+    set { if isOpen { wrapped.onChange = newValue } }
+  }
+  var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? {
+    get { isOpen ? wrapped.onInstallRequest : nil }
+    set { if isOpen { wrapped.onInstallRequest = newValue } }
+  }
+  var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
+    get { isOpen ? wrapped.isolatedProfileExtensions : nil }
+    set { if isOpen { wrapped.isolatedProfileExtensions = newValue } }
+  }
+
+  func refresh() async {
+    guard (try? open()) != nil else { return }
+    await wrapped.refresh()
+  }
+
+  func setEnabled(_ id: String, enabled: Bool) async throws {
+    try open()
+    try await wrapped.setEnabled(id, enabled: enabled)
+  }
+
+  func uninstall(_ id: String) async throws {
+    try open()
+    try await wrapped.uninstall(id)
+  }
+
+  func loadUnpacked(at url: URL) async throws -> String {
+    try open()
+    return try await wrapped.loadUnpacked(at: url)
+  }
+
+  func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? {
+    isOpen ? wrapped.actionState(id, for: tab) : nil
+  }
+
+  func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
+    try open()
+    return try await wrapped.openAction(id, for: tab, presentation: presentation)
+  }
+
+  func isolatedProfileExtensionsDidChange() {
+    guard (try? open()) != nil else { return }
+    wrapped.isolatedProfileExtensionsDidChange()
+  }
+}
+
+/// A page that's already closed, never made in the engine: what a closed account's data gets when it asks for one.
+@MainActor
+final class ClosedBrowserHandle: BrowserHandle {
+  private static var lastID = 0
+  let id: BrowserID
+  let profile: ProfileKind
+  let view = NSView()
+  weak var delegate: (any BrowserHandleDelegate)?
+  let state = BrowserState()
+
+  init(profile: ProfileKind) {
+    Self.lastID -= 1
+    id = BrowserID(Self.lastID)
+    self.profile = profile
+  }
+
+  func load(_ url: URL) {}
+  func goBack() {}
+  func goForward() {}
+  func goToHistoryOffset(_ offset: Int) {}
+  func navigationHistory() async -> [NavigationEntry] { [] }
+  func reload(ignoringCache: Bool) {}
+  func stopLoading() {}
+  func setVisible(_ visible: Bool) {}
+  func activate() {}
+  func focusContent() {}
+  func setIgnoresMouseMoves(_ ignore: Bool) {}
+  func exitFullscreen() {}
+  func find(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool) {}
+  func stopFinding(clearSelection: Bool) {}
+  func setZoomLevel(_ level: Double) {}
+  func setAudioMuted(_ muted: Bool) {}
+  func evaluateJavaScript(_ script: String) async throws -> String? { throw AccountDataClosedError() }
+  func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? { throw AccountDataClosedError() }
+  func showDevTools() {}
+  func printPage() {}
+  func viewSource() {}
+  func togglePictureInPicture() {}
+  func captureSnapshot() async -> NSImage? { nil }
+  func close(force: Bool) {}
 }
 
 public extension BrowserEngine {
