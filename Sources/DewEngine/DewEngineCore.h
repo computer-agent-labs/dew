@@ -85,6 +85,11 @@ NS_SWIFT_UI_ACTOR
 /// isolated profiles are `name`'s. A browser asked for meanwhile is closed at once, and a tab Chrome opens later in a
 /// profile let go (an extension's) is closed, never shown. `completion` once the old browsers are gone.
 - (void)switchToAccountProfile:(NSString*)name completion:(void (^)(void))completion;
+/// The first half of a switch: every browser closes and the open account's profiles are let go; nothing is made until
+/// `openAccountProfile:` (the app chooses the next account's folder in between, with nothing of the last one open).
+- (void)closeAccountProfileWithCompletion:(void (^)(void))completion;
+/// The second half: `name`'s profiles are the shared and isolated ones from now on.
+- (void)openAccountProfile:(NSString*)name;
 
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind

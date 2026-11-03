@@ -7,7 +7,12 @@ import SwiftUI
 struct HelpModalView: View {
   @Environment(\.commandEnvironment) private var env
 
-  private var reportsSubtitle: String { "See what you've sent and the Dew team's answers." }
+  /// "2 new answers" while the Dew team has said something the person hasn't read.
+  private var reportsSubtitle: String {
+    let unread = env?.backend?.reports.unread ?? 0
+    if unread == 0 { return "See what you've sent and the Dew team's answers." }
+    return unread == 1 ? "1 report has news. Open it to read." : "\(unread) reports have news. Open them to read."
+  }
 
   private var options: [ModalOption] {
     [

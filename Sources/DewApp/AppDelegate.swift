@@ -9,36 +9,42 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   let engine: any BrowserEngine
-  let options: LaunchOptions
-  private(set) var services: AppServices?
+  /// This launch's options; `accountDirectory` follows the account data open now (`switchAccountData`).
+  var options: LaunchOptions
+  var services: AppServices?
   /// The first window's state, kept for the app's lifetime: long-lived hooks hold it (weakly) for the shared services,
   /// even once its window closed.
-  private var firstApp: AppState?
+  var firstApp: AppState?
   /// The active browser window's state: what menus and commands act on.
   var appState: AppState? { services?.windows.active ?? firstApp }
   /// The active browser window's controller.
   var mainWindowController: MainWindowController? { appState.flatMap { services?.windows.controller(of: $0) } }
-  private var pendingURLs: [URL] = []
+  var pendingURLs: [URL] = []
   private var lastQuitRequest: Date?
-  private(set) var commandSystem: CommandSystem?
-  private var menuBar: MenuBarBuilder?
+  var commandSystem: CommandSystem?
+  var menuBar: MenuBarBuilder?
   /// Import from other browsers (`CommandSystem.importer` is weak).
-  private(set) var importer: ImportSystem?
-  private(set) var onboarding: OnboardingSystem?
-  private(set) var passwords: PasswordsSystem?
+  var importer: ImportSystem?
+  var onboarding: OnboardingSystem?
+  var passwords: PasswordsSystem?
   /// ⌥⌘N from other apps: Lazy Search floating over them, opening what's picked in a mini-window.
-  private var quickSearchHotKey: QuickSearchHotKey?
+  var quickSearchHotKey: QuickSearchHotKey?
   /// Held while the first-launch glass intro plays.
-  private var glassIntro: GlassIntro?
+  var glassIntro: GlassIntro?
   let quickSearch = QuickSearchPanel()
   /// The sign-in card's first-launch intro, while it plays.
-  private var signInIntro: SignInIntro?
+  var signInIntro: SignInIntro?
   private var isTerminating = false
   /// A reopen came while quitting: the app opens again once this process has gone.
   private var reopensAfterQuit = false
+  /// Automatic updates (published builds only), kept across account switches.
+  var updater: AppUpdater?
+  /// Another account's data is being opened in place (`switchAccountData`): windows closing don't quit the app, and
+  /// links from other apps wait.
+  var isSwitchingAccountData = false
 
-  /// The account folder this launch opened (nil where the Mac's data isn't divided by account).
-  let accountData: AccountData?
+  /// The account folder open now (nil where the Mac's data isn't divided by account); another after a switch.
+  var accountData: AccountData?
 
   init(engine: any BrowserEngine, options: LaunchOptions, accountData: AccountData? = nil) {
     self.engine = engine
@@ -53,6 +59,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     _ = DewFont.registerBundledFonts()
+    do {
+      try openAccountData(firstLaunch: true)
+    } catch {
+      let alert = NSAlert()
+      alert.messageText = "Dew couldn't open its database"
+      alert.informativeText = String(describing: error)
+      alert.runModal()
+      NSApp.terminate(nil)
+    }
+  }
+
+  /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
+  /// passwords, the backend. At launch, and again after each account switch (`switchAccountData`); `firstLaunch`: what
+  /// only a launch does (the intro, updates, scripted runs).
+  func openAccountData(firstLaunch: Bool) throws {
     do {
       let machineDefaults = Self.profileDefaults(options)
       let defaults = accountData.map(AccountDataWiring.accountDefaults) ?? machineDefaults
@@ -70,7 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       installBackend(app: app, commands: commands)
       services.start()
       app.start()
-      lookForPreviousRunCrashes(app: app, defaults: machineDefaults)
+      if firstLaunch { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
+      noteRunCrashes(app: app, defaults: machineDefaults)
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -79,10 +101,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let introHeldBack = FirstLaunchIntro.isHeldBack(devOrTest: options.isDevOrTestLaunch,
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
-      let playsGlassIntro = !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
       let controller = MainWindowController(app: app)
       commands.install()
       services.windows.attach(controller, to: app)
+      if firstLaunch, QuickSearchHotKey.isEnabled {
+        // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
+        quickSearchHotKey = QuickSearchHotKey(shortcut: { [weak self] in self?.commandSystem?.env.shortcuts.searchFromAnyAppShortcut }) { [weak self] in
+          self?.showQuickSearch()
+        }
+      }
       (NSApp as? DewApplication)?.quitKeyDownFallback = { [weak commands] event in
         guard let commands else { return false }
         // The welcome gate blocks browser shortcuts, but quitting must remain available there.
@@ -114,7 +142,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
       }
-      startUpdates(app: app)
+      if firstLaunch {
+        startUpdates(app: app)
+      } else {
+        attachUpdater(to: app)
+      }
+      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch).
+      startCommandLineControl(services: services)
+      guard firstLaunch else {
+        for url in pendingURLs { open(url) }
+        pendingURLs = []
+        if app.onboarding == nil { importer?.resumePendingImport() }
+        return
+      }
       if !AppActivation.startedInBackground { AppActivation.activate() }
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
@@ -133,13 +173,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       pendingURLs = []
       if app.onboarding == nil { importer?.resumePendingImport() }
       PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
-      startCommandLineControl(services: services)
-    } catch {
-      let alert = NSAlert()
-      alert.messageText = "Dew couldn't open its database"
-      alert.informativeText = String(describing: error)
-      alert.runModal()
-      NSApp.terminate(nil)
     }
   }
 
@@ -229,11 +262,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     if Self.isAutomatedRun { PermissionGuide.shared.openSettings = { PermissionGuide.shared.opened.append($0) } }
     installPasswords(app: app, commands: commands)
-    if QuickSearchHotKey.isEnabled {
-      quickSearchHotKey = QuickSearchHotKey(shortcut: { [weak commands] in commands?.env.shortcuts.searchFromAnyAppShortcut }) { [weak self] in
-        self?.showQuickSearch()
-      }
-    }
     let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.dataDirectory)
     onboarding.attach(to: app)
     self.onboarding = onboarding
@@ -342,10 +370,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     let updater = AppUpdater()
+    self.updater = updater
+    attachUpdater(to: app)
+    updater.start()
+  }
+
+  /// The updater shows in the open data's windows (at launch, and after an account switch: the update found before it
+  /// is still ready).
+  func attachUpdater(to app: AppState) {
+    guard let updater else { return }
+    let ready = updater.cardVersion
     updater.onUpdateReady = { [weak app] version in app?.readyUpdateVersion = version }
+    // Check for updates' answers are in the card, in the active window's sidebar, brought into sight: by this account's
+    // services (an account switch lets the last ones go).
+    updateCardReveal?.stop()
+    let reveal = UpdateCardReveal(services: app.services)
+    updateCardReveal = reveal
+    updater.revealCard = { [weak reveal] in reveal?.reveal() }
+    // An answer the last account's reveal was timing goes by itself here too.
+    reveal.cardChanged(to: updater.cardState)
+    updater.onCardState = { [weak app, weak self] state in
+      app?.services.updateCardState = state
+      self?.updateCardReveal?.cardChanged(to: state)
+    }
     updater.onUpdateLost = { [weak app] in app?.readyUpdateVersion = nil }
     app.updater = updater
-    updater.start()
+    if let ready {
+      app.readyUpdateVersion = ready
+      app.services.updateCardState = updater.cardState
+    }
   }
 
   /// Once per newly installed build, per profile (`WhatsNewSchedule`). A profile with no record yet records the current
@@ -421,10 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
   /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
-    app.crashNote = CrashNote.pending(in: defaults)
-    guard let launch = Self.launchRun else { return }
-    app.runtime.onPageCrash = { CrashReports.notePageCrash(in: launch.run, defaults: defaults) }
-    guard let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
+    guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in
       try? await Task.sleep(for: .seconds(10))
@@ -438,13 +488,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let summary = await Task.detached(priority: .utility) {
       CrashReports.scan(directories, for: previous, appName: appName, appBundleID: appBundleID)
     }.value
-    CrashReports.storePreviousRunSummary(summary, in: app.defaults)
-    app.crashNote = CrashNote.previousRunLooked(at: summary, in: app.defaults)
+    CrashReports.storePreviousRunSummary(summary, in: app.machineDefaults)
+    app.crashNote = CrashNote.previousRunLooked(at: summary, in: app.machineDefaults)
     if let summary {
       crashLog.info("previous run: Dew crashed: \(summary.appCrashed, privacy: .public), page crashes: \(summary.pageCrashes, privacy: .public)")
     }
   }
   static let crashLog = Logger(subsystem: "com.dewbrowser.macos", category: "crashes")
+
+  /// This run counts its page crashes as they happen, and a note not acted on yet shows (whichever account's data is
+  /// open: crash notes are the Mac's).
+  private func noteRunCrashes(app: AppState, defaults: UserDefaults) {
+    app.crashNote = CrashNote.pending(in: defaults)
+    guard let launch = Self.launchRun else { return }
+    app.runtime.onPageCrash = { CrashReports.notePageCrash(in: launch.run, defaults: defaults) }
+  }
 
   /// The settings of a `--user-data-dir` profile (the app's standard defaults without one): the suite
   /// `defaultsSuiteName(forProfile:)` in ~/Library/Preferences, or with `--settings-in-profile` the profile's own
@@ -538,7 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     appState?.shutdown()
   }
 
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !isSwitchingAccountData }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     // Asked to open while quitting: macOS's own "Quit & Reopen" (as a privacy switch goes on) quits the app and opens it
@@ -583,7 +641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window
-    guard let app = appState else { pendingURLs.append(url); return }
+    guard let app = appState, !isSwitchingAccountData else { pendingURLs.append(url); return }
     if handleDewURL(url) { return }
     app.effects.openLinkFromOtherApp(url)
   }

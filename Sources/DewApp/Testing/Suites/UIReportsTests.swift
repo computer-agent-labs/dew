@@ -2,23 +2,28 @@ import AppKit
 import DewCore
 
 /// Help's reports against the mock server: the crash note's Report it, the send sheet,
-/// what reaches the server, and Your reports with the Dew team's answer in the thread. Screenshots of each.
+/// what reaches the server, the notice when the Dew team answers, and Your reports with the thread. Screenshots of each.
 extension UISuites {
   func addReportsTests(_ s: E2ESuite) {
-    s.test("reports: Report it on the crash note opens the send sheet with the crash report ticked; Send files it with exactly what the sheet showed; the team's answer reads in Your reports",
+    s.test("reports: Report it on the crash note opens the send sheet with the crash report ticked; Send files it with exactly what the sheet showed; the team's answer is noticed once and reads in Your reports",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
       try await E2EDew.resetMock(ctx)
       try await E2EDew.signIn(ctx, email: "reports@example.com", name: "Reporter")
       let bundleID = try ctx.unwrap(Bundle.main.bundleIdentifier, "bundle id")
       let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
 
       let directories = ReportSheetView.crashDirectories
+      let notice = backend.reports.onNotice
+      var notices: [Int] = []
+      backend.reports.onNotice = { report in notices.append(report.number); notice?(report) }
       ctx.onCleanup {
         ReportSheetView.crashDirectories = directories
-        ReportSheetView.drafts = [:]
+        backend.reports.onNotice = notice
+        backend.reports.drafts = [:]
         env.modals.dismiss()
         app.crashNote = CrashNote.pending(in: app.defaults)
       }
@@ -42,7 +47,7 @@ extension UISuites {
       ctx.capture(w, "reports-crash-note")
 
       // What the person wrote (typing needs the app in front; the sheet takes the kept draft).
-      ReportSheetView.drafts[.problem] = "Pages go blank after my Mac wakes from sleep."
+      backend.reports.drafts[.problem] = "Pages go blank after my Mac wakes from sleep."
       // The card slides in: click once it's still (two reads 0.25 s apart agree).
       var reportIt = try ctx.unwrap(E2EViewFrames.frame("sidebar.crashNote.reportIt", in: w), "Report it")
       try await ctx.waitUntil("the card settles", timeout: 3) {
@@ -74,11 +79,16 @@ extension UISuites {
       ctx.expect(!crashText.isEmpty && !crashText.contains(NSHomeDirectory()), "the home folder is taken out")
       ctx.expect(!crashText.contains("MAC-KEY"), "the Mac's crash-reporter id is taken out")
       try await ctx.waitUntil("the sheet closes and the note goes", timeout: 3) { env.modals.modal == nil && app.crashNote == nil }
-      ctx.expect(ReportSheetView.drafts[.problem] == nil, "the draft is gone")
+      ctx.expect(backend.reports.drafts[.problem] == nil, "the draft is gone")
 
-      // The Dew team asks a question (the dashboard's functions, mocked).
+      // The Dew team asks a question (the dashboard's functions, mocked): noticed once.
       try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: ["number": 1, "status": "needs_info"])
       try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: ["number": 1, "text": "Which site was open when it went blank?"])
+      await backend.reports.refresh()
+      ctx.expectEqual(notices, [1], "one notice")
+      ctx.expectEqual(backend.reports.unread, 1, "unread")
+      await backend.reports.refresh()
+      ctx.expectEqual(notices, [1], "not twice")
 
       env.modals.present(.help)
       await ctx.sleep(0.6)
@@ -89,9 +99,7 @@ extension UISuites {
       ctx.capture(w, "reports-list")
       let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.1", in: w), "the row")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
-      try await ctx.waitUntil("read: no longer unread", timeout: 5) {
-        (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.first?["unread"].bool == false
-      }
+      try await ctx.waitUntil("read: no longer unread", timeout: 5) { backend.reports.unread == 0 }
       await ctx.sleep(0.4)
       ctx.capture(w, "reports-thread")
       let state = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the report")

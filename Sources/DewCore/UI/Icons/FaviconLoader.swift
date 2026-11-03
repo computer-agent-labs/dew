@@ -69,6 +69,15 @@ public final class FaviconLoader {
   /// The instance the environment hands out by default.
   public nonisolated static let shared = FaviconLoader()
 
+  /// Another account's data opens in this process: no icon of the last one's is kept (memory or folder).
+  public func forgetAll() {
+    entries = [:]
+    order = []
+    diskCache = nil
+    networkRetry?.cancel()
+    networkRetry = nil
+  }
+
   /// Keeps icons in `directory` (the profile's `Favicons` folder) and prunes it in the background.
   public func useDiskCache(at directory: URL) {
     let store = FaviconStore(directory: directory)

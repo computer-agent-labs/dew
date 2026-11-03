@@ -426,6 +426,15 @@ final class BrowserWindows {
     var workspaceID: UUID?
   }
 
+  /// Another account's data opens in this process: the window states go (each holds the services, which hold this).
+  func forgetAll() {
+    entries = []
+    active = nil
+    lastClosed = nil
+    closing = nil
+    configureWindow = nil
+  }
+
   /// Quitting: the windows open now are what the next launch reopens.
   func prepareForQuit() {
     saveWindows()

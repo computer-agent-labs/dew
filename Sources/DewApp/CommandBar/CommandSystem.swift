@@ -80,6 +80,17 @@ final class CommandSystem {
     registerE2EDriverIfNeeded()
   }
 
+  /// Another account's data opens in this process: the monitors and the command bar's hooks go (the next data has a
+  /// command system of its own).
+  func uninstall() {
+    monitor.uninstall()
+    CommandBarFieldRegistry.fieldTookKeyboard = nil
+    CommandBarFieldRegistry.fieldDidEdit = nil
+    CommandBarFieldRegistry.isCurrentSession = { _ in true }
+    viewWarmUp.cancel()
+    historyRewarm.cancel()
+  }
+
   /// Tokenise / index history off the main actor so the first Lazy Search opens fast (call again after large history
   /// imports).
   func prewarmLazySearch(after delay: TimeInterval = 0) {

@@ -172,6 +172,53 @@ final class AppServices {
   @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
   @ObservationIgnored private let connectivity = ConnectivityMonitor()
   @ObservationIgnored private var onScreenObservers: [any NSObjectProtocol] = []
+  @ObservationIgnored private var memoryBudgetTimer: Task<Void, Never>?
+  @ObservationIgnored private var suspensionTimer: Task<Void, Never>?
+
+  /// Another account's data opens in this process (`AppDelegate.switchAccountData`), first step: nothing of this data
+  /// runs any more (timers, autosave after a last flush, the backend), and what the engine does while its pages close
+  /// isn't saved (as at quit).
+  func stop() {
+    memoryBudgetTimer?.cancel()
+    suspensionTimer?.cancel()
+    memoryPressureSource?.cancel()
+    memoryPressureSource = nil
+    connectivity.stop()
+    onScreenObservers.forEach(NotificationCenter.default.removeObserver)
+    onScreenObservers = []
+    commandLine?.stop()
+    session.flushSynchronously()
+    session.stopAutosave()
+    backend?.stop()
+    runtime.onVisitRecorded = nil
+    runtime.onFavicon = nil
+  }
+
+  /// After the switch: the systems built on this data let go of it and of each other (they hold each other, and the
+  /// windows hold these services), so nothing of it stays alive.
+  func letGo() {
+    windows.forgetAll()
+    commandSystem = nil
+    extensions = nil
+    passwords = nil
+    backend = nil
+    updater = nil
+    commandLine = nil
+    AppExtras.core?.letGo(self)
+    onboarding = nil
+    openCommandBar = nil
+    showQuickSearch = nil
+    hideQuickSearch = nil
+    actions.effects = nil
+    runtime.host = nil
+  }
+
+  /// Last step, once the pages are closed: the database closes once its writes are in. Any later read or write of it
+  /// fails rather than reaching the file.
+  func closeDatabase() async {
+    await session.waitForPendingWrites()
+    database.close()
+  }
 
   /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass a third of the Mac's
   /// memory (checked every 30 s, off the main thread): `TabRuntime.relieveMemoryPressure`.
@@ -184,10 +231,11 @@ final class AppServices {
     }
     source.resume()
     memoryPressureSource = source
-    Task { @MainActor [weak self] in
+    memoryBudgetTimer = Task { @MainActor [weak self] in
       while true {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
-        await self?.relieveMemoryPressure(.budget)
+        guard let self else { return }
+        await self.relieveMemoryPressure(.budget)
       }
     }
   }
@@ -199,10 +247,11 @@ final class AppServices {
   }
 
   private func startSuspensionTimer() {
-    Task { @MainActor [weak self] in
+    suspensionTimer = Task { @MainActor [weak self] in
       while true {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        self?.runtime.runSuspensionPass()
+        guard let self else { return }
+        self.runtime.runSuspensionPass()
       }
     }
   }

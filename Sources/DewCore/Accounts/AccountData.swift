@@ -183,8 +183,74 @@ public struct AccountDataFolders: Sendable {
       if registry.folders[index].unmovedItems != before { try? save(registry) }
     }
     setAsideLeftOvers(keeping: Set(registry.folders.flatMap(\.unmovedItems)))
+    for folder in registry.folders where folder.state == .ready { moveWebsiteData(of: folder.name) }
     return registry
   }
+
+  // MARK: Website data
+
+  /// The profiles of an account folder in `websiteDataDirectory` (its shared profile, `<name>`, and the ones of its
+  /// workspaces with separate cookies, `<name>.Isolated-…`), with each one's name inside a profile folder of its own
+  /// (`Default`, `Isolated-…`).
+  func websiteData(of name: String) -> [(item: URL, profile: String)] {
+    let items = (try? FileManager.default.contentsOfDirectory(at: websiteDataDirectory, includingPropertiesForKeys: nil)) ?? []
+    return items.compactMap { item in
+      let entry = item.lastPathComponent
+      if entry == name { return (item, "Default") }
+      if entry.hasPrefix(name + ".") { return (item, String(entry.dropFirst(name.count + 1))) }
+      return nil
+    }
+  }
+
+  /// A folder's own Chromium profile (the layout before accounts switched in place, and the root's data moved in from
+  /// before accounts) goes to `websiteDataDirectory`, where the engine opens each account's profiles (Chromium makes
+  /// profiles only directly in its root): `Default` as `<name>`, `Isolated-…` as `<name>.Isolated-…`, and the engine's
+  /// own files about them into `<name>`. What's left is Chromium's Mac-wide files (Local State, GPU caches, logs),
+  /// put aside in `Left over/`. Each item is one rename; repeated after a crash it carries on. A profile already there
+  /// (only a build without this one would make the folder's own again) stays, and the folder's is put aside.
+  func moveWebsiteData(of name: String) {
+    let fm = FileManager.default
+    let source = folderURL(name).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
+    guard fm.fileExists(atPath: source.path) else { return }
+    let shared = websiteDataDirectory.appendingPathComponent(name, isDirectory: true)
+    do {
+      try fm.createDirectory(at: websiteDataDirectory, withIntermediateDirectories: true)
+      let items = (try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)).sorted { ($0.lastPathComponent == "Default" ? 0 : 1) < ($1.lastPathComponent == "Default" ? 0 : 1) }
+      for item in items {
+        let entry = item.lastPathComponent
+        let target: URL
+        if entry == "Default" {
+          target = shared
+        } else if entry.hasPrefix("Isolated-") {
+          target = websiteDataDirectory.appendingPathComponent(name + "." + entry, isDirectory: true)
+        } else if Self.engineProfileFiles.contains(entry) {
+          try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+          target = shared.appendingPathComponent(entry)
+        } else {
+          continue
+        }
+        guard !fm.fileExists(atPath: target.path) else { continue }
+        try fm.moveItem(at: item, to: target)
+      }
+      Self.log.notice("website data moved out of \(name, privacy: .public)")
+    } catch {
+      // Tried again at the next launch; the account opens what moved (its profile is made anew if `Default` didn't).
+      Self.log.error("website data of \(name, privacy: .public) not moved yet: \(String(describing: error), privacy: .public)")
+      return
+    }
+    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+    let aside = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+    do {
+      try fm.createDirectory(at: aside, withIntermediateDirectories: true)
+      try fm.moveItem(at: source, to: aside.appendingPathComponent(name + " Chromium", isDirectory: true))
+    } catch {
+      Self.log.error("Chromium's files of \(name, privacy: .public) not put aside: \(String(describing: error), privacy: .public)")
+    }
+  }
+
+  /// The engine's files about a profile's pages, kept beside Chromium's in the folder's own `Chromium`
+  /// (`DewEngineCore accountFilesPath`).
+  static let engineProfileFiles: Set<String> = ["dew-media-origins.plist", "Deleted Profiles.plist"]
 
   /// One item of the root's data into `folder`: moved, or, when it can't be moved (a locked file), copied, the root's
   /// left where it is. The copy is made under a temporary name in the folder and renamed into place once whole, so a
@@ -311,6 +377,16 @@ public struct AccountDataFolders: Sendable {
       try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)
       try FileManager.default.moveItem(at: folderURL(name), to: aside.appendingPathComponent(name))
       Self.log.notice("put aside a folder another session used: \(name, privacy: .public)")
+      // Its website data goes with it, as a profile of its own again (`<name>/Chromium/Default`, `…/Isolated-…`).
+      let chromium = aside.appendingPathComponent(name).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
+      for (item, profile) in websiteData(of: name) {
+        do {
+          try FileManager.default.createDirectory(at: chromium, withIntermediateDirectories: true)
+          try FileManager.default.moveItem(at: item, to: chromium.appendingPathComponent(profile))
+        } catch {
+          Self.log.error("website data of \(name, privacy: .public) not put aside: \(String(describing: error), privacy: .public)")
+        }
+      }
       return true
     } catch {
       Self.log.error("couldn't put aside \(name, privacy: .public): \(String(describing: error), privacy: .public)")
@@ -358,7 +434,7 @@ public struct AccountDataFolders: Sendable {
   func reconcile(_ registry: inout Registry) {
     let fm = FileManager.default
     let names = Set(((try? fm.contentsOfDirectory(at: accountsDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
-      .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+      .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && $0.lastPathComponent != Self.websiteDataDirectoryName }
       .map(\.lastPathComponent))
     registry.folders.removeAll { !names.contains($0.name) && $0.state == .ready }
     for name in names.sorted() where registry.folder(named: name) == nil {

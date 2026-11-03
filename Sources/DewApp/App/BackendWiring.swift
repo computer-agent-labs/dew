@@ -62,9 +62,9 @@ extension AppDelegate {
     app.backend = backend
     if let accountData = app.accountData {
       backend.account.accountData = accountData
-      // A session for another account, or Log out: the app opens that account's data (or none) in a new launch.
-      accountData.openElsewhere = { [weak env = commands.env] in env?.relaunchApp() }
-      accountData.signedOutByUser = { [weak env = commands.env] in env?.relaunchApp() }
+      // A session for another account, or Log out: the app opens that account's data (or none) in place.
+      accountData.openElsewhere = { [weak self] in self?.switchAccountData() }
+      accountData.signedOutByUser = { [weak self] in self?.switchAccountData() }
     }
     commands.env.backend = backend
     let env = commands.env

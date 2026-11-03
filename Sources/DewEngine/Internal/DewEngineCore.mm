@@ -2183,6 +2183,14 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 // pages are closed, its contexts gone, and whatever Chrome still makes in its profiles is closed unseen
 // (`adoptUnparentedBrowser:`).
 - (void)switchToAccountProfile:(NSString*)name completion:(void (^)(void))completion {
+  __weak DewEngineCore* weakSelf = self;
+  [self closeAccountProfileWithCompletion:^{
+    [weakSelf openAccountProfile:name];
+    completion();
+  }];
+}
+
+- (void)closeAccountProfileWithCompletion:(void (^)(void))completion {
   if (_shutDown || _quitting || !_accountProfile) {
     completion();
     return;
@@ -2207,10 +2215,10 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
     [b close:YES];
   }
   dew::CloseAllLiveBrowsers();
-  [self continueSwitchTo:[name copy] completion:[completion copy]];
+  [self continueClosingAccountProfile:[completion copy]];
 }
 
-- (void)continueSwitchTo:(NSString*)name completion:(void (^)(void))completion {
+- (void)continueClosingAccountProfile:(void (^)(void))completion {
   if (_shutDown) {
     completion();
     return;
@@ -2256,7 +2264,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
       dew::Log("switching profiles: still %lu browsers / %zu live CEF browsers / %zu ghost windows after 5 s (%s)",
               (unsigned long)_browsers.count, dew::LiveBrowserCount(), dew::LiveGhostWindowCount(), dew::LiveBrowserSummary().c_str());
     }
-    [self finishSwitchTo:name];
+    [self letGoOfAccountProfile];
     completion();
     return;
   }
@@ -2264,14 +2272,14 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     DewEngineCore* s = weakSelf;
     if (s) {
-      [s continueSwitchTo:name completion:completion];
+      [s continueClosingAccountProfile:completion];
     } else {
       completion();
     }
   });
 }
 
-- (void)finishSwitchTo:(NSString*)name {
+- (void)letGoOfAccountProfile {
   auto flush = [](CefRefPtr<CefRequestContext> context) {
     if (CefRefPtr<CefCookieManager> cookies = context ? context->GetCookieManager(nullptr) : nullptr) {
       cookies->FlushStore(nullptr);
@@ -2292,6 +2300,13 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   [_whenContextReady removeAllObjects];
   _deletedProfileFolders = nil;
   [self forgetMediaOrigins];
+  dew::Log("closed account profile %s in %.0f ms: %zu contexts let go", _accountProfile.UTF8String, dew::NowMs() - _switchStartedMs, let);
+}
+
+- (void)openAccountProfile:(NSString*)name {
+  if (_shutDown || !_switching) {
+    return;
+  }
   _accountProfile = [name copy];
   // Its profiles aren't loaded (an account's profiles let go earlier in this run are kept by nothing but Chrome's
   // lazy unload, and nothing of theirs is open).
@@ -2299,7 +2314,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   dew::DropChromiumSessions([self resolvedRoot], _accountProfile);
   _switching = NO;
   [self accountContext];  // the next account's profile starts loading now
-  dew::Log("switched profiles in %.0f ms: %zu contexts let go, now %s", dew::NowMs() - _switchStartedMs, let, name.UTF8String);
+  dew::Log("opened account profile %s, %.0f ms after the switch started", name.UTF8String, dew::NowMs() - _switchStartedMs);
 }
 
 // Chromium Views windows still alive (any visibility): ghosts, Chrome-created browser windows, PiP, bubbles.

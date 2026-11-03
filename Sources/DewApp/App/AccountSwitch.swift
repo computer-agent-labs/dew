@@ -1,0 +1,189 @@
+import AppKit
+import os
+import DewCore
+
+/// Another account's data opens in this process, without a relaunch. A sign-in placed on another account's
+/// folder, or Log out, closes every window and lets go of everything
+/// built on the open data (database, library, history index, commands, extensions, passwords, the backend and its sync,
+/// Dew Agent, caches); the engine closes every page and lets go of the account's profiles; then the next folder is chosen
+/// as a launch would choose it, and the app is built on it again, its windows restored.
+extension AppDelegate {
+  static let switchLog = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
+
+  /// What the last switch took and left behind (E2E `account-data` reads it): milliseconds per step, and what was
+  /// still alive of the last data's objects once the next was open.
+  struct AccountSwitchReport: Sendable {
+    var closeMs: Double = 0
+    var openMs: Double = 0
+    var totalMs: Double = 0
+    var leftAlive: [String] = []
+    /// The addresses of what was left alive (diagnostics: `leaks --traceTree`).
+    var leftAliveAddresses: [String] = []
+    /// How long after the next data opened the last one's objects were all gone (nil: not within 10 s).
+    var releasedAfterMs: Double?
+    /// Automated runs: what holds what was left alive (`leaks --traceTree`, quoted text left out).
+    var leakTrace = ""
+    var folder = ""
+  }
+
+  @MainActor static var lastAccountSwitch: AccountSwitchReport?
+  /// Bumped when a switch finishes, and its leak check (`leftAlive`) is in.
+  @MainActor static var accountSwitchCount = 0
+
+  /// Opens the data `AccountData` now says this Mac's session belongs on (the signed-in account's folder, or the one no
+  /// account has), in place. Once at a time; a request while one runs is the same switch (it reads the registry then).
+  func switchAccountData() {
+    guard !isSwitchingAccountData, accountData != nil else { return }
+    isSwitchingAccountData = true
+    Task { @MainActor in
+      let clock = ContinuousClock()
+      let started = clock.now
+      let letGo = await closeAccountData()
+      let closed = clock.now
+      do {
+        accountData = try AccountDataWiring.open(options: &options)
+      } catch {
+        AccountDataWiring.failed(error)
+      }
+      if let accountData { engine.openProfiles(ofAccount: accountData.folderName) }
+      isSwitchingAccountData = false
+      do {
+        try openAccountData(firstLaunch: false)
+      } catch {
+        let alert = NSAlert()
+        alert.messageText = "Dew couldn't open its database"
+        alert.informativeText = String(describing: error)
+        alert.runModal()
+        NSApp.terminate(nil)
+        return
+      }
+      let opened = clock.now
+      func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+      var report = AccountSwitchReport(closeMs: ms(closed - started), openMs: ms(opened - closed), totalMs: ms(opened - started),
+                                       folder: accountData?.folderName ?? "")
+      Self.switchLog.notice("account data switched in \(Int(report.totalMs)) ms (closing \(Int(report.closeMs)) ms, opening \(Int(report.openMs)) ms)")
+      // What still holds the last data's objects once the next one runs (each is a way to reach it). Some go a moment
+      // later: AppKit lets go of a closed window's views on later turns, and tasks finishing with them end.
+      while letGo.alive.count > 0, clock.now - opened < .seconds(10) {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      if letGo.alive.isEmpty { report.releasedAfterMs = ms(clock.now - opened) }
+      report.leftAlive = letGo.alive
+      report.leftAliveAddresses = letGo.addresses
+      if !report.leftAlive.isEmpty, Self.isAutomatedRun, options.mockEngine { report.leakTrace = Self.referenceTrace(report.leftAliveAddresses) }
+      if !report.leftAlive.isEmpty {
+        Self.switchLog.error("still alive after the account switch: \(report.leftAlive.joined(separator: ", "), privacy: .public)")
+      }
+      Self.lastAccountSwitch = report
+      Self.accountSwitchCount += 1
+    }
+  }
+
+  /// `leaks --traceTree` for each address (automated runs with the mock engine only: it stops the app while it reads
+  /// it, and it can't read a heap Chromium's allocator has taken over).
+  static func referenceTrace(_ addresses: [String]) -> String {
+    var out: [String] = []
+    for address in addresses {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/leaks")
+      process.arguments = ["\(getpid())", "--traceTree=\(address)"]
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      guard (try? process.run()) != nil else { continue }
+      let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      out.append("=== \(address)")
+      out += String(decoding: data, as: UTF8.self).split(separator: "\n")
+        .filter { !$0.contains("PartitionAlloc") && !$0.contains("dlopen") }
+        .map { $0.replacingOccurrences(of: #""[^"]*""#, with: "\"…\"", options: .regularExpression) }.prefix(300)
+    }
+    return out.joined(separator: "\n")
+  }
+
+  /// Weak references to what the open data was shown with: after a switch, each should be gone.
+  struct LetGo {
+    weak var services: AppServices?
+    weak var app: AppState?
+    weak var commands: CommandSystem?
+    weak var backend: DewBackend?
+    weak var extensions: ExtensionsSystem?
+    weak var passwords: PasswordsSystem?
+    weak var accountData: AccountData?
+    weak var library: BrowserLibrary?
+
+    @MainActor var alive: [String] {
+      var names: [String] = []
+      if services != nil { names.append("AppServices") }
+      if app != nil { names.append("AppState") }
+      if commands != nil { names.append("CommandSystem") }
+      if backend != nil { names.append("DewBackend") }
+      if extensions != nil { names.append("ExtensionsSystem") }
+      if passwords != nil { names.append("PasswordsSystem") }
+      if accountData != nil { names.append("AccountData") }
+      if library != nil { names.append("BrowserLibrary") }
+      return names
+    }
+
+    @MainActor var addresses: [String] {
+      let objects: [AnyObject?] = [services, app, library, accountData]
+      return objects.compactMap { $0.map { "\(Unmanaged.passUnretained($0).toOpaque())" } }
+    }
+  }
+
+  /// Everything built on the open data closes and is let go; the engine closes every page and lets go of the
+  /// account's profiles. The windows open now are what this account's data reopens next time.
+  private func closeAccountData() async -> LetGo {
+    let letGo = LetGo(services: services, app: firstApp, commands: commandSystem, backend: services?.backend,
+                      extensions: services?.extensions, passwords: passwords, accountData: accountData, library: services?.library)
+    quickSearch.forgetContent()
+    glassIntro = nil
+    signInIntro = nil
+    if let services {
+      services.windows.prepareForQuit()
+      services.stop()
+      commandSystem?.uninstall()
+      // Every window of this data: mini-windows, Picture in Picture, a page's full screen, then the browser windows.
+      services.miniWindows.closeAll()
+      PictureInPictureWindowController.closeAll()
+      for app in services.windows.open {
+        app.closeHTMLFullscreenWindows()
+        let window = services.windows.controller(of: app)?.window
+        app.windowDidClose()
+        window?.close()
+      }
+      // AppKit keeps a closed window a while, and its views hold the window's state: their content goes now.
+      for window in NSApp.windows where window is MainWindow || window is MiniWindow || window is HTMLFullscreenWindow {
+        window.close()
+        window.contentViewController = nil
+        window.contentView = nil
+      }
+    }
+    await engine.closeAccountProfiles()
+    await services?.closeDatabase()
+    services?.letGo()
+    let dewApp = NSApp as? DewApplication
+    dewApp?.quitKeyDownFallback = nil
+    dewApp?.keyUpDispatched = nil
+    dewApp?.keyDownWillDispatch = nil
+    dewApp?.keyDownDispatched = nil
+    dewApp?.dropsKeyEvent = nil
+    accountData?.openElsewhere = nil
+    accountData?.signedOutByUser = nil
+    accountData?.ownerDidChange = nil
+    services = nil
+    firstApp = nil
+    commandSystem = nil
+    menuBar = nil
+    importer = nil
+    onboarding = nil
+    passwords = nil
+    accountData = nil
+    options.accountDirectory = nil
+    // Caches of the last data's pages and history.
+    FaviconLoader.shared.forgetAll()
+    AppExtras.core?.forgetCaches()
+    AppletPickerSites.forget()
+    return letGo
+  }
+}

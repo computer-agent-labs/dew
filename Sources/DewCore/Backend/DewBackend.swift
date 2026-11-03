@@ -10,6 +10,8 @@ public final class DewBackend {
   public let api: DewAPIClient
   public let account: DewAccount
   public let dewAgentSettings: DewAgentSettings
+  /// The person's reports from Help (problems and ideas), and their notices.
+  public let reports: ReportsStore
   /// Cloud session sync (session dumps), attached by the app (it owns the session it syncs).
   public var sync: SyncService?
 
@@ -30,11 +32,32 @@ public final class DewBackend {
     self.api = api
     account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults)
     dewAgentSettings = DewAgentSettings(defaults: accountDefaults ?? defaults)
+    let account = self.account
+    reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
+                           defaults: accountDefaults ?? defaults)
   }
 
   public func start() {
     account.start()
-    DewExtras.core?.backendStarted(self)
+    // Signed out: the list was the account's.
+    let signedOut = account.onSignedOut
+    account.onSignedOut = { [weak self] in
+      signedOut?()
+      self?.reports.clear()
+    }
+    reports.start()
+  }
+
+  /// Another account's data opens in this process: nothing of
+  /// this backend runs any more, and its hooks into the app go.
+  public func stop() {
+    account.stop()
+    reports.stop()
+    sync?.stop()
+    sync = nil
+    openURL = nil
+    presentSignIn = nil
+    toast = nil
   }
 
   /// An image's "Set as Profile Photo", said in a toast: the photo shows only in

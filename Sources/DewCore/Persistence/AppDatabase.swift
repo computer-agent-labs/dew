@@ -30,6 +30,16 @@ public struct AppDatabase: Sendable {
     return try AppDatabase(pool)
   }
 
+  /// Closes the database (another account's data opens in this process): any later read or write of this one fails
+  /// instead of reaching the file.
+  public func close() {
+    do {
+      if let pool = writer as? DatabasePool { try pool.close() } else if let queue = writer as? DatabaseQueue { try queue.close() }
+    } catch {
+      NSLog("Dew: database not closed: %@", String(describing: error))
+    }
+  }
+
   /// In-memory database for tests and previews.
   public static func inMemory() throws -> AppDatabase {
     try AppDatabase(DatabaseQueue(configuration: Configuration()))

@@ -5,8 +5,8 @@ extension AppState {
   /// The note after a crash was acted on (`CrashNoteCard`): Show report opens Finder with the report selected (its
   /// folder when the report is gone), ✕ just closes it. Either way it's gone for good (`CrashNote.actedOn`).
   func actOnCrashNote(_ note: CrashNote, showReport: Bool) {
-    CrashNote.actedOn(note, in: defaults)
-    crashNote = CrashNote.pending(in: defaults)
+    CrashNote.actedOn(note, in: machineDefaults)
+    crashNote = CrashNote.pending(in: machineDefaults)
     guard showReport, let location = note.reportLocation() else { return }
     CrashNoteFinder.show(location.url, location.isReport)
   }
@@ -19,8 +19,8 @@ extension AppState {
   /// The crash note's report was sent: the note goes, as after Show report.
   func crashNoteReported() {
     guard let note = crashNote else { return }
-    CrashNote.actedOn(note, in: defaults)
-    crashNote = CrashNote.pending(in: defaults)
+    CrashNote.actedOn(note, in: machineDefaults)
+    crashNote = CrashNote.pending(in: machineDefaults)
   }
 }
 

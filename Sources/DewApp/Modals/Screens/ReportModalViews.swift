@@ -45,7 +45,7 @@ struct ReportSheetView: View {
     }
     .onAppear(perform: load)
     .onDisappear(perform: ReportSheetView.removePreview)
-    .onChange(of: text) { _, value in ReportSheetView.drafts[request.kind] = value }
+    .onChange(of: text) { _, value in backend?.reports.drafts[request.kind] = value }
   }
 
   private var editor: some View {
@@ -142,7 +142,7 @@ struct ReportSheetView: View {
   }
 
   private func load() {
-    text = ReportSheetView.drafts[request.kind] ?? ""
+    text = backend?.reports.drafts[request.kind] ?? ""
     editorFocused = true
     guard isProblem else { return }
     let path = request.crashReportPath
@@ -176,14 +176,11 @@ struct ReportSheetView: View {
     CrashNoteFinder.show(file, true)
   }
 
-  /// What the person wrote, by kind, kept until it's sent (this build's backend keeps no reports of its own).
-  static var drafts: [DewReportKind: String] = [:]
-
   /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
   static var crashDirectories: [URL] = CrashReports.directories
 
   private func send() {
-    guard canSend, let backend, let token = backend.account.token else { return }
+    guard canSend, let backend else { return }
     let submission = DewReportSubmission(
       kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
       crashReport: includeCrash ? crash.map { .init(name: $0.name, text: $0.redacted) } : nil)
@@ -193,8 +190,7 @@ struct ReportSheetView: View {
     let fromNote = request.fromCrashNote
     Task {
       do {
-        let report = try await backend.api.sendReport(submission, token: token)
-        ReportSheetView.drafts[submission.kind] = nil
+        let report = try await backend.reports.send(submission)
         if fromNote { (env?.context as? AppState)?.crashNoteReported() }
         env?.modals.dismiss()
         backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.reference)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
@@ -226,7 +222,7 @@ struct ReportsModalView: View {
   @State private var open: Int?
   @State private var loading = true
 
-  @State private var reports: [DewReport] = []
+  private var store: ReportsStore? { env?.backend?.reports }
 
   var body: some View {
     Group {
@@ -239,11 +235,7 @@ struct ReportsModalView: View {
     .onAppear {
       open = number
       Task {
-        // This build's backend keeps no reports of its own: the list comes from the server each time it opens.
-        if let backend = env?.backend, backend.account.isSignedIn, let token = backend.account.token,
-           let list = try? await backend.api.reports(token: token) {
-          reports = list.tickets.sorted { $0.updatedAt > $1.updatedAt }
-        }
+        await store?.refresh()
         loading = false
       }
     }
@@ -256,7 +248,7 @@ struct ReportsModalView: View {
       VStack(alignment: .leading, spacing: 14) {
         if env?.backend?.account.isSignedIn != true {
           Text("Sign in to see your reports.").foregroundStyle(.secondary)
-        } else if !reports.isEmpty {
+        } else if let reports = store?.reports, !reports.isEmpty {
           CappedScroll(maxHeight: 330) {
             VStack(spacing: 2) {
               ForEach(reports) { report in
@@ -324,9 +316,8 @@ private struct ReportThreadView: View {
   @State private var sending = false
   @State private var error: String?
 
-  private var api: DewAPIClient? { env?.backend?.api }
-  private var token: String? { env?.backend?.account.isSignedIn == true ? env?.backend?.account.token : nil }
-  private var report: DewReport? { thread?.ticket }
+  private var store: ReportsStore? { env?.backend?.reports }
+  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.number == number } }
   private var trimmed: String { reply.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
@@ -405,25 +396,18 @@ private struct ReportThreadView: View {
   }
 
   private func load() async {
-    guard let api, let token = token else { return }
-    do {
-      var thread = try await api.report(number, token: token)
-      // Reading it counts as seeing what changed.
-      if thread.ticket.unread, let seen = try? await api.markReportSeen(number, token: token) { thread.ticket = seen }
-      self.thread = thread
-    } catch {
-      self.error = DewAPIError.from(error).errorDescription
-    }
+    guard let store else { return }
+    do { thread = try await store.thread(number) } catch { self.error = DewAPIError.from(error).errorDescription }
   }
 
   private func send() {
-    guard let api, let token = token, !sending, !trimmed.isEmpty else { return }
+    guard let store, !sending, !trimmed.isEmpty else { return }
     sending = true
     error = nil
     let text = trimmed
     Task {
       do {
-        thread = try await api.replyToReport(number, text: text, token: token)
+        thread = try await store.reply(number, text: text)
         reply = ""
       } catch {
         self.error = DewAPIError.from(error).errorDescription
@@ -433,10 +417,10 @@ private struct ReportThreadView: View {
   }
 
   private func deleteAttachments() {
-    guard let api, let token = token else { return }
+    guard let store else { return }
     Task {
       do {
-        let updated = try await api.deleteReportAttachments(number, token: token)
+        let updated = try await store.deleteAttachments(number)
         thread?.ticket = updated
       } catch {
         self.error = DewAPIError.from(error).errorDescription

@@ -1,10 +1,11 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Each account's data in a folder of its own (`AccountData`), in the running app
 /// against the mock server. Automated runs don't divide their data by account, so these run only in a launch given
-/// `--account-data`: `scripts/run-e2e.sh "account-data*" --extra "--account-data"`. The relaunches a switch asks for
-/// are caught, not made.
+/// `--account-data`: `scripts/run-e2e.sh "account-data*" --extra "--account-data"`. Switches are caught in the
+/// placement test, and made, in place, in the switching test (it ends signed out, on a new folder no account has).
 final class AccountDataSuites: E2ESuiteProvider {
   @MainActor
   static func accountData(_ ctx: E2EContext) throws -> (AppState, AccountData) {
@@ -28,14 +29,18 @@ final class AccountDataSuites: E2ESuiteProvider {
     [E2ESuite("account-data") { s in
       s.summary = "Each account's data on the Mac: the open folder, sign-ins placed on their own data, Log out — mock server"
 
-      s.test("The launch opens an account folder: the database, the engine's profile and the settings are in it") { ctx in
+      s.test("The launch opens an account folder: the database and the settings are in it, the engine's profile is named after it") { ctx in
         let (app, data) = try Self.accountData(ctx)
         let root = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.options.resolvedUserDataDirectory, "data root")
         let fm = FileManager.default
         ctx.expect(data.folder.path.hasPrefix(root.appendingPathComponent("Accounts").standardizedFileURL.path), "the folder is under Accounts/",
                    data.folder.path)
         ctx.expect(fm.fileExists(atPath: data.folder.appendingPathComponent("Dew.sqlite").path), "the database is the folder's")
-        ctx.expect(fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path), "the engine's profile (cookie stores) is the folder's")
+        let profile = data.folders.websiteDataDirectory.appendingPathComponent(data.folderName)
+        ctx.expectEqual(DewEngineBootstrap.accountProfile(app.engine), data.folderName, "the engine's profiles are the folder's")
+        // Chromium makes the profile's folder as it loads it (the first page, or the extensions list a moment after launch).
+        try await ctx.waitUntil("the engine's profile (cookie stores) is named after the folder") { fm.fileExists(atPath: profile.path) }
+        ctx.expect(!fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path), "no Chromium profile inside the folder")
         ctx.expect(!fm.fileExists(atPath: root.appendingPathComponent("Dew.sqlite").path), "no database in the root")
         ctx.expect(app.defaults !== app.machineDefaults, "the account's settings aren't the Mac's")
         app.defaults.set("e2e", forKey: "e2e.accountData.probe")
@@ -59,13 +64,52 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(FileManager.default.fileExists(atPath: saved.path), "the file is there")
       }
 
+      s.test("Switching accounts in place: another account's sign-in and Log out open the other data without a relaunch, and nothing of the first is reachable",
+             requires: [.fixtures]) { ctx in
+        // Across a switch the test keeps names and values only: each step reads the open data in a helper that returns
+        // before the next switch, so the test itself never keeps the data it checks is let go.
+        let firstFolder = try Self.accountData(ctx).1.folderName
+        try await E2EDew.resetMock(ctx)
+        try E2EDew.backend(ctx).account.logOut(reason: "e2e")
+        if try Self.accountData(ctx).1.ownerID != nil { try ctx.skip("this launch's folder is already an account's (run the suite on a fresh profile)") }
+        let pid = getpid()
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let firstEmail = "switch-a-\(tag)@example.com", secondEmail = "switch-b-\(tag)@example.com"
+
+        // The first account's data: a workspace, a page with a cookie and local storage, a visit.
+        try await Self.signIn(ctx, firstEmail)
+        try await Self.writeData(ctx, who: "first", tag: tag)
+
+        // The second account signs in: its own data opens in this process, with nothing of the first's.
+        try await Self.waitForSwitch(ctx, "the second account's data opened in place") { try await Self.signIn(ctx, secondEmail) }
+        ctx.expectEqual(getpid(), pid, "no new process")
+        let secondFolder = try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder])
+        try await Self.expectNothingOf("first", tag: tag, ctx)
+        Self.reportSwitch(ctx, "toSecond")
+        try await Self.writeData(ctx, who: "second", tag: tag)
+
+        // The first account again: its data as it was, nothing of the second's.
+        try await Self.waitForSwitch(ctx, "the first account's data opened again") { try await Self.signIn(ctx, firstEmail) }
+        ctx.expectEqual(try Self.expectOpen(ctx, email: firstEmail, notFolders: [secondFolder]), firstFolder, "the first account's folder is open again")
+        try await Self.expectDataOf("first", not: "second", tag: tag, ctx)
+        try await Self.expectLetGo(ctx)
+        Self.reportSwitch(ctx, "backToFirst")
+
+        // Log out: no account's data (the folder no account has), and nothing of either.
+        try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
+        _ = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder])
+        try await Self.expectNothingOf("first", tag: tag, ctx)
+        Self.reportSwitch(ctx, "logOut")
+        ctx.expectEqual(getpid(), pid, "still the same process")
+      }
+
       s.test("A sign-in takes the folder no account has; another account's opens its own data, never this one", requires: [.fixtures]) { ctx in
         let (app, data) = try Self.accountData(ctx)
         let backend = try E2EDew.backend(ctx)
         try await E2EDew.resetMock(ctx)
         let (openElsewhere, signedOutByUser) = (data.openElsewhere, data.signedOutByUser)
-        var relaunches = 0, logOuts = 0
-        data.openElsewhere = { relaunches += 1 }
+        var switches = 0, logOuts = 0
+        data.openElsewhere = { switches += 1 }
         data.signedOutByUser = { logOuts += 1 }
         defer {
           backend.account.logOut(reason: "e2e")
@@ -80,10 +124,10 @@ final class AccountDataSuites: E2ESuiteProvider {
         let first = try ctx.unwrap(backend.account.profile?.userID, "first account's id")
         ctx.expectEqual(data.ownerID, first, "the open folder is the first account's now")
         ctx.expect(backend.account.ownsOpenData, "the signed-in account owns the open data (sync may run)")
-        ctx.expectEqual(relaunches, 0, "no relaunch for the folder's own account")
+        ctx.expectEqual(switches, 0, "no switch for the folder's own account")
 
         try await Self.signIn(ctx, "second@example.com")
-        ctx.expectEqual(relaunches, 1, "the second account opens its own data in a new launch")
+        ctx.expectEqual(switches, 1, "the second account opens its own data")
         ctx.expect(!backend.account.isSignedIn, "the second account isn't signed in on the first one's data")
         ctx.expect(!backend.account.ownsOpenData, "nothing syncs the first account's data for the second")
         ctx.expect(backend.sync?.isLiveSyncActive != true, "live sync stopped")
@@ -92,23 +136,129 @@ final class AccountDataSuites: E2ESuiteProvider {
         let second = try ctx.unwrap(folders.loadRegistry()?.signedIn, "the Mac is signed in to the second account")
         ctx.expect(second.accountID != first, "the registry names the second account")
 
-        // The next launch: the second account's own folder, empty, the first account's left as it was.
+        // What the switch opens (as a launch would): the second account's own folder, empty, the first's left as it was.
         let options = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.options, "launch options")
         var registry = try folders.prepare()
         let next = try folders.folderForLaunch(AccountDataWiring.storedSession(options: options, machine: app.machineDefaults), registry: &registry)
-        ctx.expectEqual(next.accountID, second.accountID, "the next launch opens the second account's folder")
+        ctx.expectEqual(next.accountID, second.accountID, "the switch opens the second account's folder")
         ctx.expect(next.name != data.folderName, "a folder of its own")
         ctx.expect(!FileManager.default.fileExists(atPath: folders.folderURL(next.name).appendingPathComponent("Dew.sqlite").path),
                    "a new account starts empty")
 
-        // The first account again, here: its own data, no relaunch. Then Log out opens no account's data.
+        // The first account again, here: its own data, no switch. Then Log out opens no account's data.
         try await Self.signIn(ctx, "first@example.com")
         ctx.expect(backend.account.isSignedIn && backend.account.ownsOpenData, "the first account signs back in on its data")
-        ctx.expectEqual(relaunches, 1, "no relaunch for it")
+        ctx.expectEqual(switches, 1, "no switch for it")
         backend.account.logOut()
-        ctx.expectEqual(logOuts, 1, "Log out relaunches with no account's data open")
+        ctx.expectEqual(logOuts, 1, "Log out opens no account's data")
         ctx.expect(folders.loadRegistry()?.signedIn == nil, "the Mac is signed in to no one")
       }
+
     }]
+  }
+
+  /// Opens `url` in a new page of the current workspace and waits for it.
+  @MainActor
+  static func openPage(_ ctx: E2EContext, _ app: AppState, _ url: URL) async throws -> any BrowserHandle {
+    let workspace = try ctx.unwrap(app.currentWorkspace, "current workspace")
+    let tab = try ctx.unwrap(app.actions.createTab(in: workspace, url: url, switchToTab: true, createLastTab: true), "a new page")
+    app.actions.goToTab(tab)
+    var handle: (any BrowserHandle)?
+    try await ctx.waitUntil("\(url.query ?? "the page") loaded", timeout: 20) {
+      handle = app.runtime.browser(for: tab)
+      guard let h = handle else { return false }
+      return !h.state.isLoading && h.state.url != nil && h.state.progress >= 1
+    }
+    return try ctx.unwrap(handle, "the page's browser")
+  }
+
+  /// `who`'s data in the open folder: a workspace, a page with a cookie and local storage, a visit.
+  @MainActor
+  static func writeData(_ ctx: E2EContext, who: String, tag: String) async throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    _ = app.actions.createWorkspace(title: "\(who) \(tag)", icon: "")
+    let page = try await openPage(ctx, app, try ctx.fixture("/basic.html?\(who)-\(tag)"))
+    _ = try await page.evaluateJavaScript("document.cookie = 'who=\(who); max-age=86400; path=/'; localStorage.setItem('who', '\(who)'); true",
+                                          userGesture: false)
+    await app.engine.flushCookies(profile: .shared)
+    try await ctx.waitUntil("\(who)'s visit is in the history") {
+      E2EDew.app?.historyIndex.entries.contains { $0.url.query?.contains("\(who)-\(tag)") == true } == true
+    }
+  }
+
+  /// Runs `body` (which starts a switch) and waits for the switch, its leak check included.
+  @MainActor
+  static func waitForSwitch(_ ctx: E2EContext, _ description: String, _ body: @MainActor () async throws -> Void) async throws {
+    let switches = AppDelegate.accountSwitchCount
+    try await body()
+    try await ctx.waitUntil(description, timeout: 30) { AppDelegate.accountSwitchCount > switches }
+  }
+
+  /// The open folder after a switch: not one of `notFolders`, signed in to `email` on it (nil: signed out, a folder no
+  /// account has). Its name.
+  @MainActor
+  static func expectOpen(_ ctx: E2EContext, email: String?, notFolders: [String]) throws -> String {
+    let app = try ctx.unwrap(E2EDew.app, "app after the switch")
+    let data = try ctx.unwrap(app.accountData, "the open folder")
+    ctx.expect(!notFolders.contains(data.folderName), "another folder is open", data.folderName)
+    let account = try E2EDew.backend(ctx).account
+    if let email {
+      ctx.expect(account.isSignedIn && account.profile?.email == email && account.ownsOpenData, "signed in to \(email), on its own data",
+                 "\(account.signInStep)")
+    } else {
+      ctx.expect(!account.isSignedIn && data.ownerID == nil, "signed out, on a folder no account has")
+    }
+    return data.folderName
+  }
+
+  /// Nothing of `who`'s data is reachable in the data open now: workspaces, history, cookies, local storage, the
+  /// windows, favicons, and the last data's objects are gone.
+  @MainActor
+  static func expectNothingOf(_ who: String, tag: String, _ ctx: E2EContext) async throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    ctx.expect(!app.library.workspaces.contains { $0.title == "\(who) \(tag)" }, "none of the \(who) account's workspaces")
+    ctx.expect(!app.historyIndex.entries.contains { $0.url.query?.contains("\(who)-\(tag)") == true }, "none of its history")
+    let cookies = await app.engine.allCookies(profile: .shared)
+    ctx.expect(!cookies.contains { $0.name == "who" }, "none of its cookies", cookies.map(\.name).joined(separator: ","))
+    let page = try await openPage(ctx, app, try ctx.fixture("/basic.html?probe-\(tag)"))
+    let seen = try await page.evaluateJavaScript("document.cookie + '|' + String(localStorage.getItem('who'))", userGesture: false)
+    ctx.expectEqual(seen, "\"|null\"", "a page of the same site sees none of its cookies or local storage")
+    let browserWindows = NSApp.windows.filter { $0 is MainWindow && $0.isVisible }
+    ctx.expect(!browserWindows.isEmpty && browserWindows.allSatisfy { window in app.allWindows.contains { $0.window === window } },
+               "every browser window is the open data's", "\(browserWindows.count) windows")
+    let favicons = FaviconLoader.shared.diskCache?.directory.standardizedFileURL.path ?? ""
+    ctx.expect(app.accountData.map { favicons.hasPrefix($0.folder.standardizedFileURL.path) } ?? false, "page icons are kept in the open folder", favicons)
+    try await expectLetGo(ctx)
+  }
+
+  /// `who`'s data is back as it was, and `other`'s isn't there.
+  @MainActor
+  static func expectDataOf(_ who: String, not other: String, tag: String, _ ctx: E2EContext) async throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    ctx.expect(app.library.workspaces.contains { $0.title == "\(who) \(tag)" }, "\(who)'s workspace is back")
+    ctx.expect(!app.library.workspaces.contains { $0.title == "\(other) \(tag)" }, "\(other)'s isn't there")
+    let cookies = await app.engine.allCookies(profile: .shared)
+    ctx.expect(cookies.contains { $0.name == "who" && $0.value == who } && !cookies.contains { $0.value == other },
+               "its website data is back, the other's isn't", cookies.map { "\($0.name)=\($0.value)" }.joined(separator: ","))
+    let page = try await openPage(ctx, app, try ctx.fixture("/basic.html?\(who)-again-\(tag)"))
+    let stored = try await page.evaluateJavaScript("String(localStorage.getItem('who'))", userGesture: false)
+    ctx.expectEqual(stored, "\"\(who)\"", "its local storage is back")
+  }
+
+  /// The last switch let go of every object of the data before it.
+  @MainActor
+  static func expectLetGo(_ ctx: E2EContext) async throws {
+    let report = try ctx.unwrap(AppDelegate.lastAccountSwitch, "the switch's report")
+    ctx.expect(report.leftAlive.isEmpty, "nothing of the last data's objects is still alive", report.leftAlive.joined(separator: ", "))
+    if !report.leftAlive.isEmpty, !report.leakTrace.isEmpty { _ = ctx.attach(Data(report.leakTrace.utf8), name: "leak-trace.txt") }
+  }
+
+  @MainActor
+  static func reportSwitch(_ ctx: E2EContext, _ name: String) {
+    guard let report = AppDelegate.lastAccountSwitch else { return }
+    ctx.metric("accountSwitch.\(name).close", report.closeMs)
+    ctx.metric("accountSwitch.\(name).open", report.openMs)
+    ctx.metric("accountSwitch.\(name).total", report.totalMs)
+    if let released = report.releasedAfterMs { ctx.metric("accountSwitch.\(name).lastDataReleasedAfter", released) }
   }
 }

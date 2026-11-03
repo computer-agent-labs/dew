@@ -176,6 +176,15 @@ public final class DewAccount {
     Task { await checkIn() }
   }
 
+  /// Another account's data opens in this process: this object's check-ins stop (the next data's backend has its own).
+  public func stop() {
+    timers.forEach { $0.cancel() }
+    timers = []
+    accountData = nil
+    onSignedOut = nil
+    onUserRefreshed = nil
+  }
+
   // MARK: Sign-in
 
   /// "Continue with email": mails a 6-digit code and a link.

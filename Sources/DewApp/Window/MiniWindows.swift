@@ -147,6 +147,11 @@ final class MiniWindowRegistry {
 
   /// - Parameter main: the page goes back to the main window: the questions it was asking here show there (else they
   ///   are answered no).
+  /// Every mini-window closes (another account's data opens in this process).
+  func closeAll() {
+    for id in Array(controllers.keys) { close(tabID: id) }
+  }
+
   func close(tabID: UUID, handingPromptsTo main: ModalPresenter? = nil) {
     guard let controller = controllers[tabID] else { return }
     controller.promptsHandOff = main
@@ -964,6 +969,12 @@ struct MiniWindowRootView: View {
 @MainActor
 enum PictureInPictureWindowController {
   private static var panels: [BrowserID: NSPanel] = [:]
+
+  /// Every Picture in Picture window closes (another account's data opens in this process).
+  static func closeAll() {
+    for panel in panels.values { panel.close() }
+    panels = [:]
+  }
 
   static func show(_ browser: any BrowserHandle) {
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),

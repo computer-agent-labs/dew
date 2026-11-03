@@ -199,6 +199,8 @@ struct AppletPickerModalView: View {
 @MainActor
 enum AppletPickerSites {
   private static var cache: (key: Key, value: [AppletChoice])?
+  /// Another account's data opens in this process: sites ranked from the last one's history go.
+  static func forget() { cache = nil }
   private struct Key: Equatable {
     var count: Int
     var first: UUID?

@@ -81,6 +81,18 @@ public final class SessionStore {
     if !library.changeLog.isEmpty { scheduleFlush() }
   }
 
+  /// Stops write-behind persistence (the data is about to close: call `flushSynchronously()` first).
+  public func stopAutosave() {
+    library.changeLog.onFirstChange = nil
+    pendingFlush?.cancel()
+    pendingFlush = nil
+  }
+
+  /// Waits for the writes already handed to the writer, without starting another.
+  public func waitForPendingWrites() async {
+    await lastWrite?.value
+  }
+
   private func scheduleFlush() {
     guard pendingFlush == nil else { return }
     let delay = debounce

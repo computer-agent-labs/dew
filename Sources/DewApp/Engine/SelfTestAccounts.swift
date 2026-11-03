@@ -43,7 +43,8 @@ extension SelfTestRunner {
 
     // 2. Switch to B: every page closes, nothing of A is reachable.
     let t0 = Date()
-    await engine.switchProfiles(toAccount: SelfTestAccounts.folderB)
+    await engine.closeAccountProfiles()
+    engine.openProfiles(ofAccount: SelfTestAccounts.folderB)
     let switchMs = Date().timeIntervalSince(t0) * 1000
     metrics["accountSwitchCloseMs"] = switchMs
     check("switch-closes-pages", DewEngineBootstrap.isClosed(a.handle) && DewEngineBootstrap.isClosed(aIso.handle),
@@ -77,7 +78,8 @@ extension SelfTestRunner {
 
     // 3. Back to A: its data is there again, B's isn't.
     let t2 = Date()
-    await engine.switchProfiles(toAccount: SelfTestAccounts.folderA)
+    await engine.closeAccountProfiles()
+    engine.openProfiles(ofAccount: SelfTestAccounts.folderA)
     metrics["accountSwitchBackCloseMs"] = Date().timeIntervalSince(t2) * 1000
     let a2 = harness.newTab(url: fixture("basic.html?account=a-again"))
     let loadedA2 = await waitLoaded(a2.handle)
@@ -94,7 +96,10 @@ extension SelfTestRunner {
 
     // 4. A page asked for while the switch closes everything is never made in the next account.
     let late = harness.newTab(url: fixture("basic.html?late=1"), select: false)
-    let switching = Task { await engine.switchProfiles(toAccount: SelfTestAccounts.folderB) }
+    let switching = Task {
+      await engine.closeAccountProfiles()
+      engine.openProfiles(ofAccount: SelfTestAccounts.folderB)
+    }
     let during = harness.newTab(url: fixture("basic.html?during=1"), select: false)
     await switching.value
     check("pages-asked-for-during-switch-closed", DewEngineBootstrap.isClosed(late.handle) && DewEngineBootstrap.isClosed(during.handle),

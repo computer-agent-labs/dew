@@ -19,6 +19,12 @@ public final class ConnectivityMonitor {
     monitor.start(queue: DispatchQueue(label: "com.dewbrowser.macos.connectivity", qos: .utility))
   }
 
+  /// Another account's data opens in this process: this one stops (an `NWPathMonitor` can't start again).
+  public func stop() {
+    onChange = nil
+    monitor.cancel()
+  }
+
   private func update(_ online: Bool) {
     guard online != self.online else { return }
     self.online = online
