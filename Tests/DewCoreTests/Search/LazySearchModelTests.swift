@@ -322,7 +322,10 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.flatOptions.count, 100)
     XCTAssertFalse(model.allMatchingHistoryFound)
     XCTAssertEqual(model.flatOptions[0].title, "Site 0")
-    XCTAssertTrue(model.flatOptions[0].subtitle!.hasPrefix("– "))
+    XCTAssertEqual(model.flatOptions[0].subtitle, "site0.com", "the site after the title")
+    XCTAssertEqual(model.flatOptions[0].style, .history)
+    XCTAssertNotNil(model.flatOptions[0].rightText, "the time at the end")
+    XCTAssertEqual(model.sections[0].title, "Today")
     model.incrementHistoryOptions()
     XCTAssertEqual(model.flatOptions.count, 150)
     XCTAssertTrue(model.allMatchingHistoryFound)
@@ -416,6 +419,211 @@ final class LazySearchModelTests: XCTestCase {
   }
 
   // MARK: Snapshot semantics (old integration tests)
+
+  // MARK: History
+
+  private func historyModel() -> LazySearchModel {
+    let base = Date()
+    context.visits = ["a", "b", "c", "d"].enumerated().map { i, name in
+      HistoryVisitEntry(url: URL(string: "https://\(name).com/page")!, title: "Page \(name.uppercased())", visitDate: base.addingTimeInterval(-Double(i) * 60))
+    }
+    let model = makeModel(LazySearchRequest(filter: .history))
+    model.historyLeaveDelay = 0
+    return model
+  }
+
+  private func url(_ name: String) -> URL { URL(string: "https://\(name).com/page")! }
+
+  func testHistoryWordsAndChips() {
+    let model = historyModel()
+    XCTAssertEqual(model.placeholder, "Search history")
+    XCTAssertEqual(model.modifierChips, [.side], "no ⌥ Replace in History")
+    XCTAssertEqual(model.verb(for: model.selectedOption), "Open")
+    XCTAssertEqual(model.headerIcon, .symbol("clock"), "History's clock, not the magnifying glass")
+  }
+
+  func testHistoryRemoveHighlightedWithUndo() {
+    let model = historyModel()
+    model.highlightedIndex = 1
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertEqual(lastAction, "removeHistory(1)")
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Page A", "Page C", "Page D"], "gone from the list at once")
+    context.undoRemoveHistory()
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Page A", "Page B", "Page C", "Page D"], "Undo brings it back while the bar is open")
+  }
+
+  func testRemovingALookAlikeRowRemovesEveryAddressInIt() {
+    let base = Date()
+    context.visits = [
+      HistoryVisitEntry(url: URL(string: "https://calendar.notion.so/a")!, title: "Notion Calendar", visitDate: base),
+      HistoryVisitEntry(url: URL(string: "https://calendar.notion.so/b")!, title: "Notion Calendar", visitDate: base.addingTimeInterval(-60)),
+    ]
+    let model = makeModel(LazySearchRequest(filter: .history))
+    model.historyLeaveDelay = 0
+    XCTAssertEqual(model.flatOptions.count, 1, "one row for the look-alikes")
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertEqual(lastAction, "removeHistory(2)", "both addresses leave history")
+    XCTAssertTrue(model.flatOptions.isEmpty)
+  }
+
+  func testARemovedRowSlidesOutThenItsGapClosesThenItLeaves() async throws {
+    let model = historyModel()
+    model.historyLeaveDelay = 0.05
+    model.highlightedIndex = 1
+    model.removeHighlightedHistory()
+    XCTAssertEqual(lastAction, "removeHistory(1)", "history changes at once")
+    let row = model.flatOptions[1]
+    XCTAssertTrue(model.isHistorySlidOut(row), "it slides out first")
+    XCTAssertFalse(model.isHistoryGapClosed(row), "its gap is still open")
+    XCTAssertEqual(model.highlightPastClosingRows, 2, "the next row has the highlight already")
+    try await Task.sleep(nanoseconds: 75_000_000)
+    XCTAssertTrue(model.isHistoryGapClosed(model.flatOptions[1]), "then the rows under it close the gap")
+    try await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Page A", "Page C", "Page D"], "then it leaves the list")
+    XCTAssertEqual(model.selectedOption?.title, "Page C")
+    XCTAssertTrue(model.slidOutHistoryURLs.isEmpty && model.gapClosedHistoryURLs.isEmpty)
+  }
+
+  func testUndoneRowsOpenTheirGapThenSlideIn() async throws {
+    let model = historyModel()
+    model.historyLeaveDelay = 0.05
+    model.highlightedIndex = 1
+    model.removeHighlightedHistory()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    context.undoRemoveHistory()
+    let back = try XCTUnwrap(model.flatOptions.first { $0.title == "Page B" }, "listed at once")
+    XCTAssertTrue(model.isHistoryGapClosed(back) && model.isHistorySlidOut(back), "starts with no gap, slid out")
+    try await Task.sleep(nanoseconds: 40_000_000)
+    XCTAssertFalse(model.isHistoryGapClosed(back), "its gap opens first")
+    XCTAssertTrue(model.isHistorySlidOut(back))
+    try await Task.sleep(nanoseconds: 80_000_000)
+    XCTAssertFalse(model.isHistorySlidOut(back), "then it slides in")
+  }
+
+  func testUndoMidSlideKeepsTheRow() async throws {
+    let model = historyModel()
+    model.historyLeaveDelay = 0.05
+    model.highlightedIndex = 1
+    model.removeHighlightedHistory()
+    try await Task.sleep(nanoseconds: 20_000_000)
+    context.undoRemoveHistory()
+    try await Task.sleep(nanoseconds: 250_000_000)
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Page A", "Page B", "Page C", "Page D"], "the pending leave doesn't drop it")
+    XCTAssertTrue(model.slidOutHistoryURLs.isEmpty && model.gapClosedHistoryURLs.isEmpty && model.leavingHistoryURLs.isEmpty)
+  }
+
+  func testASecondCommandDeleteRemovesTheNextRowWhileTheFirstSlides() {
+    let model = historyModel()
+    model.historyLeaveDelay = 10
+    model.highlightedIndex = 1
+    model.removeHighlightedHistory()
+    XCTAssertEqual(model.selectedOption?.title, "Page C", "the keyboard is on the next row at once")
+    model.removeHighlightedHistory()
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("removeHistory") }.count, 2)
+    XCTAssertEqual(model.leavingHistoryURLs, [url("b"), url("c")], "B, then C")
+  }
+
+  func testTheLastRowOnItsWayOutOpensNothing() {
+    context.visits = [HistoryVisitEntry(url: url("a"), title: "Page A", visitDate: Date())]
+    let model = makeModel(LazySearchRequest(filter: .history))
+    model.historyLeaveDelay = 10
+    model.removeHighlightedHistory()
+    model.choose(at: model.highlightedIndex)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab") }, "Return doesn't open the removed page")
+    XCTAssertTrue(model.removeHighlightedHistory(), "a quick second ⌘⌫ is History's, so the typed text stays")
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("removeHistory") }.count, 1, "nor removes it twice")
+  }
+
+  func testRemovingAgainRightAfterUndoKeepsTheNewRemoval() async throws {
+    let model = historyModel()
+    model.historyLeaveDelay = 0.05
+    model.highlightedIndex = 1
+    model.removeHighlightedHistory()
+    try await Task.sleep(nanoseconds: 150_000_000)
+    context.undoRemoveHistory()
+    model.highlightedIndex = 1
+    model.historyLeaveDelay = 1
+    model.removeHighlightedHistory()
+    // Undo's own steps (0.05 s each) would have slid it back in by now.
+    try await Task.sleep(nanoseconds: 200_000_000)
+    XCTAssertTrue(model.isHistorySlidOut(model.flatOptions[1]), "the new removal keeps it slid out")
+  }
+
+  func testAHiddenPickStillRemovesItsLookAlikes() {
+    let base = Date()
+    context.visits = [
+      HistoryVisitEntry(url: URL(string: "https://calendar.notion.so/a")!, title: "Notion Calendar", visitDate: base),
+      HistoryVisitEntry(url: URL(string: "https://calendar.notion.so/b")!, title: "Notion Calendar", visitDate: base.addingTimeInterval(-60)),
+      HistoryVisitEntry(url: URL(string: "https://other.com")!, title: "Other", visitDate: base.addingTimeInterval(-120)),
+    ]
+    let model = makeModel(LazySearchRequest(filter: .history))
+    model.historyLeaveDelay = 0
+    model.toggleHistoryPick(URL(string: "https://calendar.notion.so/a")!)
+    model.searchText = "other"
+    model.removeHistoryPicks()
+    XCTAssertEqual(lastAction, "removeHistory(2)", "both addresses of the hidden row")
+  }
+
+  func testCommandDeleteOutsideHistoryIsTheFieldsOwn() {
+    let model = makeModel()
+    XCTAssertFalse(model.removeHighlightedHistory())
+    let history = historyModel()
+    history.searchText = "nothing like this"
+    XCTAssertFalse(history.removeHighlightedHistory(), "no row: ⌘⌫ deletes the typed text")
+  }
+
+  func testHistoryPicksRangeAndRemove() {
+    let model = historyModel()
+    XCTAssertFalse(model.isPickingHistory)
+    model.toggleHistoryPick(url("a"))
+    XCTAssertTrue(model.isPickingHistory)
+    XCTAssertEqual(model.modifierChips, [], "the header shows the picks instead of Split Screen")
+    env.keyboard.currentModifiers = [.shift]
+    XCTAssertTrue(model.pickOnClick(model.flatOptions[2]), "⇧-click picks the range once something is picked")
+    env.keyboard.currentModifiers = []
+    XCTAssertEqual(model.historyPicks, [url("a"), url("b"), url("c")])
+    XCTAssertTrue(model.pickOnClick(model.flatOptions[1]), "while picking, a click picks or unpicks")
+    XCTAssertEqual(model.historyPicks, [url("a"), url("c")])
+    XCTAssertTrue(model.removeHighlightedHistory(), "⌘⌫ removes the picks, not the highlighted row")
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Page B", "Page D"])
+    XCTAssertFalse(model.isPickingHistory)
+    XCTAssertEqual(model.selectedOption?.title, "Page B", "the highlight moves to the next page left")
+  }
+
+  func testHistoryClickOpensUntilSomethingIsPicked() {
+    let model = historyModel()
+    env.keyboard.currentModifiers = [.shift]
+    XCTAssertFalse(model.pickOnClick(model.flatOptions[1]), "⇧-click before any pick opens in Split Screen")
+    env.keyboard.currentModifiers = [.command]
+    XCTAssertTrue(model.pickOnClick(model.flatOptions[1]), "⌘-click picks")
+    env.keyboard.currentModifiers = []
+    XCTAssertEqual(model.historyPicks, [url("b")])
+  }
+
+  func testEscLetsPicksGoBeforeClosing() {
+    let model = historyModel()
+    model.toggleHistoryPick(url("a"))
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertFalse(model.isPickingHistory)
+    XCTAssertTrue(env.modals.modal?.isLazySearch == true, "the first Esc only unpicks")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal, "the next one closes History")
+  }
+
+  func testHistoryRemoveAllResults() {
+    let model = historyModel()
+    XCTAssertEqual(model.historyResultURLs, [], "nothing typed: no Remove all")
+    model.searchText = "b.com"
+    XCTAssertEqual(model.historyResultURLs, [url("b")])
+    XCTAssertEqual(model.ghostText.completion, "", "no ghost address in History's field")
+    XCTAssertNil(model.ghostHint(fullText: "b.com"))
+    model.searchText = "page"
+    XCTAssertEqual(model.historyResultURLs.count, 4)
+    XCTAssertEqual(model.historyResultCount, 4)
+    model.removeAllHistoryResults()
+    XCTAssertEqual(lastAction, "removeHistory(4)")
+    XCTAssertTrue(model.flatOptions.isEmpty)
+  }
 
   func testHistoryItemsOfLiveTabsAreNotHistoryCandidates() {
     let tabID = UUID()

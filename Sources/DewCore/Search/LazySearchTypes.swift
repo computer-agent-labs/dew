@@ -58,8 +58,11 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
   }
 
   public var placeholder: String {
-    if case .ai = self { return "Start typing…" }
-    return ""
+    switch self {
+    case .ai: return "Start typing…"
+    case .history: return "Search history"
+    default: return ""
+    }
   }
 }
 

@@ -17,7 +17,7 @@ final class LazySearchValueTypeTests: XCTestCase {
     }
     XCTAssertFalse(LazySearchFilter.omnibox(extensionID: "x", name: "X").hasSeparateStructure)
     XCTAssertEqual(LazySearchFilter.ai.placeholder, "Start typing…")
-    XCTAssertEqual(LazySearchFilter.history.placeholder, "")
+    XCTAssertEqual(LazySearchFilter.history.placeholder, "Search history")
     XCTAssertEqual(LazySearchFilter.commandCategory(.webAppActions).chipName, "New")
     XCTAssertEqual(LazySearchFilter.commandCategory(.pages).chipName, "Commands")
   }
@@ -54,7 +54,7 @@ final class LazySearchValueTypeTests: XCTestCase {
     func option(_ action: LazySearchAction) -> LazySearchOption { LazySearchOption(id: "x", action: action, title: "x", icon: .symbol("x")) }
     let url = URL(string: "https://a.com")!
     XCTAssertEqual(option(.historyVisit(url: url)).allowedModifiers(hasTargetTab: false), .side)
-    XCTAssertEqual(option(.historyVisit(url: url)).allowedModifiers(hasTargetTab: true), [.side, .here])
+    XCTAssertEqual(option(.historyVisit(url: url)).allowedModifiers(hasTargetTab: true), .side, "History opens fresh pages: no Replace")
     XCTAssertEqual(option(.search(query: "x")).allowedModifiers(hasTargetTab: false), .all)
     XCTAssertEqual(option(.workspace(UUID())).allowedModifiers(hasTargetTab: true), [])
     XCTAssertEqual(option(.command(.newPage)).allowedModifiers(hasTargetTab: true), .side)
@@ -119,20 +119,69 @@ final class GroupHistoryVisitsTests: XCTestCase {
   }
 
   func testEmptySearchReturnsAllVisits() {
-    let (groups, allFound) = LazySearchRanking.groupHistoryVisits([visit("Page A", "https://a.com"), visit("Page B", "https://b.com")], matching: "", max: 100)
+    let (groups, allFound, _) = LazySearchRanking.groupHistoryVisits([visit("Page A", "https://a.com"), visit("Page B", "https://b.com")], matching: "", max: 100)
     XCTAssertEqual(groups.flatMap(\.1).count, 2)
     XCTAssertTrue(allFound)
   }
 
   func testFiltersByTitle() {
     XCTAssertTrue(LazySearchRanking.groupHistoryVisits([visit("Page A", "https://a.com")], matching: "zzz", max: 100).groups.isEmpty)
-    let (groups, _) = LazySearchRanking.groupHistoryVisits(
+    let (groups, _, _) = LazySearchRanking.groupHistoryVisits(
       [visit("GitHub Repo", "https://github.com/repo"), visit("YouTube Video", "https://youtube.com/watch")], matching: "github", max: 100)
     XCTAssertEqual(groups.flatMap(\.1).map(\.title), ["GitHub Repo"])
   }
 
+  func testFindsByAddressToo() {
+    let visits = [visit("Inbox (3)", "https://mail.google.com/mail/u/1"), visit("Hotels", "https://www.booking.com/lisbon")]
+    XCTAssertEqual(LazySearchRanking.groupHistoryVisits(visits, matching: "mail.google", max: 100).groups.flatMap(\.1).map(\.title), ["Inbox (3)"])
+    XCTAssertEqual(LazySearchRanking.groupHistoryVisits(visits, matching: "booking.com/lis", max: 100).groups.flatMap(\.1).map(\.title),
+                   ["Hotels"], "without the scheme and www.")
+    XCTAssertTrue(LazySearchRanking.groupHistoryVisits(visits, matching: "https", max: 100).groups.isEmpty, "the scheme isn't searched")
+  }
+
+  func testHistoryMatchURLsListsEveryPageOnce() {
+    let visits = [visit("Lisbon flights", "https://a.com"), visit("Lisbon hotels", "https://b.com"), visit("Lisbon flights", "https://a.com", days: -1),
+                  visit("Other", "https://c.com")]
+    XCTAssertEqual(LazySearchRanking.historyMatchURLs(visits, matching: "lisbon").map(\.absoluteString), ["https://a.com", "https://b.com"])
+  }
+
+  func testHistoryDayHeaders() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = Self.base
+    XCTAssertEqual(RelativeTime.historyDay(now.addingTimeInterval(-3600), now: now, calendar: calendar), "Today")
+    XCTAssertEqual(RelativeTime.historyDay(now.addingTimeInterval(-86400), now: now, calendar: calendar), "Yesterday")
+    let lastWeek = RelativeTime.historyDay(now.addingTimeInterval(-5 * 86400), now: now, calendar: calendar)
+    XCTAssertFalse(lastWeek.contains("2024"), "this year's days leave the year out: \(lastWeek)")
+    let lastYear = RelativeTime.historyDay(now.addingTimeInterval(-30 * 86400), now: now, calendar: calendar)
+    XCTAssertTrue(lastYear.contains("2023"), "another year's days say it: \(lastYear)")
+  }
+
+  func testLookAlikePagesShareTheirDaysRow() {
+    // Notion Calendar at two addresses: one row, the newest; Remove takes both.
+    let visits = [visit("Notion Calendar", "https://calendar.notion.so/a"), visit("Notion Calendar", "https://www.calendar.notion.so/b"),
+                  visit("Notion Calendar", "https://other.site/c"), visit("Notion Calendar", "https://calendar.notion.so/a", days: -1)]
+      .enumerated().map { LazySearchRanking.HistoryVisitInput(url: $1.url, title: $1.title, visitDate: $1.visitDate, payload: $0) }
+    let (groups, _, folded) = LazySearchRanking.groupHistoryVisits(visits, matching: "", max: 100)
+    XCTAssertEqual(groups.map { $0.1.map(\.url.absoluteString) },
+                   [["https://calendar.notion.so/a", "https://other.site/c"], ["https://calendar.notion.so/a"]],
+                   "same title and site (www. or not) share a row; another site keeps its own; another day lists it again")
+    XCTAssertEqual(folded, [0: [URL(string: "https://www.calendar.notion.so/b")!]])
+  }
+
+  func testLookAlikesPastTheRowLimitStillFold() {
+    // A is the last row shown; its look-alike B comes after the limit, the same day: still B is A's to remove.
+    let visits = [visit("Other", "https://other.com"), visit("Notion Calendar", "https://calendar.notion.so/a"),
+                  visit("Third", "https://third.com"), visit("Notion Calendar", "https://calendar.notion.so/b")]
+      .enumerated().map { LazySearchRanking.HistoryVisitInput(url: $1.url, title: $1.title, visitDate: $1.visitDate, payload: $0) }
+    let (groups, allFound, folded) = LazySearchRanking.groupHistoryVisits(visits, matching: "", max: 2)
+    XCTAssertEqual(groups.flatMap(\.1).map(\.title), ["Other", "Notion Calendar"])
+    XCTAssertFalse(allFound)
+    XCTAssertEqual(folded, [1: [URL(string: "https://calendar.notion.so/b")!]])
+  }
+
   func testDeduplicatesWithinADay() {
-    let (groups, _) = LazySearchRanking.groupHistoryVisits([visit("Same Page", "https://same.com"), visit("Same Page again", "https://same.com")],
+    let (groups, _, _) = LazySearchRanking.groupHistoryVisits([visit("Same Page", "https://same.com"), visit("Same Page again", "https://same.com")],
                                                           matching: "", max: 100)
     XCTAssertEqual(groups.flatMap(\.1).count, 1)
   }
@@ -140,7 +189,7 @@ final class GroupHistoryVisitsTests: XCTestCase {
   func testTruncationAndDayGroups() {
     let visits = (1...5).map { visit("Page \($0)", "https://page\($0).com") }
     XCTAssertFalse(LazySearchRanking.groupHistoryVisits(visits, matching: "", max: 3).allFound)
-    let (groups, _) = LazySearchRanking.groupHistoryVisits([visit("Day 1", "https://d1.com"), visit("Day 2", "https://d2.com", days: -1),
+    let (groups, _, _) = LazySearchRanking.groupHistoryVisits([visit("Day 1", "https://d1.com"), visit("Day 2", "https://d2.com", days: -1),
                                                            visit("Day 2 again", "https://d1.com", days: -1)], matching: "", max: 100)
     XCTAssertEqual(groups.count, 2)
     XCTAssertEqual(groups[1].1.count, 2, "same URL on another day is listed again")

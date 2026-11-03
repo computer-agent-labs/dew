@@ -53,6 +53,11 @@ final class AppState {
     get { services.backend }
     set { services.backend = newValue }
   }
+  /// Live sync (`AppState+Sync.swift`).
+  var liveSync: LiveSyncService? {
+    get { services.liveSync }
+    set { services.liveSync = newValue }
+  }
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
   var updater: AppUpdater? {
     get { services.updater }

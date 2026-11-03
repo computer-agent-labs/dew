@@ -134,6 +134,7 @@ public actor HistoryStore {
     }
   }
 
+
   /// Clears history, keeping tagged items (old "Clear history" semantics).
   public func clear(since: Date? = nil) throws {
     try database.writer.write { db in
@@ -146,12 +147,150 @@ public actor HistoryStore {
     }
   }
 
-  /// Until this Mac's tags have moved to Shelves (the `didShelveTags` app state), a page a tag points at stays through a
-  /// clear, with its tags (a clear before the move would take the tags it moves; `historyItemTag` goes with its item).
-  /// The SQL condition on `historyItem`.
+  /// Until this Mac's tags have moved to Shelves (the `didShelveTags` app state, written once they're saved:
+  /// `TagShelves.settle`), a page a tag points at stays through a clear, with its tags (a clear before the move would
+  /// take the tags it moves; `historyItemTag` goes with its item). The SQL condition on `historyItem`.
   static let keepsUnmovedTags = """
     (id NOT IN (SELECT itemId FROM historyItemTag) OR EXISTS (SELECT 1 FROM appState WHERE key = 'didShelveTags'))
     """
+
+  /// Whether this Mac's tags have moved to Shelves (`keepsUnmovedTags`).
+  static func tagsMoved(_ db: Database) throws -> Bool {
+    try AppStateRecord.fetchOne(db, key: "didShelveTags") != nil
+  }
+
+  /// What `remove(urls:)` took away, for `restore(_:)` (History's Undo).
+  public struct Removed: Sendable, Equatable {
+    public var items: [HistoryItemRecord] = []
+    public var visits: [HistoryVisitRecord] = []
+    public var isEmpty: Bool { items.isEmpty && visits.isEmpty }
+  }
+
+  /// History's Remove: these pages leave history, every visit of them (pick, 2026-11-02). A tagged page keeps
+  /// its item and tags, as "Clear history" keeps them.
+  public func remove(urls: [URL]) throws -> Removed {
+    try database.writer.write { db in
+      var removed = Removed()
+      let items = try HistoryItemRecord.filter(urls.map(\.absoluteString).contains(Column("url"))).fetchAll(db)
+      let ids = items.compactMap(\.id)
+      guard !ids.isEmpty else { return removed }
+      removed.visits = try HistoryVisitRecord.filter(ids.contains(Column("itemId"))).fetchAll(db)
+      // A page a tag points at keeps its item until the tags have moved (`keepsUnmovedTags`).
+      if try Self.tagsMoved(db) {
+        removed.items = items
+      } else {
+        let tagged = Set(try HistoryItemTagRecord.filter(ids.contains(Column("itemId"))).fetchAll(db).map(\.itemId))
+        removed.items = items.filter { !tagged.contains($0.id!) }
+      }
+      _ = try HistoryVisitRecord.filter(ids.contains(Column("itemId"))).deleteAll(db)
+      _ = try HistoryItemRecord.filter(removed.items.compactMap(\.id).contains(Column("id"))).deleteAll(db)
+      return removed
+    }
+  }
+
+  /// Undo of `remove(urls:)`: puts the items and visits back with their ids. A page visited again meanwhile has a new
+  /// item: its old visits join that one.
+  public func restore(_ removed: Removed) throws {
+    guard !removed.isEmpty else { return }
+    try database.writer.write { db in
+      var itemIDs: [Int64: Int64] = [:]
+      for var item in removed.items {
+        guard let oldID = item.id else { continue }
+        if var current = try HistoryItemRecord.filter(Column("url") == item.url).fetchOne(db) {
+          current.visitCountScore += item.visitCountScore
+          current.visitCount += item.visitCount
+          current.lastVisitAt = max(current.lastVisitAt ?? .distantPast, item.lastVisitAt ?? .distantPast)
+          try current.update(db)
+          itemIDs[oldID] = current.id
+        } else {
+          try item.insert(db)
+          itemIDs[oldID] = item.id
+        }
+      }
+      for var visit in removed.visits {
+        visit.itemId = itemIDs[visit.itemId] ?? visit.itemId
+        guard try HistoryItemRecord.exists(db, key: visit.itemId) else { continue }
+        visit.id = nil
+        try visit.insert(db)
+      }
+    }
+  }
+
+  // MARK: Live sync (`LiveSyncService`): visits are records of their own, sent once and never changed.
+
+  /// A visit as live sync sends it.
+  public struct SyncedVisit: Sendable, Equatable {
+    public var uuid: String
+    public var url: String
+    public var title: String?
+    public var time: Date
+    public init(uuid: String, url: String, title: String?, time: Date) {
+      self.uuid = uuid; self.url = url; self.title = title; self.time = time
+    }
+  }
+
+  /// Visits not sent yet, made at `since` or after, oldest first.
+  public func unsyncedVisits(since: Date, limit: Int) throws -> [SyncedVisit] {
+    try database.writer.read { db in
+      try Row.fetchAll(db, sql: """
+        SELECT v.uuid, i.url, v.title, v.visitedAt FROM historyVisit v JOIN historyItem i ON i.id = v.itemId
+        WHERE v.synced = 0 AND v.visitedAt >= ? ORDER BY v.visitedAt LIMIT ?
+        """, arguments: [since, limit]).map { SyncedVisit(uuid: $0["uuid"], url: $0["url"], title: $0["title"], time: $0["visitedAt"]) }
+    }
+  }
+
+  public func markSynced(_ uuids: [String]) throws {
+    guard !uuids.isEmpty else { return }
+    try database.writer.write { db in
+      for chunk in stride(from: 0, to: uuids.count, by: 500).map({ Array(uuids[$0..<min($0 + 500, uuids.count)]) }) {
+        try db.execute(sql: "UPDATE historyVisit SET synced = 1 WHERE uuid IN (\(chunk.map { _ in "?" }.joined(separator: ",")))",
+                       arguments: StatementArguments(chunk))
+      }
+    }
+  }
+
+  /// Every visit is sent again (live sync joins another account, or the same one after a reset).
+  public func markAllUnsynced() throws {
+    try database.writer.write { db in try db.execute(sql: "UPDATE historyVisit SET synced = 0") }
+  }
+
+  /// Another Mac's visits, counted like this Mac's (the item's score and count); one already here is skipped. Returns how
+  /// many went in.
+  @discardableResult
+  public func insertSyncedVisits(_ visits: [SyncedVisit]) throws -> Int {
+    guard !visits.isEmpty else { return 0 }
+    return try database.writer.write { db in
+      var inserted = 0
+      for v in visits {
+        guard try HistoryVisitRecord.filter(Column("uuid") == v.uuid).fetchCount(db) == 0 else { continue }
+        var item = try HistoryItemRecord.filter(Column("url") == v.url).fetchOne(db)
+          ?? HistoryItemRecord(id: nil, url: v.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0,
+                               lastVisitAt: nil)
+        if let title = v.title, !title.isEmpty, (item.lastVisitAt ?? .distantPast) <= v.time { item.title = title }
+        item.visitCountScore += AddToHistoryUseCase.visitScore
+        item.visitCount += 1
+        item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, v.time)
+        try item.save(db)
+        var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: v.time, title: v.title, score: AddToHistoryUseCase.visitScore,
+                                       workspaceId: nil, tabId: nil, uuid: v.uuid)
+        try visit.insert(db)
+        try db.execute(sql: "UPDATE historyVisit SET synced = 1 WHERE uuid = ?", arguments: [v.uuid])
+        inserted += 1
+      }
+      return inserted
+    }
+  }
+
+  /// Another Mac cleared its history from `from` to `until`: the visits made then go here too (tagged items stay).
+  public func clearVisits(from: Date, until: Date) throws {
+    try database.writer.write { db in
+      try db.execute(sql: "DELETE FROM historyVisit WHERE visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])
+      try db.execute(sql: """
+        DELETE FROM historyItem WHERE id NOT IN (SELECT itemId FROM historyItemTag)
+          AND id NOT IN (SELECT itemId FROM historyVisit)
+        """)
+    }
+  }
 
   static func result(from row: Row) -> HistorySearchResult? {
     guard let id: Int64 = row["id"], let urlString: String = row["url"], let url = URL(string: urlString) else { return nil }

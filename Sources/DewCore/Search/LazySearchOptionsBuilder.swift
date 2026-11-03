@@ -165,8 +165,9 @@ struct LazySearchOptionsBuilder {
     } else {
       let terms = LazySearchRanking.topHitTerms(text)
       let tabs = snapshot.tabCandidates
+      let saved: [LazySearchRanking.SearchCandidate] = []
       let history = snapshot.historyCandidates
-      let ranked = LazySearchRanking.rankCandidates(tabs: tabs, saved: [], history: history, searchTerms: terms)
+      let ranked = Self.rankCandidates(tabs: tabs, saved: saved, history: history, searchTerms: terms)
       hits = ranked.compactMap { snapshot.topHit(forKey: $0.key) }
     }
     hits = Self.oneRowPerDestination(hits)
@@ -183,6 +184,31 @@ struct LazySearchOptionsBuilder {
   static func oneRowPerDestination(_ hits: [LazySearchSnapshot.TopHit]) -> [LazySearchSnapshot.TopHit] {
     var seen = Set<String>()
     return hits.filter { seen.insert($0.tab.map { "tab:\($0.id.uuidString)" } ?? $0.url.absoluteString).inserted }
+  }
+
+  /// Top-hit ranking: open pages first (saved, custom title, score, current workspace), 3 or more and it's done; then
+  /// saved pages by score, 3 or more and it's done; then history in order, skipping titles already listed, until 3.
+  static func rankCandidates(tabs: [LazySearchRanking.SearchCandidate], saved: [LazySearchRanking.SearchCandidate],
+                             history: [LazySearchRanking.SearchCandidate], searchTerms: [Substring]) -> [LazySearchRanking.SearchCandidate] {
+    func matches(_ candidate: LazySearchRanking.SearchCandidate) -> Bool {
+      guard !searchTerms.isEmpty else { return true }
+      return candidate.titleTokens.matches(searchTerms) || candidate.hostTokens.matches(searchTerms)
+    }
+    func score(_ c: LazySearchRanking.SearchCandidate) -> (Int, Int, Double, Int) {
+      (c.isSaved ? 1 : 0, c.hasOverriddenTitle ? 1 : 0, c.visitCountScore, c.isInCurrentWorkspace ? 1 : 0)
+    }
+    let tabResults = LazySearchRanking.stableSorted(tabs.filter(matches)) { score($0) > score($1) }
+    if tabResults.count >= 3 { return tabResults }
+    var results = tabResults + LazySearchRanking.stableSorted(saved.filter(matches)) { $0.visitCountScore > $1.visitCountScore }
+    if results.count >= 3 { return results }
+    var titles = Set(results.map(\.title))
+    for candidate in history {
+      guard matches(candidate), !titles.contains(candidate.title) else { continue }
+      results.append(candidate)
+      titles.insert(candidate.title)
+      if results.count >= 3 { return results }
+    }
+    return results
   }
 
   /// Current workspace's top hits (its visits grouped per item, by summed score) with the item's latest tab.
@@ -357,19 +383,28 @@ struct LazySearchOptionsBuilder {
   }
 
   private func historySections() -> [LazySearchSection] {
-    let (groups, allFound) = LazySearchRanking.groupHistoryVisits(model.visitInputList, matching: text, max: model.maxHistoryOptions)
+    let (groups, allFound, folded) = LazySearchRanking.groupHistoryVisits(model.visitInputList, matching: text, max: model.maxHistoryOptions)
     model.setHistoryAllFound(allFound)
     let visits = model.visitList
+    model.setFoldedHistoryURLs(Dictionary(folded.map { (visits[$0.key].url, $0.value) }, uniquingKeysWith: +))
     return groups.map { day, inputs in
-      let title = RelativeTime.format(day, omitTime: true)
+      let title = RelativeTime.historyDay(day)
       return section(title, inputs.map { input in
         let visit = visits[input.payload]
+        let site = Self.historySite(visit.url)
         return LazySearchOption(
-          id: "\(title)|\(input.payload)", action: .historyVisit(url: visit.url), title: visit.title,
-          subtitle: "– \(RelativeTime.format(visit.visitDate, timeOnly: true))", icon: Self.pageIcon(favicon: visit.faviconURL, page: visit.url),
-          url: visit.url)
+          // By address, not list position: a removed row's neighbours keep their identity and glide up.
+          id: "\(title)|\(visit.url.absoluteString)", action: .historyVisit(url: visit.url), title: visit.title.isEmpty ? site : visit.title,
+          subtitle: site, icon: Self.pageIcon(favicon: visit.faviconURL, page: visit.url), url: visit.url,
+          style: .history, rightText: RelativeTime.historyTime(visit.visitDate))
       })
     }
+  }
+
+  /// The site after a History row's title: the host without "www." (a file's name for a file).
+  static func historySite(_ url: URL) -> String {
+    guard let host = url.host(), !host.isEmpty else { return url.isFileURL ? url.lastPathComponent : url.absoluteString }
+    return host.strip(prefix: "www.")
   }
 
   private func rewordSections() -> [LazySearchSection] {

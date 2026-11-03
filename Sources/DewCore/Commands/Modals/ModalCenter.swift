@@ -34,6 +34,9 @@ public final class ModalCenter {
   /// A backdrop click leaves this modal up (the import while it waits for a System Settings switch: the click that
   /// brings the window back must not close it). Esc still closes it.
   @ObservationIgnored public var keepsModalOnBackdropClick: (Modal) -> Bool = { _ in false }
+  /// Esc does this first while it returns true (History's picked rows: Esc lets them go before it closes the bar).
+  /// Cleared with every presentation.
+  @ObservationIgnored public var escapeOverride: (() -> Bool)?
 
   public init() {}
 
@@ -44,6 +47,7 @@ public final class ModalCenter {
     let oldValue = modal
     modalID = UUID()
     modal = newValue
+    escapeOverride = nil
     blurBackground = false
     if case .lazySearch(let request) = newValue { blurBackground = delegate?.modalCenterShouldBlur(for: request) ?? false }
     let miniWindowTab = miniWindowTabID()
@@ -102,6 +106,7 @@ public final class ModalCenter {
       deny.action()
       dismiss()
     case .lazySearch(let request):
+      if keyboardShortcut, escapeOverride?() == true { return }
       // ⌥⌘N's bar floats over another app, and a mini-window's address bar is the mini-window's: closing either leaves
       // the main window's pages and workspace alone.
       if !request.opensInMiniWindow && showingInMiniWindowTabID == nil {

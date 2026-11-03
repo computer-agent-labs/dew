@@ -838,6 +838,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Toasts take hover and clicks (UIToastTests.swift)
       addToastTests(s)
 
+      // MARK: History (⌘Y): the clock, rows with the site, Remove with Undo, picks (UIHistoryTests.swift)
+      addHistoryTests(s)
+
       // MARK: A link's or image's page menu opens it as a subpage, in the split screen or as a separate page (UIPageContextMenuTests.swift)
       addPageContextMenuTests(s)
 

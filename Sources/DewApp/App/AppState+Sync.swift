@@ -1,12 +1,50 @@
 import AppKit
 import DewCore
 
-/// Sync: the app's side of `SyncService`.
+/// Sync: the app's side of `SyncService` and live sync (in DewCore) — what only the app can do around the other
+/// Macs' changes: unload pages before they go, then refresh the shown pages, site settings and the
+/// history index.
 extension AppState {
   /// Builds sync for this profile and follows the account (called by `installBackend` before the account starts).
   func installCloudSync(backend: DewBackend, modals: ModalCenter, userDataDirectory: URL) {
     let sync = SyncService(backend: backend, defaults: defaults, modals: modals)
     backend.sync = sync
+    installLiveSync(backend: backend, sync: sync)
     sync.start()
+  }
+
+  /// Live sync: the session store hands it each batch's changes, it unloads pages
+  /// before the other Mac's changes take them away, and tidies up after.
+  private func installLiveSync(backend: DewBackend, sync: SyncService) {
+    let sources = LiveSyncSources(library: library, preferences: preferences, dewAgent: backend.dewAgentSettings)
+    let live = LiveSyncService(backend: backend, sources: sources, session: session, history: history)
+    live.sync = sync
+    live.cookies = LiveCookies(store: EngineCookieStore(engine: engine))
+    live.willRemoveTabs = { [weak self] tabs in
+      guard let self else { return }
+      for tab in tabs { self.effects.unload(tab) }
+      self.undoStack.removeAll { _ in true }
+    }
+    live.didApply = { [weak self] summary in self?.finishLiveSync(summary) }
+    liveSync = live
+    sync.live = live
+  }
+
+  /// After the other Mac's changes: every window shows what's there now.
+  private func finishLiveSync(_ summary: LiveSyncApplySummary) {
+    actions.ensureSharedWithMe()
+    // Quick may have come from the other Mac with a locked page (an earlier build): it lets go, and the other
+    // Mac is told (recorded).
+    actions.ensureQuick().settleQuick()
+    library.republish(summary.republish)
+    _ = actions.ensureWorkspaceExists()
+    for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
+    actions.unloadUnshownApplets()
+    if summary.sitesChanged {
+      runtime.sitePreferenceDidChange(host: nil)
+      enginePreferences.applyDefaultContentSettings()
+    }
+    for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
+    if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
   }
 }

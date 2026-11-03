@@ -599,8 +599,36 @@ extension AppState: CommandContext {
   func clearHistory() {
     Task { @MainActor in
       try? await history.clear()
+      liveSync?.historyCleared(since: nil)
       await historyIndex.reload(from: history)
     }
+  }
+
+  func removeHistory(urls: [URL], pages: Int, title: String?, restored: @escaping @MainActor () -> Void) {
+    Task { @MainActor in
+      guard let removed = try? await history.remove(urls: urls), !removed.isEmpty else { return }
+      let toastTitle = pages == 1 ? "Removed from history" : "Removed \(pages) pages from history"
+      // ⌘Z or the toast's Undo, also once History is closed.
+      effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+        // Back in History's list at once, as the removal left it at once (waiting for the database first made Undo start
+        // a quarter second late); the database catches up behind it.
+        restored()
+        Task { @MainActor in
+          guard let self else { return }
+          try? await self.history.restore(removed)
+          await self.reloadHistoryIndexAfterHistoryAnimates()
+        }
+      }, cleanup: nil)
+      effects.present(toast: ActionToast(title: toastTitle, subtitle: title.flatMap { $0.isEmpty ? nil : $0 }, icon: "clock", showsUndo: true))
+      await reloadHistoryIndexAfterHistoryAnimates()
+    }
+  }
+
+  /// The command bar's index of all history, reloaded once History's rows have slid (0.6 s): applying it on the main
+  /// thread mid-slide dropped frames.
+  private func reloadHistoryIndexAfterHistoryAnimates() async {
+    try? await Task.sleep(for: .milliseconds(800))
+    await historyIndex.reload(from: history)
   }
 
   func toggleExtensionPopup(_ extensionID: String) { extensions?.togglePopup(extensionID) }

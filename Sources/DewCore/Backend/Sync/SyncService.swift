@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Observation
 
-/// Auto-sync's switches: Workspaces & Pages and Cookies; none = off (the
+/// Auto-sync's switches: Workspaces & Pages (with it, everything live sync carries) and Cookies; none = off (the
 /// default). The grid turns Workspaces & Pages on whenever Cookies is. Incognito never syncs, which a greyed-out tile
 /// says (`AutoSyncGrid`). Kept on each Mac (`Keys`), never synced: one Mac can stop syncing while the others go on.
 public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
@@ -43,7 +43,8 @@ public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
   }
 }
 
-/// Sync's switches and account (`DewBackend.sync`): what auto-sync syncs, and which account it belongs to.
+/// Sync's switches and account (`DewBackend.sync`): what auto-sync syncs, and which account it belongs to. The syncing
+/// itself is live sync's (`LiveSyncService`), which follows this service.
 ///
 /// - **Auto-sync belongs to an account.** Another account signing in finds auto-sync off (the session of one account
 ///   never flows into another's cloud by itself).
@@ -77,9 +78,9 @@ public final class SyncService {
     static let snapshotPrefixes = ["sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver."]
   }
 
-  public var status: Status { .idle }
+  public var status: Status { live?.isSyncing == true ? .syncing : .idle }
   public private(set) var autoSync: AutoSyncOptions
-  /// Last time a sync went through.
+  /// Last time a sync went through (live sync's push or pull).
   public private(set) var lastSync: Date?
   /// The last failure (nil after a success), for Settings › Account.
   public private(set) var lastError: String?
@@ -92,6 +93,9 @@ public final class SyncService {
   @ObservationIgnored public private(set) weak var backend: DewBackend?
   @ObservationIgnored let defaults: UserDefaults
   @ObservationIgnored public weak var modals: ModalCenter?
+  /// Live sync, which follows the account and these switches.
+  @ObservationIgnored public weak var live: LiveSyncService?
+  public var isLiveSyncActive: Bool { live?.isActive == true }
   @ObservationIgnored public var now: () -> Date = Date.init
   @ObservationIgnored private var started = false
   /// The account behind a token, from the account's last `GET /v1/me` (when its profile doesn't have it).
@@ -110,7 +114,7 @@ public final class SyncService {
     promptSyncAgreed = defaults.bool(forKey: Keys.explainerAccepted)
   }
 
-  /// Follows the account (call before `DewBackend.start()`).
+  /// Follows the account (call before `DewBackend.start()`): a check-in or sign-in turns live sync on, a sign-out off.
   public func start() {
     guard !started else { return }
     started = true
@@ -159,8 +163,8 @@ public final class SyncService {
 
   // MARK: Preferences
 
-  /// Saves and optionally toasts "Auto-sync preferences updated!". Turned on, it belongs to the signed-in account (or
-  /// the next one to sign in).
+  /// Saves, optionally toasts "Auto-sync preferences updated!", and live sync
+  /// follows at once. Turned on, it belongs to the signed-in account (or the next one to sign in).
   public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
     autoSync = value
     Self.store(value, in: defaults)
@@ -174,6 +178,7 @@ public final class SyncService {
       let subtitle = value.isEmpty ? "Off" : value.asStringsArray.joined(separator: ", ")
       backend?.toast?("Auto-sync preferences updated!", subtitle, "cloud.circle.fill", false)
     }
+    live?.refresh()
   }
 
   // MARK: Account events
@@ -181,6 +186,7 @@ public final class SyncService {
   func userRefreshed(_ user: DewUser, afterSignIn: Bool) {
     if let token = account.token { refreshedUser = (token, Self.accountUUID(user.id)) }
     accountSeen(user)
+    live?.refresh()
   }
 
   /// A different account than the last one: the status is its own; auto-sync stays on only for the account it was
@@ -209,7 +215,9 @@ public final class SyncService {
     backend?.toast?("Auto-sync is off for \(email)", "Turn it on in Settings › Account.", "icloud.slash", false)
   }
 
-  func signedOut() {}
+  func signedOut() {
+    live?.refresh()
+  }
 
   /// Another account's data opens in this process: no tick, offer or pending download of this one runs any more.
   public func stop() {
@@ -218,13 +226,29 @@ public final class SyncService {
 
   // MARK: Commands
 
-  /// "Sync now" (Settings › Account). Signed out, the sign-in; with auto-sync off, a hint where to turn it on.
+  /// "Sync now" (Settings › Account): live sync's push and pull at once. Signed out, the
+  /// sign-in; with auto-sync off, a hint where to turn it on.
   public func syncNow() async {
     guard account.isSignedIn else { backend?.presentSignIn?(); return }
-    guard !autoSync.isEmpty else {
+    guard !autoSync.isEmpty, let live else {
       backend?.toast?("Sync is off", "Pick what to sync in Settings › Account.", "icloud.slash", false)
       return
     }
+    await live.syncNow()
+  }
+
+  // MARK: Live sync's results
+
+  /// A push or pull went through.
+  func noteSynced() {
+    let date = now()
+    lastSync = date
+    lastError = nil
+    defaults.set(date.timeIntervalSince1970, forKey: Keys.lastSync)
+  }
+
+  func noteFailure(_ message: String?) {
+    lastError = message
   }
 
   /// The signed-in account's id: its profile's, else the one the account's last `GET /v1/me` returned for this token.
@@ -234,7 +258,7 @@ public final class SyncService {
     return refreshedUser?.token == token ? refreshedUser?.id : nil
   }
 
-  /// Dew account ids are strings; sync's state uses a UUID made from one (stable, name-based).
+  /// Dew account ids are strings; live sync's state uses a UUID made from one (stable, name-based).
   public static func accountUUID(_ id: String) -> UUID {
     if let uuid = UUID(uuidString: id) { return uuid }
     var b = Array(SHA256.hash(data: Data("dew-account:\(id)".utf8)).prefix(16))

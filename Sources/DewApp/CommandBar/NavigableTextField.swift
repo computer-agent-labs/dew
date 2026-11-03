@@ -51,6 +51,8 @@ struct NavigableTextField: NSViewRepresentable {
   /// Current inline suggestion (typed prefix + completed remainder), reported to the model.
   var onSuggestionChange: ((String?) -> Void)?
   var cancel: () -> Void
+  /// ⌘⌫: true when it was used (History removes the highlighted or picked pages); else the field deletes the line.
+  var onCommandDelete: (() -> Bool)?
   var disabled = false
   var selectTextOnSubmit = false
   var autoFocus = true
@@ -272,6 +274,10 @@ struct NavigableTextField: NSViewRepresentable {
           options.highlightedIndex.wrappedValue = index
         }
       case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)):
+        if selector == #selector(NSResponder.deleteToBeginningOfLine(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
+           parent.onCommandDelete?() == true {
+          return true
+        }
         if currentSuggestion != nil { currentSuggestion = nil }
         if parent.text.isEmpty { parent.onEmptyDelete?() }
         return false

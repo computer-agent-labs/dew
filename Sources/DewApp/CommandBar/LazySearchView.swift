@@ -15,6 +15,7 @@ struct LazySearchView: View {
   /// bar's nor takes focus.
   var isWarmUp = false
   @State private var highlight = HighlightState()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   static let maxContentHeight: CGFloat = 430
 
@@ -44,14 +45,22 @@ struct LazySearchView: View {
       if model.isPrivate { IncognitoSearchBanner() }
       header(selectedColor: selectedColor, optionCount: options.count)
       list
-      if model.filter == .history && !model.allMatchingHistoryFound {
-        HStack {
-          Spacer()
-          Button { model.incrementHistoryOptions() } label: { Text("View more…").foregroundColor(.secondary) }
-            .buttonStyle(.plain)
-          Spacer()
+      if model.filter == .history {
+        let results = model.historyResultCount
+        if !model.allMatchingHistoryFound || results > 0 {
+          HStack(spacing: 12) {
+            Spacer()
+            if !model.allMatchingHistoryFound {
+              Button { model.incrementHistoryOptions() } label: { Text("View more…").foregroundColor(.secondary) }
+                .buttonStyle(.plain)
+            }
+            if results > 0 {
+              HistoryRemoveResultsButton(count: results) { model.removeAllHistoryResults() }
+            }
+            Spacer()
+          }
+          .padding(.bottom, 15)
         }
-        .padding(.bottom, 15)
       }
     }
     // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
@@ -71,9 +80,8 @@ struct LazySearchView: View {
 
   private var headerIcon: some View {
     Group {
-      if model.filter == .history {
-        Image(systemName: "magnifyingglass").foregroundColor(.primary).font(.system(size: 20).weight(.medium))
-      } else if let icon = model.headerIcon {
+      // History shows its clock (`LazySearchFilter.icon`), not the magnifying glass (2026-11-02).
+      if let icon = model.headerIcon {
         // Rounded corners (r3 on the 20 pt box) for images only: clipping every header icon would cut wide symbols
         // (`folder.badge.minus` at 18 pt medium is about 25 pt wide).
         IconGlyph(icon: icon, font: .system(size: 18).weight(.medium), size: 20, imageCornerRadius: 3)
@@ -125,6 +133,7 @@ struct LazySearchView: View {
           replaceSearchText: ghost.completion.isEmpty ? nil : { model.acceptGhostCompletion() },
           onSuggestionChange: { model.setAutocompleteSuggestion($0) },
           cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
+          onCommandDelete: { model.removeHighlightedHistory() },
           disabled: model.disabled,
           selectTextOnSubmit: true,
           autoFocus: !isWarmUp)
@@ -137,7 +146,11 @@ struct LazySearchView: View {
         }
         .clipped()
 
-        if !model.modifierChips.isEmpty {
+        if model.isPickingHistory {
+          HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },
+                         cancel: { model.cancelHistoryPicks() })
+            .padding(.trailing, 20)
+        } else if !model.modifierChips.isEmpty {
           HStack(spacing: 8) {
             ForEach(model.modifierChips, id: \.rawValue) { modifier in
               ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
@@ -175,6 +188,12 @@ struct LazySearchView: View {
           }
         }
       }
+      // History: a removed row slides out to the right, then the rows under it close the gap; Undo reverses it
+      // (2026-11-03). Only these edits animate, not typing. Off with Reduce Motion and "Allow Animations".
+      .animationWrapper(reduceMotion ? nil : .smooth(duration: 0.3), value: model.historyEdits)
+      // Then the gone rows leave: in a plain stack the card shrinks smoothly (layout and slide cancel out); a lazy
+      // stack doesn't animate layout, so there the swap is instant, and seamless.
+      .animationWrapper(reduceMotion || lazy ? nil : .smooth(duration: 0.3), value: model.historyLeavesFinished)
       .onAppear { highlight.blockHoverBriefly() }
       .onChange(of: model.highlightedIndex) { previous, index in
         guard !highlight.byMouse else { highlight.byMouse = false; return }
@@ -187,23 +206,54 @@ struct LazySearchView: View {
     }
   }
 
+  /// History rows taking no height (`LazySearchModel.isHistoryGapClosed`: removed ones once slid out, Undo's before
+  /// their gap opens): how far each row (by flat index, plus one past the end) sits up, 45 pt per such row above it. Empty when none is. Slides move pixels only: the
+  /// list is a lazy stack past 20 rows, which doesn't re-measure a row whose height changes.
+  private func historySlides() -> [CGFloat] {
+    guard !model.gapClosedHistoryURLs.isEmpty else { return [] }
+    var slides: [CGFloat] = []
+    var above: CGFloat = 0
+    for option in model.flatOptions {
+      slides.append(above)
+      if model.isHistoryGapClosed(option) { above += 45 }
+    }
+    slides.append(above)
+    return slides
+  }
+
   @ViewBuilder private func sectionViews(_ sections: [LazySearchSection]) -> some View {
     let actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
-    let highlighted = model.highlightedIndex
+    let slides = historySlides()
+    // A row going: the next one has the highlight from the start of its slide.
+    let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
+      let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
       if !section.title.isEmpty {
         LazySearchSectionHeader(title: section.title)
+          .offset(y: slides.isEmpty ? 0 : -slides[offset])
       }
-      let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
       ForEach(Array(section.options.enumerated()), id: \.element.id) { rowIndex, option in
         let index = offset + rowIndex
         let isHighlighted = index == highlighted
-        LazySearchRow(model: model, option: option, highlighted: isHighlighted,
-                      highlightColor: isHighlighted ? highlightColor(for: option) : .clear, actionText: isHighlighted ? actionText : "",
-                      highlight: highlight, wantsAccent: theme.isMagic)
-          .equatable()
+        Group {
+          if option.style == .history {
+            LazySearchHistoryRow(model: model, option: option, highlighted: isHighlighted,
+                                 highlightColor: isHighlighted ? highlightColor(for: option) : .clear,
+                                 actionText: isHighlighted ? actionText : "", picked: model.isHistoryPicked(option),
+                                 picking: model.isPickingHistory, pickedTint: theme.accent.opacity(0.14), wantsAccent: theme.isMagic,
+                                 slidOut: model.isHistorySlidOut(option))
+              .equatable()
+              .offset(y: slides.isEmpty ? 0 : -slides[index])
+          } else {
+            LazySearchRow(model: model, option: option, highlighted: isHighlighted,
+                          highlightColor: isHighlighted ? highlightColor(for: option) : .clear, actionText: isHighlighted ? actionText : "",
+                          highlight: highlight, wantsAccent: theme.isMagic)
+              .equatable()
+          }
+        }
           .id(option.id)
-          .onTapGesture { if !option.disabled { model.choose(at: index) } }
+          // History: ⌘-click picks; once something is picked, a click picks and ⇧-click picks the range.
+          .onTapGesture { if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) } }
           .onHover { hovering in
             guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
             highlight.byMouse = true

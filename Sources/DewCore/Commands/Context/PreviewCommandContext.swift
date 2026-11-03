@@ -24,6 +24,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   private var sortedHistory: [HistoryEntry] = []
   public var visits: [HistoryVisitEntry] = []
+  private var lastRemovedHistory: ([HistoryVisitEntry], @MainActor () -> Void)?
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic
   public var notificationSetting: WebNotificationSetting = .all
@@ -311,6 +312,19 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func clearAllCookies() { record("clearAllCookies") }
   public func clearHistory() { history = []; visits = []; record("clearHistory") }
+  public func removeHistory(urls: [URL], pages: Int, title: String?, restored: @escaping @MainActor () -> Void) {
+    let removed = visits.filter { urls.contains($0.url) }
+    visits.removeAll { urls.contains($0.url) }
+    lastRemovedHistory = (removed, restored)
+    record("removeHistory(\(urls.count))")
+  }
+  /// Undo of the last `removeHistory` (its toast's Undo).
+  public func undoRemoveHistory() {
+    guard let (removed, restored) = lastRemovedHistory else { return }
+    visits += removed
+    lastRemovedHistory = nil
+    restored()
+  }
   public func toggleExtensionPopup(_ extensionID: String) { record("toggleExtensionPopup(\(extensionID))") }
   public func importUnpackedExtension() { record("importUnpackedExtension") }
   public func copyToPasteboard(_ string: String) { record("copy:\(string)") }

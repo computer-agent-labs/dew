@@ -1,14 +1,15 @@
 import AppKit
 import DewCore
 
-/// Sync's switches against the mock server (`scripts/mock-dew/sync.mjs`): Preferences › Syncing's tiles, the Auto-sync
-/// modal and the sidebar footer's sync button ("Last save" tooltip, a click) driven with real clicks. Synthetic data on
+/// Sync against the mock server (`scripts/mock-dew/sync.mjs`): live sync's records both ways (this Mac's edits up
+/// within seconds, another Mac's down, history and settings included), and Preferences › Syncing's tiles, the Auto-sync
+/// modal and the sidebar footer's sync button ("Last save" tooltip, sync now) driven with real clicks. Synthetic data on
 /// the throwaway profile `run-e2e.sh` makes; never in a private run (a real profile's session is never sent, even
 /// locally).
 final class DewSyncSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("sync") { s in
-      s.summary = "Sync: the Syncing tab\'s tiles, the Auto-sync modal and the footer\'s sync button — mock server"
+      s.summary = "Sync: live records both ways (structure, history, settings) and the Syncing tab — mock server"
 
       s.test("preferences: Syncing's tiles set auto-sync (real clicks); the Auto-sync modal; the footer's sync button",
              requires: [.fixtures, .shellDriver, .foreground]) { ctx in
@@ -41,6 +42,13 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await click("preferences.sync.tile.Cookies")
         try await ctx.waitUntil("Cookies on turns Workspaces & Pages on", timeout: 3) { sync.autoSync == [.session, .cookies] }
         ctx.expectEqual(SyncService.storedAutoSync(in: app.defaults), [.session, .cookies], "saved")
+        // Turned on: it syncs at once.
+        func pageRecords() async throws -> [JSONValue] {
+          (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []).filter { $0["collection"].string == "page" }
+        }
+        try await ctx.waitUntil("the page is a record", timeout: 30) {
+          try await pageRecords().contains { $0["fields"]["title"].string == "Sync prefs" } && sync.status == .idle
+        }
         await ctx.sleep(0.4)
         ctx.capture(w, "preferences-syncing")
 
@@ -67,6 +75,7 @@ final class DewSyncSuites: E2ESuiteProvider {
 
         // The sidebar footer's sync button (`LastSyncView`: "Last save: …" is its tooltip; a click syncs now).
         sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("synced", timeout: 30) { sync.status == .idle && sync.lastSync != nil }
         let button = try await ctx.visibleControl("sidebarFooter.sync", in: w, "the footer's sync button")
         let buttonCenter = NSPoint(x: button.midX, y: button.midY)
         await E2EInput.hover(to: buttonCenter, in: w)
@@ -76,12 +85,148 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.capture(w, "sidebar-last-save")
         ws.addToTabs(BrowserTab(url: try ctx.fixture("/nav/b.html"), title: "Sync prefs 2"))
         await E2EInput.click(at: buttonCenter, in: w)
+        try await ctx.waitUntil("a click syncs the new page", timeout: 30) {
+          try await pageRecords().contains { $0["fields"]["title"].string == "Sync prefs 2" } && sync.status == .idle
+        }
         // Signed out: "Auto-sync off", and a click opens Auto-sync preferences.
         backend.account.logOut()
         try await ctx.waitUntil("signed out", timeout: 3) { !backend.account.isSignedIn }
         await E2EInput.click(at: buttonCenter, in: w)
         try await ctx.waitUntil("signed out, a click opens Auto-sync preferences", timeout: 3) { env.modals.modal == .autoSyncPreferences }
         env.modals.dismiss()
+      }
+
+      s.test("live: this Mac's edits go up as records within seconds, and another Mac's come down without a snapshot",
+             requires: [.fixtures]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-live@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync
+        // The mock has no WebSocket: live sync polls it, every second here.
+        let savedPoll = live.pollInterval, savedAmbient = live.ambientDelay
+        live.pollInterval = .seconds(1)
+        live.ambientDelay = .seconds(1)
+        sync.setAutoSync([], showNotification: false)
+        ctx.expect(!live.isActive, "off while Workspaces & Pages is off")
+        var made: [Workspace] = []
+        ctx.onCleanup {
+          for ws in made where app.library.contains(ws) { app.library.removeFromWorkspaces(ws) }
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          live.pollInterval = savedPoll
+          live.ambientDelay = savedAmbient
+        }
+
+        // This Mac: a workspace with a page and a subpage, and an incognito workspace that never goes up.
+        let ws = Workspace(title: "Live sync E2E", icon: "⚡️")
+        app.library.insertIntoWorkspaces(ws, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        made.append(ws)
+        let urlA = try ctx.fixture("/nav/a.html"), urlB = try ctx.fixture("/nav/b.html"), urlC = try ctx.fixture("/nav/c.html")
+        let a = BrowserTab(url: urlA, title: "Live A")
+        let b = BrowserTab(url: urlB, title: "Live B")
+        ws.addToTabs(a)
+        ws.addToTabs(b)
+        b.parent = a
+        let secret = Workspace(title: "Live sync secret")
+        secret.isPrivate = true
+        app.library.insertIntoWorkspaces(secret, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        made.append(secret)
+        secret.addToTabs(BrowserTab(url: urlC, title: "Live secret"))
+
+        sync.setAutoSync([.session], showNotification: false)
+        ctx.expect(live.isActive, "on with Workspaces & Pages")
+        var records: [JSONValue] = []
+        func record(_ collection: String, _ id: UUID) -> JSONValue? {
+          records.first { $0["collection"].string == collection && $0["id"].string == id.uuidString }
+        }
+        try await ctx.waitUntil("this Mac's workspace and pages are records", timeout: 15) {
+          records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return record("page", b.id) != nil
+        }
+        ctx.expectEqual(record("workspace", ws.id)?["fields"]["title"].string, "Live sync E2E", "the workspace")
+        ctx.expectEqual(record("page", a.id)?["fields"]["url"].string, urlA.absoluteString, "the page's URL")
+        ctx.expectEqual(record("page", b.id)?["fields"]["parent"].string, a.id.uuidString, "the subpage's parent")
+        ctx.expectEqual(record("page", a.id)?["device"].string, backend.config.deviceID, "from this Mac")
+        ctx.expect(record("workspace", secret.id) == nil, "an incognito workspace never goes up")
+        ctx.expect(!records.contains { $0["fields"]["title"].string == "Live secret" }, "nor its pages")
+
+        // An edit here goes up by itself, about a second later.
+        let started = Date()
+        a.overriddenTitle = "Renamed here"
+        try await ctx.waitUntil("the rename is on the server", timeout: 10) {
+          records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return record("page", a.id)?["fields"]["overriddenTitle"].string == "Renamed here"
+        }
+        ctx.log("rename reached the server in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+
+        // The other Mac: renames page B, adds a page under A, and makes a workspace with a page.
+        let later = (Date().timeIntervalSince1970 + 1) * 1000
+        let added = UUID(), otherWS = UUID(), otherPage = UUID()
+        func set(_ fields: [String: Any]) -> [String: Any] { fields.mapValues { [$0, later] } }
+        let pushed = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "page", "id": b.id.uuidString, "set": set(["overriddenTitle": "Renamed there"])],
+          ["collection": "page", "id": added.uuidString, "create": true, "set": set([
+            "workspace": ws.id.uuidString, "parent": a.id.uuidString, "order": b.sortKey + 1, "url": urlC.absoluteString, "title": "Added there",
+            "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "locked": false, "lockedUrl": NSNull(), "collapsed": false,
+            "snooze": NSNull(), "folder": NSNull(), "divider": NSNull()])],
+          ["collection": "workspace", "id": otherWS.uuidString, "create": true, "set": set([
+            "title": "From the other Mac", "icon": "🛰️", "iconUrl": NSNull(), "profile": NSNull(), "autoClosing": false, "archived": NSNull(),
+            "order": (app.library.regularVisibleWorkspaces.last?.sortKey ?? 0) + 1024])],
+          ["collection": "page", "id": otherPage.uuidString, "create": true, "set": set([
+            "workspace": otherWS.uuidString, "parent": NSNull(), "order": 0, "url": urlA.absoluteString, "title": "Other Mac's page"])],
+        ]])
+        ctx.expect((pushed["seq"].int ?? 0) > 0, "the other Mac's push went through")
+        let arrived = Date()
+        try await ctx.waitUntil("the other Mac's changes are here", timeout: 10) {
+          app.library.workspace(withID: otherWS)?.tabs.isEmpty == false && ws.tabs.contains { $0.id == added }
+        }
+        ctx.log("the other Mac's changes arrived in \(String(format: "%.1f", Date().timeIntervalSince(arrived))) s (polling every second)")
+        if let theirs = app.library.workspace(withID: otherWS) { made.append(theirs) }
+        ctx.expectEqual(b.overriddenTitle, "Renamed there", "their rename")
+        ctx.expectEqual(ws.tabs.map(\.id), [a.id, b.id, added], "their page in its place")
+        ctx.expectEqual(ws.tabs.first { $0.id == added }?.parent?.id, a.id, "under page A")
+        ctx.expectEqual(app.library.workspace(withID: otherWS)?.icon, "🛰️", "their workspace")
+        ctx.expectEqual(app.library.workspace(withID: otherWS)?.tabs.first?.title, "Other Mac's page", "with its page")
+        ctx.expect(!app.library.contains(secret) || secret.tabs.count == 1, "the incognito workspace is untouched")
+
+        // The other Mac closes page B: it goes here.
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "page", "id": b.id.uuidString, "delete": later + 1000],
+        ]])
+        try await ctx.waitUntil("their close is here", timeout: 10) { !ws.tabs.contains(b) }
+
+        // History is records too: a visit here goes up; the other Mac's visit comes down.
+        let visitURL = try ctx.fixture("/nav/a.html", ["live": "visit"])
+        try await app.history.recordVisit(.init(url: visitURL, title: "Live visit", workspaceId: ws.id, tabId: a.id))
+        live.visitRecorded()
+        try await ctx.waitUntil("the visit is a record", timeout: 10) {
+          records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.contains { $0["collection"].string == "visit" && $0["fields"]["url"].string == visitURL.absoluteString }
+        }
+        let theirVisit = try ctx.fixture("/nav/b.html", ["live": "theirs"])
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "visit", "id": UUID().uuidString, "create": true, "set": set([
+            "url": theirVisit.absoluteString, "title": "Their visit", "time": Date().timeIntervalSince1970 - 60])],
+        ]])
+        try await ctx.waitUntil("their visit is here", timeout: 10) {
+          let visits = try await app.history.visits(for: theirVisit)
+          return !visits.isEmpty
+        }
+
+        // No whole session went either way, and nothing was offered.
+        let counters = try await E2EDew.mock(ctx, "GET", "/__mock/state")["counters"].object ?? [:]
+        ctx.expect((counters["/v1/sync/records"]?.int ?? 0) > 0, "it went through the records API")
+        // No snapshot either way while live sync runs (a download always asks for its URL first).
+        ctx.expect(!counters.keys.contains { $0.hasPrefix("/v1/sync/snapshots") }, "no snapshot went up or came down")
+        ctx.expect(app.commandSystem?.env.modals.modal == nil, "no \"Continue where you left off?\"")
+        ctx.expect(!live.state.hasPending, "nothing left to send")
+
+        sync.setAutoSync([], showNotification: false)
+        ctx.expect(!live.isActive, "off again")
       }
     }]
   }

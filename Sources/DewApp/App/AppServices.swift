@@ -44,6 +44,8 @@ final class AppServices {
   @ObservationIgnored var backend: DewBackend?
   /// The `dew` command line tool's socket (`AppDelegate.startCommandLineControl`).
   @ObservationIgnored var commandLine: DewControlServer?
+  /// Live sync (`AppState+Sync.swift`).
+  @ObservationIgnored var liveSync: LiveSyncService?
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
   @ObservationIgnored var updater: AppUpdater?
   /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
@@ -109,6 +111,7 @@ final class AppServices {
     runtime.linkClickModifiers = { LinkClickModifiers.shared.current() }
     runtime.onVisitRecorded = { [weak self] result, tabID in
       self?.historyIndex.noteVisit(result, tabID: tabID)
+      self?.liveSync?.visitRecorded()
     }
     // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
     FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))

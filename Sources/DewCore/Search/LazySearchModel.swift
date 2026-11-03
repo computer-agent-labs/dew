@@ -55,6 +55,36 @@ public final class LazySearchModel {
   public var manualUseSecondaryAction = false
   /// Set once an option ran; the field stops accepting edits.
   public private(set) var disabled = false
+  /// Pages picked in History to remove together, by address (Remove takes the whole page). While any is, every row's
+  /// icon is a box and the header says how many (box picks, like the sidebar's, 2026-11-02).
+  public private(set) var historyPicks: Set<URL> = []
+  /// Bumped when History's rows leave (Remove) or come back (Undo): the list animates those changes only.
+  public private(set) var historyEdits = 0
+  /// Removed rows still in the list while they go: first they slide out to the right (`slidOutHistoryURLs`), then the
+  /// rows under them close the gap (`gapClosedHistoryURLs`), then they leave the list. History itself changed at once.
+  public private(set) var leavingHistoryURLs: Set<URL> = []
+  /// Rows drawn slid out past the right edge: removed ones going, and ones Undo brings back before they slide in.
+  public private(set) var slidOutHistoryURLs: Set<URL> = []
+  /// Rows taking no height (the rows under them sit up): removed ones once slid out, and ones Undo brings back until
+  /// their gap opens.
+  public private(set) var gapClosedHistoryURLs: Set<URL> = []
+  /// Bumped when gone rows leave the list (`finishLeaving`).
+  public private(set) var historyLeavesFinished = 0
+  /// How long the last History list edit took on the main thread (removing's drop, Undo's put-back), for the E2E's
+  /// frame-pacing check.
+  @ObservationIgnored public private(set) var lastHistoryEditMs: Double = 0
+  /// Length of each step, sliding and closing the gap (0.3 s, 2026-11-03; 0: at once, as tests use).
+  @ObservationIgnored public var historyLeaveDelay: TimeInterval = 0.3
+  /// The last row picked: ⇧-click picks from it.
+  @ObservationIgnored private var historyPickAnchor: URL?
+  /// The look-alike addresses each picked row stood for when picked: a search can hide the row before Remove.
+  @ObservationIgnored private var pickedFoldedURLs: [URL: [URL]] = [:]
+  /// The latest removal or Undo of each row: an older one's pending steps leave the row alone.
+  @ObservationIgnored private var historyRowOps: [URL: Int] = [:]
+  @ObservationIgnored private var lastHistoryOp = 0
+  /// The other addresses of a History row that stands for look-alike pages (same title and site that day), by the row's
+  /// address: removing the row removes them too.
+  @ObservationIgnored private var foldedHistoryURLs: [URL: [URL]] = [:]
 
   public init(env: CommandEnvironment, request: LazySearchRequest = LazySearchRequest(),
               suggestionsClient: any SearchSuggestionsFetching = NoSuggestionsClient(), snapshot: LazySearchSnapshot? = nil) {
@@ -86,7 +116,7 @@ public final class LazySearchModel {
     set {
       guard newValue != filterValue else { return }
       filterValue = newValue
-      if newValue == .history { loadVisits() }
+      if newValue == .history { loadVisits() } else if isPickingHistory { cancelHistoryPicks() }
       recompute()
     }
   }
@@ -210,6 +240,8 @@ public final class LazySearchModel {
     // ⌥⌘N's bar: what's picked always opens in a mini-window (no page to replace, no split screen).
     if opensInMiniWindow { return [] }
     switch filterValue {
+    // History opens fresh pages: no Replace. Picking rows swaps Split Screen for "N selected · Remove · Cancel".
+    case .history: return isPickingHistory ? [] : [.side]
     case .command, .commandCategory, .newDocs: return [.side]
     case .ai: return []
     default: return LazySearchModifiers.allCases
@@ -251,7 +283,8 @@ public final class LazySearchModel {
   /// highlighted row's URL (minus scheme/www) or title (cut at " – ", " - ", " | ").
   public var ghostText: (typed: String, completion: String) {
     let typed = currentAutocompleteSuggestion ?? text
-    guard let option = selectedOption, !typed.isEmpty else { return (typed, "") }
+    // History filters its list: a completed address would only crowd the header (and its picks).
+    guard filterValue != .history, let option = selectedOption, !typed.isEmpty else { return (typed, "") }
     let lowered = Self.stripScheme(typed).lowercased()
     if let url = option.url?.absoluteString {
       let loweredURL = Self.stripScheme(url).lowercased()
@@ -265,7 +298,7 @@ public final class LazySearchModel {
 
   /// Host hint after the ghost text.
   public func ghostHint(fullText: String) -> String? {
-    guard !text.isEmpty, let option = selectedOption else { return nil }
+    guard !text.isEmpty, filterValue != .history, let option = selectedOption else { return nil }
     if option.category != nil, option.title.lowercased() != fullText.lowercased() { return " – \(option.title)" }
     if URL.isWebsite(fullText) { return nil }
     if URL.isWebsite(text), let host = option.url?.host, host.contains(".") { return " - \(host)" }
@@ -303,7 +336,8 @@ public final class LazySearchModel {
     guard !flatOptions.isEmpty else { return }
     let index = min(index, flatOptions.count - 1)
     let option = flatOptions[index]
-    guard !option.disabled else { return }
+    // A removed History row still on its way out opens nothing.
+    guard !option.disabled, !isHistoryLeaving(option) else { return }
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: useSecondaryAction ? option.secondaryAction : nil)
   }
 
@@ -478,6 +512,225 @@ public final class LazySearchModel {
     }
   }
 
+  // MARK: - History: picking and removing
+
+  public var isPickingHistory: Bool { !historyPicks.isEmpty }
+
+  public func isHistoryLeaving(_ option: LazySearchOption) -> Bool {
+    guard case .historyVisit(let url) = option.action else { return false }
+    return leavingHistoryURLs.contains(url)
+  }
+
+  public func isHistorySlidOut(_ option: LazySearchOption) -> Bool {
+    guard case .historyVisit(let url) = option.action else { return false }
+    return slidOutHistoryURLs.contains(url)
+  }
+
+  public func isHistoryGapClosed(_ option: LazySearchOption) -> Bool {
+    guard case .historyVisit(let url) = option.action else { return false }
+    return gapClosedHistoryURLs.contains(url)
+  }
+
+  public func isHistoryPicked(_ option: LazySearchOption) -> Bool {
+    guard case .historyVisit(let url) = option.action else { return false }
+    return historyPicks.contains(url)
+  }
+
+  /// The box in a History row's icon place, or ⌘-click.
+  public func toggleHistoryPick(_ url: URL) {
+    if historyPicks.remove(url) == nil { historyPicks.insert(url) }
+    pickedFoldedURLs[url] = historyPicks.contains(url) ? foldedHistoryURLs[url] : nil
+    historyPickAnchor = url
+    // Esc lets the picks go before it closes the bar (the field's own ⎋ and the key pipeline both end in `clickOut`).
+    env.modals.escapeOverride = isPickingHistory ? { [weak self] in
+      guard let self, self.isPickingHistory else { return false }
+      self.cancelHistoryPicks()
+      return true
+    } : nil
+  }
+
+  /// ⇧-click once something is picked: every row from the last one picked to this one.
+  public func extendHistoryPick(to url: URL) {
+    let urls = flatOptions.compactMap { option -> URL? in
+      if case .historyVisit(let url) = option.action { return url }
+      return nil
+    }
+    guard let anchor = historyPickAnchor, let from = urls.firstIndex(of: anchor), let to = urls.firstIndex(of: url) else {
+      return toggleHistoryPick(url)
+    }
+    for url in urls[min(from, to)...max(from, to)] where historyPicks.insert(url).inserted {
+      pickedFoldedURLs[url] = foldedHistoryURLs[url]
+    }
+  }
+
+  public func cancelHistoryPicks() {
+    historyPicks = []
+    pickedFoldedURLs = [:]
+    historyPickAnchor = nil
+    env.modals.escapeOverride = nil
+  }
+
+  /// A click on a History row: ⌘ picks it; once something is picked, ⇧ picks the range and a plain click picks too.
+  /// Returns false when the click should open the row instead (⇧ before anything is picked opens it in Split Screen).
+  public func pickOnClick(_ option: LazySearchOption) -> Bool {
+    guard filterValue == .history, case .historyVisit(let url) = option.action else { return false }
+    let flags = env.keyboard.currentModifiers
+    if flags.contains(.command) {
+      toggleHistoryPick(url)
+    } else if isPickingHistory {
+      if flags.contains(.shift) { extendHistoryPick(to: url) } else { toggleHistoryPick(url) }
+    } else {
+      return false
+    }
+    return true
+  }
+
+  /// ⌘⌫ in History: the picked pages, else the highlighted one. False when there's none, or outside History (the field
+  /// then deletes the line).
+  @discardableResult
+  public func removeHighlightedHistory() -> Bool {
+    guard filterValue == .history else { return false }
+    if isPickingHistory {
+      removeHistory(Array(historyPicks))
+    } else if let option = selectedOption, case .historyVisit(let url) = option.action {
+      // A row on its way out (a quick second ⌘⌫ on the last one): nothing more, and the typed text stays.
+      if !isHistoryLeaving(option) { removeHistory([url]) }
+    } else {
+      return false
+    }
+    return true
+  }
+
+  public func removeHistoryPicks() { removeHistory(Array(historyPicks)) }
+
+  /// Every page the search finds, past the rows shown: "Remove all N results" (pick, 2026-11-02). Empty
+  /// before anything is typed (that would be "Clear history").
+  public var historyResultURLs: [URL] {
+    guard filterValue == .history, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+    return LazySearchRanking.historyMatchURLs(visitInputs, matching: text)
+  }
+
+  /// How many rows "Remove all N results" takes: what the list shows once fully loaded (look-alikes share a row).
+  /// Counted in `recompute()`, not on every redraw.
+  public private(set) var historyResultCount = 0
+
+  private func countHistoryResults() -> Int {
+    guard filterValue == .history, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return 0 }
+    return LazySearchRanking.groupHistoryVisits(visitInputs, matching: text, max: .max).groups.reduce(0) { $0 + $1.1.count }
+  }
+
+  public func removeAllHistoryResults() { removeHistory(historyResultURLs, pages: historyResultCount) }
+
+  /// The pages leave history at once (and the list); the context's toast offers Undo, which brings them back here too
+  /// while the bar is open.
+  private func removeHistory(_ rows: [URL], pages: Int? = nil) {
+    guard !rows.isEmpty else { return }
+    var seen = Set<URL>()
+    let folds = rows.flatMap { (foldedHistoryURLs[$0] ?? []) + (pickedFoldedURLs[$0] ?? []) }
+    let urls = (rows + folds).filter { seen.insert($0).inserted }
+    let removed = Set(urls)
+    let going = Set(rows)
+    let title = rows.count == 1 ? visits?.first { $0.url == rows[0] }?.title : nil
+    let dropped = (visits ?? []).filter { removed.contains($0.url) }
+    env.context.removeHistory(urls: urls, pages: pages ?? rows.count, title: title) { [weak self] in
+      self?.bringBack(dropped, rows: going)
+    }
+    cancelHistoryPicks()
+    // History changed already. The rows slide out, then their gap closes (the view animates each `historyEdits`), then
+    // they leave the list.
+    leavingHistoryURLs.formUnion(going)
+    slidOutHistoryURLs.formUnion(going)
+    // The keyboard acts on the row taking the gone one's place from now (a quick second ⌘⌫ removes the next page).
+    highlightedIndex = highlightPastClosingRows
+    historyEdits += 1
+    let op = claimHistoryRows(going)
+    guard historyLeaveDelay > 0 else { return finishLeaving(removed, rows: going) }
+    let delay = UInt64(historyLeaveDelay * 1_000_000_000)
+    Task { [weak self] in
+      try? await Task.sleep(nanoseconds: delay)
+      guard let self else { return }
+      self.gapClosedHistoryURLs.formUnion(self.historyRows(going, ownedBy: op))
+      self.historyEdits += 1
+      try? await Task.sleep(nanoseconds: delay)
+      self.finishLeaving(removed, rows: self.historyRows(going, ownedBy: op))
+    }
+  }
+
+  /// Marks these rows as the latest removal's or Undo's: an older one's pending steps then leave them alone.
+  private func claimHistoryRows(_ rows: Set<URL>) -> Int {
+    lastHistoryOp += 1
+    for row in rows { historyRowOps[row] = lastHistoryOp }
+    return lastHistoryOp
+  }
+
+  private func historyRows(_ rows: Set<URL>, ownedBy op: Int) -> Set<URL> {
+    rows.filter { historyRowOps[$0] == op }
+  }
+
+  /// While the highlighted row closes up, the row that takes its place has the highlight already (it slides up with it):
+  /// the next open row, else the one before. The same row stays highlighted once the closed rows leave.
+  public var highlightPastClosingRows: Int {
+    let options = flatOptions
+    let index = highlightedIndex
+    guard options.indices.contains(index), isHistoryLeaving(options[index]) else { return index }
+    if let next = options.indices.dropFirst(index + 1).first(where: { !isHistoryLeaving(options[$0]) }) { return next }
+    return options.indices.prefix(index).last { !isHistoryLeaving(options[$0]) } ?? index
+  }
+
+  private func finishLeaving(_ removed: Set<URL>, rows: Set<URL>) {
+    // Undone before they left: they stay.
+    guard !rows.isDisjoint(with: leavingHistoryURLs) else { return }
+    let started = Date()
+    defer { lastHistoryEditMs = Date().timeIntervalSince(started) * 1000 }
+    let keep = flatOptions[safe: highlightPastClosingRows]?.id
+    dropVisits(removed)
+    leavingHistoryURLs.subtract(removed)
+    slidOutHistoryURLs.subtract(removed)
+    gapClosedHistoryURLs.subtract(removed)
+    historyLeavesFinished += 1
+    recompute()
+    if let keep, let index = flatOptions.firstIndex(where: { $0.id == keep }) { highlightedIndex = index }
+  }
+
+  /// Undo: the pages come back as they went, reversed: listed with no gap and slid out, then their gap opens as the
+  /// rows under them slide down, then they slide in from the right. Put back from what the removal took out, not read
+  /// again (re-reading every visit on the main thread dropped frames mid-animation). Rows undone before they left the
+  /// list turn back from where they are.
+  private func bringBack(_ dropped: [HistoryVisitEntry], rows: Set<URL>) {
+    let started = Date()
+    defer { lastHistoryEditMs = Date().timeIntervalSince(started) * 1000 }
+    leavingHistoryURLs.subtract(rows)
+    let listed = Set((visits ?? []).map(\.url))
+    let back = Set(dropped.map(\.url)).subtracting(listed)
+    addVisits(dropped.filter { back.contains($0.url) })
+    let returning = rows
+    let op = claimHistoryRows(returning)
+    guard historyLeaveDelay > 0 else {
+      slidOutHistoryURLs.subtract(returning)
+      gapClosedHistoryURLs.subtract(returning)
+      historyEdits += 1
+      return recompute()
+    }
+    // Rows that had left start slid out with no gap (not animated); the others carry on from where they are.
+    slidOutHistoryURLs.formUnion(returning.intersection(back))
+    gapClosedHistoryURLs.formUnion(returning.intersection(back))
+    recompute()
+    let delay = UInt64(historyLeaveDelay * 1_000_000_000)
+    let hadGap = !returning.isDisjoint(with: gapClosedHistoryURLs)
+    Task { [weak self] in
+      // One frame first, so the rows are drawn where they start.
+      try? await Task.sleep(nanoseconds: 20_000_000)
+      guard let self else { return }
+      if hadGap {
+        self.gapClosedHistoryURLs.subtract(self.historyRows(returning, ownedBy: op))
+        self.historyEdits += 1
+        try? await Task.sleep(nanoseconds: delay)
+      }
+      self.slidOutHistoryURLs.subtract(self.historyRows(returning, ownedBy: op))
+      self.historyEdits += 1
+    }
+  }
+
   // MARK: - Async sources
 
   private func scheduleSuggestions() {
@@ -510,11 +763,56 @@ public final class LazySearchModel {
 
   private func loadVisits() {
     guard visits == nil else { return }
-    let loaded = env.context.historyVisits().sorted { $0.visitDate > $1.visitDate }
-    visits = loaded
-    visitInputs = loaded.enumerated().map { index, visit in
+    setVisits(env.context.historyVisits().sorted { $0.visitDate > $1.visitDate })
+  }
+
+  private func setVisits(_ list: [HistoryVisitEntry]) {
+    visits = list
+    visitInputs = list.enumerated().map { index, visit in
       LazySearchRanking.HistoryVisitInput(url: visit.url, title: visit.title, visitDate: visit.visitDate, payload: index)
     }
+  }
+
+  /// Takes these pages' visits out, keeping the others' prepared text (preparing all of them again stalled the end of
+  /// the slide).
+  private func dropVisits(_ removed: Set<URL>) {
+    var kept: [HistoryVisitEntry] = []
+    var keptInputs: [LazySearchRanking.HistoryVisitInput] = []
+    kept.reserveCapacity(visitInputs.count)
+    keptInputs.reserveCapacity(visitInputs.count)
+    for (visit, input) in zip(visits ?? [], visitInputs) where !removed.contains(visit.url) {
+      keptInputs.append(input.moved(to: kept.count))
+      kept.append(visit)
+    }
+    visits = kept
+    visitInputs = keptInputs
+  }
+
+  /// Puts visits back in date order (newest first), preparing only theirs.
+  private func addVisits(_ entries: [HistoryVisitEntry]) {
+    guard !entries.isEmpty else { return }
+    let new = entries.sorted { $0.visitDate > $1.visitDate }
+    let old = visits ?? []
+    var merged: [HistoryVisitEntry] = []
+    var mergedInputs: [LazySearchRanking.HistoryVisitInput] = []
+    merged.reserveCapacity(old.count + new.count)
+    mergedInputs.reserveCapacity(old.count + new.count)
+    var i = 0, j = 0
+    while i < old.count || j < new.count {
+      if j < new.count, i >= old.count || new[j].visitDate > old[i].visitDate {
+        let visit = new[j]
+        mergedInputs.append(LazySearchRanking.HistoryVisitInput(url: visit.url, title: visit.title, visitDate: visit.visitDate,
+                                                                payload: merged.count))
+        merged.append(visit)
+        j += 1
+      } else {
+        mergedInputs.append(visitInputs[i].moved(to: merged.count))
+        merged.append(old[i])
+        i += 1
+      }
+    }
+    visits = merged
+    visitInputs = mergedInputs
   }
 
   // MARK: - Options
@@ -552,6 +850,8 @@ public final class LazySearchModel {
       }
     }
     sections = built
+    let resultCount = countHistoryResults()
+    if historyResultCount != resultCount { historyResultCount = resultCount }
     var flat: [LazySearchOption] = []
     var titles: [String] = []
     for section in built {
@@ -566,6 +866,7 @@ public final class LazySearchModel {
   var visitInputList: [LazySearchRanking.HistoryVisitInput] { visitInputs }
   var visitList: [HistoryVisitEntry] { visits ?? [] }
   func setHistoryAllFound(_ value: Bool) { if allMatchingHistoryFound != value { allMatchingHistoryFound = value } }
+  func setFoldedHistoryURLs(_ value: [URL: [URL]]) { foldedHistoryURLs = value }
 }
 
 private extension LazySearchAction {

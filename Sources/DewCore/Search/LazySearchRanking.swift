@@ -79,10 +79,28 @@ public enum LazySearchRanking {
     public let visitDate: Date
     /// Lowercased UTF-8, prepared once (the history filter scans every visit per keystroke).
     public let lowercasedTitleUTF8: [UInt8]
+    /// The address without its scheme and "www.", lowercased: History shows it, so typing it finds the page.
+    public let lowercasedAddressUTF8: [UInt8]
+    /// Title and site: History shows one row a day for pages that look the same (2026-11-02).
+    public let lookAlikeKey: String
     /// Opaque index back into the caller's visit list.
     public let payload: Int
     public init(url: URL, title: String, visitDate: Date, payload: Int = 0) {
       self.url = url; self.title = title; self.visitDate = visitDate; self.lowercasedTitleUTF8 = Array(title.lowercased().utf8); self.payload = payload
+      self.lowercasedAddressUTF8 = Array(url.absoluteString.lowercased().strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.").utf8)
+      self.lookAlikeKey = "\(title.lowercased())\u{1}\((url.host() ?? "").lowercased().strip(prefix: "www."))"
+    }
+
+    private init(_ other: HistoryVisitInput, payload: Int) {
+      url = other.url; title = other.title; visitDate = other.visitDate; lowercasedTitleUTF8 = other.lowercasedTitleUTF8
+      lowercasedAddressUTF8 = other.lowercasedAddressUTF8; lookAlikeKey = other.lookAlikeKey; self.payload = payload
+    }
+
+    /// The same visit at another place in the list, without preparing its text again.
+    public func moved(to payload: Int) -> HistoryVisitInput { HistoryVisitInput(self, payload: payload) }
+
+    func matches(_ needle: [UInt8]) -> Bool {
+      needle.isEmpty || LazySearchRanking.contains(lowercasedTitleUTF8, needle) || LazySearchRanking.contains(lowercasedAddressUTF8, needle)
     }
   }
 
@@ -117,64 +135,59 @@ public enum LazySearchRanking {
     }
   }
 
-  /// Top-hit ranking: open tabs first (saved, custom title, score, current workspace); ≥3 → done; then saved pages
-  /// by score; ≥3 → done; then history in order, skipping titles already listed, until 3. Cancellation stops the
-  /// history scan.
-  public static func rankCandidates(tabs: [SearchCandidate], saved: [SearchCandidate], history: [SearchCandidate],
-                                    searchTerms: [Substring], isCancelled: () -> Bool = { false }) -> [SearchCandidate] {
-    func matches(_ candidate: SearchCandidate) -> Bool {
-      guard !searchTerms.isEmpty else { return true }
-      return candidate.titleTokens.matches(searchTerms) || candidate.hostTokens.matches(searchTerms)
-    }
-    func score(_ c: SearchCandidate) -> (Int, Int, Double, Int) {
-      (c.isSaved ? 1 : 0, c.hasOverriddenTitle ? 1 : 0, c.visitCountScore, c.isInCurrentWorkspace ? 1 : 0)
-    }
-    func greater(_ a: (Int, Int, Double, Int), _ b: (Int, Int, Double, Int)) -> Bool { a > b }
-
-    var tabResults = tabs.filter(matches)
-    tabResults = stableSorted(tabResults) { greater(score($0), score($1)) }
-    if tabResults.count >= 3 { return tabResults }
-
-    var savedResults = saved.filter(matches)
-    savedResults = stableSorted(savedResults) { $0.visitCountScore > $1.visitCountScore }
-    var results = tabResults + savedResults
-    if results.count >= 3 { return results }
-
-    var titles = Set(results.map(\.title))
-    for candidate in history {
-      if isCancelled() { return results }
-      guard matches(candidate), !titles.contains(candidate.title) else { continue }
-      results.append(candidate)
-      titles.insert(candidate.title)
-      if results.count >= 3 { return results }
-    }
-    return results
-  }
-
-  /// History filter: visits (newest first) filtered by title, grouped by calendar day, deduplicated by URL per day;
-  /// stops at `max` unique rows (`allFound: false`).
+  /// History filter: visits (newest first) filtered by title or address, grouped by calendar day, one row per page a
+  /// day; stops at `max` rows (`allFound: false`). Pages that look the same (title and site) share their day's row,
+  /// the newest one's: `folded` lists the other addresses by that row's payload (its Remove takes them too).
   public static func groupHistoryVisits(_ visits: [HistoryVisitInput], matching searchText: String, max: Int,
-                                        calendar: Calendar = .current) -> (groups: [(Date, [HistoryVisitInput])], allFound: Bool) {
+                                        calendar: Calendar = .current)
+    -> (groups: [(Date, [HistoryVisitInput])], allFound: Bool, folded: [Int: [URL]]) {
     let text = searchText.lowercased().trimmingCharacters(in: .whitespaces)
     let needle = Array(text.utf8)
     var count = 0
     var groups: [(Date, [HistoryVisitInput])] = []
-    var urls = Set<URL>()
+    // The day's row (payload) of each address and look.
+    var rowOfURL: [URL: Int] = [:]
+    var rowOfLook: [String: Int] = [:]
+    var folded: [Int: [URL]] = [:]
     var allFound = true
     for visit in visits {
-      guard count < max else { allFound = false; break }
-      if !needle.isEmpty, !Self.contains(visit.lowercasedTitleUTF8, needle) { continue }
+      if !visit.matches(needle) { continue }
       let day = calendar.startOfDay(for: visit.visitDate)
+      if count >= max {
+        allFound = false
+        // Past the last row shown, that day's look-alikes of rows shown still fold into them (their Remove takes them).
+        guard day == groups.last?.0 else { break }
+        if rowOfURL[visit.url] == nil, let row = rowOfLook[visit.lookAlikeKey] {
+          rowOfURL[visit.url] = row
+          folded[row, default: []].append(visit.url)
+        }
+        continue
+      }
       if groups.last?.0 != day {
         groups.append((day, []))
-        urls.removeAll()
+        rowOfURL.removeAll()
+        rowOfLook.removeAll()
       }
-      if urls.insert(visit.url).inserted {
-        groups[groups.count - 1].1.append(visit)
-        count += 1
+      if rowOfURL[visit.url] != nil { continue }
+      if let row = rowOfLook[visit.lookAlikeKey] {
+        rowOfURL[visit.url] = row
+        folded[row, default: []].append(visit.url)
+        continue
       }
+      rowOfURL[visit.url] = visit.payload
+      rowOfLook[visit.lookAlikeKey] = visit.payload
+      groups[groups.count - 1].1.append(visit)
+      count += 1
     }
-    return (groups, allFound)
+    return (groups, allFound, folded)
+  }
+
+  /// Every page (by URL, newest visit first) whose visits match `searchText`: what History's "Remove all N results"
+  /// removes, past the rows shown.
+  public static func historyMatchURLs(_ visits: [HistoryVisitInput], matching searchText: String) -> [URL] {
+    let needle = Array(searchText.lowercased().trimmingCharacters(in: .whitespaces).utf8)
+    var seen = Set<URL>()
+    return visits.compactMap { $0.matches(needle) && seen.insert($0.url).inserted ? $0.url : nil }
   }
 
   /// Byte-wise substring search (`memmem`) on prepared lowercased UTF-8.
@@ -233,21 +246,31 @@ public enum RelativeTime {
     formatter.unitsStyle = .full
     return formatter
   }()
-  nonisolated(unsafe) private static let formatters: [String: DateFormatter] = Dictionary(uniqueKeysWithValues:
-    ["E dd MMM", "hh:mm a", "E dd MMM, hh:mm a"].map { format in
-      let formatter = DateFormatter()
-      formatter.dateFormat = format
-      return (format, formatter)
-    })
+  /// History's day headers and times, in the Mac's language and 12 / 24-hour setting.
+  nonisolated(unsafe) private static let historyFormatters: (day: DateFormatter, dayInYear: DateFormatter, time: DateFormatter) = {
+    let day = DateFormatter()
+    day.setLocalizedDateFormatFromTemplate("EEEEdMMMMy")
+    let dayInYear = DateFormatter()
+    dayInYear.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+    let time = DateFormatter()
+    time.dateStyle = .none
+    time.timeStyle = .short
+    return (day, dayInYear, time)
+  }()
 
   public static func full(_ date: Date, now: Date = Date()) -> String {
     if abs(date.timeIntervalSince(now)) < 60 { return "a few seconds ago" }
     return relativeFormatter.localizedString(for: date, relativeTo: now.addingTimeInterval(1))
   }
 
-  /// "E dd MMM, hh:mm a" (🤷 for distant future), "E dd MMM" (omitTime), "hh:mm a" (timeOnly).
-  public static func format(_ date: Date, omitTime: Bool = false, timeOnly: Bool = false) -> String {
-    guard date != .distantFuture else { return "🤷" }
-    return formatters[omitTime ? "E dd MMM" : timeOnly ? "hh:mm a" : "E dd MMM, hh:mm a"]!.string(from: date)
+  /// History's day header: "Today", "Yesterday", "Monday 27 October", with the year when it isn't this one.
+  public static func historyDay(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+    let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+    return (sameYear ? historyFormatters.dayInYear : historyFormatters.day).string(from: date)
   }
+
+  /// History's time at the end of a row: "10:31" or "10:31 AM", as the Mac shows times.
+  public static func historyTime(_ date: Date) -> String { historyFormatters.time.string(from: date) }
 }

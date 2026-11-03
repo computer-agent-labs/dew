@@ -230,6 +230,10 @@ public protocol CommandContext: AnyObject {
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async
   func clearAllCookies()
   func clearHistory()
+  /// History's Remove: these addresses leave history, with an Undo toast counting `pages` (History's rows; a row can
+  /// stand for look-alike addresses) and naming the page by `title` when it's one; `restored` runs once Undo put them
+  /// back.
+  func removeHistory(urls: [URL], pages: Int, title: String?, restored: @escaping @MainActor () -> Void)
   func toggleExtensionPopup(_ extensionID: String)
   func importUnpackedExtension()
   func copyToPasteboard(_ string: String)
@@ -349,6 +353,7 @@ public extension CommandContext {
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async {}
   func clearAllCookies() {}
   func clearHistory() {}
+  func removeHistory(urls: [URL], pages: Int, title: String?, restored: @escaping @MainActor () -> Void) {}
   func toggleExtensionPopup(_ extensionID: String) {}
   func importUnpackedExtension() {}
   func copyToPasteboard(_ string: String) {

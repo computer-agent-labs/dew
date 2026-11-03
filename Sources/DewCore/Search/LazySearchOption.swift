@@ -18,7 +18,8 @@ public enum LazySearchAction: Equatable, Sendable {
   /// Action text on the highlighted row.
   public var verb: String {
     switch self {
-    case .historyVisit: return "Go"
+    // History opens a fresh page, as other browsers' history does (2026-11-02).
+    case .historyVisit: return "Open"
     case .historyItem(_, let tabID, let pending): return tabID == nil ? "Go" : pending ? "Open" : "Jump"
     case .tab: return "Jump"
     case .workspace: return "Jump"
@@ -60,7 +61,10 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     case standard
     /// Command rows: subtitle prefixed "– ", 18 pt keycaps, no action text.
     case command
-    public var keycapSize: Double { self == .standard ? 15 : 18 }
+    /// History rows: the site after the title (the full address on the highlighted row), the time at the end, and a
+    /// box in the icon's place to pick the page (`LazySearchModel.historyPicks`).
+    case history
+    public var keycapSize: Double { self == .command ? 18 : 15 }
   }
 
   /// Stable within a query (section + payload), so highlight and scrolling survive recomputation.
@@ -99,7 +103,8 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   /// Modifiers a row accepts.
   public func allowedModifiers(hasTargetTab: Bool) -> LazySearchModifiers {
     switch action {
-    case .historyVisit: return hasTargetTab ? [.side, .here] : [.side]
+    // No Replace in History: ⇧ opens in Split Screen, else a new page (2026-11-02).
+    case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
     case .workspace: return []
     case .command, .reword: return [.side]
