@@ -209,4 +209,102 @@ final class LiveSyncReviewTests: XCTestCase {
     XCTAssertTrue(server.rows(LiveSyncRecords.page).contains { $0.fields["title"] as? String == "Next" }, "the rest went up")
     XCTAssertFalse(a.live.state.hasPending, "the refused one isn't sent again")
   }
+
+  /// B renames a page (not written yet: the session store's write delay) as a sync brings A's earlier rename of it:
+  /// B's later rename wins on both.
+  func testAnEditMadeAsASyncTakesRowsInIsntLost() async throws {
+    let w = Fixture.workspace("W", in: a.library)
+    let p = Fixture.tab("https://example.com/p", title: "P", in: w)
+    try await a.start()
+    try await b.start()
+    a.clock += 10
+    p.overriddenTitle = "A's"
+    try await a.round()
+    b.clock = a.clock + 10
+    let bp = try XCTUnwrap(b.page("P"))
+    bp.overriddenTitle = "B's"
+    await b.live.syncNow()
+    try await b.settle()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(bp.overriddenTitle, "B's", "on B")
+    XCTAssertEqual(p.overriddenTitle, "B's", "on A")
+  }
+
+  /// A page closed on B while a sync brings A's edit of it stays closed.
+  func testAPageClosedAsASyncTakesItsRowInStaysClosed() async throws {
+    let w = Fixture.workspace("W", in: a.library)
+    let p = Fixture.tab("https://example.com/p", title: "P", in: w)
+    Fixture.tab("https://example.com/q", title: "Q", in: w)
+    try await a.start()
+    try await b.start()
+    a.clock += 10
+    p.overriddenTitle = "Edited on A"
+    try await a.round()
+    b.clock = a.clock + 10
+    let bp = try XCTUnwrap(b.page("P"))
+    bp.workspace?.removeFromTabs(bp)
+    await b.live.syncNow()
+    try await b.settle()
+    try await b.round()
+    try await a.round()
+    XCTAssertNil(b.page("P"), "on B")
+    XCTAssertNil(a.page("Edited on A"), "on A")
+  }
+
+  /// A workspace goes incognito on A, A closes a page in it, then turns it back: the synced one wins, so the page B's
+  /// kept copy still had doesn't come back.
+  func testIncognitoAndBackDoesntBringBackAClosedPage() async throws {
+    let w = Fixture.workspace("W", in: a.library)
+    Fixture.tab("https://example.com/keep", title: "Keep", in: w)
+    let gone = Fixture.tab("https://example.com/gone", title: "Gone", in: w)
+    Fixture.workspace("Other", in: a.library)
+    try await a.start()
+    try await b.start()
+    w.isPrivate = true
+    a.library.changeLog.touch(w)
+    try await a.round()
+    try await b.round()
+    w.removeFromTabs(gone)
+    try await a.round()
+    w.isPrivate = false
+    a.library.changeLog.touch(w)
+    for t in w.tabs { a.library.changeLog.touch(t) }
+    try await a.round()
+    try await b.round()
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(w.tabs.map(\.title), ["Keep"], "on A")
+    XCTAssertEqual(b.library.workspace(withID: w.id)?.tabs.map(\.title), ["Keep"], "on B")
+  }
+
+  /// A cookie set goes up with the time of the set it was compared with, even when a newer one came in before it went
+  /// (the server then refuses it, and this Mac takes the newer one).
+  func testACookieSetCarriesTheTimeOfTheSetItWasComparedWith() {
+    var state = LiveSyncState()
+    let key = LiveRecordKey(LiveSyncRecords.cookies, "personal/shop.example")
+    func row(_ seq: Int, _ time: Double) -> LiveRow {
+      LiveRow(collection: key.collection, id: key.id, seq: seq, device: "mac-b", fields: [LiveCookies.field: .array([])], times: [LiveCookies.field: time])
+    }
+    _ = LiveSyncEngine.receive([row(1, 100)], state: &state)
+    LiveSyncEngine.applied(LiveApplyResult(), planned: [key], local: [:], state: &state)
+    LiveSyncEngine.diff([key: [LiveCookies.field: .array([.string("mine")])]], state: &state, now: 150)
+    _ = LiveSyncEngine.receive([row(2, 120)], state: &state)
+    XCTAssertEqual(LiveSyncEngine.changes(state).first?.base, 100)
+  }
+
+  /// A heavy account's join: thousands of pages applied at once, quickly (the applier finds pages by id).
+  func testAHeavyJoinIsAppliedQuickly() async throws {
+    for i in 0..<40 {
+      let ws = Fixture.workspace("W\(i)", in: a.library)
+      for j in 0..<200 { Fixture.tab("https://example.com/\(i)/\(j)", title: "\(i)-\(j)", in: ws) }
+    }
+    try await a.start()
+    let started = Date()
+    try await b.start()
+    let took = Date().timeIntervalSince(started)
+    print(String(format: "live sync: a join of 8,000 pages in %.2f s", took))
+    XCTAssertEqual((b.library.workspaces + b.library.archivedWorkspaces).flatMap(\.tabs).count, 8000)
+  }
 }

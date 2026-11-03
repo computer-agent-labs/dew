@@ -11,6 +11,8 @@ public struct LiveRecordRow: Codable, Sendable, Equatable, FetchableRecord, Pers
   public var pending: String?
   public var held: String?
   public var unapplied: Bool
+  /// What the model showed of an unapplied record before its row came (`LiveSyncState.shown`).
+  public var shown: String?
 }
 
 /// Live sync's account, epoch and cursor (`liveMeta`).
@@ -86,6 +88,7 @@ public final class LiveSyncLedger {
         }
         if let held = row.held.flatMap({ try? decoder.decode(LiveFields.self, from: Data($0.utf8)) }) { state.held[row.key] = held }
         if row.unapplied { state.unapplied.insert(row.key) }
+        if let shown = row.shown.flatMap({ try? decoder.decode(LiveFields.self, from: Data($0.utf8)) }) { state.shown[row.key] = shown }
       }
       return (state, false)
     }
@@ -95,10 +98,11 @@ public final class LiveSyncLedger {
   @discardableResult
   public func mutate<T>(_ body: (inout LiveSyncState) -> (keys: Set<String>, result: T)) -> T {
     let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
-    let unapplied = state.unapplied
+    let unapplied = state.unapplied, shown = Set(state.shown.keys)
     let (keys, result) = body(&state)
     dirty.formUnion(keys)
     dirty.formUnion(unapplied.symmetricDifference(state.unapplied))
+    dirty.formUnion(shown.symmetricDifference(state.shown.keys))
     if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached {
       metaDirty = true
     }
@@ -132,7 +136,8 @@ public final class LiveSyncLedger {
       if base == nil && pending == nil && held == nil && !unapplied {
         if !replaceAll { writes.deleteKeys.append(key) }
       } else {
-        writes.rows.append(LiveRecordRow(key: key, base: json(base), pending: json(pending), held: json(held), unapplied: unapplied))
+        writes.rows.append(LiveRecordRow(key: key, base: json(base), pending: json(pending), held: json(held), unapplied: unapplied,
+                                         shown: json(state.shown[key])))
       }
     }
     if metaDirty {

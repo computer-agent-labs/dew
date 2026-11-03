@@ -59,10 +59,14 @@ public struct LiveSyncApplier {
     let plan: LiveApplyPlan
     var result = LiveApplyResult()
     var summary = LiveSyncApplySummary()
+    /// The workspaces' pages by id (a join applies thousands: one lookup each, not a walk of every workspace).
+    var pageIndex: [UUID: BrowserTab] = [:]
 
     init(applier: LiveSyncApplier, plan: LiveApplyPlan) {
       self.applier = applier
       self.plan = plan
+      let library = applier.library
+      for ws in library.workspaces + library.archivedWorkspaces { for tab in ws.tabs { pageIndex[tab.id] = tab } }
     }
 
     var library: BrowserLibrary { applier.library }
@@ -88,8 +92,8 @@ public struct LiveSyncApplier {
 
     /// A page of a workspace (not an applet) with this id.
     func page(_ id: UUID) -> BrowserTab? {
-      for ws in allWorkspaces { if let t = ws.tabs.first(where: { $0.id == id }) { return t } }
-      return nil
+      guard let tab = pageIndex[id], let ws = tab.workspace, library.contains(ws) else { return nil }
+      return tab
     }
 
     // MARK: Profiles
@@ -339,6 +343,7 @@ public struct LiveSyncApplier {
           if let from = page.workspace { touched[ObjectIdentifier(from)] = from }
           if page.parent?.workspace !== ws { page.parent = nil }
           ws.insertIntoTabs(page, at: ws.tabs.count)
+          pageIndex[page.id] = page
         }
         if let order = f["order"]?.number { page.sortKey = order }
         touched[ObjectIdentifier(ws)] = ws

@@ -320,8 +320,9 @@ final class DewSyncSuites: E2ESuiteProvider {
             < (y["domain"]?.string ?? "", y["path"]?.string ?? "", y["name"]?.string ?? "")
         })]
         ctx.onCleanup { _ = await jar.apply(LiveApplyPlan(upserts: [otherKey: LiveCookies.emptySet]), profiles: personal) }
-        let failed = await jar.apply(LiveApplyPlan(upserts: [otherKey: sent]), profiles: personal)
-        ctx.expect(failed.isEmpty, "applied")
+        let applied = await jar.apply(LiveApplyPlan(upserts: [otherKey: sent]), profiles: personal)
+        ctx.expect(applied.failed.isEmpty, "applied")
+        ctx.expect(applied.stored.isEmpty, "the engine stored it as sent", "\(applied.stored.keys)")
         let read = await record(otherKey)
         ctx.expectEqual(read, sent, "the set reads back exactly (\(differences(sent, read)))")
         let again = await record(otherKey)

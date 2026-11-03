@@ -67,6 +67,9 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     public var create = false
     /// Deleted here at this time (no fields then).
     public var delete: Double?
+    /// A cookie set: the time of the server's set it was compared with (sent as the change's `base`, so a set read
+    /// against an older one than the server has is refused, however late it goes up).
+    public var base: Double?
 
     public var isEmpty: Bool { fields.isEmpty && delete == nil }
   }
@@ -90,6 +93,10 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var unapplied: Set<String> = []
   /// Workspaces another Mac turned incognito: kept here as they were, and not synced any more (`LiveSyncRecords`).
   public var detached: Set<String> = []
+  /// What the model showed of an `unapplied` record before its row came (the server's earlier fields with this Mac's
+  /// changes): a difference from it is this Mac's own edit, made while the row waited (in the session store's write
+  /// delay, or during the sync), and is noted rather than overwritten.
+  public var shown: [String: LiveFields] = [:]
 
   public init() {}
 
@@ -126,6 +133,27 @@ public enum LiveSyncEngine {
     var changed = Set<String>()
     for (key, record) in local {
       let k = key.string
+      if state.unapplied.contains(k) {
+        // Waiting to be applied: only what changed here since its row came is this Mac's (nothing, when unknown).
+        guard let shown = state.shown[k] else { continue }
+        let before = state.pending[k]
+        if let fields = record {
+          var pending = state.pending[k] ?? LiveSyncState.Pending()
+          for (field, value) in fields where shown[field] != value {
+            note(field, value, in: &pending, now: max(now, (state.base[k]?.times[field] ?? 0) + 1))
+          }
+          if key.collection == LiveSyncRecords.cookies, pending.base == nil { pending.base = cookieTime(state.base[k]) }
+          state.pending[k] = pending.isEmpty ? nil : pending
+          state.shown[k] = fields
+        } else if state.base[k]?.isDeleted == false {
+          // Closed here meanwhile: it stays closed.
+          state.pending[k] = LiveSyncState.Pending(delete: max(now, (state.base[k]?.newest ?? 0) + 1))
+          state.shown[k] = nil
+          state.unapplied.remove(k)
+        }
+        if before != state.pending[k] { changed.insert(k) }
+        continue
+      }
       let before = (state.pending[k], state.held[k])
       guard let fields = record else {
         state.held[k] = nil
@@ -163,6 +191,7 @@ public enum LiveSyncEngine {
         pending.fields = pending.fields.filter { fields[$0.key] != nil }
         state.held[k] = held?.isEmpty == false ? held : nil
       }
+      if key.collection == LiveSyncRecords.cookies { pending.base = pending.isEmpty ? nil : pending.base ?? cookieTime(base) }
       state.pending[k] = pending.isEmpty ? nil : pending
       if before != (state.pending[k], state.held[k]) { changed.insert(k) }
     }
@@ -174,8 +203,8 @@ public enum LiveSyncEngine {
   @discardableResult
   public static func diffAll(_ all: [LiveRecordKey: LiveFields], collections: Set<String>, state: inout LiveSyncState,
                              now: Double) -> Set<String> {
-    var local: [LiveRecordKey: LiveFields?] = all.filter { !state.unapplied.contains($0.key.string) }.mapValues { .some($0) }
-    for (k, base) in state.base where !base.isDeleted && !state.unapplied.contains(k) {
+    var local: [LiveRecordKey: LiveFields?] = all.mapValues { .some($0) }
+    for (k, base) in state.base where !base.isDeleted {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
       local[key] = .some(nil)
     }
@@ -184,6 +213,12 @@ public enum LiveSyncEngine {
       local[key] = .some(nil)
     }
     return diff(local, state: &state, now: now)
+  }
+
+  /// A cookie set's time on the server's row (0: none, or deleted).
+  static func cookieTime(_ base: LiveSyncState.Base?) -> Double {
+    guard let base, !base.isDeleted else { return 0 }
+    return base.times[LiveCookies.field] ?? 0
   }
 
   private static func note(_ field: String, _ value: LiveValue, in pending: inout LiveSyncState.Pending, now: Double) {
@@ -208,7 +243,7 @@ public enum LiveSyncEngine {
       let pending = state.pending[key.string]!
       if let delete = pending.delete { return LiveChange(collection: key.collection, id: key.id, delete: delete) }
       let set = pending.fields.mapValues { [$0.value, .number($0.time)] }
-      let base = key.collection == LiveSyncRecords.cookies ? state.base[key.string].map { $0.isDeleted ? 0 : $0.times[LiveCookies.field] ?? 0 } ?? 0 : nil
+      let base = key.collection == LiveSyncRecords.cookies ? pending.base ?? cookieTime(state.base[key.string]) : nil
       return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base)
     }
   }
@@ -217,9 +252,11 @@ public enum LiveSyncEngine {
   /// row's stays pending (it goes up next); one the row confirms (same time and value) is done; an older one gives way.
   public static func receive(_ rows: [LiveRow], state: inout LiveSyncState) -> LiveApplyPlan {
     var plan = LiveApplyPlan()
+    var shown: [String: LiveFields] = [:]
     for row in rows.sorted(by: { $0.seq < $1.seq }) {
       let k = row.key.string
       state.cursor = max(state.cursor, row.seq)
+      if !state.unapplied.contains(k), shown[k] == nil, let expected = expectedFields(k, state) { shown[k] = expected }
       state.base[k] = .init(fields: row.fields, times: row.times, deletedAt: row.deleted ? (row.deletedAt ?? 0) : nil, device: row.device)
       var pending = state.pending[k]
       if row.deleted {
@@ -258,9 +295,22 @@ public enum LiveSyncEngine {
       state.pending[k] = pending.flatMap { $0.isEmpty ? nil : $0 }
       if !apply.isEmpty { plan.upserts[row.key] = apply }
     }
-    for key in plan.deletes { state.unapplied.insert(key.string) }
-    for key in plan.upserts.keys { state.unapplied.insert(key.string) }
+    for key in Array(plan.deletes) + Array(plan.upserts.keys) where state.unapplied.insert(key.string).inserted {
+      state.shown[key.string] = shown[key.string]
+    }
     return plan
+  }
+
+  /// What the model shows of a record, as far as live sync knows: the server's fields with this Mac's pending and held
+  /// ones (nil: none, or deleted).
+  static func expectedFields(_ k: String, _ state: LiveSyncState) -> LiveFields? {
+    guard let base = state.base[k], !base.isDeleted, state.pending[k]?.delete == nil else {
+      return state.pending[k].flatMap { $0.create ? $0.fields.mapValues(\.value) : nil }
+    }
+    var fields = base.fields
+    for (field, p) in state.pending[k]?.fields ?? [:] { fields[field] = p.value }
+    for (field, value) in state.held[k] ?? [:] { fields[field] = value }
+    return fields
   }
 
   /// What `unapplied` says to do to the model: each record as the server has it, but for the fields this Mac changed
@@ -288,10 +338,11 @@ public enum LiveSyncEngine {
     for key in keys {
       let k = key.string
       guard let pending = state.pending[k], pending == sent[k] else { continue }
+      let expected = expectedFields(k, state)
       state.pending[k] = nil
       guard let base = state.base[k] else { continue }
       if base.isDeleted { plan.deletes.insert(key) } else { plan.upserts[key] = base.fields }
-      state.unapplied.insert(k)
+      if state.unapplied.insert(k).inserted { state.shown[k] = expected }
     }
     return plan
   }
@@ -306,9 +357,15 @@ public enum LiveSyncEngine {
       for field in fields { held[field] = values[field] ?? .null }
       state.held[key.string] = held
     }
-    for key in planned where !result.failed.contains(key) { state.unapplied.remove(key.string) }
+    for key in planned where !result.failed.contains(key) {
+      state.unapplied.remove(key.string)
+      state.shown[key.string] = nil
+    }
     // Nothing left to apply (no row, or this Mac's own change wins): not waiting.
-    for k in state.unapplied where state.base[k] == nil { state.unapplied.remove(k) }
+    for k in state.unapplied where state.base[k] == nil {
+      state.unapplied.remove(k)
+      state.shown[k] = nil
+    }
   }
 
   /// A join (the first sync for an account, or after a reset): the server's rows win; what only this Mac has goes up

@@ -4,6 +4,13 @@ import XCTest
 /// Live sync's merge rules without I/O (`LiveSyncEngine`) and the records the model makes (`LiveSyncRecords`).
 @MainActor
 final class LiveSyncEngineTests: XCTestCase {
+  /// `LiveSyncEngine.receive`, then applied, as a sync does once it has every page.
+  private func receive(_ rows: [LiveRow], state: inout LiveSyncState) -> LiveApplyPlan {
+    let plan = LiveSyncEngine.receive(rows, state: &state)
+    LiveSyncEngine.applied(LiveApplyResult(), planned: Set(plan.upserts.keys).union(plan.deletes), local: [:], state: &state)
+    return plan
+  }
+
   private let page = { (id: String) in LiveRecordKey(LiveSyncRecords.page, id) }
 
   private func row(_ key: LiveRecordKey, seq: Int, device: String = "mac-b", fields: LiveFields, at time: Double) -> LiveRow {
@@ -19,7 +26,7 @@ final class LiveSyncEngineTests: XCTestCase {
     XCTAssertEqual(LiveSyncEngine.changes(state).first?.set?["title"], [.string("One"), .number(10)])
 
     // The server confirms it: nothing pending.
-    _ = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 1, device: "mac-a", fields: ["title": .string("One"), "order": .number(1)],
+    _ = receive([LiveRow(collection: "page", id: "P1", seq: 1, device: "mac-a", fields: ["title": .string("One"), "order": .number(1)],
                                         times: ["title": 10, "order": 10])], state: &state)
     XCTAssertFalse(state.hasPending)
 
@@ -46,17 +53,17 @@ final class LiveSyncEngineTests: XCTestCase {
   func testPerFieldTheLaterTimeWins() {
     var state = LiveSyncState()
     let p1 = page("P1")
-    _ = LiveSyncEngine.receive([row(p1, seq: 1, fields: ["title": .string("Old"), "workspace": .string("W1")], at: 10)], state: &state)
+    _ = receive([row(p1, seq: 1, fields: ["title": .string("Old"), "workspace": .string("W1")], at: 10)], state: &state)
     // Renamed here at 50; the other Mac moved it at 40 and renamed it at 30 (older).
     LiveSyncEngine.diff([p1: ["title": .string("Mine"), "workspace": .string("W1")]], state: &state, now: 50)
-    let plan = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b",
+    let plan = receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b",
                                                fields: ["title": .string("Theirs"), "workspace": .string("W2")], times: ["title": 30, "workspace": 40])],
                                       state: &state)
     XCTAssertEqual(plan.upserts[p1], ["workspace": .string("W2")], "the move applies; the older rename doesn't")
     XCTAssertEqual(state.pending[p1.string]?.fields["title"]?.value, .string("Mine"), "the newer rename still goes up")
 
     // The other Mac renames again, later: that wins here.
-    let later = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 3, device: "mac-b",
+    let later = receive([LiveRow(collection: "page", id: "P1", seq: 3, device: "mac-b",
                                                 fields: ["title": .string("Latest"), "workspace": .string("W2")], times: ["title": 60, "workspace": 40])],
                                        state: &state)
     XCTAssertEqual(later.upserts[p1]?["title"], .string("Latest"))
@@ -66,23 +73,23 @@ final class LiveSyncEngineTests: XCTestCase {
   func testDeletesAndRecordsMadeAgain() {
     var state = LiveSyncState()
     let p1 = page("P1")
-    _ = LiveSyncEngine.receive([row(p1, seq: 1, fields: ["title": .string("Page")], at: 10)], state: &state)
+    _ = receive([row(p1, seq: 1, fields: ["title": .string("Page")], at: 10)], state: &state)
     // Deleted on the other Mac: it goes here.
-    var plan = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b", deleted: true, deletedAt: 20)], state: &state)
+    var plan = receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b", deleted: true, deletedAt: 20)], state: &state)
     XCTAssertEqual(plan.deletes, [p1])
 
     // Made again here after the delete (undo): it stays and goes up as a whole record.
     LiveSyncEngine.diff([p1: ["title": .string("Page")]], state: &state, now: 30)
     XCTAssertEqual(state.pending[p1.string]?.create, true)
-    plan = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b", deleted: true, deletedAt: 20)], state: &state)
+    plan = receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b", deleted: true, deletedAt: 20)], state: &state)
     XCTAssertTrue(plan.isEmpty)
     XCTAssertNotNil(state.pending[p1.string])
 
     // Deleted here at 40, but the other Mac edited it at 50: it comes back.
     var other = LiveSyncState()
-    _ = LiveSyncEngine.receive([row(p1, seq: 1, fields: ["title": .string("Page")], at: 10)], state: &other)
+    _ = receive([row(p1, seq: 1, fields: ["title": .string("Page")], at: 10)], state: &other)
     LiveSyncEngine.diffAll([:], collections: [LiveSyncRecords.page], state: &other, now: 40)
-    plan = LiveSyncEngine.receive([row(p1, seq: 2, fields: ["title": .string("Edited")], at: 50)], state: &other)
+    plan = receive([row(p1, seq: 2, fields: ["title": .string("Edited")], at: 50)], state: &other)
     XCTAssertEqual(plan.upserts[p1], ["title": .string("Edited")])
     XCTAssertFalse(other.hasPending)
   }
@@ -90,7 +97,7 @@ final class LiveSyncEngineTests: XCTestCase {
   func testAnOpenPagesFieldsAreHeldNotSentBack() {
     var state = LiveSyncState()
     let p1 = page("P1")
-    _ = LiveSyncEngine.receive([row(p1, seq: 1, fields: ["url": .string("https://a.example"), "title": .string("A")], at: 10)], state: &state)
+    _ = receive([row(p1, seq: 1, fields: ["url": .string("https://a.example"), "title": .string("A")], at: 10)], state: &state)
     // The page here kept its own URL (it's open).
     let local: [LiveRecordKey: LiveFields] = [p1: ["url": .string("https://mine.example"), "title": .string("A")]]
     var result = LiveApplyResult()
@@ -118,7 +125,7 @@ final class LiveSyncEngineTests: XCTestCase {
   func testAChangeTheServerKeptNoRowForGivesWay() {
     var state = LiveSyncState()
     let p1 = page("P1")
-    _ = LiveSyncEngine.receive([row(p1, seq: 1, fields: ["title": .string("Server")], at: 50)], state: &state)
+    _ = receive([row(p1, seq: 1, fields: ["title": .string("Server")], at: 50)], state: &state)
     LiveSyncEngine.diff([p1: ["title": .string("Stale")]], state: &state, now: 40)
     let sent = state.pending
     let plan = LiveSyncEngine.settle([p1], sent: sent, state: &state)
@@ -128,7 +135,7 @@ final class LiveSyncEngineTests: XCTestCase {
 
   func testOnlyURLsTitlesAndIconsWait() {
     var state = LiveSyncState()
-    _ = LiveSyncEngine.receive([row(page("P1"), seq: 1, fields: ["title": .string("A"), "side": .bool(false)], at: 1)], state: &state)
+    _ = receive([row(page("P1"), seq: 1, fields: ["title": .string("A"), "side": .bool(false)], at: 1)], state: &state)
     LiveSyncEngine.diff([page("P1"): ["title": .string("B"), "side": .bool(false)]], state: &state, now: 10)
     XCTAssertFalse(LiveSyncEngine.hasUrgent(state))
     LiveSyncEngine.diff([page("P1"): ["title": .string("B"), "side": .bool(true)]], state: &state, now: 20)

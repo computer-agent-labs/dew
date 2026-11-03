@@ -150,7 +150,7 @@ public final class LiveSyncService: LiveSyncTap {
       let all = everything()
       ledger.mutate { LiveSyncEngine.diffAll(all, collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
     } else {
-      let records = withChildren(LiveSyncRecords.records(for: drained, in: sources)).filter { !ledger.state.unapplied.contains($0.key.string) }
+      let records = withChildren(LiveSyncRecords.records(for: drained, in: sources))
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
     }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
@@ -518,20 +518,47 @@ public final class LiveSyncService: LiveSyncTap {
     var plan = LiveSyncEngine.unappliedPlan(ledger.state)
     let cookiePlan = plan.only(LiveSyncRecords.cookies)
     plan.drop([LiveSyncRecords.cookies, LiveSyncRecords.historyClear])
+    let detached = library.liveSyncDetachedWorkspaces
     apply(plan, summary: &summary)
+    // A workspace made normal again on another Mac: the synced one wins over the copy kept here, so pages, folders
+    // and dividers closed there meanwhile go here too, instead of going up again.
+    let reattached = detached.subtracting(library.liveSyncDetachedWorkspaces)
+    if !reattached.isEmpty { apply(closedThere(in: reattached), summary: &summary) }
     // After the profiles: a set of a profile that came in this sync has it now.
     if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true {
       var result = LiveApplyResult()
-      result.failed = await cookies.apply(cookiePlan, profiles: library.profiles)
+      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles)
+      result.failed = failed
+      // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
+      for key in stored.keys { result.declined[key] = [LiveCookies.field] }
       if self.ledger === ledger {
         let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
         ledger.mutate { state -> Set<String> in
-          LiveSyncEngine.applied(result, planned: planned, local: [:], state: &state)
-          return []
+          LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
+          return Set(stored.keys.map(\.string))
         }
       }
     }
     if !summary.isEmpty || summary.historyChanged { didApply?(summary) }
+  }
+
+  /// The items here of `workspaces` whose records the server has deleted.
+  private func closedThere(in workspaces: Set<String>) -> LiveApplyPlan {
+    var plan = LiveApplyPlan()
+    guard let ledger else { return plan }
+    func deleted(_ key: LiveRecordKey) -> Bool { ledger.state.base[key.string]?.isDeleted == true }
+    for ws in library.workspaces + library.archivedWorkspaces where workspaces.contains(ws.id.uuidString) {
+      for tab in ws.tabs where deleted(LiveRecordKey(LiveSyncRecords.page, tab.id.uuidString)) {
+        plan.deletes.insert(LiveRecordKey(LiveSyncRecords.page, tab.id.uuidString))
+      }
+      for folder in ws.folders {
+        if deleted(LiveRecordKey(LiveSyncRecords.folder, folder.id.uuidString)) { plan.deletes.insert(LiveRecordKey(LiveSyncRecords.folder, folder.id.uuidString)) }
+        for d in folder.dividers where deleted(LiveRecordKey(LiveSyncRecords.divider, d.id.uuidString)) {
+          plan.deletes.insert(LiveRecordKey(LiveSyncRecords.divider, d.id.uuidString))
+        }
+      }
+    }
+    return plan
   }
 
   private func apply(_ plan: LiveApplyPlan, summary: inout LiveSyncApplySummary) {
@@ -599,7 +626,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
-    guard isActive, let cookies, sync?.autoSync.contains(.cookies) == true else { return }
+    guard isActive, let cookies, sync?.autoSync.contains(.cookies) == true, let seen = ledger?.state.base else { return }
     let records = await cookies.records(profiles: library.profiles)
     guard isActive, let ledger else { return }
     // A site the server has cookies for and this Mac has none: an empty set.
@@ -607,8 +634,8 @@ public final class LiveSyncService: LiveSyncTap {
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
       if let key = LiveRecordKey(string: k), local[key] == nil { local[key] = .some(LiveCookies.emptySet) }
     }
-    // A set not applied here yet (a profile this Mac doesn't have yet, or cookies just came) isn't this Mac's change.
-    local = local.filter { !ledger.state.unapplied.contains($0.key.string) }
+    // A site whose set changed while the cookies were read (another Mac's, applied meanwhile): read again next time.
+    local = local.filter { key, _ in seen[key.string]?.times[LiveCookies.field] == ledger.state.base[key.string]?.times[LiveCookies.field] }
     ledger.mutate { LiveSyncEngine.diff(local, state: &$0, now: nowMS) }
     if ledger.state.hasPending { schedulePush(urgent: false) }
     writeState()
@@ -665,6 +692,6 @@ public protocol LiveCookieJar: AnyObject {
   /// Every persistent cookie of `profiles` (and of the shared profile), as records.
   func records(profiles: [BrowserProfile]) async -> [LiveRecordKey: LiveFields]
   /// Another Mac's sets: each site's cookies here become its set. Returns the sets it couldn't apply (a profile this Mac
-  /// doesn't have).
-  func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> Set<LiveRecordKey>
+  /// doesn't have), and those the engine stored otherwise than sent.
+  func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> (failed: Set<LiveRecordKey>, stored: [LiveRecordKey: LiveFields])
 }

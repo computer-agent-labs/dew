@@ -92,11 +92,14 @@ public final class LiveCookies: LiveCookieJar {
 
   /// Another Mac's sets: each site's cookies here become that set (this Mac's other cookies of the site go: stored
   /// expired, which deletes them).
+  /// Returns the sets it couldn't apply (a profile this Mac doesn't have yet), and the sets the engine stored otherwise
+  /// than sent (a cookie it refused or changed): those are what this Mac has, so they aren't sent back as its change.
   @discardableResult
-  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> Set<LiveRecordKey> {
+  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> (failed: Set<LiveRecordKey>, stored: [LiveRecordKey: LiveFields]) {
     let byKey = Dictionary(profiles.map { (Self.profileKey($0), $0) }, uniquingKeysWith: { a, _ in a })
     var sites: [String: [String: [CookieRecord]]] = [:]
     var failed = Set<LiveRecordKey>()
+    var stored: [LiveRecordKey: LiveFields] = [:]
     for (key, fields) in plan.upserts {
       guard let slash = key.id.firstIndex(of: "/"), let set = fields[Self.field]?.array else { continue }
       let profileKey = String(key.id[..<slash])
@@ -122,8 +125,23 @@ public final class LiveCookies: LiveCookieJar {
       guard !writes.isEmpty else { continue }
       _ = await store.importCookies(writes, profile: kind)
       await store.flushCookies(profile: kind)
+      let read = Self.records(await store.allCookies(profile: kind), profileKey: profileKey)
+      for site in bySite.keys {
+        let key = Self.key(profileKey: profileKey, site: site)
+        let sent = plan.upserts[key].flatMap { Self.normalized($0) }
+        let have = read[key] ?? Self.emptySet
+        if sent != have { stored[key] = have }
+      }
     }
-    return failed
+    return (failed, stored)
+  }
+
+  /// A set as this Mac reads its own (sorted, expiries to the day).
+  nonisolated static func normalized(_ fields: LiveFields) -> LiveFields? {
+    guard let set = fields[field]?.array else { return nil }
+    let cookies = set.compactMap(cookie).filter { $0.expiresDate != nil && $0.partitionKey == nil }
+    let sorted = cookies.sorted { ($0.key.domain, $0.key.path, $0.key.name) < ($1.key.domain, $1.key.path, $1.key.name) }
+    return [field: .array(sorted.map(value))]
   }
 }
 
