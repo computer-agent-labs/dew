@@ -65,17 +65,23 @@ final class AccountSwitchTests: XCTestCase {
     let suite = "account-switch-\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
+    var profile = DewAccount.Profile(email: "ann@x.com")
+    profile.userID = "ann"
+    defaults.set(try JSONEncoder().encode(profile), forKey: DewAccount.profileDefaultsKey)
     let backend = DewBackend(config: DewTestConfig.config, transport: transport, tokenStore: MemoryDewTokenStore(token: "dew_ann"),
                                defaults: defaults)
     let folders = AccountDataFolders(root: directory)
     var registry = try folders.prepare()
     let data = AccountData(folders: folders, folder: try folders.folderForLaunch(nil, registry: &registry))
+    XCTAssertEqual(data.place(accountID: "ann", email: "ann@x.com", token: "dew_ann"), .here)
     backend.account.accountData = data
     var toasts = 0
     backend.toast = { _, _, _, _ in toasts += 1 }
     backend.openURL = { _ in }
     backend.presentSignIn = {}
+    XCTAssertTrue(backend.account.ownsOpenData, "signed in on its own data")
     backend.stop()
+    XCTAssertFalse(backend.account.ownsOpenData, "a sync still running for it reads and writes nothing more")
     XCTAssertNil(backend.account.accountData, "a late check-in of this session can't place it on any data")
     XCTAssertNil(backend.toast)
     XCTAssertNil(backend.openURL)
@@ -92,6 +98,28 @@ final class AccountSwitchTests: XCTestCase {
     XCTAssertTrue((shared as? MockBrowserHandle)?.isClosed == true && (isolated as? MockBrowserHandle)?.isClosed == true)
     engine.openProfiles(ofAccount: "B")
     XCTAssertEqual(engine.switchedProfiles, ["B"])
+  }
+
+  func testWorkTheLastAccountStartedNeverReachesTheEngineOnceItsDataClosed() async throws {
+    let engine = MockBrowserEngine()
+    let scoped = AccountScopedEngine(engine)
+    let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "ann.example", .path: "/", .name: "who", .value: "ann"]))
+    let page = scoped.createBrowser(BrowserConfig(initialURL: URL(string: "https://ann.example")!))
+    XCTAssertEqual(engine.browsers.count, 1)
+    scoped.close()
+    // A sync tick or import still running for the last account: nothing written, nothing read, no page made.
+    let wrote = await scoped.setCookies([cookie], profile: .shared)
+    let read = await scoped.allCookies(profile: .shared)
+    let late = scoped.createBrowser(BrowserConfig(initialURL: URL(string: "https://ann.example/late")!))
+    scoped.setContentSetting(.camera, origin: URL(string: "https://ann.example")!, value: .allow, profile: .shared)
+    XCTAssertEqual(wrote, 0)
+    XCTAssertTrue(read.isEmpty)
+    XCTAssertTrue((late as? MockBrowserHandle)?.isClosed == true, "a page asked for is closed, never made")
+    XCTAssertEqual(engine.browsers.count, 1, "the engine made no page for it")
+    XCTAssertEqual(engine.contentSetting(.camera, origin: URL(string: "https://ann.example")!, profile: .shared), .default)
+    XCTAssertEqual(scoped.refusedCalls, 4)
+    XCTAssertTrue(scoped.underlying === engine)
+    _ = page
   }
 
   // MARK: Downloads in progress

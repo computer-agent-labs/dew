@@ -36,6 +36,9 @@ public final class FaviconLoader {
     @ObservationIgnored var retry: Task<Void, Never>?
     /// Bumped by `store`: a load that started before is stale.
     @ObservationIgnored var generation = 0
+    /// The account data the entry was made for (`FaviconLoader.dataEpoch`): one from before `forgetAll()` writes
+    /// nothing, wherever its load ends.
+    @ObservationIgnored var dataEpoch = 0
     init() {}
   }
 
@@ -54,6 +57,8 @@ public final class FaviconLoader {
   @ObservationIgnored private var pathMonitor: NWPathMonitor?
   @ObservationIgnored private var lastNetworkPath: (online: Bool, interfaces: [String])?
   @ObservationIgnored private var networkRetry: Task<Void, Never>?
+  /// Bumped by `forgetAll()` (an account switch): what was asked for the last account's data writes nothing.
+  @ObservationIgnored private var dataEpoch = 0
 
   public nonisolated static func makeSession() -> URLSession {
     let config = URLSessionConfiguration.ephemeral
@@ -71,6 +76,8 @@ public final class FaviconLoader {
 
   /// Another account's data opens in this process: no icon of the last one's is kept (memory or folder).
   public func forgetAll() {
+    dataEpoch += 1
+    for entry in entries.values { entry.retry?.cancel() }
     entries = [:]
     order = []
     diskCache = nil
@@ -221,6 +228,7 @@ public final class FaviconLoader {
 
   private func insert(_ url: URL) -> Entry {
     let e = Entry()
+    e.dataEpoch = dataEpoch
     entries[url] = e
     order.append(url)
     if order.count > limit {
@@ -247,6 +255,8 @@ public final class FaviconLoader {
 
   private func finish(_ outcome: Outcome, url: URL, entry e: Entry, generation: Int, offline: Bool = false) {
     guard e.generation == generation else { return }   // the engine's image arrived meanwhile (memory and disk)
+    // Started for another account's data (an account switch since): its icon goes nowhere, not into this data's folder.
+    guard e.dataEpoch == dataEpoch else { return }
     e.loading = false
     if case .failed = outcome, offline, !e.offline {
       // An offline try that missed, asked for meanwhile by a caller that may use the network.
@@ -282,7 +292,7 @@ public final class FaviconLoader {
 
   /// Written from the main actor, after the generation check: a slower load can't replace the engine's icon on disk.
   private func save(_ image: NSImage, for url: URL, entry e: Entry) {
-    guard let store = diskCache, FaviconStore.isStorable(url) else { return }
+    guard e.dataEpoch == dataEpoch, let store = diskCache, FaviconStore.isStorable(url) else { return }
     e.onDisk = true
     Task.detached(priority: .utility) { store.save(image, for: url) }
   }

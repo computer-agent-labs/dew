@@ -16,9 +16,11 @@ enum AccountDataWiring {
   /// first time), then picks the signed-in account's folder, or the one no account has. Sets
   /// `options.accountDirectory`. Nil when this launch doesn't divide the Mac's data. Throws when the folders can't be
   /// read or written: the app then opens no one's data.
-  static func open(options: inout LaunchOptions) throws -> AccountData? {
+  /// `websiteDataInUse`: an account switch's last account's folder (Chromium may still have its profiles loaded).
+  static func open(options: inout LaunchOptions, websiteDataInUse: Set<String> = []) throws -> AccountData? {
     guard isOn(options) else { return nil }
-    let folders = AccountDataFolders(root: options.resolvedUserDataDirectory)
+    var folders = AccountDataFolders(root: options.resolvedUserDataDirectory)
+    folders.websiteDataInUse = websiteDataInUse
     let machine = AppDelegate.profileDefaults(options)
     let machineSettings = UserDefaults.standard.persistentDomain(forName: AppDelegate.profileDefaultsDomain(options))
     var registry = try folders.prepare(machineSettings: machineSettings) { copied, settingsFile in

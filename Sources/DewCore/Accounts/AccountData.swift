@@ -14,6 +14,10 @@ import os
 /// runs on it: the app relaunches into that account's folder (`AccountData.place`).
 public struct AccountDataFolders: Sendable {
   public let root: URL
+  /// Website data an account switch in this process just let go of (the folder's name): Chromium unloads a profile
+  /// lazily, so a folder put aside now leaves it where it is, and the next launch's `prepare` sets it aside
+  /// (`setAsideOrphanedWebsiteData`).
+  public var websiteDataInUse: Set<String> = []
   public var accountsDirectory: URL { root.appendingPathComponent(Self.directoryName, isDirectory: true) }
   /// Every account's website data (Chromium's root, `EngineWiring.engineRoot`): each account's profiles are named after
   /// its folder (`<folder>` and `<folder>.Isolated-…`), since Chromium makes profiles only directly in its root, with
@@ -184,7 +188,34 @@ public struct AccountDataFolders: Sendable {
     }
     setAsideLeftOvers(keeping: Set(registry.folders.flatMap(\.unmovedItems)))
     for folder in registry.folders where folder.state == .ready { moveWebsiteData(of: folder.name) }
+    setAsideOrphanedWebsiteData()
     return registry
+  }
+
+  /// Website data whose account folder is gone (put aside while Chromium might still have had it loaded, or a crash in
+  /// the middle of putting it aside) goes to `Left over/<date>/<name>/Chromium/`, a whole profile again, never another
+  /// account's.
+  func setAsideOrphanedWebsiteData() {
+    let fm = FileManager.default
+    let entries = (try? fm.contentsOfDirectory(atPath: websiteDataDirectory.path)) ?? []
+    let names = Set(entries.compactMap { entry -> String? in
+      let name = String(entry.prefix { $0 != "." })
+      return UUID(uuidString: name) != nil ? name : nil
+    })
+    for name in names.sorted() where !websiteDataInUse.contains(name) && !fm.fileExists(atPath: folderURL(name).path) {
+      let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+      let chromium = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+        .appendingPathComponent(name, isDirectory: true).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
+      for (item, profile) in websiteData(of: name) {
+        do {
+          try fm.createDirectory(at: chromium, withIntermediateDirectories: true)
+          try fm.moveItem(at: item, to: chromium.appendingPathComponent(profile))
+          Self.log.notice("put aside website data no account folder has: \(name, privacy: .public)")
+        } catch {
+          Self.log.error("website data of \(name, privacy: .public) not put aside: \(String(describing: error), privacy: .public)")
+        }
+      }
+    }
   }
 
   // MARK: Website data
@@ -382,7 +413,12 @@ public struct AccountDataFolders: Sendable {
       try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)
       try FileManager.default.moveItem(at: folderURL(name), to: aside.appendingPathComponent(name))
       Self.log.notice("put aside a folder another session used: \(name, privacy: .public)")
-      // Its website data goes with it, as a profile of its own again (`<name>/Chromium/Default`, `…/Isolated-…`).
+      // Its website data goes with it, as a profile of its own again (`<name>/Chromium/Default`, `…/Isolated-…`), unless
+      // Chromium may still have it loaded (an account switch just let go of it): then the next launch does.
+      guard !websiteDataInUse.contains(name) else {
+        Self.log.notice("website data of \(name, privacy: .public) put aside at the next launch (just let go of)")
+        return true
+      }
       let chromium = aside.appendingPathComponent(name).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
       for (item, profile) in websiteData(of: name) {
         do {

@@ -267,6 +267,24 @@ void RemoveDeletedProfileFolders(NSString* listDirectory, NSString* root, NSStri
   [fm removeItemAtPath:list error:nil];
 }
 
+// Account data: Local State's record of the profiles last in front (`profile.last_used`, `profile.last_active_profiles`:
+// accounts' profiles once their pages were used) goes before Chromium starts, so it opens none of them by itself.
+void ForgetLastUsedProfiles(NSString* root) {
+  NSString* path = [root stringByAppendingPathComponent:@"Local State"];
+  NSData* data = [NSData dataWithContentsOfFile:path];
+  NSMutableDictionary* state = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+  NSMutableDictionary* profile = [state isKindOfClass:NSMutableDictionary.class] ? state[@"profile"] : nil;
+  if (![profile isKindOfClass:NSMutableDictionary.class] || (!profile[@"last_used"] && !profile[@"last_active_profiles"])) {
+    return;
+  }
+  [profile removeObjectForKey:@"last_used"];
+  [profile removeObjectForKey:@"last_active_profiles"];
+  if (NSData* out = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil]) {
+    [out writeToFile:path atomically:YES];
+    dew::Log("Local State: forgot the profiles last in front (Chromium starts with Default)");
+  }
+}
+
 // Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
 NSArray<NSString*>* ChromiumPatches() {
   NSString* path = [NSBundle.mainBundle.privateFrameworksPath
@@ -324,6 +342,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
                      "audio_input_device_manager=1,media_stream_ui_proxy=1,media_access_query=1");
     }
     command_line->AppendSwitch("no-default-browser-check");
+    if (settings_.accountProfile) {
+      // Each account's profiles are made by the engine (`requestContextForKind:`). Chromium itself starts with `Default`,
+      // no one's, never the profile Local State last saw in front (`profile.last_used`), which would load another
+      // account's profile at launch (measured: a profile named there was made and loaded).
+      command_line->AppendSwitchWithValue("profile-directory", "Default");
+    }
     if (settings_.unpackedExtensions.count) {
       NSMutableArray* paths = [NSMutableArray array];
       for (NSURL* u in settings_.unpackedExtensions) {
@@ -559,6 +583,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   DewEngineSettings* _settings;
   CefRefPtr<dew::App> _app;
   NSMutableDictionary<NSNumber*, DewBrowser*>* _browsers;  // handleIdentifier -> browser (alive until closed)
+  // A switch's stragglers: the last account's browsers still closing after its 5 s. Out of `_browsers` (never the next
+  // account's pages: not listed, not in any profile), kept here until they close.
+  NSMutableSet<DewBrowser*>* _closingAccountBrowsers;
   std::map<std::string, CefRefPtr<CefRequestContext>> _contexts;
   NSMutableSet<NSString*>* _deletedProfileFolders;  // `-setProfileFolder:deleted:`, as in "Deleted Profiles.plist"
   // Off-the-record contexts by ProfileKind.incognito id (a private page's tab id), each its own Chrome OTR profile;
@@ -595,7 +622,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   // Account data (`DewEngineSettings.accountProfile`): the open account's profiles, its shared profile's context (not
   // Chromium's global one) and that context's readiness key, new for each account opened, so a late "initialized" of
   // the one before is told apart.
-  NSString* _accountProfile;
+  NSString* _accountProfile;  // nil with account data: none open (between the two halves of a switch)
+  BOOL _accountMode;
   CefRefPtr<CefRequestContext> _accountContext;
   NSString* _accountContextKey;
   NSInteger _accountSerial;
@@ -726,6 +754,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
+  if (settings.accountProfile) {
+    dew::ForgetLastUsedProfiles(root);
+  }
   dew::RemoveDeletedProfileFolders([engine accountFilesPath], root, settings.accountProfile);
   dew::DropChromiumSessions(root, nil);
   // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last
@@ -764,6 +795,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   if ((self = [super init])) {
     _settings = settings;
     _accountProfile = [settings.accountProfile copy];
+    _accountMode = settings.accountProfile != nil;
     _browsers = [NSMutableDictionary dictionary];
     _downloads = [NSMutableDictionary dictionary];
     _nextHandle = 1;
@@ -796,7 +828,16 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 }
 
 - (NSString*)accountFilesPath {
+  if (_accountMode && !_accountProfile) {
+    return nil;  // no account open: nothing of anyone's is written
+  }
   return _accountProfile ? [self sharedProfilePath] : [self resolvedRoot];
+}
+
+/// Account data, between a switch's two halves: no account's profiles are open, and none may be made (a context made
+/// now would be the last account's, or the next one's before it opened).
+- (BOOL)noAccountOpen {
+  return _accountMode && !_accountProfile;
 }
 
 /// An isolated profile's folder name: the open account's own (`<account>.Isolated-…`) with account data.
@@ -808,7 +849,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 /// The open account's shared profile (account data only), made when first asked for: Chrome loads it asynchronously
 /// (`whenProfileReady:`).
 - (CefRefPtr<CefRequestContext>)accountContext {
-  if (!_accountContext) {
+  if (!_accountContext && _accountProfile) {
     _accountContextKey = [NSString stringWithFormat:@"account#%ld", (long)++_accountSerial];
     CefRequestContextSettings rs;
     CefString(&rs.cache_path) = dew::ToStd([self sharedProfilePath]);
@@ -854,6 +895,11 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 // MARK: Profiles
 
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
+  if ([self noAccountOpen]) {
+    // Every caller treats no context as nothing to do (cookies, settings: none; a browser: closed, never made).
+    dew::Log("no account's profiles are open: no %s context", DewProfileContextKey(kind, profileID).UTF8String);
+    return nullptr;
+  }
   switch (kind) {
     case DewProfileKindShared:
       return _accountProfile ? [self accountContext] : CefRequestContext::GetGlobalContext();
@@ -913,6 +959,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     [_deletedProfileFolders addObject:name];
   } else {
     [_deletedProfileFolders removeObject:name];
+  }
+  if ([self noAccountOpen]) {
+    return;
   }
   NSString* list = [[self accountFilesPath] stringByAppendingPathComponent:dew::kDeletedProfileFolders];
   [NSFileManager.defaultManager createDirectoryAtPath:[self accountFilesPath] withIntermediateDirectories:YES attributes:nil error:nil];
@@ -986,6 +1035,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 // context"): the first page of a separate-cookies (or private) workspace used to be a browser that never existed.
 // Creations wait for OnRequestContextInitialized instead.
 - (void)whenProfileReady:(DewProfileKind)kind profileID:(NSString*)profileID run:(void (^)(void))block {
+  if ([self noAccountOpen]) {
+    return;  // its browser was closed, never made (`createBrowserWithURL:`)
+  }
   if (kind == DewProfileKindShared && !_accountProfile) {
     block();
     return;
@@ -1277,17 +1329,20 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
                          profileID:(NSString*)profileID
                    backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden {
-  if (kind == DewProfileKindIsolated) {
+  // Quitting or switching: closed, never made, and no profile is looked up for it (a switch's would be the last
+  // account's, made again).
+  const BOOL refused = _quitting || _shutDown || _switching;
+  if (kind == DewProfileKindIsolated && !refused) {
     [self setProfileFolder:profileID deleted:NO];  // a page in it again: the profile is used, its folder stays
   }
   DewBrowser* browser = [[DewBrowser alloc] initWithEngine:self
                                              profileKind:kind
                                                profileID:profileID
-                                          requestContext:[self requestContextForKind:kind profileID:profileID]
+                                          requestContext:refused ? nullptr : [self requestContextForKind:kind profileID:profileID]
                                          backgroundColor:backgroundColor
                                                   active:!hidden
                                                 internal:NO];
-  if (_quitting || _shutDown || _switching) {
+  if (refused) {
     [browser close:YES];  // never created: finishes synchronously
     return browser;
   }
@@ -1311,6 +1366,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 
 - (void)unregisterBrowser:(DewBrowser*)browser {
   [_browsers removeObjectForKey:@(browser.handleIdentifier)];
+  [_closingAccountBrowsers removeObject:browser];
   [self browserUnregistered:browser];
   if (browser.profileKind == DewProfileKindIncognito) {
     [self releaseIncognitoContextIfUnused:browser.profileIdentifier];
@@ -1319,6 +1375,11 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 
 - (DewBrowser*)browserForCefIdentifier:(int)identifier {
   for (DewBrowser* b in _browsers.allValues) {
+    if (b.cefIdentifier == identifier) {
+      return b;
+    }
+  }
+  for (DewBrowser* b in _closingAccountBrowsers) {  // so Chrome's callbacks while it closes them still find them
     if (b.cefIdentifier == identifier) {
       return b;
     }
@@ -2261,8 +2322,19 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   const BOOL timedOut = now - _switchStartedMs > 5000;
   if ((quiet && now - _switchQuiescentSinceMs >= 100) || timedOut) {
     if (timedOut) {
-      dew::Log("switching profiles: still %lu browsers / %zu live CEF browsers / %zu ghost windows after 5 s (%s)",
+      dew::Log("switching profiles: still %lu browsers / %zu live CEF browsers / %zu ghost windows after 5 s (%s): closed "
+              "again and set apart, never the next account's",
               (unsigned long)_browsers.count, dew::LiveBrowserCount(), dew::LiveGhostWindowCount(), dew::LiveBrowserSummary().c_str());
+      if (!_closingAccountBrowsers) {
+        _closingAccountBrowsers = [NSMutableSet set];
+      }
+      for (DewBrowser* b in _browsers.allValues) {
+        [b close:YES];
+        [_closingAccountBrowsers addObject:b];
+      }
+      [_browsers removeAllObjects];
+      dew::CloseAllLiveBrowsers();
+      dew::CloseAllGhostWindows();
     }
     [self letGoOfAccountProfile];
     completion();
@@ -2301,11 +2373,24 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   _deletedProfileFolders = nil;
   [self forgetMediaOrigins];
   dew::Log("closed account profile %s in %.0f ms: %zu contexts let go", _accountProfile.UTF8String, dew::NowMs() - _switchStartedMs, let);
+  // No account's profiles are open until `openAccountProfile:`: nothing makes a context meanwhile (`noAccountOpen`).
+  _accountProfile = nil;
 }
 
 - (void)openAccountProfile:(NSString*)name {
   if (_shutDown || !_switching) {
     return;
+  }
+  // Nothing of another account's may be the next one's: no context can be made while none is open, and any found
+  // anyway goes (logged).
+  const size_t stale = _contexts.size() + _incognitoContexts.size() + (_accountContext ? 1 : 0);
+  if (stale) {
+    dew::Log("opening account profile %s: dropped %zu contexts made while none was open", name.UTF8String, stale);
+    _accountContext = nullptr;
+    _accountContextKey = nil;
+    _contexts.clear();
+    _incognitoContexts.clear();
+    [_initializedContextKeys removeAllObjects];
   }
   _accountProfile = [name copy];
   // Its profiles aren't loaded (an account's profiles let go earlier in this run are kept by nothing but Chrome's

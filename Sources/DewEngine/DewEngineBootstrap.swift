@@ -116,15 +116,15 @@ public enum DewEngineBootstrap {
 
   /// The open account's profiles (account data), and Chromium's root.
   @MainActor public static func accountProfile(_ engine: any BrowserEngine) -> String? {
-    (engine as? CEFBrowserEngine)?.core.accountProfile
+    (engine.underlying as? CEFBrowserEngine)?.core.accountProfile
   }
   @MainActor public static func engineRoot(_ engine: any BrowserEngine) -> URL? {
-    (engine as? CEFBrowserEngine)?.core.userDataDirectory
+    (engine.underlying as? CEFBrowserEngine)?.core.userDataDirectory
   }
 
   /// Synchronous engine teardown for `applicationWillTerminate` (closes browsers, CefShutdown).
   @MainActor public static func shutdownNow(_ engine: any BrowserEngine) {
-    (engine as? CEFBrowserEngine)?.shutdownNow()
+    (engine.underlying as? CEFBrowserEngine)?.shutdownNow()
   }
 
   /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB).
@@ -134,7 +134,7 @@ public enum DewEngineBootstrap {
 
   /// Engine diagnostics (browser/ghost window counts, pump, pipe) for tests and perf runs.
   @MainActor public static func diagnostics(_ engine: any BrowserEngine) -> [String: Any] {
-    guard let e = engine as? CEFBrowserEngine else { return [:] }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return [:] }
     var d = e.core.debugInfo()
     d["unintendedGhostKeyCount"] = DewEngineCore.unintendedGhostKeyCount()
     return d
@@ -143,18 +143,18 @@ public enum DewEngineBootstrap {
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {
-    (engine as? CEFBrowserEngine)?.core.pumpStats() ?? [:]
+    (engine.underlying as? CEFBrowserEngine)?.core.pumpStats() ?? [:]
   }
 
   /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
   @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
-    guard let e = engine as? CEFBrowserEngine else { return nil }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
     return await e.extensionsController.extensions(inIsolatedProfile: profileID)
   }
 
   /// Last extension-sync report per isolated profile id and the number of finished syncs (tests).
   @MainActor public static func isolatedExtensionSyncState(_ engine: any BrowserEngine) -> (reports: [String: [String]], count: Int) {
-    guard let e = engine as? CEFBrowserEngine else { return ([:], 0) }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return ([:], 0) }
     return (e.extensionsController.isolatedSyncReports, e.extensionsController.isolatedSyncCount)
   }
 
@@ -181,7 +181,7 @@ public enum DewEngineBootstrap {
   /// Quit-test helper: in every open page, runs `script` with a user gesture (results returned, 5 s cap per page);
   /// opens DevTools for the first file:// page.
   @MainActor public static func quitTestExercise(_ engine: any BrowserEngine, script: String) async -> [String] {
-    guard let e = engine as? CEFBrowserEngine else { return ["not CEF"] }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return ["not CEF"] }
     var devtools = false
     var out: [String] = []
     for b in e.core.allBrowsers() where !b.isInternal && !b.isClosed {
@@ -200,7 +200,7 @@ public enum DewEngineBootstrap {
 
   /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.
   @MainActor public static func evaluateInPage(_ engine: any BrowserEngine, host: String, script: String) async -> String? {
-    guard let e = engine as? CEFBrowserEngine,
+    guard let e = engine.underlying as? CEFBrowserEngine,
           let b = e.core.allBrowsers().first(where: { !$0.isInternal && !$0.isClosed && $0.url?.host == host }) else { return nil }
     return await withCheckedContinuation { c in
       b.evaluateJavaScript(script, userGesture: true) { json, err in c.resume(returning: json ?? "err:\(err ?? "?")") }
@@ -215,7 +215,7 @@ public enum DewEngineBootstrap {
 
   /// Cookies Chromium would send to `url` in the shared profile (tests / diagnostics).
   @MainActor public static func cookies(_ engine: any BrowserEngine, for url: URL) async -> [HTTPCookie] {
-    guard let e = engine as? CEFBrowserEngine else { return [] }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return [] }
     return await withCheckedContinuation { c in
       e.core.cookies(for: url, profile: .shared, profileID: nil) { c.resume(returning: $0) }
     }
@@ -224,7 +224,7 @@ public enum DewEngineBootstrap {
   /// Imports cookies against `scheme://host/path` instead of `ChromiumCookieRules.setURL`'s choice (tests of the
   /// source scheme Chromium records).
   @MainActor public static func importCookies(_ engine: any BrowserEngine, _ cookies: [CookieRecord], profile: ProfileKind, scheme: String) async -> Int {
-    guard let e = engine as? CEFBrowserEngine else { return 0 }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return 0 }
     let (kind, id) = CEFBrowserEngine.coreProfile(profile)
     let list = cookies.map { record -> DewCookie in
       let c = CEFBrowserEngine.coreCookie(record)
@@ -238,7 +238,7 @@ public enum DewEngineBootstrap {
 
   /// Test hook: Chrome's New Tab pages opened within `seconds` are dropped like Web Store post-install tabs.
   @MainActor public static func suppressPostInstallTabs(_ engine: any BrowserEngine, seconds: TimeInterval) {
-    (engine as? CEFBrowserEngine)?.core.suppressPostInstallTabs(for: seconds)
+    (engine.underlying as? CEFBrowserEngine)?.core.suppressPostInstallTabs(for: seconds)
   }
 
   /// Raw DevTools protocol call on a page (tests).
@@ -251,7 +251,7 @@ public enum DewEngineBootstrap {
 
   /// Raw browser-level DevTools protocol call over the in-process pipe (tests).
   @MainActor public static func browserDevTools(_ engine: any BrowserEngine, method: String, params: String?, session: String? = nil) async -> (String?, String?) {
-    guard let e = engine as? CEFBrowserEngine else { return (nil, "not a CEF engine") }
+    guard let e = engine.underlying as? CEFBrowserEngine else { return (nil, "not a CEF engine") }
     return await withCheckedContinuation { c in
       e.core.browserDevToolsMethod(method, paramsJSON: params, sessionID: session) { r, err in c.resume(returning: (r, err)) }
     }

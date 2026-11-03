@@ -529,6 +529,28 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(registry.folders.map(\.name), [data.folderName])
   }
 
+  func testAFolderJustLetGoOfLeavesItsWebsiteDataForTheNextLaunch() throws {
+    let data = try launch(nil)
+    let web = folders.websiteDataDirectory
+    try write("\(data.folderName)/Cookies", "bob's logins", in: web)
+    try write("Local State", "{}", in: web)
+    try write("Default/Preferences", "{}", in: web)
+    // An account switch just let go of it (Chromium may still have it loaded): the folder goes, its profile stays put.
+    var switching = folders!
+    switching.websiteDataInUse = [data.folderName]
+    XCTAssertTrue(switching.putAside(data.folderName))
+    XCTAssertEqual(read("\(data.folderName)/Cookies", in: web), "bob's logins", "left where it is for now")
+    _ = try switching.prepare()
+    XCTAssertEqual(read("\(data.folderName)/Cookies", in: web), "bob's logins", "not swept while it's in use")
+    // The next launch: set aside with the rest of it, a whole profile again; Chromium's own files stay.
+    _ = try folders.prepare()
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(data.folderName).path))
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent("Left over"), includingPropertiesForKeys: nil)
+    XCTAssertTrue(aside.contains { read("\(data.folderName)/Chromium/Default/Cookies", in: $0) == "bob's logins" })
+    XCTAssertEqual(read("Local State", in: web), "{}")
+    XCTAssertEqual(read("Default/Preferences", in: web), "{}")
+  }
+
   func testAFolderPutAsideTakesItsWebsiteDataWithIt() throws {
     let data = try launch(nil)
     let web = folders.websiteDataDirectory

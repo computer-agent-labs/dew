@@ -94,23 +94,51 @@ extension SelfTestRunner {
     check("account-a-isolated-back", isoA2.contains("iso=A"), isoA2)
     check("private-page-closed-by-switch", DewEngineBootstrap.isClosed(p.handle) && DewEngineBootstrap.isClosed(b.handle) && DewEngineBootstrap.isClosed(bIso.handle), "")
 
-    // 4. A page asked for while the switch closes everything is never made in the next account.
+    // 4. A page asked for while the switch closes everything is never made in the next account: one asked for just
+    // before, one while it closes, one between its halves (A let go, B not open: no profile is open at all).
     let late = harness.newTab(url: fixture("basic.html?late=1"), select: false)
-    let switching = Task {
-      await engine.closeAccountProfiles()
-      engine.openProfiles(ofAccount: SelfTestAccounts.folderB)
-    }
+    let closing = Task { await engine.closeAccountProfiles() }
+    try? await Task.sleep(for: .milliseconds(30))   // the close has started
     let during = harness.newTab(url: fixture("basic.html?during=1"), select: false)
-    await switching.value
-    check("pages-asked-for-during-switch-closed", DewEngineBootstrap.isClosed(late.handle) && DewEngineBootstrap.isClosed(during.handle),
-          "late=\(DewEngineBootstrap.isClosed(late.handle)) during=\(DewEngineBootstrap.isClosed(during.handle))")
+    await closing.value
+    let between = harness.newTab(url: fixture("basic.html?between=1"), select: false)
+    let readBetween = await engine.allCookies(profile: .shared)
+    let fixtureHost = fixture("basic.html").host ?? "127.0.0.1"
+    let cookie = HTTPCookie(properties: [.domain: fixtureHost, .path: "/", .name: "between", .value: "1", .expires: Date().addingTimeInterval(86_400)])!
+    let wroteBetween = await engine.setCookies([cookie], profile: .shared)
+    await engine.flushCookies(profile: .shared)
+    check("pages-asked-for-during-switch-closed",
+          DewEngineBootstrap.isClosed(late.handle) && DewEngineBootstrap.isClosed(during.handle) && DewEngineBootstrap.isClosed(between.handle),
+          "late=\(DewEngineBootstrap.isClosed(late.handle)) during=\(DewEngineBootstrap.isClosed(during.handle)) between=\(DewEngineBootstrap.isClosed(between.handle))")
+    check("no-profile-between-switch-halves", readBetween.isEmpty && wroteBetween == 0,
+          "read \(readBetween.count) cookies, wrote \(wroteBetween) while no account was open")
+    engine.openProfiles(ofAccount: SelfTestAccounts.folderB)
+    let b2 = harness.newTab(url: fixture("basic.html?account=b-again"))
+    _ = await waitLoaded(b2.handle)
+    let docB2 = await documentCookie(b2.handle)
+    check("next-account-opens-its-own-profile", docB2.contains("acct=B") && !docB2.contains("acct=A") && !docB2.contains("between"),
+          "cookie=\(docB2)")
+    await engine.flushCookies(profile: .shared)
+    // (Chromium keeps cookie values encrypted on disk: names only.)
+    let storeA = Self.cookieNames(in: cookiesA), storeB = Self.cookieNames(in: profilesB.appendingPathComponent("Cookies"))
+    check("nothing-written-between-halves", !storeB.contains("between") && storeA == ["acct"], "A's store: \(storeA), B's: \(storeB)")
 
-    // 5. What still holds account A's profile files open after it was let go (Chrome unloads a profile nothing keeps).
-    try? await Task.sleep(for: .seconds(2))
-    let held = Self.openFiles(under: profilesA)
+    // 5. Chrome unloads a profile nothing keeps: none of A's files is still open a moment after the switch.
+    var held: [String] = []
+    for _ in 0..<10 {
+      held = Self.openFiles(under: profilesA)
+      if held.isEmpty { break }
+      try? await Task.sleep(for: .milliseconds(500))
+    }
     metrics["accountProfileFilesStillOpen"] = Double(held.count)
-    notes.append("account A files still open 2 s after the switch: \(held.count) (\(held.prefix(5).joined(separator: ", ")))")
-    check("old-account-profile-let-go", true, "\(held.count) files of account A still open 2 s after the switch")
+    check("old-account-profile-let-go", held.isEmpty, "\(held.count) files of account A still open 5 s after the switch: \(held.prefix(5))")
+
+    // 6. The profile Chromium starts with is `Default`, whichever account's pages were used (pinned with
+    // --profile-directory): `profile.last_used` in Local State only says which was in front.
+    let localState = (try? Data(contentsOf: root.appendingPathComponent("Local State")))
+      .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    let lastUsed = (localState?["profile"] as? [String: Any])?["last_used"] as? String
+    notes.append("Local State profile.last_used after using both accounts: \(lastUsed ?? "nil")")
     for t in harness.tabs where !DewEngineBootstrap.isClosed(t.handle) { harness.closeTab(t) }
   }
 

@@ -79,7 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let defaults = accountData.map(AccountDataWiring.accountDefaults) ?? machineDefaults
       // Dev instances and test runs take `dew` commands unless turned off (`Preferences.allowCommandLineControl`).
       if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
-      let services = try AppServices(engine: engine, userDataDirectory: options.dataDirectory, defaults: defaults,
+      // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
+      // reach the next account's profiles.
+      let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
       // The first window's state, active from the start: the systems below and the first side effects act on it.

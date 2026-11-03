@@ -180,8 +180,8 @@ void DewForgetProfileExtensionStates(void);
 /// The shared profile's folder (the open account's, else Chromium's global `Default`).
 - (NSString*)sharedProfilePath;
 /// Where the engine keeps its own files about the open account's profiles (the media answers, deleted isolated
-/// profiles): its shared profile's folder, else the root.
-- (NSString*)accountFilesPath;
+/// profiles): its shared profile's folder, else the root; nil with account data while none is open (a switch).
+- (nullable NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.

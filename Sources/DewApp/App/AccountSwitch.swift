@@ -38,10 +38,11 @@ extension AppDelegate {
     Task { @MainActor in
       let clock = ContinuousClock()
       let started = clock.now
+      let lastFolder = accountData?.folderName
       let letGo = await closeAccountData()
       let closed = clock.now
       do {
-        accountData = try AccountDataWiring.open(options: &options)
+        accountData = try AccountDataWiring.open(options: &options, websiteDataInUse: Set([lastFolder].compactMap { $0 }))
       } catch {
         AccountDataWiring.failed(error)
       }
@@ -111,6 +112,12 @@ extension AppDelegate {
     weak var passwords: PasswordsSystem?
     weak var accountData: AccountData?
     weak var library: BrowserLibrary?
+    weak var runtime: TabRuntime?
+    weak var session: SessionStore?
+    weak var historyIndex: HistoryIndex?
+    weak var downloads: DownloadsModel?
+    /// The private side's chat controller (`AppServices.dewAgentChat`, in `Private/`), if there is one.
+    weak var chat: AnyObject?
 
     @MainActor var alive: [String] {
       var names: [String] = []
@@ -122,11 +129,16 @@ extension AppDelegate {
       if passwords != nil { names.append("PasswordsSystem") }
       if accountData != nil { names.append("AccountData") }
       if library != nil { names.append("BrowserLibrary") }
+      if runtime != nil { names.append("TabRuntime") }
+      if session != nil { names.append("SessionStore") }
+      if historyIndex != nil { names.append("HistoryIndex") }
+      if downloads != nil { names.append("DownloadsModel") }
+      if let chat { names.append(String(describing: type(of: chat))) }
       return names
     }
 
     @MainActor var addresses: [String] {
-      let objects: [AnyObject?] = [services, app, library, accountData]
+      let objects: [AnyObject?] = [services, app, library, accountData, runtime, session, historyIndex, downloads, chat]
       return objects.compactMap { $0.map { "\(Unmanaged.passUnretained($0).toOpaque())" } }
     }
   }
@@ -135,7 +147,12 @@ extension AppDelegate {
   /// account's profiles. The windows open now are what this account's data reopens next time.
   private func closeAccountData() async -> LetGo {
     let letGo = LetGo(services: services, app: firstApp, commands: commandSystem, backend: services?.backend,
-                      extensions: services?.extensions, passwords: passwords, accountData: accountData, library: services?.library)
+                      extensions: services?.extensions, passwords: passwords, accountData: accountData, library: services?.library,
+                      runtime: services?.runtime, session: services?.session, historyIndex: services?.historyIndex,
+                      downloads: services?.downloads, chat: services.flatMap { AppExtras.core?.chatObject(of: $0) })
+    // First: whatever this account's work asks the engine from now on (a sync tick, an import, a cloud-session load
+    // still running) is refused, so none of it reaches the next account's profiles.
+    (services?.engine as? AccountScopedEngine)?.close()
     quickSearch.forgetContent()
     glassIntro = nil
     signInIntro = nil

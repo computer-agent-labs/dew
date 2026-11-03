@@ -119,6 +119,8 @@ public final class DewAccount {
 
   @ObservationIgnored public private(set) var token: String?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
+  /// Its data closed (`stop()`): a sync still running for it reads and writes nothing more (`ownsOpenData`).
+  @ObservationIgnored private var isStopped = false
   @ObservationIgnored private var pendingLinkToken: String?
   @ObservationIgnored private var handledLinkTokens: [String: Date] = [:]
   @ObservationIgnored private var linkPromptDeclinedAt: Date?
@@ -164,7 +166,7 @@ public final class DewAccount {
   /// Signed in, and the data this launch has open is the signed-in account's: what reads or writes the account's cloud
   /// session (sync) waits for this. False only while a stored session isn't placed yet (its first check-in places it).
   public var ownsOpenData: Bool {
-    guard isSignedIn, token != nil else { return false }
+    guard isSignedIn, token != nil, !isStopped else { return false }
     guard let accountData else { return true }
     return accountData.owns(profile?.userID)
   }
@@ -178,6 +180,7 @@ public final class DewAccount {
 
   /// Another account's data opens in this process: this object's check-ins stop (the next data's backend has its own).
   public func stop() {
+    isStopped = true
     timers.forEach { $0.cancel() }
     timers = []
     accountData = nil

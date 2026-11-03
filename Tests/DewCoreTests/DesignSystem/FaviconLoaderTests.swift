@@ -139,6 +139,31 @@ final class FaviconLoaderTests: XCTestCase {
     try await waitUntil("written") { FileManager.default.fileExists(atPath: storedFile.path) }
   }
 
+  /// Account switch: an icon still loading for the last account's data isn't saved into the next account's folder
+  /// (nor shown from its cache).
+  func testAnIconStillLoadingForTheLastAccountIsntSavedForTheNext() async throws {
+    StubNetwork.reset { _ in .slow(FaviconTestImages.png(width: 32, height: 32), seconds: 0.3) }
+    let loader = makeLoader()
+    let first = loader.entry(for: favicon, persist: true)   // the last account's page asks
+    try await Task.sleep(for: .milliseconds(50))
+    loader.forgetAll()
+    let next = directory.appendingPathComponent("next-account", isDirectory: true)
+    loader.useDiskCache(at: next)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertNil(first.image, "the forgotten entry gets nothing")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: FaviconStore(directory: next).fileURL(for: favicon).path),
+                   "nothing written into the next account's icons")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: storedFile.path), "nor into the last one's")
+    XCTAssertEqual(loader.memorySummary.entries, 0)
+    // The next account's own page asking for it: loaded and kept in its folder.
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let own = loader.entry(for: favicon, persist: true)
+    try await waitUntil("image") { own.image != nil }
+    try await waitUntil("written for the next account") {
+      FileManager.default.fileExists(atPath: FaviconStore(directory: next).fileURL(for: favicon).path)
+    }
+  }
+
   func testNetworkIconsAreKeptOnDisk() async throws {
     StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 64, height: 64)) }
     let entry = makeLoader().entry(for: favicon, persist: true)

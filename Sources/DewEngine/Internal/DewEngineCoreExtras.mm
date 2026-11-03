@@ -306,6 +306,9 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
 }
 
 - (NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>*)mediaOrigins {
+  if (![self accountFilesPath]) {
+    return [NSMutableDictionary dictionary];  // no account open: nothing read, nothing kept
+  }
   NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* __strong& origins = g_mediaOrigins;
   if (!origins) {
     origins = [NSMutableDictionary dictionary];
@@ -320,7 +323,8 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
 }
 
 - (NSURL*)mediaOriginsFile {
-  return [NSURL fileURLWithPath:[[self accountFilesPath] stringByAppendingPathComponent:@"dew-media-origins.plist"]];
+  NSString* files = [self accountFilesPath];
+  return files ? [NSURL fileURLWithPath:[files stringByAppendingPathComponent:@"dew-media-origins.plist"]] : nil;
 }
 
 - (void)noteMediaOrigin:(const std::string&)siteURL profile:(DewProfileKind)kind profileID:(NSString*)profileID {
@@ -345,7 +349,9 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
       saved[key] = [origins.allObjects sortedArrayUsingSelector:@selector(compare:)];
     }
   }];
-  [saved writeToURL:[self mediaOriginsFile] error:nil];
+  if (NSURL* file = [self mediaOriginsFile]) {
+    [saved writeToURL:file error:nil];
+  }
 }
 
 - (void)forgetMediaOriginsOfPrivateProfile:(NSString*)profileID {

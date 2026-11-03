@@ -182,7 +182,6 @@ final class QuickSearchPanel {
     panel.setFrame(frame, display: true)
   }
 
-  /// Closes the panel; its bar goes with it.
   /// Another account's data opens in this process: the bar and what it showed go (the panel stays for the next one).
   func forgetContent() {
     hide()
@@ -192,6 +191,7 @@ final class QuickSearchPanel {
     system = nil
   }
 
+  /// Closes the panel; its bar goes with it.
   func hide() {
     guard let panel, panel.isVisible else { return }
     panel.handedOff = NSApp.keyWindow as? MiniWindow
