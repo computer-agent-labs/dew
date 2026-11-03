@@ -134,6 +134,8 @@ public enum PasswordsPageScript {
       });
       el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
       el.addEventListener('keydown', function (e) {
+        // The user's own keys only: page script must not drive the list (a synthetic Enter would ask for a fill).
+        if (!e.isTrusted) return;
         var key = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'escape' }[e.key];
         if (key && listShowing && (key !== 'enter' || highlighted)) {
           e.preventDefault(); e.stopPropagation();

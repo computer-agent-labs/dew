@@ -6,16 +6,30 @@
 // Wire format as the real server speaks it: `Authorization: Bearer dew_…`, JSON, 2xx = success,
 // `{"error": {"code", "message"}}` otherwise (401 `unauthorized` for a missing or unknown token).
 //
-// Areas (one module each, so tracks don't collide): account.mjs (sign-in, users, plans, limits), sync.mjs (dumps).
+// Areas (one module each, so tracks don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (snapshots),
+// dewAgent.mjs (chat, models, transcribe, search), google.mjs (the Google suggestion and S2 favicon endpoints the iOS
+// app calls natively, at /mock-api/__google/…). presets.mjs builds deterministic desktop sessions for the iOS app's
+// runs: `POST /__mock/dump {email, preset: "baseline"|"large"|"heavy", options?}` plants one (sync.mjs documents it).
 //
 // Test controls (all under /mock-api/__mock):
 //   GET    /__mock/state                 users (tokens included — mock data only), counters
 //   DELETE /__mock/state                 reset everything
-//   GET    /__mock/requests?path=P       last requests to P (method, headers incl. authorization, body excerpt)
-//   GET    /__mock/magic-link?email=E    the last sign-in link mailed to E ({url, deepLink, userId, token})
-//   POST   /__mock/user                  create/update a user {email, name?, plan?, limits?, status?}
+//   GET    /__mock/requests?path=P       last requests to P (method, headers incl. authorization and user-agent, body
+//                                        excerpt)
+//   GET    /__mock/magic-link?email=E    the last sign-in email to E ({code, linkToken, url})
+//   POST   /__mock/user                  create/update a user {email, name?, withToken?} (→ {user, token?})
+import crypto from 'node:crypto';
+import {existsSync} from 'node:fs';
+
 import {createAccountRoutes} from './account.mjs';
 import {createSyncRoutes} from './sync.mjs';
+import {createGoogleRoutes, newGoogleState} from './google.mjs';
+import {createReportsRoutes} from './reports.mjs';
+
+/// The areas Dew's own build adds (Private/scripts/mock-dew/areas.mjs: its `create…Routes(ctx)` functions, in the order
+/// they answer). A checkout without it has none.
+const areasURL = new URL('../../Private/scripts/mock-dew/areas.mjs', import.meta.url);
+const optionalAreas = existsSync(areasURL) ? (await import(areasURL.href)).default : [];
 
 export function createDewMock(helpers) {
   const {sendJSON} = helpers;
@@ -62,7 +76,7 @@ export function createDewMock(helpers) {
     },
   };
 
-  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx)];
+  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), createDewAgentRoutes(ctx), createGoogleRoutes(ctx)];
 
   async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {
@@ -105,7 +119,9 @@ export function createDewMock(helpers) {
     if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') body = await helpers.readBody(req, 64 * 1024 * 1024, true);
     const entry = {method: req.method, path, time: Date.now(), headers: {
       authorization: req.headers.authorization || null, contentType: req.headers['content-type'] || null,
-      appVersion: req.headers['app-version'] || null, appBuild: req.headers['app-build'] || null, accept: req.headers.accept || null,
+      deviceId: req.headers['dew-device-id'] || null, deviceName: req.headers['dew-device-name'] || null,
+      client: req.headers['dew-client'] || null, accept: req.headers.accept || null, ifNoneMatch: req.headers['if-none-match'] || null,
+      userAgent: req.headers['user-agent'] || null,
     }, bodyExcerpt: body ? body.toString('utf8', 0, Math.min(body.length, 2000)) : null, bodyLength: body ? body.length : 0};
     const list = requests.get(path) || [];
     list.push(entry);
@@ -127,5 +143,5 @@ export function createDewMock(helpers) {
 }
 
 function newState() {
-  return {users: new Map(), magicLinks: new Map(), counters: {}};
+  return {users: new Map(), magicLinks: new Map(), legacyAccounts: new Map(), counters: {}, google: newGoogleState()};
 }

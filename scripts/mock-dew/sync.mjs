@@ -1,9 +1,17 @@
 // Mock Dew sync: live sync's records. See index.mjs.
 //
 // Test controls (under /mock-api):
-//   GET  /__mock/dump?email=E          {properties, dump (parsed), violations, multipart (structure issues), uploads}
-//   POST /__mock/dump                  {email, dump (object or JSON text), properties?}: plant a dump (a real one or
-//                                      anything) and its lastDump (default: the dump's own properties) → {violations}
+//   GET  /__mock/dump?email=E          {head, dump (the head's session, parsed), violations, uploads, commits}
+//   POST /__mock/dump                  {email, dump (object or JSON text), deviceId?, deviceName?, appVersion?, format?}:
+//                                      make a session the head, as another device would (→ {head, violations})
+//                                      Or {email, preset: "baseline"|"large"|"heavy", options?, ...}: the same with a
+//                                      generated desktop session (presets.mjs; the user's id, time = now, options e.g.
+//                                      {pages: 5000, origin}) → {head, violations, preset, tabs}
+//   GET  /__mock/presets               the preset names
+import crypto, {createHash} from 'node:crypto';
+import {deflateRawSync, inflateRawSync} from 'node:zlib';
+import {buildPreset, PRESETS} from './presets.mjs';
+
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
   // `GET /v1/me` (account.mjs) still answers a sync head: there's none any more.
@@ -85,31 +93,10 @@ export function createSyncRoutes(ctx) {
       return sendJSON(res, 200, {exists: false, method: 'PUT', url: blobURL(user, b.sha256),
         headers: {'x-amz-checksum-sha256': Buffer.from(b.sha256, 'hex').toString('base64'), 'x-amz-sdk-checksum-algorithm': 'SHA256'}});
     }
-    if (m === 'POST' && path === '/v1/sync/snapshots') {
-      const user = ctx.requireUser(req, res); if (!user) return;
-      const b = body();
-      const blob = user.blobs.get(b.sha256);
-      if (!blob) return ctx.sendError(res, 409, 'not_uploaded', 'The session wasn\'t uploaded yet.');
-      if (blob.length !== b.size) return ctx.sendError(res, 409, 'upload_mismatch', 'The uploaded session doesn\'t match. Upload it again.');
-      if (!b.force && (user.head?.version || 0) !== b.baseVersion) {
-        return sendJSON(res, 409, {error: {code: 'conflict', message: 'Another device saved a newer session.', head: ctx.headView(user)}});
-      }
-      const {baseVersion, force, ...meta} = b;
-      return sendJSON(res, 201, {head: commit(user, meta)});
-    }
-    if (m === 'GET' && (match = path.match(/^\/v1\/sync\/snapshots\/([^/]+)$/))) {
-      const user = ctx.requireUser(req, res); if (!user) return;
-      const snapshot = user.snapshots.find((s) => s.id === match[1]);
-      if (!snapshot) return ctx.sendError(res, 404, 'not_found', 'No such cloud session.');
-      return sendJSON(res, 200, {url: blobURL(user, snapshot.sha256)});
-    }
-    if (m === 'DELETE' && path === '/v1/sync') {
-      const user = ctx.requireUser(req, res); if (!user) return;
-      user.head = null; user.snapshots = []; user.blobs.clear(); user.dump = null;
-      return ctx.send(res, 204, '');
-    }
-
-    if (mount === 'api' && path === '/__mock/dump') {
+    if (path === '/__mock/records') {
+      const email = m === 'GET' ? r.q.get('email') : body().email;
+      const user = state.users.get(String(email || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
       if (m === 'GET') {
         const l = live(user);
         return sendJSON(res, 200, {epoch: l.epoch, seq: l.seq, pushes: l.pushes, records: [...l.rows.values()].sort((a, b) => a.seq - b.seq).map(rowView)});
@@ -118,14 +105,25 @@ export function createSyncRoutes(ctx) {
         const b = body();
         const user = state.users.get(String(b.email || '').toLowerCase());
         if (!user) return sendJSON(res, 404, {error: 'no such user'});
-        const text = typeof b.dump === 'string' ? b.dump : JSON.stringify(b.dump);
-        let parsed = null;
-        try { parsed = JSON.parse(text); } catch { parsed = null; }
-        user.dump = text;
-        user.lastDump = b.properties !== undefined ? b.properties : (parsed && parsed.properties) || null;
-        user.dumpViolations = validateDump(text, user.lastDump, user.id);
-        user.multipartIssues = [];
-        return sendJSON(res, 200, {ok: true, violations: user.dumpViolations});
+        let preset = null;
+        if (b.preset !== undefined) {
+          preset = buildPreset(String(b.preset), {...(b.options || {}), userId: user.id, time: Date.now() / 1000});
+          if (!preset) return sendJSON(res, 400, {error: `unknown preset; known: ${PRESETS.join(', ')}`});
+        }
+        const text = preset ? JSON.stringify(preset.dump) : typeof b.dump === 'string' ? b.dump : JSON.stringify(b.dump);
+        let properties = {};
+        try { properties = JSON.parse(text).properties || {}; } catch { properties = {}; }
+        const blob = deflateRawSync(Buffer.from(text, 'utf8'));
+        const sha256 = createHash('sha256').update(blob).digest('hex');
+        user.blobs.set(sha256, blob);
+        const head = commit(user, {
+          sha256, size: blob.length, encoding: 'deflate', format: b.format || 'dew-session', formatVersion: b.formatVersion ?? 1,
+          appVersion: b.appVersion || properties.appBuild || '0.0.0', deviceId: b.deviceId || 'mock-other-device',
+          deviceName: b.deviceName || properties.deviceName || 'Another Mac', includesCookies: !!properties.options?.includeCookies,
+          includesPrivate: !!properties.options?.includePrivate, clientTime: properties.time ?? Date.now() / 1000,
+        });
+        return sendJSON(res, 200, {ok: true, head, violations: user.dumpViolations,
+                                   ...(preset ? {preset: b.preset, tabs: preset.dump.tabs.length} : {})});
       }
     }
     if (m === 'DELETE' && path === '/v1/sync') {

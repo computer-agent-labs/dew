@@ -1,3 +1,4 @@
+import AppKit
 import WebKit
 import XCTest
 @testable import DewCore
@@ -139,18 +140,49 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
 
   func testKeyboardOnlyWhileTheListShows() async throws {
     try await load(Self.loginForm)
-    try await js("document.getElementById('p').focus(); window.__submits = 0; document.getElementById('f').addEventListener('submit', function () { window.__submits++; }); 0")
+    try await js("document.getElementById('p').focus(); 0")
     try await until { self.recorder.last("focus") != nil }
     let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
-    let key = "document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))"
 
-    do { let v = try await js(key) as? Bool; XCTAssertEqual(v, true, "not intercepted while the list is hidden") }
-    XCTAssertNil(recorder.last("key"))
+    // A real (trusted) ↓ key, delivered to the web view in a key window.
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = webView
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    window.makeFirstResponder(webView)
+    try await js("document.getElementById('p').focus(); 0")
+    func pressDown() throws {
+      let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0,
+                                                 windowNumber: window.windowNumber, context: nil, characters: down,
+                                                 charactersIgnoringModifiers: down, isARepeat: false, keyCode: 125))
+      webView.keyDown(with: event)
+    }
+
+    try pressDown()
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("key"), "not intercepted while the list is hidden")
 
     try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
-    do { let v = try await js(key) as? Bool; XCTAssertEqual(v, false, "default prevented") }
+    try pressDown()
     try await until { self.recorder.last("key") != nil }
     XCTAssertEqual(recorder.last("key")?["key"] as? String, "down")
+  }
+
+  /// Page script cannot drive the list: synthetic key events (`isTrusted == false`) are ignored even while it shows,
+  /// so a synthetic Enter never asks for a fill.
+  func testSyntheticKeysAreIgnored() async throws {
+    try await load(Self.loginForm)
+    try await js("document.getElementById('p').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
+    for key in ["ArrowDown", "ArrowUp", "Enter", "Escape"] {
+      let notPrevented = try await js("document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', {key: '\(key)', bubbles: true, cancelable: true}))") as? Bool
+      XCTAssertEqual(notPrevented, true, "\(key) is not intercepted")
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("key"), "no key message from synthetic events")
   }
 
   func testTwoStepUsernameAndSameOriginFrames() async throws {
