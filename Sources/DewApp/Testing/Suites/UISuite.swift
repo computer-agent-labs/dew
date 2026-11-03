@@ -841,6 +841,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: History (⌘Y): the clock, rows with the site, Remove with Undo, picks (UIHistoryTests.swift)
       addHistoryTests(s)
 
+      // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
+      addPermissionGuideTests(s)
+
       // MARK: A link's or image's page menu opens it as a subpage, in the split screen or as a separate page (UIPageContextMenuTests.swift)
       addPageContextMenuTests(s)
 

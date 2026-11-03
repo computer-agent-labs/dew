@@ -608,6 +608,13 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(allowed.allowed, [.camera, .microphone])
     XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443/"], .allow)
     XCTAssertEqual(engine.contentSettings["microphone|http://localhost:8443/"], .allow)
+    // macOS has the camera off for the app: the row is written, but the request is left to the engine, which asks in
+    // the app's prompt (its macOS note; System Settings only after a click there).
+    let turnedOff = request([.camera, .microphone])
+    turnedOff.macOSTurnedOff = [.camera]
+    XCTAssertFalse(runtime.answerFromSiteRow(turnedOff, browser: browser), "not answered while macOS keeps the camera")
+    XCTAssertNil(turnedOff.allowed)
+    XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443/"], .allow)
 
     XCTAssertFalse(runtime.answerFromSiteRow(request([.camera], site: nil), browser: browser),
                    "an unknown site (about:blank: the asking frame may be another site's)")

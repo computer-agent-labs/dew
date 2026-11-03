@@ -60,3 +60,22 @@ extension WindowServerCapture.Pixel: CustomStringConvertible {
     self.init(r: (v >> 16) & 0xff, g: (v >> 8) & 0xff, b: v & 0xff)
   }
 }
+
+@MainActor
+extension WindowServerCapture {
+  private typealias CreateImageFromArrayFn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+
+  /// The windows `ids` (front to back) alone, composed as they are on screen (`CGWindowListCreateImageFromArray`, best resolution, their
+  /// frames' union). Another app's window needs Screen Recording, and on macOS 26 its "bypass the system private window
+  /// picker" allowed. None in background mode.
+  static func windowsImage(_ ids: [CGWindowID]) -> CGImage? {
+    guard !E2EBackground.enabled, !ids.isEmpty,
+          let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }  // RTLD_DEFAULT
+    let fn = unsafeBitCast(sym, to: CreateImageFromArrayFn.self)
+    // A CFArray of the ids themselves (not objects), as the window server takes them.
+    var values = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
+    let bestResolution: UInt32 = 1 << 3
+    return fn(.null, array, bestResolution)?.takeRetainedValue()
+  }
+}

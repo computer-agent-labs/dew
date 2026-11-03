@@ -73,6 +73,19 @@ public enum DewEngineBootstrap {
     set { CEFMediaCaptureRequest.fakeDeviceAnswerDelay = newValue }
   }
 
+  /// What the app does when macOS stands between a site and a capture kind it allowed: `kinds` turned off for the app in
+  /// System Settings (camera / microphone), or `.screenVideo` when it may not record the screen; `site` is the page's.
+  /// `done` (camera / microphone) goes on with the request, with whatever macOS allows by then; screen sharing is
+  /// refused at once (a grant needs the app reopened) and its `done` does nothing.
+  public typealias SystemMediaAccessHandler = @MainActor (_ kinds: Set<MediaCaptureKind>, _ site: URL?,
+                                                          _ done: @escaping @MainActor (Bool) -> Void) -> Void
+
+  /// nil: refused kinds are just dropped (the page gets NotAllowedError), and screen sharing asks macOS's own prompt.
+  @MainActor public static var systemMediaAccessHandler: SystemMediaAccessHandler? {
+    get { CEFMediaCaptureRequest.systemAccessHandler }
+    set { CEFMediaCaptureRequest.systemAccessHandler = newValue }
+  }
+
   /// Why the engine last refused a capture kind on macOS-permission grounds in automation (nil if never).
   @MainActor public static var lastSystemMediaDenial: String? { CEFMediaCaptureRequest.lastSystemMediaDenial }
 

@@ -107,10 +107,30 @@ struct MediaCaptureModalView: View {
             ContentModalButton(title: "Not now", role: .cancelAction) { respond(allow: false) }]
   }
 
+  /// What macOS keeps from Dew of this request, said under the list: an Allow then opens System Settings on that switch
+  /// (`PermissionGuide`) and the site gets it once it's on.
+  private var macOSNote: String? {
+    // The whole request's, not only what is asked here: an Allow leads to System Settings for a camera the site already
+    // has, too (`MediaCaptureRequest.macOSTurnedOff`).
+    let kinds = request.kinds
+    let turnedOff = request.macOSTurnedOff
+    let camera = turnedOff.contains(.camera) || kinds.contains(.camera) && SystemPermission.camera.status() == .denied
+    let microphone = turnedOff.contains(.microphone) || kinds.contains(.microphone) && SystemPermission.microphone.status() == .denied
+    switch (camera, microphone) {
+    case (true, true): return "Camera and microphone are off for Dew in System Settings."
+    case (true, false): return "Camera is off for Dew in System Settings."
+    case (false, true): return "Microphone is off for Dew in System Settings."
+    default: break
+    }
+    if isScreenShare, SystemPermission.screenRecording.status() != .granted { return "Screen Recording is off for Dew in System Settings." }
+    return nil
+  }
+
+
   var body: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.mediaCaptureIcon(for: request.kinds)),
                      text: "This website would like to:", buttons: buttons, contentSpacing: 12) {
-      PermissionRowsView(rows: rows, remember: isScreenShare ? $remember : nil)
+      PermissionRowsView(rows: rows, remember: isScreenShare ? $remember : nil, note: macOSNote)
     }
     .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.mediaCapture")
@@ -121,13 +141,18 @@ struct MediaCaptureModalView: View {
 private struct PermissionRowsView: View {
   let rows: [PromptCopy.Row]
   let remember: Binding<Bool>?
+  /// A caption under the list (what macOS keeps from Dew): in the rows' text column and their details' style, no icon.
+  var note: String?
+
+  private static let iconColumn: CGFloat = 20
+  private static let iconGap: CGFloat = 8
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       ForEach(rows, id: \.label) { row in
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: Self.iconGap) {
           ContentIconView(icon: row.icon)
-            .frame(width: 20, height: 18)
+            .frame(width: Self.iconColumn, height: 18)
           VStack(alignment: .leading, spacing: 2) {
             Text(row.label)
               .font(.body)
@@ -141,6 +166,16 @@ private struct PermissionRowsView: View {
           .fixedSize(horizontal: false, vertical: true)
         }
       }
+      if let note {
+        Text(note)
+          .font(.callout)
+          .foregroundStyle(.tertiary)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, rows.isEmpty ? 0 : Self.iconColumn + Self.iconGap)
+          .padding(.top, rows.isEmpty ? 0 : -4)
+          .e2eFrame("modal.mediaCapture.macOSNote")
+      }
       if let remember {
         Toggle("Remember for this site", isOn: remember)
           .toggleStyle(.checkbox)
@@ -148,5 +183,8 @@ private struct PermissionRowsView: View {
           .padding(.top, rows.isEmpty ? 0 : 4)
       }
     }
+    // The card's width, from its left edge: one row and several line up the same (a lone row sized to itself was
+    // centred under the sentence).
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }

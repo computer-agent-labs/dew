@@ -581,8 +581,10 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("screen capture request", timeout: 8) { br.probe.mediaRequests.contains { $0.kinds.contains(.screenVideo) } }
         try await ctx.waitForJS(br.handle, "window.__result.pass !== undefined", timeout: 15)
         let r = try await ctx.pageResult(br.handle)
-        if r["gdmError"].string == "NotReadableError", !CGPreflightScreenCaptureAccess() {
-          try ctx.envBlocked("Screen Recording preflight is denied and getDisplayMedia returned NotReadableError")
+        // Without Screen Recording the share is refused (NotAllowedError) and the permission guide comes up instead.
+        if let error = r["gdmError"].string, !CGPreflightScreenCaptureAccess() {
+          PermissionGuide.shared.cancel()
+          try ctx.envBlocked("Screen Recording preflight is denied and getDisplayMedia returned \(error)")
         }
         ctx.expect(r["gdmOk"] == .bool(true), "getDisplayMedia resolved",
                    "\(r["gdmError"].brief()): \(r["gdmErrorMessage"].brief()); screen preflight=\(CGPreflightScreenCaptureAccess())")

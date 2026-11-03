@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The sign-in card's first-launch intro, while it plays.
   private var signInIntro: SignInIntro?
   private var isTerminating = false
+  /// A reopen came while quitting: the app opens again once this process has gone.
+  private var reopensAfterQuit = false
 
   init(engine: any BrowserEngine, options: LaunchOptions) {
     self.engine = engine
@@ -120,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       for url in pendingURLs { open(url) }
       pendingURLs = []
       if app.onboarding == nil { importer?.resumePendingImport() }
+      PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
       startCommandLineControl(services: services)
     } catch {
       let alert = NSAlert()
@@ -204,6 +207,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     importer.importLegacySigmaOS = { [weak self] in if let app = self?.appState { LegacyImportFlow.run(app: app) } }
     self.importer = importer
+    PermissionGuide.shared.defaults = importer.defaults
+    PermissionGuide.shared.relaunchApp = { [weak env] in env?.relaunchApp() }
+    PermissionGuide.shared.palette = { [weak app] in app?.palette }
+    PermissionGuide.shared.onOpening = { [weak app] opening in
+      if opening {
+        app?.showToast(ToastRequest(id: PermissionGuide.openingToastID, title: "Opening System Settings…", icon: "gearshape.fill"))
+      } else {
+        app?.toasts.dismiss(id: PermissionGuide.openingToastID)
+      }
+    }
+    if Self.isAutomatedRun { PermissionGuide.shared.openSettings = { PermissionGuide.shared.opened.append($0) } }
     installPasswords(app: app, commands: commands)
     if QuickSearchHotKey.isEnabled {
       quickSearchHotKey = QuickSearchHotKey(shortcut: { [weak commands] in commands?.env.shortcuts.searchFromAnyAppShortcut }) { [weak self] in
@@ -507,6 +521,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    // Asked to open while quitting: macOS's own "Quit & Reopen" (as a privacy switch goes on) quits the app and opens it
+    // right away, while the engine is still shutting down (a few seconds), and a click on the Dock icon does the same.
+    // That open reached this process, which then went, and nothing opened again. Now the app opens once it has gone.
+    if isTerminating {
+      if !reopensAfterQuit {
+        reopensAfterQuit = true
+        Self.quitLog.notice("quit: asked to open again while quitting; reopening once quit")
+        CommandEnvironment.reopenAfterThisProcessExits()
+      }
+      return false
+    }
     services?.windows.showActiveWindow()
     return true
   }

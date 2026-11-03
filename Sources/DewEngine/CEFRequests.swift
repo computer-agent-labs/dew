@@ -131,14 +131,43 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   let core: DewPromptRequest
   init(core: DewPromptRequest) { self.core = core }
   var origin: URL? { core.origin }
-  /// What the person is asked for (the site may already allow the camera or the microphone of the request).
-  var kinds: Set<MediaCaptureKind> { Self.kinds(core.mediaAskKinds) }
+  /// What the person is asked for (the site may already allow the camera or the microphone of the request; a site that
+  /// allows all of it is asked about what macOS keeps from Dew, `askAboutTurnedOff`).
+  var kinds: Set<MediaCaptureKind> { Self.kinds(askedKinds ?? core.mediaAskKinds) }
+  /// The camera / microphone of the whole request macOS has turned off for Dew, when the app can take the user to
+  /// System Settings for them (its prompt says so).
+  var macOSTurnedOff: Set<MediaCaptureKind> {
+    Self.systemAccessHandler == nil || Self.usesFakeDevices ? [] : Self.turnedOff(Self.kinds(core.mediaKinds))
+  }
+  /// The app's prompt was shown for this request: its answer may take the user to System Settings
+  /// (`systemAccessHandler`). Never without that click (a site allowed already, the site's own row).
+  private(set) var askedInApp = false
+  /// The screen's guide was started for this request.
+  private var guidedScreen = false
+  private var askedKinds: DewMediaKinds?
+
+  /// The app is about to show its prompt for this request.
+  func noteAskedInApp() { askedInApp = true }
+
+  /// A request the site allows already, whose camera / microphone macOS has turned off: asked in the app's prompt
+  /// (those kinds, with its macOS note) instead of answered, so System Settings opens only after a click there.
+  func askAboutTurnedOff() {
+    var asked = DewMediaKinds()
+    for kind in macOSTurnedOff {
+      if kind == .camera { asked.insert(.camera) }
+      if kind == .microphone { asked.insert(.microphone) }
+    }
+    askedKinds = asked
+    askedInApp = true
+  }
   var site: URL? { core.mediaSite }
   /// Chromium's fake capture devices (tests) never need the macOS permission.
   static var usesFakeDevices = false
   /// Automation: how long an allowed fake-device answer takes to reach the engine, standing in for macOS asking (0: at once).
   static var fakeDeviceAnswerDelay: TimeInterval = 0
   static var lastSystemMediaDenial: String?
+  /// The app's way back from a macOS refusal (`DewEngineBootstrap.systemMediaAccessHandler`).
+  static var systemAccessHandler: DewEngineBootstrap.SystemMediaAccessHandler?
 
   /// The site is allowed by Dew; macOS must allow the app too. Chromium's audio service queries CoreAudio's input
   /// device as soon as capture starts, and that call blocks until the user answers the system microphone prompt
@@ -158,10 +187,23 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
     if allowed.contains(.screenAudio) { k.insert(.screenAudio) }
     let answered = k
     if (k.contains(.screenVideo) || k.contains(.screenAudio)) && !Self.usesFakeDevices && !CGPreflightScreenCaptureAccess() {
-      // macOS hasn't allowed Dew to record the screen. Ask, like Chrome: the first time macOS shows its prompt
-      // ("Open System Settings") and lists Dew under Screen & System Audio Recording; a grant takes effect after the
-      // app is reopened. Without this Chromium's capture just fails with NotReadableError and nothing tells the user why.
-      _ = CGRequestScreenCaptureAccess()
+      // macOS hasn't allowed Dew to record the screen; a grant only reaches a reopened app, so this share can't work.
+      // With the app's handler (its System Settings guide), the kinds are refused now (NotAllowedError) and the guide
+      // takes the user to the switch and through "Quit & Reopen". Without one, ask like Chrome: the first time macOS
+      // shows its prompt ("Open System Settings") and lists Dew under Screen & System Audio Recording. Without either
+      // Chromium's capture just fails with NotReadableError and nothing tells the user why.
+      if askedInApp, let handler = Self.systemAccessHandler {
+        k.remove(.screenVideo)
+        k.remove(.screenAudio)
+        guidedScreen = true
+        handler([.screenVideo], core.mediaSite ?? core.origin) { _ in }
+        if !k.contains(.microphone) && !k.contains(.camera) {
+          core.respondMediaAllowed(k, remember: false)
+          return
+        }
+      } else {
+        _ = CGRequestScreenCaptureAccess()
+      }
     }
     if Self.usesFakeDevices {
       // Automation: Chromium's fake audio capture still opens CoreAudio's input device, which blocks until macOS
@@ -188,10 +230,36 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
     }
     let core = self.core
     Task { @MainActor in
-      if k.contains(.microphone), !(await Self.systemAccess(.audio)) { k.remove(.microphone) }
-      if k.contains(.camera), !(await Self.systemAccess(.video)) { k.remove(.camera) }
-      core.respondMediaAllowed(k, remember: remember && k == answered)
+      // Turned off for Dew in System Settings before this request (not just refused at macOS's own prompt): the app
+      // may take the user there (its guide) and the request goes on once they're back, with what macOS allows then.
+      // Not after the screen's guide (one at a time: it keeps the site for after the relaunch).
+      let off = Self.turnedOff(Self.kinds(k))
+      if !off.isEmpty, askedInApp, !guidedScreen, let handler = Self.systemAccessHandler {
+        handler(off, core.mediaSite ?? core.origin) { _ in
+          Task { @MainActor in await Self.finish(core, kinds: k, answered: answered, remember: remember) }
+        }
+        return
+      }
+      await Self.finish(core, kinds: k, answered: answered, remember: remember)
     }
+  }
+
+  /// Answers with the kinds macOS allows (asking it where it hasn't decided yet); the site keeps the person's answer only
+  /// when macOS allowed all of it.
+  private static func finish(_ core: DewPromptRequest, kinds: DewMediaKinds, answered: DewMediaKinds, remember: Bool) async {
+    var k = kinds
+    if k.contains(.microphone), !(await Self.systemAccess(.audio)) { k.remove(.microphone) }
+    if k.contains(.camera), !(await Self.systemAccess(.video)) { k.remove(.camera) }
+    core.respondMediaAllowed(k, remember: remember && k == answered)
+  }
+
+  /// The camera / microphone of `kinds` macOS has turned off for the app (System Settings' switch is off; not
+  /// restricted by an administrator, not undecided).
+  static func turnedOff(_ kinds: Set<MediaCaptureKind>) -> Set<MediaCaptureKind> {
+    var off = Set<MediaCaptureKind>()
+    if kinds.contains(.camera), AVCaptureDevice.authorizationStatus(for: .video) == .denied { off.insert(.camera) }
+    if kinds.contains(.microphone), AVCaptureDevice.authorizationStatus(for: .audio) == .denied { off.insert(.microphone) }
+    return off
   }
 
   static func systemAccess(_ type: AVMediaType) async -> Bool {

@@ -282,15 +282,26 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     case .mediaCapture:
       let capture = CEFMediaCaptureRequest(core: request)
       // The site already allows it (an earlier "Allow", Website settings): no prompt; macOS still has to allow Dew.
-      if request.mediaPreapproved { capture.respond(allowed: capture.kinds, remember: true); return }
+      // Where macOS has turned the camera / microphone off for Dew, the app's prompt says so first: System Settings
+      // opens only after a click there, never by itself as a page loads.
+      func answerPreapproved() {
+        if capture.macOSTurnedOff.isEmpty {
+          capture.respond(allowed: capture.kinds, remember: true)
+        } else {
+          capture.askAboutTurnedOff()
+          delegate.browser(self, requestsMediaCapture: capture)
+        }
+      }
+      if request.mediaPreapproved { answerPreapproved(); return }
       // The app's own settings for the site first (an origin Chrome hasn't had them for, a default's block)…
       if delegate.browser(self, answersMediaCaptureFromSiteSettings: capture) { return }
       request.refreshMediaFromSettings()
       if request.mediaBlocked {
         capture.respond(allowed: [], remember: false)  // …then blocked: refused without a prompt
       } else if request.mediaPreapproved {
-        capture.respond(allowed: capture.kinds, remember: true)
+        answerPreapproved()
       } else {
+        capture.noteAskedInApp()
         delegate.browser(self, requestsMediaCapture: capture)  // …else asked for what is still undecided
       }
     @unknown default: request.cancel()

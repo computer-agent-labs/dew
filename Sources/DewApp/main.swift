@@ -59,6 +59,8 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
+// The permission trial's copy reopened bare (macOS's own "Quit & Reopen"): again, with its trial arguments.
+TrialRelaunch.reopenWithTrialArgumentsIfNeeded()
 let launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
 let app = DewApplication.shared
 

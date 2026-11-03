@@ -1,0 +1,556 @@
+import AVFoundation
+import AppKit
+import Observation
+import DewCore
+import SwiftUI
+
+/// Walks the user through a System Settings privacy switch (`SystemPermission`): opens Settings on the pane and docks a strip
+/// inside its window, along its bottom edge (the pick, 2026-11-02: Codex's, following the window as it moves),
+/// saying the one thing to do there — drag Dew, a row like the list's, into a list that takes apps, else turn on the
+/// switch next to Dew — sees the grant by itself, celebrates it, and brings the user back to where they were, where the
+/// caller goes on (`onGranted`). A grant macOS only gives a reopened Dew gets
+/// "Quit & Reopen", and the caller's resume is kept across it (`PermissionResume`).
+///
+/// One guide at a time: a new one replaces the one up (that one's caller hears `onCancel`).
+@MainActor
+@Observable
+final class PermissionGuide {
+  static let shared = PermissionGuide()
+
+  struct Request {
+    let permission: SystemPermission
+    /// Opens System Settings (the import's, which its tests replace); nil: `PermissionGuide.openSettings`.
+    var openSettings: (@MainActor (URL) -> Void)?
+    /// The grant was seen (Dew is back in front): go on.
+    var onGranted: @MainActor () -> Void = {}
+    /// The user closed the guide without the grant.
+    var onCancel: @MainActor () -> Void = {}
+    /// Keeps what has to go on after a relaunch (`PermissionResume`): before "Quit & Reopen", and right away for a grant
+    /// that needs one (macOS's own "Quit & Reopen" quits Dew without asking).
+    var beforeRelaunch: (@MainActor () -> Void)?
+    /// The caller's own "Quit & Reopen" (the import keeps its own resume); nil: Dew's.
+    var relaunch: (@MainActor () -> Void)?
+    /// How Dew sees the grant, when the caller knows better than `SystemPermission.status()` (Safari's folder).
+    var isGranted: (@MainActor () -> Bool)?
+    /// Dew comes back to the front with the grant (false: another switch follows on the next pane).
+    var returnsToDew = true
+    /// Where this switch is in a chain of them (the camera, then the microphone): "1 of 2"; nil alone.
+    var step: (index: Int, count: Int)?
+    /// The caller shows its own wait in Dew (the import's): back in Dew without the switch, the strip just hides. Else
+    /// it stays up in Dew, saying the switch is still off, with "Open System Settings" / "Not now".
+    var callerShowsWait = false
+  }
+
+  enum Phase: Equatable {
+    /// System Settings is open on the pane; waiting for the switch.
+    case waiting
+    /// Seen: the check, then back to Dew.
+    case granted
+    /// Turned on, but macOS hands it over only to a reopened Dew.
+    case needsRelaunch
+  }
+
+  private(set) var request: Request?
+  private(set) var phase: Phase = .waiting
+  /// Full Disk Access is on and macOS's own "Quit & Reopen" alert is up over System Settings (`macOSOffersNeedlessReopen`):
+  /// the strip says to click Later, and Dew comes back once the alert is gone, so it isn't left behind Dew.
+  private(set) var asksForLater = false
+  /// Whether macOS's alert is up (`SystemSettingsWindow.alertIsUp`; tests replace it).
+  @ObservationIgnored var alertIsUp: @MainActor () -> Bool = { SystemSettingsWindow.alertIsUp() }
+  /// System Settings' window was found and the strip is docked in it (else it stands on its own).
+  private(set) var isDocked = false
+  /// System Settings was closed (or its window is gone) without the grant.
+  private(set) var settingsGone = false
+  /// The user came back to Dew without the switch (⌘Tab, the Dock, a click on a window): the strip stays up in Dew.
+  private(set) var waitingInDew = false
+  @ObservationIgnored private var sawSettings = false
+  /// System Settings has been in front without its window since then (it's still opening it).
+  @ObservationIgnored private var windowMissingSince: Date?
+  /// How long the strip waits for System Settings' window before it stands on its own (another Space, full screen).
+  static let windowWait: TimeInterval = 4
+  static let openingToastID = "permissionGuide.opening"
+  /// "Opening System Settings…" is said in Dew (`onOpening`) until the strip first shows.
+  @ObservationIgnored private var saysOpening = false
+  /// Says, in Dew, that System Settings is opening (true) or that it's up (false): set at launch (a toast).
+  @ObservationIgnored var onOpening: (@MainActor (Bool) -> Void)?
+  /// The strip's width: the pane's, in System Settings' window (`stripWidth(in:)`); on its own, a fixed one.
+  private(set) var stripWidth: CGFloat = PermissionGuide.standaloneWidth
+  static let standaloneWidth: CGFloat = 460
+
+  @ObservationIgnored private var panel: PermissionGuidePanel?
+  @ObservationIgnored private var tracker: Timer?
+  @ObservationIgnored private var poller: Task<Void, Never>?
+  @ObservationIgnored private var observers: [NSObjectProtocol] = []
+  @ObservationIgnored private var appearanceObserver: NSObjectProtocol?
+  /// The window the user was in, brought back with the grant.
+  @ObservationIgnored private weak var returnWindow: NSWindow?
+  @ObservationIgnored private var lastSettingsFrame: NSRect?
+  @ObservationIgnored private var missingSince: Date?
+  @ObservationIgnored private var session = 0
+  /// Scenarios and tests: shown in a set phase whatever app is in front (`preview`).
+  @ObservationIgnored private var previewing = false
+
+  /// Relaunches Dew (`CommandEnvironment.relaunchApp`, set at launch).
+  @ObservationIgnored var relaunchApp: (@MainActor () -> Void)?
+  /// Opens a System Settings pane. Automated runs record the URL instead (`opened`): a test never opens the real
+  /// Settings on the Mac it runs on.
+  @ObservationIgnored var openSettings: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
+  /// The panes opened while `openSettings` records (tests).
+  @ObservationIgnored var opened: [URL] = []
+  /// Dew's palette (accent, glass, light / dark), set at launch; nil: the defaults.
+  @ObservationIgnored var palette: (@MainActor () -> Palette?)?
+  /// Where `PermissionResume` is kept (the profile's preferences).
+  @ObservationIgnored var defaults: UserDefaults = .standard
+
+  var isActive: Bool { request != nil }
+
+  /// Shows the guide for `request` and opens System Settings on its pane. A permission macOS can still ask for itself
+  /// (camera, microphone not decided yet) isn't for the guide: the caller asks.
+  func present(_ request: Request) {
+    if self.request != nil { finish(cancelled: true) }
+    session += 1
+    self.request = request
+    phase = .waiting
+    asksForLater = false
+    settingsGone = false
+    waitingInDew = false
+    sawSettings = false
+    windowMissingSince = nil
+    isDocked = false
+    lastSettingsFrame = nil
+    missingSince = nil
+    returnWindow = NSApp.keyWindow ?? NSApp.mainWindow
+    // The strip shows with System Settings' window; until then Dew says it's opening (not when its window is up
+    // already: the strip comes at once, and the toast would only flash).
+    saysOpening = SystemSettingsWindow.frame() == nil
+    if saysOpening { onOpening?(true) }
+    if request.permission.macOSMayRelaunch {
+      // macOS's own "Quit & Reopen" (shown as the switch goes on) quits Dew without asking us: what was going on is kept
+      // from the start, and dropped if the guide is closed.
+      request.beforeRelaunch?()
+    }
+    (request.openSettings ?? openSettings)(request.permission.settingsURL)
+    showPanel()
+    startTracking()
+    startPolling()
+  }
+
+  /// The caller saw the grant itself (the import read Safari's folder).
+  func noteGranted(_ permission: SystemPermission) {
+    guard request?.permission == permission, phase == .waiting else { return }
+    granted()
+  }
+
+  /// Closes the guide; its caller hears `onCancel` (if it wasn't granted).
+  func cancel() { finish(cancelled: true) }
+
+  /// The strip's ‹ (Codex's): back to Dew, where the window the user was in comes to the front; the caller goes on
+  /// without the switch (`onCancel`), or with it once it's on.
+  func backToDew() {
+    if phase == .granted { return completeGranted(bringBack: true) }
+    finish(cancelled: true)
+    bringBack()
+  }
+
+  /// The caller stopped waiting for `permission` (its flow went away): the guide goes, quietly.
+  func dismiss(_ permission: SystemPermission) {
+    guard request?.permission == permission else { return }
+    stop()
+    request = nil
+  }
+
+  /// The guide's own "Open System Settings" (it was closed).
+  func reopenSettings() {
+    guard let request else { return }
+    settingsGone = false
+    waitingInDew = false
+    sawSettings = false
+    windowMissingSince = nil
+    missingSince = Date()
+    (request.openSettings ?? openSettings)(request.permission.settingsURL)
+  }
+
+  /// "Quit & Reopen": the caller keeps what goes on after, then Dew relaunches.
+  func relaunch() {
+    guard let request else { return }
+    if !request.permission.macOSMayRelaunch { request.beforeRelaunch?() }
+    stop()
+    self.request = nil
+    if let relaunch = request.relaunch { relaunch() } else if let relaunchApp { relaunchApp() } else { NSApp.terminate(nil) }
+  }
+
+  /// "Done" for a switch Dew can't see without trying (Files & Folders): back to Dew, whose caller tries again.
+  func returnToDew() {
+    guard let request else { return }
+    let onGranted = request.onGranted
+    stop()
+    self.request = nil
+    bringBack()
+    onGranted()
+  }
+
+  // MARK: Callers
+
+  /// Camera / microphone for something Dew does itself (Dew Agent voice): macOS's own prompt if it hasn't asked yet, the
+  /// guide if the switch is off; `then(true)` once Dew may use it.
+  func ensure(_ permission: SystemPermission, then: @escaping @MainActor (Bool) -> Void) {
+    switch permission.status() {
+    case .granted: then(true)
+    case .notDetermined:
+      let type: AVMediaType = permission == .camera ? .video : .audio
+      Task { @MainActor in then(await AVCaptureDevice.requestAccess(for: type)) }
+    case .denied:
+      present(Request(permission: permission, onGranted: { then(true) }, onCancel: { then(false) }))
+    case .restricted, .unknown:
+      then(false)
+    }
+  }
+
+  /// A site's capture kinds macOS stands in the way of (`DewEngineBootstrap.systemMediaAccessHandler`): the guide for
+  /// each switch that's off — the camera, then the microphone — and the request goes on with what's on by then. Screen
+  /// sharing: the guide through Screen Recording and "Quit & Reopen", the site noted for after the relaunch.
+  func siteNeeds(_ kinds: Set<MediaCaptureKind>, site: URL?, done: @escaping @MainActor (Bool) -> Void) {
+    let host = site?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+    if kinds.contains(.screenVideo) || kinds.contains(.screenAudio) {
+      let defaults = self.defaults
+      present(Request(permission: .screenRecording, onCancel: { done(false) },
+                      beforeRelaunch: { PermissionResume(permission: .screenRecording, site: host).save(in: defaults) }))
+      return
+    }
+    var queue: [SystemPermission] = []
+    if kinds.contains(.camera) { queue.append(.camera) }
+    if kinds.contains(.microphone) { queue.append(.microphone) }
+    let count = queue.count
+    func next() {
+      guard let permission = queue.first else { return done(true) }
+      queue.removeFirst()
+      let index = count - queue.count
+      var request = Request(permission: permission, onGranted: { next() },
+                            // Not now for this one: the request goes on with what is on.
+                            onCancel: { done(false) })
+      // The microphone's pane next: System Settings stays in front.
+      request.returnsToDew = queue.isEmpty
+      if count > 1 { request.step = (index, count) }
+      present(request)
+    }
+    next()
+  }
+
+  /// After a "Quit & Reopen" the guide asked for: says the permission is on now, and what to do on the site.
+  func noteAfterRelaunch(toast: (ToastRequest) -> Void) {
+    guard let resume = PermissionResume.take(from: defaults), resume.permission == .screenRecording,
+          CGPreflightScreenCaptureAccess() else { return }
+    toast(ToastRequest(id: "permissionGuide.resumed",
+                       title: resume.site.map { "You can share your screen on \($0) now" } ?? "You can share your screen now",
+                       subtitle: "If macOS asks again, click Allow.", icon: "rectangle.inset.filled.badge.record", sentiment: .positive))
+  }
+
+  /// Scenarios and tests: the guide up for `request` (nothing opened, nothing polled), held in `phase`, shown wherever the
+  /// user is — docked in `settingsFrame` when given, else on its own.
+  func preview(_ request: Request, phase: Phase, settingsGone: Bool = false, waitingInDew: Bool = false, asksForLater: Bool = false,
+               settingsFrame: NSRect? = nil) {
+    if self.request != nil { stop() }
+    session += 1
+    self.request = request
+    self.phase = phase
+    self.settingsGone = settingsGone
+    self.waitingInDew = waitingInDew
+    self.asksForLater = asksForLater
+    previewing = true
+    previewFrame = settingsFrame
+    showPanel()
+  }
+  @ObservationIgnored private var previewFrame: NSRect?
+
+  /// The guide's window, while it's up (tests, snapshots).
+  var window: NSWindow? { panel }
+
+  // MARK: Detection
+
+  private func isGrantedNow() -> Bool {
+    guard let request else { return false }
+    if let check = request.isGranted { return check() }
+    return request.permission.status() == .granted
+  }
+
+  /// Checks twice a second while the guide is up (each check is a status read or one folder listing), and as Dew comes
+  /// back to the front. Files & Folders isn't checked: a turned-down read brings a notice; the user says "Done".
+  private func startPolling() {
+    poller?.cancel()
+    guard let request, request.permission.canPoll else { return }
+    let current = session
+    poller = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        guard let self, self.session == current, self.phase == .waiting else { return }
+        if self.isGrantedNow() {
+          self.granted()
+          return
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+      }
+    }
+  }
+
+  private func granted() {
+    guard let request, phase == .waiting else { return }
+    poller?.cancel()
+    if request.permission.grantNeedsRelaunch {
+      phase = .needsRelaunch
+      return
+    }
+    phase = .granted
+    let current = session
+    let watchesAlert = request.permission.macOSOffersNeedlessReopen
+    let settingsWasFront = isSettingsFront()
+    // The check and its burst play (`PermissionGuideView`), then the user is back where they were and the caller goes on.
+    // Full Disk Access: macOS may put up its own "Quit & Reopen" though Dew has it already (seen: Dew
+    // came back over it, the alert left behind). While it's up the strip says to click Later, and Dew comes back once
+    // it's gone; no alert within a moment, as for the rest. The user going to another app meanwhile ends it there.
+    Task { @MainActor [weak self] in
+      let start = Date()
+      var sawAlert = false
+      while true {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        guard let self, self.session == current, self.request != nil else { return }
+        let elapsed = Date().timeIntervalSince(start)
+        guard watchesAlert else {
+          if elapsed >= 1.3 { break } else { continue }
+        }
+        if settingsWasFront && !self.isSettingsFront() { return self.completeGranted(bringBack: false) }
+        if self.alertIsUp() {
+          sawAlert = true
+          if !self.asksForLater { self.asksForLater = true }
+        } else if sawAlert || elapsed >= 2.5 {
+          break
+        }
+      }
+      guard let self, self.session == current, let request = self.request else { return }
+      self.completeGranted(bringBack: request.returnsToDew)
+    }
+  }
+
+  private func completeGranted(bringBack: Bool) {
+    guard let request else { return }
+    stop()
+    self.request = nil
+    if bringBack { self.bringBack() }
+    request.onGranted()
+  }
+
+  /// System Settings in front, or a system agent over it (the password / Touch ID prompt after a drop, a macOS alert):
+  /// not Dew, not another app the user went to.
+  private func isSettingsFront() -> Bool {
+    let front = NSWorkspace.shared.frontmostApplication
+    return front?.bundleIdentifier == SystemSettingsWindow.bundleID
+      || (front.map { $0.activationPolicy != .regular && $0 != NSRunningApplication.current } ?? false)
+  }
+
+  private func bringBack() {
+    AppActivation.activate(ignoringOtherApps: true)
+    if let window = returnWindow, window.isVisible { window.makeKeyAndOrderFront(nil) }
+  }
+
+  private func finish(cancelled: Bool) {
+    guard let request else { return }
+    stop()
+    self.request = nil
+    if cancelled {
+      if request.permission.grantNeedsRelaunch { PermissionResume.clear(in: defaults) }
+      request.onCancel()
+    }
+  }
+
+  private func stop() {
+    session += 1
+    poller?.cancel()
+    poller = nil
+    previewing = false
+    previewFrame = nil
+    asksForLater = false
+    tracker?.invalidate()
+    tracker = nil
+    if saysOpening {
+      saysOpening = false
+      onOpening?(false)
+    }
+    for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+    observers = []
+    if let appearanceObserver { DistributedNotificationCenter.default().removeObserver(appearanceObserver) }
+    appearanceObserver = nil
+    panel?.orderOut(nil)
+    panel = nil
+  }
+
+  // MARK: Placement
+
+  private func showPanel() {
+    let panel = PermissionGuidePanel()
+    // Dew's palette for its accent only: the strip follows the Mac's appearance, as System Settings does.
+    panel.appearance = Self.systemAppearance
+    self.panel = panel
+    place()
+  }
+
+  /// The strip's view, put in the panel the first time it shows (so its dock spring plays then, not while it waits
+  /// hidden for System Settings to come up).
+  private func content(of panel: NSPanel) -> NSView {
+    if let view = panel.contentView as? NSHostingView<AnyView> { return view }
+    let hosting = NSHostingView(rootView: AnyView(PermissionGuideView(guide: self).environment(palette?())))
+    // The guide sizes and places the panel (`place`, from the strip's intrinsic size); AppKit resizing the window to the
+    // strip's min / max size kept its top edge, so a shorter strip hung off the window's bottom for a moment.
+    hosting.sizingOptions = [.intrinsicContentSize]
+    hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
+    panel.contentView = hosting
+    return hosting
+  }
+
+  /// Follows System Settings' window 30 times a second (the window server's list: no permission needed, about a
+  /// millisecond a read), and hides while another app than System Settings is in front, so it never floats over Dew or
+  /// what the user went to.
+  private func startTracking() {
+    tracker?.invalidate()
+    let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.place() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    tracker = timer
+    let center = NSWorkspace.shared.notificationCenter
+    observers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.phase == .waiting, let request = self.request else { return }
+        // Back in Dew: a grant macOS gave meanwhile is seen at once (Files & Folders: the user came back to try).
+        if NSRunningApplication.current.isActive, request.permission.canPoll, self.isGrantedNow() { self.granted() }
+        self.place()
+      }
+    })
+    // The Mac's appearance switched while the strip is up: it follows, as System Settings does.
+    appearanceObserver = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+                                                                            object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.panel?.appearance = Self.systemAppearance }
+    }
+  }
+
+  private func place() {
+    guard let panel else { return }
+    if previewing {
+      let hosting = content(of: panel)
+      let width = previewFrame.map(Self.stripWidth(in:)) ?? Self.standaloneWidth
+      if stripWidth != width { stripWidth = width; hosting.layoutSubtreeIfNeeded() }
+      panel.setFrame(Self.placement(for: hosting.fittingSize, in: previewFrame), display: true)
+      panel.orderFrontRegardless()
+      return
+    }
+    let settingsFront = isSettingsFront()
+    let running = SystemSettingsWindow.app != nil
+    if running {
+      missingSince = nil
+      settingsGone = false
+    } else if phase == .waiting {
+      // Never opened (or quit): after a moment the guide says so and offers it again.
+      if missingSince == nil { missingSince = Date() }
+      if let since = missingSince, Date().timeIntervalSince(since) > 2.5 { settingsGone = true }
+    }
+    if settingsFront { sawSettings = true }
+    // Back in Dew without the switch, after System Settings was up: the request still waits, so the strip says so in Dew
+    // (unless its caller shows its own wait there, as the import does).
+    let inDew = phase == .waiting && sawSettings && !settingsGone && NSRunningApplication.current.isActive
+      && request?.callerShowsWait == false
+    if waitingInDew != inDew { waitingInDew = inDew }
+    // While waiting it shows over System Settings, or in Dew as above — never over another app the user went to — or on
+    // its own once Settings is gone; the check and "Quit & Reopen" stay up wherever the user is.
+    let frame = running && !inDew ? SystemSettingsWindow.frame() : nil
+    // System Settings in front without its window yet: it's still opening it, and the strip comes with it. Only a window
+    // that doesn't come (another Space, full screen) leaves the strip on its own, after a while.
+    var awaitingWindow = false
+    if phase == .waiting, settingsFront, frame == nil, !inDew, !settingsGone {
+      if windowMissingSince == nil { windowMissingSince = Date() }
+      awaitingWindow = Date().timeIntervalSince(windowMissingSince ?? Date()) < Self.windowWait
+    } else if frame != nil {
+      windowMissingSince = nil
+    }
+    let show = (phase != .waiting || settingsFront || settingsGone || inDew) && !awaitingWindow
+    guard show else {
+      if panel.isVisible { panel.orderOut(nil) }
+      return
+    }
+    if saysOpening {
+      saysOpening = false
+      onOpening?(false)
+    }
+    let hosting = content(of: panel)
+    isDocked = frame != nil
+    lastSettingsFrame = frame ?? lastSettingsFrame
+    let window = frame ?? (phase == .waiting ? nil : lastSettingsFrame)
+    let width = window.map(Self.stripWidth(in:)) ?? Self.standaloneWidth
+    if stripWidth != width {
+      stripWidth = width
+      hosting.layoutSubtreeIfNeeded()
+    }
+    let size = hosting.fittingSize
+    let target = Self.placement(for: size, in: window)
+    if panel.frame != target {
+      panel.setFrame(target, display: true)
+      panel.invalidateShadow()
+    }
+    if !panel.isVisible { panel.orderFrontRegardless() }
+  }
+
+  /// The left part of System Settings' window that is its sidebar (macOS 26: about 250 pt of 715); the panes' lists are
+  /// right of it.
+  static let settingsSidebarWidth: CGFloat = 250
+  /// How far the strip reaches over the sidebar (Codex's: its ‹ sits under the sidebar's edge), and its inset from the
+  /// window's edges.
+  static let stripOverhang: CGFloat = 46
+  static let stripInset: CGFloat = 8
+
+  /// The strip's width in System Settings' `window`: the pane's, plus its overhang over the sidebar.
+  static func stripWidth(in window: NSRect) -> CGFloat {
+    max(360, window.width - settingsSidebarWidth + stripOverhang - stripInset)
+  }
+
+  /// Where the strip goes: inside System Settings' `window`, along its bottom edge, from just over the sidebar to the
+  /// window's right edge (Codex's), the lists starting at the top above it. Without the window: the top right of the
+  /// screen with the pointer.
+  static func placement(for size: CGSize, in window: NSRect?) -> NSRect {
+    guard let window else {
+      let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+      let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+      return NSRect(x: visible.maxX - size.width - 20, y: visible.maxY - size.height - 20, width: size.width, height: size.height)
+    }
+    return NSRect(x: window.maxX - stripInset - size.width, y: window.minY + stripInset, width: size.width, height: size.height)
+  }
+
+  /// The Mac's own appearance (System Settings follows it; Dew's windows may follow Dew's theme instead).
+  static var systemAppearance: NSAppearance? {
+    if let appearanceOverride { return appearanceOverride }
+    return NSAppearance(named: UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .darkAqua : .aqua)
+  }
+  /// Scenarios: the strip in this appearance whatever the Mac's.
+  static var appearanceOverride: NSAppearance?
+
+
+}
+
+/// The guide's window: floats over System Settings while it's in front, never takes the keyboard or makes Dew active (a
+/// drag from it or a click on it leaves System Settings in front), on whichever Space is shown.
+final class PermissionGuidePanel: NSPanel {
+  init() {
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200), styleMask: [.borderless, .nonactivatingPanel],
+               backing: .buffered, defer: false)
+    isFloatingPanel = true
+    level = .floating
+    hidesOnDeactivate = false
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = true
+    isReleasedWhenClosed = false
+    isMovableByWindowBackground = false
+    becomesKeyOnlyIfNeeded = true
+    // Not `.transient`: Stage Manager would pull it aside with Dew's windows. Background test runs keep it on their
+    // own desktop.
+    collectionBehavior = E2EBackground.enabled ? [.fullScreenAuxiliary, .ignoresCycle] : [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+  }
+
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}

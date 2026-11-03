@@ -1,0 +1,430 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// The strip docked along the bottom of System Settings' window (`PermissionGuide`), as Codex's: a ‹ back to Dew (only
+/// while guiding in System Settings), one line — "↑ Drag **Dew** to the list above to allow **Camera**" — and under it
+/// a row like the list's own, Dew's icon and name, which is what the user drags. A pane whose list only shows apps that
+/// asked (Camera, Microphone, Files & Folders) has the line alone, pointing at the switch next to Dew. Follows the
+/// Mac's appearance, as System Settings does; Dew's accent only on the arrow, the check and its burst, and the main
+/// button.
+///
+/// Motion (none of it with Reduce Motion but the fades): the strip springs up into place, the arrow nudges up now and
+/// then, the row lifts to invite the drag (and under the pointer), and the grant turns the row's icon into a check with a
+/// small burst in Dew's accent before Dew comes back.
+struct PermissionGuideView: View {
+  let guide: PermissionGuide
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var docked = false
+  @State private var waitedLong = false
+
+  private var accent: Color { palette?.accent ?? .accentMain }
+  private var appName: String { PermissionGuideView.appName }
+  static var appName: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+      ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Dew"
+  }
+
+  var body: some View {
+    if let request = guide.request {
+      let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+      HStack(alignment: .center, spacing: 10) {
+        if showsBack { backButton }
+        content(request)
+      }
+      // The same inset on both sides, with the ‹ or without it.
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
+      .frame(width: guide.stripWidth, alignment: .leading)
+      .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
+      .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+      .clipShape(shape)
+      // Springs up into place as it docks.
+      .offset(y: docked || reduceMotion ? 0 : 22)
+      .opacity(docked ? 1 : 0)
+      .onAppear {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72)) { docked = true }
+      }
+      .task(id: request.permission) {
+        waitedLong = false
+        // A grant macOS may hold back until Dew restarts (Full Disk Access, now and then): after a while, offer it.
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        waitedLong = true
+      }
+      .accessibilityIdentifier("permissionGuide")
+    }
+  }
+
+  /// The ‹ only while guiding in System Settings: a strip with its own "Not now" or "Later" (Settings closed, the user
+  /// back in Dew, a reopen to go) would have two buttons doing the same.
+  private var showsBack: Bool {
+    switch guide.phase {
+    case .granted: return true
+    case .needsRelaunch: return false
+    case .waiting: return !(guide.settingsGone || guide.waitingInDew)
+    }
+  }
+
+  /// Codex's ‹: back to Dew.
+  private var backButton: some View {
+    Button { guide.backToDew() } label: {
+      Image(systemName: "chevron.left")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .frame(width: 28, height: 28)
+        .background(Circle().fill(Color.primary.opacity(0.07)))
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .help("Back to \(appName)")
+    .accessibilityLabel("Back to \(appName)")
+    .accessibilityIdentifier("permissionGuide.back")
+    .e2eFrame("permissionGuide.backFrame")
+  }
+
+  @ViewBuilder private func content(_ request: PermissionGuide.Request) -> some View {
+    let permission = request.permission
+    VStack(alignment: .leading, spacing: 10) {
+      switch guide.phase {
+      case .granted:
+        // macOS's own "Quit & Reopen" is up though Dew has it already: Later keeps the user where they were.
+        line(icon: .check, text: guide.asksForLater ? "**\(permission.paneShortName)** is on. Click **Later**."
+                                                    : "**\(permission.paneShortName)** is on.", step: request.step)
+        if permission.acceptsDrop { DewRow(appName: appName, accent: accent, state: .done) }
+      case .needsRelaunch:
+        line(icon: .check, text: "**\(permission.paneShortName)** is on. Reopen **\(appName)** to use it.", step: request.step)
+        relaunchActions(permission)
+      case .waiting:
+        if guide.settingsGone {
+          line(icon: nil, text: "**\(permission.paneShortName)** is still off for **\(appName)**.", step: nil)
+          actions(primary: ("Open System Settings", { guide.reopenSettings() }), secondary: ("Not now", { guide.cancel() }))
+        } else if guide.waitingInDew {
+          line(icon: nil, text: permission.macOSMayRelaunch
+               ? "**\(permission.paneShortName)** isn't on yet."
+               : "**\(permission.paneShortName)** is still off for **\(appName)**.", step: request.step)
+          actions(primary: ("Open System Settings", { guide.reopenSettings() }), secondary: ("Not now", { guide.cancel() }))
+          // Turned on, but seen only by a reopened Dew (macOS's own "Later" chosen): the reopen from here too.
+          if permission.macOSMayRelaunch {
+            Button("Already on? Reopen \(appName)") { guide.relaunch() }
+              .buttonStyle(.plain)
+              .font(.system(size: 11.5, weight: .semibold))
+              .foregroundStyle(accent)
+              .e2eFrame("permissionGuide.relaunchFallbackFrame")
+          }
+        } else if permission.acceptsDrop {
+          line(icon: .arrow, text: "Drag **\(appName)** to the list above to allow **\(permission.paneShortName)**", step: request.step)
+          DewRow(appName: appName, accent: accent, state: .draggable)
+          footnote(permission)
+        } else if case .filesAndFolders(let app) = permission {
+          HStack(spacing: 10) {
+            line(icon: .arrow, text: "Turn on **\(app)** under **\(appName)** above", step: request.step)
+            Button("Done") { guide.returnToDew() }
+              .buttonStyle(ActionButtonStyle(.mainAction))
+              .fixedSize()
+              .accessibilityIdentifier("permissionGuide.primary")
+          }
+        } else {
+          line(icon: .arrow, text: "Turn on **\(appName)** in the list above to allow **\(permission.paneShortName)**", step: request.step)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func footnote(_ permission: SystemPermission) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(permission.grantNeedsRelaunch ? "Already listed? Turn it on, then reopen \(appName)." : "Already listed? Just turn it on.")
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      // A grant macOS hands over only after a restart may not show here at all (Full Disk Access now and then; Screen
+      // Recording where macOS reads it once per process): after a while, offer the reopen anyway.
+      if waitedLong && permission.macOSMayRelaunch {
+        Button("Already on? Reopen \(appName)") { guide.relaunch() }
+          .buttonStyle(.plain)
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(accent)
+          .accessibilityIdentifier("permissionGuide.relaunchFallback")
+      }
+    }
+  }
+
+  private enum LineIcon { case arrow, check }
+
+  /// "↑ Drag **Dew** to the list above to allow **Camera**", its step ("1 of 2") at the end.
+  private func line(icon: LineIcon?, text: String, step: (index: Int, count: Int)?) -> some View {
+    HStack(alignment: .center, spacing: 9) {
+      switch icon {
+      case .arrow: NudgingArrow(accent: accent, reduceMotion: reduceMotion)
+      case .check: SuccessBadge(accent: accent, reduceMotion: reduceMotion, size: 22)
+      case nil: EmptyView()
+      }
+      Text(.init(text))
+        .font(.system(size: 13.5))
+        .foregroundStyle(.primary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("permissionGuide.line")
+      Spacer(minLength: 0)
+      if let step {
+        StepDots(index: step.index, count: step.count, accent: accent)
+      }
+    }
+  }
+
+  @ViewBuilder private func relaunchActions(_ permission: SystemPermission) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      actions(primary: ("Quit & Reopen", { guide.relaunch() }), secondary: ("Later", { guide.cancel() }))
+      if permission == .screenRecording {
+        Text("If macOS asks again, click **Allow**.")
+          .font(.system(size: 11.5))
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  /// Dew's action buttons (`ActionButtonStyle`), side by side across the strip's column, to the line's right edge (a
+  /// narrower pair left a blank band after "Not now").
+  private func actions(primary: (String, () -> Void), secondary: (String, () -> Void)?) -> some View {
+    HStack(spacing: 8) {
+      Button(action: primary.1) { Text(primary.0).lineLimit(1).frame(maxWidth: .infinity) }
+        .buttonStyle(ActionButtonStyle(.mainAction))
+        .accessibilityIdentifier("permissionGuide.primary")
+      if let secondary {
+        Button(action: secondary.1) { Text(secondary.0).lineLimit(1).frame(maxWidth: .infinity) }
+          .buttonStyle(QuietButtonStyle())
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+}
+
+/// The secondary button beside Dew's main one (`ActionButtonStyle`'s size and type), tinted from the Mac's appearance
+/// like the strip, not from Dew's theme (whose surfaces don't match System Settings').
+private struct QuietButtonStyle: ButtonStyle {
+  @State private var hovering = false
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 15)
+      .padding(.vertical, 12)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.1 : 0.07)))
+      .scaleEffect(configuration.isPressed ? 0.98 : 1)
+      .contentShape(Rectangle())
+      .onHover { hovering = $0 }
+  }
+}
+
+private extension SystemPermission {
+  /// The pane's name in the strip's line ("to allow **Screen Recording**").
+  var paneShortName: String {
+    switch self {
+    case .screenRecording: return "Screen Recording"
+    default: return paneName
+    }
+  }
+}
+
+/// The arrow up at the list, nudging up now and then.
+private struct NudgingArrow: View {
+  let accent: Color
+  let reduceMotion: Bool
+  @State private var up = false
+
+  var body: some View {
+    Image(systemName: "arrow.up")
+      .font(.system(size: 13, weight: .heavy))
+      .foregroundStyle(.white)
+      .frame(width: 22, height: 22)
+      .background(Circle().fill(accent))
+      .offset(y: up ? -3 : 0)
+      .task {
+        guard !reduceMotion else { return }
+        while !Task.isCancelled {
+          try? await Task.sleep(nanoseconds: 1_400_000_000)
+          withAnimation(.easeOut(duration: 0.22)) { up = true }
+          try? await Task.sleep(nanoseconds: 220_000_000)
+          withAnimation(.spring(response: 0.32, dampingFraction: 0.5)) { up = false }
+        }
+      }
+  }
+}
+
+/// The check in Dew's accent, popping in with a small burst around it.
+struct SuccessBadge: View {
+  let accent: Color
+  let reduceMotion: Bool
+  var size: CGFloat = 22
+  @State private var shown = false
+  @State private var burst = false
+
+  var body: some View {
+    ZStack {
+      if !reduceMotion {
+        ForEach(0..<10, id: \.self) { i in
+          let angle = Double(i) / 10 * 2 * .pi
+          let reach = burst ? size * 1.05 : size * 0.3
+          Circle()
+            .fill(i.isMultiple(of: 2) ? accent : accent.opacity(0.6))
+            .frame(width: i.isMultiple(of: 2) ? 4 : 3, height: i.isMultiple(of: 2) ? 4 : 3)
+            .offset(x: cos(angle) * reach, y: sin(angle) * reach)
+            .opacity(burst ? 0 : (shown ? 1 : 0))
+        }
+      }
+      Image(systemName: "checkmark")
+        .font(.system(size: size * 0.5, weight: .heavy))
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .background(Circle().fill(accent))
+        .scaleEffect(shown || reduceMotion ? 1 : 0.3)
+        .opacity(shown ? 1 : 0)
+    }
+    .frame(width: size, height: size)
+    .onAppear {
+      withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.55)) { shown = true }
+      guard !reduceMotion else { return }
+      withAnimation(.easeOut(duration: 0.65).delay(0.06)) { burst = true }
+    }
+    .accessibilityIdentifier("permissionGuide.check")
+  }
+}
+
+/// "1 of 2", HeyClicky's notch card's way: the count and a dot per switch.
+private struct StepDots: View {
+  let index: Int
+  let count: Int
+  let accent: Color
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text("\(index) of \(count)")
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+      HStack(spacing: 3) {
+        ForEach(1...max(count, 1), id: \.self) { i in
+          Capsule()
+            .fill(i <= index ? accent : Color.primary.opacity(0.15))
+            .frame(width: i == index ? 12 : 5, height: 5)
+        }
+      }
+    }
+    .fixedSize()
+    .accessibilityIdentifier("permissionGuide.step")
+  }
+}
+
+/// A row like System Settings' list rows — Dew's icon and name — which the user drags into the list above (Finder's
+/// drag of the app). It lifts now and then, and under the pointer, to invite the drag; with the grant its icon gets the
+/// check.
+private struct DewRow: View {
+  enum Mode { case draggable, done }
+  let appName: String
+  let accent: Color
+  let state: Mode
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hovering = false
+  @State private var inviting = false
+  @State private var dragging = false
+
+  private var lifted: Bool { state == .draggable && !dragging && (hovering || inviting) }
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    HStack(spacing: 10) {
+      ZStack(alignment: .bottomTrailing) {
+        Image(nsImage: NSApp.applicationIconImage)
+          .resizable()
+          .interpolation(.high)
+          .frame(width: 26, height: 26)
+        if state == .done {
+          SuccessBadge(accent: accent, reduceMotion: reduceMotion, size: 14)
+            .offset(x: 4, y: 4)
+        }
+      }
+      Text(appName)
+        .font(.system(size: 13.5, weight: .medium))
+      Spacer(minLength: 0)
+      if state == .draggable {
+        Image(systemName: "line.3.horizontal")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(.tertiary)
+      }
+    }
+    .padding(.horizontal, 12)
+    .frame(height: 42)
+    .background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+    .overlay(shape.strokeBorder(Color.primary.opacity(lifted ? 0.16 : 0.09), lineWidth: 1))
+    .shadow(color: .black.opacity(lifted ? 0.16 : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
+    .scaleEffect(lifted && !reduceMotion ? 1.012 : 1)
+    .offset(y: lifted && !reduceMotion ? -1.5 : 0)
+    .opacity(dragging ? 0.45 : 1)
+    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: lifted)
+    .animation(.easeOut(duration: 0.15), value: dragging)
+    .overlay {
+      if state == .draggable {
+        AppDragSource(dragging: $dragging)
+          .accessibilityIdentifier("permissionGuide.dragIcon")
+      }
+    }
+    .onHover { hovering = $0 }
+    .task(id: state == .draggable) {
+      guard state == .draggable, !reduceMotion else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 2_600_000_000)
+        inviting = true
+        try? await Task.sleep(nanoseconds: 650_000_000)
+        inviting = false
+      }
+    }
+    .help("Drag into the list in System Settings")
+  }
+}
+
+/// The row's drag: Dew itself (its bundle's file URL), the way Finder drags an app into a privacy list.
+private struct AppDragSource: NSViewRepresentable {
+  @Binding var dragging: Bool
+  func makeNSView(context: Context) -> AppDragView {
+    let view = AppDragView()
+    view.onDragging = { dragging = $0 }
+    return view
+  }
+  func updateNSView(_ nsView: AppDragView, context: Context) { nsView.onDragging = { dragging = $0 } }
+}
+
+final class AppDragView: NSView, NSDraggingSource {
+  var onDragging: ((Bool) -> Void)?
+
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+  override func mouseDown(with event: NSEvent) {}
+
+  override func mouseDragged(with event: NSEvent) {
+    // As Finder writes an app it drags: the file URL, the old filenames list and the path (System Settings' lists take
+    // a Finder-like drag most reliably — PermissionFlow, MIT).
+    let url = Bundle.main.bundleURL
+    let pasteboardItem = NSPasteboardItem()
+    pasteboardItem.setString(url.absoluteString, forType: .fileURL)
+    pasteboardItem.setPropertyList([url.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
+    pasteboardItem.setString(url.path, forType: .string)
+    let item = NSDraggingItem(pasteboardWriter: pasteboardItem)
+    let point = convert(event.locationInWindow, from: nil)
+    let side: CGFloat = 40
+    item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
+                          contents: NSApp.applicationIconImage)
+    onDragging?(true)
+    beginDraggingSession(with: [item], event: event, source: self)
+  }
+
+  func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    context == .outsideApplication ? [.copy, .link, .generic] : []
+  }
+
+  func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    onDragging?(false)
+  }
+}

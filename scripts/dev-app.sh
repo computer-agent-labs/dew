@@ -18,6 +18,7 @@
 #   --reset        start from an empty profile
 #   --foreground   open in front and let the app activate itself, as when the user opens it
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
+#   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
 INSTANCES="$ROOT/build/dev-app"
@@ -26,7 +27,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -38,6 +39,7 @@ while (( $# )); do
     --purge) purge=1 ;;
     --all) all=1 ;;
     --release) config=Release ;;
+    --app) app_override="${2:?--app needs a path}"; shift ;;
     --) shift; app_args=("$@"); break ;;
     *) print -u2 "unknown option: $1"; exit 2 ;;
   esac
@@ -50,7 +52,7 @@ done
 label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
-APP="$ROOT/build/DerivedData/Build/Products/$config/Dew.app"
+APP="${app_override:-$ROOT/build/DerivedData/Build/Products/$config/Dew.app}"
 # A profile, its settings included (<profile>/settings.plist).
 delete_profile() { rm -rf "$1" }
 
@@ -149,10 +151,13 @@ fi
 # because the background downloader shares one session per bundle id and stalls while another instance runs.
 typeset -a open_flags=(-n -g) behind=(--no-activate)
 (( foreground )) && { open_flags=(-n); behind=() }
-open $open_flags "$APP" --args $behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store \
-  "--user-data-dir=$PROFILE" --settings-in-profile \
-  "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads \
-  "${app_args[@]}"
+typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store
+  "--user-data-dir=$PROFILE" --settings-in-profile
+  "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads
+  "${app_args[@]}")
+# The arguments, one per line, for a copy that reopens itself with them (scripts/permission-trial.sh).
+print -rl -- $launch_args > "$INSTANCE/launch-args"
+open $open_flags "$APP" --args $launch_args
 pid=""
 for i in {1..300}; do
   pid="$(ps -axo pid=,command= | awk -v app="$APP/Contents/MacOS/Dew " -v dir="--user-data-dir=$PROFILE" \

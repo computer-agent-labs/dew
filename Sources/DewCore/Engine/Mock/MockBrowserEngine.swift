@@ -943,6 +943,8 @@ public final class MockMediaCaptureRequest: MediaCaptureRequest {
   public let origin: URL?
   public let kinds: Set<MediaCaptureKind>
   public let site: URL?
+  /// What a test says macOS keeps from the app (`MediaCaptureRequest.macOSTurnedOff`).
+  public var macOSTurnedOff: Set<MediaCaptureKind> = []
   public private(set) var allowed: Set<MediaCaptureKind>?
   public init(origin: URL?, kinds: Set<MediaCaptureKind>, site: URL? = nil) { self.origin = origin; self.kinds = kinds; self.site = site }
   public func respond(allowed: Set<MediaCaptureKind>, remember: Bool) { if self.allowed == nil { self.allowed = allowed } }

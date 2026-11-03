@@ -1018,7 +1018,8 @@ public final class TabRuntime {
     }
     if kinds.contains(where: { rowValue($0) == .deny }) {
       request.respond(allowed: [], remember: false)
-    } else if kinds.allSatisfy({ rowValue($0) == .always }) {
+    } else if kinds.allSatisfy({ rowValue($0) == .always }), request.macOSTurnedOff.isEmpty {
+      // (macOS keeping one from the app: the engine asks in the app's prompt instead, now that the row is written.)
       request.respond(allowed: kinds, remember: false)
     } else {
       return false

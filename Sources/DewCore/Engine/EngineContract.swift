@@ -432,7 +432,14 @@ public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, micr
   var kinds: Set<MediaCaptureKind> { get }
   /// The top-level site a camera / microphone answer is kept for (nil: unknown — an about:blank page — or screen sharing).
   var site: URL? { get }
+  /// The camera / microphone of the request macOS has turned off for the app, where the app can take the user to System
+  /// Settings for them after its prompt (empty otherwise).
+  var macOSTurnedOff: Set<MediaCaptureKind> { get }
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool)
+}
+
+public extension MediaCaptureRequest {
+  var macOSTurnedOff: Set<MediaCaptureKind> { [] }
 }
 
 public enum ActivationReason: Sendable, Equatable {

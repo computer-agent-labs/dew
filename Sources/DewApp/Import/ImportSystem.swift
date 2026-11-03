@@ -274,7 +274,7 @@ final class ImportSystem {
       then?()
     case .needsFullDiskAccess, .waitingForFullDiskAccess:
       flow.promptLog.append(.fullDiskAccess)
-      openSettings(for: .fullDiskAccess)
+      openSettings(for: .fullDiskAccess, flow: flow)
       waitForFullDiskAccess(flow, then: then)
     case .needsBrowserData, .denied, .checking, .waitingForBrowserData:
       guard flow.access != .checking else { return }
@@ -290,6 +290,8 @@ final class ImportSystem {
         guard let self, let flow, flow.browser == browser else { return }
         flow.activePrompt = nil
         guard self.isLive(flow) else {
+          // (`stopWaitingForAccess` sees `.checking` here: the guide goes explicitly.)
+          PermissionGuide.shared.dismiss(.filesAndFolders(appName: browser.appName))
           self.stopWaitingForAccess(flow)
           flow.access = allowed ? .ready : .denied
           self.showStopped(browser: browser, reason: allowed ? nil : "macOS didn't let Dew see \(browser.appName)'s data.")
@@ -297,6 +299,7 @@ final class ImportSystem {
         }
         if allowed {
           self.rememberBrowserDataAllowed(browser, true)
+          PermissionGuide.shared.dismiss(.filesAndFolders(appName: browser.appName))
           self.stopWaitingForAccess(flow)
           flow.access = .ready
           flow.problem = nil
@@ -307,7 +310,7 @@ final class ImportSystem {
           self.rememberBrowserDataAllowed(browser, false)
           if !wasWaiting {
             flow.promptLog.append(.browserData)
-            self.openSettings(for: .browserData)
+            self.openSettings(for: .browserData, flow: flow)
           } else {
             flow.mayNeedRelaunch = true
           }
@@ -362,10 +365,27 @@ final class ImportSystem {
   /// Full Disk Access: whether `~/Library/Safari` can be listed (never prompts).
   func hasFullDiskAccess() -> Bool { ImportFileAccess.canList(locator.fullDiskAccessProbe) }
 
-  /// System Settings on the pane where the user turns `permission` on.
-  func openSettings(for permission: ImportPermission) {
-    let anchor = permission == .fullDiskAccess ? "Privacy_AllFiles" : "Privacy_FilesAndFolders"
-    openSystemSettings(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!)
+  /// System Settings on the pane where the user turns `permission` on, with the permission guide beside it
+  /// (`PermissionGuide`): Full Disk Access takes Dew dragged into its list and is seen by itself (the wait below goes on
+  /// with the import); Files & Folders has the browser's switch under Dew, and the guide's "Done" brings Dew back, where
+  /// the read is tried again (`waitForBrowserData`). Its "Quit & Reopen" keeps the import (`relaunchToContinue`).
+  func openSettings(for permission: ImportPermission, flow: ImportFlow? = nil) {
+    let flow = flow ?? currentFlow ?? inlineFlow
+    let guided: SystemPermission
+    switch permission {
+    case .fullDiskAccess: guided = .fullDiskAccess
+    case .browserData, .keychain: guided = .filesAndFolders(appName: flow?.browser?.appName ?? "your browser")
+    }
+    let probe = locator.fullDiskAccessProbe
+    var request = PermissionGuide.Request(permission: guided)
+    request.openSettings = { [weak self] in self?.openSystemSettings($0) }
+    request.callerShowsWait = true
+    if guided == .fullDiskAccess { request.isGranted = { ImportFileAccess.canList(probe) } }
+    if let flow {
+      request.beforeRelaunch = { [weak self, weak flow] in if let self, let flow { self.keepForRelaunch(flow) } }
+      request.relaunch = { [weak self, weak flow] in if let self, let flow { self.relaunchToContinue(flow) } }
+    }
+    PermissionGuide.shared.present(request)
   }
 
   /// Kept for the old call sites (the Safari help alert).
@@ -385,16 +405,20 @@ final class ImportSystem {
         let granted = await Task.detached(priority: .utility) { ImportFileAccess.canList(probe) }.value
         guard let self, let flow, flow.access == .waitingForFullDiskAccess else { return }
         guard self.isLive(flow) else {
+          self.endFullDiskAccessGuide()
           flow.access = .needsFullDiskAccess
           flow.accessWaiter = nil
           self.showStopped(browser: .safari, reason: granted ? nil : "Dew doesn't have Full Disk Access yet.")
           return
         }
         if granted {
+          PermissionGuide.shared.noteGranted(.fullDiskAccess)
+          PendingImport.clear(in: self.defaults)
           flow.access = .ready
           flow.mayNeedRelaunch = false
           flow.accessWaiter = nil
-          AppActivation.activate()
+          // The guide's check plays over System Settings, then it brings Dew back itself.
+          if !PermissionGuide.shared.isActive { AppActivation.activate() }
           self.scan(flow)
           then?()
           return
@@ -403,11 +427,21 @@ final class ImportSystem {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
       }
       guard let self, let flow, flow.access == .waitingForFullDiskAccess else { return }
+      self.endFullDiskAccessGuide()
       self.blocked(flow, browser: .safari)
     }
   }
 
+  /// The wait for Full Disk Access ended without the grant (the import UI went, the wait timed out): the guide goes, and
+  /// so does the import kept for a relaunch (a later relaunch mustn't start an import the user left).
+  private func endFullDiskAccessGuide() {
+    PermissionGuide.shared.dismiss(.fullDiskAccess)
+    PendingImport.clear(in: defaults)
+  }
+
   private func stopWaitingForAccess(_ flow: ImportFlow) {
+    if flow.access == .waitingForFullDiskAccess { endFullDiskAccessGuide() }
+    if flow.access == .waitingForBrowserData, let browser = flow.browser { PermissionGuide.shared.dismiss(.filesAndFolders(appName: browser.appName)) }
     flow.accessWaiter?.cancel()
     flow.accessWaiter = nil
     if let observer = flow.activationObserver {
@@ -421,9 +455,16 @@ final class ImportSystem {
   /// "Quit & Reopen": a Full Disk Access grant macOS holds back until restart. The import picks up after the relaunch
   /// (`resumePendingImport`).
   func relaunchToContinue(_ flow: ImportFlow) {
+    guard flow.browser != nil else { return }
+    keepForRelaunch(flow)
+    env.relaunchApp()
+  }
+
+  /// Keeps the import waiting for a relaunch: ours, or macOS's own "Quit & Reopen" as Full Disk Access goes on (it quits
+  /// Dew without asking). Dropped once the wait ends here.
+  func keepForRelaunch(_ flow: ImportFlow) {
     guard let browser = flow.browser else { return }
     PendingImport(browser: browser, types: Array(flow.selectedTypes), inline: flow.inline, date: Date()).save(in: defaults)
-    env.relaunchApp()
   }
 
   /// An import a "Quit & Reopen" left waiting (taken once; ignored after 10 minutes).

@@ -179,12 +179,98 @@ enum UIScenarios {
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
-      peek, wshud, sitesettings, importsheet, renamemodal, listmodal, lockedurl
+      peek, wshud, sitesettings, importsheet, renamemodal, listmodal, lockedurl,
+      guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
+      guideopening, guideopeningdark,
+      promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
+      promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
       let ws = app.currentWorkspace
       switch self {
+      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+        // The guide's strip in each of its states, docked in a stand-in for System Settings' window
+        // (`PermissionGuideSnapshots`: `<name>-docked.png`, `<name>-guide.png`).
+        typealias R = PermissionGuide.Request
+        // The strip follows the Mac's appearance, not the app's: forced dark here (`PermissionGuide.appearanceOverride`).
+        if self == .guidedark { PermissionGuide.appearanceOverride = NSAppearance(named: .darkAqua) }
+        let dir = UIScenarios.snapshotDir
+        switch self {
+        case .guidedrop, .guidedark:
+          await PermissionGuideSnapshots.run(R(permission: .fullDiskAccess),
+                                             phase: .waiting, pane: .fullDiskAccess, name: rawValue, dir: dir)
+        case .guidescreen:
+          await PermissionGuideSnapshots.run(R(permission: .screenRecording), phase: .waiting,
+                                             pane: .screenRecording, name: rawValue, dir: dir)
+        case .guideswitch:
+          var camera = R(permission: .camera)
+          camera.step = (1, 2)
+          await PermissionGuideSnapshots.run(camera, phase: .waiting, pane: .camera, name: rawValue, dir: dir)
+        case .guidemic:
+          var mic = R(permission: .microphone)
+          mic.step = (2, 2)
+          await PermissionGuideSnapshots.run(mic, phase: .waiting, pane: .camera, name: rawValue, dir: dir)
+        case .guidefolders:
+          await PermissionGuideSnapshots.run(R(permission: .filesAndFolders(appName: "Google Chrome")),
+                                             phase: .waiting, pane: .filesAndFolders, name: rawValue, dir: dir)
+        case .guidegranted:
+          await PermissionGuideSnapshots.run(R(permission: .camera), phase: .granted,
+                                             pane: .camera, name: rawValue, dir: dir)
+        case .guidelater:
+          // Full Disk Access on with macOS's own "Quit & Reopen" up: Later.
+          await PermissionGuideSnapshots.run(R(permission: .fullDiskAccess), phase: .granted, asksForLater: true,
+                                             pane: .fullDiskAccess, name: rawValue, dir: dir)
+        case .guideindew:
+          // Back in Dew before macOS shows Dew the switch: "isn't on yet", the reopen offered too.
+          await PermissionGuideSnapshots.run(R(permission: .screenRecording), phase: .waiting, waitingInDew: true,
+                                             pane: .screenRecording, name: rawValue, dir: dir)
+        case .guiderelaunch:
+          await PermissionGuideSnapshots.run(R(permission: .screenRecording),
+                                             phase: .needsRelaunch, pane: .screenRecording, name: rawValue, dir: dir)
+        default:
+          await PermissionGuideSnapshots.run(R(permission: .microphone), phase: .waiting,
+                                             settingsGone: true, pane: .camera, name: rawValue, dir: dir)
+        }
+      case .guideopening, .guideopeningdark:
+        // While System Settings opens, before its window (and the strip) is up: Dew says so.
+        app.preferences.colorScheme = self == .guideopeningdark ? .dark : .light
+        app.updatePalette()
+        PermissionGuide.shared.onOpening?(true)
+        try? await Task.sleep(for: .milliseconds(700))
+      case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
+           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark:
+        // A site's camera / microphone / screen prompt, with and without macOS's note under the list (`PermissionRowsView`).
+        app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
+        app.updatePalette()
+        let site = URL(string: "https://meet.example")
+        let name = rawValue.hasSuffix("dark") ? String(rawValue.dropLast(4)) : rawValue
+        var kinds: Set<MediaCaptureKind> = [.camera]
+        var turnedOff: Set<MediaCaptureKind> = []
+        switch name {
+        case "promptcam": SystemPermission.statusOverride = [.camera: .granted]
+        case "promptcammic":
+          kinds = [.camera, .microphone]
+          SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
+        case "promptscreen":
+          kinds = [.screenVideo]
+          SystemPermission.statusOverride = [.screenRecording: .granted]
+        case "promptnotescreen":
+          kinds = [.screenVideo]
+          SystemPermission.statusOverride = [.screenRecording: .denied]
+        case "promptnotemiconly":
+          // Asked only about the microphone; the site has the camera already, which macOS keeps from Dew.
+          kinds = [.microphone]
+          turnedOff = [.camera]
+          SystemPermission.statusOverride = [.camera: .denied, .microphone: .granted]
+        default:
+          kinds = [.camera, .microphone]
+          SystemPermission.statusOverride = [.camera: .denied, .microphone: .denied]
+        }
+        let request = MockMediaCaptureRequest(origin: site, kinds: kinds, site: kinds.contains(.screenVideo) ? nil : site)
+        request.macOSTurnedOff = turnedOff
+        app.modals.present(.mediaCapture(request, tabTitle: "Meet", isPrivate: false))
+        try? await Task.sleep(for: .milliseconds(500))
       case .main:
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
       case .themed:
@@ -789,6 +875,19 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .guideopening, .guideopeningdark:
+        PermissionGuide.shared.onOpening?(false)
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
+           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark:
+        while app.modals.current != nil { app.modals.dismiss() }
+        SystemPermission.statusOverride = [:]
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+        PermissionGuide.shared.cancel()
+        if self == .guidedark { PermissionGuide.appearanceOverride = nil }
       case .htmlfullscreen:
         // Esc through the real key path (posted event → monitors → page → engine key delegate), in the fullscreen window.
         guard let window = app.mainWindow else { break }
