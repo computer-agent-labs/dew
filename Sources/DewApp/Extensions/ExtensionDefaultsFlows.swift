@@ -106,9 +106,35 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
+  /// The default password manager / ad blocker is uninstalled too, after a question: Dew's own takes over.
   func uninstall(_ id: String) {
-    guard allowRemoval(of: id) else { return }
-    Task { await model.uninstall(id) }
+    guard let info = model.info(id) else { return }
+    let isPasswordManager = currentPasswordManager == id
+    guard isPasswordManager || currentAdBlocker == id else {
+      performUninstall(info)
+      return
+    }
+    let kind = isPasswordManager ? "password manager" : "ad blocker"
+    env.modals.present(.sensitiveOperation(SensitiveOperation(
+      title: "Uninstall \(info.name)?",
+      message: "It's your \(kind). \(isPasswordManager ? "Dew Keychain" : "Dew Ad Blocker") takes over once it's gone.",
+      icon: .symbol("trash.fill"),
+      buttons: [ModalButton(title: "Uninstall", style: .mainAction) { [weak self] in self?.performUninstall(info) },
+                ModalButton(title: "Cancel", style: .cancelAction) {}])))
+  }
+
+  private func performUninstall(_ info: ExtensionInfo) {
+    if popup?.extensionID == info.id { closePopup() }
+    Task {
+      do {
+        try await model.uninstall(info.id)
+        removeIconFiles(info.id)
+        context.showToast(ToastRequest(title: "\(info.name) was uninstalled", icon: "trash.fill"))
+      } catch {
+        context.showToast(ToastRequest(title: "Couldn't uninstall \(info.name)", subtitle: "Try again, or remove it in dew://extensions.",
+                                       icon: "exclamationmark.triangle.fill", importance: .critical, sentiment: .negative))
+      }
+    }
   }
 }
 

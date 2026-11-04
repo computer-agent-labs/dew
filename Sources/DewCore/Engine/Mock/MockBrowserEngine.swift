@@ -1051,7 +1051,10 @@ public final class MockExtensionsController: ExtensionsController {
     installed[i].isEnabled = enabled
     onChange?()
   }
+  /// Set to make the next uninstalls fail like Chrome refusing one (tests).
+  public var uninstallError: (any Error)?
   public func uninstall(_ id: String) async throws {
+    if let uninstallError { throw uninstallError }
     installed.removeAll { $0.id == id }
     onChange?()
   }

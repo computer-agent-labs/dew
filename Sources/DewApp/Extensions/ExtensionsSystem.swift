@@ -118,16 +118,31 @@ final class ExtensionsSystem {
 
   // MARK: Icons
 
+  /// The engine's icon; until it has one (a Web Store install the engine hasn't read yet), the one saved last time or the
+  /// install prompt's, so a new extension doesn't show as a puzzle piece.
   func icon(_ id: String) -> NSImage? {
     if let icon = icons[id] { return icon }
-    guard let data = model.info(id)?.iconPNG, let image = NSImage(data: data) else { return nil }
-    icons[id] = image
-    return image
+    if let data = model.info(id)?.iconPNG, let image = NSImage(data: data) {
+      icons[id] = image
+      return image
+    }
+    for name in ["\(id).png", "pending-\(id).png"] {
+      if let image = NSImage(contentsOf: iconDirectory.appendingPathComponent(name)) { return image }
+    }
+    return nil
   }
 
   func iconFileURL(_ id: String) -> URL? {
     let url = iconDirectory.appendingPathComponent("\(id).png")
     return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+
+  /// An uninstalled extension's saved icons (its own and its install prompt's) go with it.
+  func removeIconFiles(_ id: String) {
+    for name in ["\(id).png", "pending-\(id).png"] {
+      try? FileManager.default.removeItem(at: iconDirectory.appendingPathComponent(name))
+    }
+    icons[id] = nil
   }
 
   private func writeIcons() {

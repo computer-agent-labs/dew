@@ -68,11 +68,13 @@ struct ExtensionIconButton: View {
   var interactive = true
   /// Shown only while its popup is open (not pinned).
   var isTemporary = false
+  /// A click on a non-interactive icon (the "New extension!" ghost).
+  var onTap: (() -> Void)?
   @Environment(AppState.self) private var app
 
   var body: some View {
     let isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
-    let button = Button { if interactive { system.togglePopup(info.id) } } label: {
+    let button = Button { if interactive { system.togglePopup(info.id) } else { onTap?() } } label: {
       ExtensionIconImage(system: system, id: info.id, size: 17).padding(6)
     }
     .buttonStyle(.tabText)
@@ -174,7 +176,14 @@ struct NewExtensionGhost: View {
   @Environment(\.sidebarShown) private var sidebarShown
 
   var body: some View {
-    ExtensionIconButton(system: system, info: info, workspaceID: workspaceID, interactive: false)
+    // A click pins it and opens its popup: it looks pinned already, and a click did nothing (2026-11-04).
+    ExtensionIconButton(system: system, info: info, workspaceID: workspaceID, interactive: false) {
+      presented = false
+      system.model.setPinned(info.id, in: workspaceID, pinned: true)
+      system.model.dismissNewExtension()
+      system.togglePopup(info.id)
+    }
+      .e2eFrame("extension.newGhost.\(workspaceID.uuidString).\(info.id)")
       .grayscale(0.8)
       .opacity(0.5)
       .popover(isPresented: Binding(get: { presented && sidebarShown }, set: { presented = $0 }), arrowEdge: .trailing) {

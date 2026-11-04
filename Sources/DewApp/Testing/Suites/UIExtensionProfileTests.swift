@@ -24,7 +24,7 @@ extension UISuites {
       let other = app.actions.createProfile(name: "E2E Ext Other \(tag)")
       ctx.onCleanup {
         env.modals.dismiss()
-        if extensions.model.info(id) != nil { await extensions.model.uninstall(id) }
+        if extensions.model.info(id) != nil { try? await extensions.model.uninstall(id) }
         app.actions.deleteProfile(team.id)
         app.actions.deleteProfile(other.id)
       }
@@ -114,14 +114,14 @@ extension UISuites {
       await expectEverywhere("installed from Personal")
 
       // 2. Uninstalled: gone from every profile; installed again the same way (it's known to Dew already).
-      await extensions.model.uninstall(id)
+      try await extensions.model.uninstall(id)
       for profile in [team, other] {
         let gone = await ctx.poll(timeout: 90, interval: 1) { await copy(in: profile) == nil }
         ctx.expect(gone, "uninstalled: gone from \(profile.name)", "sync=\(syncReport(profile))")
       }
       try await install(from: home.ws, row: home.page, tab: home.tab, "personal-again")
       await expectEverywhere("installed again from Personal")
-      await extensions.model.uninstall(id)
+      try await extensions.model.uninstall(id)
       _ = await ctx.poll(timeout: 90, interval: 1) {
         let a = await copy(in: team), b = await copy(in: other)
         return a == nil && b == nil

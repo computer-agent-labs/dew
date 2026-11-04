@@ -234,10 +234,34 @@ public final class ExtensionsModel {
   /// Old click on a disabled tile: enable in the current workspace.
   public func enableInWorkspace(_ id: String, workspace: UUID) { move(id, to: .workspace(workspace), from: workspace) }
 
-  public func uninstall(_ id: String) async {
-    apply(.disabled, to: id)
-    try? await controller.uninstall(id)
+  /// Chrome refused an uninstall, or still lists the extension after it.
+  public struct UninstallError: Error, CustomStringConvertible {
+    public var description: String
+  }
+
+  /// Uninstalls from Chrome; throws when Chrome refused or still lists it (nothing in Dew changes then). Once gone it
+  /// leaves every list, Dew forgets it was ever installed (installed again later, it's a new install: its prompt's scope
+  /// and, chosen as the default, its pin), and a default password manager / ad blocker goes back to Dew's own.
+  public func uninstall(_ id: String) async throws {
+    // Chrome's list decides, not the call's answer: an error can come with the extension gone (the confirmation dialog
+    // answered late), and Chrome may list it a moment longer.
+    var failure: (any Error)?
+    do { try await controller.uninstall(id) } catch { failure = error }
+    for _ in 0..<10 where controller.installed.contains(where: { $0.id == id }) {
+      try? await Task.sleep(nanoseconds: 300_000_000)
+      await controller.refresh()
+    }
     reloadInstalled()
+    guard !controller.installed.contains(where: { $0.id == id }) else {
+      throw UninstallError(description: failure.map { "\($0)" } ?? "still installed")
+    }
+    apply(.disabled, to: id)
+    settings.knownIDs.removeAll { $0 == id }
+    if ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager) == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
+    if settings.defaultAdBlocker == id { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
+    pendingScopes[id] = nil
+    if newlyInstalledID == id { newlyInstalledID = nil }
+    save()
   }
 
   /// Scope to apply once an install approved in the Dew prompt completes.

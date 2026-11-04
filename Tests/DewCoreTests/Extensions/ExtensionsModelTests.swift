@@ -52,7 +52,7 @@ final class ExtensionsModelTests: XCTestCase {
     model.move(id, to: .workspace(home), from: home)
     XCTAssertFalse(model.isolatedProfileExtensionIDs(for: work).contains(id))
     XCTAssertTrue(model.isolatedProfileExtensionIDs(for: home).contains(id))
-    await model.uninstall(id)
+    try await model.uninstall(id)
     for workspace in [work, home] {
       XCTAssertFalse(model.isolatedProfileExtensionIDs(for: workspace).contains(id), "uninstalled: removed from every profile")
     }
@@ -140,7 +140,7 @@ final class ExtensionsModelTests: XCTestCase {
     controller.installed.append(store)
     model.reloadInstalled()
     XCTAssertEqual(model.scope(of: store.id, in: work), .global)
-    await model.uninstall(store.id)
+    try await model.uninstall(store.id)
     XCTAssertNil(model.info(store.id))
     XCTAssertFalse(model.settings.knownIDs.contains(store.id), "forgotten once uninstalled")
 
@@ -154,16 +154,66 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.newlyInstalledID, store.id)
   }
 
-  func testUninstallAndChromeSync() async {
+  func testUninstallAndChromeSync() async throws {
     model.move(ubol, to: .workspace(home), from: home)
     await model.syncChromeEnabledState(for: work)
     XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "home-only extension disabled while in Work")
     XCTAssertTrue(controller.installed.first { $0.id == onePassword }!.isEnabled)
     await model.syncChromeEnabledState(for: home)
     XCTAssertTrue(controller.installed.first { $0.id == ubol }!.isEnabled)
-    await model.uninstall(onePassword)
+    try await model.uninstall(onePassword)
     XCTAssertNil(model.info(onePassword))
     XCTAssertFalse(model.settings.globalActiveIDs.contains(onePassword))
+  }
+
+  func testUninstallingTheDefaultsHandsBackToDewsOwn() async throws {
+    model.setDefaultPasswordManager(onePassword)
+    model.setDefaultAdBlocker(ubol)
+    model.setPinned(onePassword, in: nil, pinned: true)
+    try await model.uninstall(onePassword)
+    try await model.uninstall(ubol)
+    XCTAssertNil(model.info(onePassword))
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain takes over")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker takes over")
+    XCTAssertFalse(model.settings.globalPinnedIDs.contains(onePassword))
+    XCTAssertFalse(model.settings.knownIDs.contains(onePassword), "forgotten: installed again it's a new install")
+  }
+
+  func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
+    // Uninstalled, then chosen again as the default password manager (Settings › Passwords): the install that follows
+    // gets the prompt's scope and is reported new (the default's pin). A remembered id made it come back unpinned and
+    // switched off.
+    let info = try XCTUnwrap(controller.installed.first { $0.id == onePassword })
+    try await model.uninstall(onePassword)
+    model.expectInstall(onePassword, scope: .global)
+    controller.installed.append(info)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: onePassword, in: work), .global)
+    XCTAssertEqual(model.newlyInstalledID, onePassword)
+  }
+
+  func testUninstalledOutsideDewItIsForgottenToo() {
+    // Gone from Chrome's list without Dew's Uninstall (dew://extensions, a copied profile without its files): installed
+    // again, it's a new install.
+    controller.installed.removeAll { $0.id == ubol }
+    model.reloadInstalled()
+    XCTAssertFalse(model.settings.knownIDs.contains(ubol))
+    XCTAssertTrue(model.settings.knownIDs.contains(onePassword))
+  }
+
+  func testARefusedUninstallChangesNothing() async {
+    struct Refused: Error {}
+    model.setDefaultPasswordManager(onePassword)
+    model.setPinned(onePassword, in: nil, pinned: true)
+    controller.uninstallError = Refused()
+    do {
+      try await model.uninstall(onePassword)
+      XCTFail("Chrome refused: it throws")
+    } catch {}
+    XCTAssertNotNil(model.info(onePassword))
+    XCTAssertEqual(model.scope(of: onePassword, in: work), .global, "still active")
+    XCTAssertTrue(model.isPinned(onePassword, in: work), "still pinned")
+    XCTAssertEqual(model.settings.defaultPasswordManager, onePassword, "still the default")
   }
 
   func testDefaultPasswordManagerAndAdBlockerAreActiveEverywhere() async {

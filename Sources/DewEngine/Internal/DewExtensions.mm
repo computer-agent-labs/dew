@@ -498,9 +498,15 @@ NSString* DewLoadUnpackedScript(NSString* path) {
   // From the WebUI Chrome always confirms (ExtensionUninstallDialog); Dew already asked the user, so the
   // engine shows the management page's ghost (invisible) for Chrome to parent the dialog and accepts it.
   NSString* idJS = JSString(identifier);
+  double t0 = NowMs();
+  void (^done)(NSString*) = [completion copy];
   [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => true)", idJS]
          acceptDialog:YES
-           completion:completion];
+           completion:^(NSString* error) {
+             Log("extensions: uninstall %s from the shared profile: %s (%.0f ms)", identifier.UTF8String,
+                 error ? error.UTF8String : "ok", NowMs() - t0);
+             done(error);
+           }];
 }
 
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString*, NSString*))completion {
