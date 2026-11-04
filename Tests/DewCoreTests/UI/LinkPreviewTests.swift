@@ -73,12 +73,17 @@ final class LinkPreviewTests: XCTestCase {
     host.appearance = NSAppearance(named: .aqua)
     host.frame = CGRect(x: 0, y: 0, width: 600, height: 80)
     host.layoutSubtreeIfNeeded()
-    let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    // At 2x whatever the screen's scale (a test Mac's is 1x), so the saved PNG is sharp everywhere.
+    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 160, bitsPerSample: 8, samplesPerPixel: 4,
+                                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    rep.size = host.bounds.size
     host.cacheDisplay(in: host.bounds, to: rep)
     if let dir = ProcessInfo.processInfo.environment["DEW_PREFS_RENDER_DIR"] {
       try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
       try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("link-preview.png"))
     }
-    XCTAssertEqual(rep.pixelsWide, 1200)
+    let pixels = try XCTUnwrap(rep.bitmapData)
+    let drawn = (0..<rep.pixelsHigh).contains { row in (0..<rep.pixelsWide * 4).contains { pixels[row * rep.bytesPerRow + $0] < 200 } }
+    XCTAssertTrue(drawn, "the bubble drew on the white background")
   }
 }

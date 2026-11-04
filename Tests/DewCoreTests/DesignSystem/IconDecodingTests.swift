@@ -17,20 +17,24 @@ final class IconDecodingTests: XCTestCase {
     return data as Data
   }
 
+  // Pixel sizes come from the CGImage: an NSImage made from one reports its rep's pixels at the screen's scale (half on 1x).
+  private func thumbnail(width: Int, height: Int) throws -> CGImage {
+    try XCTUnwrap(IconDecoding.thumbnail(from: png(width: width, height: height), maxPixelSize: IconDecoding.maxPixelSize))
+  }
+
   func testLargeIconsAreDecodedSmall() throws {
+    let thumbnail = try thumbnail(width: 2880, height: 2880)
+    XCTAssertEqual(thumbnail.width, IconDecoding.maxPixelSize)
+    XCTAssertEqual(thumbnail.height, IconDecoding.maxPixelSize)
     let image = try XCTUnwrap(IconDecoding.image(from: png(width: 2880, height: 2880)))
-    let rep = try XCTUnwrap(image.representations.first)
-    XCTAssertEqual(rep.pixelsWide, IconDecoding.maxPixelSize)
-    XCTAssertEqual(rep.pixelsHigh, IconDecoding.maxPixelSize)
     XCTAssertEqual(image.size, NSSize(width: 48, height: 48), "points at 2×")
   }
 
   func testAspectRatioKeptAndSmallIconsNotUpscaled() throws {
-    let wide = try XCTUnwrap(IconDecoding.image(from: png(width: 1000, height: 500))?.representations.first)
-    XCTAssertEqual(wide.pixelsWide, 96)
-    XCTAssertEqual(wide.pixelsHigh, 48)
-    let small = try XCTUnwrap(IconDecoding.image(from: png(width: 32, height: 32))?.representations.first)
-    XCTAssertEqual(small.pixelsWide, 32)
+    let wide = try thumbnail(width: 1000, height: 500)
+    XCTAssertEqual(wide.width, 96)
+    XCTAssertEqual(wide.height, 48)
+    XCTAssertEqual(try thumbnail(width: 32, height: 32).width, 32)
   }
 
   func testSVGIsRenderedIntoASmallBitmap() throws {
