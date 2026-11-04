@@ -34,11 +34,13 @@ export function createAccountRoutes(ctx) {
 
     // --- Email: a 6-digit code and a link -------------------------------------------------------------------------
     if (m === 'POST' && path === '/v1/auth/email/start') {
-      const email = String(body().email || '').trim().toLowerCase();
+      const {email: raw, app} = body();
+      const email = String(raw || '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return ctx.sendError(res, 400, 'bad_request', 'Enter a valid email address.');
+      if (app !== undefined && app !== 'anor') return ctx.sendError(res, 400, 'bad_request', '`app` must be "anor" or left out.');
       const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
       const linkToken = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
-      state.magicLinks.set(email, {email, code, linkToken, url: `${origin()}/mock-api/auth/link#${linkToken}`, used: false, attempts: 0});
+      state.magicLinks.set(email, {email, code, linkToken, url: `${origin()}/mock-api/auth/link${app ? '?app=anor' : ''}#${linkToken}`, used: false, attempts: 0});
       return ctx.send(res, 202, '');
     }
     if (m === 'POST' && path === '/v1/auth/email/verify') {
