@@ -8,9 +8,9 @@
 //
 // Areas (one module each, so tracks don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (live sync's records),
 // dewAgent.mjs (chat, models, transcribe, search),
-// google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
-// presets.mjs builds deterministic desktop sessions for the iOS app's runs (`buildPreset`; `POST /__mock/dump`, which
-// planted one as a snapshot, went with snapshot sync).
+// reports.mjs (problems and ideas from Help, with their threads), google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
+// presets.mjs builds deterministic desktop sessions for the iOS app's runs: `POST /__mock/records {email, preset:
+// "baseline"|"large"|"heavy", options?}` plants one as the Mac's records (sync.mjs documents it).
 //
 // Test controls (all under /mock-api/__mock):
 //   GET    /__mock/state                 users (tokens included — mock data only), counters

@@ -12,7 +12,8 @@
 //                                                    New Pages, a page listed twice, "Shared with me", an archived
 //                                                    workspace, a second profile with its own cookies, 240 shared
 //                                                    cookies (Dew never uploads private workspaces)
-// Both return {properties, dump} with dump.properties === properties (the torn-read check compares the head's time).
+// Both return {properties, dump} with dump.properties === properties. `recordsOf(dump)` is the session as the records the
+// Mac's live sync pushes for it (`POST /__mock/records {email, preset}` plants them).
 //
 // CLI (regenerates the iOS app's committed unit-test fixtures, its dumps folder; options as JSON):
 //   node scripts/mock-dew/presets.mjs baseline > baseline-5ws-99.json
@@ -157,6 +158,57 @@ function large({time, pages = 1200, cookieCount = 240, historyCount = 0, visitsP
   const properties = {appBuild: '0.0.0', time, deviceName: 'Sam’s MacBook Pro · Dew', options: {includeCookies: true, includePrivate: false}};
   return {properties, dump: envelope(properties, workspaces, tabs, {active: workspaces.filter((w) => w.id !== oldID).map((w) => w.id),
                                                                     archived: [oldID], cookies, historyItems, profiles, profileCookies})};
+}
+
+/// A session as the changes the Mac's live sync pushes for it (`LiveSyncRecords`), one whole record each: the listed
+/// workspaces in order and the archived ones, their pages (one listed by two workspaces belongs to the last, subpages from
+/// `children`), every history visit, and each cookie store's cookies as sets by host (`personal/<host>` for the shared
+/// store). Private workspaces, "Shared with me" and session cookies are never records. The iOS app's
+/// `SessionRecords.swift` is the same for its unit tests.
+export function recordsOf(dump, at = Date.now()) {
+  const set = (fields) => Object.fromEntries(Object.entries(fields).map(([f, v]) => [f, [v ?? null, at]]));
+  const changes = [];
+  const listed = dump.userData?.workspaces || [], archived = dump.userData?.archivedWorkspaces || [];
+  const byID = new Map((dump.workspaces || []).map((w) => [w.id, w]));
+  const tabs = new Map((dump.tabs || []).map((t) => [t.id, t]));
+  const parents = new Map();
+  for (const t of dump.tabs || []) for (const child of t.children || []) parents.set(child, t.id);
+  const pages = new Map();
+  [...listed, ...archived].forEach((id, order) => {
+    const w = byID.get(id);
+    if (!w || w.isPrivate || id === SHARED_WITH_ME || w.title === 'Shared with me') return;
+    changes.push({collection: 'workspace', id, create: true, set: set({
+      incognito: false, title: w.title, icon: w.icon, iconUrl: w.iconUrl, order,
+      archived: archived.includes(id) ? (w.archivedTimestamp ?? 1) : null})});
+    (w.tabs || []).forEach((tabID, index) => {
+      const t = tabs.get(tabID);
+      if (!t) return;
+      pages.set(tabID, {collection: 'page', id: tabID, create: true, set: set({
+        workspace: id, parent: parents.get(tabID), order: index, url: t.url || NEW_PAGE, title: t.title,
+        overriddenTitle: t.overriddenTitle, favicon: t.favicon})});
+    });
+  });
+  changes.push(...pages.values());
+  for (const [n, item] of (dump.historyItems || []).entries()) {
+    (item.historyVisits || []).forEach((v, index) => changes.push({collection: 'visit', id: stableUUID(`visit/${item.id ?? n}/${index}`), create: true,
+                                                                   set: set({url: item.url, title: v.title, time: v.visitTime})}));
+  }
+  for (const [store, list] of Object.entries(dump.cookies || {})) {
+    const profile = store === 'default' ? 'personal' : store;
+    const sites = new Map();
+    for (const c of list) {
+      if (c.expires === undefined) continue;
+      const domain = c.domain.toLowerCase();
+      const value = {name: c.name, domain, path: c.path || '/', value: c.value, expires: Math.ceil(c.expires / 86400) * 86400};
+      if (c.secure) value.secure = true;
+      if (c.httpOnly) value.httpOnly = true;
+      if (c.sameSite && c.sameSite !== 'unspecified') value.sameSite = c.sameSite;
+      const site = domain.replace(/^\./, '');
+      sites.set(site, [...(sites.get(site) || []), value]);
+    }
+    for (const [site, cookies] of sites) changes.push({collection: 'cookies', id: `${profile}/${site}`, create: true, set: set({cookies})});
+  }
+  return changes;
 }
 
 /// {properties, dump} for `name`, or null for an unknown preset.

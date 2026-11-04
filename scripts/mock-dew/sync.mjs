@@ -3,12 +3,19 @@
 // Test controls (under /mock-api):
 //   GET  /__mock/records?email=E       live sync's records: {epoch, seq, pushes, records: [row…]}
 //   POST /__mock/records               {email, deviceId?, changes}: push as another Mac would (→ the push's answer)
+//                                      Or {email, preset: "baseline"|"large"|"heavy", options?} or {email, dump}: a Mac
+//                                      session (presets.mjs) as the records that Mac pushes (`recordsOf`); what the
+//                                      account had and the session hasn't becomes a tombstone (→ {seq, records, tabs})
+//   GET  /__mock/planted?email=E       {dump (the session planted last, or null), downloads (pulls that brought records)}
+//   GET  /__mock/presets               the preset names
 //
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
 // a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
 // `cookies` record 64 KB) or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
 // whose `base` is older than the mock's (`stale`). Visits in a cleared range sent later are kept, as on the server. No
 // WebSocket doorbell: the app polls the mock.
+
+import {buildPreset, PRESETS, recordsOf} from './presets.mjs';
 
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
@@ -107,7 +114,9 @@ export function createSyncRoutes(ctx) {
     }
     if (m === 'GET' && path === '/v1/sync/records') {
       const user = ctx.requireUser(req, res); if (!user) return;
-      return sendJSON(res, 200, livePage(user, Number(r.q.get('after')) || 0, Math.min(500, Number(r.q.get('limit')) || 500)));
+      const page = livePage(user, Number(r.q.get('after')) || 0, Math.min(500, Number(r.q.get('limit')) || 500));
+      if (page.records.length) live(user).downloads = (live(user).downloads || 0) + 1;
+      return sendJSON(res, 200, page);
     }
     if (path === '/__mock/records') {
       const email = m === 'GET' ? r.q.get('email') : body().email;
@@ -119,9 +128,27 @@ export function createSyncRoutes(ctx) {
       }
       if (m === 'POST') {
         const b = body();
+        if (b.preset !== undefined || b.dump !== undefined) {
+          const preset = b.preset !== undefined ? buildPreset(String(b.preset), {...(b.options || {}), time: Date.now() / 1000}) : null;
+          if (b.preset !== undefined && !preset) return sendJSON(res, 400, {error: `unknown preset; known: ${PRESETS.join(', ')}`});
+          const dump = preset ? preset.dump : typeof b.dump === 'string' ? JSON.parse(b.dump) : b.dump;
+          const changes = recordsOf(dump);
+          const l = live(user), device = b.deviceId || 'mock-other-mac', keep = new Set(changes.map((c) => `${c.collection}/${c.id}`));
+          for (const [key, row] of l.rows) if (row.deletedAt === undefined && !keep.has(key)) liveMerge(user, device, {collection: row.collection, id: row.id, delete: Date.now()});
+          for (const change of changes) liveMerge(user, device, change);
+          l.planted = dump;
+          return sendJSON(res, 200, {ok: true, seq: l.seq, records: changes.length, tabs: changes.filter((c) => c.collection === 'page').length,
+                                     ...(preset ? {preset: b.preset} : {})});
+        }
         const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || []});
         return sendJSON(res, out.status, out.body);
       }
+    }
+    if (path === '/__mock/presets' && m === 'GET') return sendJSON(res, 200, {presets: PRESETS});
+    if (path === '/__mock/planted' && m === 'GET') {
+      const user = state.users.get(String(r.q.get('email') || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
+      return sendJSON(res, 200, {dump: live(user).planted || null, downloads: live(user).downloads || 0});
     }
     if (m === 'DELETE' && path === '/v1/sync') {
       const user = ctx.requireUser(req, res); if (!user) return;

@@ -1,5 +1,7 @@
 import Foundation
 
+// Live sync's wire types, Foundation only: the iOS app compiles this file and `LiveSyncAPI.swift` by path.
+
 /// A record field's value as live sync sends it (JSON). Numbers are doubles, as they come back from the server.
 public enum LiveValue: Codable, Hashable, Sendable {
   case null
@@ -68,4 +70,44 @@ public struct LiveRecordKey: Hashable, Comparable, Sendable, CustomStringConvert
 
   public var description: String { string }
   public static func < (a: Self, b: Self) -> Bool { (a.collection, a.id) < (b.collection, b.id) }
+}
+
+/// A record as the server holds it (its `recordView`).
+public struct LiveRow: Codable, Sendable, Equatable {
+  public var collection: String
+  public var id: String
+  public var seq: Int
+  public var device: String
+  public var deleted: Bool
+  public var fields: LiveFields
+  /// Each field's time, ms since 1970.
+  public var times: [String: Double]
+  public var deletedAt: Double?
+
+  public init(collection: String, id: String, seq: Int, device: String, deleted: Bool = false, fields: LiveFields = [:],
+              times: [String: Double] = [:], deletedAt: Double? = nil) {
+    self.collection = collection
+    self.id = id
+    self.seq = seq
+    self.device = device
+    self.deleted = deleted
+    self.fields = fields
+    self.times = times
+    self.deletedAt = deletedAt
+  }
+
+  public var key: LiveRecordKey { LiveRecordKey(collection, id) }
+}
+
+/// A change as a push sends it: fields with their times, or a delete.
+public struct LiveChange: Encodable, Sendable, Equatable {
+  public var collection: String
+  public var id: String
+  /// `field: [value, time]`.
+  public var set: [String: [LiveValue]]?
+  public var create: Bool?
+  public var delete: Double?
+  /// A site's cookie set: the time of the set this one replaces, as this Mac last saw it (0: none). The server refuses
+  /// the set when it has a newer one (`rejected`, "stale"), and this Mac takes that one.
+  public var base: Double?
 }

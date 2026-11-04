@@ -22,7 +22,7 @@ public final class LiveCookies {
   public let store: any LiveCookieStore
   /// A site's set is capped below the server's limit (`live.ts`: 64 KB a `cookies` record); a bigger one isn't synced.
   public nonisolated static let maxBytes = 60 * 1024
-  public nonisolated static let field = "cookies"
+  public nonisolated static let field = LiveCookieValue.field
 
   public init(store: any LiveCookieStore) { self.store = store }
 
@@ -62,33 +62,8 @@ public final class LiveCookies {
   /// A site with no cookies left: an empty set.
   public nonisolated static let emptySet: LiveFields = [field: .array([])]
 
-  /// An expiry to the day, rounded up: a cookie whose expiry moves on with each visit changes its set once a day, not
-  /// with every read.
-  nonisolated static func expiryDay(_ date: Date?) -> Double {
-    let t = date?.timeIntervalSince1970 ?? 0
-    return (t / 86_400).rounded(.up) * 86_400
-  }
-
-  nonisolated static func value(_ c: CookieRecord) -> LiveValue {
-    var o: [String: LiveValue] = [
-      "name": .string(c.name), "domain": .string(c.domain.lowercased()), "path": .string(c.path.isEmpty ? "/" : c.path),
-      "value": .string(c.value), "expires": .number(expiryDay(c.expiresDate)),
-    ]
-    if c.isSecure { o["secure"] = .bool(true) }
-    if c.isHTTPOnly { o["httpOnly"] = .bool(true) }
-    if c.sameSite != .unspecified { o["sameSite"] = .string(c.sameSite.rawValue) }
-    if c.priority != .medium { o["priority"] = .string(c.priority.rawValue) }
-    return .object(o)
-  }
-
-  nonisolated static func cookie(_ value: LiveValue) -> CookieRecord? {
-    guard let o = value.object, let name = o["name"]?.string, let domain = o["domain"]?.string, let path = o["path"]?.string else { return nil }
-    return CookieRecord(domain: domain, name: name, path: path, value: o["value"]?.string ?? "", isSecure: o["secure"]?.bool ?? false,
-                        isHTTPOnly: o["httpOnly"]?.bool ?? false,
-                        sameSite: o["sameSite"]?.string.flatMap(CookieRecord.SameSite.init(rawValue:)) ?? .unspecified,
-                        expiresDate: o["expires"]?.number.map(Date.init(timeIntervalSince1970:)),
-                        priority: o["priority"]?.string.flatMap(CookieRecord.Priority.init(rawValue:)) ?? .medium)
-  }
+  nonisolated static func value(_ c: CookieRecord) -> LiveValue { LiveCookieValue.value(c) }
+  nonisolated static func cookie(_ value: LiveValue) -> CookieRecord? { LiveCookieValue.cookie(value) }
 
   /// Another Mac's sets: each site's cookies here become that set (this Mac's other cookies of the site go: stored
   /// expired, which deletes them).
