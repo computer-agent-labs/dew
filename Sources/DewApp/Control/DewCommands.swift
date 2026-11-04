@@ -61,11 +61,17 @@ final class DewCommands {
       if args.has("help") || args.has("h") {
         return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
       }
+      if command.name == "batch" { return await batch(request, args) }
+      // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
+      let window = try DewOutputWindow(args)
       let output = try await command.handler(self, args)
+      if let window { return try windowed(output, window, json: request.json, command: name) }
       if request.json {
         return DewResponse(stdout: Self.json(output.data))
       }
       return DewResponse(stdout: output.text)
+    } catch let problem as DewOutputWindow.Problem {
+      return DewResponse(exitCode: problem.isUsage ? 2 : 1, stderr: "dew \(name): \(problem)")
     } catch let failure as Failure {
       return DewResponse(exitCode: failure.code, stderr: "dew \(name): \(failure.message)")
     } catch let error as DewArguments.ParseError {
@@ -84,6 +90,30 @@ final class DewCommands {
   func path(_ argument: String) -> URL {
     let expanded = (argument as NSString).expandingTildeInPath
     return expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : cwd.appendingPathComponent(expanded)
+  }
+
+  /// `--max-chars` / `--offset` (`DewOutputWindow`), for every command. Text: that part of what it prints, and a note on
+  /// stderr when there's more. JSON: the part, where it is, and what's left, as data; a command's data that isn't text
+  /// is cut from its JSON (compact), so the parts joined are that JSON.
+  func windowed(_ output: Output, _ window: DewOutputWindow, json: Bool, command: String) throws -> DewResponse {
+    guard json else {
+      let cut = try window.cut(output.text)
+      return DewResponse(stdout: cut.content, stderr: cut.note.map { "dew \(command): \($0)" } ?? "")
+    }
+    let text = output.data as? String
+    let cut = try window.cut(text ?? Self.compactJSON(output.data))
+    return DewResponse(stdout: Self.json([
+      "content": cut.content, "format": text == nil ? "json" : "text", "offset": cut.offset, "total": cut.total, "more": cut.more,
+      "nextOffset": orNull(cut.nextOffset),
+    ] as [String: Any]))
+  }
+
+  /// One line of JSON (`dew batch --json`'s lines, and data cut by `--max-chars`).
+  static func compactJSON(_ value: Any) -> String {
+    guard JSONSerialization.isValidJSONObject(value) || value is String || value is NSNumber || value is NSNull,
+          let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
+    else { return "null" }
+    return String(decoding: data, as: UTF8.self)
   }
 
   static func json(_ value: Any) -> String {
@@ -322,7 +352,8 @@ final class DewCommands {
       usage: dew [--json] <command> [arguments]       (dew <command> --help for one command)
 
       Pages are "active" (default), "main", "side", a number from `dew tabs`, or an id (its first 4 characters will do).
-      Workspaces are a number from `dew workspaces`, a title, or an id.
+      Workspaces are a number from `dew workspaces`, a title, or an id. Every command takes --max-chars n and --offset n
+      for part of its output.
 
       \(Self.table(rows))
       """
@@ -375,11 +406,16 @@ extension DewCommands {
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
+    Command(name: "batch", usage: "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]",
+            summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest).") { _, _ in
+      // `handle` runs it: it answers with every step's output and its own exit status.
+      throw Failure("batch runs from handle")
+    },
     // Page content and input (DewCommands+Page.swift)
-    Command(name: "js", usage: "js <script | -> [--tab <page>]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
-    Command(name: "text", usage: "text [--tab <page>] [--selector css]", summary: "A page's text (or one element's).") { dew, args in try await dew.text(args, html: false) },
-    Command(name: "html", usage: "html [--tab <page>] [--selector css]", summary: "A page's HTML (or one element's).") { dew, args in try await dew.text(args, html: true) },
-    Command(name: "elements", usage: "elements [--tab <page>] [--all]",
+    Command(name: "js", usage: "js <script | -> [--tab <page>] [--max-chars n] [--offset n]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
+    Command(name: "text", usage: "text [--tab <page>] [--selector css] [--max-chars n] [--offset n]", summary: "A page's text (or one element's).") { dew, args in try await dew.text(args, html: false) },
+    Command(name: "html", usage: "html [--tab <page>] [--selector css] [--max-chars n] [--offset n]", summary: "A page's HTML (or one element's).") { dew, args in try await dew.text(args, html: true) },
+    Command(name: "elements", usage: "elements [--tab <page>] [--all] [--max-chars n] [--offset n]",
             summary: "The links, buttons and fields on screen in a page, numbered for click / type (@3).") { dew, args in try await dew.elements(args) },
     Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--timeout s]",
             summary: "Clicks in a page: an element from `dew elements`, a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to.") { dew, args in try await dew.click(args) },

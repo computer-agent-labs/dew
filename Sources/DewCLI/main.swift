@@ -325,8 +325,28 @@ if let dash = commandArgs.prefix(while: { $0 != "--" }).firstIndex(of: "-"), isa
   commandArgs.append(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self))
 }
 
+// `dew batch FILE`, or with no file what's piped in: the steps go to the app as text, read here, where the shell's
+// access to the file is (Dew, an app, may be asked for permission to read from Documents or Desktop).
+if commandArgs.first == "batch", !options.contains("--help") {
+  var files: [Int] = []
+  var at = 1
+  while at < commandArgs.count, commandArgs[at] != "--" {
+    let arg = commandArgs[at]
+    if ["--timeout", "--max-chars", "--offset"].contains(arg) { at += 1 } else if arg == "-" || !arg.hasPrefix("-") { files.append(at) }
+    at += 1
+  }
+  if files.count == 1, commandArgs[files[0]] != "-", !commandArgs.contains("--") {
+    let file = expand(commandArgs[files[0]])
+    guard let data = FileManager.default.contents(atPath: file.path) else { fail("can't read \(file.path)", code: 2) }
+    commandArgs.remove(at: files[0])
+    commandArgs += ["--", String(decoding: data, as: UTF8.self)]
+  } else if files.isEmpty, !commandArgs.contains("--"), isatty(STDIN_FILENO) == 0 {
+    commandArgs += ["--", String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)]
+  }
+}
+
 let fd = connectOrLaunch()
-let response = send(DewRequest(argv: commandArgs, cwd: FileManager.default.currentDirectoryPath, json: json), over: fd)
+let response = send(DewRequest(argv: commandArgs, cwd: FileManager.default.currentDirectoryPath, json: json, timeout: timeout), over: fd)
 close(fd)
 if !response.stdout.isEmpty {
   FileHandle.standardOutput.write(Data((response.stdout.hasSuffix("\n") ? response.stdout : response.stdout + "\n").utf8))

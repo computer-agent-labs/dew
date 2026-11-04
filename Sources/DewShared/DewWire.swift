@@ -81,9 +81,12 @@ public struct DewRequest: Codable, Sendable, Equatable {
   public var cwd: String
   /// `--json`: machine-readable output.
   public var json: Bool
+  /// How long the tool waits for the answer, in seconds (its `--timeout`), so work that runs long (`dew batch`) can stop
+  /// in time to answer. Nil from a client that doesn't say.
+  public var timeout: Double?
 
-  public init(argv: [String], cwd: String, json: Bool) {
-    self.argv = argv; self.cwd = cwd; self.json = json
+  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil) {
+    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout
   }
 }
 

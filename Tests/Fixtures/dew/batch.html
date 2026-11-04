@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Dew batch</title></head>
+<body>
+  <!-- `dew batch` and --max-chars (UIDewCommandLineTests): a field, a button that copies it, and a long paragraph. -->
+  <input id="field" aria-label="Field">
+  <button id="go" onclick="document.getElementById('result').textContent = 'got: ' + document.getElementById('field').value">Go</button>
+  <p id="result"></p>
+  <p id="long"></p>
+  <script>
+    // 20,000 characters, each run of ten different, so a wrong offset shows.
+    let text = ''
+    for (let i = 0; i < 2000; i++) text += String(i % 10).repeat(9) + '|'
+    document.getElementById('long').textContent = text
+  </script>
+</body>
+</html>

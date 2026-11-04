@@ -3,7 +3,8 @@ import DewCore
 
 /// The `dew` command line tool, run as a user or an agent runs it: the binary inside the app, over
 /// the profile's socket, with the app in the background. Opens, reads and clicks in a fixture page, takes a window
-/// screenshot, changes a setting and a shortcut (both restored), then marks the page done.
+/// screenshot, changes a setting and a shortcut (both restored), then marks the page done; runs steps as a batch, and
+/// reads a long page in parts.
 extension UISuites {
   /// The agents' picker's script for what a pick at a point hands the agent (its scale), from the agents' tests'
   /// provider (`UIDewCommandLineAgentParts`); nil in a build without it.
@@ -280,6 +281,163 @@ extension UISuites {
       try await ctx.waitUntil("the page is done", timeout: 5) { app.tab(UUID(uuidString: id)!)?.isPendingDeletion ?? true }
       ctx.expectEqual(await dew("no-such-command").status, 2, "an unknown command exits 2")
     }
+
+    s.test("dew cli: batch runs many steps in one call and stops at the first that fails; long output comes in parts",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
+      let profile = delegate.options.resolvedUserDataDirectory.path
+      typealias Batch = (status: Int32, lines: [[String: Any]], stdout: String, stderr: String)
+      /// `dew batch` as an agent runs it: the steps piped in (or in a file), a JSON line per step and the summary back.
+      @MainActor func batch(_ steps: String, _ options: String..., json: Bool = true, file: Bool = false) async -> Batch {
+        var args = ["--profile", profile, "--no-launch"] + (json ? ["--json"] : []) + ["batch"] + options
+        var stdin: String? = steps
+        if file {
+          let url = scratch.appendingPathComponent("steps-\(UUID().uuidString.prefix(8)).txt")
+          try? steps.write(to: url, atomically: true, encoding: .utf8)
+          args.append(url.lastPathComponent)
+          stdin = nil
+        }
+        let run = await Self.runDew(tool, args, in: scratch, stdin: stdin)
+        let lines = run.stdout.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        return (run.status, lines, run.stdout, run.stderr)
+      }
+      func summary(_ run: Batch) -> [String: Any] { run.lines.last?["summary"] as? [String: Any] ?? [:] }
+
+      let ws = await d.e2eCreateWorkspace(title: "Dew batch")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let page = try ctx.fixture("/dew/batch.html").absoluteString
+
+      // One call opens the page, types, clicks and reads: each step works on the page in front, as separate calls do.
+      let first = await batch("""
+        # from a file, with a comment
+        open \(page) --wait --timeout 15
+        type 'hello batch' --into #field
+        click #go
+        text --selector #result
+        """, file: true)
+      try ctx.require(first.status == 0, "the batch ran", first.stderr + first.stdout)
+      ctx.expectEqual(first.lines.count, 5, "a line per step, then the summary")
+      ctx.expectEqual(first.lines.dropLast().map { $0["exitCode"] as? Int }, [0, 0, 0, 0], "every step did")
+      ctx.expectEqual(first.lines.dropLast().map { $0["line"] as? Int }, [2, 3, 4, 5], "each says its line")
+      ctx.expectEqual(first.lines[3]["data"] as? String, "got: hello batch", "the last step read what the click did")
+      ctx.expectEqual(summary(first)["ok"] as? Bool, true, "the summary says it went")
+      let id = try ctx.unwrap((first.lines[0]["data"] as? [String: Any])?["id"] as? String, "the page the batch opened")
+
+      // Faster than the same steps as separate calls: one process and one socket round trip instead of five.
+      let steps = [["type", "x", "--into", "#field", "--tab", id], ["click", "#go", "--tab", id], ["text", "--selector", "#result", "--tab", id],
+                   ["js", "document.title", "--tab", id], ["elements", "--tab", id]]
+      var separate: [Double] = [], together: [Double] = []
+      for _ in 0..<5 {
+        var started = Date()
+        for step in steps {
+          let run = await dewArgs(step)
+          ctx.expectEqual(run.status, 0, "dew \(step[0])")
+        }
+        separate.append(Date().timeIntervalSince(started) * 1000)
+        started = Date()
+        let run = await batch(steps.map(DewBatch.display).joined(separator: "\n"))
+        ctx.expectEqual(run.status, 0, "the same steps as a batch")
+        together.append(Date().timeIntervalSince(started) * 1000)
+      }
+      ctx.metric("dew cli: 5 steps as separate calls", samples: separate)
+      ctx.metric("dew cli: 5 steps as one batch", samples: together)
+      let (calls, batched) = (separate.sorted()[2], together.sorted()[2])
+      // Recorded, not asserted: on a loaded Mac wall-clock time swings more than the difference.
+      ctx.log("5 steps: separate calls \(Int(calls)) ms, one batch \(Int(batched)) ms (medians of 5)")
+
+      // A failing step stops it: its exit status is the batch's, the summary names it, and what comes after doesn't run.
+      let script = "js 'window.__n = 1' --tab \(id)\nclick #missing --tab \(id)\njs 'window.__n = 2' --tab \(id)"
+      let failing = await batch(script)
+      ctx.expectEqual(failing.status, 1, "the failing step's exit status")
+      ctx.expectEqual(summary(failing)["failed"] as? [Int], [2], "the summary names the step")
+      ctx.expectEqual(summary(failing)["notRun"] as? Int, 1, "and what wasn't run")
+      ctx.expect(failing.stderr.contains("step 2 of 3 failed"), "it says which on stderr", failing.stderr)
+      ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 1, "the step after it didn't run")
+      let going = await batch(script, "--keep-going")
+      ctx.expectEqual(going.status, 1, "--keep-going still says a step failed")
+      ctx.expectEqual(summary(going)["ran"] as? Int, 3, "but runs them all")
+      ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 2, "the step after it ran")
+
+      // What can't run is found before anything does.
+      let unknown = await batch("js 'window.__n = 9' --tab \(id)\nnosuch thing")
+      ctx.expect(unknown.status == 2 && unknown.stderr.contains("line 2") && unknown.stderr.contains("nothing was run"), "an unknown command", unknown.stderr)
+      ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 2, "and the step before it didn't run")
+      for bad in ["batch -", "click #a; click #b", "type $HOME", "--json text", "sleep soon", "text --offset -1"] {
+        ctx.expectEqual(await batch(bad).status, 2, "refused up front: \(bad)")
+      }
+
+      // Text: each step as typed, what it printed, how it went. A sleep is a step; the batch's time is its own.
+      let text = await batch("js document.title --tab \(id)\nsleep 0.1", json: false)
+      ctx.expect(text.status == 0 && text.stdout.contains("[1/2] js document.title") && text.stdout.contains("Dew batch")
+                 && text.stdout.contains("done: 2 steps"), "the text transcript", text.stdout + text.stderr)
+      let started = Date()
+      let late = await batch("sleep 5\njs 1", "--timeout", "1")
+      ctx.expectEqual(late.status, 6, "the batch's time ran out")
+      ctx.expect(Date().timeIntervalSince(started) < 4, "and it answered then, not after the sleep", "\(Date().timeIntervalSince(started)) s")
+      ctx.expectEqual(summary(late)["notRun"] as? Int, 1, "what was left didn't run")
+
+      // A long page in parts: --max-chars and --offset, joined, are the whole.
+      let full = try ctx.unwrap(await dew("text", "--selector", "#long", "--tab", id).json as? String, "the long paragraph")
+      ctx.expectEqual(full.count, 20_000, "the paragraph is 20,000 characters")
+      var joined = "", offset = 0, reads = 0
+      while reads < 10 {
+        let part = await dew("text", "--selector", "#long", "--tab", id, "--max-chars", "6000", "--offset", String(offset)).json as? [String: Any]
+        joined += part?["content"] as? String ?? ""
+        reads += 1
+        guard let next = part?["nextOffset"] as? Int else { break }
+        ctx.expectEqual(part?["more"] as? Int, 20_000 - next, "it says what's left")
+        offset = next
+      }
+      ctx.expectEqual(reads, 4, "four parts of 6,000")
+      ctx.expect(joined == full, "the parts joined are the page's text")
+      let plain = await Self.runDew(tool, ["--profile", profile, "--no-launch", "text", "--selector", "#long", "--tab", id, "--max-chars", "100"], in: scratch)
+      ctx.expectEqual(plain.stdout, String(full.prefix(100)) + "\n", "text output is that part")
+      ctx.expect(plain.stderr.contains("truncated: 19900 more chars, use --offset 100"), "with the note on stderr", plain.stderr)
+      ctx.expectEqual(await dew("text", "--selector", "#long", "--tab", id, "--offset", "20001").status, 1, "an offset past the end")
+      let object = await dew("js", "({ a: 'x'.repeat(100) })", "--tab", id, "--max-chars", "20").json as? [String: Any]
+      ctx.expect(object?["format"] as? String == "json" && (object?["content"] as? String)?.count == 20, "data that isn't text is cut from its JSON", "\(object ?? [:])")
+      // The batch's --max-chars is every step's that has none of its own, and cuts only what's longer.
+      let capped = await batch("text --selector #long --tab \(id)\ntext --selector #long --tab \(id) --max-chars 5\njs 'document.title' --tab \(id)",
+                               "--max-chars", "50")
+      let parts = capped.lines.dropLast(2).map { ($0["data"] as? [String: Any])?["content"] as? String }
+      ctx.expectEqual(parts.map { $0?.count }, [50, 5], "a step's own --max-chars wins")
+      ctx.expectEqual(capped.lines.dropLast().last?["data"] as? String, "Dew batch", "a short answer stays as the step gave it")
+      // The step after "use --offset N": the batch's cap applies to it too, so it reads the next part, not all the rest.
+      let next = await batch("text --selector #long --tab \(id) --offset 100", "--max-chars", "50")
+      let nextPart = next.lines.first?["data"] as? [String: Any]
+      ctx.expect((nextPart?["content"] as? String) == String(Array(full)[100..<150]) && nextPart?["nextOffset"] as? Int == 150,
+                 "--offset alone in a batch with --max-chars", "\(nextPart ?? [:])")
+
+      // A dialog that opens mid-batch: the step it stops fails and says so, nothing after it runs, and it's still open to answer.
+      _ = await dew("js", "window.__n = 0; 1", "--tab", id)
+      let asked = await batch("js 'setTimeout(() => alert(\"mid-batch\"), 0); 1' --tab \(id)\nsleep 0.5\nclick #go --tab \(id)\njs 'window.__n = 3' --tab \(id)")
+      ctx.expectEqual(asked.status, 1, "the step the dialog stopped failed")
+      ctx.expectEqual(summary(asked)["failed"] as? [Int], [3], "the click")
+      ctx.expect((asked.lines.count > 2 ? asked.lines[2]["stderr"] as? String : nil)?.contains("dew dialog") == true, "and it says what to do", asked.stdout)
+      ctx.expectEqual(await dew("dialog", "accept").status, 0, "the dialog is there to answer")
+      ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 0, "the step after it didn't run")
+
+      // Turning the switch off mid-batch stops it between steps: what ran is reported, the rest isn't run.
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      ctx.onCleanup { app.setBoolPreference(.allowCommandLineControl, true) }
+      let switchOff = Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(300))
+        app.setBoolPreference(.allowCommandLineControl, false)
+      }
+      let off = await batch("sleep 1\njs 'window.__n = 4' --tab \(id)")
+      await switchOff.value
+      app.setBoolPreference(.allowCommandLineControl, true)
+      ctx.expectEqual(off.status, 4, "exit 4: the switch went off")
+      ctx.expectEqual(summary(off)["ran"] as? Int, 1, "the step that was running finished")
+      ctx.expect((summary(off)["stopped"] as? String)?.contains("turned off") == true, "the summary says why", off.stdout)
+      try await ctx.waitUntil("the socket listens again", timeout: 5) { delegate.services?.commandLine?.isListening == true }
+      ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 0, "the step after it didn't run")
+    }
   }
 
   typealias DewResult = (status: Int32, json: Any?, stderr: String)
@@ -295,22 +453,37 @@ extension UISuites {
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     ctx.onCleanup { try? FileManager.default.removeItem(at: scratch) }
     return ({ args in
-      await withCheckedContinuation { continuation in
-        let process = Process()
-        process.executableURL = tool
-        process.arguments = ["--profile", profile, "--no-launch", "--json"] + args
-        process.currentDirectoryURL = scratch
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        process.terminationHandler = { p in
-          let output = out.fileHandleForReading.readDataToEndOfFile()
-          let error = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-          continuation.resume(returning: (p.terminationStatus, try? JSONSerialization.jsonObject(with: output, options: [.fragmentsAllowed]), error))
-        }
-        do { try process.run() } catch { continuation.resume(returning: (-1, nil, "\(error)")) }
-      }
+      let run = await Self.runDew(tool, ["--profile", profile, "--no-launch", "--json"] + args, in: scratch)
+      return (run.status, try? JSONSerialization.jsonObject(with: Data(run.stdout.utf8), options: [.fragmentsAllowed]), run.stderr)
     }, scratch)
+  }
+
+  typealias DewOutput = (status: Int32, stdout: String, stderr: String)
+
+  /// Runs the tool with `args` in `folder`, `stdin` piped in when given (else nothing: an empty stdin). What it prints
+  /// goes to files, not pipes, so a long answer can't fill a pipe and keep it from exiting.
+  static func runDew(_ tool: URL, _ args: [String], in folder: URL, stdin: String? = nil) async -> DewOutput {
+    let files = FileManager.default.temporaryDirectory.appendingPathComponent("dew-run-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+    let outURL = files.appendingPathComponent("out"), errURL = files.appendingPathComponent("err"), inURL = files.appendingPathComponent("in")
+    for url in [outURL, errURL] { FileManager.default.createFile(atPath: url.path, contents: nil) }
+    FileManager.default.createFile(atPath: inURL.path, contents: Data((stdin ?? "").utf8))
+    defer { try? FileManager.default.removeItem(at: files) }
+    guard let out = try? FileHandle(forWritingTo: outURL), let err = try? FileHandle(forWritingTo: errURL),
+          let input = try? FileHandle(forReadingFrom: inURL) else { return (-1, "", "couldn't make the tool's output files") }
+    let status: Int32 = await withCheckedContinuation { continuation in
+      let process = Process()
+      process.executableURL = tool
+      process.arguments = args
+      process.currentDirectoryURL = folder
+      process.standardOutput = out
+      process.standardError = err
+      process.standardInput = input
+      process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+      do { try process.run() } catch { continuation.resume(returning: -1) }
+    }
+    try? out.close(); try? err.close(); try? input.close()
+    return (status, (try? String(contentsOf: outURL, encoding: .utf8)) ?? "", (try? String(contentsOf: errURL, encoding: .utf8)) ?? "")
   }
 
   /// A window that's covered or an app that's hidden: only without `--disable-backgrounding-occluded-windows`, which every
