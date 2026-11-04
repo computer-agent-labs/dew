@@ -1435,35 +1435,50 @@ static NSString* const kWebStoreInterceptScript =
 // Any language: the word Chrome or "Google Chrome" becomes Dew in the item's own button ("Zu Chrome hinzufügen",
 // French "Ajouter à Google Chrome" with a no-break space, "从Chrome中移除"; never "ChromeOS"), as Helium does: the store
 // has some 50 languages, and a table of its labels breaks whenever Google rewords one. The item's button is the one
-// button naming Chrome in the item's header (the section holding its title, `main h1`), kept once found; anywhere else
-// only the exact English "Add to Chrome" / "Remove from Chrome" (Brave's labels) are renamed. Two candidates in the
-// header, or no header, rename nothing: a markup change shows "Add to Chrome", never another button renamed. Only the
-// button's text nodes change, so the store's own elements and handlers stay.
-// The store's "Switch to Chrome?" card (fixed, top right, not modal) and the "Install Chrome" banner over the item
-// (found by its button's log id, `jslog` 276336, the same in every language, as Helium does) are hidden with
-// `display: none`, never removed, and only while their text names Chrome; the banner's box goes with it when it holds
-// nothing else, so no gap is left. The store's own Chrome checks are left alone.
+// button naming Chrome in the item's header (the section holding its title, `main h1`, or the title's grandparent),
+// kept while that title is the one shown: the store keeps each item it showed in the page, hidden (`c-wiz`
+// `aria-hidden`, `display: none`, each with its own `main`), when you move to another item without a reload, so the
+// title is the visible `main h1` (looked at again when a view's `aria-hidden` changes), and a new one finds its own
+// button. Every button whose whole label is the exact English "Add to Chrome" / "Remove from Chrome" (Brave's labels)
+// is renamed too, wherever it is. Two candidates in the header, or no title, rename nothing else: a markup change
+// shows "… Chrome", never another button renamed. Only the button's text nodes change, so the store's own elements
+// and handlers stay.
+// The store's "Switch to Chrome?" card (fixed, top right, not modal; on every page of the store, item or not) is hidden
+// by a style rule added at document start, so it never paints: `header > [role=dialog][aria-labelledby=promo-header]`,
+// shown again (`data-dew-keep`) if its text doesn't name Chrome or it holds a title. The "Install Chrome" banner over
+// an item (found by its button's log id, `jslog` 276336, the same in every language, as Helium does) is hidden in
+// every view with `display: none` as it's added (the observer runs before the next paint), never removed, and only
+// while it names Chrome and holds no title; its box goes with it when it holds nothing else, so no gap is left, and
+// only while that box holds that one button and a line of text. The store's own Chrome checks are left alone.
 static NSString* const kWebStoreLabelScript =
     @"(() => { const brand = /\\b(?:Google\\s)?Chrome\\b/; const english = /^(?:Add to|Remove from) Chrome$/;"
      "const text = el => (el.textContent || '').trim(); const nag = b => /^276336;/.test(b.getAttribute('jslog') || '');"
-     "const title = () => document.querySelector('main h1');"
+     "const title = () => { const all = document.querySelectorAll('main h1'); if (all.length < 2) return all[0] || null;"
+     "  for (const h of all) if (h.checkVisibility()) return h; return null; };"
      "const named = scope => [...scope.querySelectorAll('button')].filter(b => !nag(b) && brand.test(text(b)));"
-     "let item = null;"
-     "const find = () => { if (item && item.isConnected) return [item]; item = null; const h1 = title();"
-     "  const header = h1 && (h1.closest('main section') || (h1.parentElement && h1.parentElement.parentElement));"
-     "  const near = header ? named(header) : []; if (near.length === 1) item = near[0];"
+     "let item = null; let itemTitle = null;"
+     "const find = () => { const h1 = title();"
+     "  if (!item || !item.isConnected || h1 !== itemTitle) { item = null; itemTitle = h1;"
+     "    const header = h1 && (h1.closest('main section') || (h1.parentElement && h1.parentElement.parentElement));"
+     "    const near = header ? named(header) : []; if (near.length === 1) item = near[0]; }"
      "  return [...(item ? [item] : []), ...[...document.querySelectorAll('button')].filter(b => b !== item && english.test(text(b)))]; };"
      "const rename = b => { const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);"
      "  for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(brand, 'Dew'); if (t !== n.nodeValue) n.nodeValue = t; } };"
-     "const hide = el => { if (!el || el.style.display === 'none' || el.contains(title()) || !brand.test(el.textContent || '')) return;"
+     "const hide = el => { if (!el || el.style.display === 'none' || el.querySelector('h1') || !brand.test(el.textContent || '')) return;"
+     "  if (el.querySelectorAll('button').length !== 1 || text(el).length > 300) return;"
      "  el.style.setProperty('display', 'none', 'important'); };"
-     "const hideNags = () => { hide(document.querySelector('header > [role=dialog][aria-labelledby=promo-header]'));"
-     "  const b = document.querySelector('main button[jslog^=\"276336;\"]');"
-     "  let box = b && b.closest('div:has(> div > div > button[jslog^=\"276336;\"])');"
-     "  while (box && box.parentElement && box.parentElement.tagName === 'DIV' && box.parentElement.childElementCount === 1) box = box.parentElement;"
-     "  hide(box); };"
+     "const card = 'header > [role=dialog][aria-labelledby=promo-header]'; const sheet = document.createElement('style');"
+     "sheet.textContent = card + ':not([data-dew-keep]) { display: none !important; }';"
+     "const hideNags = () => { if (!sheet.isConnected && document.documentElement) document.documentElement.appendChild(sheet);"
+     "  for (const c of document.querySelectorAll(card)) { const t = text(c); const keep = !!c.querySelector('h1') || (!!t && !brand.test(t));"
+     "    if (keep !== c.hasAttribute('data-dew-keep')) c.toggleAttribute('data-dew-keep', keep); }"
+     "  for (const b of document.querySelectorAll('main button[jslog^=\"276336;\"]')) {"
+     "    let box = b.closest('div:has(> div > div > button[jslog^=\"276336;\"])');"
+     "    while (box && box.parentElement && box.parentElement.tagName === 'DIV' && box.parentElement.childElementCount === 1) box = box.parentElement;"
+     "    hide(box); } };"
      "const run = () => { for (const b of find()) rename(b); hideNags(); };"
-     "run(); new MutationObserver(run).observe(document, { childList: true, subtree: true, characterData: true }); })();";
+     "run(); new MutationObserver(run).observe(document, { childList: true, subtree: true, characterData: true,"
+     "  attributes: true, attributeFilter: ['aria-hidden'] }); })();";
 
 + (NSString*)webStoreLabelScript {
   return kWebStoreLabelScript;

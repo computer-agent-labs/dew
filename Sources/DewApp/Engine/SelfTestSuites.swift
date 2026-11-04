@@ -1004,38 +1004,89 @@ extension SelfTestRunner {
     check("webstore-labels-say-dew", labels == "\"Add to Dew|Remove from Dew|Install Chrome\"", "labels=\(labels ?? "nil")")
     // Other languages, in the store's own markup (as measured 2026-11-03): in the item's header the button naming Chrome
     // says Dew ("Zu Chrome hinzufügen", then "Aus Chrome entfernen" in the same span; French "Google Chrome" with a
-    // no-break space). The "Switch to Chrome?" card and the "Install Chrome" banner (its button's jslog) are hidden,
-    // their text untouched; "Teilen", the description and "ChromeOS" stay.
+    // no-break space); a "ChromeOS" button there is neither renamed nor a second candidate. The "Switch to Chrome?" card
+    // and the "Install Chrome" banner (its button's jslog) are hidden, their text untouched; "Teilen", the description
+    // and "ChromeOS" stay.
     _ = await eval(store.handle, """
-      document.body.innerHTML = '<header><a>Store</a><div role="dialog" aria-labelledby="promo-header" id="card"><h2 id="promo-header">Zu Chrome wechseln?</h2><button>Nein danke</button></div></header>' +
+      document.body.innerHTML = '<div id="view1"><header><a>Store</a><div role="dialog" aria-labelledby="promo-header" id="card"><h2 id="promo-header">Zu Chrome wechseln?</h2><button>Nein danke</button></div></header>' +
         '<main><div><section><div id="banner-box"><div id="banner"><div><div><button jslog="276336; track:click" id="nag"><span jsname="a">Chrome installieren</span></button></div></div><div>Zu Chrome wechseln</div></div></div>' +
-        '<section><div><div><h1>uBlock Origin Lite</h1></div><div><button><span jsname="b">Teilen</span></button></div></div>' +
+        '<section><div><div><h1>uBlock Origin Lite</h1></div><div><button><span jsname="b">Teilen</span></button><button id="os-h">ChromeOS</button></div></div>' +
         '<div><div><button id="add"><span jsname="c">Zu Chrome hinzufügen</span></button></div></div></section></section>' +
-        '<section><p id="desc">Läuft mit Google Chrome und ChromeOS.</p><button id="os">ChromeOS</button></section></div></main>'; 1
+        '<section><p id="desc">Läuft mit Google Chrome und ChromeOS.</p><button id="os">ChromeOS</button></section></div></main></div>'; 1
       """)
     _ = await eval(store.handle, "document.querySelector('#add span').textContent = 'Aus Chrome entfernen'; 1")
     let localized = """
       [document.getElementById('add').textContent, document.querySelector('main h1').parentElement.parentElement.querySelector('button').textContent,
-       document.getElementById('nag').textContent, document.getElementById('desc').textContent, document.getElementById('os').textContent,
-       getComputedStyle(document.getElementById('card')).display, getComputedStyle(document.getElementById('banner-box')).display].join('|')
+       document.getElementById('os-h').textContent, document.getElementById('nag').textContent, document.getElementById('desc').textContent,
+       document.getElementById('os').textContent, getComputedStyle(document.getElementById('card')).display,
+       getComputedStyle(document.getElementById('banner-box')).display].join('|')
       """
-    let de = await evalWait(store.handle, localized, equals: "\"Aus Dew entfernen|Teilen|Chrome installieren|Läuft mit Google Chrome und ChromeOS.|ChromeOS|none|none\"", timeout: 3)
+    let deWant = "\"Aus Dew entfernen|Teilen|ChromeOS|Chrome installieren|Läuft mit Google Chrome und ChromeOS.|ChromeOS|none|none\""
+    let de = await evalWait(store.handle, localized, equals: deWant, timeout: 3)
     _ = await eval(store.handle, "document.querySelector('#add span').textContent = 'Ajouter à Google\\u00a0Chrome'; 1")
     let fr = await evalWait(store.handle, "document.getElementById('add').textContent", equals: "\"Ajouter à Dew\"", timeout: 3)
-    check("webstore-labels-any-language", de == "\"Aus Dew entfernen|Teilen|Chrome installieren|Läuft mit Google Chrome und ChromeOS.|ChromeOS|none|none\"" && fr == "\"Ajouter à Dew\"",
-          "de=\(de ?? "nil") fr=\(fr ?? "nil")")
+    check("webstore-labels-any-language", de == deWant && fr == "\"Ajouter à Dew\"", "de=\(de ?? "nil") fr=\(fr ?? "nil")")
+    // Another item without a reload: the store adds the new item's view to the page and hides the one before
+    // (`aria-hidden`, `display: none`, each view with its own `main h1`). The new view's button and banner are handled
+    // too, and an English label added after the item's button was found is still renamed.
+    _ = await eval(store.handle, """
+      document.body.insertAdjacentHTML('beforeend', '<div id="view2"><main><div><section><div id="banner2-box"><div><div><div><button jslog="276336; track:click" id="nag2"><span>Chrome installieren</span></button></div></div><div>Zu Chrome wechseln</div></div></div>' +
+        '<section><div><div><h1>uBlock Origin Scope</h1></div></div><div><div><button id="add2"><span>Zu Chrome hinzufügen</span></button></div></div></section></section></main></div>'); 1
+      """)
+    _ = await eval(store.handle, "const v = document.getElementById('view1'); v.style.display = 'none'; v.setAttribute('aria-hidden', 'true'); 1")
+    _ = await eval(store.handle, "document.querySelector('#view2 main').insertAdjacentHTML('beforeend', '<button id=\"late\">Add to Chrome</button>'); 1")
+    let nextWant = "\"Zu Dew hinzufügen|Add to Dew|none\""
+    let next = await evalWait(store.handle, """
+      [document.getElementById('add2').textContent, document.getElementById('late').textContent, getComputedStyle(document.getElementById('banner2-box')).display].join('|')
+      """, equals: nextWant, timeout: 3)
+    check("webstore-labels-next-item", next == nextWant, "labels=\(next ?? "nil")")
     // Markup variants: two buttons naming Chrome in the header (unsure which is the item's) rename neither; with no title
-    // at all only the exact English labels change. Either way the page degrades to "… Chrome", no other button renamed.
+    // only the exact English labels change; a header without a section is the title's grandparent. Either way a
+    // change degrades to "… Chrome", no other button renamed.
     _ = await eval(store.handle, """
       document.body.innerHTML = '<main><section><h1>Item</h1><button id="a"><span>Zu Chrome hinzufügen</span></button><button id="b"><span>Chrome installieren</span></button></section></main>'; 1
       """)
     _ = await eval(store.handle, """
       document.body.insertAdjacentHTML('beforeend', '<div><button id="c">Add to Chrome</button><button id="d">Zu Chrome hinzufügen</button><button id="e">Try Chrome Enterprise</button></div>'); 1
       """)
-    let variant = await evalWait(store.handle, "['a', 'b', 'c', 'd', 'e'].map(id => document.getElementById(id).textContent).join('|')",
-                                 equals: "\"Zu Chrome hinzufügen|Chrome installieren|Add to Dew|Zu Chrome hinzufügen|Try Chrome Enterprise\"", timeout: 3)
-    check("webstore-labels-markup-variant", variant == "\"Zu Chrome hinzufügen|Chrome installieren|Add to Dew|Zu Chrome hinzufügen|Try Chrome Enterprise\"",
-          "labels=\(variant ?? "nil")")
+    let twoWant = "\"Zu Chrome hinzufügen|Chrome installieren|Add to Dew|Zu Chrome hinzufügen|Try Chrome Enterprise\""
+    let two = await evalWait(store.handle, "['a', 'b', 'c', 'd', 'e'].map(id => document.getElementById(id).textContent).join('|')", equals: twoWant, timeout: 3)
+    _ = await eval(store.handle, """
+      document.body.innerHTML = '<main><div><button id="f">Zu Chrome hinzufügen</button><button id="g">Add to Chrome</button></div></main>'; 1
+      """)
+    let untitledWant = "\"Zu Chrome hinzufügen|Add to Dew\""
+    let untitled = await evalWait(store.handle, "['f', 'g'].map(id => document.getElementById(id).textContent).join('|')", equals: untitledWant, timeout: 3)
+    _ = await eval(store.handle, """
+      document.body.innerHTML = '<main><div><div><h1>Item</h1></div><button id="h">Zu Chrome hinzufügen</button></div></main>'; 1
+      """)
+    let grandparent = await evalWait(store.handle, "document.getElementById('h').textContent", equals: "\"Zu Dew hinzufügen\"", timeout: 3)
+    check("webstore-labels-markup-variant", two == twoWant && untitled == untitledWant && grandparent == "\"Zu Dew hinzufügen\"",
+          "two=\(two ?? "nil") untitled=\(untitled ?? "nil") grandparent=\(grandparent ?? "nil")")
+    // The banner's box is hidden only while it holds that one button and a line of text, and no title: a box that
+    // also holds the item's title, or (a page with no title) other buttons and text, stays.
+    _ = await eval(store.handle, """
+      document.body.innerHTML = '<main><div id="t1"><div><div><button jslog="276336; x">Chrome installieren</button></div></div><h1>Item</h1></div></main>' +
+        '<main><div id="t2"><div><div><button jslog="276336; x">Install Chrome</button></div></div><p>' + 'Works with Chrome. '.repeat(20) + '</p><button>Next</button></div></main>' +
+        '<main><div id="t3"><div><div><button jslog="276336; x">Install Chrome</button></div></div><p>' + 'Works with Chrome. '.repeat(20) + '</p></div></main>'; 1
+      """)
+    let keptWant = "\"block|block|block\""
+    let kept = await evalWait(store.handle, "['t1', 't2', 't3'].map(id => getComputedStyle(document.getElementById(id)).display).join('|')", equals: keptWant, timeout: 3)
+    check("webstore-nags-hidden-safely", kept == keptWant, "displays=\(kept ?? "nil")")
+    // The "Switch to Chrome?" card shows on every page of the store, not only an item's (home, search, categories):
+    // the style rule hides it as it's added, before it has text too; a card in that spot that doesn't name Chrome shows.
+    _ = await eval(store.handle, """
+      document.body.innerHTML = '<header><div role="dialog" aria-labelledby="promo-header" id="c1"><h2 id="promo-header">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button></div></header>' +
+        '<main><h2>Discover</h2><button id="home-b">Install Chrome</button></main>'; 1
+      """)
+    _ = await eval(store.handle, """
+      document.body.insertAdjacentHTML('beforeend', '<header><div role="dialog" aria-labelledby="promo-header" id="c2"></div></header>' +
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c3"><h2 id="promo-header">New in the store</h2></div></header>'); 1
+      """)
+    let cardsWant = "\"none|none|block|Install Chrome\""
+    let cards = await evalWait(store.handle, """
+      [...['c1', 'c2', 'c3'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent].join('|')
+      """, equals: cardsWant, timeout: 3)
+    check("webstore-card-hidden-everywhere", cards == cardsWant, "cards=\(cards ?? "nil")")
     harness.closeTab(store)
 
     // Content script + SW round-trip.
