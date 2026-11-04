@@ -1437,15 +1437,15 @@ static NSString* const kWebStoreInterceptScript =
 // has some 50 languages, and a table of its labels breaks whenever Google rewords one. The item's button is the one
 // button naming Chrome in the item's header (the section holding its title, `main h1`, or the title's grandparent),
 // kept while that title is the one shown: the store keeps each item it showed in the page, hidden (`c-wiz`
-// `aria-hidden`, `display: none`, each with its own `main`), when you move to another item without a reload, so the
-// title is the visible `main h1` (looked at again when a view's `aria-hidden` changes), and a new one finds its own
-// button. Every button whose whole label is the exact English "Add to Chrome" / "Remove from Chrome" (Brave's labels)
-// is renamed too, wherever it is. Two candidates in the header, or no title, rename nothing else: a markup change
+// `aria-hidden`, then `display: none` after a transition, each with its own `main`), when you move to another item
+// without a reload, so the title is the first `main h1` outside `[aria-hidden="true"]` (looked at again when a view's
+// `aria-hidden` changes), and a new one finds its own button. Every button whose whole label is the exact English
+// "Add to Chrome" / "Remove from Chrome" (Brave's labels) is renamed too, wherever it is, outside hidden views. Two candidates in the header, or no title, rename nothing else: a markup change
 // shows "… Chrome", never another button renamed. Only the button's text nodes change, so the store's own elements
 // and handlers stay.
 // The store's "Switch to Chrome?" card (fixed, top right, not modal; on every page of the store, item or not) is hidden
 // by a style rule added at document start, so it never paints: `header > [role=dialog][aria-labelledby=promo-header]`,
-// shown again (`data-dew-keep`) if its text doesn't name Chrome or it holds a title. The "Install Chrome" banner over
+// shown again (`data-dew-keep`) if its text doesn't name Chrome (the store's own name aside) or it holds a title. The "Install Chrome" banner over
 // an item (found by its button's log id, `jslog` 276336, the same in every language, as Helium does) is hidden in
 // every view with `display: none` as it's added (the observer runs before the next paint), never removed, and only
 // while it names Chrome and holds no title; its box goes with it when it holds nothing else, so no gap is left, and
@@ -1453,15 +1453,15 @@ static NSString* const kWebStoreInterceptScript =
 static NSString* const kWebStoreLabelScript =
     @"(() => { const brand = /\\b(?:Google\\s)?Chrome\\b/; const english = /^(?:Add to|Remove from) Chrome$/;"
      "const text = el => (el.textContent || '').trim(); const nag = b => /^276336;/.test(b.getAttribute('jslog') || '');"
-     "const title = () => { const all = document.querySelectorAll('main h1'); if (all.length < 2) return all[0] || null;"
-     "  for (const h of all) if (h.checkVisibility()) return h; return null; };"
+     "const shown = el => !el.closest('[aria-hidden=\"true\"]');"
+     "const title = () => { for (const h of document.querySelectorAll('main h1')) if (shown(h)) return h; return null; };"
      "const named = scope => [...scope.querySelectorAll('button')].filter(b => !nag(b) && brand.test(text(b)));"
      "let item = null; let itemTitle = null;"
      "const find = () => { const h1 = title();"
      "  if (!item || !item.isConnected || h1 !== itemTitle) { item = null; itemTitle = h1;"
      "    const header = h1 && (h1.closest('main section') || (h1.parentElement && h1.parentElement.parentElement));"
      "    const near = header ? named(header) : []; if (near.length === 1) item = near[0]; }"
-     "  return [...(item ? [item] : []), ...[...document.querySelectorAll('button')].filter(b => b !== item && english.test(text(b)))]; };"
+     "  return [...(item ? [item] : []), ...[...document.querySelectorAll('button')].filter(b => b !== item && english.test(text(b)) && shown(b))]; };"
      "const rename = b => { const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);"
      "  for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(brand, 'Dew'); if (t !== n.nodeValue) n.nodeValue = t; } };"
      "const hide = el => { if (!el || el.style.display === 'none' || el.querySelector('h1') || !brand.test(el.textContent || '')) return;"
@@ -1470,7 +1470,8 @@ static NSString* const kWebStoreLabelScript =
      "const card = 'header > [role=dialog][aria-labelledby=promo-header]'; const sheet = document.createElement('style');"
      "sheet.textContent = card + ':not([data-dew-keep]) { display: none !important; }';"
      "const hideNags = () => { if (!sheet.isConnected && document.documentElement) document.documentElement.appendChild(sheet);"
-     "  for (const c of document.querySelectorAll(card)) { const t = text(c); const keep = !!c.querySelector('h1') || (!!t && !brand.test(t));"
+     "  for (const c of document.querySelectorAll(card)) { const t = text(c).replace(/Chrome Web Store/g, '');"
+     "    const keep = !!c.querySelector('h1') || (!!t && !brand.test(t));"
      "    if (keep !== c.hasAttribute('data-dew-keep')) c.toggleAttribute('data-dew-keep', keep); }"
      "  for (const b of document.querySelectorAll('main button[jslog^=\"276336;\"]')) {"
      "    let box = b.closest('div:has(> div > div > button[jslog^=\"276336;\"])');"

@@ -1026,20 +1026,25 @@ extension SelfTestRunner {
     _ = await eval(store.handle, "document.querySelector('#add span').textContent = 'Ajouter à Google\\u00a0Chrome'; 1")
     let fr = await evalWait(store.handle, "document.getElementById('add').textContent", equals: "\"Ajouter à Dew\"", timeout: 3)
     check("webstore-labels-any-language", de == deWant && fr == "\"Ajouter à Dew\"", "de=\(de ?? "nil") fr=\(fr ?? "nil")")
-    // Another item without a reload: the store adds the new item's view to the page and hides the one before
-    // (`aria-hidden`, `display: none`, each view with its own `main h1`). The new view's button and banner are handled
-    // too, and an English label added after the item's button was found is still renamed.
+    // Another item without a reload, as the store does it (measured 2026-11-03): the new item's view is added hidden
+    // (`aria-hidden`), then the old view gets `aria-hidden` and the new one loses it, `display: none` coming only after a
+    // transition. Only those attribute changes happen here, so the new view's button is renamed only if the script looks
+    // again when `aria-hidden` changes. Its banner is handled too, and an English label added after the item's button
+    // was found is still renamed.
     _ = await eval(store.handle, """
-      document.body.insertAdjacentHTML('beforeend', '<div id="view2"><main><div><section><div id="banner2-box"><div><div><div><button jslog="276336; track:click" id="nag2"><span>Chrome installieren</span></button></div></div><div>Zu Chrome wechseln</div></div></div>' +
+      document.body.insertAdjacentHTML('beforeend', '<div id="view2" aria-hidden="true"><main><div><section><div id="banner2-box"><div><div><div><button jslog="276336; track:click" id="nag2"><span>Chrome installieren</span></button></div></div><div>Zu Chrome wechseln</div></div></div>' +
         '<section><div><div><h1>uBlock Origin Scope</h1></div></div><div><div><button id="add2"><span>Zu Chrome hinzufügen</span></button></div></div></section></section></main></div>'); 1
       """)
-    _ = await eval(store.handle, "const v = document.getElementById('view1'); v.style.display = 'none'; v.setAttribute('aria-hidden', 'true'); 1")
+    let before = await eval(store.handle, "document.getElementById('add2').textContent")
+    _ = await eval(store.handle, "document.getElementById('view1').setAttribute('aria-hidden', 'true'); document.getElementById('view2').removeAttribute('aria-hidden'); 1")
+    let moved = await evalWait(store.handle, "document.getElementById('add2').textContent", equals: "\"Zu Dew hinzufügen\"", timeout: 3)
     _ = await eval(store.handle, "document.querySelector('#view2 main').insertAdjacentHTML('beforeend', '<button id=\"late\">Add to Chrome</button>'); 1")
-    let nextWant = "\"Zu Dew hinzufügen|Add to Dew|none\""
+    let nextWant = "\"Add to Dew|none\""
     let next = await evalWait(store.handle, """
-      [document.getElementById('add2').textContent, document.getElementById('late').textContent, getComputedStyle(document.getElementById('banner2-box')).display].join('|')
+      [document.getElementById('late').textContent, getComputedStyle(document.getElementById('banner2-box')).display].join('|')
       """, equals: nextWant, timeout: 3)
-    check("webstore-labels-next-item", next == nextWant, "labels=\(next ?? "nil")")
+    check("webstore-labels-next-item", before == "\"Zu Chrome hinzufügen\"" && moved == "\"Zu Dew hinzufügen\"" && next == nextWant,
+          "hidden=\(before ?? "nil") shown=\(moved ?? "nil") late|banner=\(next ?? "nil")")
     // Markup variants: two buttons naming Chrome in the header (unsure which is the item's) rename neither; with no title
     // only the exact English labels change; a header without a section is the title's grandparent. Either way a
     // change degrades to "… Chrome", no other button renamed.
@@ -1063,28 +1068,33 @@ extension SelfTestRunner {
     check("webstore-labels-markup-variant", two == twoWant && untitled == untitledWant && grandparent == "\"Zu Dew hinzufügen\"",
           "two=\(two ?? "nil") untitled=\(untitled ?? "nil") grandparent=\(grandparent ?? "nil")")
     // The banner's box is hidden only while it holds that one button and a line of text, and no title: a box that
-    // also holds the item's title, or (a page with no title) other buttons and text, stays.
+    // also holds the item's title, other buttons and text, a lot of text, or another button stays.
     _ = await eval(store.handle, """
       document.body.innerHTML = '<main><div id="t1"><div><div><button jslog="276336; x">Chrome installieren</button></div></div><h1>Item</h1></div></main>' +
         '<main><div id="t2"><div><div><button jslog="276336; x">Install Chrome</button></div></div><p>' + 'Works with Chrome. '.repeat(20) + '</p><button>Next</button></div></main>' +
-        '<main><div id="t3"><div><div><button jslog="276336; x">Install Chrome</button></div></div><p>' + 'Works with Chrome. '.repeat(20) + '</p></div></main>'; 1
+        '<main><div id="t3"><div><div><button jslog="276336; x">Install Chrome</button></div></div><p>' + 'Works with Chrome. '.repeat(20) + '</p></div></main>' +
+        '<main><div id="t4"><div><div><button jslog="276336; x">Install Chrome</button></div></div><button>Next</button></div></main>'; 1
       """)
-    let keptWant = "\"block|block|block\""
-    let kept = await evalWait(store.handle, "['t1', 't2', 't3'].map(id => getComputedStyle(document.getElementById(id)).display).join('|')", equals: keptWant, timeout: 3)
+    let keptWant = "\"block|block|block|block\""
+    let kept = await evalWait(store.handle, "['t1', 't2', 't3', 't4'].map(id => getComputedStyle(document.getElementById(id)).display).join('|')", equals: keptWant, timeout: 3)
     check("webstore-nags-hidden-safely", kept == keptWant, "displays=\(kept ?? "nil")")
     // The "Switch to Chrome?" card shows on every page of the store, not only an item's (home, search, categories):
-    // the style rule hides it as it's added, before it has text too; a card in that spot that doesn't name Chrome shows.
+    // the style rule hides it as it's added, also while empty and once its text arrives; a card in that spot that holds a
+    // title, or names only the store ("Chrome Web Store"), shows.
     _ = await eval(store.handle, """
       document.body.innerHTML = '<header><div role="dialog" aria-labelledby="promo-header" id="c1"><h2 id="promo-header">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button></div></header>' +
         '<main><h2>Discover</h2><button id="home-b">Install Chrome</button></main>'; 1
       """)
     _ = await eval(store.handle, """
       document.body.insertAdjacentHTML('beforeend', '<header><div role="dialog" aria-labelledby="promo-header" id="c2"></div></header>' +
-        '<header><div role="dialog" aria-labelledby="promo-header" id="c3"><h2 id="promo-header">New in the store</h2></div></header>'); 1
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c3"><h2 id="promo-header">New in the store</h2></div></header>' +
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c4"><h1 id="promo-header">Switch to Chrome?</h1></div></header>' +
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>'); 1
       """)
-    let cardsWant = "\"none|none|block|Install Chrome\""
+    _ = await eval(store.handle, "document.getElementById('c2').innerHTML = '<h2 id=\"promo-header\">Switch to Chrome?</h2>'; 1")
+    let cardsWant = "\"none|none|block|block|block|Install Chrome\""
     let cards = await evalWait(store.handle, """
-      [...['c1', 'c2', 'c3'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent].join('|')
+      [...['c1', 'c2', 'c3', 'c4', 'c5'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent].join('|')
       """, equals: cardsWant, timeout: 3)
     check("webstore-card-hidden-everywhere", cards == cardsWant, "cards=\(cards ?? "nil")")
     harness.closeTab(store)
