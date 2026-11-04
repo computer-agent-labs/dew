@@ -27,6 +27,9 @@ public enum DewInstaller {
   /// own executable, `Dew`.
   public static func tool(inApp app: URL) -> URL { app.appendingPathComponent("Contents/Helpers/\(toolName)") }
 
+  /// Where the tool was before it moved to Contents/Helpers. A link made then now reaches the app's executable.
+  public static func oldTool(inApp app: URL) -> URL { app.appendingPathComponent("Contents/MacOS/\(toolName)") }
+
   /// The link in the first of `directories` that can take it; a link already there stays. Stops at a `dew` that isn't
   /// Dew's (with `force`, replaces it): installing further down the list would leave that one first on the PATH.
   @discardableResult
@@ -38,10 +41,41 @@ public enum DewInstaller {
       if occupied(link), !isDewsLink(link), !force { throw Failure.notDews(path: link.path) }
       try? files.createDirectory(at: directory, withIntermediateDirectories: true)
       guard files.isWritableFile(atPath: directory.path) else { continue }
-      try? files.removeItem(at: link)
-      if (try? files.createSymbolicLink(at: link, withDestinationURL: tool)) != nil { return link }
+      if replaceLink(link, with: tool) { return link }
     }
     throw Failure.notWritable(paths: directories.map(\.path))
+  }
+
+  /// Links in `directories` to `app`'s old tool (`oldTool(inApp:)`) made to point at its tool, where their folder can
+  /// be written; returns them. Run at every launch, so a link made before the tool moved keeps working after the update.
+  @discardableResult
+  public static func repointOldLinks(app: URL, in directories: [URL]) -> [URL] {
+    let old = oldTool(inApp: app), tool = tool(inApp: app), files = FileManager.default
+    return directories.compactMap { directory in
+      let link = directory.appendingPathComponent(toolName)
+      guard pointsAt(old, link: link), files.isWritableFile(atPath: directory.path) else { return nil }
+      return replaceLink(link, with: tool) ? link : nil
+    }
+  }
+
+  /// The app's executable was started as `dew` (`arguments[0]`, as the shell spells it): a link that still points at
+  /// the old tool and couldn't be re-pointed. Case matters: the app itself always starts as `Dew`.
+  public static func startedAsOldTool(arguments: [String]) -> Bool {
+    arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent == toolName } ?? false
+  }
+
+  /// What the app does instead of starting when it's started as `dew`: re-points the old links on the PATH it can, and
+  /// says what to run (again). It always fails the command: the app's executable never runs one.
+  public static func answerOldTool(app: URL, path: String) -> String {
+    let tool = tool(inApp: app).path
+    let folders = path.split(separator: ":").filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: String($0), isDirectory: true) }
+    let fixed = repointOldLinks(app: app, in: folders)
+    let stuck = folders.map { $0.appendingPathComponent(toolName) }.filter { pointsAt(oldTool(inApp: app), link: $0) }
+    var message = "dew: the dew command moved to \(tool).\n"
+    for link in fixed { message += "  \(link.path) now points at it: run the command again.\n" }
+    for link in stuck { message += "  \(link.path) still points at the old place. Fix it with:\n    sudo ln -sf \"\(tool)\" \"\(link.path)\"\n" }
+    if fixed.isEmpty, stuck.isEmpty { message += "  Run it from there, or put it on the PATH with: \"\(tool)\" install\n" }
+    return message
   }
 
   /// The link to this tool, if it's installed.
@@ -64,6 +98,16 @@ public enum DewInstaller {
     let path = directory.standardizedFileURL.path, homePath = home.standardizedFileURL.path
     let shown = path.hasPrefix(homePath + "/") ? "$HOME" + path.dropFirst(homePath.count) : path
     return "export PATH=\"\(shown):$PATH\""
+  }
+
+  /// `link` made to point at `tool` in one step (a link beside it, renamed over it): a `dew` started meanwhile finds the
+  /// old link or the new one, never none.
+  private static func replaceLink(_ link: URL, with tool: URL) -> Bool {
+    let temporary = link.deletingLastPathComponent().appendingPathComponent(".\(toolName)-\(UUID().uuidString)")
+    guard (try? FileManager.default.createSymbolicLink(at: temporary, withDestinationURL: tool)) != nil else { return false }
+    if rename(temporary.path, link.path) == 0 { return true }
+    try? FileManager.default.removeItem(at: temporary)
+    return false
   }
 
   private static func destination(of link: URL) -> String? {

@@ -59,6 +59,19 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
+// A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
+// Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
+if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {
+  // Bundle.main is the link's folder here: the app is three folders up from the executable the link resolves to.
+  let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+  let app = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+  let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+  FileHandle.standardError.write(Data(DewInstaller.answerOldTool(app: app, path: path).utf8))
+  exit(EX_CONFIG)
+}
+// The command's links from before it moved point at it again (where their folder can be written).
+DewInstaller.repointOldLinks(app: Bundle.main.bundleURL, in: DewInstaller.defaultDirectories())
+
 // The permission trial's copy reopened bare (macOS's own "Quit & Reopen"): again, with its trial arguments.
 TrialRelaunch.reopenWithTrialArgumentsIfNeeded()
 var launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()

@@ -42,7 +42,13 @@ for H in "Dew Helper" "Dew Helper (GPU)" "Dew Helper (Renderer)" "Dew Helper (Pl
   codesign --force --sign "$IDENTITY" --timestamp=none "$FW_DIR/$H.app" >/dev/null
 done
 # The `dew` command line tool, in Contents/Helpers (its link on the PATH finds the app from there). Never in
-# Contents/MacOS: on a case-insensitive disk `dew` there is the app's executable, `Dew`.
+# Contents/MacOS: on a case-insensitive disk `dew` there is the app's executable, `Dew`. A bundle built before it moved
+# may have the executable under that spelling: it gets its own name back. On a case-sensitive disk the two are different
+# files and `dew` is the old tool: it goes.
+for f in "$APP/Contents/MacOS"/*(N); do
+  [[ ${f:t} == dew ]] || continue
+  if [[ "$f" -ef "${f:h}/Dew" ]]; then mv "$f" "$f.case" && mv "$f.case" "${f:h}/Dew"; else rm -f "$f"; fi
+done
 if [[ -f "$PRODUCTS/dew" ]]; then
   mkdir -p "$APP/Contents/Helpers"
   ditto "$PRODUCTS/dew" "$APP/Contents/Helpers/dew"

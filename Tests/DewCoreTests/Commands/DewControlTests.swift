@@ -305,6 +305,46 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(try target(of: link), tool.path)
   }
 
+  func testTheToolIsntInContentsMacOS() {
+    // On a case-insensitive disk Contents/MacOS/dew is the app's executable, Dew.
+    XCTAssertEqual(tool.path, "/Applications/Dew.app/Contents/Helpers/dew")
+    XCTAssertEqual(DewInstaller.oldTool(inApp: URL(fileURLWithPath: "/Applications/Dew.app")).path, "/Applications/Dew.app/Contents/MacOS/dew")
+  }
+
+  func testALinkFromBeforeTheMoveIsRepointedWhereItsFolderCanBeWritten() throws {
+    let app = URL(fileURLWithPath: "/Applications/Dew.app")
+    let root = try scratch(), writable = root.appendingPathComponent("bin"), locked = root.appendingPathComponent("locked")
+    for folder in [writable, locked] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("dew").path, withDestinationPath: DewInstaller.oldTool(inApp: app).path)
+    }
+    let other = root.appendingPathComponent("other")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: other.appendingPathComponent("dew").path, withDestinationPath: "/Elsewhere/Dew.app/Contents/MacOS/dew")
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+    addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+
+    XCTAssertEqual(DewInstaller.repointOldLinks(app: app, in: [writable, locked, other]).map(\.path), [writable.appendingPathComponent("dew").path])
+    XCTAssertEqual(try target(of: writable.appendingPathComponent("dew")), tool.path)
+    XCTAssertEqual(try target(of: locked.appendingPathComponent("dew")), DewInstaller.oldTool(inApp: app).path, "can't be written: left")
+    XCTAssertEqual(try target(of: other.appendingPathComponent("dew")), "/Elsewhere/Dew.app/Contents/MacOS/dew", "another app's: left")
+    XCTAssertTrue(DewInstaller.repointOldLinks(app: app, in: [writable]).isEmpty, "once")
+
+    // Started through the link that's left, the app says how to fix it and starts nothing.
+    let answer = DewInstaller.answerOldTool(app: app, path: "\(writable.path):\(locked.path)")
+    XCTAssertTrue(answer.contains("sudo ln -sf \"\(tool.path)\" \"\(locked.appendingPathComponent("dew").path)\""), answer)
+    XCTAssertFalse(answer.contains(writable.path), "the fixed one isn't mentioned again")
+    XCTAssertTrue(DewInstaller.answerOldTool(app: app, path: "/usr/bin").contains("\"\(tool.path)\" install"))
+  }
+
+  func testOnlyTheLowercaseNameIsTheOldTool() {
+    XCTAssertTrue(DewInstaller.startedAsOldTool(arguments: ["dew", "status"]))
+    XCTAssertTrue(DewInstaller.startedAsOldTool(arguments: ["/usr/local/bin/dew"]))
+    XCTAssertFalse(DewInstaller.startedAsOldTool(arguments: ["/Applications/Dew.app/Contents/MacOS/Dew"]))
+    XCTAssertFalse(DewInstaller.startedAsOldTool(arguments: ["/Applications/Dew.app/Contents/MacOS/Dew", "dew"]))
+    XCTAssertFalse(DewInstaller.startedAsOldTool(arguments: []))
+  }
+
   func testInstallRefusesADewThatIsntDews() throws {
     let root = try scratch()
     let link = root.appendingPathComponent("dew")

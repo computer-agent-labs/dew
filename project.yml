@@ -141,7 +141,7 @@ targets:
         embed: false
       - target: Dew Helper (Alerts)
         embed: false
-      # The `dew` command line tool, copied to Contents/MacOS by scripts/embed-cef.sh.
+      # The `dew` command line tool, copied to Contents/Helpers by scripts/embed-cef.sh.
       - target: DewCLI
         embed: false
     settings:

@@ -10,8 +10,7 @@ let usage = """
   usage: dew [--profile DIR] [--json] [--timeout SECONDS] <command> [arguments]
 
   Drives Dew from the command line, once Settings › Advanced › "Control Dew from the command line" is on. Every
-  command but these few runs in the app; `dew help` lists them all (it starts Dew in the background when it isn't
-  running).
+  runs in the app; while Dew is running, `dew help` lists them all.
 
     dew launch [--foreground]   start Dew (behind the app you're using unless --foreground) and wait until it's ready
     dew install [DIR] [--force] put `dew` on your PATH (a link in /usr/local/bin, else ~/.local/bin); --force replaces
@@ -276,6 +275,9 @@ let controlIsOffMessage = """
   exit(0)
 }
 
+if let command = commandArgs.first, ["connect", "disconnect"].contains(command), connectInTerminal() { exit(0) }
+if let command = commandArgs.first, cliExtras?.run(command) == true { exit(0) }
+
 switch commandArgs.first {
 case nil:
   print(usage)
@@ -302,10 +304,14 @@ default:
   break
 }
 
-// The full list comes from the app; before it takes commands, the tool's own usage says where to start.
-if commandArgs.first == "help", commandLineControlIsOff() {
+// Help never starts Dew: the full list, and a command's own `--help`, come from a Dew that's running. Without one, the
+// tool's own usage says where to start.
+let options = commandArgs.prefix { $0 != "--" }
+if commandArgs.first == "help" || options.contains("--help") {
   guard let fd = connectSocket() else {
     print(usage)
+    print(runningPID() == nil ? "\n  Dew isn't running, so that's the short list: `dew launch`, then `dew help`."
+          : "\n  Dew isn't taking commands, so that's the short list: turn on Settings › Advanced › \"Control Dew from the command line\".")
     exit(0)
   }
   close(fd)
