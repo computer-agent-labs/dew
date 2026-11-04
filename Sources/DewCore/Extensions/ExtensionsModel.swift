@@ -121,6 +121,14 @@ public final class ExtensionsModel {
 
   public func isActive(_ id: String, in workspace: UUID?) -> Bool { scope(of: id, in: workspace) != .disabled }
 
+  /// `chrome.action.openPopup()` needs no click, so it may show a popup only where nothing of the person's is in the
+  /// way, as Chrome shows it only in the window in front with no popup showing: Dew in front, the extension active in
+  /// the workspace, the asking page the one in front, and no popup (shown or opening), modal or page question up.
+  public func allowsRequestedPopup(_ id: String, in workspace: UUID?, appActive: Bool, pageInFront: Bool,
+                                   popupShowing: Bool, popupOpening: Bool, somethingAsked: Bool) -> Bool {
+    appActive && pageInFront && isActive(id, in: workspace) && !popupShowing && !popupOpening && !somethingAsked
+  }
+
   /// Old pin rule: globally active → the global pin list; else the workspace's.
   public func isPinned(_ id: String, in workspace: UUID?) -> Bool {
     if settings.globalActiveIDs.contains(id) { return settings.globalPinnedIDs.contains(id) }

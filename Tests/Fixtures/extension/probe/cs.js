@@ -66,6 +66,10 @@
       chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
       return;
     }
+    if (e.data.what === 'set-popup' || e.data.what === 'open-popup') {
+      chrome.runtime.sendMessage({type: e.data.what, popup: e.data.popup}, function (resp) { publish(e.data.what, resp || null); });
+      return;
+    }
     if (e.data.what === 'action') {
       // chrome.action setIcon / setBadgeText / setBadgeBackgroundColor / setBadgeTextColor, for this tab or globally.
       try {

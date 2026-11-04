@@ -127,6 +127,26 @@ const PageContentExports& PageContent() {
   return exports;
 }
 
+const ExtensionClickExports& ExtensionClickPatch() {
+  static const ExtensionClickExports exports = [] {
+    ExtensionClickExports e;
+    void* handle = FrameworkHandle();
+    if (!handle) {
+      return e;
+    }
+    e.setPopupHandler = (void (*)(bool (*)(int, int, const char*, const char*)))dlsym(
+        handle, "dew_extension_action_set_popup_handler");
+    e.popupShown = (bool (*)(int, bool))dlsym(handle, "dew_extension_action_popup_shown");
+    e.run = (int (*)(int, const char*))dlsym(handle, "dew_extension_action_run");
+    e.popupURL = (bool (*)(int, const char*, char*, size_t))dlsym(handle, "dew_extension_action_popup_url");
+    if (!e.setPopupHandler || !e.popupShown || !e.run || !e.popupURL) {
+      e = ExtensionClickExports();
+    }
+    return e;
+  }();
+  return exports;
+}
+
 const ExtensionActionExports& ExtensionAction() {
   static const ExtensionActionExports exports = [] {
     ExtensionActionExports e;

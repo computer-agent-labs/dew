@@ -96,6 +96,23 @@ struct ExtensionActionExports {
 const ExtensionActionExports& ExtensionAction();
 // Starts forwarding extension action changes of that page's profile to the engine delegate (with patch 0013).
 void WatchExtensionActions(int browserID);
+// Chromium patch 0017's exports: a click on an extension's action and chrome.action.openPopup() without Chrome's toolbar
+// (all null without the patch). UI thread only.
+struct ExtensionClickExports {
+  // chrome.action.openPopup(): the handler gets the page's CefBrowser id, the extension and its popup URL for the page;
+  // it returns whether the popup will show, then answers once with `popupShown`.
+  void (*setPopupHandler)(bool (*handler)(int requestID, int browserID, const char* extensionID,
+                                          const char* popupURL)) = nullptr;
+  bool (*popupShown)(int requestID, bool shown) = nullptr;
+  // A click on the action, as Chrome's toolbar runs it (activeTab, blocked actions, action.onClicked): 0 done, 1 show
+  // the popup, 2 the action toggles a side panel, -1 unknown page or extension.
+  int (*run)(int browserID, const char* extensionID) = nullptr;
+  // The popup URL for the page (action.setPopup's, else the manifest's; "" with none): false if unknown.
+  bool (*popupURL)(int browserID, const char* extensionID, char* out, size_t outSize) = nullptr;
+};
+const ExtensionClickExports& ExtensionClickPatch();
+// Registers the engine's chrome.action.openPopup() handler with patch 0017 (logs its absence). After CefInitialize.
+void InstallExtensionPopupHandler();
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
@@ -303,6 +320,12 @@ void DewForgetProfileExtensionStates(void);
 - (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;
 - (nullable NSString*)installLocationOfExtension:(NSString*)identifier;
 - (nullable DewExtensionInfo*)extensionWithIdentifier:(NSString*)identifier;
+/// `openHostedExtensionPopup:forTab:completion:` (`runAction` YES: a click) or, NO, the popup alone, as
+/// chrome.action.openPopup() shows it (no activeTab). The popup is the one the action has for `tab`.
+- (void)openHostedExtensionPopup:(NSString*)identifier
+                          forTab:(DewBrowser*)tab
+                       runAction:(BOOL)runAction
+                      completion:(void (^)(DewBrowser* _Nullable popup, NSString* _Nullable error))completion;
 @end
 
 /// Key of a profile's request context: "shared", "incognito:<id>", "isolated:<id>".

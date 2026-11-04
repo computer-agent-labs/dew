@@ -385,6 +385,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     extensions.isRightPanelShowingSplitPage = { [weak self] in self?.appState?.splitScreenShowsSideTab ?? false }
     extensions.isKeyWindowMiniWindow = { [weak self] in self?.appState?.miniWindowTabID != nil }
+    extensions.isQuestionShowing = { [weak self] in
+      guard let app = self?.appState else { return false }
+      if app.modals.current != nil { return true }
+      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.current } != nil
+    }
     extensions.setSidePopupVisible = { [weak self, weak extensions] visible in
       guard let app = self?.appState else { return }
       withAppAnimation(.fastSnap) {

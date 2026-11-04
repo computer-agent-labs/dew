@@ -12,6 +12,7 @@ final class CEFExtensionsController: ExtensionsController {
   var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)?
   var reportsActionChanges: Bool { engine?.core.extensionActionChangesSupported ?? false }
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)?
+  var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)?
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
@@ -248,7 +249,22 @@ final class CEFExtensionsController: ExtensionsController {
       let (popup, error): (DewBrowser?, String?) = await withCheckedContinuation { c in
         engine.core.openHostedExtensionPopup(id, forTab: h.core) { p, e in c.resume(returning: (p, e)) }
       }
+      if popup == nil && error == nil { return nil }  // the action ran without a popup (action.onClicked)
       guard let popup else { throw EngineError.failed(error ?? "popup failed") }
+      return engine.handle(for: popup)
+    }
+  }
+
+  /// `chrome.action.openPopup()` (Chromium patch 0017): the app decides, and opens it through `open`.
+  func deliverPopupRequest(_ id: String, tab: DewBrowser,
+                           open: @escaping (@escaping (DewBrowser?, String?) -> Void) -> Void) -> Bool {
+    guard let engine, let onPopupRequest, let handle = engine.existingHandle(for: tab) else { return false }
+    return onPopupRequest(id, handle) { [weak engine] in
+      let (popup, error): (DewBrowser?, String?) = await withCheckedContinuation { c in
+        open { p, e in c.resume(returning: (p, e)) }
+      }
+      _ = error  // logged by the engine
+      guard let popup, let engine else { return nil }
       return engine.handle(for: popup)
     }
   }

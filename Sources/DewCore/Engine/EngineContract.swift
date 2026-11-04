@@ -750,9 +750,16 @@ public enum ExtensionPopupPresentation: Sendable {
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? { get set }
   /// Called when an extension asks for something Chrome confirms (permissions.request, uninstallSelf). Unset → "no".
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? { get set }
-  /// Opens the extension's action for `tab`. `.hosted` returns a handle to embed (popup page), `.native` returns nil.
+  /// Opens the extension's action for `tab`, as a click on it. `.hosted` returns a handle to embed (the popup page), or
+  /// nil when the action ran without a popup (`action.onClicked`); `.native` returns nil.
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)?
   var webStoreURL: URL { get }
+  /// An extension asks to show its popup over `tab` (`chrome.action.openPopup()`): `tab` is the page in front of the
+  /// window Chromium takes as current. Return false to refuse (the extension's call fails, as Chrome's does for a window
+  /// that isn't in front). True: call `open` once; it opens the popup page without running the action and returns its
+  /// handle to embed, as `openAction(.hosted)` does (nil if it couldn't). Unset → refused.
+  var onPopupRequest: (@MainActor (_ extensionID: String, _ tab: any BrowserHandle,
+                                   _ open: @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)? { get set }
   /// Extensions a workspace with separate cookies should have active, by its isolated profile id
   /// (`ProfileKind.isolated(id:)`). The engine installs them into that profile from the shared profile's copies
   /// (a Web Store install for store extensions, the same directory for unpacked ones), enables them, disables the

@@ -379,6 +379,23 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword], "Chrome matches the workspace switched to last")
     XCTAssertEqual(Set(model.installed.filter(\.isEnabled).map(\.id)), [onePassword], "and so does Dew's list")
   }
+
+  /// chrome.action.openPopup() needs no click: it never replaces what the person has up (Chrome: only in the window in
+  /// front, with no popup showing).
+  func testRequestedPopupOnlyWhereNothingIsInTheWay() {
+    func allows(_ id: String? = nil, appActive: Bool = true, pageInFront: Bool = true, popupShowing: Bool = false,
+                popupOpening: Bool = false, somethingAsked: Bool = false) -> Bool {
+      model.allowsRequestedPopup(id ?? onePassword, in: work, appActive: appActive, pageInFront: pageInFront,
+                                 popupShowing: popupShowing, popupOpening: popupOpening, somethingAsked: somethingAsked)
+    }
+    XCTAssertTrue(allows())
+    XCTAssertFalse(allows(appActive: false), "Dew behind another app")
+    XCTAssertFalse(allows(pageInFront: false), "another page in front")
+    XCTAssertFalse(allows(popupShowing: true), "another extension's popup (or its own) is open")
+    XCTAssertFalse(allows(popupOpening: true), "a click's popup is being opened")
+    XCTAssertFalse(allows(somethingAsked: true), "a modal or a page's question is up")
+    XCTAssertFalse(allows(grammar), "not active in the workspace")
+  }
 }
 
 /// The mock controller with a `setEnabled` that takes a while, as Chrome's does (management page round trips).

@@ -69,6 +69,8 @@ final class ExtensionsSystem {
   @ObservationIgnored var isRightPanelShowingSplitPage: () -> Bool = { false }
   /// Key window is a mini-window (popups then open centered).
   @ObservationIgnored var isKeyWindowMiniWindow: () -> Bool = { false }
+  /// The active window asks the person something (a page's question, a prompt): an extension's own popup waits.
+  @ObservationIgnored var isQuestionShowing: () -> Bool = { false }
   /// Show/hide the right panel on the docked popup. `nil` → the shell can't dock popups: they open centered.
   @ObservationIgnored var setSidePopupVisible: ((Bool) -> Void)?
   /// Show the left panel (floating) before the "New extension!" popover when it's hidden.
@@ -117,6 +119,7 @@ final class ExtensionsSystem {
     controller.onInstallRequest = { [weak self] request in self?.presentInstallPrompt(request) }
     controller.onActionChange = { [weak self] id, browser in self?.actionDidChange(id, browser: browser) }
     controller.onExtensionPrompt = { [weak self] request in self?.presentExtensionPrompt(request) }
+    controller.onPopupRequest = { [weak self] id, tab, open in self?.popupRequested(id, tab: tab, open: open) ?? false }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
     // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
@@ -297,16 +300,39 @@ final class ExtensionsSystem {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
     }
+    present(id, tab: tab, placement: override) { [controller] in
+      (try? await controller.openAction(id, for: tab, presentation: .hosted)) ?? nil
+    }
+  }
+
+  /// `chrome.action.openPopup()`: shown as a click's popup is, but only where nothing of the person's is in the way
+  /// (`ExtensionsModel.allowsRequestedPopup`): it never replaces a popup, one being opened, a modal or a page's question.
+  private func popupRequested(_ id: String, tab: any BrowserHandle, open: @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool {
+    let allowed = model.allowsRequestedPopup(id, in: currentWorkspaceID, appActive: NSApp.isActive,
+                                             pageInFront: activeBrowser() === tab, popupShowing: popup != nil,
+                                             popupOpening: pendingOpen != nil, somethingAsked: env.modals.modal != nil || isQuestionShowing())
+    guard allowed else { return false }
+    present(id, tab: tab, placement: nil, open: open)
+    return true
+  }
+
+  /// Opens the popup `open` makes for `tab` (nil: the action ran without one) and embeds it.
+  private func present(_ id: String, tab: any BrowserHandle, placement override: Placement?,
+                       open: @escaping @MainActor () async -> (any BrowserHandle)?) {
     let placement = override ?? (isKeyWindowMiniWindow() ? .center : .anchored)
     let request = UUID()
     pendingOpen = request
     let workspace = currentWorkspaceID
     Task { [weak self] in
       guard let self else { return }
-      let handle = try? await self.controller.openAction(id, for: tab, presentation: .hosted)
-      guard info.hasPopup, let handle else { return }  // popup-less: the engine dispatched action.onClicked
+      let handle = await open()
+      guard let handle else {  // popup-less: the engine dispatched action.onClicked
+        if self.pendingOpen == request { self.pendingOpen = nil }
+        return
+      }
       // Opened again, closed, or the workspace or page changed while the popup was being created.
       guard self.pendingOpen == request, self.currentWorkspaceID == workspace, self.activeBrowser() === tab else {
+        if self.pendingOpen == request { self.pendingOpen = nil }
         handle.close(force: true)
         return
       }

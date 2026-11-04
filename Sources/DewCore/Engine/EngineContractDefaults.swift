@@ -71,6 +71,10 @@ public extension ExtensionsController {
     get { nil }
     set {}
   }
+  var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)? {
+    get { nil }
+    set {}
+  }
   func isolatedProfileExtensionsDidChange() {}
   var reportsActionChanges: Bool { false }
   var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)? {

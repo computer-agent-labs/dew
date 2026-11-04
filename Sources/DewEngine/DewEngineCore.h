@@ -35,6 +35,14 @@ NS_SWIFT_UI_ACTOR
 /// on the page `browserIdentifier`, or 0 for its default (every page without a value of its own). Coalesced per run
 /// loop turn. Only with Chromium patch 0013 (`extensionActionChangesSupported`).
 - (void)engine:(DewEngineCore*)engine extensionActionDidChange:(NSString*)extensionID browser:(NSInteger)browserIdentifier;
+/// An extension asks to show its popup over `tab` (`chrome.action.openPopup()`, Chromium patch 0017): `tab` is the page
+/// in front of the window Chrome takes as current. Return NO to refuse (the call fails, as Chrome's does for a window
+/// that isn't in front). YES: call `open` once, later; it opens the popup page as `openHostedExtensionPopup` does,
+/// without running the action (no activeTab), and passes it (or nil and an error) to its completion.
+- (BOOL)engine:(DewEngineCore*)engine
+    extensionPopupRequest:(NSString*)identifier
+                   forTab:(DewBrowser*)tab
+                     open:(void (^)(void (^completion)(DewBrowser* _Nullable popup, NSString* _Nullable error)))open;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -230,7 +238,11 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL extensionActionChangesSupported;
 /// Pages watched and changes reported so far (tests).
 @property(nonatomic, readonly, copy) NSString* extensionActionDiagnostics;
-/// Opens the extension's popup page in a new browser handle whose chrome.tabs/windows APIs resolve to `tab`.
+/// A click on the extension's action for `tab`. With Chromium patch 0017 it runs as Chrome's toolbar runs it: the
+/// extension gets activeTab on the page, then either its popup opens in a new browser handle whose chrome.tabs/windows
+/// APIs resolve to `tab` (the popup URL the action has for that page), or the action ran without one
+/// (`action.onClicked`, or actions the extension was blocked from running there): completion(nil, nil). Without the
+/// patch only the manifest's popup opens; a popup-less action fails.
 - (void)openHostedExtensionPopup:(NSString*)identifier
                           forTab:(DewBrowser*)tab
                       completion:(void (^)(DewBrowser* _Nullable popup, NSString* _Nullable error))completion;

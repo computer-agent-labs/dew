@@ -1292,6 +1292,78 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "popup's active tab is the page", r.brief())
       }
 
+      // Chromium patch 0017: a click on an action that has no popup for the page runs it as Chrome's toolbar does
+      // (activeTab, then action.onClicked); Chromium refused it without a toolbar, and the engine threw.
+      s.test("extensions: a popup-less action runs action.onClicked for the page (patch 0017)", requires: web) { ctx in
+        try ctx.requireExtensionActionPatch()
+        let ext = try await ctx.probeExtension()
+        let f = ctx.fixtures!
+        await f.clearReport("ext.actionClicked")
+        let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html", ["tab": "clicked"]))
+        _ = try await ctx.waitForJS(br.handle, "window.__result.csRan", timeout: 10)
+        let set = try await ctx.askProbe(br, "set-popup", ["popup": ""])
+        ctx.expect(set["error"] == .null, "setPopup('') for the page", set.brief())
+        let popup = try await ctx.engine.extensions.openAction(ext.id, for: br.handle, presentation: .hosted)
+        ctx.expect(popup == nil, "no popup opens for a popup-less action")
+        popup?.close(force: true)
+        try await ctx.waitUntil("action.onClicked reported", timeout: 15) { await f.report("ext.actionClicked") != .null }
+        let r = await f.report("ext.actionClicked")
+        ctx.expect(r["url"].string?.contains("tab=clicked") ?? false, "action.onClicked got the page's tab", r.brief())
+      }
+
+      // Chromium patch 0017: chrome.action.openPopup() asks the app (Dew's browser windows are never key, so Chrome
+      // refused it: "Cannot show popup for an inactive window"); the popup is Dew's hosted one, for the page in front.
+      s.test("extensions: chrome.action.openPopup() asks the app and opens its popup for the page (patch 0017)", requires: web) { ctx in
+        try ctx.requireExtensionActionPatch()
+        let ext = try await ctx.probeExtension()
+        let f = ctx.fixtures!
+        let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html", ["tab": "openpopup"]))
+        _ = try await ctx.waitForJS(br.handle, "window.__result.csRan", timeout: 10)
+        br.handle.activate()
+        let previous = ctx.engine.extensions.onPopupRequest
+        let win = E2EBrowserWindow(title: "ext-openpopup", size: NSSize(width: 380, height: 300))
+        ctx.env.registerOwnWindow(win.window)
+        @MainActor final class Requests {
+          var asked: [(String, Bool)] = []
+          var popups: [any BrowserHandle] = []
+          var accept = false
+        }
+        let requests = Requests()
+        ctx.onCleanup {
+          ctx.engine.extensions.onPopupRequest = previous
+          requests.popups.forEach { $0.close(force: true) }
+          win.close()
+        }
+        ctx.engine.extensions.onPopupRequest = { [weak br] id, tab, open in
+          requests.asked.append((id, tab === br?.handle))
+          guard requests.accept else { return false }
+          Task { @MainActor in
+            guard let popup = await open() else { return }
+            requests.popups.append(popup)
+            win.host(popup)
+            win.window.orderFront(nil)
+            popup.setVisible(true)
+          }
+          return true
+        }
+        try await ctx.step("refused by the app") {
+          let r = try await ctx.askProbe(br, "open-popup")
+          ctx.expect(r["error"].string?.contains("inactive window") ?? false, "openPopup() fails as for a window not in front", r.brief())
+          ctx.expect(requests.asked.count == 1 && requests.asked.first?.0 == ext.id && requests.asked.first?.1 == true,
+                     "the app was asked for the probe, for the page", "\(requests.asked)")
+        }
+        try await ctx.step("shown by the app") {
+          requests.accept = true
+          await f.clearReport("ext.popup")
+          let r = try await ctx.askProbe(br, "open-popup")
+          ctx.expect(r["opened"].bool == true, "openPopup() resolves once the popup is there", r.brief())
+          ctx.expectEqual(requests.popups.count, 1, "one popup opened")
+          try await ctx.waitUntil("popup reported to fixture server", timeout: 15) { await f.report("ext.popup") != .null }
+          let p = await f.report("ext.popup")
+          ctx.expect(p["cur"].array?.first?["url"].string?.contains("tab=openpopup") ?? false, "popup's active tab is the page", p.brief())
+        }
+      }
+
       // A desktop app (1Password, Bitwarden, …) registers its native messaging host only with browsers it knows. Here
       // a fixture "Chrome" folder holds the registration; NativeMessagingHostSync must make it reachable, and remove it
       // again with its source, without touching a registration Dew didn't write.
@@ -1520,6 +1592,26 @@ extension E2EContext {
     let id = try await engine.extensions.loadUnpacked(at: path)
     await engine.extensions.refresh()
     return try unwrap(engine.extensions.installed.first { $0.id == id }, "probe extension loaded (\(id))")
+  }
+
+  /// Chromium patch 0017's exports are in the engine (extension actions without Chrome's toolbar); ENV otherwise.
+  func requireExtensionActionPatch() throws {
+    if DewEngineBootstrap.diagnostics(engine)["extensionActions"] as? Bool != true {
+      try envBlocked("this engine has no Chromium patch 0017 (extension actions without Chrome's toolbar)")
+    }
+  }
+
+  /// Sends the probe's content script on extension/page.html a request (`what`, plus `extra` fields) and returns what it
+  /// publishes back under that name.
+  func askProbe(_ br: E2EBrowser, _ what: String, _ extra: [String: String] = [:]) async throws -> JSONValue {
+    let fields = extra.map { ", \(jsString($0.key)): \(jsString($0.value))" }.joined()
+    _ = try await js(br.handle, """
+      (window.__probeAnswer = null, window.addEventListener('message', function h(e) {
+        if (!e.data || e.data.source !== 'dewprobe' || e.data.name !== \(jsString(what))) return;
+        window.__probeAnswer = e.data.value || {}; window.removeEventListener('message', h);
+      }), window.postMessage({type: 'dewprobe-request', what: \(jsString(what))\(fields)}, '*'), true)
+      """)
+    return try await waitForJS(br.handle, "window.__probeAnswer", timeout: 25)
   }
 
   /// Asks the probe extension (via its content script on extension/page.html) to talk to a native messaging host:

@@ -771,6 +771,39 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
 - (void)openHostedExtensionPopup:(NSString*)identifier
                           forTab:(DewBrowser*)tab
                       completion:(void (^)(DewBrowser*, NSString*))completion {
+  [self openHostedExtensionPopup:identifier forTab:tab runAction:YES completion:completion];
+}
+
+// The popup's address for `tab`: the one the action has for that page (patch 0017: action.setPopup's, else the
+// manifest's), else the manifest's. Nil when Chrome says the action has no popup there.
+static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
+  NSURL* manifest = nil;
+  if (e.popupPath.length) {
+    NSString* path = [e.popupPath hasPrefix:@"/"] ? [e.popupPath substringFromIndex:1] : e.popupPath;
+    manifest = [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/%@", e.identifier, path]];
+  }
+  NSURL* chrome = nil;
+  const ExtensionClickExports& patch = ExtensionClickPatch();
+  if (patch.popupURL) {
+    char buffer[4096] = {0};
+    if (patch.popupURL((int)tab.cefIdentifier, e.identifier.UTF8String, buffer, sizeof(buffer))) {
+      if (!buffer[0]) {
+        return nil;
+      }
+      chrome = [NSURL URLWithString:@(buffer)];
+    }
+  }
+  // Chrome's is always one of the extension's own pages.
+  if ([chrome.scheme isEqualToString:@"chrome-extension"] && [chrome.host isEqualToString:e.identifier]) {
+    return chrome;
+  }
+  return manifest;
+}
+
+- (void)openHostedExtensionPopup:(NSString*)identifier
+                          forTab:(DewBrowser*)tab
+                       runAction:(BOOL)runAction
+                      completion:(void (^)(DewBrowser*, NSString*))completion {
   __weak DewEngineCore* weakSelf = self;
   // A private page of a workspace on an isolated profile is an off-the-record child of that profile (patch 0010).
   NSString* privateParent =
@@ -786,14 +819,37 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
       completion(nil, @"extension disabled");
       return;
     }
-    if (!e.hasPopup) {
-      // action.onClicked needs Chrome's ExtensionActionRunner, only reachable through a toolbar extensions
-      // container (CDP Extensions.triggerAction crashes without one).
-      completion(nil, @"extension has no popup (action.onClicked is not supported in hosted mode)");
+    const ExtensionClickExports& patch = ExtensionClickPatch();
+    if (runAction && patch.run && !tab.isClosed) {
+      // A click, as Chrome's toolbar runs it (patch 0017): activeTab on the page, then the popup, or the action ran
+      // without one (action.onClicked, or actions the extension was blocked from running on the page).
+      const int shown = patch.run((int)tab.cefIdentifier, identifier.UTF8String);
+      Log("extension action %s on browser %ld: %d", identifier.UTF8String, (long)tab.cefIdentifier, shown);
+      if (shown == 0) {
+        completion(nil, nil);
+        return;
+      }
+      if (shown == 2) {
+        // The action toggles the extension's side panel (sidePanel.setPanelBehavior({openPanelOnActionClick})): Chrome
+        // grants nothing and opens the panel. Dew hosts no extension side panels yet (the place to hook them): the
+        // popup, when the extension has one for the page, as before patch 0017; else nothing.
+        if (!HostedPopupURL(e, tab)) {
+          completion(nil, @"the extension's action opens its side panel, which Dew doesn't have");
+          return;
+        }
+        Log("extension action %s: side panel; its popup instead", identifier.UTF8String);
+      }
+    } else if (!e.hasPopup) {
+      // Without patch 0017 action.onClicked needs Chrome's ExtensionActionRunner, only reachable through a toolbar
+      // extensions container (CDP Extensions.triggerAction crashes without one).
+      completion(nil, @"extension has no popup (action.onClicked needs Chromium patch 0017)");
       return;
     }
-    NSString* path = [e.popupPath hasPrefix:@"/"] ? [e.popupPath substringFromIndex:1] : e.popupPath;
-    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/%@", identifier, path]];
+    NSURL* url = HostedPopupURL(e, tab);
+    if (!url) {
+      completion(nil, @"extension has no popup for this page");
+      return;
+    }
     // The popup runs in the tab's profile: a workspace with separate cookies has its own copy of the extension
     // (installed by the extension sync) with its own state and login. A private page's popup runs in its parent
     // profile (its workspace's: an isolated one, else the shared one), as Chrome runs a ("spanning") extension's pages
@@ -856,3 +912,83 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
 }
 
 @end
+
+namespace dew {
+
+namespace {
+
+// chrome.action.openPopup() (patch 0017): Chrome asks for the extension's popup over the page in front of the window it
+// takes as current; the app decides and shows it as it shows one for a click, without running the action.
+// Chrome's popup URL for its page is left aside: the popup is the one the action has for the page Dew shows it over
+// (the target page when a popup asked), read when it opens.
+bool OnExtensionPopupRequest(int requestID, int browserID, const char* extensionID, const char* /*popupURL*/) {
+  DewEngineCore* engine = [DewEngineCore current];
+  DewBrowser* tab = [engine browserForCefIdentifier:browserID];
+  // A popup asking for its extension's popup again: the page it is for.
+  if (tab.extensionTargetTabId) {
+    tab = [engine browserForCefIdentifier:(int)tab.extensionTargetTabId];
+  }
+  NSString* identifier = extensionID ? @(extensionID) : nil;
+  id<DewEngineDelegate> delegate = engine.delegate;
+  if (!tab || tab.isInternal || tab.isClosed || !identifier.length ||
+      ![delegate respondsToSelector:@selector(engine:extensionPopupRequest:forTab:open:)]) {
+    Log("extension popup request %d (%s) on browser %d: no page", requestID, extensionID ?: "", browserID);
+    return false;
+  }
+  __block BOOL opened = NO;
+  __weak DewEngineCore* weakEngine = engine;
+  __weak DewBrowser* weakTab = tab;
+  BOOL accepted = [delegate engine:engine
+             extensionPopupRequest:identifier
+                            forTab:tab
+                              open:^(void (^completion)(DewBrowser* _Nullable, NSString* _Nullable)) {
+                                if (opened) {
+                                  completion(nil, @"already opened");
+                                  return;
+                                }
+                                opened = YES;
+                                // Never inside Chrome's call that asked: it answers once the popup is there.
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                  DewEngineCore* e = weakEngine;
+                                  DewBrowser* t = weakTab;
+                                  if (!e || !t || t.isClosed) {
+                                    ExtensionClickPatch().popupShown(requestID, false);
+                                    completion(nil, @"page closed");
+                                    return;
+                                  }
+                                  [e openHostedExtensionPopup:identifier
+                                                       forTab:t
+                                                    runAction:NO
+                                                   completion:^(DewBrowser* popup, NSString* error) {
+                                                     ExtensionClickPatch().popupShown(requestID, popup != nil);
+                                                     completion(popup, error);
+                                                   }];
+                                });
+                              }];
+  Log("extension popup request %d (%s) on browser %d: %s", requestID, extensionID, browserID,
+      accepted ? "accepted" : "refused");
+  if (accepted) {
+    // The extension's call waits for the popup: if the app never opens it (its window or account went meanwhile),
+    // it fails after 10 s, as Chrome's browserAction.openPopup() gives up waiting for its popup.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (!opened) {
+        opened = YES;
+        Log("extension popup request %d: not opened within 10 s", requestID);
+        ExtensionClickPatch().popupShown(requestID, false);
+      }
+    });
+  }
+  return accepted;
+}
+
+}  // namespace
+
+void InstallExtensionPopupHandler() {
+  if (ExtensionClickPatch().setPopupHandler) {
+    ExtensionClickPatch().setPopupHandler(&OnExtensionPopupRequest);
+  } else {
+    Log("extension actions: no patch 0017 exports; chrome.action.openPopup() and popup-less actions don't work");
+  }
+}
+
+}  // namespace dew

@@ -159,6 +159,7 @@ final class AccountScopedExtensions: ExtensionsController {
     wrapped.onChange = nil
     wrapped.onInstallRequest = nil
     wrapped.onExtensionPrompt = nil
+    wrapped.onPopupRequest = nil
     wrapped.isolatedProfileExtensions = nil
     wrapped.onActionChange = nil
   }
@@ -184,6 +185,10 @@ final class AccountScopedExtensions: ExtensionsController {
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
     get { isOpen ? wrapped.onExtensionPrompt : nil }
     set { if isOpen { wrapped.onExtensionPrompt = newValue } }
+  }
+  var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)? {
+    get { isOpen ? wrapped.onPopupRequest : nil }
+    set { if isOpen { wrapped.onPopupRequest = newValue } }
   }
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
     get { isOpen ? wrapped.isolatedProfileExtensions : nil }

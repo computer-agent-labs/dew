@@ -57,6 +57,15 @@ chrome.runtime.onConnect.addListener(function (port) {
   positionMenu(port);
 });
 
+// A click on the action when it has no popup for the page (chrome.action.setPopup({tabId, popup: ''})): Dew runs it as
+// Chrome's toolbar does (Chromium patch 0017).
+chrome.action.onClicked.addListener(function (tab) {
+  const v = {tabId: tab && tab.id, url: tab && tab.url, t: Date.now()};
+  chrome.storage.local.set({actionClicked: v});
+  report('actionClicked', v);
+  rec({ev: 'actionClicked', tabId: v.tabId});
+});
+
 chrome.tabs.onCreated.addListener(function (t) { rec({ev: 'onCreated', id: t.id, windowId: t.windowId}); });
 chrome.tabs.onUpdated.addListener(function (id, ch, t) { if (ch.status || ch.title) rec({ev: 'onUpdated', id: id, status: ch.status || null, title: ch.title || null, url: t.url}); });
 chrome.tabs.onActivated.addListener(function (i) { rec({ev: 'onActivated', tabId: i.tabId, windowId: i.windowId}); });
@@ -147,6 +156,19 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     const tabId = sender.tab && sender.tab.id;
     chrome.tabs.discard(tabId).then(function (t) { sendResponse({tabId: tabId, discarded: !!(t && t.discarded)}); },
                                     function (e) { sendResponse({tabId: tabId, error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'set-popup' && typeof msg.popup === 'string') {
+    // The action's popup for the asking page only ('' = none: a click runs action.onClicked).
+    const tabId = sender.tab && sender.tab.id;
+    chrome.action.setPopup({tabId: tabId, popup: msg.popup}).then(function () { sendResponse({tabId: tabId, popup: msg.popup}); },
+                                                                  function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'open-popup') {
+    // chrome.action.openPopup(): Chrome refused it in Dew ("Cannot show popup for an inactive window"); patch 0017
+    // asks Dew, which shows its own popup for the page in front.
+    chrome.action.openPopup().then(function () { sendResponse({opened: true}); }, function (e) { sendResponse({error: e.message}); });
     return true;
   }
   if (msg.type === 'open-tab' && typeof msg.url === 'string') {

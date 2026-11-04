@@ -319,4 +319,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   func engine(_ engine: DewEngineCore, extensionPrompt prompt: DewExtensionPrompt) {
     extensionsController.deliverExtensionPrompt(prompt)
   }
+
+  @objc(engine:extensionPopupRequest:forTab:open:)
+  func engine(_ engine: DewEngineCore, extensionPopupRequest identifier: String, forTab tab: DewBrowser,
+              open: @escaping (@escaping (DewBrowser?, String?) -> Void) -> Void) -> Bool {
+    extensionsController.deliverPopupRequest(identifier, tab: tab, open: open)
+  }
 }
